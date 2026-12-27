@@ -17,7 +17,7 @@ import type {
 
 export type { SessionViewerPanelHandle } from "./SessionViewerPanel";
 
-// The viewer's activity, follow-up, and consultation UI is only needed once
+// The viewer's activity and follow-up UI is only needed once
 // the panel opens or an event requests a tab.
 const LoadedSessionViewerPanel = dynamic(
   () => import("./SessionViewerPanel"),
@@ -117,8 +117,6 @@ const LazySessionViewerPanel = forwardRef<
         ),
       openGeogebraTab: (payload) =>
         callPanel((panel) => panel.openGeogebraTab(payload)),
-      openSubagentTab: (callId, label, events, focus) =>
-        callPanel((panel) => panel.openSubagentTab(callId, label, events, focus)),
       openReaderTab: (target) =>
         callPanel((panel) => panel.openReaderTab(target)),
       focusActivityHome: () => callPanel((panel) => panel.focusActivityHome()),

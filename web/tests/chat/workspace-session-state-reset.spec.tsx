@@ -9,7 +9,7 @@ describe("ChatWorkspace persistent session switching", () => {
   beforeEach(setupSessionSwitch);
   afterEach(cleanupSessionSwitch);
 
-  it("re-applies ?agent and launch intent (?capability, ?tool) when navigating from /chat/<id> back to /chat while mounted", async () => {
+  it("re-applies launch intent (?capability, ?tool) when navigating from /chat/<id> back to /chat while mounted", async () => {
     vi.resetModules();
 
     const React = await import("react");
@@ -52,11 +52,6 @@ describe("ChatWorkspace persistent session switching", () => {
       return key;
     });
 
-    mockModule("@/features/knowledge/api/catalog", () => ({
-      listKnowledgeBases: vi.fn(async () => [
-        { name: "agent-alpha", metadata: { type: "subagent" } },
-      ]),
-    }));
     mockModule("@/features/chat/ChatStateAdapter", () => ({
       useChatStateAdapter: () => {
         const state = React.useSyncExternalStore(
@@ -130,16 +125,15 @@ describe("ChatWorkspace persistent session switching", () => {
       expect(setCapability).not.toHaveBeenCalled();
     });
 
-    // Navigate from /chat/session-a -> /chat?capability=deep_research&agent=agent-alpha
+    // Navigate from /chat/session-a -> /chat?capability=deep_research
     routeSessionId = null;
-    routeSearch = "capability=deep_research&agent=agent-alpha";
+    routeSearch = "capability=deep_research";
     await act(async () => {
       view.rerender(<ChatWorkspace />);
     });
 
     await waitFor(() => {
       expect(setCapability).toHaveBeenCalledWith("deep_research");
-      expect(setKBs).toHaveBeenCalledWith(["agent-alpha"]);
     });
 
     // Navigate to another launch query with ?tool=web_search

@@ -145,10 +145,7 @@ function snapshotOf(
     };
   }
   const { historyReferences, questionNotebookReferences, bookReferences } = settings;
-  // The bubble names who the message was handed to, as the one the server stores will.
-  const config = session.answerBy && settings.config?.answer_by === undefined
-    ? { ...settings.config, answer_by: session.answerBy }
-    : settings.config;
+  const config = settings.config;
   return {
     resourceSelection: { skills: [...settings.resources.skills], mcp: [...settings.resources.mcp] },
     content,
@@ -211,8 +208,6 @@ export function composeTurnRequest({
     _persist_user_message: persistInConfig,
     followup_question_context: followupQuestionContext,
     selection_tutor_context: selectionTutorContext,
-    subagent_consult_budget: subagentConsultBudget,
-    answer_by: answerBy,
     auto_route: autoRoute,
     ...capabilityConfig
   } = settings.config ?? {};
@@ -234,11 +229,6 @@ export function composeTurnRequest({
       options.persistUserMessage === false || persistInConfig === false ? false : undefined,
     followupQuestionContext: recordOrNull(followupQuestionContext),
     selectionTutorContext: recordOrNull(selectionTutorContext),
-    // A message sent again goes to who answered it then; a new one to whoever this conversation is
-    // handed to now.
-    answerBy: typeof answerBy === "string" ? answerBy : replayed ? null : session.answerBy,
-    subagentConsultBudget:
-      typeof subagentConsultBudget === "number" ? subagentConsultBudget : null,
     autoRoute: typeof autoRoute === "boolean" ? autoRoute : null,
     capabilityOnce: settings.capabilityOnce,
     attachments: wireAttachments(files ?? [], filesOfOtherMessages(

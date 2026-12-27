@@ -57,7 +57,6 @@ export function describeOpenConversation(state: ProviderState, language: () => s
     createTarget: session.createTarget,
     workspaceId: session.workspaceId,
     personaSelection: session.personaSelection,
-    answerBy: session.answerBy,
     resourceSelection: session.resourceSelection,
     messages: session.messages,
     isStreaming: session.isStreaming,

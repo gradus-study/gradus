@@ -32,8 +32,6 @@ const PROVIDER_ALIASES: Record<string, string> = {
 const OPENAI_PROVIDERS = new Set([
   "openai",
   "azure_openai",
-  "openai_codex",
-  "github_copilot",
 ]);
 const BINARY_THINKING_PROVIDERS = new Set([
   "deepseek",
@@ -205,10 +203,6 @@ function tableReasoningEffortOptions(
     // other gpt-5.6 variants have not been confirmed to accept `max` — this
     // table exists to keep a rejected level off the menu, so a guess here is
     // the same bug in the other direction.
-    //
-    // Only the API-key `openai`/`azure_openai` bindings reach this; a managed
-    // Codex (OAuth) model is driven by the live
-    // `codex_supported_reasoning_levels` from the account catalog instead.
     if (modelName.includes("gpt-5.6-sol")) {
       return options(
         ["none", "low", "medium", "high", "xhigh", "max"],
@@ -226,15 +220,6 @@ function tableReasoningEffortOptions(
   }
 
   return options([], current);
-}
-
-export function reasoningEffortOptionsFromSupportedLevels(
-  values: readonly string[],
-): ReasoningEffortOption[] {
-  const supported = [
-    ...new Set(values.map((value) => value.trim()).filter(Boolean)),
-  ];
-  return options(supported, "");
 }
 
 export function setModelReasoningEffort(

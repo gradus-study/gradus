@@ -12,13 +12,10 @@ import { config as proxyConfig, proxy } from "../proxy";
 // adapter that maps these decisions onto NextResponse.
 
 import {
-  CODEX_CALLBACK_API_PATH,
-  CODEX_CALLBACK_PATH,
   COOKIE_NAME,
   classifyToken,
   isAuthExempt,
   isBackendPath,
-  isCodexCallbackPath,
   isRetiredPagePath,
   isWebSocketPath,
 } from "../lib/proxy-policy";
@@ -72,33 +69,11 @@ test("backend proxy allows long-running agent requests", () => {
   );
 });
 
-test("isCodexCallbackPath matches only the exact public callback path", () => {
-  assert.equal(CODEX_CALLBACK_PATH, "/auth/callback");
-  assert.equal(CODEX_CALLBACK_API_PATH, "/api/auth/openai-codex/callback");
-  assert.equal(isCodexCallbackPath("/auth/callback"), true);
-  assert.equal(isCodexCallbackPath("/auth/callback/"), false);
-  assert.equal(isCodexCallbackPath("/auth/callback/extra"), false);
-  assert.equal(isCodexCallbackPath("/auth/callback-near"), false);
-  assert.equal(isCodexCallbackPath("/Auth/callback"), false);
-});
-
 test("retired pages cannot fall through to colliding dynamic routes", () => {
   assert.equal(isRetiredPagePath("/partners/groups"), true);
   assert.equal(isRetiredPagePath("/partners/groups/new"), false);
   assert.equal(isRetiredPagePath("/partners/groups/group-1"), false);
   assert.equal(isRetiredPagePath("/partners/group-1"), false);
-});
-
-test("proxy rewrites the exact callback before backend routing and auth gating", () => {
-  const response = proxy(
-    new NextRequest("http://localhost/auth/callback?code=abc&state=xyz"),
-  );
-  const rewrite = response.headers.get("x-middleware-rewrite");
-  assert.ok(rewrite, "expected callback request to be rewritten");
-  const rewritten = new URL(rewrite);
-  assert.equal(rewritten.pathname, CODEX_CALLBACK_API_PATH);
-  assert.equal(rewritten.search, "?code=abc&state=xyz");
-  assert.equal(response.headers.get("location"), null);
 });
 
 test("proxy login gate cannot be disabled by a deployment toggle", () => {

@@ -129,7 +129,7 @@
 - 国际化与生成契约检查：`web/tests/chinese-locale-terms.test.ts`、`web/tests/i18n-placeholders.test.ts`、`web/tests/generated-contracts.test.ts`
 - 架构边界与构建脚本配置检查：`web/tests/architecture-contracts.test.ts`、`web/tests/no-page-module-imports.test.ts`、`web/tests/build-wrapper.test.ts`、`web/tests/compact-locale-loader.test.ts`、`web/tests/dev-heap-ceiling.test.ts`、`web/tests/probe-imports.test.ts`、`web/tests/run-node-tests-windows.test.ts`、`web/tests/tooling-config.test.ts`
 
-### 附录 B：前端混杂源码正则断言的测试清单（共 24 个）
+### 附录 B：前端混杂源码正则断言的测试清单（共 22 个）
 
 - **Vitest（8 个）**：
   - `web/tests/mastery-outline-capability.spec.ts`
@@ -140,14 +140,12 @@
   - `web/tests/knowledge-detail.spec.tsx`
   - `web/tests/learning-display-content.spec.tsx`
   - `web/tests/theme-follow-system.spec.tsx`
-- **Node（16 个）**：
+- **Node（14 个）**：
   - `web/tests/acceptance/course_binding/course-contract.test.ts`
   - `web/tests/admin-user-grants.test.ts`
   - `web/tests/appearance-settings-page.test.ts`
   - `web/tests/capability-catalog.test.ts`
   - `web/tests/code-block-themes.test.ts`
-  - `web/tests/codebuddy-auth-settings-contract.test.ts`
-  - `web/tests/codex-oauth-client.test.ts`
   - `web/tests/codex-oauth-settings-contract.test.ts`
   - `web/tests/ima-connection.test.ts`
   - `web/tests/lightrag-indexing-model.test.ts`

@@ -56,7 +56,7 @@ vi.mock("next/navigation", async (original) => ({
 const conversation = (id: string | null, over = {}) => ({
   sessionKey: id ?? "draft:1", sessionId: id, sessionTitle: "", workspaceId: null,
   workspaceMode: "chat", activeCapability: "", enabledTools: [], knowledgeBases: [],
-  llmSelection: null, personaSelection: "", answerBy: null,
+  llmSelection: null, personaSelection: "",
   resourceSelection: { skills: [], mcp: [] }, createTarget: null, language: "en", messages: [],
   selectedBranches: {}, isStreaming: false, status: "idle", queuedMessages: [],
   courseProposalUpdates: [], masteryPathId: null, masterySessionMode: null, boundFromKey: null,
@@ -200,7 +200,7 @@ beforeEach(() => {
             : () => undefined,
     ownKeys: () => [
       "setTools", "setCapability", "setCreateTarget", "configureSession", "setKBs",
-      "setLLMSelection", "setPersonaSelection", "setAnswerBy", "setResourceSelection",
+      "setLLMSelection", "setPersonaSelection", "setResourceSelection",
       "sendMessage", "queueMessage", "withdrawQueuedMessage", "cancelStreamingTurn",
       "submitUserReply", "regenerateLastMessage", "resendLastMessage", "deleteTurn", "editMessage",
       "switchBranch", "newSession", "loadSession", "showCachedSession", "loadMessageTrace",

@@ -23,7 +23,7 @@ import {
   TraySearch,
   type TrayPlacement,
 } from "./ComposerTrayMenu";
-import AnswerModeMenu, { AgentLinkMenu, type AnswerModeProps, type AgentLinkProps } from "./AnswerModeMenu";
+import AnswerModeMenu, { type AnswerModeProps } from "./AnswerModeMenu";
 import { ConnectorHubIcon, SkillDeckIcon, modeIcon } from "./ComposerIcons";
 import type { ComposerControls } from "@/lib/page-customization";
 import { useTrayFold } from "./ComposerTrayFold";
@@ -111,7 +111,7 @@ export interface TrayCreate {
 
 /**
  * The layer under the composer: how Dito works this turn, what it can reach
- * in this conversation, and who answers.
+ * in this conversation, and in what voice it answers.
  *
  * A mode comes first. Picking none is plain conversation, so the control
  * names itself until one is chosen and then folds to two marks — its own and
@@ -121,9 +121,8 @@ export interface TrayCreate {
  * Skills and connectors are both narrowing, never granting: the first row of
  * each list is "everything this workspace allows", and picking some limits
  * the conversation to those. What is picked shows at the start of the
- * message itself, so the tray only has to say how many. The far side is
- * about people, not tools: who DeepTutor works with (agents) and who
- * answers at all.
+ * message itself, so the tray only has to say how many. The far side holds
+ * the voice of the answer.
  *
  * A grip at the middle of its lower edge folds it up behind the box, by a
  * drag or a click, until only that edge shows.
@@ -134,9 +133,7 @@ export function ComposerTray({
   mode,
   resources,
   create,
-  agents,
   answer,
-  end,
 }: {
   /** Lists open toward the page's free space: below on the home screen, above in a conversation. */
   placement: TrayPlacement;
@@ -144,10 +141,7 @@ export function ComposerTray({
   mode?: TrayMode;
   resources?: TrayResources;
   create?: TrayCreate;
-  agents?: AgentLinkProps;
   answer?: AnswerModeProps;
-  /** A surface's own control for the far end, where who answers sits. */
-  end?: ReactNode;
 }) {
   const { t } = useTranslation();
   const rowId = useId();
@@ -182,9 +176,7 @@ export function ComposerTray({
         {resources && controls?.skills !== false && <SkillsMenu {...resources} placement={placement} />}
         {resources && controls?.mcp !== false && <ConnectorsMenu {...resources} placement={placement} />}
         {create && controls?.create !== false && <CreateMenu {...create} placement={placement} />}
-        {agents && <AgentLinkMenu {...agents} placement={placement} />}
         {answer && controls?.preferences !== false && <AnswerModeMenu {...answer} placement={placement} />}
-        {end}
       </div>
     </m.div>
   );

@@ -21,7 +21,7 @@ import { listNotebookEntries } from "@/lib/notebook-api";
 import { listPersonas } from "@/lib/personas-api";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { listSkills } from "@/lib/skills-api";
-import { listSubagentConnections } from "@/lib/subagents-api";
+import { getAgents } from "@/lib/chat-import/agent-store";
 
 export type Lang = { zh: string; en: string };
 
@@ -131,12 +131,12 @@ export const PERSONALIZATION_GROUPS: DashboardGroup[] = [
         icon: Bot,
         title: { zh: "子智能体", en: "My Agents" },
         blurb: {
-          zh: "连接本机或远程的智能体，在对话中随时请教。",
-          en: "Connect local or remote agents and consult them from any chat.",
+          zh: "导入的 Claude Code 与 Codex 对话，按智能体整理。",
+          en: "Imported Claude Code and Codex conversations, grouped by agent.",
         },
         unit: { zh: "个智能体", en: "agents" },
         tile: "bg-slate-500/10 text-slate-600 dark:text-slate-300",
-        load: async () => (await listSubagentConnections()).length,
+        load: async () => (await getAgents()).length,
       },
       {
         key: "personas",

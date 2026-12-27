@@ -67,7 +67,6 @@ export function emptyChatState(): ChatState {
     createTarget: null,
     workspaceId: null,
     personaSelection: '',
-    answerBy: null,
     resourceSelection: { skills: [], mcp: [] },
     messages: [],
     isStreaming: false,
@@ -230,9 +229,6 @@ export function setupSmoke() {
     }
     if (request.pathname === '/api/settings/llm-options') {
       return jsonResponse({ options: [], active: null })
-    }
-    if (request.pathname === '/api/subagents/settings') {
-      return jsonResponse({ consult_budget: 3, backends: {} })
     }
     if (request.pathname === '/api/knowledge-bases/list') {
       if (fixture.onKnowledgeList) return fixture.onKnowledgeList()

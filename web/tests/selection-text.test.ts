@@ -7,7 +7,7 @@ import {
   wrapLatexSource,
 } from "../lib/selection-text";
 import { quoteAttachment, quoteText } from "../lib/quote-attachments";
-import { responderFromPreferences, sideChatTurnConfig } from "../lib/side-chat";
+import { sideChatTurnConfig } from "../lib/side-chat";
 
 test("normalizes selected chat text without flattening paragraphs", () => {
   assert.equal(
@@ -47,34 +47,24 @@ test("a quote travels as UTF-8 text and reads back unchanged", () => {
   assert.equal(quoteAttachment("   "), null);
 });
 
-test("a side chat names its parent and who answers it", () => {
-  const base = { parentSessionId: "parent-1", leafMessageId: 9 };
+test("a side chat names its parent conversation", () => {
   assert.deepEqual(
-    sideChatTurnConfig({ ...base, responder: { kind: "dito" } }),
+    sideChatTurnConfig({ parentSessionId: "parent-1", leafMessageId: 9 }),
     {
       selection_tutor_context: {
         parent_session_id: "parent-1",
         source_message_id: 9,
         quoted_message_id: null,
       },
-      answer_by: "",
     },
   );
-  assert.equal(
-    sideChatTurnConfig({
-      ...base,
-      responder: { kind: "subagent", id: "ada", name: "Ada" },
-    }).answer_by,
-    "subagent:ada",
-  );
-
+  assert.deepEqual(sideChatTurnConfig({ parentSessionId: null, leafMessageId: null }), {});
 });
 
 test("a side chat records the message its quote came from", () => {
   const base = {
     parentSessionId: "parent-1",
     leafMessageId: 9,
-    responder: { kind: "dito" as const },
   };
   assert.deepEqual(
     sideChatTurnConfig({ ...base, sourceMessageId: 4 }),
@@ -84,7 +74,6 @@ test("a side chat records the message its quote came from", () => {
         source_message_id: 9,
         quoted_message_id: 4,
       },
-      answer_by: "",
     },
   );
   // Quote ids may be opaque strings; they must survive untouched.
@@ -96,19 +85,7 @@ test("a side chat records the message its quote came from", () => {
         source_message_id: 9,
         quoted_message_id: "pb_msg_42",
       },
-      answer_by: "",
     },
   );
 });
 
-test("a reopened side chat keeps answering through whoever answered it", () => {
-  assert.deepEqual(
-    responderFromPreferences({ answer_by: "subagent:my-codex" }),
-    {
-      kind: "subagent",
-      id: "my-codex",
-      name: "my-codex",
-    },
-  );
-  assert.deepEqual(responderFromPreferences({}), { kind: "dito" });
-});

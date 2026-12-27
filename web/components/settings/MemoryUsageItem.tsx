@@ -14,7 +14,7 @@ import { StatusStripDivider } from "@/components/settings/shared";
  *
  * Backed by `/api/system/memory` (deeptutor/runtime/memory_probe.py), which
  * walks the whole DeepTutor process tree — backend, the Next.js server, and
- * whatever sandboxes and subagent CLIs are alive — rather than just this
+ * whatever sandboxes are alive — rather than just this
  * process. Its own endpoint, not part of `/system/status`: that snapshot
  * resolves model configs and is fetched once per mount, while this polls.
  *

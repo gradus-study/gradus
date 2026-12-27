@@ -7,7 +7,6 @@ import { apiUrl } from '@/lib/api'
 import { scopedUrl } from '@/lib/workspace-scope'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { SUBAGENT_KB_TYPE } from '@/lib/knowledge-helpers'
 import type { TopicSourceInput, TopicSourceKind } from '@/lib/learning-api'
 import { listNotebookEntries } from '@/lib/notebook-api'
 
@@ -126,9 +125,6 @@ export function useTopicSourceLibrary(tr: Translate) {
       })
       setLibrary({
         knowledgeBases: rows(0)
-          .filter(
-            row => (row.metadata as Record<string, unknown> | undefined)?.type !== SUBAGENT_KB_TYPE
-          )
           .map(row => ({
             ...candidate(row, 'knowledge_base', row.id || row.name, row.name),
             expandable: true,

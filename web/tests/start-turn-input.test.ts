@@ -57,19 +57,17 @@ test("Mastery sends tm_mastery with the mastery_path workspace mode", () => {
   assert.equal(wire.mastery_session_mode, "study");
 });
 
-test("Mastery, references, edit, and budget are explicit", () => {
+test("Mastery, references, and edit are explicit", () => {
   const wire = buildStartTurnInput({
     content: "continue",
     sessionId: "session-1",
     workspaceMode: "mastery_path",
     masteryPathId: "path-1",
     parentMessageId: 9,
-    subagentConsultBudget: 3,
     bookReferences: [{ book_id: "book", page_ids: ["p1"] }],
     attachments: [{ type: "sent", id: "u1" }],
   });
   assert.equal(wire.parent_message_id, 9);
-  assert.equal(wire.subagent_consult_budget, 3);
   assert.equal(wire.mastery_path_id, "path-1");
 });
 
@@ -91,9 +89,6 @@ test("waiting-input replies stay commands and runtime config cannot leak into ca
       }),
     /Unsupported/,
   );
-
-  const wire = buildStartTurnInput({ content: "ok" });
-  assert.equal("subagent_consult_budget" in (wire.config ?? {}), false);
 });
 
 test("optional routing fields preserve omitted versus explicit null", () => {
@@ -127,21 +122,6 @@ test("retired consultation fields cannot enter capability config", () => {
   for (const key of ["consult_partner_id", "partner_discussion_group_id", "partner_group_references"]) {
     assert.throws(() => buildStartTurnInput({ content: "hi", capabilityConfig: { [key]: "id" } }), /must use its typed turn property/);
   }
-});
-
-test("a turn handed to someone names them as a typed property", () => {
-  const wire = buildStartTurnInput({ content: "Why does BM25 saturate?", answerBy: "subagent:Codex" });
-  assert.equal(wire.answer_by, "subagent:Codex");
-  assert.deepEqual(wire.config, {});
-  assert.equal(buildStartTurnInput({ content: "hi" }).answer_by, undefined);
-  assert.throws(
-    () => buildStartTurnInput({ content: "hi", capabilityConfig: { answer_by: "subagent:Codex" } }),
-    /must use its typed turn property/,
-  );
-  assert.throws(
-    () => buildStartTurnInput({ content: "hi", answerBy: "partner:p1" }),
-    /must name a connected subagent/,
-  );
 });
 
 test("chat turns have no note companion fields", () => {

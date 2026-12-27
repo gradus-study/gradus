@@ -159,7 +159,7 @@ describe("ChatWorkspace persistent session switching", () => {
     view.unmount();
   });
 
-  it("restores configured subagentBudget default and rotates welcomeGreeting when switching conversations", async () => {
+  it("rotates welcomeGreeting when switching conversations", async () => {
     vi.resetModules();
 
     let currentHour = 9;
@@ -179,13 +179,6 @@ describe("ChatWorkspace persistent session switching", () => {
       };
       let routeSessionId: string | null = null;
 
-      mockModule("@/lib/subagents-api", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/lib/subagents-api")>();
-        return {
-          ...actual,
-          getSubagentSettings: vi.fn(async () => ({ consult_budget: 2 })),
-        };
-      });
       mockCommonDeps({
         useAdapter: () => {
           const state = React.useSyncExternalStore(
@@ -218,25 +211,7 @@ describe("ChatWorkspace persistent session switching", () => {
         default: () => () => null,
       }));
       mockModule("@/components/chat/home/ChatComposer", () => ({
-        default: function MockChatComposer(props: {
-          subagentBudget: number | null;
-          onSubagentBudgetChange: (next: number | null) => void;
-        }) {
-          return (
-            <div
-              data-testid="mock-composer"
-              data-subagent-budget={String(props.subagentBudget)}
-            >
-              <button
-                type="button"
-                data-testid="set-budget"
-                onClick={() => props.onSubagentBudgetChange(3)}
-              >
-                Set Budget
-              </button>
-            </div>
-          );
-        },
+        default: () => <div data-testid="mock-composer" />,
       }));
 
       const { default: ChatWorkspace } = await import(
@@ -244,17 +219,8 @@ describe("ChatWorkspace persistent session switching", () => {
       );
 
       const view = render(<ChatWorkspace />);
-      const composer = view.getByTestId("mock-composer");
 
       expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Good morning.");
-      await waitFor(() => {
-        expect(composer.getAttribute("data-subagent-budget")).toBe("2");
-      });
-
-      await act(async () => {
-        fireEvent.click(view.getByTestId("set-budget"));
-      });
-      expect(composer.getAttribute("data-subagent-budget")).toBe("3");
 
       currentHour = 20;
       routeSessionId = "session-b";
@@ -262,7 +228,6 @@ describe("ChatWorkspace persistent session switching", () => {
         view.rerender(<ChatWorkspace />);
       });
       await waitFor(() => {
-        expect(composer.getAttribute("data-subagent-budget")).toBe("2");
         expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Good evening.");
       });
 

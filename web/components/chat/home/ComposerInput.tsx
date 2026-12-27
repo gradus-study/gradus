@@ -16,11 +16,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Bot, Check, PanelRightOpen, UserRound } from "lucide-react";
+import { PanelRightOpen, UserRound } from "lucide-react";
 import ChatSpaceMenu, {
   type ChatSpaceSelectionCounts,
 } from "@/components/chat/space/ChatSpaceMenu";
-import { agentGlyph } from "@/components/agents/agent-icons";
 import { MarkdownEditor } from "@/components/editor/MarkdownEditor";
 import type { MarkdownEditorApi } from "@/components/editor/MarkdownEditorImpl";
 import { useLazyMarkdownEditor } from "@/components/editor/useLazyMarkdownEditor";
@@ -73,14 +72,6 @@ interface ComposerInputProps {
   knowledgeAvailable: boolean;
   /** Hide the Persona entry (main chat: persona has its own selector). */
   personaAvailable: boolean;
-  /**
-   * Connected subagents selectable via the ``@`` mention. When provided, ``@``
-   * opens an agent picker (the main-chat behavior) instead of the Space menu;
-   * surfaces that omit this (e.g. the quiz follow-up) keep the Space menu on @.
-   */
-  connectedAgents?: { name: string; kind?: string }[];
-  selectedAgent?: string | null;
-  onSelectAgent?: (name: string | null) => void;
   onSelectAttach: () => void;
   onSelectKnowledge?: () => void;
   onSelectHistoryPicker: () => void;
@@ -244,9 +235,6 @@ export const ComposerInput = memo(
       selectedCounts,
       knowledgeAvailable,
       personaAvailable,
-      connectedAgents = [],
-      selectedAgent = null,
-      onSelectAgent,
       onSelectAttach,
       onSelectKnowledge,
       onSelectHistoryPicker,
@@ -297,19 +285,6 @@ export const ComposerInput = memo(
       () => (onOpenPersonaSelector ? ["persona"] : []),
       [onOpenPersonaSelector],
     );
-    // Main chat passes ``onSelectAgent`` → ``@`` picks a connected agent. Other
-    // surfaces (quiz follow-up) omit it and keep the @ Space menu.
-    const agentMentionMode = Boolean(onSelectAgent);
-    const filteredAgents = useMemo(
-      () =>
-        agentMentionMode
-          ? connectedAgents.filter((agent) =>
-              agent.name.toLowerCase().includes(atQuery.toLowerCase()),
-            )
-          : [],
-      [agentMentionMode, atQuery, connectedAgents],
-    );
-
     // Latest text mirrored into a ref by the change handlers (never updated
     // during render). The @space handlers, draft persistence and the
     // imperative handle read from this ref so their identities stay stable
@@ -653,16 +628,6 @@ export const ComposerInput = memo(
       replaceDocument(next, selectionAtEnd(next));
     }, [replaceDocument]);
 
-    const handleSelectAgentMention = useCallback(
-      (name: string) => {
-        clearTrailingMention();
-        setShowAtPopup(false);
-        setAtQuery("");
-        onSelectAgent?.(name);
-      },
-      [clearTrailingMention, onSelectAgent],
-    );
-
     const openPanel = useCallback(() => {
       runAfterComposition(() => {
         if (!onOpenComposeTab) return;
@@ -762,16 +727,6 @@ export const ComposerInput = memo(
             return true;
           }
         }
-        // With the agent-mention popup open, Enter/Tab confirm the first match.
-        if (
-          showAtPopup &&
-          agentMentionMode &&
-          filteredAgents.length > 0 &&
-          (event.key === "Enter" || event.key === "Tab")
-        ) {
-          handleSelectAgentMention(filteredAgents[0].name);
-          return true;
-        }
         if (shouldSubmitOnEnter(event, composing)) {
           if (!isStreaming) doSend();
           return true;
@@ -787,12 +742,9 @@ export const ComposerInput = memo(
       },
       [
         armed,
-        agentMentionMode,
         activeSlashIndex,
         closeAllPopups,
         doSend,
-        filteredAgents,
-        handleSelectAgentMention,
         handleSelectSlashCommand,
         isStreaming,
         lead,
@@ -1192,63 +1144,7 @@ export const ComposerInput = memo(
 
     return (
       <div ref={composerRootRef} data-tap-focus className="px-4 pt-3.5 pb-2">
-        {showAtPopup && agentMentionMode && (
-          <div
-            ref={popupRef}
-            className="absolute bottom-full left-0 z-[70] mb-2"
-          >
-            <div
-              role="listbox"
-              aria-label={t("Talk to an agent")}
-              className="w-[300px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg backdrop-blur-md"
-            >
-              <div className="px-3 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--muted-foreground)]">
-                {t("Talk to an agent")}
-              </div>
-              {filteredAgents.length === 0 ? (
-                <div className="px-3 py-2 text-[12px] text-[var(--muted-foreground)]">
-                  {connectedAgents.length === 0
-                    ? t("No connected agents — connect one in My Agents.")
-                    : t("No matching agent")}
-                </div>
-              ) : (
-                <div className="max-h-[260px] overflow-y-auto">
-                  {filteredAgents.map((agent) => {
-                    const Glyph = agentGlyph(agent.kind) ?? Bot;
-                    const active = selectedAgent === agent.name;
-                    return (
-                      <button
-                        key={agent.name}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        onClick={() => handleSelectAgentMention(agent.name)}
-                        className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors active:bg-[var(--muted)]/70 ${
-                          active
-                            ? "bg-[var(--primary)]/[0.06]"
-                            : "hover:bg-[var(--muted)]/45"
-                        }`}
-                      >
-                        <Glyph size={15} className="shrink-0" />
-                        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--foreground)]">
-                          {agent.name}
-                        </span>
-                        {active && (
-                          <Check
-                            size={14}
-                            strokeWidth={2}
-                            className="shrink-0 text-[var(--primary)]"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {showAtPopup && !agentMentionMode && (
+        {showAtPopup && (
           <div
             ref={popupRef}
             className="absolute bottom-full left-0 z-[70] mb-2"

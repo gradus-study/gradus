@@ -6,11 +6,6 @@
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import { useSettings } from "@/features/settings/store/SettingsStore";
-import { useSettingsAccess } from "@/features/settings/navigation/SettingsAccessProvider";
-import {
-  settingsPageFamily,
-  visibleSettingsPages,
-} from "@/features/settings/navigation/settings-pages";
 import {
   ADMIN_PANEL_ID,
   adminPanelHref,
@@ -29,20 +24,14 @@ const loading = () => (
 /**
  * The admin panel page for an `/admin/<section>` route.
  * The user-management and question-source pages are their own static routes;
- * this renders the configuration pages, with a compact sub-navigation for the
- * partner/agent family. AdminPanelMain only mounts it for administrators.
+ * this renders the configuration pages. AdminPanelMain only mounts it for
+ * administrators.
  */
 export default function AdminPanelContent({ section }: { section: string }) {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language?.toLowerCase().startsWith("zh");
-  const access = useSettingsAccess();
+  const { t } = useTranslation();
   const { settingsLoading } = useSettings();
   const route = resolveAdminRoute(section);
   const pageKey = route.key;
-  const pages = visibleSettingsPages(access);
-  const family = settingsPageFamily(pageKey).flatMap((member) =>
-    pages.filter((item) => item.key === member),
-  );
 
   if (route.unknown) {
     return (
@@ -75,26 +64,7 @@ export default function AdminPanelContent({ section }: { section: string }) {
         {settingsLoading ? (
           loading()
         ) : (
-          <>
-            {family.length > 1 && (
-              <nav
-                aria-label={t("Related settings")}
-                className="mb-8 flex flex-wrap gap-1 border-b border-[var(--border)]/60 pb-3"
-              >
-                {family.map((item) => (
-                  <Link
-                    key={item.key}
-                    href={adminPanelHref(item.key)}
-                    aria-current={item.key === pageKey ? "page" : undefined}
-                    className={`rounded-lg px-3 py-2 text-[13px] outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${item.key === pageKey ? "bg-[var(--accent)] font-medium" : "text-[var(--muted-foreground)] hover:bg-[var(--accent)]/50"}`}
-                  >
-                    {zh ? item.label.zh : t(item.label.en)}
-                  </Link>
-                ))}
-              </nav>
-            )}
-            <UpstreamPage pageKey={pageKey} />
-          </>
+          <UpstreamPage pageKey={pageKey} />
         )}
       </div>
     </fieldset>

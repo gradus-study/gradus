@@ -592,8 +592,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
       const {
         followup_question_context: followupQuestionContext,
         selection_tutor_context: selectionTutorContext,
-        subagent_consult_budget: subagentConsultBudget,
-        answer_by: answerBy,
         auto_route: autoRoute,
         ...capabilityConfig
       } = input.config ?? {};
@@ -633,11 +631,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
                 unknown
               >,
             }
-          : {}),
-        // Always restated, like the main chat: "" hands the thread back to Dito.
-        ...(typeof answerBy === "string" ? { answer_by: answerBy } : {}),
-        ...(typeof subagentConsultBudget === "number"
-          ? { subagent_consult_budget: subagentConsultBudget }
           : {}),
         ...(typeof autoRoute === "boolean" ? { auto_route: autoRoute } : {}),
         history_references: input.historyReferences,

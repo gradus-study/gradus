@@ -54,7 +54,6 @@ import {
   type KnowledgeBaseSummary,
 } from "@/features/knowledge/api/catalog";
 import { listLLMOptions, type LLMOption } from "@/lib/llm-options";
-import { getSubagentSettings } from "@/lib/subagents-api";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import {
   buildResearchWSConfig,
@@ -104,13 +103,6 @@ export interface StandaloneComposerSubmission {
   questionNotebookReferences: number[];
   persona: string | null;
   llmSelection: LLMSelection | null;
-  /**
-   * How many times DeepTutor may consult the selected agent this turn, or
-   * null when no agent is selected. Travels on the submission rather than in
-   * `knowledgeBases` because it is a per-turn budget, and the caller is the
-   * one that owns the request config it belongs in.
-   */
-  subagentBudget: number | null;
 }
 
 /** Single-entry capability list for surfaces locked to plain chat. */
@@ -191,12 +183,6 @@ interface StandaloneComposerProps {
   contextBudget?: ContextBudget | null;
   /** At the foot of a narrow pane — see ``ChatComposer``'s ``docked``. */
   docked?: boolean;
-  /** A surface's own control at the far end of the tray (who answers). */
-  trayEnd?: React.ReactNode;
-  /**
-   * Offer connected-agent consultation. Off where who answers is already the surface's own choice.
-   */
-  agentControls?: boolean;
   /** The Gradus composer's mode and switches; see ``ChatComposer``. */
   gradus?: GradusComposerOptions;
   /** The panel's Compose tab, for a composer that lives inside the panel. */
@@ -236,8 +222,6 @@ function StandaloneComposerImpl({
   seedAttachments = null,
   contextBudget = null,
   docked = false,
-  trayEnd,
-  agentControls = true,
   gradus,
   composeTab,
   composeOwner,
@@ -286,7 +270,10 @@ function StandaloneComposerImpl({
 
   const [ownKnowledgeBases, setOwnKnowledgeBases] = useState<string[]>([]);
   const selectedKnowledgeBases = controlledKnowledgeBases ?? ownKnowledgeBases;
-  const effectiveKnowledgeBases = isLearningMode ? [] : selectedKnowledgeBases;
+  const effectiveKnowledgeBases = useMemo(
+    () => (isLearningMode ? [] : selectedKnowledgeBases),
+    [isLearningMode, selectedKnowledgeBases],
+  );
   const [selectedHistorySessions, setSelectedHistorySessions] = useState<
     SelectedHistorySession[]
   >([]);
@@ -334,34 +321,7 @@ function StandaloneComposerImpl({
     };
   }, []);
 
-  // Connected subagents arrive as `type: subagent` knowledge bases and travel
-  // the same request path, but they are a different question — "who else
-  // should DeepTutor ask" rather than "what should it read" — so they get
-  // their own chip and never appear in the knowledge picker.
-  const agentNameSet = useMemo(
-    () =>
-      new Set(
-        knowledgeBases
-          .filter((kb) => kb.metadata?.type === "subagent" && kb.metadata?.agent_kind !== "partner")
-          .map((kb) => kb.name),
-      ),
-    [knowledgeBases],
-  );
-  const kbOptions = useMemo(
-    () => knowledgeBases.filter((kb) => kb.metadata?.type !== "subagent"),
-    [knowledgeBases],
-  );
-  const effectiveKbOptions = isLearningMode ? [] : kbOptions;
-  const agentOptions = useMemo(
-    () =>
-      knowledgeBases
-        .filter((kb) => kb.metadata?.type === "subagent" && kb.metadata?.agent_kind !== "partner")
-        .map((kb) => ({
-          name: kb.name,
-          kind: kb.metadata?.agent_kind as string | undefined,
-        })),
-    [knowledgeBases],
-  );
+  const effectiveKbOptions = isLearningMode ? [] : knowledgeBases;
 
   useEffect(() => {
     let cancelled = false;
@@ -540,45 +500,6 @@ function StandaloneComposerImpl({
     [applyKnowledgeBases, selectedKnowledgeBases],
   );
 
-  // The selected agent lives *in* `selectedKnowledgeBases` — one list reaches
-  // the backend, and an agent is a member of it — so there is no second piece
-  // of state to keep in step. What the pickers see is the split view of it.
-  const selectedAgent = useMemo(
-    () => selectedKnowledgeBases.find((name) => agentNameSet.has(name)) ?? null,
-    [agentNameSet, selectedKnowledgeBases],
-  );
-  const selectedKbOnly = useMemo(
-    () => selectedKnowledgeBases.filter((name) => !agentNameSet.has(name)),
-    [agentNameSet, selectedKnowledgeBases],
-  );
-  const handleSelectAgent = useCallback(
-    (name: string | null) => {
-      // Single-select: drop whichever agent was there, then add the new one.
-      const withoutAgents = selectedKnowledgeBases.filter(
-        (item) => !agentNameSet.has(item),
-      );
-      applyKnowledgeBases(name ? [...withoutAgents, name] : withoutAgents);
-    },
-    [agentNameSet, applyKnowledgeBases, selectedKnowledgeBases],
-  );
-
-  // Seeded from the configured default; the chip's stepper overrides it for
-  // the next turn. Null until the setting loads, which is also what "no agent
-  // selected" looks like — neither case has a budget to send.
-  const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void getSubagentSettings()
-      .then((settings) => {
-        if (!cancelled) setSubagentBudget(settings.consult_budget);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const handleClearPersona = useCallback(() => setSelectedPersona(null), []);
   const handleRemoveHistory = useCallback((sessionId: string) => {
     setSelectedHistorySessions((prev) =>
@@ -640,7 +561,7 @@ function StandaloneComposerImpl({
       }
 
       config = { ...(config ?? {}), _resource_reuse: resourceReuse.policy,
-        _persistent_knowledge_bases: retainedKnowledgeBases(effectiveKnowledgeBases, agentNameSet, resourceReuse.policy) };
+        _persistent_knowledge_bases: retainedKnowledgeBases(effectiveKnowledgeBases, resourceReuse.policy) };
       onSubmit({
         content,
         config,
@@ -650,7 +571,6 @@ function StandaloneComposerImpl({
         questionNotebookReferences: selectedQuestionEntries.map((e) => e.id),
         persona: selectedPersona,
         llmSelection,
-        subagentBudget: selectedAgent ? subagentBudget : null,
       });
       // An answer to the tutor's question is words only; the rest is for the next message.
       if (awaitingUserReply) return;
@@ -663,7 +583,7 @@ function StandaloneComposerImpl({
       if (!resourceReuse.policy.chat_history) setSelectedHistorySessions([]);
       if (!resourceReuse.policy.question_bank) setSelectedQuestionEntries([]);
       if (!resourceReuse.policy.persona) setSelectedPersona(null);
-      applyKnowledgeBases(retainedKnowledgeBases(effectiveKnowledgeBases, agentNameSet, resourceReuse.policy));
+      applyKnowledgeBases(retainedKnowledgeBases(effectiveKnowledgeBases, resourceReuse.policy));
       if (onResourceSelectionChange) {
         const current = resourceSelection ?? { skills: [], mcp: [] };
         onResourceSelectionChange({
@@ -673,7 +593,7 @@ function StandaloneComposerImpl({
       }
     },
     [
-      resourceReuse, applyKnowledgeBases, agentNameSet, onResourceSelectionChange, resourceSelection,
+      resourceReuse, applyKnowledgeBases, onResourceSelectionChange, resourceSelection,
       attachments,
       awaitingUserReply,
       isStreaming,
@@ -682,12 +602,10 @@ function StandaloneComposerImpl({
       onSubmit,
       researchConfig,
       researchValidation.valid,
-      selectedAgent,
       selectedHistorySessions,
       effectiveKnowledgeBases,
       selectedPersona,
       selectedQuestionEntries,
-      subagentBudget,
     ],
   );
 
@@ -739,11 +657,6 @@ function StandaloneComposerImpl({
         attachmentError={attachmentError}
         activeCap={activeCap}
         knowledgeBases={effectiveKbOptions}
-        connectedAgents={agentOptions}
-        selectedAgent={selectedAgent}
-        onSelectAgent={agentControls ? handleSelectAgent : undefined}
-        subagentBudget={subagentBudget}
-        onSubagentBudgetChange={setSubagentBudget}
         personaSelection={personaSelection}
         onPersonaSelectionChange={onPersonaSelectionChange}
         resourceCatalog={resourceCatalog}
@@ -760,7 +673,7 @@ function StandaloneComposerImpl({
         selectedAgentSessions={[]}
         selectedQuestionEntries={selectedQuestionEntries}
         selectedPersona={selectedPersona}
-        selectedKnowledgeBases={isLearningMode ? [] : selectedKbOnly}
+        selectedKnowledgeBases={isLearningMode ? [] : selectedKnowledgeBases}
         isStreaming={isStreaming}
         awaitingUserReply={awaitingUserReply}
         capabilityNeedsConfig={capabilityNeedsConfig}
@@ -792,7 +705,6 @@ function StandaloneComposerImpl({
         onSelectCapability={selectCapability}
         showCapabilityChip={showCapabilityChip}
         docked={docked}
-        trayEnd={trayEnd}
         gradus={gradus}
         onCancelStreaming={onCancelStreaming}
         prefillInputRef={prefillInputRef}

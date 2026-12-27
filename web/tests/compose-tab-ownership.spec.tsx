@@ -254,9 +254,6 @@ beforeEach(() => {
     if (req.pathname === "/api/llm/options" && req.method === "GET") {
       return jsonResponse({ options: [] });
     }
-    if (req.pathname === "/api/settings/subagents" && req.method === "GET") {
-      return jsonResponse({ subagents: [] });
-    }
     return undefined;
   });
 });

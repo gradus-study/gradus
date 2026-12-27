@@ -60,7 +60,6 @@ export function KnowledgeBaseCrumb({ id, label, bare }: CrumbProps) {
   const load = useCallback(
     async (): Promise<CrumbItem[]> =>
       (await listKnowledgeBases())
-        .filter(kb => kb.metadata?.type !== 'subagent')
         .map(kb => ({ id: kb.name, label: kb.name, href: knowledgeBaseRoute(kb.name) })),
     []
   )
