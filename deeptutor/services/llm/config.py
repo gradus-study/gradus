@@ -67,7 +67,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 def _is_openai_compatible(binding: str | None, api_format: str = "auto") -> bool:
     canonical = canonical_provider_name(binding) or (binding or "").strip().lower()
     spec = find_by_name(canonical)
-    if not spec or spec.is_oauth:
+    if not spec:
         return False
     return effective_backend(spec, api_format) in {"openai_compat", "azure_openai"}
 

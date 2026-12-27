@@ -382,19 +382,8 @@ class AgenticLoopPipeline:
         return max(1, self._max_rounds)
 
     def effective_max_rounds(self, context: UnifiedContext) -> int:
-        """Round budget for this turn, lifted to satisfy any capability minimum.
-
-        A capability that needs guaranteed loop headroom — the subagent
-        capability, which must allow its full consult budget plus a finishing
-        round — sets ``context.runtime.min_loop_rounds``; the loop honours
-        the larger of that and the configured budget. A generic seam (like
-        solve's ``solve_max_replans``) so the loop stays capability-agnostic.
-        """
-        try:
-            floor = int(context.runtime.min_loop_rounds or 0)
-        except (TypeError, ValueError):
-            floor = 0
-        return max(self.max_rounds, floor)
+        """Round budget for this turn."""
+        return self.max_rounds
 
     @property
     def exploring_max_tokens(self) -> int:
@@ -1387,20 +1376,6 @@ class AgenticLoopPipeline:
                 trace_role="retrieve",
                 trace_group="retrieve",
                 query=str(tool_args.get("query", "") or ""),
-            )
-        # The remaining entries are pure label/call_kind customisation: every
-        # tool now gets an event_sink and a call_state unconditionally
-        # (``execute_tool_call``), so a long-running tool no longer has to pose
-        # as a retrieval to stream its progress. What it still needs from here
-        # is the call_kind the frontend renders it by.
-        # consult_subagent drives a live local agent; the frontend keys its
-        # in-place transcript row off this call_kind.
-        if tool_name == "consult_subagent":
-            return derive_trace_metadata(
-                tool_meta,
-                label=self._t("labels.consult_subagent", default="Consult agent"),
-                call_kind="subagent_consult",
-                query=str(tool_args.get("question", "") or ""),
             )
         return None
 

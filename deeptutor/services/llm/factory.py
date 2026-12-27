@@ -738,21 +738,6 @@ async def fetch_models(
     api_key: str | None = None,
     api_format: str = "auto",
 ) -> list[str]:
-    if canonical_provider_name(binding) == "github_copilot":
-        from deeptutor.services.github_copilot_auth import list_github_copilot_models
-
-        return await list_github_copilot_models()
-
-    if canonical_provider_name(binding) == "codebuddy":
-        from .provider_core.codebuddy_models import fetch_codebuddy_models
-
-        return await fetch_codebuddy_models(api_key)
-
-    if canonical_provider_name(binding) == "claude_code":
-        from .provider_core.claude_code_provider import fetch_claude_code_models
-
-        return await fetch_claude_code_models()
-
     if is_local_llm_server(base_url):
         from . import local_provider
 
@@ -771,7 +756,7 @@ def _build_api_provider_presets() -> dict[str, ApiProviderPreset]:
         presets[spec.name] = {
             "name": spec.label,
             "base_url": spec.default_api_base,
-            "requires_key": not spec.is_oauth,
+            "requires_key": True,
             "models": [],
             "binding": spec.name,
         }

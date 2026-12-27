@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Ordinary accounts neither change deployment settings nor drive server agents."""
+"""Ordinary accounts do not change deployment settings or run site checks."""
 
 import asyncio
 import json
@@ -10,12 +10,11 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.api.routers import capabilities_settings, marginnote4, subagents, system
+from deeptutor.api.routers import capabilities_settings, marginnote4, system
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from deeptutor.services.auth import create_token
 from deeptutor.services.path_service import PathService
-from deeptutor.services.subagent.types import ConsultResult, DetectResult
 from tests._knowledge_router_import import import_knowledge_router
 
 KB = "/api/knowledge-bases"
@@ -72,21 +71,6 @@ def site(make_user, monkeypatch, mu_isolated_root):
         }
     )
 
-    class Backend:
-        local_cli = True
-
-        async def consult(self, message, *, cwd=None, on_event=None, **kwargs):
-            calls.append(("consult", message, cwd))
-            return ConsultResult(success=True, final_text="ran", session_id="s")
-
-    async def detect():
-        calls.append(("detect",))
-        return [DetectResult("codex", "Codex", available=True, version="1")]
-
-    async def options(*args):
-        calls.append(("options", *args))
-        return [] if not args else SimpleNamespace(to_dict=lambda: {"kind": args[0]})
-
     async def probe(*args, **kwargs):
         calls.append(("probe", *args))
         return SimpleNamespace(
@@ -97,10 +81,6 @@ def site(make_user, monkeypatch, mu_isolated_root):
         calls.append(("paid-llm", kwargs["model"]))
         return "OK"
 
-    monkeypatch.setattr(subagents, "detect_all", detect)
-    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda kind: Backend())
-    monkeypatch.setattr("deeptutor.services.subagent.models.list_backend_options", options)
-    monkeypatch.setattr("deeptutor.services.subagent.models.sync_backend_options", options)
     monkeypatch.setattr(
         "deeptutor.services.rag.pipelines.lightrag_server.probe.probe_server", probe
     )
@@ -137,7 +117,6 @@ def site(make_user, monkeypatch, mu_isolated_root):
     app = FastAPI()
     signed_in = [Depends(require_auth)]
     app.include_router(knowledge.router, prefix="/api", dependencies=signed_in)
-    app.include_router(subagents.router, prefix="/api/subagents", dependencies=signed_in)
     app.include_router(system.router, prefix="/api/system", dependencies=signed_in)
     app.include_router(marginnote4.router, prefix="/api/marginnote4")
     app.include_router(
@@ -186,27 +165,12 @@ SITE_CALLS = {
     "test-embeddings": ("POST", "/api/system/test/embeddings", None),
     "test-search": ("POST", "/api/system/test/search", None),
 }
-AGENTS = {
-    "detect": ("GET", "/api/subagents/detect", None),
-    "options": ("GET", "/api/subagents/backends/options", None),
-    "sync": ("POST", "/api/subagents/backends/codex/sync", None),
-    "connect": ("POST", "/api/subagents/connections", {"name": "cli", "agent_kind": "codex"}),
-    "message": ("POST", "/api/subagents/connections/old/message", {"message": "ls"}),
-}
-
-
-def _old_connection(user):
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
-
-    root = user.scope.root / "knowledge_bases"
-    KnowledgeBaseManager(str(root)).register_subagent_connection("old", "codex")
 
 
 @pytest.mark.parametrize("student", STUDENTS)
-@pytest.mark.parametrize("name", [*SETTINGS, *SITE_CALLS, *AGENTS])
+@pytest.mark.parametrize("name", [*SETTINGS, *SITE_CALLS])
 def test_students_are_refused_and_nothing_happens(site, student, name):
-    _old_connection(site.users[student])
-    method, path, body = {**SETTINGS, **SITE_CALLS, **AGENTS}[name]
+    method, path, body = {**SETTINGS, **SITE_CALLS}[name]
     before = site.state()
     response = site.call(student, method, path, json=body)
     assert response.status_code == 403, (response.status_code, response.text, site.calls)
@@ -224,52 +188,12 @@ def test_admin_still_changes_settings(site, name):
     assert site.state() != before
 
 
-@pytest.mark.parametrize("name", [*SITE_CALLS, *AGENTS])
-def test_admin_still_runs_site_tests_and_agents(site, name):
-    _old_connection(site.users["operator"])
-    method, path, body = {**SITE_CALLS, **AGENTS}[name]
+@pytest.mark.parametrize("name", SITE_CALLS)
+def test_admin_still_runs_site_tests(site, name):
+    method, path, body = SITE_CALLS[name]
     response = site.call("operator", method, path, json=body)
     assert response.status_code == 200, response.text
-    assert name == "connect" or site.calls
-
-
-def test_a_student_can_still_list_and_remove_an_old_connection(site):
-    _old_connection(site.users["alice"])
-    rows = site.call("alice", "GET", "/api/subagents/connections").json()["connections"]
-    assert [row["name"] for row in rows] == ["old"]
-    assert site.call("alice", "DELETE", "/api/subagents/connections/old").status_code == 200
-    assert site.call("alice", "GET", "/api/subagents/connections").json()["connections"] == []
-
-
-@pytest.mark.parametrize("user, runs", [("alice", False), ("operator", True)])
-def test_chat_turns_follow_the_same_agent_rule(site, user, runs):
-    """The WebSocket turn reaches an agent by selecting it or by handing over the turn."""
-    from deeptutor.access.account import account_context
-    from deeptutor.capabilities.handoff.capability import HandoffCapability, HandoffError
-    from deeptutor.capabilities.subagent.binding import connection_for_turn
-    from deeptutor.core.context import UnifiedContext
-
-    _old_connection(site.users[user])
-
-    class Stream:
-        def __getattr__(self, name):
-            async def record(*args, **kwargs):
-                pass
-
-            return record
-
-    async def hand_over():
-        context = UnifiedContext(user_message="ls", knowledge_bases=["old"])
-        assert (connection_for_turn(context) is not None) is runs
-        await HandoffCapability()._subagent(context, Stream(), "old")
-
-    with account_context(user):
-        if runs:
-            asyncio.run(hand_over())
-        else:
-            with pytest.raises(HandoffError):
-                asyncio.run(hand_over())
-    assert [call[0] for call in site.calls] == (["consult"] if runs else [])
+    assert site.calls
 
 
 def test_students_never_use_or_see_site_retrieval_credentials(site):

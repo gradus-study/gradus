@@ -451,8 +451,8 @@ class TurnRequestPreparer:
             try:
                 # Personal (owner-bound) profiles live in the user's own
                 # catalog, so validating against the shared one alone would
-                # reject a Codex model the user signed in for themselves —
-                # the same merge the resolution path performs (#781).
+                # reject the user's own model — the same merge the
+                # resolution path performs.
                 apply_llm_selection_to_catalog(
                     merge_personal_llm_profiles(get_model_catalog_service().load()),
                     LLMSelection.from_payload(llm_selection),

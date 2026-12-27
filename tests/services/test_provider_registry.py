@@ -138,10 +138,6 @@ def test_opper_provider_lookup_and_base_detection() -> None:
     assert find_gateway(api_base="https://llm.copper.example/v1") is None
 
 
-def test_openai_codex_is_not_detected_from_api_base() -> None:
-    assert find_gateway(api_base="https://codex.example.com/v1") is None
-
-
 def test_llama_cpp_detection_requires_loopback_host_and_port_8080() -> None:
     assert find_gateway(api_base="http://localhost:8080/v1").name == "llama_cpp"
     assert find_gateway(api_base="http://127.0.0.1:8080/v1").name == "llama_cpp"
@@ -174,22 +170,6 @@ def test_explicit_openai_binding_survives_8080_reverse_proxy() -> None:
     assert selected.name == "openai"
     assert factory_selected.name == "openai"
     assert supports_tools(selected.name, "gpt-4o-mini")
-
-
-def test_openai_codex_provider_is_oauth_backed() -> None:
-    spec = find_by_name("openai_codex")
-
-    assert spec is not None
-    assert spec.auth_mode == "oauth"
-    assert spec.env_key == ""
-
-
-def test_github_copilot_is_oauth_backed() -> None:
-    spec = find_by_name("github_copilot")
-
-    assert spec is not None
-    assert spec.auth_mode == "oauth"
-    assert spec.env_key == ""
 
 
 def test_orcarouter_is_not_a_builtin_provider() -> None:

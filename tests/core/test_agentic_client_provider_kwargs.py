@@ -370,11 +370,8 @@ def test_agentic_kwargs_keep_temperature_for_gpt_4o(binding: str) -> None:
     assert kwargs["temperature"] == pytest.approx(0.2)
 
 
-@pytest.mark.parametrize(
-    "binding", ["custom_anthropic", "openai_codex", "codebuddy", "claude_code"]
-)
-def test_native_provider_adapters_accept_tool_calling(binding: str) -> None:
-    assert can_use_native_tool_calling(binding=binding, model="test-model") is True
+def test_native_provider_adapters_accept_tool_calling() -> None:
+    assert can_use_native_tool_calling(binding="custom_anthropic", model="test-model") is True
 
 
 def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatch) -> None:
@@ -417,44 +414,6 @@ def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatc
     assert captured["api_base"] == "https://anthropic.example/v1"
     assert captured["default_model"] == "claude-test"
     assert captured["extra_headers"] == {"X-Test": "1"}
-
-
-def test_build_openai_client_routes_oauth_backend_through_adapter(monkeypatch) -> None:
-    captured = {}
-
-    class FakeProvider:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        async def chat_stream(self, **kwargs):
-            captured["request"] = kwargs
-            return LLMResponse(content="codex answer", finish_reason="stop")
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.provider_core.OpenAICodexProvider",
-        FakeProvider,
-    )
-
-    client = build_openai_client(
-        LLMClientConfig(
-            binding="openai_codex",
-            model="openai-codex/gpt-5.5",
-            api_key="unused",
-            base_url="https://chatgpt.com/backend-api",
-        )
-    )
-
-    chunks = asyncio.run(
-        _create_and_collect(
-            client,
-            model="openai-codex/gpt-5.5",
-            messages=[{"role": "user", "content": "hello"}],
-            stream=True,
-        )
-    )
-    assert _content_of(chunks) == "codex answer"
-    assert captured["request"]["model"] == "openai-codex/gpt-5.5"
-    assert captured["default_model"] == "openai-codex/gpt-5.5"
 
 
 @pytest.mark.asyncio
@@ -500,116 +459,6 @@ async def test_build_openai_client_tries_every_api_key_after_429(monkeypatch) ->
     assert result == "ok"
     assert seen_keys == ["key-a", "key-b", "key-c"]
     await agentic_client.close_agentic_client_pool()
-
-
-def test_build_openai_client_routes_github_copilot_backend_through_adapter(monkeypatch) -> None:
-    captured = {}
-
-    class FakeProvider:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        async def chat_stream(self, **kwargs):
-            captured["request"] = kwargs
-            return LLMResponse(content="copilot answer", finish_reason="stop")
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.provider_core.GitHubCopilotProvider",
-        FakeProvider,
-    )
-
-    client = build_openai_client(
-        LLMClientConfig(
-            binding="github_copilot",
-            model="github-copilot/gpt-4.1",
-            api_key=None,
-            base_url="https://api.githubcopilot.com",
-        )
-    )
-
-    chunks = asyncio.run(
-        _create_and_collect(
-            client,
-            model="github-copilot/gpt-4.1",
-            messages=[{"role": "user", "content": "hello"}],
-            stream=True,
-        )
-    )
-    assert _content_of(chunks) == "copilot answer"
-    assert captured["request"]["model"] == "github-copilot/gpt-4.1"
-    assert captured["default_model"] == "github-copilot/gpt-4.1"
-
-
-def test_build_openai_client_routes_codebuddy_backend_through_adapter(monkeypatch) -> None:
-    captured = {}
-
-    class FakeProvider:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        async def chat_stream(self, **kwargs):
-            captured["request"] = kwargs
-            return LLMResponse(content="codebuddy answer", finish_reason="stop")
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.provider_core.codebuddy_http_provider.CodeBuddyHTTPProvider",
-        FakeProvider,
-    )
-
-    client = build_openai_client(
-        LLMClientConfig(
-            binding="codebuddy",
-            model="codebuddy/hy3",
-            api_key="sk-codebuddy",
-            base_url=None,
-        )
-    )
-
-    chunks = asyncio.run(
-        _create_and_collect(
-            client,
-            model="codebuddy/hy3",
-            messages=[{"role": "user", "content": "hello"}],
-            stream=True,
-        )
-    )
-    assert _content_of(chunks) == "codebuddy answer"
-    assert captured["request"]["model"] == "codebuddy/hy3"
-    assert captured["api_key"] == "sk-codebuddy"
-    assert captured["default_model"] == "codebuddy/hy3"
-
-
-def test_build_openai_client_routes_claude_code_backend_through_adapter(monkeypatch) -> None:
-    captured = {}
-
-    class FakeProvider:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-        async def chat_stream(self, **kwargs):
-            captured["request"] = kwargs
-            return LLMResponse(content="claude code answer", finish_reason="stop")
-
-    monkeypatch.setattr("deeptutor.services.llm.provider_core.ClaudeCodeProvider", FakeProvider)
-    client = build_openai_client(
-        LLMClientConfig(
-            binding="claude_code",
-            model="claude-code/sonnet",
-            api_key=None,
-            base_url=None,
-        )
-    )
-    chunks = asyncio.run(
-        _create_and_collect(
-            client,
-            model="claude-code/sonnet",
-            messages=[{"role": "user", "content": "hello"}],
-            stream=True,
-        )
-    )
-
-    assert _content_of(chunks) == "claude code answer"
-    assert captured["request"]["model"] == "claude-code/sonnet"
 
 
 @pytest.mark.asyncio
@@ -747,23 +596,8 @@ def test_registered_cloud_openai_compat_providers_enable_native_tools() -> None:
         assert can_use_native_tool_calling(binding=binding, model=None) is True, binding
 
 
-def test_openai_codex_backend_can_use_native_tool_calling() -> None:
-    assert (
-        can_use_native_tool_calling(
-            binding="openai_codex",
-            model="openai-codex/gpt-5.5",
-        )
-        is True
-    )
-
-
-def test_codebuddy_backend_can_use_native_tool_calling() -> None:
-    assert can_use_native_tool_calling(binding="codebuddy", model="codebuddy/hy3") is True
-
-
-def test_local_and_github_copilot_backends_stay_opted_out_of_native_tools() -> None:
+def test_local_backends_stay_opted_out_of_native_tools() -> None:
     # Local OpenAI-compatible servers have model-dependent, unreliable tool support.
-    # GitHub Copilot remains opted out until its native tool path is validated.
     for binding in (
         "ollama",
         "vllm",
@@ -771,7 +605,6 @@ def test_local_and_github_copilot_backends_stay_opted_out_of_native_tools() -> N
         "llama_cpp",
         "lemonade",
         "ovms",
-        "github_copilot",
     ):
         assert can_use_native_tool_calling(binding=binding, model=None) is False, binding
 

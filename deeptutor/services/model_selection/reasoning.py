@@ -16,9 +16,8 @@ from deeptutor.services.provider_registry import find_by_name
 def supported_reasoning_efforts(
     binding: str, model: str, *, metadata: dict[str, Any] | None = None
 ) -> list[str]:
-    """Return supported reasoning choices, preferring managed catalog metadata."""
+    """Return supported reasoning choices for a model."""
     metadata = metadata or {}
-    declared = metadata.get("codex_supported_reasoning_levels")
     capabilities = metadata.get("capabilities") or {}
     provider = binding.lower().replace("-", "_")
     provider = {
@@ -46,13 +45,6 @@ def supported_reasoning_efforts(
         )
         if mapped.get("extra_body"):
             binary_choices = ["minimal", "high"]
-    if isinstance(declared, list):
-        ordered = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive")
-        return [
-            level
-            for level in ordered
-            if level in declared and (binary_choices is None or level in binary_choices)
-        ]
     if capabilities.get("reasoning") is False:
         return []
     if binary_choices is not None:
@@ -114,7 +106,7 @@ def supported_reasoning_efforts(
             )
         ):
             levels = ["minimal", "high"]
-    elif provider in {"openai", "azure_openai", "openai_codex", "github_copilot"}:
+    elif provider in {"openai", "azure_openai"}:
         if "gpt-5.6-sol" in name:
             levels = ["none", "low", "medium", "high", "xhigh", "max"]
         elif "gpt-5" in name or "codex" in name:

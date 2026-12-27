@@ -103,7 +103,6 @@ def test_off_by_default(monkeypatch):
     client = TestClient(app)
     assert client.get("/").json() == {"message": "api"}
     assert client.get("/chat").status_code == 404
-    assert client.get("/auth/callback").status_code == 404
 
 
 def test_a_wrong_directory_stops_the_start(tmp_path, monkeypatch):
@@ -290,17 +289,6 @@ def test_build_id_is_for_signed_in_pages(client, token, site):
     assert response.headers["cache-control"] == "no-store"
     (site / "build-id.json").unlink()
     assert client.get("/build-id").status_code == 404
-
-
-def test_the_codex_callback_keeps_its_short_address(client, monkeypatch):
-    received = []
-
-    async def deliver(*args):
-        received.append(args)
-
-    monkeypatch.setattr(auth_router, "deliver_codex_oauth_callback", deliver)
-    assert client.get("/auth/callback?code=c&state=s").status_code == 200
-    assert received == [("c", "s", None)]
 
 
 @pytest.mark.parametrize("engine", ["", "typescript-native"])

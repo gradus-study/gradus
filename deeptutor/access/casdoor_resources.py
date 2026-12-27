@@ -393,14 +393,6 @@ def model_rows(principal, administrative=False):
                 bound = is_owner_bound(profile) or is_owner_bound(effective)
                 if source == "personal" and (administrative or not bound):
                     continue
-                if profile.get("managed_by") == "openai_codex_oauth":
-                    from deeptutor.services.codex_auth.service import _codex_account_binding
-                    from deeptutor.services.codex_auth.storage import CodexCredentialStore
-
-                    store = CodexCredentialStore(boundary / "user")
-                    credential = store.load_credentials()
-                    if not credential or profile.get("codex_account_binding") != _codex_account_binding(credential.account_id):
-                        continue
                 pid, mid = profile["id"], model["id"]
                 canonical = (qualify(principal, "model", pid + "/" + mid)
                              if source == "personal" else f"admin:model:{pid}/{mid}")
@@ -424,7 +416,6 @@ def model_rows(principal, administrative=False):
                         and mid == service.get("active_model_id")
                     ),
                     "reasoning_effort": model.get("reasoning_effort"),
-                    "supported_reasoning_efforts": model.get("codex_supported_reasoning_levels"),
                     **{f"declared_{key}": value for key, value in model.get("capabilities", {}).items()
                        if key in {"reasoning", "vision"} and type(value) is bool},
                 })

@@ -73,7 +73,6 @@ from deeptutor.services.llm import (
     supports_streaming,
 )
 from deeptutor.services.llm import finish_was_truncated as _finish_was_truncated
-from deeptutor.services.llm.capabilities import threads_session_id
 from deeptutor.services.llm.image_replay import deduplicate_user_images
 from deeptutor.services.llm.multimodal import (
     has_image_parts,
@@ -733,8 +732,6 @@ class AgentLoop:
             "stream": True,
             **self.pipeline._completion_kwargs(max_tokens=max_tokens),
         }
-        if threads_session_id(self.pipeline.binding):
-            kwargs["deeptutor_session_id"] = self.context.session_id
         if self.pipeline.usage is not None:
             kwargs["stream_options"] = {"include_usage": True}
         if tool_schemas:

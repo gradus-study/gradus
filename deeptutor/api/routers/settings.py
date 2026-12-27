@@ -28,12 +28,6 @@ from deeptutor.access.account import get_current_user
 from deeptutor.access.models import aallowed_llm_options
 from deeptutor.api import voice_usage
 from deeptutor.api.routers.auth import optional_auth
-from deeptutor.services.codebuddy_auth import get_codebuddy_auth_service
-from deeptutor.services.codex_auth import (
-    CodexAuthError,
-    get_codex_oauth_service,
-    reconcile_codex_catalog_update,
-)
 from deeptutor.services.config import (
     CATALOG_SECRET_MASK,
     get_config_test_runner,
@@ -328,11 +322,6 @@ class SettingsProfileImportPayload(BaseModel):
     profile: dict[str, Any]
 
 
-class CodexReasoningEffortUpdate(BaseModel):
-    model: str = Field(min_length=1)
-    reasoning_effort: str | None = None
-
-
 class FetchModelsPayload(BaseModel):
     binding: str = ""
     base_url: str = ""
@@ -557,30 +546,6 @@ def _require_settings_admin() -> None:
         )
 
 
-def _require_codex_oauth_actor() -> None:
-    """Gate the Codex OAuth lifecycle: personal, not administrative.
-
-    Every one of these endpoints acts on the *caller's own* credentials —
-    ``get_codex_oauth_service()`` resolves the store, the model catalog, and
-    the callback route from owner scope — so requiring an administrator was
-    what left ordinary users unable to use Codex at all: an owner-bound
-    profile is (correctly) never grantable, and they could not sign in for
-    themselves either (#781).
-
-    """
-    return None
-
-
-def _codex_http_exception(error: CodexAuthError) -> HTTPException:
-    return HTTPException(
-        status_code=error.http_status,
-        detail={
-            "code": error.code,
-            "message": error.public_message,
-        },
-    )
-
-
 def _provider_choices() -> dict[str, list[dict[str, Any]]]:
     """Build dropdown options for provider selection, keyed by service type."""
     from deeptutor.services.config.provider_runtime import (
@@ -604,7 +569,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
                     else s.label
                 ),
                 "base_url": s.default_api_base,
-                "auth_mode": s.auth_mode,
                 "supports_wire_api_selection": s.supports_wire_api_selection,
                 # Which protocols a profile on this vendor may pick, and the
                 # vendor endpoint each one lives at when that differs.
@@ -750,10 +714,6 @@ def _connection_targets() -> list[dict[str, Any]]:
 
     targets: list[dict[str, Any]] = []
     for spec in PROVIDERS:
-        # OAuth vendors sign in through their own flow; there is no key to
-        # share, so offering them here would promise something untrue.
-        if spec.is_oauth:
-            continue
         services: dict[str, dict[str, Any]] = {
             "llm": {
                 "provider": spec.name,
@@ -865,118 +825,6 @@ async def get_settings():
         # cannot list a task DeepTutor no longer makes — or miss a new one.
         "task_kinds": task_kind_payload(),
     }
-
-
-@router.post("/providers/openai-codex/oauth/start")
-async def start_openai_codex_oauth() -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    try:
-        return await get_codex_oauth_service().start_login()
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-@router.get("/providers/openai-codex/oauth/status")
-async def get_openai_codex_oauth_status() -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    try:
-        return get_codex_oauth_service().public_status()
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-class CodexOAuthCallbackPayload(BaseModel):
-    callback_url: str
-
-
-@router.post("/providers/openai-codex/oauth/complete")
-async def complete_openai_codex_oauth(payload: CodexOAuthCallbackPayload) -> dict[str, Any]:
-    """Finish a waiting Codex login from a callback address the user pasted.
-
-    The provider redirects the browser to a loopback listener. In Docker that
-    listener lives in the container and the published ports do not include it,
-    so the browser shows a failed page while the sign-in waits forever
-    (#1252). This is the way back in without a tunnel: the address is parsed
-    for its OAuth result and discarded, and the exchange is the same one the
-    listener would have driven.
-    """
-    _require_codex_oauth_actor()
-    try:
-        return await get_codex_oauth_service().complete_login_with_callback_url(
-            payload.callback_url
-        )
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-@router.post("/providers/openai-codex/oauth/cancel")
-async def cancel_openai_codex_oauth() -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    try:
-        return await get_codex_oauth_service().cancel_login()
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-@router.post("/providers/openai-codex/oauth/logout")
-async def logout_openai_codex_oauth() -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    try:
-        return await get_codex_oauth_service().logout()
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-@router.post("/providers/openai-codex/models/refresh")
-async def refresh_openai_codex_models() -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    try:
-        return await get_codex_oauth_service().refresh_models()
-    except CodexAuthError as exc:
-        raise _codex_http_exception(exc) from None
-
-
-@router.get("/providers/codebuddy/auth/status")
-async def get_codebuddy_auth_status() -> dict[str, Any]:
-    _require_settings_admin()
-    return await get_codebuddy_auth_service().status()
-
-
-@router.post("/providers/codebuddy/auth/start")
-async def start_codebuddy_auth() -> dict[str, Any]:
-    _require_settings_admin()
-    return await get_codebuddy_auth_service().start_login()
-
-
-@router.post("/providers/codebuddy/auth/cancel")
-async def cancel_codebuddy_auth() -> dict[str, Any]:
-    _require_settings_admin()
-    return await get_codebuddy_auth_service().cancel_login()
-
-
-@router.post("/providers/codebuddy/auth/logout")
-async def logout_codebuddy_auth() -> dict[str, Any]:
-    _require_settings_admin()
-    return await get_codebuddy_auth_service().logout()
-
-
-@router.post("/providers/openai-codex/models/reasoning-effort")
-async def update_openai_codex_reasoning_effort(
-    payload: CodexReasoningEffortUpdate,
-) -> dict[str, Any]:
-    _require_codex_oauth_actor()
-    # The codex service writes the catalog the runtime resolves against, like
-    # every other catalog write here — unbracketed, the next turn would keep
-    # the old effort until something else happened to reset the clients.
-    with _runtime_catalog_write():
-        try:
-            status_payload = await get_codex_oauth_service().set_reasoning_effort(
-                payload.model,
-                payload.reasoning_effort,
-            )
-        except CodexAuthError as exc:
-            raise _codex_http_exception(exc) from None
-    return status_payload
 
 
 @router.get("/catalog")
@@ -1253,9 +1101,8 @@ async def update_catalog(payload: CatalogPayload):
     service = get_model_catalog_service()
     current = service.load()
     restored = restore_catalog_secrets(payload.catalog, current)
-    proposed = reconcile_codex_catalog_update(current, restored)
     with _runtime_catalog_write():
-        catalog = service.save(proposed)
+        catalog = service.save(restored)
     return {"catalog": redact_catalog_secrets(catalog)}
 
 
@@ -1270,7 +1117,6 @@ async def apply_registry_edit(payload: RegistryEditPayload):
     edit = payload.model_dump(exclude_none=True)
     try:
         proposed = merge_registry_edit(current, edit)
-        proposed = reconcile_codex_catalog_update(current, proposed)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     with _runtime_catalog_write():
@@ -1298,9 +1144,8 @@ async def apply_provider_edit(payload: ProviderEditPayload):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    reconciled = reconcile_codex_catalog_update(current, proposed)
     with _runtime_catalog_write():
-        service.apply(reconciled)
+        service.apply(proposed)
     catalog = service.load()
     return {"catalog": redact_catalog_secrets(catalog)}
 
@@ -1325,9 +1170,8 @@ async def apply_catalog_service(payload: CatalogServicePayload):
             apply_llm_selection_to_catalog(restored, selection)
         except (ValueError, AttributeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    reconciled = reconcile_codex_catalog_update(current, restored)
     with _runtime_catalog_write():
-        runtime = service.apply(reconciled)
+        runtime = service.apply(restored)
     catalog = service.load()
 
     return {
@@ -1397,18 +1241,14 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
     """List selectable model IDs using the provider's own authentication.
 
     Thin HTTP surface over ``factory.fetch_models`` so the settings UI can
-    populate a model picker. Copilot uses the caller's owner-private CLI login,
-    not the profile's API key or base URL.
+    populate a model picker.
     """
     _require_settings_admin()
     from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
-    from deeptutor.services.provider_registry import canonical_provider_name
 
     base_url = (payload.base_url or "").strip()
     binding = (payload.binding or "").strip().lower() or "openai"
-    canonical = canonical_provider_name(binding)
-    is_copilot = canonical == "github_copilot"
-    if not base_url and canonical not in {"codebuddy", "claude_code"} and not is_copilot:
+    if not base_url:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="base_url is required for this provider.",
@@ -1416,9 +1256,7 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
 
     api_key = payload.api_key
     api_format = (payload.api_format or "").strip().lower()
-    if is_copilot:
-        base_url, api_key, api_format = "", None, "auto"
-    elif payload.profile_id and (api_key == CATALOG_SECRET_MASK or not api_format):
+    if payload.profile_id and (api_key == CATALOG_SECRET_MASK or not api_format):
         service = get_model_catalog_service().load().get("services", {}).get(payload.service, {})
         profile = next(
             (item for item in service.get("profiles", []) if item.get("id") == payload.profile_id),
@@ -1429,28 +1267,9 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
         if not api_format and profile:
             api_format = str(profile.get("api_format") or "")
 
-    if canonical == "claude_code":
-        from deeptutor.services.llm.provider_core.claude_code_provider import (
-            fetch_claude_code_catalog,
-        )
-
-        return {"models": await fetch_claude_code_catalog()}
-
     try:
         model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")
     except Exception as exc:  # noqa: BLE001 — surface any provider error as 502
-        if is_copilot:
-            # OAuth exceptions can contain credential-bearing URLs or responses.
-            # Never echo or log their raw text at this public HTTP boundary.
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Could not list GitHub Copilot models. "
-                    "Ask your Gradus administrator to configure GitHub Copilot access "
-                    "for this account, "
-                    "then retry. If already logged in, check Copilot access and connectivity."
-                ),
-            ) from None
         logger.exception("Failed to fetch models from %s", base_url)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

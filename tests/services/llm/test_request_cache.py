@@ -1,4 +1,3 @@
-from deeptutor.services.llm.provider_core.openai_codex_provider import _prompt_cache_key
 from deeptutor.services.llm.request_cache import compare_requests, fingerprint_request
 
 
@@ -27,16 +26,6 @@ def test_prefix_diagnostics_distinguish_append_history_tools_and_route_changes()
             "first_change"
         ]
         == "route"
-    )
-
-
-def test_codex_cache_affinity_survives_new_turns_and_tool_messages():
-    messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "question"}]
-    assert _prompt_cache_key(messages) == _prompt_cache_key(
-        [*messages, {"role": "assistant", "content": "answer"}, {"role": "user", "content": "next"}]
-    )
-    assert _prompt_cache_key(messages) != _prompt_cache_key(
-        [{"role": "system", "content": "new rules"}]
     )
 
 
