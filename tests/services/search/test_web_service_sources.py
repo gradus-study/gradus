@@ -13,10 +13,9 @@ from pydantic import SecretStr
 import pytest
 import requests
 
-from deeptutor.access.account import Unauthenticated
 import deeptutor.services.search as search_package
 from deeptutor.services.search.providers import brave
-from deeptutor.services.search.sources import _http, arxiv, github, source_for
+from deeptutor.services.search.sources import _http, arxiv, source_for
 from deeptutor.services.search.sources import zotero as zotero_source
 from deeptutor.services.search.web_service import FetchQuery, SearchQuery, WebServiceError
 from deeptutor.services.search.web_service_impl import WebServiceFacade
@@ -350,16 +349,22 @@ def test_arxiv_redirects(web, pdf):
 
 @pytest.mark.parametrize("resolves, code", [(True, "disallowed_host"), (False, "upstream_error")])
 def test_arxiv_private_address_differs_from_dns_outage(web, monkeypatch, resolves, code):
-    async def refused(*_args, **_kwargs):
-        return False, "detail"
+    from deeptutor.services.mcp.network import validate_mcp_url_async
 
-    monkeypatch.setattr(_http, "validate_mcp_url_async", refused)
+    monkeypatch.setattr(_http, "validate_mcp_url_async", validate_mcp_url_async)
     if not resolves:
 
         def lookup(*_args, **_kwargs):
             raise socket.gaierror
 
         monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    else:
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [(2, 1, 6, "", ("10.0.0.1", 0))],
+        )
+    web.answer(200, content=feed(entry("2001.00001")))
     assert fetch_code(web.service(), ref="arxiv:2001.00001") == code
     assert web.requests == []
 
@@ -692,17 +697,19 @@ def test_github_oversized_metadata_and_foreign_redirect(web):
     assert fetch_code(web.service(), ref=REPO) == "disallowed_host"
 
 
+@pytest.mark.no_account
 @pytest.mark.parametrize("is_admin", [True, False, None])
-def test_github_token_is_for_admins_only(web, monkeypatch, is_admin):
-    def current_user():
-        if is_admin is None:
-            raise Unauthenticated("no account")
-        return SimpleNamespace(is_admin=is_admin)
-
+def test_github_token_is_for_admins_only(web, monkeypatch, make_user, is_admin):
     monkeypatch.setenv("GITHUB_TOKEN", "SEKRET\n")
-    monkeypatch.setattr(github, "get_current_user", current_user)
     serve_repo(web, {"a.py": httpx.Response(200, text="ok")})
-    fetch(web.service(), url=REPO, files=["a.py"])
+    if is_admin is None:
+        fetch(web.service(), url=REPO, files=["a.py"])
+    else:
+        from deeptutor.access.account import account_context
+
+        user = make_user(f"github-{is_admin}", role="admin" if is_admin else "user")
+        with account_context(user.id):
+            fetch(web.service(), url=REPO, files=["a.py"])
     expected = "Bearer SEKRET" if is_admin else None
     assert {r.headers.get("authorization") for r in web.requests} == {expected}
 
@@ -838,20 +845,33 @@ def test_zotero_configured_follows_the_current_account():
 # --- web search ------------------------------------------------------------
 
 
-def configure_search(monkeypatch, *, provider="brave", api_key="k", status="ok", enabled=True):
-    resolved = SimpleNamespace(
-        provider=provider,
-        requested_provider=provider,
-        api_key=api_key,
-        base_url="",
-        max_results=5,
-        proxy=None,
-        status=status,
-    )
-    monkeypatch.setattr(search_package, "resolve_search_runtime_config", lambda: resolved)
-    monkeypatch.setattr(search_package, "_get_web_search_config", lambda: {"enabled": enabled})
-    monkeypatch.setattr(search_package, "_get_source_filter_settings", dict)
-    monkeypatch.setattr(search_package, "search_fallback_candidates", lambda _name: [])
+def configure_search(monkeypatch, *, provider="brave", api_key="k"):
+    from deeptutor.services.config import get_model_catalog_service
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    catalog_service = get_model_catalog_service()
+    catalog = catalog_service.load()
+    catalog["services"]["search"] = {
+        "active_profile_id": "search-test",
+        "profiles": [
+            {
+                "id": "search-test",
+                "name": "Synthetic search",
+                "provider": provider,
+                "api_key": api_key,
+                "base_url": "",
+                "proxy": "",
+                "models": [],
+            }
+        ],
+    }
+    catalog_service.save(catalog)
+
+
+def switch_search_off(monkeypatch):
+    # The switch lives in main.yaml under the installation, whose path is fixed at import.
+    monkeypatch.setattr(search_package, "_get_web_search_config", lambda: {"enabled": False})
 
 
 def brave_reply(monkeypatch, status=200, rows=(), error=None):
@@ -887,7 +907,13 @@ def test_web_search_passes_the_limit_to_the_provider(web, monkeypatch, limit, re
     [{"provider": "none"}, {"api_key": "", "status": "missing_credentials"}, {"enabled": False}],
 )
 def test_web_search_unconfigured(web, monkeypatch, config):
-    configure_search(monkeypatch, **config)
+    configure_search(
+        monkeypatch,
+        provider=config.get("provider", "brave"),
+        api_key=config.get("api_key", "k"),
+    )
+    if config.get("enabled") is False:
+        switch_search_off(monkeypatch)
     service = web.service()
     assert search_code(service, "web") == "unconfigured"
     rows = asyncio.run(service.list_sources())
@@ -895,21 +921,42 @@ def test_web_search_unconfigured(web, monkeypatch, config):
 
 
 @pytest.mark.parametrize(
-    "error_code, code",
+    "condition, code",
     [
-        ("web_search_disabled", "unconfigured"),
-        ("search_provider_not_configured", "unconfigured"),
-        ("anything_else", "upstream_error"),
+        ("disabled", "unconfigured"),
+        ("none", "unconfigured"),
+        ("provider failure", "upstream_error"),
     ],
 )
-def test_web_search_error_code_is_not_an_empty_success(web, monkeypatch, error_code, code):
-    configure_search(monkeypatch)
-    monkeypatch.setattr(
-        search_package,
-        "web_search",
-        lambda *_a, **_k: {"search_results": [], "error_code": error_code},
-    )
+def test_web_search_error_code_is_not_an_empty_success(web, monkeypatch, condition, code):
+    configure_search(monkeypatch, provider="none" if condition == "none" else "brave")
+    if condition == "disabled":
+        switch_search_off(monkeypatch)
+    elif condition == "provider failure":
+        brave_reply(monkeypatch, status=500)
     assert search_code(web.service(), "web") == code
+
+
+def test_web_search_without_a_provider_after_the_check_is_not_an_empty_success(web, monkeypatch):
+    configure_search(monkeypatch)
+    brave_reply(monkeypatch)
+    resolve = search_package.resolve_search_runtime_config
+
+    def resolve_once():
+        resolved = resolve()
+        configure_search(monkeypatch, provider="none")
+        return resolved
+
+    monkeypatch.setattr(search_package, "resolve_search_runtime_config", resolve_once)
+    assert search_code(web.service(), "web") == "unconfigured"
+
+
+def test_web_search_switched_off_after_the_check_is_not_an_empty_success(web, monkeypatch):
+    configure_search(monkeypatch)
+    brave_reply(monkeypatch)
+    switches = iter([{"enabled": True}, {"enabled": False}])
+    monkeypatch.setattr(search_package, "_get_web_search_config", lambda: next(switches))
+    assert search_code(web.service(), "web") == "unconfigured"
 
 
 @pytest.mark.parametrize("status, code", STATUS_CODES)
@@ -1042,16 +1089,34 @@ def test_plain_urls_share_one_budget_with_their_fallback(web, pdf, fake_time):
         assert (page.source_id, spent) == ("web", pytest.approx(44))
 
 
-def test_plain_url_budget_covers_a_stuck_fallback(web, fake_time, monkeypatch):
+@pytest.fixture
+def stuck_reader(monkeypatch):
+    """A page reader that hangs outside its own request limit.
+
+    Resolving a host is such a place; it blocks a thread, which fake time cannot pass.
+    """
     from deeptutor.services.search import page_reader
 
     async def stuck(*_args, **_kwargs):
         await asyncio.sleep(1000)
 
     monkeypatch.setattr(page_reader, "fetch_url_as_markdown", stuck)
+
+
+@pytest.mark.usefixtures("stuck_reader")
+def test_plain_url_budget_covers_a_stuck_fallback(web, fake_time):
     web.handler = slowly(lambda _request: httpx.Response(500), lambda _request: 10)
     _, code, spent = timed_fetch(fake_time, web.service(), url=REPO)
     assert (code, spent) == ("upstream_error", pytest.approx(45))
+
+
+def test_a_silent_page_ends_the_fallback_of_a_plain_url(web, fake_time):
+    web.handler = slowly(
+        lambda _request: httpx.Response(500),
+        lambda request: 10 if request.url.host == "api.github.com" else 1000,
+    )
+    _, code, spent = timed_fetch(fake_time, web.service(), url=REPO)
+    assert (code, spent) == ("upstream_error", pytest.approx(25))
 
 
 def test_github_home_keeps_the_readme_when_time_runs_out(web, fake_time):
@@ -1135,15 +1200,16 @@ def test_arxiv_cache_write_is_outside_the_budget(web, pdf, fake_time, monkeypatc
     assert [p.name for p in (tmp_path / "research").iterdir()] == [f"{page.sha256}.pdf"]
 
 
-def test_web_budget_covers_the_whole_read(web, fake_time, monkeypatch):
-    from deeptutor.services.search import page_reader
-
-    async def stuck(*_args, **_kwargs):
-        await asyncio.sleep(1000)
-
-    monkeypatch.setattr(page_reader, "fetch_url_as_markdown", stuck)
+@pytest.mark.usefixtures("stuck_reader")
+def test_web_budget_covers_the_whole_read(web, fake_time):
     _, code, spent = timed_fetch(fake_time, web.service(), url=PAGE_URL)
     assert (code, spent) == ("timeout", pytest.approx(45))
+
+
+def test_a_silent_page_is_given_up_after_its_own_limit(web, fake_time):
+    web.handler = slowly(lambda _request: httpx.Response(200, text="Title: slow"), lambda _r: 1000)
+    _, code, spent = timed_fetch(fake_time, web.service(), url=PAGE_URL)
+    assert (code, spent) == ("timeout", pytest.approx(15))
 
 
 def test_zotero_budget_covers_the_whole_search(web, fake_time):
