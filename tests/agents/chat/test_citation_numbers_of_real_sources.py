@@ -47,6 +47,7 @@ WEB_RESULTS = [
 @pytest.fixture(autouse=True)
 def servers(explicit_account, casdoor_models, monkeypatch) -> Iterator[OutsideServers]:
     """The site's model and web search are set up, and its connected libraries answer."""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     catalog = model_catalog()
     catalog["services"]["search"] = {
         "active_profile_id": "s",
@@ -323,39 +324,36 @@ async def test_a_later_library_keeps_the_footnotes_of_its_source_text(
     assert [row["n"] for row in rows] == [1, 2, 3, 4]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="_emitted_row_markers takes a line of the passage that opens with the next number for the "
-    "next row, so the learner's [4] leads to another book than the one the model quoted",
-)
+@pytest.mark.parametrize("provider", ["kiwix", "ima", "weknora"])
 @pytest.mark.asyncio
 async def test_a_page_of_references_does_not_take_the_number_of_the_next_row(
-    servers: OutsideServers, monkeypatch
+    servers: OutsideServers, monkeypatch, provider: str
 ) -> None:
     servers.kiwix("seed-a", ("Seed A1", "SEED-A1"), ("Seed A2", "SEED-A2"))
     references = "References\n[1] Horn, Matrix Analysis\n[2] Strang, Linear Algebra"
-    servers.kiwix("seed-b", ("Seed B1", references), ("Seed B2", "SEED-B2"))
+    references += "\n[2] Archive / Seed B2\n[2] Seed B2"
+    getattr(servers, provider)("seed-b", ("Seed B1", references), ("Seed B2", "SEED-B2"))
     model = ScriptedModel()
 
     rows = await ask(model, monkeypatch, "seed-a", "seed-b")
 
     assert [row["n"] for row in rows] == [1, 2, 3, 4]
     seed = model.seed()
-    assert "Strang, Linear Algebra" in seed
     number = number_shown_for(seed, "SEED-B2")
     if number != 4 or "[2] Strang, Linear Algebra" not in seed:
         pytest.fail(f"the model reads [{number}] for the row that the learner sees as 4")
+    assert references in seed
 
 
+@pytest.mark.parametrize("body_number", [2, 3])
 @pytest.mark.asyncio
 async def test_rows_cut_away_by_the_budget_are_not_listed(
-    servers: OutsideServers, monkeypatch
+    servers: OutsideServers, monkeypatch, body_number: int
 ) -> None:
-    """``[3]`` opens a line of the first passage; it is source text, not a row."""
+    """A numbered line of the first passage is source text, not another row."""
     servers.kiwix(
         "seed-long",
-        ("LONG-FIRST", "opening\n[3] " + "x" * (KB_SEED_CHARS_PER_KB + 200)),
+        ("LONG-FIRST", f"opening\n[{body_number}] " + "x" * (KB_SEED_CHARS_PER_KB + 200)),
         ("SECOND-ROW", "SECOND-BODY"),
         ("THIRD-ROW", "THIRD-BODY"),
     )
@@ -368,7 +366,7 @@ async def test_rows_cut_away_by_the_budget_are_not_listed(
     assert [(row["title"], row["n"]) for row in rows] == [("LONG-FIRST", 1), ("Seed B1", 2)]
     seed = model.seed()
     assert number_shown_for(seed, "LONG-FIRST") == 1 and number_shown_for(seed, "SEED-B1") == 2
-    assert "\n[3] xxx" in seed and "xxx\n...[truncated]" in seed
+    assert f"\n[{body_number}] xxx" in seed and "xxx\n...[truncated]" in seed
     assert "SECOND-BODY" not in seed and "THIRD-BODY" not in seed
 
 
