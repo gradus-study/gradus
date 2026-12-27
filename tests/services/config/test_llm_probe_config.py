@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import textwrap
+import threading
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 import yaml
 
@@ -112,143 +116,57 @@ def _patch_project_root(tmp_path: Path, monkeypatch):
 class TestLlmProbeUsesAgentsYaml:
     """End-to-end: ConfigTestRunner._test_llm reads max_tokens from agents.yaml."""
 
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_patch_project_root")
-    async def test_probe_passes_configured_max_tokens(self, monkeypatch):
-        from deeptutor.services import llm as llm_module
-        from deeptutor.services.config import test_runner as test_runner_module
-        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
-        from deeptutor.services.llm import factory as llm_factory
+    @pytest.fixture
+    def llm_probe_http(self):
+        requests = []
 
-        captured_kwargs: dict[str, Any] = {}
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.endswith("/models"):
+                    payload = {"data": [{"id": "gpt-4o-mini", "context_window": 128000}]}
+                    self._respond(payload)
+                    return
+                self.send_error(404)
 
-        async def _fake_llm_complete(_config, **kwargs):
-            captured_kwargs.update(kwargs)
-            captured_kwargs["config"] = _config
-            return "OK I am gpt-4o-mini"
+            def do_POST(self):
+                length = int(self.headers.get("content-length", "0"))
+                body = self.rfile.read(length)
+                requests.append(
+                    httpx.Request(
+                        "POST",
+                        f"http://127.0.0.1:{server.server_port}{self.path}",
+                        content=body,
+                        headers=dict(self.headers),
+                    )
+                )
+                if self.path.endswith("/responses"):
+                    payload = {
+                        "id": "response-1",
+                        "output": [
+                            {
+                                "type": "message",
+                                "content": [{"type": "output_text", "text": "OK response"}],
+                            }
+                        ],
+                    }
+                else:
+                    payload = {"choices": [{"message": {"content": "OK chat completion"}}]}
+                self._respond(payload)
 
-        monkeypatch.setattr(
-            test_runner_module,
-            "resolve_llm_runtime_config",
-            lambda catalog, **kwargs: _stub_resolved_llm(),
-        )
-        monkeypatch.setattr(
-            test_runner_module,
-            "detect_context_window",
-            _stub_context_window_detection,
-        )
-        monkeypatch.setattr(llm_module, "get_token_limit_kwargs", _real_get_token_limit_kwargs)
-        monkeypatch.setattr(llm_factory, "complete_with_config", _fake_llm_complete)
-        monkeypatch.setattr(llm_module, "clear_llm_config_cache", lambda: None)
+            def _respond(self, payload):
+                content = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
 
-        runner = ConfigTestRunner()
-        run = TestRun(id="test-llm-probe", service="llm")
-        await runner._test_llm(run, catalog={})
+            def log_message(self, *_args):
+                return
 
-        assert (
-            captured_kwargs.get("max_tokens") == 768
-            or captured_kwargs.get("max_completion_tokens") == 768
-        )
-        assert any(
-            "Basic LLM completion succeeded" in str(event.get("message", ""))
-            for event in run.events
-        )
-
-    @pytest.mark.asyncio
-    async def test_probe_defaults_when_no_diagnostics_section(self, tmp_path, monkeypatch):
-        """When diagnostics section is absent, falls back to get_agent_params default (4096)."""
-        project_root = _write_agents_yaml(tmp_path, {"capabilities": {}})
-        monkeypatch.setattr(loader_module, "PROJECT_ROOT", project_root)
-
-        from deeptutor.services import llm as llm_module
-        from deeptutor.services.config import test_runner as test_runner_module
-        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
-        from deeptutor.services.llm import factory as llm_factory
-
-        captured_kwargs: dict[str, Any] = {}
-
-        async def _fake_llm_complete(_config, **kwargs):
-            captured_kwargs.update(kwargs)
-            captured_kwargs["config"] = _config
-            return "OK I am gpt-4o-mini"
-
-        monkeypatch.setattr(
-            test_runner_module,
-            "resolve_llm_runtime_config",
-            lambda catalog, **kwargs: _stub_resolved_llm(),
-        )
-        monkeypatch.setattr(
-            test_runner_module,
-            "detect_context_window",
-            _stub_context_window_detection,
-        )
-        monkeypatch.setattr(llm_module, "get_token_limit_kwargs", _real_get_token_limit_kwargs)
-        monkeypatch.setattr(llm_factory, "complete_with_config", _fake_llm_complete)
-        monkeypatch.setattr(llm_module, "clear_llm_config_cache", lambda: None)
-
-        runner = ConfigTestRunner()
-        run = TestRun(id="test-llm-probe-default", service="llm")
-        await runner._test_llm(run, catalog={})
-
-        assert (
-            captured_kwargs.get("max_tokens") == 4096
-            or captured_kwargs.get("max_completion_tokens") == 4096
-        )
-
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_patch_project_root")
-    async def test_probe_passes_runtime_api_version_and_reasoning_effort(self, monkeypatch):
-        from deeptutor.services import llm as llm_module
-        from deeptutor.services.config import test_runner as test_runner_module
-        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
-        from deeptutor.services.llm import factory as llm_factory
-
-        captured_kwargs: dict[str, Any] = {}
-
-        async def _fake_llm_complete(_config, **kwargs):
-            captured_kwargs.update(kwargs)
-            captured_kwargs["config"] = _config
-            return "OK I am a reasoning model"
-
-        monkeypatch.setattr(
-            test_runner_module,
-            "resolve_llm_runtime_config",
-            lambda catalog, **kwargs: _stub_resolved_llm(
-                api_version="2026-05-01",
-                api_format="openai_responses",
-                wire_api="responses",
-                reasoning_effort="high",
-            ),
-        )
-        monkeypatch.setattr(
-            test_runner_module,
-            "detect_context_window",
-            _stub_context_window_detection,
-        )
-        monkeypatch.setattr(llm_module, "get_token_limit_kwargs", _real_get_token_limit_kwargs)
-        monkeypatch.setattr(llm_factory, "complete_with_config", _fake_llm_complete)
-        monkeypatch.setattr(llm_module, "clear_llm_config_cache", lambda: None)
-
-        runner = ConfigTestRunner()
-        run = TestRun(id="test-llm-probe-runtime-fields", service="llm")
-        await runner._test_llm(run, catalog={})
-
-        assert captured_kwargs["config"].api_version == "2026-05-01"
-        assert captured_kwargs["config"].reasoning_effort == "high"
-        assert captured_kwargs["config"].api_format == "openai_responses"
-        assert captured_kwargs["config"].wire_api == "responses"
-
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_patch_project_root")
-    async def test_probe_reports_detected_context_window_without_persisting_catalog(
-        self, tmp_path, monkeypatch
-    ):
-        from deeptutor.services import llm as llm_module
-        from deeptutor.services.config import test_runner as test_runner_module
-        from deeptutor.services.config.model_catalog import ModelCatalogService
-        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
-        from deeptutor.services.llm import factory as llm_factory
-
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
         catalog = {
             "version": 1,
             "services": {
@@ -258,54 +176,99 @@ class TestLlmProbeUsesAgentsYaml:
                     "profiles": [
                         {
                             "id": "llm-p",
-                            "name": "LLM",
+                            "name": "Synthetic LLM",
                             "binding": "openai",
-                            "base_url": "https://api.example.com/v1",
-                            "api_key": "sk-test",
-                            "api_version": "",
-                            "extra_headers": {},
+                            "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                            "api_key": "synthetic-llm-key",
+                            "api_format": "chat_completions",
                             "models": [
                                 {
                                     "id": "llm-m",
-                                    "name": "GPT",
+                                    "name": "Synthetic GPT",
                                     "model": "gpt-4o-mini",
                                 }
                             ],
                         }
                     ],
-                },
-                "embedding": {
-                    "active_profile_id": None,
-                    "active_model_id": None,
-                    "profiles": [],
-                },
-                "search": {"active_profile_id": None, "profiles": []},
+                }
             },
         }
+        yield catalog, requests
+        server.shutdown()
+        thread.join()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_patch_project_root")
+    async def test_probe_passes_configured_max_tokens(self, llm_probe_http):
+        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
+
+        catalog, requests = llm_probe_http
+        runner = ConfigTestRunner()
+        run = TestRun(id="test-llm-probe", service="llm")
+        await runner._test_llm(run, catalog=catalog)
+
+        [request] = requests
+        body = json.loads(request.content)
+        assert request.url.path.endswith("/chat/completions")
+        assert body.get("max_tokens", body.get("max_completion_tokens")) == 768
+        assert body["messages"][0]["content"] == "This is a connection test. Respond briefly."
+        assert any(
+            "Basic LLM completion succeeded" in str(event.get("message", ""))
+            for event in run.events
+        )
+
+    @pytest.mark.asyncio
+    async def test_probe_defaults_when_no_diagnostics_section(
+        self, tmp_path, monkeypatch, llm_probe_http
+    ):
+        """When diagnostics section is absent, falls back to get_agent_params default (4096)."""
+        project_root = _write_agents_yaml(tmp_path, {"capabilities": {}})
+        monkeypatch.setattr(loader_module, "PROJECT_ROOT", project_root)
+
+        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
+
+        catalog, requests = llm_probe_http
+        runner = ConfigTestRunner()
+        run = TestRun(id="test-llm-probe-default", service="llm")
+        await runner._test_llm(run, catalog=catalog)
+
+        [request] = requests
+        body = json.loads(request.content)
+        assert body.get("max_tokens", body.get("max_completion_tokens")) == 4096
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_patch_project_root")
+    async def test_probe_passes_runtime_api_version_and_reasoning_effort(self, llm_probe_http):
+        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
+
+        catalog, requests = llm_probe_http
+        profile = catalog["services"]["llm"]["profiles"][0]
+        profile["api_version"] = "2026-05-01"
+        profile["api_format"] = "responses"
+        profile["models"][0]["reasoning_effort"] = "high"
+        runner = ConfigTestRunner()
+        run = TestRun(id="test-llm-probe-runtime-fields", service="llm")
+        await runner._test_llm(run, catalog=catalog)
+
+        [request] = requests
+        body = json.loads(request.content)
+        # An API version selects the Azure-style path.
+        assert request.url.path == "/v1/openai/v1/responses"
+        assert body["reasoning"] == {"effort": "high"}
+        assert body["max_output_tokens"] == 768
+        assert any("Basic LLM completion succeeded" in event["message"] for event in run.events)
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_patch_project_root")
+    async def test_probe_reports_detected_context_window_without_persisting_catalog(
+        self, tmp_path, llm_probe_http
+    ):
+        from deeptutor.services.config.model_catalog import ModelCatalogService
+        from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
+
+        catalog, _ = llm_probe_http
         service = ModelCatalogService(path=tmp_path / "model_catalog.json")
         service.save(catalog)
-
-        async def _fake_llm_complete(_config, **_kwargs):
-            return "OK I am gpt-4o-mini"
-
-        monkeypatch.setattr(
-            test_runner_module,
-            "get_model_catalog_service",
-            lambda: service,
-        )
-        monkeypatch.setattr(
-            test_runner_module,
-            "resolve_llm_runtime_config",
-            lambda catalog, **kwargs: _stub_resolved_llm(),
-        )
-        monkeypatch.setattr(
-            test_runner_module,
-            "detect_context_window",
-            _stub_metadata_context_window_detection,
-        )
-        monkeypatch.setattr(llm_module, "get_token_limit_kwargs", _real_get_token_limit_kwargs)
-        monkeypatch.setattr(llm_factory, "complete_with_config", _fake_llm_complete)
-        monkeypatch.setattr(llm_module, "clear_llm_config_cache", lambda: None)
 
         runner = ConfigTestRunner()
         run = TestRun(id="test-llm-context-window", service="llm")
@@ -319,67 +282,5 @@ class TestLlmProbeUsesAgentsYaml:
         context_event = next(event for event in run.events if event["type"] == "context_window")
         assert context_event["context_window"] == 128000
         assert context_event["source"] == "metadata"
-        assert context_event["detected_at"] == "2026-04-24T08:00:00+00:00"
+        assert datetime.fromisoformat(context_event["detected_at"]).tzinfo is not None
         assert not any(event["type"] == "catalog" for event in run.events)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _stub_resolved_llm(**overrides: Any):
-    """Return a minimal resolved LLM config stub."""
-    from deeptutor.services.config.provider_runtime import ResolvedLLMConfig
-
-    values = {
-        "model": "gpt-4o-mini",
-        "api_key": "sk-test",
-        "base_url": "https://api.example.com/v1",
-        "effective_url": "https://api.example.com/v1",
-        "binding": "openai",
-        "provider_name": "openai",
-        "provider_mode": "standard",
-        "api_version": "",
-        "extra_headers": {},
-        "reasoning_effort": None,
-    }
-    values.update(overrides)
-    return ResolvedLLMConfig(
-        **values,
-    )
-
-
-def _real_get_token_limit_kwargs(model: str, max_tokens: int) -> dict[str, int]:
-    """Inline reimplementation to avoid importing the full LLM stack in tests."""
-    from deeptutor.services.llm.config import uses_max_completion_tokens
-
-    if uses_max_completion_tokens(model):
-        return {"max_completion_tokens": max_tokens}
-    return {"max_tokens": max_tokens}
-
-
-async def _stub_context_window_detection(*_args, **_kwargs):
-    from deeptutor.services.config.context_window_detection import (
-        ContextWindowDetectionResult,
-    )
-
-    return ContextWindowDetectionResult(
-        context_window=65536,
-        source="default",
-        detail="stub",
-        detected_at="2026-04-24T00:00:00+00:00",
-    )
-
-
-async def _stub_metadata_context_window_detection(*_args, **_kwargs):
-    from deeptutor.services.config.context_window_detection import (
-        ContextWindowDetectionResult,
-    )
-
-    return ContextWindowDetectionResult(
-        context_window=128000,
-        source="metadata",
-        detail="stub",
-        detected_at="2026-04-24T08:00:00+00:00",
-    )

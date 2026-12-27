@@ -7,7 +7,6 @@ import ast
 import io
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 import wave
 
@@ -20,9 +19,10 @@ from deeptutor.api import voice_usage
 from deeptutor.api.routers import voice as voice_router
 from deeptutor.services import voice as voice_service
 from deeptutor.services.config import provider_runtime
-from deeptutor.services.voice import VoiceProviderError, failures
+from deeptutor.services.config.model_catalog import get_model_catalog_service
+from deeptutor.services.voice import failures
 from deeptutor.services.voice.audio import FFMPEG_MISSING
-from deeptutor.services.voice.base import VoiceProviderHTTPError, VoiceProviderTimeout
+from deeptutor.services.voice.base import VoiceProviderTimeout
 from deeptutor.services.voice.config import STTConfig, TTSConfig
 
 
@@ -42,34 +42,79 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-def test_tts_returns_audio_bytes(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
+@pytest.fixture
+def speech(monkeypatch: pytest.MonkeyPatch, explicit_account):
+    catalog = {
+        "services": {
+            kind: {
+                "active_profile_id": kind,
+                "active_model_id": "model",
+                "profiles": [
+                    {
+                        "id": kind,
+                        "provider": "openai",
+                        "api_key": "synthetic-speech-key",
+                        "base_url": "https://speech.example/v1",
+                        "models": [
+                            {
+                                "id": "model",
+                                "model": model,
+                                "voice": "alloy",
+                            }
+                        ],
+                    }
+                ],
+            }
+            for kind, model in (("tts", "tts-1"), ("stt", "whisper-1"))
+        }
+    }
+    get_model_catalog_service().save(catalog)
+    requests = []
 
-    async def fake_synth(text: str, *, voice=None, response_format=None, **_: Any):
-        captured["text"] = text
-        captured["voice"] = voice
-        captured["format"] = response_format
-        return b"audio-bytes", "audio/mpeg"
+    async def respond(request):
+        if request.url.path.endswith("/transcriptions"):
+            return httpx.Response(200, json={"text": "hello world"})
+        return httpx.Response(
+            200, content=b"synthetic-audio", headers={"content-type": "audio/mpeg"}
+        )
 
-    monkeypatch.setattr(voice_router, "synthesize_speech", fake_synth)
-    resp = client.post("/api/voice/tts", json={"text": "hello", "voice": "nova"})
+    transport = httpx.MockTransport(respond)
+
+    async def send(_self, request):
+        requests.append(request)
+        return await transport.handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    app = FastAPI()
+    app.include_router(voice_router.router, prefix="/voice")
+    with TestClient(app) as speech_client:
+        yield speech_client, requests, transport
+
+
+def test_tts_returns_audio_bytes(speech) -> None:
+    client, requests, _ = speech
+    resp = client.post("/voice/tts", json={"text": "hello", "voice": "nova"})
     assert resp.status_code == 200
-    assert resp.content == b"audio-bytes"
+    assert resp.content == b"synthetic-audio"
     assert resp.headers["content-type"] == "audio/mpeg"
-    assert captured == {"text": "hello", "voice": "nova", "format": None}
+    assert resp.headers["cache-control"] == "no-store"
+    [request] = requests
+    assert str(request.url) == "https://speech.example/v1/audio/speech"
+    assert json.loads(request.content) == {
+        "model": "tts-1",
+        "input": "hello",
+        "voice": "nova",
+        "response_format": "mp3",
+    }
 
 
-def test_tts_wraps_pcm_bytes_as_browser_playable_wav(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_tts_wraps_pcm_bytes_as_browser_playable_wav(speech) -> None:
+    client, _, transport = speech
     pcm = b"\x00\x00\x01\x00" * 12
-
-    async def fake_synth(text: str, *, voice=None, response_format=None, **_: Any):
-        return pcm, "audio/pcm;rate=24000;channels=1"
-
-    monkeypatch.setattr(voice_router, "synthesize_speech", fake_synth)
-    resp = client.post("/api/voice/tts", json={"text": "hello"})
+    transport.handler = lambda request: httpx.Response(
+        200, content=pcm, headers={"content-type": "audio/pcm;rate=24000;channels=1"}
+    )
+    resp = client.post("/voice/tts", json={"text": "hello"})
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "audio/wav"
@@ -86,82 +131,35 @@ def test_tts_rejects_empty_text(client: TestClient) -> None:
     assert resp.status_code == 422  # pydantic min_length
 
 
-def test_tts_provider_error_is_502(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def boom(*_: Any, **__: Any):
-        raise VoiceProviderError("upstream down")
-
-    monkeypatch.setattr(voice_router, "synthesize_speech", boom)
-    resp = client.post("/api/voice/tts", json={"text": "hi"})
-    assert resp.status_code == 502
-    assert resp.json()["detail"] == failures.TTS_FAILED
-
-
-def test_tts_missing_config_is_400(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def no_config(*_: Any, **__: Any):
-        raise ValueError("No active TTS model is configured.")
-
-    monkeypatch.setattr(voice_router, "synthesize_speech", no_config)
-    resp = client.post("/api/voice/tts", json={"text": "hi"})
+def test_tts_missing_config_is_400(speech) -> None:
+    client, _, _ = speech
+    get_model_catalog_service().save({"services": {}})
+    resp = client.post("/voice/tts", json={"text": "hi"})
     assert resp.status_code == 400
 
 
-def test_tts_timeout_is_504_with_an_actionable_setting(client, monkeypatch) -> None:
-    async def timeout(*args, **kwargs):
-        raise VoiceProviderTimeout()
-
-    monkeypatch.setattr(voice_router, "synthesize_speech", timeout)
-    resp = client.post("/api/voice/tts", json={"text": "hello"})
-    assert resp.status_code == 504
-    assert "Request timeout (seconds)" in resp.json()["detail"]
-
-
-def test_stt_returns_text(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def fake_transcribe(
-        audio: bytes, *, filename: str, content_type: str, language=None, **kwargs
-    ):
-        captured["bytes"] = len(audio)
-        captured["filename"] = filename
-        captured["content_type"] = content_type
-        return "hello world"
-
-    monkeypatch.setattr(voice_router, "transcribe_audio", fake_transcribe)
-    resp = client.post(
-        "/api/voice/stt",
-        files={"file": ("clip.webm", b"audiobytes", "audio/webm")},
-    )
+def test_stt_returns_text(speech) -> None:
+    client, requests, _ = speech
+    resp = client.post("/voice/stt", files={"file": ("clip.webm", b"audiobytes", "audio/webm")})
     assert resp.status_code == 200
     assert resp.json() == {"text": "hello world"}
-    assert captured["filename"] == "clip.webm"
-    assert captured["bytes"] == 10
-    assert captured["content_type"] == "audio/webm"
+    [request] = requests
+    assert str(request.url) == "https://speech.example/v1/audio/transcriptions"
+    assert b"clip.webm" in request.content
+    assert b"audiobytes" in request.content
+    assert b"audio/webm" in request.content
 
 
-def test_stt_forwards_the_browser_reported_mime_verbatim(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The route reports what the client sent; the adapter owns wire shaping.
-
-    Stripping the codec parameter happens once, at the boundary that puts the
-    value on the wire (``OpenAICompatSTTAdapter._post_multipart``), so the route
-    must not normalize it a second time.
-    """
-    captured: dict[str, Any] = {}
-
-    async def fake_transcribe(
-        audio: bytes, *, filename: str, content_type: str, language=None, **kwargs
-    ):
-        captured["content_type"] = content_type
-        return "hello"
-
-    monkeypatch.setattr(voice_router, "transcribe_audio", fake_transcribe)
+def test_stt_sends_the_audio_type_without_its_codec(speech) -> None:
+    """Browsers report ``audio/webm;codecs=opus``, which this provider refuses."""
+    client, requests, _ = speech
     resp = client.post(
-        "/api/voice/stt",
+        "/voice/stt",
         files={"file": ("recording.webm", b"audiobytes", "audio/webm;codecs=opus")},
     )
     assert resp.status_code == 200
-    assert captured["content_type"] == "audio/webm;codecs=opus"
+    [request] = requests
+    assert b"Content-Type: audio/webm\r\n" in request.content
 
 
 def test_stt_rejects_empty_upload(client: TestClient) -> None:
@@ -172,51 +170,42 @@ def test_stt_rejects_empty_upload(client: TestClient) -> None:
     assert resp.status_code == 400
 
 
-def test_tts_records_one_character_usage_after_success(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_tts_records_capped_character_usage_in_the_account_audit(
+    speech, make_user, mu_isolated_root
 ) -> None:
-    recorded: list[tuple[str, str, int, str]] = []
+    from deeptutor.access.account import account_context
 
-    async def synth(*args: Any, **kwargs: Any):
-        return b"audio-bytes", "audio/mpeg"
-
-    monkeypatch.setattr(
-        voice_service, "get_tts_adapter", lambda _: SimpleNamespace(synthesize=synth)
-    )
-    monkeypatch.setattr(
-        provider_runtime,
-        "resolve_tts_runtime_config",
-        lambda **kwargs: TTSConfig(provider_name="edge", model="edge-tts", max_input_chars=5),
-    )
-    monkeypatch.setattr(voice_usage, "record_voice_usage", lambda *args: recorded.append(args))
-
-    response = client.post("/api/voice/tts", json={"text": "**hello** world"})
+    client, requests, _ = speech
+    student = make_user("voice-student", role="user")
+    with account_context(student.id):
+        response = client.post("/voice/tts", json={"text": "**hello** " + "a" * 5000})
 
     assert response.status_code == 200
-    assert recorded == [("edge", "edge-tts", 5, "char")]
+    # The formatting is gone, and the model takes at most 4096 characters.
+    assert json.loads(requests[0].content)["input"] == "hello " + "a" * 4090
+    audit = (mu_isolated_root / "data" / "system" / "audit" / "usage.jsonl").read_text()
+    record = json.loads(audit)
+    assert record["resource_id"] == "openai/tts-1"
+    assert record["extra"] == {"quantity": 4096, "unit": "char"}
 
 
-def test_tts_provider_failure_does_not_record_usage(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    recorded: list[tuple[Any, ...]] = []
+def test_tts_provider_failure_does_not_record_usage(speech, make_user, mu_isolated_root) -> None:
+    from deeptutor.access.account import account_context
 
-    async def fail(*args: Any, **kwargs: Any):
-        raise VoiceProviderError("provider unavailable")
-
-    monkeypatch.setattr(voice_router, "synthesize_speech", fail)
-    monkeypatch.setattr(voice_usage, "record_voice_usage", lambda *args: recorded.append(args))
-
-    response = client.post("/api/voice/tts", json={"text": "hello"})
-
+    client, _, transport = speech
+    transport.handler = lambda request: httpx.Response(503, json={"error": "synthetic failure"})
+    student = make_user("voice-student", role="user")
+    with account_context(student.id):
+        response = client.post("/voice/tts", json={"text": "hello"})
     assert response.status_code == 502
-    assert recorded == []
+    audit = mu_isolated_root / "data" / "system" / "audit" / "usage.jsonl"
+    assert not audit.exists()
 
 
-def test_stt_records_wav_duration_after_success(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    recorded: list[tuple[Any, ...]] = []
+def test_stt_records_wav_duration_after_success(speech, make_user, mu_isolated_root) -> None:
+    from deeptutor.access.account import account_context
+
+    client, _, _ = speech
     audio_buffer = io.BytesIO()
     with wave.open(audio_buffer, "wb") as wav:
         wav.setnchannels(1)
@@ -224,97 +213,68 @@ def test_stt_records_wav_duration_after_success(
         wav.setframerate(16000)
         wav.writeframes(b"\x00\x00" * 8000)
 
-    async def transcribe(*args: Any, **kwargs: Any) -> str:
-        return "recognized words"
-
-    monkeypatch.setattr(
-        voice_service, "get_stt_adapter", lambda _: SimpleNamespace(transcribe=transcribe)
-    )
-    monkeypatch.setattr(
-        provider_runtime,
-        "resolve_stt_runtime_config",
-        lambda **kwargs: STTConfig(provider_name="openai", model="whisper"),
-    )
-    monkeypatch.setattr(voice_usage, "record_voice_usage", lambda *args: recorded.append(args))
-
-    response = client.post(
-        "/api/voice/stt",
-        files={"file": ("clip.wav", audio_buffer.getvalue(), "audio/wav")},
-    )
+    student = make_user("voice-student", role="user")
+    with account_context(student.id):
+        response = client.post(
+            "/voice/stt",
+            files={"file": ("clip.wav", audio_buffer.getvalue(), "audio/wav")},
+        )
 
     assert response.status_code == 200
-    assert recorded == [("openai", "whisper", 0.5, "second")]
+    assert response.json() == {"text": "hello world"}
+    audit = (mu_isolated_root / "data" / "system" / "audit" / "usage.jsonl").read_text()
+    record = json.loads(audit)
+    assert record["resource_id"] == "openai/whisper-1"
+    assert record["extra"] == {"quantity": 0.5, "unit": "second"}
 
 
-def test_stt_provider_failure_does_not_record_usage(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    recorded: list[tuple[Any, ...]] = []
+def test_stt_provider_failure_does_not_record_usage(speech, make_user, mu_isolated_root) -> None:
+    from deeptutor.access.account import account_context
 
-    async def fail(*args: Any, **kwargs: Any) -> str:
-        raise VoiceProviderError("provider unavailable")
-
-    monkeypatch.setattr(voice_router, "transcribe_audio", fail)
-    monkeypatch.setattr(voice_usage, "record_voice_usage", lambda *args: recorded.append(args))
-
-    response = client.post(
-        "/api/voice/stt",
-        files={"file": ("clip.webm", b"audio-bytes", "audio/webm")},
-    )
-
+    client, _, transport = speech
+    transport.handler = lambda request: httpx.Response(503, json={"error": "synthetic failure"})
+    student = make_user("voice-student", role="user")
+    with account_context(student.id):
+        response = client.post(
+            "/voice/stt", files={"file": ("clip.webm", b"audio-bytes", "audio/webm")}
+        )
     assert response.status_code == 502
-    assert recorded == []
+    audit = mu_isolated_root / "data" / "system" / "audit" / "usage.jsonl"
+    assert not audit.exists()
 
 
 def test_usage_recording_failure_does_not_change_tts_response(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    speech, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def synth(*args: Any, **kwargs: Any):
-        return b"audio-bytes", "audio/mpeg"
-
     def fail_recording(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("accounting backend unavailable")
 
-    monkeypatch.setattr(
-        voice_service, "get_tts_adapter", lambda _: SimpleNamespace(synthesize=synth)
-    )
-    monkeypatch.setattr(
-        provider_runtime,
-        "resolve_tts_runtime_config",
-        lambda **kwargs: TTSConfig(provider_name="edge", model="edge-tts"),
-    )
-    monkeypatch.setattr(voice_usage, "current_principal", lambda: object())
+    client, _, _ = speech
     monkeypatch.setattr(voice_usage, "record_usage", fail_recording)
 
-    response = client.post("/api/voice/tts", json={"text": "private request text"})
+    response = client.post("/voice/tts", json={"text": "private request text"})
 
     assert response.status_code == 200
+    assert response.content == b"synthetic-audio"
     assert "private request text" not in caplog.text
 
 
-INTERNAL = "http://10.0.0.7:8080/v1/audio"
-KEY = "plain secret value"
-
-
-def _wrapped(message: str, cause: Exception) -> VoiceProviderError:
-    error = VoiceProviderError(message)
-    error.__cause__ = cause
-    return error
+INTERNAL = "https://speech.example/v1"
+KEY = "synthetic-speech-key"
 
 
 _BODY = f"upstream {INTERNAL} rejected {KEY} sk-live-abc123 Authorization: Bearer tok-9f8e7d"
+# Status, what a person reads for speech and for transcription, the cause in the log.
 _FAILURES = {
-    "settings": (ValueError(_BODY), 400, failures.NOT_CONFIGURED, failures.NOT_CONFIGURED),
-    "unknown": (VoiceProviderError(_BODY), 502, failures.TTS_FAILED, failures.STT_FAILED),
-    "auth": (VoiceProviderHTTPError(_BODY, status_code=401, body=_BODY), 502,
-             *["Speech authentication failed. Check the API key and its region."] * 2),
-    "wrapped-status": (_wrapped(_BODY, VoiceProviderHTTPError(_BODY, status_code=503)), 502,
-                       *["The speech provider is temporarily unavailable. Try again later."] * 2),
-    "connection": (_wrapped(_BODY, httpx.ConnectError(_BODY)), 502,
-                   failures.CANNOT_CONNECT, failures.CANNOT_CONNECT),
-    "bad-address": (httpx.InvalidURL(_BODY), 502, failures.TTS_FAILED, failures.STT_FAILED),
-    "timeout": (_wrapped(_BODY, httpx.ReadTimeout(_BODY)), None,
-                str(VoiceProviderTimeout()), failures.STT_TIMED_OUT),
+    "settings": (400, failures.NOT_CONFIGURED, failures.NOT_CONFIGURED, "ValueError"),
+    "no-result": (502, failures.TTS_FAILED, failures.STT_FAILED, "VoiceProviderError"),
+    "auth": (502, *["Speech authentication failed. Check the API key and its region."] * 2,
+             "VoiceProviderHTTPError HTTP 401"),
+    "unavailable": (502, *["The speech provider is temporarily unavailable. Try again later."] * 2,
+                    "VoiceProviderHTTPError HTTP 503"),
+    "connection": (502, failures.CANNOT_CONNECT, failures.CANNOT_CONNECT, "ConnectError"),
+    "bad-address": (502, failures.TTS_FAILED, failures.STT_FAILED, "InvalidURL"),
+    "timeout": (None, str(VoiceProviderTimeout()), failures.STT_TIMED_OUT, "ReadTimeout"),
 }  # fmt: skip
 
 
@@ -328,32 +288,46 @@ def _assert_translated(text: str) -> None:
 @pytest.mark.parametrize("endpoint", ["tts", "stt"])
 @pytest.mark.parametrize("case", _FAILURES)
 def test_failures_answer_with_fixed_text_and_log_the_cause_without_keys(
-    client, monkeypatch, caplog, endpoint, case
+    speech, caplog, endpoint, case
 ) -> None:
-    error, status, tts_text, stt_text = _FAILURES[case]
+    client, _, transport = speech
+    status, tts_text, stt_text, cause = _FAILURES[case]
+    replies = {
+        "no-result": httpx.Response(200, json={"note": _BODY} if endpoint == "stt" else None),
+        "auth": httpx.Response(401, text=_BODY),
+        "unavailable": httpx.Response(503, text=_BODY),
+    }
+    errors = {"connection": httpx.ConnectError, "timeout": httpx.ReadTimeout}
+    addresses = {
+        "connection": INTERNAL + "?token=tok-9f8e7d",
+        "bad-address": "https://speech.example:port/v1",
+    }
 
-    async def fail(*args: Any, **kwargs: Any):
-        raise error
+    def answer(request):
+        if case in errors:
+            raise errors[case](_BODY, request=request)
+        return replies[case]
 
-    adapter = SimpleNamespace(synthesize=fail, transcribe=fail)
-    monkeypatch.setattr(voice_service, f"get_{endpoint}_adapter", lambda _: adapter)
-    config = {"tts": TTSConfig, "stt": STTConfig}[endpoint](
-        model="m", api_key=KEY, base_url=INTERNAL + "?token=tok-9f8e7d"
-    )
-    monkeypatch.setattr(
-        provider_runtime, f"resolve_{endpoint}_runtime_config", lambda **kwargs: config
-    )
+    transport.handler = answer
+    catalog = get_model_catalog_service().load()
+    if case == "settings":
+        catalog["services"] = {}
+    elif case in addresses:
+        catalog["services"][endpoint]["profiles"][0]["base_url"] = addresses[case]
+    get_model_catalog_service().save(catalog)
     if endpoint == "tts":
-        response = client.post("/api/voice/tts", json={"text": "hello"})
+        response = client.post("/voice/tts", json={"text": "hello"})
     else:
         clip = {"file": ("clip.webm", b"audio", "audio/webm")}
-        response = client.post("/api/voice/stt", files=clip)
+        response = client.post("/voice/stt", files=clip)
 
     expected = tts_text if endpoint == "tts" else stt_text
     assert response.json() == {"detail": expected}
     assert response.status_code == (status or (504 if endpoint == "tts" else 502))
     _assert_translated(expected)
-    assert INTERNAL in caplog.text and type(error).__name__ in caplog.text
+    [logged] = [r.getMessage() for r in caplog.records if r.name == failures.logger.name]
+    assert cause in logged
+    assert "speech.example" in logged or case == "settings"
     for secret in (KEY, "sk-live-abc123", "tok-9f8e7d"):
         assert secret not in caplog.text
 
