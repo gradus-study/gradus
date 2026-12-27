@@ -14,7 +14,7 @@ from deeptutor.access.account import Principal
 from deeptutor.access.casdoor_translation import encode
 from deeptutor.access.entry import ResourceType
 from deeptutor.access.provisioning import MigrationWriter, ProvisioningError
-from tests.access.test_casdoor_grants import GrantCasdoor, permission, writer
+from tests.access.grant_casdoor import GrantCasdoor, permission, writer
 
 
 @pytest.fixture
