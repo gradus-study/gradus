@@ -15,6 +15,7 @@ import pytest_asyncio
 from deeptutor.services.llm.config import LLMConfig, clear_llm_config_cache
 from deeptutor.services.llm.exceptions import LLMAPIError
 from deeptutor.services.llm.factory import complete, complete_with_config, stream
+from deeptutor.services.llm.provider_core.base import LLMResponse
 from deeptutor.services.llm.provider_factory import close_runtime_provider_pool
 
 
@@ -107,8 +108,9 @@ def http_boundary(monkeypatch):
             body = responses["json"]
         return response_type(200, json=body)
 
-    import deeptutor.services.llm.provider_core.openai_compat_provider as openai_provider
     from openai import AsyncOpenAI
+
+    import deeptutor.services.llm.provider_core.openai_compat_provider as openai_provider
 
     native_openai = AsyncOpenAI
     anthropic_prepared = False
@@ -247,11 +249,13 @@ async def test_complete_with_config_uses_snapshot_without_global_resolution(
 
 
 @pytest.mark.asyncio
-async def test_complete_with_config_rejects_identity_overrides():
+async def test_complete_with_config_rejects_identity_overrides(http_boundary):
     snapshot = LLMConfig(model="snapshot-model", api_key="synthetic-key")
 
     with pytest.raises(TypeError, match="reasoning_effort"):
         await complete_with_config(snapshot, "hello", reasoning_effort="high")
+    requests, _, _, _, _ = http_boundary
+    assert requests == []
 
 
 @pytest.mark.real_llm_resolver
@@ -268,6 +272,34 @@ async def test_stream_keeps_reasoning_inside_think_markers(publish_llm_profile, 
 
     assert chunks == ["<think>", "scratchpad", "</think>"]
     assert requests[0].url.path == "/v1/chat/completions"
+
+
+@pytest.mark.asyncio
+async def test_stream_does_not_replay_reasoning_as_final_content(monkeypatch):
+    class _ReasoningOnlyProvider:
+        async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
+            await kwargs["on_reasoning_delta"]("scratchpad")
+            return LLMResponse(content="scratchpad", reasoning_content="scratchpad")
+
+    config = LLMConfig(
+        model="synthetic-model",
+        api_key="synthetic-key",
+        base_url="https://models.example.test/v1",
+        binding="openai",
+        provider_name="openai",
+        extra_headers={},
+    )
+    provider = _ReasoningOnlyProvider()
+    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: config)
+    monkeypatch.setattr(
+        "deeptutor.services.llm.factory.get_runtime_provider",
+        lambda _config: provider,
+    )
+
+    # The HTTP boundary cannot produce a provider's synthesized terminal response.
+    chunks = [chunk async for chunk in stream("hello", stream_coalesce_seconds=0)]
+
+    assert chunks == ["<think>", "scratchpad", "</think>"]
 
 
 @pytest.mark.real_llm_resolver
