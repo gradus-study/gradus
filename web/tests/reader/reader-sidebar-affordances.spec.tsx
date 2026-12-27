@@ -218,6 +218,8 @@ describe("reader citation affordances", () => {
 
 
 
+// Tests that render the reader leave its remaining pages in flight; settle
+// them while the tree is still mounted so they land inside act.
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();

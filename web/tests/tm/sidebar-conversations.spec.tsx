@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Sidebar conversations interactions.
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { chat, course, state } from '@/tests/helpers/tm-shell-state'
 import { handlers, renderShell, setupShell } from '@/tests/helpers/tm-shell-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,7 +39,10 @@ describe('Gradus sidebar', () => {
     await renderShell()
     expect(screen.getByText('Courses could not be loaded.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '极限' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+
+    state.mapFails = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText('Courses could not be loaded.')).toBeNull())
   })
 
   it('shows a busy placeholder while conversations load', async () => {
@@ -98,7 +101,9 @@ describe('Gradus sidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Chat options: 随便问问' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename chat' }), { key: 'Escape' })
+    const again = screen.getByRole('textbox', { name: 'Rename chat' })
+    fireEvent.change(again, { target: { value: '不要的标题' } })
+    fireEvent.keyDown(again, { key: 'Escape' })
     expect(handlers.onRenameSession).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,5 +1,9 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""A signed-in student, and the outside of the server: recognition, LibreOffice and the clock."""
+"""A signed-in student, and the outside of the server: recognition, LibreOffice and the clock.
+
+These tests need a POSIX system, as the server runs on: the stand-in for LibreOffice is a
+`/bin/sh` script made executable with chmod and found through a colon-separated PATH.
+"""
 
 from __future__ import annotations
 

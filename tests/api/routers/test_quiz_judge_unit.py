@@ -571,7 +571,8 @@ class TestJudgeImages:
         # A failing disk; file permissions would not stop a test run by root.
         monkeypatch.setattr(Path, "read_bytes", failing_disk)
         records = [
-            {"base64": "QUJD", "filename": "direct.jpg", "mime_type": "image/jpeg"},
+            # The type that the page states counts, not the one that the name suggests.
+            {"base64": "QUJD", "filename": "direct.png", "mime_type": "image/jpeg"},
             {"url": saved, "filename": "photo.jpg"},
             # Conversations saved before the address changed still carry the old one.
             {"url": saved.replace("/files/", "/api/"), "filename": "photo.jpg"},
