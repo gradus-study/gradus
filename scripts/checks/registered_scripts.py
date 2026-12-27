@@ -13,14 +13,16 @@ that were there before this check are handled by the remediation list.
 from __future__ import annotations
 
 import argparse
+import io
 from pathlib import Path, PurePosixPath
 import re
 import sys
+import tokenize
 
 if __package__:
-    from ._common import changed_files, default_base_ref, merge_base
+    from ._common import changed_files, default_base_ref, merge_base, without_script_comments
 else:
-    from _common import changed_files, default_base_ref, merge_base
+    from _common import changed_files, default_base_ref, merge_base, without_script_comments
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_DIRS = ("scripts/", "web/scripts/", "tutor/scripts/")
@@ -41,13 +43,45 @@ HELP = (
 END = r"(?![\w-]|\.\w)"
 
 
+# `#` starts a comment in shell, YAML and TOML at the start of a line or after a space; a
+# shebang on the first line is not one.
+HASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+
+
+def _python_code(text: str) -> str:
+    """Python with comments left out; the text as it is when it does not tokenize."""
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return HASH_COMMENT.sub("", text)
+    return tokenize.untokenize(
+        (token.type, token.string) for token in tokens if token.type != tokenize.COMMENT
+    )
+
+
+def without_comments(path: str, text: str) -> str:
+    """The text that runs: a comment that names a script does not run it."""
+    if path.endswith(".py"):
+        return _python_code(text)
+    if path.endswith((".sh", ".bash", ".yml", ".yaml", ".toml", ".ps1")):
+        shebang, rest = (text.split("\n", 1) + [""])[:2] if text.startswith("#!") else ("", text)
+        return shebang + "\n" + HASH_COMMENT.sub("", rest)
+    if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")):
+        return without_script_comments(text)
+    return text
+
+
 def references(root: Path) -> list[tuple[Path, str]]:
-    """The places that register a script, with the text they hold."""
+    """The places that register a script, with the text they hold (comments left out)."""
     places = [root / "web/package.json", root / "docs/development.md"]
     for folder in CI_DIRS:
         if (root / folder).is_dir():
             places += sorted(p for p in (root / folder).rglob("*") if p.is_file())
-    return [(p, p.read_text(encoding="utf-8", errors="replace")) for p in places if p.is_file()]
+    return [
+        (p, without_comments(p.name, p.read_text(encoding="utf-8", errors="replace")))
+        for p in places
+        if p.is_file()
+    ]
 
 
 def _spellings(path: str) -> set[str]:
@@ -90,7 +124,7 @@ def _mentions(text: str, target: str) -> bool:
     """Whether a script imports target (by module name) or names its file."""
     stem = PurePosixPath(target).stem
     name = PurePosixPath(target).name
-    if name in text:
+    if re.search(rf"(?<![\w.-]){re.escape(name)}{END}", text):
         return True
     return (
         re.search(rf"(?:\bimport\s+|\bfrom\s+\.?)(?:[\w.]+\.)?{re.escape(stem)}\b", text)
@@ -114,7 +148,7 @@ def registered(root: Path, paths: list[str]) -> dict[str, str]:
         if not (root / path).is_file():
             continue
         text = (root / path).read_text(encoding="utf-8", errors="replace")
-        texts[path] = text
+        texts[path] = without_comments(path, text)
         if is_referenced(root, path, places):
             reasons[path] = "referenced"
         elif delete_condition(text):
