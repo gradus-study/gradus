@@ -74,11 +74,11 @@ describe("ChatWorkspace navigation", () => {
     saveSession("a");
     saveSession("b");
 
-    const view = await openChat("a");
+    await openChat("a");
     await act(async () => pasteFiles("a1.jpg", "a2.jpg"));
     expect(preparing()).toBe(true);
 
-    await goTo(view, "b");
+    await goTo("b");
     expect(preparing()).toBe(false);
 
     // The old work ends while the new conversation prepares a photo of its own.
@@ -149,12 +149,12 @@ describe("ChatWorkspace navigation", () => {
       preferences: { knowledge_bases: ["algebra"] },
     });
     // Conversation b was open before, so the page can show it again at once.
-    const view = await openChat("b");
+    await openChat("b");
     server.knowledgeCheck = () =>
       new Promise<Response>((resolve) => {
         answer = (gone) => resolve(jsonResponse({}, gone ? 404 : 200));
       });
-    await goTo(view, "a");
+    await goTo("a");
     await waitFor(() => expect(answer).toBeTypeOf("function"));
 
     await act(async () => {
@@ -172,7 +172,7 @@ describe("ChatWorkspace navigation", () => {
 
   it("knows a new conversation by the same key once it is saved", async () => {
     saveSession("s2", [saved(1, "user", "Elsewhere")]);
-    const view = await openChat();
+    await openChat();
     await sendFromComposer("Why?");
     const rowOf = () => {
       const scroll = document.querySelector("[data-chat-scroll-root]") as HTMLElement;
@@ -187,7 +187,7 @@ describe("ChatWorkspace navigation", () => {
     await waitFor(() => expect(chat.state.sessionId).toBe("s1"));
     expect(rowOf()).toBe(draftRow);
 
-    await goTo(view, "s2");
+    await goTo("s2");
     const transcript = document.querySelector("[data-chat-scroll-root]") as HTMLElement;
     await within(transcript).findByText("Elsewhere");
     expect(within(transcript).queryByText("Why?")).toBeNull();
@@ -293,14 +293,14 @@ describe("ChatWorkspace navigation", () => {
     const onCourse = { preferences: { mastery_path_id: "p_calc" } };
     saveSession("chat-a", [saved(1, "user", "First")], onCourse);
     saveSession("chat-b", [saved(1, "user", "Second")], onCourse);
-    const view = await openChat("chat-a");
+    await openChat("chat-a");
     await screen.findByRole("button", { name: "Course: Calculus" });
     // Reading the next conversation takes until the test lets it.
     let release!: () => void;
     server.read = (id) =>
       id === "chat-b" ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
 
-    await goTo(view, "chat-b");
+    await goTo("chat-b");
     const lockedChip = await screen.findByRole("button", { name: "Course: Calculus" });
     expect(chat.state.sessionId).toBe("chat-a");
     expect(lockedChip).toBeDisabled();

@@ -2,7 +2,7 @@
 // The chat page as the app mounts it: the real workspace, chat state, turn client and side panel,
 // over a stand-in server. A test file replaces `next/navigation` and `next/dynamic` with the
 // boundaries in ./chat-page-route; everything else is the app's own code.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { expect, vi } from "vitest";
 
@@ -22,7 +22,7 @@ import {
 } from "@/tests/helpers/boundary";
 import { installBrowserDatabase } from "@/tests/helpers/browser-database";
 import { replaceComposerText, waitForComposerEditor } from "@/tests/helpers/composer-editor";
-import { route } from "./chat-page-route";
+import { followHistory } from "./chat-page-route";
 
 initI18n("en");
 
@@ -148,6 +148,8 @@ export const server = {
   read: (_id: string): Promise<void> => Promise.resolve(),
   threads: [] as SessionSummary[],
   courses: false,
+  /** The capabilities registered on the server. */
+  capabilities: ["chat"],
   knowledgeList: (): Answer => jsonResponse([]),
   knowledgeCheck: (ref: string): Answer => jsonResponse({ name: ref }),
   tools: (): Answer => jsonResponse({ enabled_optional_tools: [], tools: [] }),
@@ -195,7 +197,9 @@ function answer(request: RecordedFetch): Answer | undefined {
   }
   if (pathname.startsWith("/files/uploads/")) return jsonResponse({ exists: true });
   if (pathname === "/api/capabilities/registered") {
-    return jsonResponse({ capabilities: [{ id: "chat", available: true }] });
+    return jsonResponse({
+      capabilities: server.capabilities.map((id) => ({ id, available: true })),
+    });
   }
   if (pathname === "/api/settings/workspace/registrations") return jsonResponse({ workspaces: [] });
   if (pathname === "/api/settings/workspace/resources") {
@@ -236,6 +240,15 @@ function answer(request: RecordedFetch): Answer | undefined {
     );
   }
   if (pathname === "/api/sessions/capabilities") return jsonResponse({ submission_replacement: true });
+  if (pathname === "/api/sessions" && method === "GET") {
+    return jsonResponse({
+      sessions: [...server.sessions.values()].map((detail) => ({
+        id: detail.id, session_id: detail.session_id, title: detail.title,
+        created_at: detail.created_at, updated_at: detail.updated_at,
+        message_count: detail.messages.length, last_message: "",
+      })),
+    });
+  }
   if (/^\/api\/sessions\/[^/]+\/threads$/.test(pathname)) {
     return jsonResponse({ threads: server.threads });
   }
@@ -271,9 +284,8 @@ export function setupChatPage() {
   invalidateEnabledOptionalToolsCache();
   localStorage.clear();
   sessionStorage.clear();
-  route.pathname = "/chat";
-  route.search = "";
   window.history.replaceState(null, "", "/chat");
+  stopFollowingHistory = followHistory();
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "learner-1" });
   Socket.all = [];
   sequences = new Map();
@@ -284,6 +296,7 @@ export function setupChatPage() {
   server.read = () => Promise.resolve();
   server.threads = [];
   server.courses = false;
+  server.capabilities = ["chat"];
   server.knowledgeList = () => jsonResponse([]);
   server.knowledgeCheck = (ref) => jsonResponse({ name: ref });
   server.tools = () => jsonResponse({ enabled_optional_tools: [], tools: [] });
@@ -299,7 +312,12 @@ export function setupChatPage() {
   recorded = stubFetch((request) => answer(request)).calls;
 }
 
+let stopFollowingHistory = () => {};
+
 export function cleanupChatPage() {
+  // The page goes first: it would otherwise follow what is reset below.
+  cleanup();
+  stopFollowingHistory();
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
@@ -318,14 +336,23 @@ function ChatProbe() {
 
 export const shell = { setActiveSessionId: vi.fn() };
 
-export function ChatPage() {
+/** What the app shell gives the chat layout. */
+export function ChatProviders({ children }: { children: React.ReactNode }) {
   return (
     <AppShellTestProvider value={{ setActiveSessionId: shell.setActiveSessionId, language: "en" }}>
       <ChatStateAdapterProvider>
         <ChatProbe />
-        <ChatWorkspace />
+        {children}
       </ChatStateAdapterProvider>
     </AppShellTestProvider>
+  );
+}
+
+export function ChatPage() {
+  return (
+    <ChatProviders>
+      <ChatWorkspace />
+    </ChatProviders>
   );
 }
 
@@ -335,13 +362,10 @@ export const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
-/** Open the page at `/chat` or at a saved conversation, and wait for its composer. */
-export async function openChat(sessionId?: string) {
+/** Open the page at `/chat` or at a saved conversation, with a query, and wait for its composer. */
+export async function openChat(sessionId?: string, search = "") {
   shell.setActiveSessionId = vi.fn();
-  if (sessionId) {
-    route.pathname = `/chat/${sessionId}`;
-    window.history.replaceState(null, "", route.pathname);
-  }
+  window.history.replaceState(null, "", `${sessionId ? `/chat/${sessionId}` : "/chat"}${search}`);
   const view = render(<ChatPage />);
   await waitForComposerEditor();
   await settle();
@@ -349,10 +373,9 @@ export async function openChat(sessionId?: string) {
 }
 
 /** Go to another address of the chat page, as a link in the sidebar does. */
-export async function goTo(view: ReturnType<typeof render>, sessionId: string | null) {
-  route.pathname = sessionId ? `/chat/${sessionId}` : "/chat";
-  window.history.replaceState(null, "", route.pathname);
-  await act(async () => view.rerender(<ChatPage />));
+export async function goTo(sessionId: string | null) {
+  await act(async () =>
+    window.history.pushState(null, "", sessionId ? `/chat/${sessionId}` : "/chat"));
   await settle();
 }
 
@@ -397,6 +420,12 @@ export const askUser = (turn: string, session = "s1") =>
     tool_call_id: "call-1",
     tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which one?" }] } },
   }, "", session);
+
+/** The page's own composer, and the space below it that keeps it in the middle of an empty page. */
+export const mainComposer = () => document.querySelector<HTMLElement>("[data-main-composer]")!;
+export const composerSpacer = () => document.querySelector<HTMLElement>("[data-composer-spacer]")!;
+/** The composer stays at the bottom, where a conversation keeps it, while one is being opened. */
+export const isComposerPinned = () => composerSpacer().style.flexGrow === "0";
 
 export const attachmentNames = () =>
   screen

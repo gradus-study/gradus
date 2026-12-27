@@ -48,7 +48,7 @@ type View = Awaited<ReturnType<typeof openChat>>;
 let view: View;
 /** Go to another conversation, and let the page settle there. */
 async function visit(id: string | null) {
-  await goTo(view, id);
+  await goTo(id);
   await pause(150);
 }
 async function open(id: string | null) {
@@ -134,12 +134,12 @@ it.each([20, 700])("keeps what is typed while a new conversation gets its id, af
   type("And then?");
   await attach("a.pdf");
   await pause(ms);
-  // The server names the conversation; the address follows.
+  // The server names the conversation.
   await admit("t1");
   saveSession("s1", [saved(1, "user", "Why?")]);
   await pause(ms);
-  expect([text(), lists("a.pdf")]).toEqual(["And then?", true]);
-  await visit("s1");
+  // The page moves to the conversation's own address by itself.
+  expect(window.location.pathname).toBe("/chat/s1");
   expect([text(), lists("a.pdf")]).toEqual(["And then?", true]);
 
   await visit(null);
@@ -337,7 +337,8 @@ it("does not bring back the first question of a conversation that got its id mea
   await send();
   await admit("t1");
   saveSession("s1", [saved(1, "user", "Why?")]);
-  await visit("s1");
+  await pause(150);
+  expect(window.location.pathname).toBe("/chat/s1");
   await act(async () => arrive());
   await pause(700);
   expect([sent(), text(), lists("a.pdf")]).toEqual([["Why?"], "", true]);

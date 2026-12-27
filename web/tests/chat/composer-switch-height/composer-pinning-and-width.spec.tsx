@@ -1,98 +1,54 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Composer pinning and width while a chat loads.
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { MessageSquare } from "lucide-react";
+import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initI18n } from "@/i18n/init";
-import { cleanupComposerWorkspace, makeAdapter, mockModule, mockWorkspaceShell, resetComposerWorkspace } from "@/tests/helpers/composer-workspace";
 
-initI18n("en");
+import ChatComposer from "@/components/chat/home/ChatComposer";
+import {
+  cleanupChatPage,
+  goTo,
+  isComposerPinned,
+  mainComposer,
+  openChat,
+  saveSession,
+  server,
+  setupChatPage,
+} from "../helpers/chat-page";
+
+vi.mock("next/navigation", async (importOriginal) =>
+  (await import("../helpers/chat-page-route")).chatNavigation(importOriginal));
+vi.mock("next/dynamic", async () => (await import("../helpers/chat-page-route")).appDynamic());
 
 describe("composer height and switch stability", () => {
-  beforeEach(resetComposerWorkspace);
-  afterEach(cleanupComposerWorkspace);
+  beforeEach(setupChatPage);
+  afterEach(cleanupChatPage);
 
-  it("passes pinned=true (and docked=false) without mutating hasMessages while loading an existing session or showing a load failure", async () => {
-    vi.resetModules();
+  it("keeps the composer pinned (and not docked) without showing a transcript while loading an existing session or showing a load failure", async () => {
+    saveSession("existing-session-1");
+    let fail!: () => void;
+    server.read = () => new Promise<void>((_, reject) => (fail = () => reject(new Error("boom"))));
 
-    let rejectLoad!: (err: Error) => void;
-    const loadPromise = new Promise<never[]>((_, reject) => {
-      rejectLoad = reject;
-    });
+    await openChat();
+    expect(isComposerPinned()).toBe(false);
+    expect(mainComposer().className).toContain("px-6");
 
-    const adapter = makeAdapter();
-    adapter.loadSession = vi.fn(() => loadPromise);
-    let routeSessionId: string | null = null;
+    await goTo("existing-session-1");
+    expect(isComposerPinned()).toBe(true);
+    expect(mainComposer().className).toContain("px-6");
+    expect(document.querySelector("[data-chat-scroll-root]")).toBeNull();
 
-    mockWorkspaceShell({
-      getAdapter: () => adapter,
-      getRouteSessionId: () => routeSessionId,
-    });
-    mockModule("@/components/chat/home/ChatComposer", async () => ({
-      default: function MockChatComposer(props: {
-        hasMessages: boolean;
-        docked?: boolean;
-        pinned?: boolean;
-      }) {
-        return (
-          <div
-            data-testid="mock-composer"
-            data-has-messages={String(props.hasMessages)}
-            data-docked={String(Boolean(props.docked))}
-            data-pinned={String(Boolean(props.pinned))}
-          />
-        );
-      },
-    }));
-
-    const { default: ChatWorkspace } = await import(
-      "@/features/chat/components/ChatWorkspace"
-    );
-
-    const view = render(<ChatWorkspace />);
-    const composer = view.getByTestId("mock-composer");
-    expect(composer.getAttribute("data-has-messages")).toBe("false");
-    expect(composer.getAttribute("data-docked")).toBe("false");
-    expect(composer.getAttribute("data-pinned")).toBe("false");
-
-    routeSessionId = "existing-session-1";
-    await act(async () => {
-      view.rerender(<ChatWorkspace />);
-    });
-
-    expect(composer.getAttribute("data-pinned")).toBe("true");
-    expect(composer.getAttribute("data-docked")).toBe("false");
-    expect(composer.getAttribute("data-has-messages")).toBe("false");
-
-    await act(async () => {
-      rejectLoad(new Error("boom"));
-      await loadPromise.catch(() => undefined);
-    });
-
-    expect(composer.getAttribute("data-pinned")).toBe("true");
-    expect(composer.getAttribute("data-docked")).toBe("false");
-    expect(composer.getAttribute("data-has-messages")).toBe("false");
-
-    view.unmount();
+    await act(async () => fail());
+    // The failure offers to try again; the composer stays where it was.
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(isComposerPinned()).toBe(true);
+    expect(mainComposer().className).toContain("max-w-[960px]");
+    expect(mainComposer().className).toContain("px-6");
+    expect(document.querySelector("[data-chat-scroll-root]")).toBeNull();
   });
 
   it("gives ChatComposer identical width-related classes and styles in loading (pinned) and loaded (hasMessages) states", async () => {
-    vi.resetModules();
-
-    mockModule("react-i18next", () => ({
-      useTranslation: () => ({ t: (key: string) => key }),
-    }));
-    mockModule("@/lib/workspace-drafts", () => ({
-      currentWorkspaceDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
-      readWorkspaceDraft: vi.fn().mockResolvedValue(null),
-      saveWorkspaceDraft: vi.fn().mockResolvedValue(undefined),
-    }));
-
-    const { MessageSquare } = await import("lucide-react");
-    const { default: ChatComposer } = await import(
-      "@/components/chat/home/ChatComposer"
-    );
-    const { createRef } = await import("react");
-
     const activeCap = {
       value: "",
       label: "Chat",
