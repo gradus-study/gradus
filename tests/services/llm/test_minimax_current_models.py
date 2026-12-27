@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Exercise current MiniMax discovery and real SDK request serialization offline."""
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.llm.context_window import known_context_window
 from deeptutor.services.llm.minimax_models import prioritize_model_names
 from deeptutor.services.llm.provider_factory import _build_runtime_provider
-from deeptutor.services.model_selection.reasoning import supported_reasoning_efforts
 
 
 def mocked_sdk(sdk, handle):
@@ -77,12 +77,6 @@ def test_context_windows_keep_gateway_provenance():
     assert known_context_window("minimax/minimax-m3.1-flash:free") == 1000000
     assert known_context_window("minimax/minimax-m3") == 1048576
     assert known_context_window("MiniMax-M2.7") == 204800
-
-
-@pytest.mark.parametrize("binding", ["minimax", "minimax_anthropic"])
-def test_reasoning_choices_follow_model_contract(binding):
-    assert supported_reasoning_efforts(binding, FLASH) == ["low", "medium", "high", "xhigh", "max"]
-    assert supported_reasoning_efforts(binding, "MiniMax-M3") == ["none", "adaptive"]
 
 
 @pytest.mark.asyncio

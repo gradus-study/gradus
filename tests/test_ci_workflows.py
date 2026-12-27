@@ -36,7 +36,9 @@ def test_workflows_read_only_by_default_and_never_run_untrusted_code_with_secret
     path: Path,
 ) -> None:
     document = load(path)
-    assert document["permissions"] == {"contents": "read"}
+    # The weekly report reads other runs' test results, which needs actions: read.
+    extra = {"actions": "read"} if path.name == "dead-code-report.yml" else {}
+    assert document["permissions"] == {"contents": "read", **extra}
     # YAML 1.1 reads the key "on" as true.
     assert "pull_request_target" not in document[True]
 

@@ -732,37 +732,6 @@ async def stream(
                 await task
 
 
-async def fetch_models(
-    binding: str,
-    base_url: str = "",
-    api_key: str | None = None,
-    api_format: str = "auto",
-) -> list[str]:
-    if canonical_provider_name(binding) == "github_copilot":
-        from deeptutor.services.github_copilot_auth import list_github_copilot_models
-
-        return await list_github_copilot_models()
-
-    if canonical_provider_name(binding) == "codebuddy":
-        from .provider_core.codebuddy_models import fetch_codebuddy_models
-
-        return await fetch_codebuddy_models(api_key)
-
-    if canonical_provider_name(binding) == "claude_code":
-        from .provider_core.claude_code_provider import fetch_claude_code_models
-
-        return await fetch_claude_code_models()
-
-    if is_local_llm_server(base_url):
-        from . import local_provider
-
-        return await local_provider.fetch_models(base_url, api_key)
-
-    from . import cloud_provider
-
-    return await cloud_provider.fetch_models(base_url, api_key, binding, api_format=api_format)
-
-
 def _build_api_provider_presets() -> dict[str, ApiProviderPreset]:
     presets: dict[str, ApiProviderPreset] = {}
     for spec in PROVIDERS:
@@ -807,7 +776,6 @@ def get_provider_presets() -> ProviderPresetBundle:
 __all__ = [
     "complete",
     "stream",
-    "fetch_models",
     "get_provider_presets",
     "API_PROVIDER_PRESETS",
     "LOCAL_PROVIDER_PRESETS",

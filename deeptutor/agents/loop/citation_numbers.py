@@ -177,7 +177,7 @@ class TurnCitationLedger:
         numbered = [{**row, "n": first + index} for index, row in enumerate(rows)]
         local_numbers = self._local_row_numbers(rows)
         if line_markers_only:
-            markers = self._emitted_row_markers(body, local_numbers)
+            markers = self._emitted_row_markers(body, rows)
             target = {local: first + index for index, local in enumerate(local_numbers)}
         else:
             markers = list(self._MARKER.finditer(body))
@@ -238,7 +238,7 @@ class TurnCitationLedger:
         another row.
         """
         rows = [dict(source) for source in sources if isinstance(source, Mapping)]
-        shown = len(self._emitted_row_markers(text, self._local_row_numbers(rows)))
+        shown = len(self._emitted_row_markers(text, rows))
         return rows[:shown]
 
     @staticmethod
@@ -258,21 +258,40 @@ class TurnCitationLedger:
     def _emitted_row_markers(
         self,
         text: str,
-        expected: Sequence[int],
+        rows: Sequence[Mapping[str, Any]],
     ) -> list[re.Match[str]]:
         """Line-start markers the row formatter wrote, in emitted row order.
 
-        Row ``i``'s marker is printed before row ``i+1``'s, so only the next
-        expected local number can be a row prefix. Any other line-start
-        ``[n]`` inside a row body is quoted source text and is skipped.
+        Match content after the marker's space or one header line, then skip it.
+        Truncated content matches its visible prefix. Empty content accepts the
+        next marker with the expected number.
         """
+        body = (text or "").removesuffix("\n...[truncated]")
         matches: list[re.Match[str]] = []
+        expected = self._local_row_numbers(rows)
         next_expected = 0
-        for marker in self._LINE_MARKER.finditer(text or ""):
+        body_end = 0
+        for marker in self._LINE_MARKER.finditer(body):
             if next_expected >= len(expected):
                 break
-            if int(marker.group("n")) != expected[next_expected]:
+            if marker.start() < body_end or int(marker.group("n")) != expected[next_expected]:
                 continue
+            row = rows[next_expected]
+            content = str(row.get("text") or row.get("content") or "").rstrip()
+            if content:
+                starts: list[int] = []
+                if body.startswith(" ", marker.end()):
+                    starts.append(marker.end() + 1)
+                newline = body.find("\n", marker.end())
+                if newline != -1:
+                    starts.append(newline + 1)
+                for start in starts:
+                    visible = body[start : start + len(content)]
+                    if visible and content.startswith(visible):
+                        body_end = start + len(visible)
+                        break
+                else:
+                    continue
             matches.append(marker)
             next_expected += 1
         return matches

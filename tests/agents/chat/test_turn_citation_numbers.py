@@ -20,6 +20,7 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.rag.pipelines.ima.sources import render_context
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from tests._support.answering_sources import number_shown_for
 
@@ -332,6 +333,59 @@ def test_rows_shown_in_ignores_marker_like_body_lines() -> None:
         )
         == rows[:2]
     )
+
+
+@pytest.mark.parametrize(
+    "preamble", ["", "[1] Search summary\nThis is not the source passage.\n\n"]
+)
+def test_section_with_page_keeps_references_and_the_next_source_number(preamble: str) -> None:
+    ledger = TurnCitationLedger()
+    ledger.number_marked_rows("[1] Earlier", [{"title": "Earlier"}])
+    references = "References\n[2] A cited work\n[2] Second\nSECOND-BODY"
+    sources = [
+        {
+            "title": "Notes",
+            "locator_kind": "section",
+            "section": "Appendix",
+            "page": 7,
+            "text": references,
+        },
+        {"title": "Second", "locator_kind": "page", "page": 8, "text": "SECOND-BODY"},
+    ]
+    text = preamble + LibrarySearchPipeline._content_from_sources(
+        sources, next_number=ledger.local_numberer()
+    )
+
+    assert ledger.rows_shown_in(text, sources) == sources
+    rewritten, rows = ledger.number_tool_result(
+        tool_name="rag", text=text, sources=sources, metadata={"provider": "library_search"}
+    )
+
+    assert rewritten == (
+        preamble
+        + "[2] [Notes · section Appendix]\n"
+        + references
+        + "\n\n[3] [Second · page 8]\nSECOND-BODY"
+    )
+    assert [row["n"] for row in rows] == [2, 3]
+
+
+def test_ima_trimmed_whitespace_does_not_hide_the_next_source() -> None:
+    ledger = TurnCitationLedger()
+    ledger.number_marked_rows("[1] Earlier", [{"title": "Earlier"}])
+    sources = [
+        {"title": "First", "content": "FIRST-BODY" + " \t\n" * 20},
+        {"title": "Second", "content": "SECOND-BODY"},
+    ]
+    text = render_context(sources)
+
+    assert ledger.rows_shown_in(text, sources) == sources
+    rewritten, rows = ledger.number_tool_result(
+        tool_name="rag", text=text, sources=sources, metadata={"provider": "ima"}
+    )
+
+    assert rewritten == "[2] First\nFIRST-BODY\n\n[3] Second\nSECOND-BODY"
+    assert [row["n"] for row in rows] == [2, 3]
 
 
 @pytest.mark.asyncio
