@@ -450,6 +450,61 @@ def test_searches_accumulate_deduplicate_and_preserve_citation_numbers():
         assert label in writer.sources
 
 
+def test_searches_that_run_together_keep_what_each_found_apart():
+    """The second search ends while the first still reports it; each answer keeps its own notes."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def emit(*args, **kwargs):
+        await asyncio.sleep(0.05)
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        first = requests[0].content == "甲"
+        await asyncio.sleep(0.01 if first else 0.02)
+        # As the bridge leaves it: notes and whether more can come, set or taken away.
+        if first:
+            contract["_retrieval_limits"] = ["notes of the first"]
+            contract.pop("_no_more_sources", None)
+        else:
+            contract.pop("_retrieval_limits", None)
+            contract["_no_more_sources"] = "for_the_turn"
+        contract["_retrieval_figures"] = ()
+        return ([BridgeSourceFormatter.format(source)] if first else []), "ok"
+
+    turn.owner._emit = emit
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    one, two = asyncio.run(searches())
+    assert one["notes"] == ["notes of the first"] and source.text in one["sources"]
+    assert two == {"sources": dt.NO_MORE["reference"]}
+    assert [row.get("no_more") for row in turn.record_searches] == [None, "for_the_turn"]
+    assert not {"_retrieval_limits", "_no_more_sources", "_retrieval_figures"} & set(turn.inputs.contract)
+
+
+def test_the_turn_keeps_the_failure_of_the_search_that_ended_last():
+    turn = _turn_for_retrieval()
+    codes = iter(["bridge_timeout", None])
+
+    async def bridge(text, emitter, contract, **kwargs):
+        if code := next(codes):
+            contract["_retrieval_error"] = code
+        return [], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    failed = asyncio.run(turn._search_material(SEARCH))
+    assert failed["error"] == dt.SEARCH_FAILED
+    assert turn.inputs.contract["_retrieval_error"] == "bridge_timeout"
+    assert "error" not in asyncio.run(turn._search_material(SEARCH))
+    assert "_retrieval_error" not in turn.inputs.contract
+
+
 def _long_source(number, length=2000):
     from tm.services.bridge import BridgeSource
 

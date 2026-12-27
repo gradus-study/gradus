@@ -64,7 +64,8 @@ MODEL_NOT_REGISTERED = "model_not_registered"
 #: Fallback total for the turn's writer calls when ``writer_call_timeout_seconds`` is off.
 WRITER_BUDGET_SECONDS = 240.0
 #: One dialogue turn, planning to finished text. A turn normally takes 15 to 45 seconds; the app
-#: gives up on a turn after 600. A plan finished in its grace makes the turn that much longer.
+#: gives up on a turn after 600. The time the planner waits for its tools and a plan finished in its grace
+#: make the turn that much longer.
 TURN_BUDGET_SECONDS = 180.0
 #: Part of it the planner leaves to the writer.
 WRITER_RESERVE_SECONDS = 60.0
@@ -713,9 +714,10 @@ class _Turn:
         first = await owner._await_with_heartbeat(
             run_planner(self.arm, history, latest, context),
             self.emitter, "⑤ 对话规划仍在进行")
-        # A plan finished after its time must not cost the writer its own.
-        self.planner_overrun = min(PLAN_GRACE_SECONDS,
-                                   max(0.0, time.monotonic() - began - context.budget_seconds))
+        # Neither waiting for the planner's tools nor a plan finished in its grace may cost the writer its time.
+        waited = first.tool_wait_seconds
+        self.planner_overrun = waited + min(PLAN_GRACE_SECONDS,
+                                            max(0.0, time.monotonic() - began - context.budget_seconds - waited))
         self._log_plan("plan", first)
         if isinstance(first, PlannerFailure):
             self._fail("planner:" + first.reason, "planning_failed")
@@ -785,6 +787,7 @@ class _Turn:
         fields: Dict[str, Any] = {"model": outcome.model, "mode": outcome.mode,
                                   "attempts": outcome.attempts,
                                   "latency": outcome.latency_seconds,
+                                  "tool_wait": outcome.tool_wait_seconds,
                                   "input_chars": outcome.input_chars,
                                   "wiki_opened": list(outcome.wiki_opened),
                                   "t6": outcome.t6 or None,
@@ -828,11 +831,11 @@ class _Turn:
         return [chunk_id for i, item in enumerate(self.items, 1) if i in self.shown
                 for chunk_id in item.given_ids]
 
-    def _new_figures(self) -> Dict[str, BridgeFigure]:
+    def _new_figures(self, searched: Mapping[str, Any]) -> Dict[str, BridgeFigure]:
         """The figures of the search that just ended that this turn did not have, under their new ids."""
         known = {figure.asset_id for figure in self.figures.values()}
         fresh: Dict[str, BridgeFigure] = {}
-        for figure in self.inputs.contract.pop("_retrieval_figures", ()):
+        for figure in searched.get("_retrieval_figures", ()):
             if figure.asset_id not in known:
                 fresh[f"fig-{len(self.figures) + len(fresh) + 1}"] = figure
         self.figures.update(fresh)
@@ -844,18 +847,22 @@ class _Turn:
         Earlier results stay in the planner's conversation, so each search spends a whole
         evidence budget on its own sources. Ids run through the turn and never change; a
         repeated match is named by id, and one the budget cut before is sent again.
+
+        Searches of one planner reply run at the same time. What one search found is kept apart from the
+        others' until it is read here, and from there to the answer nothing waits, so each takes the
+        ids that are free when it ends.
         """
         started = time.monotonic()
         entry: Dict[str, Any] = {"request": dataclasses.asdict(request), "count": 0}
         self.record_searches.append(entry)
         self.record.setdefault("retrieval", {"mode": self.arm.retrieval})
-        self.inputs.contract.pop("_retrieval_limits", None)
-        self.inputs.contract.pop("_retrieval_figures", None)
+        searched: Dict[str, Any] = {}
         try:
-            items = await self._retrieve_material(request)
-            limits = self.inputs.contract.get("_retrieval_limits")
+            items = await self._retrieve_material(request, searched)
+            failed = searched.get("_retrieval_error") or self.record["retrieval"].get("error")
+            limits = searched.get("_retrieval_limits")
             noted: Dict[str, Any] = {"notes": limits} if limits else {}
-            if new_figures := self._new_figures():
+            if new_figures := self._new_figures(searched):
                 entry["figures"] = len(new_figures)
                 noted["figures"] = book_figures.figures_block(new_figures)
             ids = {item.identity: i for i, item in enumerate(self.items, 1)}
@@ -875,14 +882,13 @@ class _Turn:
                 self.owner._number_bundle(
                     [BridgeSourceFormatter.format(item) for item in self.items], items=self.items)
             self.record["retrieval"]["kept"] = len(self.items)
-            if (self.inputs.contract.get("_retrieval_error")
-                    or self.record["retrieval"].get("error")):
+            if failed:
                 entry["error"] = "retrieval_failed"
                 return {"error": SEARCH_FAILED, **noted}
             if (request.material_kind == "from_student"
                     and not {ALL_GIVEN_WHOLE, NO_FILE_SEARCHED} & set(limits or ())):
                 self.files_searched = True
-            no_more = self.inputs.contract.pop("_no_more_sources", None)
+            no_more = searched.get("_no_more_sources")
             if no_more:
                 entry["no_more"] = no_more
                 if no_more == "so_far":
@@ -924,7 +930,8 @@ class _Turn:
             self.record["retrieval"]["latency"] = round(
                 sum(row.get("latency", 0) for row in self.record_searches), 3)
 
-    async def _retrieve_material(self, request: RetrievalRequest) -> List[Any]:
+    async def _retrieve_material(self, request: RetrievalRequest, searched: Dict[str, Any]) -> List[Any]:
+        """The material found for ``request``; what else the search left for the planner goes into ``searched``."""
         owner, contract = self.owner, self.inputs.contract
         if self.arm.retrieval == "fixture":
             owner._check_cancelled()
@@ -932,14 +939,15 @@ class _Turn:
             await owner._stage(self.emitter, "🔍 载入实验材料…", "retrieval")
             try:
                 scenario_index, items = self._load_fixture_sources()
-                self.record["retrieval"] = {
-                    "mode": "fixture", "set": self.arm.fixture_set,
-                    "scenario_index": scenario_index, "count": len(items),
-                }
                 if scenario_index is None:
                     owner._log("info", "fixture_miss", set=self.arm.fixture_set)
                 await owner._emit(
                     self.emitter, f"④ 检索 → 实验材料 {len(items)} 条", stage="retrieval")
+                # Set last: a search that runs beside this one sets its own.
+                self.record["retrieval"] = {
+                    "mode": "fixture", "set": self.arm.fixture_set,
+                    "scenario_index": scenario_index, "count": len(items),
+                }
                 return items
             except Exception as exc:  # noqa: BLE001 - bad fixture data must not stop a turn.
                 owner._bundle_meta = {}
@@ -960,8 +968,13 @@ class _Turn:
                 request, content=self.arm.unrelated_query.strip()[:MAX_QUERY_CHARS])
                 for request in requests)
         sources, note = await owner._bridge_retrieve(
-            request.content, self.emitter, contract, requests=requests, given_ids=self._given_ids(),
+            request.content, self.emitter, searched, requests=requests, given_ids=self._given_ids(),
             given_assets=[figure.asset_id for figure in self.figures.values()])
+        # The turn keeps the failure of the search that ended last, as it did when they ran one by one.
+        if code := searched.get("_retrieval_error"):
+            contract["_retrieval_error"] = code
+        else:
+            contract.pop("_retrieval_error", None)
         await owner._emit(self.emitter, f"④ 检索 → {note}", stage="retrieval")
         owner._check_cancelled()
         main, inspire = split_sources(list(sources or []))
