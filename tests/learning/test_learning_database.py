@@ -144,13 +144,9 @@ def test_save_final_event_failure_keeps_cas_revision_and_projection(tmp_path, mo
     assert store.list_learning_evidence("course") == []
 
 
-def test_schema_shims_and_cache_reset_aliases_are_preserved():
+def test_storage_cache_reset_aliases_are_preserved():
     from deeptutor.learning import db, storage
-    from deeptutor.learning.course_schema import CourseSchema
-    from deeptutor.learning.learning_data_schema import LearningDataSchema
 
-    assert CourseSchema is db.CourseSchema
-    assert LearningDataSchema is db.LearningDataSchema
     assert storage._initialized_db_paths is db._initialized_db_paths
     assert storage._schema_lock is db._schema_lock
 

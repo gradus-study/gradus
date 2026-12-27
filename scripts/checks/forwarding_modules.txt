@@ -1,10 +1,7 @@
 # Files that only forward to code elsewhere and were there before scripts/checks/forwarding_modules.py.
 # Lines may only be removed: change the callers to the real location, delete the file, then its line.
 deeptutor/api/routers/notes.py
-deeptutor/learning/course_schema.py
-deeptutor/learning/learning_data_schema.py
 deeptutor/services/rag/pipelines/library_search/tree_fallback.py
-deeptutor/tools/mastery_tool.py
 web/components/activity/types.ts
 web/components/common/motion-features.ts
 web/components/ui/Button.tsx
