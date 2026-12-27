@@ -21,9 +21,8 @@ from fastapi import FastAPI
 import httpx
 import pytest
 
-from deeptutor.access import library
+from deeptutor.access import casdoor_grants, library
 from deeptutor.access.account import account_context
-from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.provisioning import ProvisioningError
 from deeptutor.api import main as api_main
 from deeptutor.multi_user import application_sessions, deleted_accounts, identity, paths
@@ -46,15 +45,7 @@ DAY = timedelta(days=1)
 
 
 @pytest.fixture
-def casdoor(provider, monkeypatch):  # noqa: F811
-    config = Config(
-        "http://casdoor.invalid", "gradus", "app", "id", "secret", "gradus/model-gradus"
-    )
-    monkeypatch.setattr(
-        CasdoorClient,
-        "from_env",
-        classmethod(lambda cls: cls(config, transport=httpx.MockTransport(provider))),
-    )
+def casdoor(provider):  # noqa: F811
     default = permission("default", "tool:brainstorm", groups=["gradus/default-standard"])
     provider.permissions = [default]
     return provider
@@ -390,8 +381,7 @@ def test_after_30_days_only_the_data_of_the_deleted_account_goes(ids, caplog):
     assert record() == {}
     ours = [row for row in caplog.records if row.name == deleted_accounts.__name__]
     assert [row.getMessage() for row in ours] == [
-        f"Data of deleted account removed user_id={ids['alice']} files=4 records=0"
-        " shared_libraries_kept=0"
+        f"Data of deleted account removed user_id={ids['alice']} files=4 records=0 permissions=0"
     ]
     caplog.clear()
     check(now=deleted_at + 60 * DAY)
@@ -513,17 +503,20 @@ def test_an_account_that_came_back_keeps_its_data(ids):
     assert record() == {}
 
 
-def test_an_account_that_comes_back_during_the_check_keeps_its_data(ids, monkeypatch, caplog):
+def test_an_account_that_comes_back_during_the_check_keeps_its_data(
+    ids, casdoor, monkeypatch, caplog
+):
     assert delete(ids)
     before = tree(home(ids["alice"]))
     expire(ids["alice"])
-    ask = library.libraries_shared_by
+    answer = type(casdoor).__call__
 
-    def come_back(user_id):
-        identity.save_user("alice", "hash", user_id=user_id)
-        return ask(user_id)
+    def come_back(self, request):
+        if identity.get_user("alice") is None:
+            identity.save_user("alice", "hash", user_id=ids["alice"])
+        return answer(self, request)
 
-    monkeypatch.setattr(library, "libraries_shared_by", come_back)
+    monkeypatch.setattr(type(casdoor), "__call__", come_back)
     check()
     assert tree(home(ids["alice"])) == before
     assert "reason=the account changed meanwhile" in caplog.text
@@ -601,8 +594,6 @@ def test_a_link_inside_the_data_is_removed_but_not_followed(ids, tmp_path):
     (home(ids["alice"]) / "outside").symlink_to(outside)
     (home(ids["alice"]) / "knowledge_bases" / "other").symlink_to(home(ids["alice-b"]))
     before = tree(home(ids["alice-b"]))
-    # With a shared library the folder is not removed as a whole, but entry by entry.
-    library_of(ids["alice"], "lent")
     assert delete(ids)
     expire(ids["alice"])
     check()
@@ -613,85 +604,124 @@ def test_a_link_inside_the_data_is_removed_but_not_followed(ids, tmp_path):
 # --- libraries shared with others ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("who", ["users", "groups", "roles"])
-def test_a_library_shared_with_others_stays_until_nobody_may_use_it(ids, casdoor, tmp_path, who):
-    library_of(ids["alice"], "private")
-    outside = write(tmp_path / "outside" / "file", "outside").parent
-    (home(ids["alice"]) / "knowledge_bases" / "link").symlink_to(outside)
-    share(casdoor, ids["alice"], **{who: ["gradus/some"]})
-    assert delete(ids)
-    expire(ids["alice"])
-    calls = []
-    for _ in range(2):
-        check(lambda user_id, places: calls.append((user_id, places)) or 0)
-        assert tree(home(ids["alice"])) == {
-            "knowledge_bases/kb_config.json": json.dumps(
-                {"knowledge_bases": {"notes": {"path": "notes"}}}, indent=2
-            )
-            + "\n",
-            "knowledge_bases/notes/raw/book.txt": f"notes of {ids['alice']}",
-        }
-        assert not (home(ids["alice"]) / "knowledge_bases" / "link").is_symlink()
-        assert tree(outside) == {"file": "outside"}
-        assert list(record()) == [ids["alice"]]
-    assert calls == [(ids["alice"], [home(ids["alice"])])] * 2
+def test_a_library_lent_through_its_access_list_goes_with_the_share(mu_isolated_root, monkeypatch):
+    from tests.casdoor_fake import install
 
-    del casdoor.permissions[1:]
+    install(monkeypatch)
+    ids = {
+        name: identity.save_user(name, "hash", role=role)["id"]
+        for name, role in (("boss", "admin"), ("alice", "user"), ("bob", "user"))
+    }
+
+    def shares():
+        writer = casdoor_grants._writer()
+        try:
+            names = [row["resources"] for row in writer.permission_rows()]
+        finally:
+            writer.close()
+        return [name for [name] in names if name.startswith("knowledge_base:account")]
+
+    for name in ("alice", "bob"):
+        library_of(ids[name], "notes")
+    for owner, reader in (("alice", "bob"), ("bob", "boss")):
+        with account_context(ids[owner]):
+            library.grant_access("user:kb:notes", kind="user", subject=ids[reader], access="read")
+    hers, his = (f"knowledge_base:account%3A{ids[name]}%3Akb%3Anotes" for name in ("alice", "bob"))
+    assert sorted(shares()) == sorted([hers, his])
+
+    assert delete(ids)
+    assert sorted(shares()) == sorted([hers, his])
+    assert (home(ids["alice"]) / "knowledge_bases" / "notes" / "raw" / "book.txt").exists()
+
+    expire(ids["alice"])
     check()
     assert not home(ids["alice"]).exists()
+    assert shares() == [his]
+    assert (home(ids["bob"]) / "knowledge_bases" / "notes" / "raw" / "book.txt").exists()
     assert record() == {}
 
 
-def test_a_library_shared_from_a_workspace_stays(ids, casdoor, caplog):
-    from deeptutor.services.workspace import get_content_workspace_service
-
-    with account_context(ids["alice"]):
-        row = get_content_workspace_service().create_workspace("mine")
-    folder = Path(row["path"])
-    lent = library_of(ids["alice"], "lent", folder / ".deeptutor" / "data" / "knowledge_bases")
-    write(folder / "outputs" / "draft.txt", "draft")
-    share(casdoor, ids["alice"], f"workspace:{row['workspace_id']}:kb:lent")
-    assert delete(ids)
-    expire(ids["alice"])
-    for _ in range(2):
-        check()
-        assert tree(lent) == {"raw/book.txt": f"lent of {ids['alice']}"}
-        assert not (home(ids["alice"]) / "user" / "chat_history.db").exists()
-        assert not (folder / "outputs").exists()
-        assert not (home(ids["alice"]) / "knowledge_bases").exists()
-    assert "Data of deleted account kept" not in caplog.text
-
-
-def test_a_share_of_somebody_else_keeps_nothing(ids, casdoor):
+def test_every_permission_for_the_libraries_goes_and_nothing_else(ids, casdoor, caplog):
+    caplog.set_level(logging.INFO)
     share(casdoor, ids["near"])
-    share(casdoor, ids["alice"], users=["gradus/bob"], effect="Deny")
+    casdoor.permissions += [
+        permission("site", "knowledge_base:admin%3Akb%3Anotes", users=["gradus/bob"]),
+        permission("tool", "tool:reason", users=["gradus/alice-b"]),
+    ]
+    others = list(casdoor.permissions)
+    share(casdoor, ids["alice"])
+    share(casdoor, ids["alice"], groups=["gradus/class"], effect="Deny")
+    share(casdoor, ids["alice"], roles=["gradus/some"], isEnabled=False)
     share(casdoor, ids["alice"], "kb:gone")
+    share(casdoor, ids["alice"], "kb:*")
+    share(casdoor, ids["alice"], "workspace:ws_1:kb:notes")
+    for number, row in enumerate(casdoor.permissions[len(others) :]):
+        row["name"] = f"hers-{number}"
     assert delete(ids)
     expire(ids["alice"])
     check()
+    assert casdoor.permissions == others
     assert not home(ids["alice"]).exists()
-    assert record() == {}
+    assert (home(ids["near"]) / "knowledge_bases" / "notes" / "raw" / "book.txt").exists()
+    assert "records=0 permissions=6" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "reference", ["*", "kb:*", "workspace:ws_unknown:kb:notes", "kb:../user", "kb:linked", "kb:odd"]
-)
-def test_everything_stays_if_a_shared_library_cannot_be_told_apart(
-    ids, casdoor, reference, tmp_path
-):
-    root = home(ids["alice"]) / "knowledge_bases"
-    (root / "linked").symlink_to(write(tmp_path / "elsewhere" / "x", "x").parent)
-    library_of(ids["alice"], "odd")
-    stored = json.loads((root / "kb_config.json").read_text())
-    stored["knowledge_bases"]["odd"]["path"] = "somewhere"
-    write(root / "kb_config.json", json.dumps(stored))
-    share(casdoor, ids["alice"], reference)
+@pytest.mark.parametrize("effect", ["Allow", "Deny"])
+@pytest.mark.parametrize("answer", ["Affected", "Unaffected", None], ids=["lie", "refusal", "cut"])
+def test_the_files_stay_until_casdoor_has_removed_the_share(ids, casdoor, effect, answer):
+    share(casdoor, ids["alice"], effect=effect)
+    shared = list(casdoor.permissions)
     assert delete(ids)
     before = tree(home(ids["alice"]))
     expire(ids["alice"])
-    check()
+    due = record()
+
+    def cut(operation):
+        raise httpx.ConnectError("synthetic outage")
+
+    if answer is None:
+        casdoor.before_write = cut
+    else:
+        casdoor.answers["delete-permission"] = answer
+    called = []
+    check(lambda *args: called.append(args) or 0)
     assert tree(home(ids["alice"])) == before
+    assert casdoor.permissions == shared
+    assert record() == due
+    assert called == []
+
+    casdoor.before_write = lambda operation: None
+    casdoor.answers.clear()
+    check()
+    assert not home(ids["alice"]).exists()
+    assert [row["name"] for row in casdoor.permissions] == ["default"]
+    assert record() == {}
+
+
+def test_a_denial_stays_while_casdoor_only_claims_to_have_removed_the_share(ids, casdoor, caplog):
+    """The account may still come back, and nobody may then open more than before."""
+    share(casdoor, ids["alice"], groups=["gradus/class"], effect="Deny")
+    casdoor.permissions[-1]["name"] = "denied"
+    share(casdoor, ids["alice"], groups=["gradus/all-users"])
+    assert delete(ids)
+    expire(ids["alice"])
+    casdoor.answers["delete-permission"] = "Affected"
+    writes = len(casdoor.writes)
+    check()
+    assert casdoor.writes[writes:] == ["delete-permission"]
+    assert "reason=Library permission removal could not be verified" in caplog.text
+
+
+def test_a_permission_that_also_names_something_of_others_stops_the_removal(ids, casdoor, caplog):
+    share(casdoor, ids["alice"])
+    casdoor.permissions[-1]["resources"].append("tool:reason")
+    before = [list(casdoor.permissions), tree(home(ids["alice"]))]
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert [casdoor.permissions, tree(home(ids["alice"]))] == before
     assert list(record()) == [ids["alice"]]
+    assert "reason=A permission also names something of others" in caplog.text
 
 
 def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, monkeypatch):
@@ -708,37 +738,28 @@ def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, 
     assert not home(ids["alice"]).exists()
 
 
-@pytest.mark.parametrize("answer", ["nothing", "another model"])
-def test_everything_stays_if_casdoor_names_no_permission_at_all(ids, casdoor, answer, caplog):
+@pytest.mark.parametrize(
+    "answer,reason",
+    [
+        ("nothing", "Casdoor named no permission at all"),
+        ("another model", "Casdoor named no permission at all"),
+        ("no resources", "malformed permission row"),
+    ],
+)
+def test_everything_stays_if_the_permissions_cannot_be_right(ids, casdoor, answer, reason, caplog):
     share(casdoor, ids["alice"])
     assert delete(ids)
     before = tree(home(ids["alice"]))
     expire(ids["alice"])
     if answer == "nothing":
         casdoor.permissions.clear()
-    else:
-        for row in casdoor.permissions:
-            row["model"] = "gradus/other"
+    for row in casdoor.permissions:
+        row |= {"model": "gradus/other"} if answer == "another model" else {"resources": None}
     check()
     assert tree(home(ids["alice"])) == before
     assert list(record()) == [ids["alice"]]
     assert "removing" not in record()[ids["alice"]]
-    assert f"kept user_id={ids['alice']} reason=ValueError" in caplog.text
-
-
-def test_everything_stays_if_a_shared_library_lies_outside_the_folders(
-    ids, casdoor, tmp_path, caplog
-):
-    root = home(ids["alice"]) / "knowledge_bases"
-    root.rename(tmp_path / "elsewhere")
-    root.symlink_to(tmp_path / "elsewhere")
-    share(casdoor, ids["alice"])
-    assert delete(ids)
-    before = [tree(home(ids["alice"])), tree(tmp_path / "elsewhere")]
-    expire(ids["alice"])
-    check()
-    assert [tree(home(ids["alice"])), tree(tmp_path / "elsewhere")] == before
-    assert "reason=a library shared with others is not an ordinary folder" in caplog.text
+    assert f"kept user_id={ids['alice']} reason={reason}" in caplog.text
 
 
 # --- folders outside the account's own -----------------------------------------------------------
@@ -905,13 +926,12 @@ def test_a_name_that_was_given_away_cannot_be_restored(ids):
 # --- in the running application ------------------------------------------------------------------
 
 
-def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, casdoor, monkeypatch):
+def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, monkeypatch):
     from deeptutor.services.cron import CronOwner, CronSchedule, get_cron_service, service
 
     monkeypatch.setattr(service, "_service", None)
     ocr_service.reset_for_tests()
-    share(casdoor, ids["alice"], "kb:lent")
-    library_of(ids["alice"], "lent")
+    library_of(ids["alice"], "more")
     jobs = get_cron_service()
     for name in ("alice", "near"):
         with account_context(ids[name]):
@@ -922,7 +942,7 @@ def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, casdoor, m
                 owner=CronOwner(kind="chat", user_id=ids[name]),
             )
     # A library that is not there may be on a disk that is not mounted.
-    rows = [("alice", "notes"), ("alice", "lent"), ("near", "notes"), ("near", "away")]
+    rows = [("alice", "notes"), ("alice", "more"), ("near", "notes"), ("near", "away")]
     write_queue(
         ocr_service.default_state_dir(),
         [
@@ -946,7 +966,7 @@ def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, casdoor, m
     finally:
         ocr_service.reset_for_tests()
     assert [job.name for job in jobs.list_jobs()] == ["near"]
-    assert left == ["alice-lent", "near-notes", "near-away"]
+    assert left == ["near-notes", "near-away"]
 
 
 def test_the_background_work_checks_at_once_and_then_every_day(ids, monkeypatch):

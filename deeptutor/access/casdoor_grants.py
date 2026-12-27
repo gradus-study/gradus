@@ -589,6 +589,55 @@ def clearing_account(user_id, *, actor):
         yield
 
 
+def remove_library_permissions(user_id, *, actor):
+    """Remove every permission that names a library of a deleted account, denials last.
+
+    Returns how many went. Raises unless Casdoor, asked again, names none of them any more; it can
+    then be called again and goes on with what is left.
+    """
+    prefix = f"{ResourceType.knowledge_base.value}:account:{user_id}:"
+    writer = _writer()
+
+    def naming():
+        rows = [
+            row for row in writer.permission_rows() if row.get("model") == writer.config.model_id
+        ]
+        if not rows:
+            # The default permissions are always there, so this is not what is in use.
+            raise ProvisioningError("Casdoor named no permission at all")
+        found = []
+        for row in rows:
+            resources = row.get("resources")
+            if not isinstance(resources, list):
+                raise ProvisioningError("malformed permission row")
+            ours = [unquote(str(resource)).startswith(prefix) for resource in resources]
+            if any(ours):
+                if not all(ours):
+                    raise ProvisioningError("A permission also names something of others")
+                found.append(row)
+        return found
+
+    def allowing(rows):
+        return [row for row in rows if str(row.get("effect") or "").lower() != "deny"]
+
+    try:
+        with _save_lock("default-editor", scope="system"):
+            rows = naming()
+            allowed = allowing(rows)
+            for row in allowed:
+                writer.delete_permission(row, actor=actor)
+            if allowed and allowing(naming()):
+                raise ProvisioningError("Library permission removal could not be verified")
+            denials = [row for row in rows if row not in allowed]
+            for row in denials:
+                writer.delete_permission(row, actor=actor)
+            if denials and naming():
+                raise ProvisioningError("Library permission removal could not be verified")
+            return len(rows)
+    finally:
+        writer.close()
+
+
 class _RenamedAccount(ProvisioningError):
     """Casdoor holds the permissions under a name this app does not know."""
 

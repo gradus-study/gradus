@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
-from urllib.parse import unquote
 
 from .account import Principal, current_principal, registered_users
 from .casdoor_grants import RuntimeGrantWriter, _save_lock, _subject
@@ -132,39 +131,6 @@ def _is_publication(row: dict, encoded: str) -> bool:
 def _access_policy(value: dict) -> dict:
     """Give access-list rows a distinct identity from publication rows."""
     return value | {"name": value["name"] + "-library-access"}
-
-
-def libraries_shared_by(user_id: str) -> frozenset[str]:
-    """The libraries stored by an account that a permission still opens to anyone.
-
-    For an account whose own permissions are cleared, so whoever is named is someone else. Ids
-    are relative to the account. Raises if Casdoor cannot tell or names something else of it.
-    """
-    prefix = f"{ResourceType.knowledge_base.value}:account:{user_id}:"
-    writer = _writer()
-    try:
-        rows = writer.permission_rows()
-    finally:
-        writer.close()
-    if not rows:
-        # The default permissions are always there, so these are not the permissions in use:
-        # an incomplete answer, or all of them belong to another model.
-        raise ValueError("Casdoor named no permission at all")
-    found = set()
-    for row in rows:
-        if str(row.get("effect") or "").lower() != "allow":
-            continue
-        if not (row.get("users") or row.get("groups") or row.get("roles")):
-            continue
-        for resource in row.get("resources") or []:
-            reference = unquote(str(resource))
-            if not reference.startswith(prefix):
-                continue
-            rest = reference.removeprefix(prefix)
-            if "*" in rest or not rest.startswith(("kb:", "workspace:")):
-                raise ValueError("A permission names several libraries")
-            found.add("account:" + rest if rest.startswith("kb:") else rest)
-    return frozenset(found)
 
 
 def list_access(kb_ref: str) -> list[dict]:

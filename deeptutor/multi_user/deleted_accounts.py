@@ -154,6 +154,8 @@ def remove_expired(cleaners: Iterable[Cleaner] = (), *, now: datetime | None = N
 
     An account deleted before deletions were recorded has no date and is left alone.
     """
+    from deeptutor.access.provisioning import ProvisioningError
+
     from .identity import _users_write
 
     now = now or datetime.now(timezone.utc)
@@ -168,7 +170,8 @@ def remove_expired(cleaners: Iterable[Cleaner] = (), *, now: datetime | None = N
         try:
             _remove_if_expired(user_id, cleaners, now)
         except Exception as exc:
-            reason = str(exc) if isinstance(exc, _Refused) else type(exc).__name__
+            told = isinstance(exc, (_Refused, ProvisioningError))
+            reason = str(exc) if told else type(exc).__name__
             logger.warning("Data of deleted account kept user_id=%s reason=%s", user_id, reason)
 
 
@@ -183,6 +186,8 @@ def _still_deleted(user_id: str) -> bool:
 
 
 def _remove_if_expired(user_id: str, cleaners: Sequence[Cleaner], now: datetime) -> None:
+    from deeptutor.access import casdoor_grants
+
     from .identity import _users_write
 
     with _users_write():
@@ -205,7 +210,10 @@ def _remove_if_expired(user_id: str, cleaners: Sequence[Cleaner], now: datetime)
     row = stored[user_id]
     places = _own_places(user_id)
     folders = [folder for folder in places if _is_there(folder)]
-    kept, lists = _shared_libraries(user_id, folders)
+    # Before the files: once those and the record are gone, nothing leads to what is left in Casdoor.
+    permissions = casdoor_grants.remove_library_permissions(
+        user_id, actor="deleted-account-cleanup"
+    )
     with _users_write():
         stored = _read()
         # The account may have come back while Casdoor was asked. From here on it cannot.
@@ -214,22 +222,19 @@ def _remove_if_expired(user_id: str, cleaners: Sequence[Cleaner], now: datetime)
         stored[user_id]["removing"] = True
         _write(stored)
 
-    files = sum(_remove(folder, kept) for folder in folders)
-    for config, names in lists.items():
-        _shorten_list(config, names)
+    files = sum(_remove(folder) for folder in folders)
     records = sum(clean(user_id, places) for clean in cleaners)
     logger.info(
-        "Data of deleted account removed user_id=%s files=%d records=%d shared_libraries_kept=%d",
+        "Data of deleted account removed user_id=%s files=%d records=%d permissions=%d",
         user_id,
         files,
         records,
-        sum(map(len, lists.values())),
+        permissions,
     )
-    if not kept:
-        with _users_write():
-            stored = _read()
-            stored.pop(user_id, None)
-            _write(stored)
+    with _users_write():
+        stored = _read()
+        stored.pop(user_id, None)
+        _write(stored)
 
 
 def _confirmed_due(stored: dict[str, dict], user_id: str, now: datetime) -> bool:
@@ -301,69 +306,11 @@ def _is_there(folder: Path) -> bool:
     return True
 
 
-def _shared_libraries(
-    user_id: str, folders: Sequence[Path]
-) -> tuple[frozenset[Path], dict[Path, set[str]]]:
-    """What must stay because others may use it: paths, and library names by list of libraries."""
-    from deeptutor.access.library import libraries_shared_by
-    from deeptutor.services.workspace.knowledge import library_roots, parse_kb_id
-
-    shared = libraries_shared_by(user_id)
-    kept: set[Path] = set()
-    lists: dict[Path, set[str]] = {}
-    if not shared:
-        return frozenset(), lists
-    account = PathService(workspace_root=paths.USERS_ROOT.resolve() / user_id)
-    roots = library_roots(account, user_id)
-    for reference in shared:
-        workspace_id, name = parse_kb_id(reference) or ("", "")
-        root = roots.get(workspace_id)
-        if root is None or name in {"", ".", ".."} or Path(name).name != name:
-            raise _Refused("a library shared with others cannot be located")
-        root = root.resolve()
-        library, config = root / name, root / "kb_config.json"
-        entries = _entries(json.loads(config.read_text("utf-8"))) if config.exists() else {}
-        entry = entries.get(name)
-        if entry is None and not os.path.lexists(library):
-            continue  # The permission outlived the library.
-        if (
-            library.is_symlink()
-            or not library.is_dir()
-            or (isinstance(entry, dict) and entry.get("path", name) != name)
-            or not any(library.is_relative_to(folder) for folder in folders)
-        ):
-            raise _Refused("a library shared with others is not an ordinary folder of its own")
-        kept |= {library, config}
-        lists.setdefault(config, set()).add(name)
-        if workspace_id:
-            # The next check finds the workspace through it.
-            catalog = account.get_runtime_state_dir() / "workspaces.sqlite3"
-            kept |= {catalog.with_name(catalog.name + end) for end in ("", "-wal", "-shm")}
-    return frozenset(kept), lists
-
-
-def _remove(path: Path, kept: frozenset[Path]) -> int:
-    """Remove a tree except what is kept, never following a link; the number of files gone."""
-    if path in kept:
-        return 0
-    if path.is_symlink() or not path.is_dir():
-        path.unlink(missing_ok=True)
-        return 1
-    if any(stays.is_relative_to(path) for stays in kept):
-        return sum(_remove(child, kept) for child in list(path.iterdir()))
-    files = sum(len(names) for _, _, names in os.walk(path))
-    shutil.rmtree(path)
+def _remove(folder: Path) -> int:
+    """Remove a tree without following a link; the number of files gone."""
+    files = sum(len(names) for _, _, names in os.walk(folder))
+    shutil.rmtree(folder)
     return files
-
-
-def _shorten_list(config: Path, names: set[str]) -> None:
-    if not config.exists():
-        return
-    stored = json.loads(config.read_text(encoding="utf-8"))
-    entries = _entries(stored)
-    if entries.keys() - names:
-        stored["knowledge_bases"] = {name: entries[name] for name in entries if name in names}
-        atomic_write_json(config, stored, durable=True)
 
 
 class DeletedAccountCleanup:

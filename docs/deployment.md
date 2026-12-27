@@ -114,6 +114,6 @@ compose up -d
    ```
 
 3. 在 Casdoor 里把 `all-users` 和 `default-standard` 两个分组加回给这个用户。原来是管理员的，恢复后是普通用户。
-4. 在 `/admin/users` 启用账号，再重设单独给过的权限。
+4. 在 `/admin/users` 启用账号，再重设单独给过的权限。到期之后才恢复的，资料库的共享授权可能也已删除，要重新共享。
 
 从旧备份恢复整个数据目录时，里面到期的账号启动时只做标记，至少 20 小时后的检查才清除；备份里已带 `due_since` 或 `removing` 的，一启动就可能清除。要留的，先不启动 `app`，把第 2 步的 `exec -T` 换成 `run --rm -T --no-deps --entrypoint python`，并去掉 `app` 后面的 `python`。
