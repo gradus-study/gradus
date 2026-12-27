@@ -93,13 +93,18 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-py315t
-      - run: pip install pytest pytest-asyncio
+      # vulture's version is the one pinned in the development dependencies.
+      - run: pip install pytest pytest-asyncio "$(grep -x 'vulture==.*' requirements/dev.txt)"
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_baselines.py
       - run: python scripts/checks/baselines.py
       - name: Entry list (code that no static import reaches)
         run: |
           python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_entrypoints.py
           python scripts/checks/entrypoints.py
+      - name: New backend functions, classes and methods that nothing but tests calls (vulture)
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_dead_symbols.py
+          python scripts/checks/dead_symbols.py
 
   # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:

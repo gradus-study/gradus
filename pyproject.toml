@@ -54,7 +54,7 @@ edge-tts = ["edge-tts>=7.0,<8.0"]
 server = ["deeptutor-server=={version}"]
 rag-rerank = ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"]
 guard = ["fastapi-guard>=8.1.1,<9.0.0"]
-dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
+dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
 all = ["deeptutor[full,dev]=={version}"]
 providers = ["deeptutor-providers=={version}"]
 questions = ["deeptutor-questions=={version}"]
@@ -249,6 +249,27 @@ split-on-trailing-comma = true
 # ============================================
 [tool.ruff.lint.mccabe]
 max-complexity = 10
+
+# ============================================
+# vulture: functions, classes and methods nothing calls (scripts/checks/dead_symbols.py)
+# ============================================
+[tool.vulture]
+paths = ["deeptutor", "tutor"]
+# Tests do not count as callers, so a name only a test uses is reported.
+exclude = ["*/tests/*", "tutor/gates/*"]
+min_confidence = 60
+# Frameworks call these by registration, never by name: FastAPI routes and handlers, pydantic hooks.
+ignore_decorators = [
+    "@router.*",
+    "@*_router.*",
+    "@app.*",
+    "@*.exception_handler",
+    "@field_validator",
+    "@model_validator",
+    "@field_serializer",
+    "@model_serializer",
+    "@computed_field",
+]
 
 # ============================================
 # Pytest configuration
