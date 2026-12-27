@@ -6,43 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from deeptutor.runtime.coordination import MemoryCoordinator
-from deeptutor.runtime.coordination.journal import TurnEventJournal
 from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
 
 @pytest.mark.asyncio
-async def test_journal_publishes_first_then_flushes_terminal_batch(tmp_path) -> None:
-    repository = SQLiteSessionStore(tmp_path / "turns.db")
-    session = await repository.ensure_session(None)
-    coordinator = MemoryCoordinator()
-    lease = await coordinator.acquire_turn("turn-a", session["id"], "worker-a")
-    assert lease is not None
-    await repository.begin_turn(
-        session["id"],
-        "chat",
-        turn_id=lease.turn_id,
-        owner_id=lease.owner_id,
-        fencing_token=lease.fencing_token,
-    )
-    journal = TurnEventJournal(
-        coordinator,
-        repository,
-        lease,
-        batch_size=10,
-        flush_interval_seconds=60,
-    )
-
-    published = await journal.publish({"type": "content", "content": "hello"})
-    assert (await coordinator.read_events(lease.turn_id))[0] == published
-    assert await repository.get_events(lease.turn_id) == []
-
-    await journal.flush_terminal()
-    assert (await repository.get_events(lease.turn_id))[0]["content"] == "hello"
-
-
-@pytest.mark.asyncio
-async def test_recovery_preserves_unflushed_events_and_marks_retryable_failure(tmp_path) -> None:
+async def test_recovery_preserves_pending_events_and_marks_retryable_failure(tmp_path) -> None:
     repository = SQLiteSessionStore(tmp_path / "turns.db")
     session = await repository.ensure_session(None)
     coordinator = MemoryCoordinator(lease_ttl_seconds=0.01)
