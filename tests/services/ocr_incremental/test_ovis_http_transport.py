@@ -660,144 +660,83 @@ def test_http_slow_requests_respect_wall_timeout_and_cancel_on_slow_poll(tmp_pat
     assert srv.deleted == []
 
 
-def test_http_stop_cancelling_waits_for_terminal_or_marks_pending_reconcile(tmp_path):
+def _cancelling_job(job_id, book_sha, state, *, first_status, settles_at_poll=None):
+    """A job that a stop cancels: it says "cancelling" until the given poll after the stop."""
+    books = [{"sha256": book_sha, "state": "pending"}]
+
+    def envelope(status, act=0.0):
+        return _job_envelope(job_id, status, books, est=0.20, act=act)
+
+    def handle(method, path, headers, fields, files, srv):
+        if method == "POST" and path == "/v1/jobs":
+            return 202, {
+                "job_id": job_id,
+                "estimate_usd": 0.20,
+                "worst_case_usd": 0.60,
+                "books": [{"sha256": book_sha, "page_count": 1}],
+            }
+        if method == "GET" and path == f"/v1/jobs/{job_id}":
+            if not state["stop"]:
+                state["stop"] = True
+                return 200, envelope(first_status)
+            state["polls_after_stop"] += 1
+            if state["polls_after_stop"] == settles_at_poll:
+                return 200, envelope("cancelled", act=0.07)
+            return 200, envelope("cancelling")
+        if method == "POST" and path == f"/v1/jobs/{job_id}/cancel":
+            srv.cancelled.append(job_id)
+            return 202, envelope("cancelling")
+        raise AssertionError(f"unexpected {method} {path}")
+
+    return handle
+
+
+def _run_until_stopped(srv, pdf, state, folder, *, cancel_settle_s):
+    ledger = SpendLedger(folder / "spend.json", clock=_clock())
+    engine = eng.ModalOvisEngine(
+        eng.ModalConfig(poll_s=0.01, timeout_s=30),
+        ledger=ledger,
+        stop=lambda: state["stop"],
+        transport=OvisHttpTransport(
+            base_url=srv.url,
+            poll_s=0.01,
+            timeout_s=30,
+            cancel_settle_s=cancel_settle_s,
+            stop=lambda: state["stop"],
+        ),
+    )
+    return engine.run(pdf, [0], folder / "out"), ledger.entries()
+
+
+def test_a_stopped_job_waits_until_the_cancel_has_settled(tmp_path):
     pdf = make_pdf(tmp_path / "a.pdf", 1, "a")
-    book_sha = sha(pdf)
+    state = {"stop": False, "polls_after_stop": 0}
+    job = _cancelling_job("job-1", sha(pdf), state, first_status="running", settles_at_poll=2)
 
-    # Case A: 202 cancelling -> subsequent GET settles to cancelled with actual_usd=0.07
-    state_a = {"stop": False, "after_cancel_polls": 0}
+    with _FakeOvisServer(job) as srv:
+        result, rows = _run_until_stopped(srv, pdf, state, tmp_path, cancel_settle_s=HANG_GUARD_S)
 
-    def handle_settle(method, path, headers, fields, files, srv):
-        if method == "POST" and path == "/v1/jobs":
-            return 202, {
-                "job_id": "job-cancelling-settle",
-                "estimate_usd": 0.20,
-                "worst_case_usd": 0.60,
-                "books": [{"sha256": book_sha, "page_count": 1}],
-            }
-        if method == "GET" and path == "/v1/jobs/job-cancelling-settle":
-            if not state_a["stop"]:
-                state_a["stop"] = True
-                return 200, _job_envelope(
-                    "job-cancelling-settle",
-                    "running",
-                    [{"sha256": book_sha, "state": "pending"}],
-                    est=0.20,
-                    act=0.0,
-                )
-            state_a["after_cancel_polls"] += 1
-            if state_a["after_cancel_polls"] < 2:
-                return 200, _job_envelope(
-                    "job-cancelling-settle",
-                    "cancelling",
-                    [{"sha256": book_sha, "state": "pending"}],
-                    est=0.20,
-                    act=0.0,
-                )
-            return 200, _job_envelope(
-                "job-cancelling-settle",
-                "cancelled",
-                [{"sha256": book_sha, "state": "pending"}],
-                est=0.20,
-                act=0.07,
-            )
-        if method == "POST" and path == "/v1/jobs/job-cancelling-settle/cancel":
-            srv.cancelled.append("job-cancelling-settle")
-            return 202, _job_envelope(
-                "job-cancelling-settle",
-                "cancelling",
-                [{"sha256": book_sha, "state": "pending"}],
-                est=0.20,
-                act=0.0,
-            )
-        if method == "DELETE" and path == "/v1/jobs/job-cancelling-settle":
-            srv.deleted.append("job-cancelling-settle")
-            return 204, None
-        raise AssertionError(f"unexpected {method} {path}")
+    assert result.status == "stopped"
+    assert srv.cancelled == ["job-1"]
+    assert state["polls_after_stop"] == 2
+    assert len(rows) == 1
+    assert rows[0]["actual_usd"] == pytest.approx(0.07)
+    assert rows[0]["reconcile"] == ["results"]  # cost settled; the pending book may backfill
 
-    with _FakeOvisServer(handle_settle) as srv:
-        transport = OvisHttpTransport(
-            base_url=srv.url,
-            poll_s=0.01,
-            timeout_s=30,
-            cancel_settle_s=HANG_GUARD_S,
-            stop=lambda: state_a["stop"],
-        )
-        ledger = SpendLedger(tmp_path / "spend_a.json", clock=_clock())
-        engine = eng.ModalOvisEngine(
-            eng.ModalConfig(poll_s=0.01, timeout_s=30),
-            ledger=ledger,
-            stop=lambda: state_a["stop"],
-            transport=transport,
-        )
-        res = engine.run(pdf, [0], tmp_path / "out_a")
 
-    assert res.status == "stopped"
-    assert state_a["after_cancel_polls"] == 2
-    rows_a = ledger.entries()
-    assert len(rows_a) == 1
-    assert rows_a[0]["actual_usd"] == pytest.approx(0.07)
-    assert rows_a[0]["reconcile"] == ["results"]  # cost settled; the pending book may backfill
+def test_a_cancel_that_does_not_settle_leaves_the_cost_to_be_reconciled(tmp_path):
+    pdf = make_pdf(tmp_path / "a.pdf", 1, "a")
+    state = {"stop": False, "polls_after_stop": 0}
+    job = _cancelling_job("job-1", sha(pdf), state, first_status="cancelling")
 
-    # Case B: stays cancelling past cancel_settle_s -> actual_usd is None and needs_reconcile is True
-    state_b = {"stop": False}
+    with _FakeOvisServer(job) as srv:
+        result, rows = _run_until_stopped(srv, pdf, state, tmp_path, cancel_settle_s=0.05)
 
-    def handle_unsettled(method, path, headers, fields, files, srv):
-        if method == "POST" and path == "/v1/jobs":
-            return 202, {
-                "job_id": "job-cancelling-unsettled",
-                "estimate_usd": 0.20,
-                "worst_case_usd": 0.60,
-                "books": [{"sha256": book_sha, "page_count": 1}],
-            }
-        if method == "GET" and path == "/v1/jobs/job-cancelling-unsettled":
-            state_b["stop"] = True
-            return 200, _job_envelope(
-                "job-cancelling-unsettled",
-                "cancelling",
-                [{"sha256": book_sha, "state": "pending"}],
-                est=0.20,
-                act=0.0,
-            )
-        if method == "POST" and path == "/v1/jobs/job-cancelling-unsettled/cancel":
-            srv.cancelled.append("job-cancelling-unsettled")
-            return 202, _job_envelope(
-                "job-cancelling-unsettled",
-                "cancelling",
-                [{"sha256": book_sha, "state": "pending"}],
-                est=0.20,
-                act=0.0,
-            )
-        if method == "DELETE" and path == "/v1/jobs/job-cancelling-unsettled":
-            srv.deleted.append("job-cancelling-unsettled")
-            return 409, {
-                "error": {"code": "conflict", "message": "stop_unconfirmed", "retryable": True}
-            }
-        raise AssertionError(f"unexpected {method} {path}")
-
-    with _FakeOvisServer(handle_unsettled) as srv:
-        transport = OvisHttpTransport(
-            base_url=srv.url,
-            poll_s=0.01,
-            timeout_s=30,
-            cancel_settle_s=0.05,
-            stop=lambda: state_b["stop"],
-        )
-        ledger = SpendLedger(tmp_path / "spend_b.json", clock=_clock())
-        engine = eng.ModalOvisEngine(
-            eng.ModalConfig(poll_s=0.01, timeout_s=30),
-            ledger=ledger,
-            stop=lambda: state_b["stop"],
-            transport=transport,
-        )
-        res = engine.run(pdf, [0], tmp_path / "out_b")
-
-    assert res.status == "stopped"
-    rows_b = ledger.entries()
-    assert len(rows_b) == 1
-    assert rows_b[0]["status"] == "stopped"
-    assert rows_b[0]["actual_usd"] is None
-    assert rows_b[0]["needs_reconcile"] is True
+    assert result.status == "stopped"
+    assert len(rows) == 1
+    assert rows[0]["status"] == "stopped"
+    assert rows[0]["actual_usd"] is None
+    assert rows[0]["needs_reconcile"] is True
 
 
 def test_http_post_response_lost_retries_same_client_job_id_and_preserves_on_timeout(
