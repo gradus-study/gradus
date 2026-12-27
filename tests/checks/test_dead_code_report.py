@@ -4,6 +4,8 @@ import os
 import subprocess
 import tomllib
 
+import pytest
+
 from scripts.checks import dead_code_report
 from scripts.checks._common import git
 
@@ -19,6 +21,16 @@ deeptutor/a.py:1:0: R0801: Similar lines in 2 files
 
 def test_each_pylint_duplicate_names_every_place_that_shares_the_lines():
     assert dead_code_report.parse_pylint(PYLINT_OUTPUT) == ["deeptutor.a:3–25 和 deeptutor.b:10–32"]
+
+
+def test_pylint_that_cannot_run_is_reported_rather_than_read_as_no_duplicates(monkeypatch):
+    def missing(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, "", "No module named pylint")
+
+    monkeypatch.setattr(dead_code_report.subprocess, "run", missing)
+
+    with pytest.raises(dead_code_report.Unavailable, match="No module named pylint"):
+        dead_code_report.python_duplicates()
 
 
 def test_the_dependency_config_declares_every_module_and_keeps_the_projects_exceptions(tmp_path):
@@ -81,4 +93,4 @@ def test_the_weekly_change_lists_baseline_entries_added_since_a_week_ago(repo):
     changes = "\n".join(dead_code_report.week_changes(repo))
 
     assert "基线 scripts/checks/forwarding_modules.txt：现在 2 条" in changes
-    assert "多 1、少 1\n  - 新增 new.py" in changes
+    assert "多 1、少 1\n  - 新增 new.py\n  - 去掉 other.py" in changes

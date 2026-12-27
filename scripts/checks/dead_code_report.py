@@ -109,7 +109,8 @@ def python_duplicates() -> list[str]:
             "deeptutor",
             "tutor",
         ],
-        ok=tuple(range(0, 64)),
+        # pylint's exit code is a set of flags; findings set 8, a crash 1 and bad usage 32.
+        ok=tuple(code for code in range(64) if not code & (1 | 32)),
     )
     return parse_pylint(output)
 
@@ -315,6 +316,7 @@ def week_changes(root: Path = ROOT, days: int = 7) -> list[str]:
             f"{label}：现在 {sum(current.values())} 条，比 {before[:12]} 多 {sum(added.values())}、"
             f"少 {sum(removed.values())}"
             + "".join(f"\n  - 新增 {entry}" for entry in sorted(added))
+            + "".join(f"\n  - 去掉 {entry}" for entry in sorted(removed))
         )
     return lines
 
