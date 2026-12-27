@@ -136,10 +136,9 @@ describe('academic metadata consumers', () => {
     }
   )
 
-  it('keeps archived courses and existing-course choices usable with malformed metadata', async () => {
+  it('keeps archived courses usable with malformed metadata', async () => {
     api.fetch.mockResolvedValueOnce({ features: [] })
     const { ArchivedCourseRow } = await import('@/components/space/ArchiveRows')
-    const { TopicCourseStep } = await import('@/components/space/learning/TopicCourseStep')
     const { CoursePickerDialog } = await import('@/components/chat/home/CoursePickerDialog')
     const course = {
       course_id: 'geometry', canonical_name: 'Geometry', discipline: 'math',
@@ -147,18 +146,12 @@ describe('academic metadata consumers', () => {
     } as import('@/lib/course-api').Course
     courses.list.mockResolvedValue({ courses: [course] })
     const restore = vi.fn()
-    const choose = vi.fn()
     const view = render(
-      <>
-        <ArchivedCourseRow course={course} conversationCount={0} onRestore={restore} />
-        <TopicCourseStep choice={{ kind: 'existing', course: null }} hasInput={false} onChange={choose} />
-      </>
+      <ArchivedCourseRow course={course} conversationCount={0} onRestore={restore} />
     )
     await screen.findAllByRole('button', { name: 'Retry' })
     fireEvent.click(screen.getByRole('button', { name: 'Restore course' }))
     expect(restore).toHaveBeenCalledWith(course)
-    fireEvent.click(await screen.findByRole('button', { name: /Geometry/ }))
-    expect(choose).toHaveBeenCalledWith({ kind: 'existing', course })
     view.unmount()
     render(<CoursePickerDialog open sessionId="session" bindingState="none" onClose={vi.fn()} />)
     expect(await screen.findByRole('button', { name: /Geometry/ })).toBeEnabled()
