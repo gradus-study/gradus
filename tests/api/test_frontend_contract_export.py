@@ -94,8 +94,14 @@ def test_openapi_operation_ids_are_unique_for_type_generation() -> None:
     assert len(operation_ids) == len(set(operation_ids))
 
 
-def test_committed_openapi_matches_the_rendered_contract() -> None:
+def test_committed_openapi_matches_the_rendered_contract(monkeypatch) -> None:
     """A backend route or model change must ship with the regenerated artifact."""
+    from deeptutor.api.main import app
+
+    # Other API tests may inspect the singleton app and populate FastAPI's
+    # OpenAPI cache before this contract is rendered.  This test owns the
+    # rendered state, so always build it from the current route table.
+    monkeypatch.setattr(app, "openapi_schema", None)
     committed = (PROJECT_ROOT / "web" / "contracts" / "schema" / "openapi.json").read_text(
         encoding="utf-8"
     )

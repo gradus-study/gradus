@@ -34,6 +34,7 @@ env:
   # npm also fetches the registry.npmjs.org addresses of a lockfile from this registry.
   npm_config_registry: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://registry.npmmirror.com' || 'https://registry.npmjs.org' }}
   PYTEST_WORKERS: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && '8' || '4' }}
+  PYTEST_RANDOM_SEED: ${{ github.run_id }}
 
 jobs:
   # context-scope, contract-change and plain-comments judge one change at a time, so they run for pull requests into
@@ -293,8 +294,9 @@ jobs:
             cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
             append_args=(--cov-append)
           fi
-          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
-          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${cov_args[@]}" -m "not wall_clock"
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (workers: $PYTEST_WORKERS)" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
       - name: Skipped tests
         if: always()
         run: python scripts/checks/run_summary.py "Backend tests, part ${{ matrix.shard }}" "$RUNNER_TEMP"/backend*.xml >> "$GITHUB_STEP_SUMMARY"
@@ -343,8 +345,9 @@ jobs:
             cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
             append_args=(--cov-append)
           fi
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed -m "not wall_clock" tests
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (workers: $PYTEST_WORKERS)" >> "$GITHUB_STEP_SUMMARY"
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${append_args[@]}" -m wall_clock tests
       - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
@@ -358,7 +361,7 @@ jobs:
           fi
           for gate in gates/*/; do
             echo "::group::$gate"
-            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" "${append_args[@]}" "$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${append_args[@]}" "$gate"
             echo "::endgroup::"
           done
       - name: Skipped tests
@@ -567,6 +570,7 @@ jobs:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
         run: >-
           python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS"
+          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed
           -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml"
           tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
       - name: Redis tests
@@ -577,6 +581,7 @@ jobs:
           NO_PROXY: localhost,127.0.0.1,testserver
         run: >-
           python -m pytest -q -rs -p no:cacheprovider
+          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed
           -p pytest_cov --cov=deeptutor --cov-report= --cov-append --junitxml="$RUNNER_TEMP/runtime-redis.xml"
           -m redis_integration tests/runtime/coordination
       - name: Search bridge tests
@@ -585,7 +590,8 @@ jobs:
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: localhost,127.0.0.1,testserver
         run: >-
-          python -m pytest -q -rs -p no:cacheprovider --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
+          python -m pytest -q -rs -p no:cacheprovider
+          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
           deploy/tm-searxng/bridge/tests/test_bridge.py
       - name: Skipped tests
         if: always()
