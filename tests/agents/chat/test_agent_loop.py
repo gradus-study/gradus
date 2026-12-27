@@ -604,7 +604,7 @@ async def test_context_guard_is_told_which_tool_schemas_each_request_carries(mon
         await guard(messages, stream, **kwargs)
 
     monkeypatch.setattr(pipeline, "_guard_context_window", recording_guard)
-    context = UnifiedContext(session_id="s", user_message="Search")
+    context = UnifiedContext(session_id="s", user_message="Search", enabled_tools=["web_search"])
     events = await _run(pipeline, context)
     assert _answer_text(events) == "Answer"
     assert sent_tools[0]
