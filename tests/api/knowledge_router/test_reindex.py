@@ -40,7 +40,7 @@ from tests.api.knowledge_router.support import (
 )
 
 
-def _seed_cheap_first_kb(
+def _seed_library_search_kb(
     name: str,
     text: str,
     *,
@@ -53,7 +53,7 @@ def _seed_cheap_first_kb(
         name,
         {
             "path": name,
-            "rag_provider": "cheap_first",
+            "rag_provider": "library_search",
             "status": status,
             "needs_reindex": needs_reindex,
         },
@@ -71,9 +71,11 @@ def _run_real_reindex(name: str):
 
 
 def _search_index(base_dir: Path, name: str, query: str) -> str:
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
-    result = asyncio.run(TmFtsPipeline(str(base_dir)).search(query, name))
+    result = asyncio.run(FulltextIndex(str(base_dir)).search(query, name))
     return str(result["content"])
 
 
@@ -82,7 +84,7 @@ def _version_names(kb_dir: Path) -> set[str]:
 
 
 def _write_reindex_source(
-    base_dir: Path, provider: str = "cheap_first", *, needs_reindex: bool = False
+    base_dir: Path, provider: str = "library_search", *, needs_reindex: bool = False
 ) -> Path:
     raw_dir = base_dir / "kb" / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -104,7 +106,7 @@ def _write_reindex_source(
     return source
 
 
-def _run_reindex_task(base_dir: Path, task_id: str, signature_hash: str = "cheap_first") -> None:
+def _run_reindex_task(base_dir: Path, task_id: str, signature_hash: str = "library_search") -> None:
     asyncio.run(
         knowledge_router_module.run_reindex_task(
             owner=get_current_user(),
@@ -134,7 +136,7 @@ def _assert_completed_reindex(base_dir: Path) -> None:
 
 
 def test_reindex_accepts_default_alias(tmp_path: Path) -> None:
-    manager, _ = _seed_cheap_first_kb(
+    manager, _ = _seed_library_search_kb(
         "actual-kb",
         "Redwood needles stay green through winter.",
         needs_reindex=True,
@@ -165,7 +167,7 @@ def test_reindex_accepts_default_alias(tmp_path: Path) -> None:
 
 
 def test_reindex_error_status_rebuilds_even_with_ready_index(tmp_path: Path) -> None:
-    manager, source = _seed_cheap_first_kb("failed-kb", "Copper conducts heat through the sample.")
+    manager, source = _seed_library_search_kb("failed-kb", "Copper conducts heat through the sample.")
     first = _run_real_reindex("failed-kb")
     assert first.status_code == 200
     before = _version_names(manager.base_dir / "failed-kb")
@@ -207,13 +209,13 @@ def test_reindex_task_persists_completed_progress(tmp_path: Path) -> None:
     assert "Synthetic source text" in _search_index(base_dir, "kb", "Synthetic rebuild")
 
 
-def test_reindex_records_only_files_confirmed_in_cheap_first(
+def test_reindex_records_only_files_confirmed_in_library_search(
     tmp_path: Path,
 ) -> None:
     """Only readable source files receive hashes; a corrupt file remains retryable."""
     from deeptutor.knowledge.add_documents import DocumentAdder
 
-    manager, indexed = _seed_cheap_first_kb("kb", "Orchids store water in thick roots.")
+    manager, indexed = _seed_library_search_kb("kb", "Orchids store water in thick roots.")
     base_dir = manager.base_dir
     kb_dir = base_dir / "kb"
     skipped = kb_dir / "raw" / "skipped.docx"
@@ -232,7 +234,7 @@ def test_reindex_records_only_files_confirmed_in_cheap_first(
     progress = json.loads((kb_dir / ".progress.json").read_text(encoding="utf-8"))
     assert progress["indexed_count"] == 1
     assert "Orchids store water" in _search_index(base_dir, "kb", "Orchids water")
-    adder = DocumentAdder("kb", base_dir=str(base_dir), rag_provider="cheap_first")
+    adder = DocumentAdder("kb", base_dir=str(base_dir), rag_provider="library_search")
     duplicate = tmp_path / "notes.txt"
     duplicate.write_text("Orchids store water in thick roots.", encoding="utf-8")
     assert adder.add_documents([str(duplicate)]) == []
@@ -241,13 +243,13 @@ def test_reindex_records_only_files_confirmed_in_cheap_first(
 def test_unreadable_reindex_source_can_be_retried(tmp_path: Path) -> None:
     from deeptutor.knowledge.add_documents import DocumentAdder
 
-    manager, _ = _seed_cheap_first_kb("kb", "Moss retains water.")
+    manager, _ = _seed_library_search_kb("kb", "Moss retains water.")
     skipped = manager.base_dir / "kb" / "raw" / "skipped.docx"
     skipped.write_bytes(b"not-a-zip-file")
     retry = tmp_path / "skipped.docx"
     retry.write_bytes(b"not-a-zip-file")
 
-    adder = DocumentAdder("kb", base_dir=str(manager.base_dir), rag_provider="cheap_first")
+    adder = DocumentAdder("kb", base_dir=str(manager.base_dir), rag_provider="library_search")
     assert adder.add_documents([str(retry)]) == [skipped]
 
 
@@ -353,7 +355,7 @@ def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkee
 
 
 def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts() -> None:
-    manager, _source = _seed_cheap_first_kb("queued-kb", "Granite cools slowly.")
+    manager, _source = _seed_library_search_kb("queued-kb", "Granite cools slowly.")
     seen: list[dict] = []
     app = _build_app()
 
@@ -378,8 +380,8 @@ def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts() -> None
     assert after["knowledge_bases"]["queued-kb"]["status"] == "ready"
 
 
-def test_retry_error_status_rebuilds_real_cheap_first_index(tmp_path: Path) -> None:
-    manager, source = _seed_cheap_first_kb(
+def test_retry_error_status_rebuilds_real_library_search_index(tmp_path: Path) -> None:
+    manager, source = _seed_library_search_kb(
         "failed-kb",
         "Basalt forms when lava cools quickly.",
         status="error",
@@ -398,10 +400,10 @@ def test_retry_error_status_rebuilds_real_cheap_first_index(tmp_path: Path) -> N
     assert "near the surface" in _search_index(manager.base_dir, "failed-kb", "Basalt surface")
 
 
-def test_move_is_rejected_while_cheap_first_reindex_owns_library(tmp_path: Path) -> None:
+def test_move_is_rejected_while_library_search_reindex_owns_library(tmp_path: Path) -> None:
     from deeptutor.knowledge.library_work import working_on
 
-    manager, source = _seed_cheap_first_kb("kb", "Tides follow the Moon's gravity.")
+    manager, source = _seed_library_search_kb("kb", "Tides follow the Moon's gravity.")
     target = manager.base_dir / "kb" / "raw" / "Archive"
     target.mkdir()
     manager.update_kb_status("kb", "processing")

@@ -350,7 +350,9 @@ class RecordedHashes:
     def _active_signatures(cls, kb_dir: Path) -> dict[str, str]:
         """``raw name -> source_digest`` of the newest ready flat index version."""
         try:
-            from deeptutor.services.rag.pipelines.tm_fts.storage import read_parse_signatures
+            from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+                read_parse_signatures,
+            )
 
             storage_dir = active_index_dir(kb_dir)
             if storage_dir is not None:

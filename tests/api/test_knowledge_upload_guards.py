@@ -70,7 +70,7 @@ def _seed_kb(
     files: dict[str, str] | None = None,
     file_hashes: dict[str, str] | None = None,
 ) -> Path:
-    """Create a ready cheap_first KB with raw files and indexed hashes."""
+    """Create a ready library_search KB with raw files and indexed hashes."""
     kb_dir = manager.base_dir / name
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -81,12 +81,12 @@ def _seed_kb(
 
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
 
-    metadata: dict = {"rag_provider": "cheap_first", "needs_reindex": False}
+    metadata: dict = {"rag_provider": "library_search", "needs_reindex": False}
     if file_hashes is not None:
         metadata["file_hashes"] = dict(file_hashes)
     (kb_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -195,7 +195,7 @@ def test_upload_rejects_provider_mismatch_with_kb(monkeypatch, tmp_path: Path) -
     with TestClient(_build_app()) as client:
         response = client.post(
             "/api/knowledge-bases/kb/upload",
-            data={"rag_provider": "tm_fts"},
+            data={"rag_provider": "weknora"},
             files=_upload("demo.txt", b"hello"),
         )
 

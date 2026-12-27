@@ -12,9 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.tm_fts import storage
-from deeptutor.services.rag.pipelines.tm_fts.section_view import SectionViewAnnotator
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+    SectionViewAnnotator,
+)
 from deeptutor.services.rag.tm_blocks import AdapterSource
 from deeptutor.services.rag.tm_blocks.ocr_adapters import (
     OcrAdapterRegistry,

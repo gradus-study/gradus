@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 from .embedding_signature import signature_from_config
 
 # Engines whose index is bound to one embedding model. None of the current
-# engines is: tm_fts and cheap_first keep their own vectors, the others are remote.
+# engines is: library_search keeps its own vectors, the others are remote.
 EMBEDDING_PROVIDERS: frozenset[str] = frozenset()
 
 
@@ -33,7 +33,7 @@ def uses_bound_embedding(entry: dict) -> bool:
 
     return (
         not is_connected_kb(entry)
-        and entry.get("rag_provider", "cheap_first") in EMBEDDING_PROVIDERS
+        and entry.get("rag_provider", "library_search") in EMBEDDING_PROVIDERS
     )
 
 

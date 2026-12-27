@@ -16,12 +16,12 @@ from deeptutor.adapters.tm_service.retrieval_endpoint import (
 )
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.retrieval_service import (
-    CheapFirstFigureSearcher,
     FigureSearchPort,
     KbProviderUnsupported,
+    LibrarySearchFigureSearcher,
     TmRetrievalService,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidate,
     FigureChoice,
 )
@@ -307,16 +307,16 @@ def test_mount_registers_figures_route_once() -> None:
 
 
 @pytest.mark.asyncio
-async def test_production_figure_searcher_rejects_non_cheap_first(
+async def test_production_figure_searcher_rejects_non_library_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         retrieval_service_module.RAGService,
         "_resolve_provider",
-        lambda self, _name: "tm_fts",
+        lambda self, _name: "kiwix",
     )
     with pytest.raises(KbProviderUnsupported):
-        await CheapFirstFigureSearcher().select(
+        await LibrarySearchFigureSearcher().select(
             kb_name="kb-a",
             query="q",
             step_text="s",

@@ -7,7 +7,7 @@ disk, ``get_info`` must promote the reported status to ``ready`` so the UI does
 not show a perpetual processing banner.
 
 This typically happens when the progress writer or worker process crashes
-after the CheapFirst version is finalised (``ready: true``) but before
+after the LibrarySearch version is finalised (``ready: true``) but before
 ``update_kb_status(name, "ready")`` runs and rewrites kb_config.json.
 """
 
@@ -36,7 +36,7 @@ class _Signature:
 def _create_ready_version(
     kb_dir: Path, version: int = 1, signature: str = ACTIVE_SIGNATURE
 ) -> None:
-    """Create a flat version-N directory recognised as queryable by CheapFirst."""
+    """Create a flat version-N directory recognised as queryable by LibrarySearch."""
     version_dir = kb_dir / f"version-{version}"
     version_dir.mkdir(parents=True, exist_ok=True)
     (version_dir / "docstore.json").write_text(

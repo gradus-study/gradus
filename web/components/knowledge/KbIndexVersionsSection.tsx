@@ -38,7 +38,7 @@ export default function KbIndexVersionsSection({
 }: KbIndexVersionsSectionProps) {
   const { t } = useTranslation();
   const [submitting, setSubmitting] = useState(false);
-  const provider = kb.statistics?.rag_provider || "cheap_first";
+  const provider = kb.statistics?.rag_provider || "library_search";
   const modelIndependentProvider = !providerUsesEmbeddingMetadata(provider);
   const versions = kb.statistics?.index_versions ?? [];
   const activeSig = modelIndependentProvider

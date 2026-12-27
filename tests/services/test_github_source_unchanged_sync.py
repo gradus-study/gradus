@@ -56,7 +56,7 @@ def recorded_state(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     monkeypatch.setattr("deeptutor.knowledge.manager.KnowledgeBaseManager", _Manager)
     monkeypatch.setattr(
         "deeptutor.services.rag.provider_binding.resolve_bound_provider",
-        lambda base_dir, kb_name: "cheap_first",
+        lambda base_dir, kb_name: "library_search",
     )
 
     async def fail_index(*args: Any, **kwargs: Any) -> None:

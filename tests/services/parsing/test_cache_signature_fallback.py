@@ -13,7 +13,10 @@ from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.service import ParseService
 from deeptutor.services.parsing.types import ParserError
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsCacheMiss, TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+    FulltextIndex,
+    FulltextIndexCacheMiss,
+)
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
 
@@ -90,13 +93,13 @@ def test_d_non_default_ovisocr_import_found_with_default_config(tmp_path, caplog
         def active_engine(self):
             return ""
 
-    pipeline = TmFtsPipeline(str(kb), cache_root=root, parse_service=Stub())
+    pipeline = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())
     with caplog.at_level(logging.WARNING):
         pages = pipeline._load_mineru_pages(pdf, kb, "ovisocr")
     assert any("SYNTH FOUND" in page.text for page in pages)
     assert pipeline._parse_records["s.pdf"]["parser_signature"] == "custom-sig"
     assert "custom-sig" in caplog.text
-    with pytest.raises(TmFtsCacheMiss):
+    with pytest.raises(FulltextIndexCacheMiss):
         pipeline._load_mineru_pages(pdf, kb, "paddlevl")
 
 

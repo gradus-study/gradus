@@ -7984,7 +7984,7 @@ export interface components {
       readonly name: string;
       /**
        * Rag Provider
-       * @default cheap_first
+       * @default library_search
        */
       readonly rag_provider: string;
       /** Rel Paths */
@@ -8691,7 +8691,7 @@ export interface components {
       readonly name: string;
       /**
        * Rag Provider
-       * @default cheap_first
+       * @default library_search
        */
       readonly rag_provider: string;
     };
@@ -10669,7 +10669,7 @@ export interface components {
       readonly folder_path: string;
       /**
        * Rag Provider
-       * @default cheap_first
+       * @default library_search
        */
       readonly rag_provider: string;
     };

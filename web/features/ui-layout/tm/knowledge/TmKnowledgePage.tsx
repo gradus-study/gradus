@@ -459,7 +459,7 @@ export function TmKnowledgePage() {
   });
 
   // The old knowledge-centre settings are gone in this layout: retrieval is
-  // cheap_first only, so the engine picker cannot change anything here.
+  // library_search only, so the engine picker cannot change anything here.
   useEffect(() => {
     if (!redirecting || auth.loading) return;
     router.replace(auth.isAdmin ? "/settings" : "/knowledge-bases", {

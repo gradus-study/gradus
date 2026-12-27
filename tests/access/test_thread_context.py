@@ -45,7 +45,7 @@ def test_source_filter_web_risk_worker_keeps_context(monkeypatch, probe):
 
 
 def test_figure_ref_prewarm_thread_keeps_context(tmp_path, monkeypatch, probe):
-    from deeptutor.services.rag.pipelines.cheap_first import figure_refs
+    from deeptutor.services.rag.pipelines.library_search import figure_refs
 
     capture, expected = probe
     reader = figure_refs.ChunkRefReader

@@ -114,9 +114,9 @@ def test_picker_uses_shared_model_with_environment_and_explicit_overrides(
 ):
     from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
 
-    monkeypatch.delenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", raising=False)
+    monkeypatch.delenv("DEEPTUTOR_JEV_MODEL", raising=False)
     if environment_model is not None:
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", environment_model)
+        monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", environment_model)
     picker, jev, _ = _world(
         [("1", "第1章 SYNTH", "ok")],
         {"1": [problem("1", "1. SYNTH 求 3+4 的值。", answer="7")]},

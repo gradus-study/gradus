@@ -34,23 +34,23 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `LS-01` | 证据 / 检索 | `deeptutor/services/rag/factory.py`（`TM_FTS_PROVIDER`、`KNOWN_PROVIDERS`、`tm_fts` 分支、引擎列表项、`version_matches_provider` 的双名特判）；散落的成对判断：`api/routers/knowledge.py`、`ocr_queue.py`、`knowledge/add_documents.py`、`index_probe.py`、`ocr_incremental/steps.py` 等 | `tm_fts` 是一个可选引擎；十几处写着“是 `tm_fts` 或 `cheap_first`” | 引擎列表只剩「资料库检索」和连外部服务的几个；找不到成对判断这两个名字的地方 | P0 | 待办 |
+| `LS-01` | 证据 / 检索 | `deeptutor/services/rag/factory.py`（`TM_FTS_PROVIDER`、`KNOWN_PROVIDERS`、`tm_fts` 分支、引擎列表项、`version_matches_provider` 的双名特判）；散落的成对判断：`api/routers/knowledge.py`、`ocr_queue.py`、`knowledge/add_documents.py`、`index_probe.py`、`ocr_incremental/steps.py` 等 | `tm_fts` 是一个可选引擎；十几处写着“是 `tm_fts` 或 `cheap_first`” | 引擎列表只剩「资料库检索」和连外部服务的几个；找不到成对判断这两个名字的地方 | P0 | 已完成 |
 | `LS-02` | 证据 / 检索 | `pipelines/cheap_first/` → `pipelines/library_search/`；`pipelines/tm_fts/` 并入为 `library_search/fulltext_index/`；类名、常量、测试文件名、`adapters/tm_service` 里的 `CheapFirst*`、`TmFts*` | 两个名字看不出在做什么 | `git grep -i "cheap_first\|tm_fts\|CheapFirst\|TmFts"` 在 `deeptutor/`、`web/`、`tests/`、`scripts/`、`docs/`、`pyproject.toml` 里无结果 | P0 | 待办 |
-| `LS-03` | 证据 / 检索 | 新建资料库写的引擎名、索引版本 `meta.json` 的 `provider`、`signature`、索引文件名 | 落盘写的是 `cheap_first`、`tm_fts`、`tm_fts.sqlite3` | 新建的资料库和索引只出现 `library_search`、`fulltext_index.sqlite3` | P0 | 待办 |
+| `LS-03` | 证据 / 检索 | 新建资料库写的引擎名、索引版本 `meta.json` 的 `provider`、`signature`、索引文件名 | 落盘写的是 `cheap_first`、`tm_fts`、`tm_fts.sqlite3` | 新建的资料库和索引只出现 `library_search`、`fulltext_index.sqlite3` | P0 | 已完成 |
 
 ## 表 2：已有数据迁移
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `LS-04` | 证据 / 运维脚本 | 新增 `scripts/migrate/` 下一次性迁移脚本；作用于附录 A 列出的落盘标识 | 已有资料库里全是旧名，不迁移就搜不到 | 支持只看不改、反向执行，重复跑不出错，只改字符串和文件名不动索引内容；改名前先把 `-wal` 写回，有残留就报错停下。用临时目录造真实布局的测试覆盖正向、反向、重跑、残留 `-wal`；迁移后向量索引不用重算 | P0 | 待办 |
+| `LS-04` | 证据 / 运维脚本 | 新增 `scripts/migrate/` 下一次性迁移脚本；作用于附录 A 列出的落盘标识 | 已有资料库里全是旧名，不迁移就搜不到 | 支持只看不改、反向执行，重复跑不出错，只改字符串和文件名不动索引内容；改名前先把 `-wal` 写回，有残留就报错停下。用临时目录造真实布局的测试覆盖正向、反向、重跑、残留 `-wal`；迁移后向量索引不用重算 | P0 | 已完成 |
 
 ## 表 3：配置、日志、契约与文档
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `LS-05` | 证据 / 部署 | 环境变量 `DEEPTUTOR_CHEAP_FIRST_*`（约 40 个）、`DEEPTUTOR_TM_FTS_BM25_B`；判定模型的 `DEEPTUTOR_CHEAP_FIRST_JEV_*`（学务的填空判定也在用）；`deploy/prod/compose.yaml`、`deploy/prod/.env.example` | 判定模型的设置挂在检索引擎名下 | 改为 `DEEPTUTOR_LIBRARY_SEARCH_*`、`DEEPTUTOR_FULLTEXT_INDEX_BM25_B`、`DEEPTUTOR_JEV_*`；仓库里找不到旧变量名 | P1 | 待办 |
-| `LS-06` | 证据 / 用户界面 | 日志事件名 `tm_fts_bm25_score`、`tm_fts_bm25_vocab_lookup`；报错文字；引擎说明；界面文案（中英日） | 日志和界面里的名字看不出在做什么 | 日志改为 `fulltext_index_*`；引擎说明写成人话；三种语言文案检查通过 | P1 | 待办 |
-| `LS-07` | 共享服务 / 文档与契约 | `web/contracts/`、`contracts/dt.retrieval_search.v5.json` 的描述、`docs/architecture.md`、`docs/development.md`、`docs/domain/map/contexts.yml`、`docs/DEAD_CODE_REMEDIATION.md`、各目录 README、`pyproject.toml` 的 import-linter 规则 | 路径和名字随改名失效 | 契约、架构、导入、规则写法等检查全部通过；契约字段不变，不升版本 | P1 | 待办 |
+| `LS-05` | 证据 / 部署 | 环境变量 `DEEPTUTOR_CHEAP_FIRST_*`（约 40 个）、`DEEPTUTOR_TM_FTS_BM25_B`；判定模型的 `DEEPTUTOR_CHEAP_FIRST_JEV_*`（学务的填空判定也在用）；`deploy/prod/compose.yaml`、`deploy/prod/.env.example` | 判定模型的设置挂在检索引擎名下 | 改为 `DEEPTUTOR_LIBRARY_SEARCH_*`、`DEEPTUTOR_FULLTEXT_INDEX_BM25_B`、`DEEPTUTOR_JEV_*`；仓库里找不到旧变量名 | P1 | 已完成 |
+| `LS-06` | 证据 / 用户界面 | 日志事件名 `tm_fts_bm25_score`、`tm_fts_bm25_vocab_lookup`；报错文字；引擎说明；界面文案（中英日） | 日志和界面里的名字看不出在做什么 | 日志改为 `fulltext_index_*`；引擎说明写成人话；三种语言文案检查通过 | P1 | 已完成 |
+| `LS-07` | 共享服务 / 文档与契约 | `web/contracts/`、`contracts/dt.retrieval_search.v5.json` 的描述、`docs/architecture.md`、`docs/development.md`、`docs/domain/map/contexts.yml`、`docs/DEAD_CODE_REMEDIATION.md`、各目录 README、`pyproject.toml` 的 import-linter 规则 | 路径和名字随改名失效 | 契约、架构、导入、规则写法等检查全部通过；契约字段不变，不升版本 | P1 | 已完成 |
 
 ## 表 4：验收与发布
 

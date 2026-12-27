@@ -32,15 +32,18 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 )
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
 from deeptutor.adapters.tm_service.retrieval_service import (
-    CheapFirstKbSearcher,
     FigureRetrievalRequest,
+    LibrarySearchKbSearcher,
     TmRetrievalService,
 )
 from deeptutor.services.rag.hybrid import search as hybrid
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import ExpandedQueries
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import FallbackWebSearch, WebResult
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
+    FallbackWebSearch,
+    WebResult,
+)
 from deeptutor.services.session import get_session_store
 from deeptutor.services.workspace import get_content_workspace_service
 from tests.adapters.test_tm_figures_endpoint import FigureChoice, _candidate
@@ -49,7 +52,7 @@ from tests.adapters.test_tm_search_material_kind import Reranker
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.contracts.helpers import CONTRACTS, errors
-from tests.services.rag.test_cheap_first_pipeline import _config
+from tests.services.rag.test_library_search_pipeline import _config
 
 QUESTION = "spectral leakage"
 TEXTBOOK = "Spectral leakage spreads energy when a signal is cut."
@@ -86,7 +89,7 @@ class Library:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         paths = [str(self.raw / name) for name in files]
-        assert asyncio.run(TmFtsPipeline(str(self.base)).initialize(self.name, paths))
+        assert asyncio.run(FulltextIndex(str(self.base)).initialize(self.name, paths))
         for name, text in (not_indexed or {}).items():
             (self.raw / name).write_text(text, encoding="utf-8")
 
@@ -184,7 +187,7 @@ def world(shared, monkeypatch) -> World:
     # The real pipeline, with the stand-in for the model that writes the queries.
     monkeypatch.setattr(
         "deeptutor.services.rag.service.get_pipeline",
-        lambda name, kb_base_dir: CheapFirstPipeline(
+        lambda name, kb_base_dir: LibrarySearchPipeline(
             kb_base_dir, config=_config(figure_retrieval=False), expander=writer
         ),
     )
@@ -195,7 +198,7 @@ def world(shared, monkeypatch) -> World:
     lookup = SimpleNamespace(books_for_turn=books_for_turn)
     service = TmRetrievalService(
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW),
-        CheapFirstKbSearcher(),
+        LibrarySearchKbSearcher(),
         clock=lambda: NOW,
         course_books=lookup,
     )
@@ -236,7 +239,7 @@ def timed(world, **overrides) -> tuple[dict, float]:
 
 def slow_reads(monkeypatch, folder: str, seconds: float) -> None:
     """The disk under one library is slow; the others answer at once."""
-    read = CheapFirstPipeline._fts_queries
+    read = LibrarySearchPipeline._fts_queries
 
     def slowly(self, directory, **kwargs):
         if folder in directory.parts:
@@ -244,11 +247,11 @@ def slow_reads(monkeypatch, folder: str, seconds: float) -> None:
         return read(self, directory, **kwargs)
 
     # Only this step knows the folder; SQLite reads the file outside Python.
-    monkeypatch.setattr(CheapFirstPipeline, "_fts_queries", slowly)
+    monkeypatch.setattr(LibrarySearchPipeline, "_fts_queries", slowly)
 
 
 def break_index(library: Library) -> None:
-    for path in library.raw.parent.glob("version-*/tm_fts.sqlite3"):
+    for path in library.raw.parent.glob("version-*/fulltext_index.sqlite3"):
         path.write_bytes(b"not a database" * 100)
 
 
@@ -624,7 +627,7 @@ def test_the_libraries_with_the_newest_index_are_searched(world):
     """Not the first ones of the listing, which is in order of the name."""
     for index in range(7):
         library = world.own("bob", f"notes{index}", {"lecture.md": f"{LECTURE} Part {index}."})
-        for path in library.raw.parent.glob("version-*/tm_fts.sqlite3"):
+        for path in library.raw.parent.glob("version-*/fulltext_index.sqlite3"):
             os.utime(path, (index, index))
     response = world.ask()
     assert {item["library_ref"] for item in response["sources"]} == {

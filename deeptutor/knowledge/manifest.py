@@ -414,7 +414,7 @@ def _total_number(manifest: KbManifest) -> str:
 
 
 def _qualifier(manifest: KbManifest, language: str) -> str:
-    """Parenthesised provider + index status, e.g. ``(cheap_first, index ready)``."""
+    """Parenthesised provider + index status, e.g. ``(library_search, index ready)``."""
     parts = [part for part in (manifest.provider, _status_label(manifest, language)) if part]
     if not parts:
         return ""

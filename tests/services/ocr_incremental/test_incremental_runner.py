@@ -600,16 +600,30 @@ def test_server_side_gate_failure_rejects_the_document(tmp_path):
 # --- production steps guards ---------------------------------------------------------------
 
 
-def test_production_add_documents_requires_cache_only_tm_fts(tmp_path):
+def test_production_add_documents_requires_cache_only_fulltext_index(tmp_path):
     from deeptutor.services.ocr_incremental.steps import ProductionSteps
 
     base = tmp_path / "kbs"
     (base / "kb1" / "raw").mkdir(parents=True)
     (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {"kb1": {"rag_provider": "tm_fts", "parse_policy": "live"}}}))
+        {"knowledge_bases": {"kb1": {"rag_provider": "library_search", "parse_policy": "live"}}}))
     job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, make_pdf(tmp_path / "a.pdf"), tmp_path / "x.json",
                            [], "", "upload", [], owner="test-admin")
     with pytest.raises(RuntimeError, match="cache_only"):
+        ProductionSteps().add_documents(job)
+    assert not (base / "kb1" / "raw" / "a.pdf").exists()
+
+
+def test_production_add_documents_refuses_a_library_of_another_engine(tmp_path):
+    from deeptutor.services.ocr_incremental.steps import ProductionSteps
+
+    base = tmp_path / "kbs"
+    (base / "kb1" / "raw").mkdir(parents=True)
+    (base / "kb_config.json").write_text(json.dumps(
+        {"knowledge_bases": {"kb1": {"rag_provider": "kiwix", "parse_policy": "cache_only"}}}))
+    job = ingest.IngestJob("kb1", base, "a.pdf", "1" * 64, make_pdf(tmp_path / "a.pdf"), tmp_path / "x.json",
+                           [], "", "upload", [], owner="test-admin")
+    with pytest.raises(RuntimeError, match="uses kiwix provider; incremental OCR needs library_search"):
         ProductionSteps().add_documents(job)
     assert not (base / "kb1" / "raw" / "a.pdf").exists()
 
@@ -620,7 +634,7 @@ def test_production_add_documents_dedupes_by_sha(tmp_path):
     base = tmp_path / "kbs"
     (base / "kb1" / "raw").mkdir(parents=True)
     (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {"kb1": {"rag_provider": "tm_fts", "parse_policy": "cache_only"}}}))
+        {"knowledge_bases": {"kb1": {"rag_provider": "library_search", "parse_policy": "cache_only"}}}))
     src = make_pdf(tmp_path / "a.pdf")
     (base / "kb1" / "metadata.json").write_text(json.dumps({"file_hashes": {"old/a.pdf": sha(src)}}))
     job = ingest.IngestJob("kb1", base, "new.pdf", sha(src), src, tmp_path / "x.json", [], "", "upload",

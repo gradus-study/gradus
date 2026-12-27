@@ -601,7 +601,7 @@ deviations:
     what: 证据交回图表时，还附带“建议另外画一张图”的标记。讲解现在不看它。要不要画图该由讲解决定，这个标记要去掉
   - between: [evidence, web]
     label: 联网还没走网页服务的接口
-    still: [app/deeptutor/services/rag/pipelines/cheap_first/web_fallback.py, from deeptutor.services.search import web_search]
+    still: [app/deeptutor/services/rag/pipelines/library_search/web_fallback.py, from deeptutor.services.search import web_search]
     what: 证据联网补充材料时，直接调用搜索的代码，没有走网页服务的接口
   - between: [gateway, viz_entry]
     label: 可视化自己配模型，没走网关

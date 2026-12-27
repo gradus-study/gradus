@@ -99,7 +99,7 @@ def test_recording_an_indexed_file_hash_runs_on_a_worker_thread(
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "cheap_first", "signature": "cheap_first", "version": "version-1"}),
+        json.dumps({"provider": "library_search", "signature": "library_search", "version": "version-1"}),
         encoding="utf-8",
     )
     seed_ready_fts(version_dir)

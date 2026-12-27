@@ -4,24 +4,24 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.rag.pipelines.cheap_first.concept_rounds import ConceptVariants
-from deeptutor.services.rag.pipelines.cheap_first.figure_locator import (
+from deeptutor.services.rag.pipelines.library_search.concept_rounds import ConceptVariants
+from deeptutor.services.rag.pipelines.library_search.figure_locator import (
     figure_locator_labels,
     figure_locator_rows,
     merge_reserved,
 )
-from deeptutor.services.rag.pipelines.cheap_first.position import (
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.position import (
     load_exercise_rows,
     parse_position,
     position_matches,
 )
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import (
+from deeptutor.services.rag.pipelines.library_search.query_expander import (
     CONCEPT_COMPARE_INTENTS,
     NEED_MORE_INTENTS,
     ConceptPlan,
     decompose_concepts,
 )
-from deeptutor.services.rag.pipelines.tm_fts import storage
 
 
 async def concept_plan(
@@ -128,7 +128,9 @@ async def book_languages(
 ) -> tuple[str, ...]:
     if not document_keys:
         return ()
-    from deeptutor.services.rag.pipelines.cheap_first.document_language import DocumentLanguageCache
+    from deeptutor.services.rag.pipelines.library_search.document_language import (
+        DocumentLanguageCache,
+    )
 
     cache = pipeline._document_languages.setdefault(str(directory), DocumentLanguageCache())
 

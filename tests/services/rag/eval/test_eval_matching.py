@@ -35,7 +35,7 @@ def test_case_and_whitespace_differences_do_not_break_containment() -> None:
 
 
 def test_a_truncated_citation_inside_a_longer_gold_still_matches() -> None:
-    """CheapFirst caps ``content`` at 200 characters."""
+    """LibrarySearch caps ``content`` at 200 characters."""
     truncated = GOLD[:60]
     assert len(tokenize(truncated)) >= 4
 

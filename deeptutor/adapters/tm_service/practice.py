@@ -298,13 +298,13 @@ class PracticeCardPoser:
             model = fill_blank_jev.model_name()
         from deeptutor.access.account import get_current_user
         from deeptutor.learning.book_exercise import BookExercisePicker, LearningDataExerciseHistory
-        from deeptutor.learning.exercise_index import ExerciseIndexJobs, TmFtsBookText
+        from deeptutor.learning.exercise_index import ExerciseIndexJobs, FulltextIndexBookText
 
         user_id = str(getattr(get_current_user(), "id", "") or "")
         self._picker = BookExercisePicker(
             jev=jev,
             knowledge_bases=self._knowledge_bases,
-            fingerprints=TmFtsBookText(),
+            fingerprints=FulltextIndexBookText(),
             exercise_history=LearningDataExerciseHistory(
                 self._service.store,
                 path_id=path_id,

@@ -695,7 +695,7 @@
             "type": "string"
           },
           "rag_provider": {
-            "default": "cheap_first",
+            "default": "library_search",
             "title": "Rag Provider",
             "type": "string"
           },
@@ -2443,7 +2443,7 @@
             "type": "string"
           },
           "rag_provider": {
-            "default": "cheap_first",
+            "default": "library_search",
             "title": "Rag Provider",
             "type": "string"
           }
@@ -6761,7 +6761,7 @@
             "type": "string"
           },
           "rag_provider": {
-            "default": "cheap_first",
+            "default": "library_search",
             "title": "Rag Provider",
             "type": "string"
           }

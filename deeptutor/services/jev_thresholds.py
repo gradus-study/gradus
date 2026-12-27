@@ -1,9 +1,9 @@
 """One place for every JEV decision cutoff.
 
-JEV answers are probabilities in ``[0, 1]`` except for the cheap_first
+JEV answers are probabilities in ``[0, 1]`` except for the library_search
 ``score`` questions, which are 0-3 judgements. Retrieval and learning both
 consume them, so the defaults live here rather than beside one caller. This
-module holds numbers only: ``CheapFirstConfig`` still applies environment
+module holds numbers only: ``LibrarySearchConfig`` still applies environment
 overrides and ``GraderConfig`` / ``CourseMatchSettings`` still expose their
 own named fields.
 """
@@ -15,7 +15,7 @@ from __future__ import annotations
 class JevThresholds:
     """Every JEV cutoff, named by what it decides."""
 
-    # --- cheap_first retrieval -------------------------------------------------
+    # --- library_search retrieval -------------------------------------------------
     #: A candidate pool passes Q-GATE at this JEV score (inclusive).
     QGATE_SCORE: float = 2.0
     #: A chunk-type label is kept at or above this per-label probability.

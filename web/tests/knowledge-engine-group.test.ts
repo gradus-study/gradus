@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { knowledgeEngineGroup } from "../lib/knowledge-engine-group";
 
 test("knowledge engines: built-in providers stay in their expected deployment group", () => {
-  assert.equal(knowledgeEngineGroup({ id: "cheap_first" }), "local");
+  assert.equal(knowledgeEngineGroup({ id: "library_search" }), "local");
 
   assert.equal(knowledgeEngineGroup({ id: "lightrag-server" }), "server");
 

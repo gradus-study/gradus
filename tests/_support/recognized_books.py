@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from deeptutor.core.errors import AccessError
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from scripts.import_ocr_cache import import_ocr_cache
 from tests._support.libraries import Library
 from tests._support.pdf_fixtures import PDFBuilder
@@ -119,7 +119,7 @@ def add_book(
 def index_again(library: Library, *keys: str) -> None:
     """Index some documents anew inside the index that is there, as an upload does."""
     paths = [str(library.raw / key) for key in keys]
-    assert asyncio.run(TmFtsPipeline(str(library.base)).add_documents(library.name, paths))
+    assert asyncio.run(FulltextIndex(str(library.base)).add_documents(library.name, paths))
 
 
 def resource(library: Library) -> SimpleNamespace:

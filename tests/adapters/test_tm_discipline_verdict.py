@@ -19,15 +19,15 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     DisciplineVerdict,
     FigureRetrievalRequest,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     BookLabel,
     GivenDiscipline,
     LaneScope,
     ScopeBoard,
     ScopeCatalog,
 )
-from deeptutor.services.rag.pipelines.cheap_first.lanes import LLMLaneQueryWriter
-from deeptutor.services.rag.pipelines.cheap_first.language import QueryText
+from deeptutor.services.rag.pipelines.library_search.lanes import LLMLaneQueryWriter
+from deeptutor.services.rag.pipelines.library_search.language import QueryText
 from tests.adapters.test_tm_figures_endpoint import ROUTE as FIGURES_ROUTE
 from tests.adapters.test_tm_figures_endpoint import StubFigureSearcher
 from tests.adapters.test_tm_figures_endpoint import _body as figures_body
@@ -343,7 +343,7 @@ def test_given_main_keeps_in_main_fine_and_drops_out_of_main_fine(
     board = _board({"main": "math", "source": "jev"})
     board.begin_round(1, ["en"])
     with caplog.at_level(
-        "DEBUG", logger="deeptutor.services.rag.pipelines.cheap_first.discipline_scope"
+        "DEBUG", logger="deeptutor.services.rag.pipelines.library_search.discipline_scope"
     ):
         board.post(
             1,

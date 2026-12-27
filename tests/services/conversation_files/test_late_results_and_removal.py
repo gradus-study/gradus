@@ -14,7 +14,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 )
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
 from deeptutor.adapters.tm_service.retrieval_service import (
-    CheapFirstKbSearcher,
+    LibrarySearchKbSearcher,
     TmRetrievalService,
 )
 from deeptutor.services.ocr import list_ocr_tasks
@@ -176,7 +176,7 @@ async def test_the_tutor_finds_passages_of_a_long_file_of_the_turn(start, explic
     secret = "offline-retrieval-secret"
     grant = RetrievalGrantSigner(secret).issue(explicit_account.id, "", [], chat.turn_id, 60)
     response = await TmRetrievalService(
-        RetrievalGrantVerifier(secret), CheapFirstKbSearcher()
+        RetrievalGrantVerifier(secret), LibrarySearchKbSearcher()
     ).handle(
         RetrievalSearchV5Request(
             schema_version="dt.retrieval_search.v5",

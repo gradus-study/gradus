@@ -4,7 +4,7 @@ Observed through the draft-card REST response (POST /api/mastery-paths/topics/{p
 request bodies that the offline stub receives. Assumptions A1, A2, A4, A12 (helpers.py) and A13 below.
 Everything is offline: the stub replaces the JEV decision client and the harness refuses external sockets.
 
-  A13  JEV rerank. The rerank goes through the same JEV decision client used by cheap_first: module
+  A13  JEV rerank. The rerank goes through the same JEV decision client used by library_search: module
           deeptutor.learning.fill_blank_jev, function default_client() (looked up at call time, as the harness does
           for A3). Each candidate that passes the discipline and rule filters is asked as one yes/no question of
           type "noul", with body {"model", "state", "questions"} and answers {"answers": {qid: {"noul": p}}}. The

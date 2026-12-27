@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.errors import AccessError
-from deeptutor.services.rag.pipelines.cheap_first.final_sources import content_hash
+from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import KnowledgeResource
@@ -141,7 +141,7 @@ def find_own_materials() -> OwnMaterials:
     )
     from deeptutor.access.library import storage_owner_id
     from deeptutor.knowledge.kb_types import is_connected_kb
-    from deeptutor.services.rag.factory import CHEAP_FIRST_PROVIDER
+    from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
     from deeptutor.services.workspace.context import current_workspace_id, workspace_context
     from deeptutor.services.workspace.knowledge import qualified_kb_id
@@ -175,7 +175,7 @@ def find_own_materials() -> OwnMaterials:
             unowned += 1
             continue
         try:
-            if resolve_search_provider(resource.base_dir, resource.name) != CHEAP_FIRST_PROVIDER:
+            if resolve_search_provider(resource.base_dir, resource.name) != LIBRARY_SEARCH_PROVIDER:
                 raise ValueError("unsupported provider")
             folder = resolve_kb_dir(resource.base_dir, resource.name)
         except (OSError, ValueError, AccessError):

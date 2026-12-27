@@ -82,7 +82,9 @@ def _active_signatures(kb_dir: Path) -> dict[str, str]:
     """``raw name -> source_digest`` of the active (newest ready flat) index version."""
     try:
         from deeptutor.services.rag.index_versioning import list_kb_versions
-        from deeptutor.services.rag.pipelines.tm_fts.storage import read_parse_signatures
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            read_parse_signatures,
+        )
 
         for entry in list_kb_versions(kb_dir):
             if entry.get("layout") == "flat" and entry.get("ready"):

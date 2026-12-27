@@ -341,7 +341,7 @@ class BookCatalogPrebuild:
             if resources is not None
             else await self.builds._run_in_thread(self.library_resources)
         )
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -371,7 +371,7 @@ class BookCatalogPrebuild:
 
     @staticmethod
     def _build_timeout() -> float:
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -381,14 +381,13 @@ class BookCatalogPrebuild:
     def builds_catalogs(cls, resource: Any) -> bool:
         """Whether the library's bound provider can materialize a catalog.
 
-        Only the tm_fts-backed providers keep the per-document chunks the
+        Only the library_search provider keeps the per-document chunks the
         builder reads. ``kb_config.json`` is authoritative, so a library
-        rebound to another provider is skipped even when a stale legacy
-        cheap_first version directory is still present on disk.
+        rebound to another provider is skipped even when a stale
+        library_search version directory is still present on disk.
         """
         from deeptutor.services.rag.factory import (
-            CHEAP_FIRST_PROVIDER,
-            TM_FTS_PROVIDER,
+            LIBRARY_SEARCH_PROVIDER,
             normalize_provider_name,
         )
         from deeptutor.services.rag.provider_binding import resolve_bound_provider
@@ -404,10 +403,7 @@ class BookCatalogPrebuild:
             provider = resolve_bound_provider(base_dir, name)
         except Exception:  # noqa: BLE001 - an unreadable config builds nothing
             return False
-        return normalize_provider_name(provider) in {
-            CHEAP_FIRST_PROVIDER,
-            TM_FTS_PROVIDER,
-        }
+        return normalize_provider_name(provider) == LIBRARY_SEARCH_PROVIDER
 
     @classmethod
     def _account_contexts(cls) -> list[tuple[Path, Any]]:

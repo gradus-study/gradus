@@ -154,12 +154,12 @@ def signature(key: str) -> dict[str, str]:
 def write_published_index(
     kb: Path, *, last_pages: dict[str, int], journal_mode: str = "DELETE"
 ) -> Path:
-    """A published tm_fts index built before ``source_pages.json`` existed."""
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    """A published full-text index built before ``source_pages.json`` existed."""
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     version = kb / "version-1"
     version.mkdir()
-    connection = storage.create_database(version / "tm_fts.sqlite3")
+    connection = storage.create_database(version / "fulltext_index.sqlite3")
     try:
         for key, last_page in last_pages.items():
             storage.replace_document(
@@ -194,8 +194,8 @@ def write_published_index(
     (version / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "cheap_first",
-                "signature": "cheap_first",
+                "provider": "library_search",
+                "signature": "library_search",
                 "state": "published",
             }
         ),
@@ -206,11 +206,11 @@ def write_published_index(
 
 def write_reingested_index(kb: Path, *, superseded_last_page: int, current_last_page: int) -> Path:
     """A published index still holding the superseded digest's chunks beside the current ones."""
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     version = kb / "version-1"
     version.mkdir()
-    connection = storage.create_database(version / "tm_fts.sqlite3")
+    connection = storage.create_database(version / "fulltext_index.sqlite3")
     try:
         chunks = [
             {
@@ -252,8 +252,8 @@ def write_reingested_index(kb: Path, *, superseded_last_page: int, current_last_
     (version / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "cheap_first",
-                "signature": "cheap_first",
+                "provider": "library_search",
+                "signature": "library_search",
                 "state": "published",
             }
         ),
@@ -271,11 +271,11 @@ def write_stale_index(
     leaves the key out, so only the recorded file hash identifies the current
     version.
     """
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     version = kb / "version-1"
     version.mkdir()
-    connection = storage.create_database(version / "tm_fts.sqlite3")
+    connection = storage.create_database(version / "fulltext_index.sqlite3")
     try:
         storage.replace_document(
             connection,
@@ -315,8 +315,8 @@ def write_stale_index(
     (version / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "cheap_first",
-                "signature": "cheap_first",
+                "provider": "library_search",
+                "signature": "library_search",
                 "state": "published",
             }
         ),
@@ -554,7 +554,7 @@ def test_index_helper_is_reused_when_source_pages_is_absent(tmp_path, monkeypatc
     make_pdf(kb / "raw" / "a.pdf", 3)
     version = write_index(kb, signatures={"a.pdf": signature("a.pdf")})
     patch_index(monkeypatch, version, {"a.pdf": signature("a.pdf")})
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     monkeypatch.setattr(
         TreeCatalogBuilder,
@@ -634,18 +634,18 @@ def test_dry_run_on_a_wal_index_leaves_no_sidecars(tmp_path):
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
     make_pdf(kb / "raw" / "a.pdf", 4)
     version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "tm_fts.sqlite3"
+    database = version / "fulltext_index.sqlite3"
     # A WAL database's header keeps write/read version 2 after the writer closes.
     assert database.read_bytes()[18:20] == b"\x02\x02"
-    assert not (version / "tm_fts.sqlite3-wal").exists()
-    assert not (version / "tm_fts.sqlite3-shm").exists()
+    assert not (version / "fulltext_index.sqlite3-wal").exists()
+    assert not (version / "fulltext_index.sqlite3-shm").exists()
     before = snapshot_files(kb)
 
     report = PageCountBackfill.run(kb, dry_run=True)
 
     assert snapshot_files(kb) == before
-    assert not (version / "tm_fts.sqlite3-wal").exists()
-    assert not (version / "tm_fts.sqlite3-shm").exists()
+    assert not (version / "fulltext_index.sqlite3-wal").exists()
+    assert not (version / "fulltext_index.sqlite3-shm").exists()
     assert report.would_write == 1 and report.written == 0
 
 
@@ -654,7 +654,7 @@ def test_non_dry_run_never_builds_catalogs_or_writes_sidecars(tmp_path):
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
     make_pdf(kb / "raw" / "a.pdf", 4)
     version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "tm_fts.sqlite3"
+    database = version / "fulltext_index.sqlite3"
     assert database.read_bytes()[18:20] == b"\x02\x02"
 
     report = PageCountBackfill.run(kb)
@@ -662,8 +662,8 @@ def test_non_dry_run_never_builds_catalogs_or_writes_sidecars(tmp_path):
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 4
     assert report.written == 1
     assert not (version / "p1b11d_tree_catalog.json").exists()
-    assert not (version / "tm_fts.sqlite3-wal").exists()
-    assert not (version / "tm_fts.sqlite3-shm").exists()
+    assert not (version / "fulltext_index.sqlite3-wal").exists()
+    assert not (version / "fulltext_index.sqlite3-shm").exists()
 
 
 def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch):
@@ -1372,7 +1372,7 @@ def test_document_adder_publishes_the_page_count(tmp_path):
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
     pdf = make_pdf(kb / "raw" / "book.pdf", 5, text="Synthetic text layer " * 4)
-    adder = DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="cheap_first")
+    adder = DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")
 
     adder._record_page_count(pdf)
 
@@ -1406,7 +1406,7 @@ def test_ingest_records_the_digest_beside_facts_that_still_match(tmp_path):
         encoding="utf-8",
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="cheap_first")._record_page_count(
+    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
         pdf
     )
 
@@ -1449,7 +1449,7 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=5)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="cheap_first")._record_page_count(
+    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
         pdf
     )
 
@@ -1466,7 +1466,7 @@ def test_ingest_records_the_digest_when_only_the_page_count_was_measured(tmp_pat
         classmethod(lambda cls, path: PdfFacts(page_count=7)),
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="cheap_first")._record_page_count(
+    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
         pdf
     )
 
@@ -1492,7 +1492,7 @@ def test_ingest_re_measures_facts_it_cannot_attribute_to_the_current_file(tmp_pa
         encoding="utf-8",
     )
 
-    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="cheap_first")._record_page_count(
+    DocumentAdder(kb_name="kb", base_dir=str(base), rag_provider="library_search")._record_page_count(
         pdf
     )
 
@@ -1522,7 +1522,7 @@ def test_ingest_skips_the_write_when_the_file_changes_while_measured(tmp_path, m
 
     with caplog.at_level(logging.WARNING, logger=add_module.__name__):
         DocumentAdder(
-            kb_name="kb", base_dir=str(base), rag_provider="cheap_first"
+            kb_name="kb", base_dir=str(base), rag_provider="library_search"
         )._record_page_count(pdf)
 
     assert not (kb / "doc_meta.json").exists()
@@ -2008,7 +2008,7 @@ def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(tmp_p
     """Both digests' chunks under one key: the catalogue and its sections name the current one."""
     from types import SimpleNamespace
 
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     _, kb = make_kb(tmp_path)
     write_reingested_index(kb, superseded_last_page=40, current_last_page=4)
@@ -2025,7 +2025,7 @@ def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(tmp_p
 
 
 def test_current_documents_keep_the_first_entry_without_a_parse_record():
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     raw = [
         {"document_key": "a.pdf", "source_digest": SUPERSEDED_DIGEST},

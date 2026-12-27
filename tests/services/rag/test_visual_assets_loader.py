@@ -10,11 +10,11 @@ from pathlib import Path
 from PIL import Image
 
 from deeptutor.services.rag import visual_assets as va
-from deeptutor.services.rag.pipelines.cheap_first.figure_vision import (
+from deeptutor.services.rag.pipelines.library_search.figure_vision import (
     FigureVisionAssetLoader,
     FigureVisionRequestBuilder,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidate
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidate
 
 
 def _kb(tmp_path: Path) -> tuple[Path, str, bytes]:

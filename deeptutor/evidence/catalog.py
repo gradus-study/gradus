@@ -343,7 +343,7 @@ def book_info(kb: str, document_key: str) -> BookInfo | None:
         return None
 
     title = _title_index(resource).title(resource.name, key)
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import (
         TreeCatalogBuilder,
     )
 

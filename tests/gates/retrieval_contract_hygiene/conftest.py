@@ -35,7 +35,7 @@ from deeptutor.adapters.tm_service.retrieval_service import (  # noqa: E402
 )
 from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings  # noqa: E402
 from deeptutor.multi_user.models import KnowledgeResource  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.figures import (  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.figures import (  # noqa: E402
     FigureCandidate,
     FigureChoice,
 )
@@ -71,14 +71,14 @@ def purpose_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in (
         "EXA_API_KEY",
         "TAVILY_API_KEY",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_URL",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV",
-        "DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER",
+        "DEEPTUTOR_JEV_URL",
+        "DEEPTUTOR_JEV_API_KEY_ENV",
+        "DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER",
         "OPENROUTER_API_KEY",
         "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
-    config = {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+    config = {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
     (tmp_path / "kb_config.json").write_text(json.dumps(config), encoding="utf-8")
     resource = KnowledgeResource(
         id="admin:kb:kb-a",
@@ -109,7 +109,7 @@ class RecordingSearcher(KbSearchPort):
     ) -> dict[str, Any]:
         self.calls.append({"kb_name": kb_name, "query": query, "top_k": top_k, "intent": intent})
         return {
-            "provider": "cheap_first",
+            "provider": "library_search",
             "sources": [
                 {
                     "chunk_id": "c1",

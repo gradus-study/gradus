@@ -377,9 +377,11 @@ async def prepare_questions(
 
 def collect_sections(resource: Any, row_scope: Any) -> tuple[list[Section], dict[str, str], dict]:
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import load_discipline_index
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
+        load_discipline_index,
+    )
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     disciplines = {
         key: discipline
@@ -481,7 +483,7 @@ def level_metadata(level: Mapping[str, Any]) -> dict[str, Any]:
 @contextmanager
 def writer_meter():
     """Observe existing calls without changing their arguments, replies or retry policy."""
-    from deeptutor.services.rag.pipelines.cheap_first.writer_llm import DeepSeekResponsesClient
+    from deeptutor.services.rag.pipelines.library_search.writer_llm import DeepSeekResponsesClient
 
     original = DeepSeekResponsesClient.complete_with_usage
     usage: list[dict[str, Any]] = []
@@ -705,11 +707,11 @@ async def run(args: argparse.Namespace) -> int:
     from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
     from deeptutor.adapters.tm_service.retrieval_purpose import KbPurposeResolver
     from deeptutor.adapters.tm_service.retrieval_service import (
-        CheapFirstKbSearcher,
+        LibrarySearchKbSearcher,
         TmRetrievalService,
     )
-    from deeptutor.services.rag.factory import CHEAP_FIRST_PROVIDER
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
+    from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
     from deeptutor.services.rag.service import RAGService
 
     out = external_path(args.out)
@@ -720,17 +722,17 @@ async def run(args: argparse.Namespace) -> int:
     if resource is None or KbPurposeResolver.read(resource)[0] != "textbook":
         raise MeasurementError("requested KB must resolve to a textbook-purpose knowledge base")
     if RAGService(kb_base_dir=str(resource.base_dir))._resolve_provider(resource.name) != (
-        CHEAP_FIRST_PROVIDER
+        LIBRARY_SEARCH_PROVIDER
     ):
-        raise MeasurementError("requested KB must use the cheap_first provider")
-    if not CheapFirstConfig.from_env().is_configured():
+        raise MeasurementError("requested KB must use the library_search provider")
+    if not LibrarySearchConfig.from_env().is_configured():
         raise MeasurementError("JEV URL and its runtime environment key must be configured")
     service = TmRetrievalService(
         RetrievalGrantVerifier("local-measurement"),
-        RecordingSearcher(CheapFirstKbSearcher()),
+        RecordingSearcher(LibrarySearchKbSearcher()),
         course_books=NoCourseBooks(),
     )
-    from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
+    from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 
     row_scope = RowScope()
     sections, excerpts, catalog_stats = await asyncio.to_thread(

@@ -14,8 +14,8 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 
 from deeptutor.learning.qbank.material_roles import MaterialRoles
-from deeptutor.services.rag.pipelines.cheap_first.coverage import unread_note
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
+from deeptutor.services.rag.pipelines.library_search.coverage import unread_note
+from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 
 from .contracts import RetrievalSourceItem
 from .given_passages import UNREAD_NOTE, read_given_texts
@@ -34,9 +34,9 @@ from .source_text_v2_contract import SHORT_MATERIAL_MAX_PAGES
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import KnowledgeResource
     from deeptutor.services.rag.hybrid.own_libraries import OwnSearchResult
-    from deeptutor.services.rag.pipelines.cheap_first.intent import RetrievalIntent
-    from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+    from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
+    from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 
     from .retrieval_search_v5_contract import RetrievalSearchV5Request
     from .retrieval_service import RetrievalScope, TmRetrievalService
@@ -533,10 +533,10 @@ async def handle_search_v5(
     cancellation. The endpoint must serialize the validated model directly.
     """
     from deeptutor.core.errors import AccessError
-    from deeptutor.services.rag.factory import CHEAP_FIRST_PROVIDER
+    from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
     from deeptutor.services.rag.hybrid.own_libraries import WAIT_SECONDS
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import FallbackWebSearch
+    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import FallbackWebSearch
 
     from .retrieval_scope import InternalUserScope, ScopeError
     from .retrieval_service import CourseBookOrdering, RetrievalHttpError
@@ -577,11 +577,11 @@ async def handle_search_v5(
                     base = Path(resource.base_dir)
                     if base.name == resource.name:
                         base = base.parent
-                    if resolve_search_provider(base, resource.name) != CHEAP_FIRST_PROVIDER:
+                    if resolve_search_provider(base, resource.name) != LIBRARY_SEARCH_PROVIDER:
                         raise RetrievalHttpError(
                             409,
                             "kb_provider_unsupported",
-                            "Knowledge base provider is not cheap_first",
+                            "Knowledge base provider is not library_search",
                         )
             except RetrievalHttpError:
                 raise
@@ -903,7 +903,7 @@ async def handle_search_v5(
                 if remaining <= 0:
                     raise TimeoutError
                 web_result = await asyncio.wait_for(
-                    FallbackWebSearch(CheapFirstConfig.from_env()).search(
+                    FallbackWebSearch(LibrarySearchConfig.from_env()).search(
                         query=request_body.query,
                         alternate_query=None,
                         intent=intent,

@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue, QueuedFile
 from deeptutor.services.ocr_incremental.visibility import OcrRecordView
+from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
 
 logger = logging.getLogger(__name__)
 
@@ -167,17 +168,10 @@ class FailedQueueItemRemoval:
         await asyncio.to_thread(validate_metadata)
         provider = self.provider()
         index_removed = False
-        if provider in {
-            "tm_fts",
-            "cheap_first",
-        }:
+        if provider == LIBRARY_SEARCH_PROVIDER:
             from deeptutor.services.rag.factory import get_pipeline
 
-            document_key = (
-                raw_rel
-                if provider in {"tm_fts", "cheap_first"}
-                else Path(raw_rel).name
-            )
+            document_key = raw_rel
             try:
                 index_removed = bool(
                     await get_pipeline(

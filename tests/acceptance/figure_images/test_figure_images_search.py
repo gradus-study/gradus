@@ -23,7 +23,7 @@ COVERAGE = [
 @pytest.mark.parametrize("status", ["used", "fallback_split", "skipped", None])
 def test_concept_coverage_is_internal_for_every_plan_status(status: str | None) -> None:
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [{"chunk_id": "c1", "text": "Synthetic text.", "score": 0.8}],
         "retrieval": {
             "degraded": False,

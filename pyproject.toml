@@ -561,7 +561,7 @@ ignore_imports = [
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
     "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_draft",
     "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_models",
-    "deeptutor.services.rag.pipelines.cheap_first.discipline_scope -> deeptutor.learning.course_draft",
+    "deeptutor.services.rag.pipelines.library_search.discipline_scope -> deeptutor.learning.course_draft",
 ]
 
 [[tool.importlinter.contracts]]

@@ -113,12 +113,12 @@ def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_p
     (old / ".building.json").unlink()
     write_version_meta(tmp_path, signature, old)
     candidate = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     storage.LocatorSchema.create(storage.database_path(candidate)).close()
     from deeptutor.services.rag.index_probe import inspect_provider_index
 
-    assert not inspect_provider_index("cheap_first", candidate).ready
+    assert not inspect_provider_index("library_search", candidate).ready
     versions = list_kb_versions(tmp_path)
     assert next(row for row in versions if row["version"] == old.name)["ready"]
     assert not next(row for row in versions if row["version"] == candidate.name)["ready"]
@@ -133,16 +133,16 @@ def test_failure_details_redact_quoted_credentials(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
-async def test_tm_fts_partial_cancel_and_parse_reuse_through_service(
+async def test_fulltext_index_partial_cancel_and_parse_reuse_through_service(
     tmp_path, monkeypatch, cancelled
 ):
     from deeptutor.services.parsing import service as parse_module
     from deeptutor.services.parsing.base import ReadinessReport
     from deeptutor.services.parsing.engines.text_only.engine import TextOnlyParser
     from deeptutor.services.parsing.types import ParserError
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import (
-        TmFtsNeedsMineruParse,
-        TmFtsPipeline,
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+        FulltextIndexNeedsMineruParse,
     )
     from deeptutor.services.rag.service import RAGService
 
@@ -177,7 +177,7 @@ async def test_tm_fts_partial_cancel_and_parse_reuse_through_service(
             parsed = parse_service.parse(path)
         except ParserError as exc:
             current_run().check()
-            raise TmFtsNeedsMineruParse(str(exc)) from exc
+            raise FulltextIndexNeedsMineruParse(str(exc)) from exc
         return [
             SimpleNamespace(
                 text=parsed.markdown,
@@ -192,9 +192,9 @@ async def test_tm_fts_partial_cancel_and_parse_reuse_through_service(
             )
         ]
 
-    pipeline = TmFtsPipeline(str(tmp_path), document_loader=load, cache_root=tmp_path / "cache")
-    rag = RAGService(str(tmp_path), provider="tm_fts")
-    rag._pipelines["tm_fts"] = pipeline
+    pipeline = FulltextIndex(str(tmp_path), document_loader=load, cache_root=tmp_path / "cache")
+    rag = RAGService(str(tmp_path), provider="library_search")
+    rag._pipelines["library_search"] = pipeline
     paths = [str(bad), str(good)]
     if cancelled:
         with pytest.raises(IndexingCancelled):
@@ -222,11 +222,13 @@ async def test_readiness_is_local_and_cancel_requires_writable_owned_task(tmp_pa
 
     from deeptutor.api.routers import knowledge
     from deeptutor.services.embedding import config
-    from deeptutor.services.parsing import base
-    from deeptutor.services.parsing.engines import factory
 
     # Imported now, or it would keep the parser below for the tests after this one.
-    from deeptutor.services.parsing import service  # noqa: F401
+    from deeptutor.services.parsing import (
+        base,
+        service,  # noqa: F401
+    )
+    from deeptutor.services.parsing.engines import factory
 
     resource = SimpleNamespace(name="kb", base_dir=tmp_path)
     monkeypatch.setattr(knowledge, "resolve_kb", lambda name: resource)

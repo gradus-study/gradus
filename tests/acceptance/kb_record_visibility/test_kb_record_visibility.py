@@ -138,7 +138,7 @@ class TestKbRecordVisibility:
                     "vault_path": "/srv/secret/vault",
                     "db_path": "/srv/secret/db.sqlite",
                     "server_url": "http://127.0.0.1:9099",
-                    "rag_provider": "cheap_first",
+                    "rag_provider": "library_search",
                     "description": LINKED,
                 },
             )
@@ -146,7 +146,7 @@ class TestKbRecordVisibility:
                 entry = admin_manager.config["knowledge_bases"][name]
                 entry.update(
                     {
-                        "rag_provider": "cheap_first",
+                        "rag_provider": "library_search",
                         "status": "error",
                         "last_error": "Traceback: /srv/secret/admin/secret.pdf",
                         "last_error_at": "2026-11-18T00:00:00",
@@ -177,7 +177,7 @@ class TestKbRecordVisibility:
             entry = owner_manager.config["knowledge_bases"][OWN]
             entry["last_error"] = "Traceback: /srv/secret/owner/secret.pdf"
             # No embedding precheck on the upload/reindex routes under test.
-            entry["rag_provider"] = "cheap_first"
+            entry["rag_provider"] = "library_search"
             owner_manager._save_config()
             ProgressTracker(OWN, owner_manager.base_dir).update(
                 ProgressStage.ERROR,
@@ -267,7 +267,7 @@ class TestKbRecordVisibility:
         created = await client.post(
             "/api/knowledge-bases",
             headers={"x-test-user": "owner"},
-            data={"name": CREATED, "rag_provider": "cheap_first"},
+            data={"name": CREATED, "rag_provider": "library_search"},
             files=upload("created-note.txt"),
         )
         assert created.status_code == 200, created.text
@@ -692,7 +692,7 @@ class TestKbRecordVisibility:
             assert "/srv/secret" not in catalog.text
 
     async def test_book_catalog_build_errors_are_generic(self, client, monkeypatch):
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -713,7 +713,7 @@ class TestKbRecordVisibility:
 
     async def test_book_catalog_reads_a_shared_library_for_learners(self, client, monkeypatch):
         """A reader with library access gets the catalog under the same gate as source-page."""
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             DocumentSectionCatalog,
             TreeCatalogBuilder,
             TreeDocument,
@@ -870,14 +870,14 @@ class TestKbRecordVisibility:
         probe = await client.post(
             "/api/knowledge-bases/probe-folder",
             headers={"x-test-user": "plain"},
-            json={"folder_path": "/srv/secret", "rag_provider": "cheap_first"},
+            json={"folder_path": "/srv/secret", "rag_provider": "library_search"},
         )
         assert probe.status_code == 403, probe.text
         assert "/srv/secret" not in probe.text
         connect = await client.post(
             "/api/knowledge-bases/connect-folder",
             headers={"x-test-user": "plain"},
-            json={"name": "stolen", "folder_path": "/srv/secret", "rag_provider": "cheap_first"},
+            json={"name": "stolen", "folder_path": "/srv/secret", "rag_provider": "library_search"},
         )
         assert connect.status_code == 403, connect.text
         assert "/srv/secret" not in connect.text
@@ -894,7 +894,7 @@ class TestKbRecordVisibility:
         probe = await client.post(
             "/api/knowledge-bases/probe-folder",
             headers={"x-test-user": "plain"},
-            json={"folder_path": str(folder), "rag_provider": "cheap_first"},
+            json={"folder_path": str(folder), "rag_provider": "library_search"},
         )
         assert probe.status_code == 200, probe.text
         body = probe.json()
@@ -904,7 +904,7 @@ class TestKbRecordVisibility:
         connect = await client.post(
             "/api/knowledge-bases/connect-folder",
             headers={"x-test-user": "plain"},
-            json={"name": "my-link", "folder_path": str(folder), "rag_provider": "cheap_first"},
+            json={"name": "my-link", "folder_path": str(folder), "rag_provider": "library_search"},
         )
         assert connect.status_code == 400, connect.text
         assert connect.json()["detail"] == KbRecordView.GENERIC_LINK_ERROR
@@ -919,7 +919,7 @@ class TestKbRecordVisibility:
         probe = await client.post(
             "/api/knowledge-bases/probe-folder",
             headers={"x-test-user": "admin"},
-            json={"folder_path": str(folder), "rag_provider": "cheap_first"},
+            json={"folder_path": str(folder), "rag_provider": "library_search"},
         )
         assert probe.status_code == 200, probe.text
         assert probe.json()["external_path"] == str(folder.resolve())

@@ -41,7 +41,7 @@ class SubagentCapability(KnowledgeCapability):
 
     def owned_kbs(self, context: UnifiedContext) -> set[str]:
         # The selected subagent ref(s) are consulted via consult_subagent, never
-        # rag — exclude them so co-selected cheap_first KBs keep rag (issue #650).
+        # rag — exclude them so co-selected library_search KBs keep rag (issue #650).
         return subagent_refs(context)
 
     def system_block(

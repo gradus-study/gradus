@@ -17,8 +17,8 @@ Interface assumptions (the implementation must match these):
       The book-language lane runs only when the question has a parsed
       exercise position or an active concept plan, and then emits only the position query; without either,
       a book-scoped search adds no lane query.
-  Pipeline entry: CheapFirstPipeline(...).search(query, kb, intent=..., document_keys=...), as in
-  tests/services/rag/test_cheap_first_unified_pool.py.
+  Pipeline entry: LibrarySearchPipeline(...).search(query, kb, intent=..., document_keys=...), as in
+  tests/services/rag/test_library_search_unified_pool.py.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -38,14 +38,14 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.judge import JudgeResult  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import (  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.query_expander import (  # noqa: E402
     ExpandedQueries,
     decompose_concepts,
 )
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline  # noqa: E402
 
 DIGEST = "b" * 64
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "single_chapter_baseline.json"
@@ -140,7 +140,7 @@ def doc(key: str, section: str | None, text: str, page_index: int | None = None)
         "section": section,
     }
     if page_index is not None:
-        # a PDF-style page locator: tm_fts needs page, page_status and a section of None
+        # a PDF-style page locator: fulltext_index needs page, page_status and a section of None
         metadata["page_index"] = page_index
         metadata["page"] = page_index + 1
         metadata["page_status"] = "searchable"
@@ -148,7 +148,7 @@ def doc(key: str, section: str | None, text: str, page_index: int | None = None)
     return SimpleNamespace(text=text, metadata=metadata)
 
 
-def make_config(**overrides: Any) -> CheapFirstConfig:
+def make_config(**overrides: Any) -> LibrarySearchConfig:
     values: dict[str, Any] = {
         "jev_url": "http://127.0.0.1:1/decisions",
         "jev_api_key_env": "CROSSCH1_UNUSED_KEY",
@@ -162,7 +162,7 @@ def make_config(**overrides: Any) -> CheapFirstConfig:
         "final_jev_floor": 0.0,
     }
     values.update(overrides)
-    return CheapFirstConfig(**values)
+    return LibrarySearchConfig(**values)
 
 
 def build_pipeline(
@@ -172,8 +172,8 @@ def build_pipeline(
     queries: list[str],
     judge: FakeJudge | None = None,
     concept_client: Any = None,
-    config: CheapFirstConfig | None = None,
-) -> tuple[CheapFirstPipeline, list[str], FakeJudge]:
+    config: LibrarySearchConfig | None = None,
+) -> tuple[LibrarySearchPipeline, list[str], FakeJudge]:
     """Index ``documents`` as the KB ``books`` under ``root`` and return the pipeline."""
     raw = root / "knowledge_bases" / "books" / "raw"
     raw.mkdir(parents=True)
@@ -182,12 +182,12 @@ def build_pipeline(
         path = raw / name
         path.write_bytes(b"fake")
         paths.append(str(path))
-    fts = TmFtsPipeline(
+    fts = FulltextIndex(
         str(root / "knowledge_bases"),
         document_loader=lambda path, _kb: list(documents.get(path.name, [])),
     )
     judge = judge or FakeJudge()
-    pipeline = CheapFirstPipeline(
+    pipeline = LibrarySearchPipeline(
         str(root / "knowledge_bases"),
         config=config or make_config(),
         expander=FakeExpander(queries),
@@ -200,9 +200,9 @@ def build_pipeline(
 
 
 def storage_db(root: Path) -> Path:
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
-    return storage.database_path(next(root.rglob("tm_fts.sqlite3")).parent)
+    return storage.database_path(next(root.rglob("fulltext_index.sqlite3")).parent)
 
 
 def not_implemented(what: str) -> None:
@@ -309,7 +309,7 @@ def _ranked(items: list[tuple[str, str | None, bool, float]]) -> list[dict[str, 
 
 
 def _quota(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    from deeptutor.services.rag.pipelines.cheap_first import gate
+    from deeptutor.services.rag.pipelines.library_search import gate
 
     return gate.select_top_with_concept_quota(ranked, top_k=TOP_K, concepts=["甲", "乙"], minimum=3)
 
@@ -475,7 +475,7 @@ def _exercise_corpus() -> dict[str, list[SimpleNamespace]]:
 def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) -> None:
     """A page with no section label whose previous page is the chapter's 习题 section is an
     exercise candidate; the chapter-2 pages and the other book are not."""
-    from deeptutor.services.rag.pipelines.cheap_first.position import load_exercise_rows
+    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
 
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
     texts = [str(item.get("content") or "") for item in load_exercise_rows(storage_db(tmp_path))]
@@ -495,7 +495,7 @@ def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) ->
 
 def test_continuation_rows_respect_document_scope(tmp_path: Path) -> None:
     """Document_keys still restricts exercise rows to the named book."""
-    from deeptutor.services.rag.pipelines.cheap_first.position import load_exercise_rows
+    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
 
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
     rows = load_exercise_rows(storage_db(tmp_path), document_keys=["plainbook.md"])

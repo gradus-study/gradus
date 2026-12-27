@@ -13,10 +13,12 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
 )
-from deeptutor.services.rag.pipelines.tm_fts.section_view import catalog_ready
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
+    catalog_ready,
+)
 from deeptutor.services.rag.source_pages import build_pdf_documents
 from deeptutor.services.rag.tm_blocks import (
     AdapterSource,
@@ -476,22 +478,22 @@ def test_current_engine_adapter_preferred(tmp_path):
 
 
 def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as mod
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import (
-        TmFtsCacheMiss,
-        TmFtsPipeline,
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+        FulltextIndexCacheMiss,
     )
 
-    pipe = TmFtsPipeline(str(tmp_path), cache_root=tmp_path / "c")
+    pipe = FulltextIndex(str(tmp_path), cache_root=tmp_path / "c")
     tried: list[str] = []
 
     def fake(self, path, kb_dir, engine="mineru"):
         tried.append(engine)
         if engine != "mineru":
-            raise TmFtsCacheMiss(engine)
+            raise FulltextIndexCacheMiss(engine)
         return ["mineru-pages"]
 
-    monkeypatch.setattr(mod.TmFtsPipeline, "_load_mineru_pages", fake)
+    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", fake)
     assert pipe._load_pdf_pages(Path("x.pdf"), tmp_path) == ["mineru-pages"]
     assert tried == ["ovisocr", "paddlevl", "mineru"]
 
@@ -501,7 +503,7 @@ def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
         tried.append(engine)
         return ["ovis-pages"]
 
-    monkeypatch.setattr(mod.TmFtsPipeline, "_load_mineru_pages", first)
+    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", first)
     assert pipe._load_pdf_pages(Path("x.pdf"), tmp_path) == ["ovis-pages"]
     assert tried == ["ovisocr"]
 
@@ -511,7 +513,7 @@ def test_load_pdf_pages_tries_engines_in_order(tmp_path, monkeypatch):
 
 def _entry(tmp_path: Path, pdf: Path, monkeypatch, engine: str, *, ocr_at_root=True):
     from deeptutor.services.parsing import cache as parse_cache
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as mod
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
 
     signature = f"fake-{engine}"
 
@@ -567,7 +569,7 @@ def test_load_pages_for_ocr_engine_crops_and_visuals(tmp_path, monkeypatch, engi
         page.rectangle((50, 50, 550, 750), fill=(0.5, 0.5, 0.5))
         doc.write(pdf)
     mod, cache_root, workdir = _entry(tmp_path, pdf, monkeypatch, engine, ocr_at_root=ocr_at_root)
-    pipe = mod.TmFtsPipeline(str(tmp_path / "kb"), cache_root=cache_root)
+    pipe = mod.FulltextIndex(str(tmp_path / "kb"), cache_root=cache_root)
     pages = pipe._load_mineru_pages(pdf, tmp_path / "kb", engine)
     assert "pipeline body" in pages[0].text
     version = OcrAdapterRegistry.for_engine(engine).version
@@ -609,14 +611,14 @@ def test_bad_ocr_pages_logs_warning_and_misses(tmp_path, monkeypatch, caplog, co
         target.unlink()
     else:
         target.write_text(content, encoding="utf-8")
-    pipe = mod.TmFtsPipeline(str(tmp_path / "kb"), cache_root=cache_root)
-    with caplog.at_level("WARNING"), pytest.raises(mod.TmFtsCacheMiss):
+    pipe = mod.FulltextIndex(str(tmp_path / "kb"), cache_root=cache_root)
+    with caplog.at_level("WARNING"), pytest.raises(mod.FulltextIndexCacheMiss):
         pipe._load_mineru_pages(pdf, tmp_path / "kb", "ovisocr")
     assert any("ocr_pages.json" in r.message and word in r.message for r in caplog.records)
 
 
 def test_configured_ocr_engine_is_tried_first(tmp_path, monkeypatch):
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as mod
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as mod
 
     tried: list[str] = []
 
@@ -624,8 +626,8 @@ def test_configured_ocr_engine_is_tried_first(tmp_path, monkeypatch):
         tried.append(engine)
         return ["pages"]
 
-    monkeypatch.setattr(mod.TmFtsPipeline, "_load_mineru_pages", fake)
-    pipe = mod.TmFtsPipeline(str(tmp_path), cache_root=tmp_path / "c")
+    monkeypatch.setattr(mod.FulltextIndex, "_load_mineru_pages", fake)
+    pipe = mod.FulltextIndex(str(tmp_path), cache_root=tmp_path / "c")
     monkeypatch.setattr(pipe, "_parser", lambda: SimpleNamespace(active_engine=lambda: "paddlevl"))
     pipe._load_pdf_pages(Path("x.pdf"), tmp_path)
     assert tried == ["paddlevl"]

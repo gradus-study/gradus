@@ -1,4 +1,4 @@
-"""Pipeline-level figure selection on a synthetic tm_fts index (no network)."""
+"""Pipeline-level figure selection on a synthetic full-text index (no network)."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -10,21 +10,21 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first import pipeline as pipeline_module
-from deeptutor.services.rag.pipelines.cheap_first.chunk_types import ChunkIdentity
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.figure_refs import ChunkRefReader
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search import pipeline as pipeline_module
+from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.figure_refs import ChunkRefReader
+from deeptutor.services.rag.pipelines.library_search.figures import (
     DISCIPLINE_FIGURE_ROUTES,
     FigureCandidate,
     FigureCandidateBuilder,
     FigureCandidateSet,
     bbox_longest_side,
 )
-from deeptutor.services.rag.pipelines.cheap_first.judge import FigureJudgeResult
-from deeptutor.services.rag.pipelines.cheap_first.lanes import JudgeLedger
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.judge import FigureJudgeResult
+from deeptutor.services.rag.pipelines.library_search.lanes import JudgeLedger
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 
 KB = "kb"
 ANCHOR_TEXT = "As shown in Figure 3-1 the mass moves."
@@ -108,7 +108,7 @@ def _visual(
 @pytest.fixture()
 def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     base = tmp_path / "knowledge_bases"
-    storage_dir = base / KB / "tm_fts_v1"
+    storage_dir = base / KB / "fulltext_index_v1"
     storage_dir.mkdir(parents=True)
     connection = storage.LocatorSchema.create(storage.database_path(storage_dir))
     for chunk in CHUNKS.values():
@@ -172,10 +172,10 @@ class FakeJudge:
         )
 
 
-def _pipeline(base: Path, judge: FakeJudge, classifier=None, **config: Any) -> CheapFirstPipeline:
-    return CheapFirstPipeline(
+def _pipeline(base: Path, judge: FakeJudge, classifier=None, **config: Any) -> LibrarySearchPipeline:
+    return LibrarySearchPipeline(
         str(base),
-        config=CheapFirstConfig(figure_selection_mode="text", **config),
+        config=LibrarySearchConfig(figure_selection_mode="text", **config),
         judge=judge,
         discipline_classifier=classifier,
     )
@@ -203,7 +203,7 @@ def test_bbox_longest_side_parses_json_and_rejects_unknown() -> None:
 
 
 def test_chunk_ref_reader_resolves_public_ids_and_flags_unknown(kb: Path) -> None:
-    rows = ChunkRefReader.read(kb / KB / "tm_fts_v1", [_public_id("other"), "f" * 32])
+    rows = ChunkRefReader.read(kb / KB / "fulltext_index_v1", [_public_id("other"), "f" * 32])
     assert rows[0]["document_key"] == "doc-b"
     assert rows[0]["text"] == CHUNKS["other"]["content"]
     assert rows[1] is None
@@ -211,7 +211,7 @@ def test_chunk_ref_reader_resolves_public_ids_and_flags_unknown(kb: Path) -> Non
 
 def test_a_held_figure_and_copies_of_its_image_are_not_candidates(kb: Path) -> None:
     """A search does not offer or judge a figure that the caller already has."""
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     connection = storage.connect_database(storage.database_path(storage_dir))
     _visual(connection, "fa1-copy", "doc-a", 4, [0, 0, 200, 150], label="3-9", sha="sha-fa1")
     connection.commit()
@@ -219,7 +219,7 @@ def test_a_held_figure_and_copies_of_its_image_are_not_candidates(kb: Path) -> N
     sources = ChunkRefReader.read(storage_dir, [_public_id("anchor")])
 
     def candidates(*held: str) -> set[str]:
-        found = CheapFirstPipeline._figure_candidate_set(storage_dir, sources, held)
+        found = LibrarySearchPipeline._figure_candidate_set(storage_dir, sources, held)
         return {figure.asset_id for figure in found.universe}
 
     assert {"fa1", "fa1-copy", "fa2"} <= candidates()
@@ -338,9 +338,9 @@ def test_undecided_request_calls_the_classifier_exactly_once(kb: Path) -> None:
             return '{"disciplines": ["math"]}'
 
     judge = FakeJudge({"fa1": 0.9})
-    pipeline = CheapFirstPipeline(
+    pipeline = LibrarySearchPipeline(
         str(kb),
-        config=CheapFirstConfig(figure_selection_mode="text"),
+        config=LibrarySearchConfig(figure_selection_mode="text"),
         judge=judge,
         concept_client=CountingClient(),
     )
@@ -378,9 +378,9 @@ def test_a_given_discipline_uses_only_the_judge_call_and_zero_classifier_calls(
             return "{}"
 
     judge = FakeJudge({"fa1": 0.9})
-    pipeline = CheapFirstPipeline(
+    pipeline = LibrarySearchPipeline(
         str(kb),
-        config=CheapFirstConfig(figure_selection_mode="text"),
+        config=LibrarySearchConfig(figure_selection_mode="text"),
         judge=judge,
         concept_client=CountingClient(),
     )
@@ -425,7 +425,7 @@ def _whole(
     route: str | None = None,
     **config: Any,
 ) -> dict[str, Any]:
-    pipeline = CheapFirstPipeline(str(tmp_path), config=CheapFirstConfig(**config))
+    pipeline = LibrarySearchPipeline(str(tmp_path), config=LibrarySearchConfig(**config))
     pipeline._figure_candidate_set = lambda *_args: FigureCandidateSet(
         candidates=tuple(candidates), candidate_count=len(candidates)
     )
@@ -436,7 +436,7 @@ def _whole(
             storage_dir=tmp_path,
             sources=sources,
             ledger=JudgeLedger(judge, request_budget=8),
-            config=CheapFirstConfig(figure_selection_mode="text", **config),
+            config=LibrarySearchConfig(figure_selection_mode="text", **config),
             discipline_route=route,
         )
     )
@@ -520,7 +520,7 @@ def test_builder_sets_bbox_and_keeps_truncated_cited_figure_in_universe() -> Non
 
 
 def test_forced_cited_figure_cut_by_truncation_is_restored_from_universe() -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.figures import with_forced_from_universe
+    from deeptutor.services.rag.pipelines.library_search.figures import with_forced_from_universe
 
     bounded = [_candidate(f"o{i}", label=f"{i + 10}-1") for i in range(12)]
     cited = _candidate("cited", label="3-1")
@@ -541,8 +541,8 @@ def test_forced_cited_figure_cut_by_truncation_is_restored_from_universe() -> No
 import threading
 import time
 
-from deeptutor.services.rag.pipelines.cheap_first import figure_refs as figure_refs_module
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search import figure_refs as figure_refs_module
+from deeptutor.services.rag.pipelines.library_search.figures import (
     JUDGE_INPUT_LIMIT,
     MAX_FORCED,
     choose_figures,
@@ -779,12 +779,12 @@ def test_whole_question_all_filtered_reports_reason(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("raw", "expected"), [("0.45", 0.45), ("-3", 0.0), ("7", 1.0), ("nan", 0.3)])
 def test_threshold_env_override_and_bounds(raw: str, expected: float) -> None:
-    config = CheapFirstConfig.from_env({"DEEPTUTOR_CHEAP_FIRST_FIGURE_THRESHOLD": raw})
+    config = LibrarySearchConfig.from_env({"DEEPTUTOR_LIBRARY_SEARCH_FIGURE_THRESHOLD": raw})
     assert config.figure_threshold == pytest.approx(expected)
 
 
 def test_step_cap_two_with_more_passing_figures(kb: Path) -> None:
-    connection = storage.connect_database(storage.database_path(kb / KB / "tm_fts_v1"))
+    connection = storage.connect_database(storage.database_path(kb / KB / "fulltext_index_v1"))
     for index in range(3):
         _visual(connection, f"extra{index}", "doc-a", 3, [0, 0, 150, 150])
     connection.commit()
@@ -825,7 +825,7 @@ def _fresh_cache(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 def test_concurrent_cold_calls_scan_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     results: list[Any] = []
     barrier = threading.Barrier(8)
 
@@ -844,7 +844,7 @@ def test_concurrent_cold_calls_scan_once(kb: Path, monkeypatch: pytest.MonkeyPat
 
 def test_prewarm_builds_in_background_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     assert ChunkRefReader.prewarm(storage_dir) is True
     assert ChunkRefReader.read(storage_dir, [_public_id("anchor")])[0] is not None
     assert ChunkRefReader.prewarm(storage_dir) is False
@@ -854,7 +854,7 @@ def test_prewarm_builds_in_background_once(kb: Path, monkeypatch: pytest.MonkeyP
 
 def test_cache_invalidates_on_changed_size_or_mtime(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     ChunkRefReader.read(storage_dir, [_public_id("anchor")])
     ChunkRefReader.read(storage_dir, [_public_id("anchor")])
     assert len(scans) == 1
@@ -879,7 +879,7 @@ def test_cache_invalidates_on_changed_size_or_mtime(kb: Path, monkeypatch: pytes
 
 def test_duplicate_digest_keeps_first_row(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     db_path = storage.database_path(storage_dir)
     connection = storage.connect_database(db_path)
     first = connection.execute(
@@ -899,7 +899,7 @@ def test_duplicate_digest_keeps_first_row(kb: Path, monkeypatch: pytest.MonkeyPa
 
 def test_search_path_prewarms_the_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Behavioural spy: the search path calls prewarm with its index dir."""
-    from tests.services.rag.test_cheap_first_pipeline import _build
+    from tests.services.rag.test_library_search_pipeline import _build
 
     pipeline, _kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf"])
     calls: list[Path] = []
@@ -934,7 +934,7 @@ def test_scan_failure_reaches_every_waiter_and_next_call_retries(
         return original(cls, connection)
 
     monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(flaky))
-    storage_dir = kb / KB / "tm_fts_v1"
+    storage_dir = kb / KB / "fulltext_index_v1"
     errors: list[str] = []
 
     def call() -> None:
@@ -983,13 +983,13 @@ def test_medicine_borrow_failure_keeps_anchor_figure(kb: Path) -> None:
 
 def test_borrow_pools_built_only_when_borrowing(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[list[str]] = []
-    original = CheapFirstPipeline._figure_candidate_set
+    original = LibrarySearchPipeline._figure_candidate_set
 
     def spy(storage_dir, sources):
         built.append([str(source["document_key"]) for source in sources])
         return original(storage_dir, sources)
 
-    monkeypatch.setattr(CheapFirstPipeline, "_figure_candidate_set", staticmethod(spy))
+    monkeypatch.setattr(LibrarySearchPipeline, "_figure_candidate_set", staticmethod(spy))
     refs = [_public_id("anchor"), _public_id("other")]
     full = _select(kb, FakeJudge({"fa1": 0.9, "fa2": 0.8}), refs, discipline_route="medicine")
     assert len(full["choice"].chosen) == 2
@@ -1003,7 +1003,7 @@ def test_borrow_pools_built_only_when_borrowing(kb: Path, monkeypatch: pytest.Mo
 
 
 def test_borrowed_duplicate_of_anchor_image_is_dropped(kb: Path) -> None:
-    connection = storage.connect_database(storage.database_path(kb / KB / "tm_fts_v1"))
+    connection = storage.connect_database(storage.database_path(kb / KB / "fulltext_index_v1"))
     _visual(connection, "fb-dup", "doc-b", 5, [0, 0, 300, 200], sha="sha-fa1")
     connection.commit()
     connection.close()
@@ -1016,8 +1016,8 @@ def test_borrowed_duplicate_of_anchor_image_is_dropped(kb: Path) -> None:
 
 
 def test_builder_carries_image_sha256(kb: Path) -> None:
-    rows = ChunkRefReader.read(kb / KB / "tm_fts_v1", [_public_id("anchor")])
-    candidate_set = CheapFirstPipeline._figure_candidate_set(kb / KB / "tm_fts_v1", rows)
+    rows = ChunkRefReader.read(kb / KB / "fulltext_index_v1", [_public_id("anchor")])
+    candidate_set = LibrarySearchPipeline._figure_candidate_set(kb / KB / "fulltext_index_v1", rows)
     shas = {c.asset_id: c.image_sha256 for c in candidate_set.universe}
     assert shas["fa1"] == "sha-fa1"
     assert all(c.image_sha256 == shas[c.asset_id] for c in candidate_set.candidates)
@@ -1065,7 +1065,7 @@ def test_whole_question_with_only_weak_candidates_is_filtered(tmp_path: Path) ->
 
 
 def test_medicine_weak_rule_unchanged_and_forced_kept_first_on_dedup() -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.figures import (
+    from deeptutor.services.rag.pipelines.library_search.figures import (
         dedup_by_image,
         filter_candidates_for_judging,
     )
@@ -1114,8 +1114,8 @@ def test_search_path_passes_the_scope_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: dict | None, expected: str | None
 ) -> None:
     """The figure route comes from the labels of the round's in-scope books (route rule unchanged)."""
-    from tests.services.rag.test_cheap_first_pipeline import FakeJudge, _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
+    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf", "guide.md"])
     (kb_dir / "doc_meta.json").write_text(
@@ -1162,8 +1162,8 @@ def test_search_path_uses_figure_route_table_for_given_discipline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: dict[str, Any], expected: str | None
 ) -> None:
     """Sonnet 2a/2d: search uses FigureRouteTable on given.main; source=none behaves as origin/dev."""
-    from tests.services.rag.test_cheap_first_pipeline import FakeJudge, _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
+    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf", "guide.md"])
     (kb_dir / "doc_meta.json").write_text(
@@ -1228,8 +1228,8 @@ def test_new_main_discipline_labels_keep_their_route(
     figure route rules need ``medical``/``engineering``/``cs`` as well as the old
     fine labels.
     """
-    from tests.services.rag.test_cheap_first_pipeline import FakeJudge, _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
+    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     # A second book keeps the scope meaningful: a scope that names every book states no
     # preference (and gives the figure path no route).
@@ -1304,7 +1304,7 @@ def test_sync_driver_with_callable_borrow_pools() -> None:
 
 
 def test_async_driver_with_sync_callable() -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.figures import achoose_figures
+    from deeptutor.services.rag.pipelines.library_search.figures import achoose_figures
 
     anchor, pool, _judge, ajudge = _borrow_setup()
     choice = asyncio.run(achoose_figures(**_kwargs(anchor, ajudge, lambda: [pool])))
@@ -1313,7 +1313,7 @@ def test_async_driver_with_sync_callable() -> None:
 
 @pytest.mark.parametrize("driver", ["sync", "async"])
 def test_borrow_pools_exception_keeps_anchor_result(driver: str) -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.figures import achoose_figures
+    from deeptutor.services.rag.pipelines.library_search.figures import achoose_figures
 
     anchor, _pool, judge, ajudge = _borrow_setup()
 
@@ -1334,7 +1334,7 @@ def test_borrow_pools_exception_keeps_anchor_result(driver: str) -> None:
 
 
 def test_cancellation_from_borrow_pools_propagates() -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.figures import achoose_figures
+    from deeptutor.services.rag.pipelines.library_search.figures import achoose_figures
 
     anchor, _pool, _judge, ajudge = _borrow_setup()
 
@@ -1390,7 +1390,7 @@ def test_dedup_happens_before_the_twelve_item_cut() -> None:
 
 def test_real_sha_reaches_the_projected_payload_and_the_filename_does_not(kb: Path) -> None:
     from deeptutor.adapters.tm_service.retrieval_service import project_figure_response
-    from deeptutor.services.rag.pipelines.cheap_first.figures import FigureResultPresenter
+    from deeptutor.services.rag.pipelines.library_search.figures import FigureResultPresenter
 
     judge = FakeJudge({"fa1": 0.35, "fa2": 0.9, "fb1": 0.99})
     result = asyncio.run(

@@ -9,14 +9,14 @@ Tests the full workflow: initialize -> search -> delete
 
 Usage:
     # Test specific pipeline
-    python tests/services/rag/test_pipeline_integration.py --pipeline cheap_first
+    python tests/services/rag/test_pipeline_integration.py --pipeline library_search
 
     # Test all pipelines
     python tests/services/rag/test_pipeline_integration.py --pipeline all
 
     # Using pytest
     RAG_INTEGRATION_TESTS=1 pytest tests/services/rag/test_pipeline_integration.py \
-        -v -m integration --pipeline cheap_first
+        -v -m integration --pipeline library_search
 """
 
 import argparse
@@ -371,8 +371,8 @@ async def main():
         "--pipeline",
         "-p",
         type=str,
-        default="cheap_first",
-        help="Pipeline to test (or 'all' for all pipelines). Default: cheap_first",
+        default="library_search",
+        help="Pipeline to test (or 'all' for all pipelines). Default: library_search",
     )
     parser.add_argument("--list", "-l", action="store_true", help="List available pipelines")
 

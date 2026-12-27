@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def seed_ready_fts(storage_dir: Path) -> None:
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     target = Path(storage_dir)
     target.mkdir(parents=True, exist_ok=True)
@@ -23,15 +23,15 @@ def seed_ready_fts(storage_dir: Path) -> None:
     storage.LocatorSchema.write_metadata(target)
 
 
-def seed_ready_cheap_first_version(kb_dir: Path, *, version: int = 1) -> Path:
-    """Create a published CheapFirst version discoverable by current KB probes."""
+def seed_ready_library_search_version(kb_dir: Path, *, version: int = 1) -> Path:
+    """Create a published LibrarySearch version discoverable by current KB probes."""
     version_dir = Path(kb_dir) / f"version-{version}"
     version_dir.mkdir(parents=True, exist_ok=True)
     (version_dir / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "cheap_first",
-                "signature": "cheap_first",
+                "provider": "library_search",
+                "signature": "library_search",
                 "version": version_dir.name,
             }
         ),

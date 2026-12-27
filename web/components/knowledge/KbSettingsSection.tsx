@@ -127,7 +127,7 @@ export default function KbSettingsSection({
   const isMarginNote = isMarginNoteKb(kb);
   const provider = isMarginNote
     ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "cheap_first";
+    : kb.statistics?.rag_provider || "library_search";
   const modelIndependentProvider =
     isMarginNote || !providerUsesEmbeddingMetadata(provider);
   const embeddingLabel = meta.embedding_model

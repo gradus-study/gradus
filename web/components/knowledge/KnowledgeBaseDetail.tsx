@@ -159,7 +159,7 @@ export default function KnowledgeBaseDetail({
     ? t("Kiwix / ZIM")
     : isMarginNote
     ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "cheap_first";
+    : kb.statistics?.rag_provider || "library_search";
   const modelIndependentProvider =
     isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(provider);
   const embeddingLabel = meta.embedding_model

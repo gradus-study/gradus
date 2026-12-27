@@ -15,7 +15,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.models import KnowledgeResource
 from deeptutor.services.parsing import cache
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from tests._support.pdf_fixtures import PDFBuilder
 
 SECRET = "synthetic-source-text-secret-0123456789"
@@ -105,7 +105,7 @@ def endpoint(tmp_path, monkeypatch, explicit_account):
         cache.write_manifest(
             work, dict(engine="mineru", signature="synthetic-signature", source_hash=digest)
         )
-    pipeline = TmFtsPipeline(str(base), cache_root=cache_root)
+    pipeline = FulltextIndex(str(base), cache_root=cache_root)
     assert asyncio.run(
         pipeline.initialize("books", [str(raw / name) for name, _count in documents])
     )

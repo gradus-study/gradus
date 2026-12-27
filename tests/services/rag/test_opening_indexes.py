@@ -270,7 +270,7 @@ def test_a_file_that_enters_a_library_gets_its_index_at_once(library, tmp_path):
         indexes = OpeningIndexes()
         indexes.listen()
         adder = DocumentAdder(
-            kb_name=library.name, base_dir=str(library.parent), rag_provider="tm_fts"
+            kb_name=library.name, base_dir=str(library.parent), rag_provider="library_search"
         )
         # As the uploads do it: in a thread of its own.
         [staged] = await asyncio.to_thread(adder.add_documents, [str(outside)])
@@ -297,7 +297,7 @@ def test_a_new_library_builds_for_the_files_it_starts_with(library, monkeypatch)
         raise Stop
 
     monkeypatch.setattr("deeptutor.knowledge.initializer.RAGService", stop)
-    made = KnowledgeBaseInitializer(library.name, base_dir=str(library.parent), rag_provider="tm_fts")
+    made = KnowledgeBaseInitializer(library.name, base_dir=str(library.parent), rag_provider="library_search")
     with pytest.raises(Stop):
         asyncio.run(made.process_documents())
     assert [(kb.resolve(), [one.resolve() for one in paths]) for kb, paths in named] == [
@@ -361,7 +361,7 @@ def test_a_moved_file_and_one_sent_again_keep_an_index(library):
         os.utime(folder / "book.pdf", (5, 5))
         assert find(library, folder / "book.pdf") is None
         adder = DocumentAdder(
-            kb_name=library.name, base_dir=str(library.parent), rag_provider="tm_fts"
+            kb_name=library.name, base_dir=str(library.parent), rag_provider="library_search"
         )
         known = {"elsewhere/book.pdf": adder._get_file_hash(folder / "book.pdf")}
         adder.get_ingested_hashes = lambda: known

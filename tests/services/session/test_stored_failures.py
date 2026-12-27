@@ -230,7 +230,7 @@ def test_a_tool_result_of_an_older_version_is_replaced(event: dict, tmp_path) ->
         _result("web_fetch", "Error reading file: how to fix it"),
         _result("edit_file", "Error: old_text not found. Verify the file content."),
         _result("preprint", "Research evidence unavailable (ResearchError): Unknown action."),
-        _result("rag", "A passage. Search failed: is a phrase in it.", provider="tm_fts"),
+        _result("rag", "A passage. Search failed: is a phrase in it.", provider="library_search"),
         {"type": "tool_result", "content": "Error reading file: x", "metadata": {}},
     ],
 )

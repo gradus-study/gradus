@@ -683,12 +683,12 @@ export default function EngineDetail({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-sans text-[20px] font-semibold tracking-tight text-[var(--foreground)]">
-                {provider.name}
+                {t(provider.name)}
               </h1>
               <StatusBadge status={status} />
             </div>
             <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
-              {provider.description}
+              {t(provider.description)}
             </p>
           </div>
         </div>

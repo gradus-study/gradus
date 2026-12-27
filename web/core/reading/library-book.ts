@@ -206,7 +206,7 @@ export class ReaderBookCatalogApi {
   /**
    * The backend builds the catalog inside this request and bounds that build
    * at `TreeCatalogBuilder.BUILD_TIMEOUT_SECONDS` (60 s) in
-   * deeptutor/services/rag/pipelines/cheap_first/tree_fallback.py. The client
+   * deeptutor/services/rag/pipelines/library_search/tree_fallback.py. The client
    * deadline leaves room for that build plus the response, and is the only
    * deadline: a second automatic request would start a second concurrent
    * build.

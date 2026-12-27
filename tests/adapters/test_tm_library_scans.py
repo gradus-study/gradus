@@ -41,8 +41,8 @@ from deeptutor.services.ocr_incremental.runner import IncrementalBatchRunner
 from deeptutor.services.ocr_incremental.steps import KbOps, ProductionSteps
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachment_library, attachment_source, library_copies
-from deeptutor.services.rag.pipelines.cheap_first.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.session.attachments import resolve_attachment_original
 from tests.adapters.test_tm_library_copies import MINE, book, long_scan
 from tests.adapters.test_tm_library_copies import chat as chat
@@ -273,7 +273,7 @@ def test_a_scan_among_the_first_files_of_a_library_is_recognized(chat, ocr, othe
         manager = account_kb_manager()
         base = manager.base_dir
         initializer = KnowledgeBaseInitializer(
-            kb_name="new", base_dir=str(base), rag_provider="cheap_first"
+            kb_name="new", base_dir=str(base), rag_provider="library_search"
         )
         initializer.create_directory_structure()
         manager.update_kb_status("new", "initializing")
@@ -424,7 +424,7 @@ def test_a_file_that_cannot_be_read_is_not_tried_again_at_each_use(chat, ocr, mo
 
     chat.send(("a", "scan.pdf", SCAN))
     with monkeypatch.context() as patch:
-        patch.setattr(TmFtsPipeline, "_load_pdf_pages", unreadable)
+        patch.setattr(FulltextIndex, "_load_pdf_pages", unreadable)
         ocr.index()
     assert ocr.page_status()["state"] == "failed"
     use(chat)
@@ -433,7 +433,7 @@ def test_a_file_that_cannot_be_read_is_not_tried_again_at_each_use(chat, ocr, mo
 
 def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, monkeypatch):
     chat.send(("a", "scan.pdf", SCAN), ("b", "book.pdf", book(152)))
-    load, at_once, most = TmFtsPipeline._load_chunks, [], []
+    load, at_once, most = FulltextIndex._load_chunks, [], []
 
     def slow(self, *args, **kwargs):
         at_once.append(1)
@@ -444,7 +444,7 @@ def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, mo
         finally:
             at_once.pop()
 
-    monkeypatch.setattr(TmFtsPipeline, "_load_chunks", slow)
+    monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
     monkeypatch.setattr(knowledge, "run_upload_processing_task", upload_task)
 
     async def both():
@@ -584,7 +584,7 @@ def test_a_rebuild_does_not_lose_the_recognized_text(chat, ocr, result_kept):
             shutil.rmtree(ocr.queue.state_dir / "work")
         base = str(account_kb_manager().base_dir)
         owner = get_current_user()
-        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "cheap_first", owner=owner))
+        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner))
         status = account_kb_manager().get_kb_entry(MINE)["status"]
     assert status == "ready"
     assert textless_files(ocr.folder()) == set()
@@ -596,7 +596,7 @@ def rebuild(ocr) -> None:
     with account_context("bob"):
         base = str(account_kb_manager().base_dir)
         owner = get_current_user()
-        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "cheap_first", owner=owner))
+        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner))
         assert account_kb_manager().get_kb_entry(MINE)["status"] == "ready"
 
 
