@@ -109,6 +109,10 @@ jobs:
         run: |
           python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_forwarding_modules.py
           python scripts/checks/forwarding_modules.py
+      - name: New scripts say who runs them or when they go
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_registered_scripts.py
+          python scripts/checks/registered_scripts.py
 
   # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:
