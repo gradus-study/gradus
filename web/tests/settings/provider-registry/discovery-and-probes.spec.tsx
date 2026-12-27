@@ -1,20 +1,20 @@
 // Modified by the Gradus project, 2026.
 // Finding the models of a provider and testing them.
 
-import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { RegistryProbe } from "@/components/settings/RegistryControls";
 import {
-  providerRegistry, providerProbeInput, reconcileRegistrySave,
+  providerRegistry, providerProbeInput,
 } from "@/lib/provider-registry";
 import { modelTestFingerprint } from "@/lib/model-settings";
 import { jsonResponse } from "@/tests/helpers/boundary";
+import {
+  registryTest, fixture, resetRegistryTest,
+} from "@/tests/helpers/provider-registry-workflow";
 
 initI18n("en");
-import {
-  registryTest, fixture, xai, mountHarness, registrySaves, resetRegistryTest,
-} from "@/tests/helpers/provider-registry-workflow";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -23,42 +23,6 @@ vi.mock("next/navigation", () => ({
 /** A vendor no service table vouches for, on a connection shared across pages. */
 
 beforeEach(resetRegistryTest);
-it("only offers search engines with a supported adapter", async () => {
-  registryTest.live.connections = [xai()];
-  await mountHarness("search");
-  fireEvent.click(screen.getByRole("button", { name: "Add search configuration" }));
-  const select = screen.getByLabelText("Configured provider");
-  expect(within(select).queryByRole("option", { name: "xAI" })).toBeNull();
-  expect(within(select).getByRole("option", { name: "Search account" })).toBeTruthy();
-});
-
-it("offers unverified embedding providers after opting into custom integration", async () => {
-  registryTest.live.connections = [xai()];
-  await mountHarness("embedding");
-  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-  const select = screen.getByLabelText("Configured provider");
-  expect(within(select).queryByRole("option", { name: "xAI" })).toBeNull();
-  fireEvent.click(screen.getByLabelText("Show other providers for custom integration"));
-  expect(within(select).getByRole("option", { name: "xAI" })).toBeTruthy();
-  fireEvent.change(select, { target: { value: "connection:x" } });
-  fireEvent.change(screen.getByLabelText("Model ID"), {
-    target: { value: "text-embedding-3-small" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await waitFor(() => expect(registrySaves()).toHaveLength(1));
-  expect(
-    await screen.findByRole("region", { name: "Model connection test" }),
-  ).toBeTruthy();
-  const profile = registryTest.settingsState.catalog.services.embedding.profiles.at(-1)!;
-  // `custom` is the OpenAI-compatible binding, whose embedding endpoint the
-  // backend derives from the connection URL.
-  expect(profile.models[0].provider_ref).toMatchObject({
-    connection_id: "x",
-    binding: "custom",
-  });
-  // Let the editor's usage fetch land so its state update stays in this test.
-  await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
-});
 
 it("invalidates tests on referenced key changes but keeps them after unrelated model edits", () => {
   const model = registryTest.live.services.llm.profiles[0].models[0];
@@ -72,61 +36,6 @@ it("invalidates tests on referenced key changes but keeps them after unrelated m
   expect(modelTestFingerprint(registryTest.live, "llm", "legacy", "one")).toBe(before);
   registryTest.live.services.search.profiles[0].api_key = "rotated";
   expect(modelTestFingerprint(registryTest.live, "llm", "legacy", "one")).not.toBe(before);
-});
-
-it("reconciles a single model save without overwriting sibling or later typing", () => {
-  const submitted = structuredClone(registryTest.live),
-    current = structuredClone(registryTest.live),
-    saved = structuredClone(registryTest.live);
-  current.services.llm.profiles[0].models[1].model = "unsaved-sibling";
-  saved.services.llm.profiles[0].models[0].name = "Saved name";
-  const edit = {
-    kind: "model" as const,
-    service: "llm" as const,
-    profile_id: "legacy",
-    model: submitted.services.llm.profiles[0].models[0],
-  };
-  const next = reconcileRegistrySave(current, submitted, saved, edit);
-  expect(next.services.llm.profiles[0].models[1].model).toBe("unsaved-sibling");
-  expect(next.services.llm.profiles[0].models[0].name).toBe("Saved name");
-  current.services.llm.profiles[0].models[0].name = "Typed during save";
-  expect(
-    reconcileRegistrySave(current, submitted, saved, edit).services.llm
-      .profiles[0].models[0].name,
-  ).toBe("Typed during save");
-});
-
-it("adopts a profile created by a newly added model so the row appears immediately", () => {
-  const submitted = structuredClone(registryTest.live);
-  const current = structuredClone(registryTest.live);
-  const saved = structuredClone(registryTest.live);
-  const profile = {
-    id: "added-profile",
-    name: "Added provider",
-    binding: "custom",
-    provider_ref: { connection_id: "added-connection" },
-    models: [
-      {
-        id: "added-model",
-        name: "Added model",
-        model: "added-model",
-        provider_ref: { connection_id: "added-connection" },
-      },
-    ],
-  } as unknown as (typeof saved)["services"]["llm"]["profiles"][number];
-  saved.services.llm.profiles.push(profile);
-
-  const next = reconcileRegistrySave(current, submitted, saved, {
-    kind: "model",
-    service: "llm",
-    profile_id: profile.id,
-    model: profile.models[0],
-  });
-
-  expect(next.services.llm.profiles.at(-1)).toEqual(profile);
-  expect(current.services.llm.profiles).toHaveLength(
-    submitted.services.llm.profiles.length,
-  );
 });
 
 it("discards an in-flight discovery after switching provider credentials", async () => {
@@ -197,27 +106,6 @@ it("shows an empty search result as a reachable API with an engine warning", () 
   expect(screen.getByRole("status").textContent).not.toContain("Gradus container");
 });
 
-it("only lists and creates voice model types", async () => {
-  const included = ["tts", "stt"] as const;
-  const excluded = [] as const;
-  const first = "Text-to-Speech";
-  const second = "Speech-to-Text";
-  for (const service of included) {
-    registryTest.live.services[service].profiles = [{
-      ...structuredClone(registryTest.live.services.llm.profiles[0]),
-      id: service,
-      models: [{ id: service, model: `${service}-model`, name: `${service}-model` }],
-    }];
-  }
-  await mountHarness("voice");
-  for (const service of included) expect(screen.getAllByText(`${service}-model`).length).toBeGreaterThan(0);
-  for (const service of excluded) expect(screen.queryByText(`${service}-model`)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-  const select = screen.getByRole("combobox", { name: "Model type" });
-  expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([first, second]);
-  expect((select as HTMLSelectElement).value).toBe(included[0]);
-});
-
 it("does not reinterpret old broad multimodal discovery as generation support", () => {
   render(<RegistryProbe
     input={{ binding: "custom", base_url: "https://example.test/v1", api_key: "", service: "llm" }}
@@ -226,4 +114,13 @@ it("does not reinterpret old broad multimodal discovery as generation support", 
   />);
   expect(screen.queryByText("Detected")).toBeNull();
   expect(screen.getByText("Voice")).toBeTruthy();
+});
+
+it("failed reprobes replace stale discovery instead of retaining a green capability result", async () => {
+  registryTest.probeHandler = () => Promise.reject(new Error("network"));
+  const onResult = vi.fn();
+  render(<RegistryProbe input={{ binding: "custom", base_url: "https://gateway.test/v1" }} discovery={{ status: "connected", models: [{ id: "old" }] }} onResult={onResult} />);
+  fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
+  await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: "unreachable", models: [] })));
+  expect(screen.queryByText("Model list retrieved. Test a specific model to verify inference access.")).toBeNull();
 });

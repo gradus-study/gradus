@@ -55,7 +55,7 @@ afterEach(cleanupConcurrencyTest);
             uiPuts.push(body);
             return jsonResponse(body);
           }
-          return slowStartupUi.promise;
+          return (await slowStartupUi.promise).clone();
         }
         return jsonResponse({});
       }),

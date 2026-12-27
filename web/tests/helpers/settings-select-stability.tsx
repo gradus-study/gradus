@@ -7,10 +7,6 @@ import { defaultCatalog, useSettings, type Catalog } from "@/features/settings/s
 import { useEffect } from "react";
 import { vi } from "vitest";
 
-vi.mock("next/dynamic", () => ({
-  default: () => () => <div data-testid="code-preview" />,
-}));
-
 export function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,

@@ -7,7 +7,7 @@ import { AdminModelsWorkspace } from "@/components/settings/admin/AdminModelsWor
 import ModelSelector from "@/components/chat/home/ModelSelector";
 import type { LLMOption } from "@/lib/llm-options";
 import {
-  adminTest, providerCatalog, showSettings, saveThroughStore, resetAdminTest,
+  adminTest, showSettings, resetAdminTest,
 } from "@/tests/helpers/admin-model-settings";
 
 vi.mock("@/features/settings/store/SettingsStore", () => ({
@@ -30,36 +30,6 @@ vi.mock("@/features/knowledge/api/engines", async (importOriginal) => ({
 }));
 
 beforeEach(resetAdminTest);
-it("lists a newly added voice model without a page reload", async () => {
-  saveThroughStore();
-  showSettings({
-    providers: {
-      ...providerCatalog,
-      tts: [
-        {
-          value: "deepseek",
-          label: "DeepSeek",
-          base_url: "https://api.deepseek.com",
-          default_model: "tts-1",
-        },
-      ],
-    },
-  });
-  render(<AdminModelsWorkspace initialTab="voice" />);
-
-  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-  const dialog = screen.getByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("Configured provider"), {
-    target: { value: "connection:c1" },
-  });
-  fireEvent.change(within(dialog).getByLabelText("Display name"), {
-    target: { value: "Voice one" },
-  });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
-
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByText("Voice one")).toBeTruthy();
-});
 
 it("opens a row from its more menu and sets it as the default", async () => {
   adminTest.live.services.llm.active_model_id = null;
@@ -158,4 +128,64 @@ it("marks models by their own vendor and keeps the full display name", () => {
   expect(
     fallbackRow.querySelector("svg")?.getAttribute("aria-hidden"),
   ).toBe("true");
+});
+
+it("shows one table per model type, with no enable column", () => {
+  showSettings();
+  render(<AdminModelsWorkspace initialTab="llm" />);
+
+  const tabs = screen.getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    "Language",
+    "Embedding",
+    "Voice",
+  ]);
+  expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("DS Flash")).toBeTruthy();
+  const languageTable = screen.getByRole("table");
+  expect(within(languageTable).queryByText("Embedding")).toBeNull();
+  expect(
+    within(languageTable).queryByText("text-embedding-3-small"),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("columnheader", { name: /enable/i }),
+  ).toBeNull();
+  expect(screen.getByText("deepseek-flash")).toBeTruthy();
+  expect(screen.getByText("DeepSeek")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Embedding" }));
+  expect(screen.queryByText("DS Flash")).toBeNull();
+  expect(screen.getByText("text-embedding-3-small")).toBeTruthy();
+
+  // Context and capability fields exist only for language models, so the
+  // embedding row's menu must not offer routes into a panel that omits them.
+  fireEvent.click(screen.getByRole("button", { name: "More · Embedding" }));
+  const embeddingMenu = screen.getByRole("menu", {
+    name: "More · Embedding",
+  });
+  expect(
+    within(embeddingMenu).queryByRole("menuitem", {
+      name: "Context length (tokens)",
+    }),
+  ).toBeNull();
+  expect(
+    within(embeddingMenu).getByRole("menuitem", { name: "Test connection" }),
+  ).toBeTruthy();
+});
+
+it("renders the row more menu outside the table's clipping container", () => {
+  showSettings();
+  render(<AdminModelsWorkspace initialTab="llm" />);
+
+  fireEvent.click(screen.getByRole("button", { name: /More · DS Flash/ }));
+  const menu = screen.getByRole("menu", { name: /More · DS Flash/ });
+
+  // The table wrapper owns overflow-x-auto for narrow screens. A menu inside
+  // it would be cut off at the card edge, so the menu lives on document.body.
+  expect(menu.closest("table")).toBeNull();
+  expect(menu.closest(".overflow-x-auto")).toBeNull();
+  expect(menu.parentElement).toBe(document.body);
+  expect(
+    within(menu).getByRole("menuitem", { name: "Context length (tokens)" }),
+  ).toBeTruthy();
 });

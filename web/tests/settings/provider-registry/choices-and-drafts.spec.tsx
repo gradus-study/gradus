@@ -5,14 +5,13 @@ import { act, fireEvent, render, screen, within, waitFor } from "@testing-librar
 import { beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { type SettingsContextValue } from "@/features/settings/store/SettingsStore";
-import { RegistryProbe } from "@/components/settings/RegistryControls";
 import { providerRegistry, providerServiceSupport, updateProvider } from "@/lib/provider-registry";
 import { AddProviderPanel } from "@/components/settings/AddProviderPanel";
+import {
+  registryTest, xai, mountHarness, registrySaves, resetRegistryTest,
+} from "@/tests/helpers/provider-registry-workflow";
 
 initI18n("en");
-import {
-  registryTest, mountHarness, resetRegistryTest,
-} from "@/tests/helpers/provider-registry-workflow";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -21,6 +20,7 @@ vi.mock("next/navigation", () => ({
 /** A vendor no service table vouches for, on a connection shared across pages. */
 
 beforeEach(resetRegistryTest);
+
 it("keeps explicit disabled services out of new model choices even in custom mode", async () => {
   registryTest.live.services.llm.profiles[0].service_overrides = { tts: { enabled: false } };
   await mountHarness("voice");
@@ -65,15 +65,6 @@ it("categorizes cross-service providers without duplicating accounts and support
   expect(screen.getByRole("radio", { name: "Search only" })).toBeTruthy();
 });
 
-it("failed reprobes replace stale discovery instead of retaining a green capability result", async () => {
-  registryTest.probeHandler = () => Promise.reject(new Error("network"));
-  const onResult = vi.fn();
-  render(<RegistryProbe input={{ binding: "custom", base_url: "https://gateway.test/v1" }} discovery={{ status: "connected", models: [{ id: "old" }] }} onResult={onResult} />);
-  fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
-  await waitFor(() => expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: "unreachable", models: [] })));
-  expect(screen.queryByText("Model list retrieved. Test a specific model to verify inference access.")).toBeNull();
-});
-
 it("preserves typed add model input when the catalog gains another model", async () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm&provider=llm%3Alegacy");
   await mountHarness("llm");
@@ -112,4 +103,62 @@ it("restores a model draft before a provider has been selected", async () => {
   await screen.findByRole("region", { name: "Add model" });
   expect((screen.getByLabelText("Configured provider") as HTMLSelectElement).value).toBe("");
   expect((screen.getByLabelText("Model ID") as HTMLInputElement).value).toBe("custom-unsaved");
+});
+
+it("only offers search engines with a supported adapter", async () => {
+  registryTest.live.connections = [xai()];
+  await mountHarness("search");
+  fireEvent.click(screen.getByRole("button", { name: "Add search configuration" }));
+  const select = screen.getByLabelText("Configured provider");
+  expect(within(select).queryByRole("option", { name: "xAI" })).toBeNull();
+  expect(within(select).getByRole("option", { name: "Search account" })).toBeTruthy();
+});
+
+it("offers unverified embedding providers after opting into custom integration", async () => {
+  registryTest.live.connections = [xai()];
+  await mountHarness("embedding");
+  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+  const select = screen.getByLabelText("Configured provider");
+  expect(within(select).queryByRole("option", { name: "xAI" })).toBeNull();
+  fireEvent.click(screen.getByLabelText("Show other providers for custom integration"));
+  expect(within(select).getByRole("option", { name: "xAI" })).toBeTruthy();
+  fireEvent.change(select, { target: { value: "connection:x" } });
+  fireEvent.change(screen.getByLabelText("Model ID"), {
+    target: { value: "text-embedding-3-small" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await waitFor(() => expect(registrySaves()).toHaveLength(1));
+  expect(
+    await screen.findByRole("region", { name: "Model connection test" }),
+  ).toBeTruthy();
+  const profile = registryTest.settingsState.catalog.services.embedding.profiles.at(-1)!;
+  // `custom` is the OpenAI-compatible binding, whose embedding endpoint the
+  // backend derives from the connection URL.
+  expect(profile.models[0].provider_ref).toMatchObject({
+    connection_id: "x",
+    binding: "custom",
+  });
+  // Let the editor's usage fetch land so its state update stays in this test.
+  await waitFor(() => expect(screen.queryByText("Loading...")).toBeNull());
+});
+
+it("only lists and creates voice model types", async () => {
+  const included = ["tts", "stt"] as const;
+  const excluded = [] as const;
+  const first = "Text-to-Speech";
+  const second = "Speech-to-Text";
+  for (const service of included) {
+    registryTest.live.services[service].profiles = [{
+      ...structuredClone(registryTest.live.services.llm.profiles[0]),
+      id: service,
+      models: [{ id: service, model: `${service}-model`, name: `${service}-model` }],
+    }];
+  }
+  await mountHarness("voice");
+  for (const service of included) expect(screen.getAllByText(`${service}-model`).length).toBeGreaterThan(0);
+  for (const service of excluded) expect(screen.queryByText(`${service}-model`)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
+  const select = screen.getByRole("combobox", { name: "Model type" });
+  expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual([first, second]);
+  expect((select as HTMLSelectElement).value).toBe(included[0]);
 });

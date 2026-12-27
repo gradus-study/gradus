@@ -1,15 +1,15 @@
 // Modified by the Gradus project, 2026.
-// What the models page shows of the saved providers and models.
+// What the models page shows of the saved providers and models, and what a save changes.
 
 import { fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
-import { flattenModels, providerRegistry } from "@/lib/provider-registry";
-
-initI18n("en");
+import { flattenModels, providerRegistry, reconcileRegistrySave } from "@/lib/provider-registry";
 import {
   registryTest, mountHarness, registrySaves, resetRegistryTest,
 } from "@/tests/helpers/provider-registry-workflow";
+
+initI18n("en");
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -18,6 +18,7 @@ vi.mock("next/navigation", () => ({
 /** A vendor no service table vouches for, on a connection shared across pages. */
 
 beforeEach(resetRegistryTest);
+
 it("projects old accounts and models without rewriting stored data or combining accounts", () => {
   const before = structuredClone(registryTest.live);
   expect(providerRegistry(registryTest.live).map((p) => p.id)).toEqual([
@@ -149,4 +150,59 @@ it("search is a flat engine configuration without a fake context or model ID", a
   expect(screen.getByLabelText("Maximum results")).toHaveValue(5);
   expect(screen.queryByLabelText("Model ID")).toBeNull();
   expect(screen.queryByLabelText("Context length (tokens)")).toBeNull();
+});
+
+it("reconciles a single model save without overwriting sibling or later typing", () => {
+  const submitted = structuredClone(registryTest.live),
+    current = structuredClone(registryTest.live),
+    saved = structuredClone(registryTest.live);
+  current.services.llm.profiles[0].models[1].model = "unsaved-sibling";
+  saved.services.llm.profiles[0].models[0].name = "Saved name";
+  const edit = {
+    kind: "model" as const,
+    service: "llm" as const,
+    profile_id: "legacy",
+    model: submitted.services.llm.profiles[0].models[0],
+  };
+  const next = reconcileRegistrySave(current, submitted, saved, edit);
+  expect(next.services.llm.profiles[0].models[1].model).toBe("unsaved-sibling");
+  expect(next.services.llm.profiles[0].models[0].name).toBe("Saved name");
+  current.services.llm.profiles[0].models[0].name = "Typed during save";
+  expect(
+    reconcileRegistrySave(current, submitted, saved, edit).services.llm
+      .profiles[0].models[0].name,
+  ).toBe("Typed during save");
+});
+
+it("adopts a profile created by a newly added model so the row appears immediately", () => {
+  const submitted = structuredClone(registryTest.live);
+  const current = structuredClone(registryTest.live);
+  const saved = structuredClone(registryTest.live);
+  const profile = {
+    id: "added-profile",
+    name: "Added provider",
+    binding: "custom",
+    provider_ref: { connection_id: "added-connection" },
+    models: [
+      {
+        id: "added-model",
+        name: "Added model",
+        model: "added-model",
+        provider_ref: { connection_id: "added-connection" },
+      },
+    ],
+  } as unknown as (typeof saved)["services"]["llm"]["profiles"][number];
+  saved.services.llm.profiles.push(profile);
+
+  const next = reconcileRegistrySave(current, submitted, saved, {
+    kind: "model",
+    service: "llm",
+    profile_id: profile.id,
+    model: profile.models[0],
+  });
+
+  expect(next.services.llm.profiles.at(-1)).toEqual(profile);
+  expect(current.services.llm.profiles).toHaveLength(
+    submitted.services.llm.profiles.length,
+  );
 });

@@ -4,7 +4,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AdminProvidersWorkspace } from "@/components/settings/admin/AdminProvidersWorkspace";
-import { AdminModelsWorkspace } from "@/components/settings/admin/AdminModelsWorkspace";
 import { adminTest, showSettings, resetAdminTest } from "@/tests/helpers/admin-model-settings";
 
 vi.mock("@/features/settings/store/SettingsStore", () => ({
@@ -27,6 +26,7 @@ vi.mock("@/features/knowledge/api/engines", async (importOriginal) => ({
 }));
 
 beforeEach(resetAdminTest);
+
 it("edits a provider field with inline Apply and restores server value on Cancel", async () => {
   showSettings();
   render(<AdminProvidersWorkspace />);
@@ -133,62 +133,3 @@ it("deletes an unused provider after confirmation", async () => {
   });
 });
 
-it("shows one table per model type, with no enable column", () => {
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
-
-  const tabs = screen.getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    "Language",
-    "Embedding",
-    "Voice",
-  ]);
-  expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByText("DS Flash")).toBeTruthy();
-  const languageTable = screen.getByRole("table");
-  expect(within(languageTable).queryByText("Embedding")).toBeNull();
-  expect(
-    within(languageTable).queryByText("text-embedding-3-small"),
-  ).toBeNull();
-  expect(
-    screen.queryByRole("columnheader", { name: /enable/i }),
-  ).toBeNull();
-  expect(screen.getByText("deepseek-flash")).toBeTruthy();
-  expect(screen.getByText("DeepSeek")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("tab", { name: "Embedding" }));
-  expect(screen.queryByText("DS Flash")).toBeNull();
-  expect(screen.getByText("text-embedding-3-small")).toBeTruthy();
-
-  // Context and capability fields exist only for language models, so the
-  // embedding row's menu must not offer routes into a panel that omits them.
-  fireEvent.click(screen.getByRole("button", { name: "More · Embedding" }));
-  const embeddingMenu = screen.getByRole("menu", {
-    name: "More · Embedding",
-  });
-  expect(
-    within(embeddingMenu).queryByRole("menuitem", {
-      name: "Context length (tokens)",
-    }),
-  ).toBeNull();
-  expect(
-    within(embeddingMenu).getByRole("menuitem", { name: "Test connection" }),
-  ).toBeTruthy();
-});
-
-it("renders the row more menu outside the table's clipping container", () => {
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
-
-  fireEvent.click(screen.getByRole("button", { name: /More · DS Flash/ }));
-  const menu = screen.getByRole("menu", { name: /More · DS Flash/ });
-
-  // The table wrapper owns overflow-x-auto for narrow screens. A menu inside
-  // it would be cut off at the card edge, so the menu lives on document.body.
-  expect(menu.closest("table")).toBeNull();
-  expect(menu.closest(".overflow-x-auto")).toBeNull();
-  expect(menu.parentElement).toBe(document.body);
-  expect(
-    within(menu).getByRole("menuitem", { name: "Context length (tokens)" }),
-  ).toBeTruthy();
-});
