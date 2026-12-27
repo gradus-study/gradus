@@ -167,20 +167,6 @@ def unsatisfied_required_args(
     return absent, blank
 
 
-def missing_required_args(
-    definition: ToolDefinition,
-    args: dict[str, Any],
-) -> list[RequiredArg]:
-    """Required parameters the call failed to supply.
-
-    ``args`` must be the *prepared* kwargs — i.e. after server-side
-    augmentation — so an argument the pipeline injects on the model's behalf
-    counts as supplied.
-    """
-    absent, blank = unsatisfied_required_args(definition, args)
-    return [*absent, *blank]
-
-
 def missing_args_message(
     tool_name: str,
     missing: list[RequiredArg],

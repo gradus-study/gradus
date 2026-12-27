@@ -399,9 +399,6 @@ class LearningStore:
 
     _validate_id = staticmethod(PathRepository._validate_id)
 
-    def _ensure_initialized(self) -> None:
-        self._db.ensure_initialized()
-
     _converge_single_membership = staticmethod(LearningDatabase._converge_single_membership)
 
     @contextmanager
@@ -457,9 +454,6 @@ class LearningStore:
 
     def load(self, book_id: str) -> LearningProgress | None:
         return self._application.load(book_id)
-
-    def path_requires_replan(self, book_id: str) -> bool:
-        return self._application.path_requires_replan(book_id)
 
     def list_learning_evidence(
         self, book_id: str, knowledge_point_id: str | None = None, *, limit: int | None = None

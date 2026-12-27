@@ -219,7 +219,9 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     assert exc.value.status_code == 403
 
 
-def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(tmp_path, monkeypatch):
+def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(
+    tmp_path, monkeypatch
+):
     from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
     from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
@@ -623,7 +625,9 @@ def test_visual_images_are_bounded_across_tool_rounds(monkeypatch):
 
     class Host:
         async def guard_context_window(self, messages):
-            guard_estimates.append(AgenticLoopPipeline._estimate_messages_tokens(messages))
+            guard_estimates.append(
+                sum(AgenticLoopPipeline._request_message_tokens(msg) for msg in messages)
+            )
 
         def build_iteration_trace_meta(self, _iteration):
             return {}, {}
