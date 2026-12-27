@@ -41,13 +41,30 @@ HELP = (
 END = r"(?![\w-]|\.\w)"
 
 
+HASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#(?!!).*$")
+SLASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))//.*$|/\*.*?\*/", re.S)
+
+
+def without_comments(path: str, text: str) -> str:
+    """The text that runs: a comment that names a script does not run it."""
+    if path.endswith((".py", ".sh", ".bash", ".yml", ".yaml", ".toml", ".ps1")):
+        return HASH_COMMENT.sub("", text)
+    if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")):
+        return SLASH_COMMENT.sub("", text)
+    return text
+
+
 def references(root: Path) -> list[tuple[Path, str]]:
-    """The places that register a script, with the text they hold."""
+    """The places that register a script, with the text they hold (comments left out)."""
     places = [root / "web/package.json", root / "docs/development.md"]
     for folder in CI_DIRS:
         if (root / folder).is_dir():
             places += sorted(p for p in (root / folder).rglob("*") if p.is_file())
-    return [(p, p.read_text(encoding="utf-8", errors="replace")) for p in places if p.is_file()]
+    return [
+        (p, without_comments(p.name, p.read_text(encoding="utf-8", errors="replace")))
+        for p in places
+        if p.is_file()
+    ]
 
 
 def _spellings(path: str) -> set[str]:
@@ -90,7 +107,7 @@ def _mentions(text: str, target: str) -> bool:
     """Whether a script imports target (by module name) or names its file."""
     stem = PurePosixPath(target).stem
     name = PurePosixPath(target).name
-    if name in text:
+    if re.search(rf"(?<![\w.-]){re.escape(name)}{END}", text):
         return True
     return (
         re.search(rf"(?:\bimport\s+|\bfrom\s+\.?)(?:[\w.]+\.)?{re.escape(stem)}\b", text)
@@ -114,7 +131,7 @@ def registered(root: Path, paths: list[str]) -> dict[str, str]:
         if not (root / path).is_file():
             continue
         text = (root / path).read_text(encoding="utf-8", errors="replace")
-        texts[path] = text
+        texts[path] = without_comments(path, text)
         if is_referenced(root, path, places):
             reasons[path] = "referenced"
         elif delete_condition(text):
