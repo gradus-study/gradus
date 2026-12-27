@@ -1205,14 +1205,14 @@ def test_opencode_prompt_body_model_variant_system_and_images(tmp_path) -> None:
 
 
 def test_opencode_final_text_skips_synthetic_parts() -> None:
-    from deeptutor.services.subagent.opencode_family import text_from_parts
+    from deeptutor.services.subagent.opencode_family import _text_from_parts
 
     parts = [
         {"type": "text", "text": "real answer"},
         {"type": "text", "text": "injected", "synthetic": True},
         {"type": "tool", "text": "not text"},
     ]
-    assert text_from_parts(parts) == "real answer"
+    assert _text_from_parts(parts) == "real answer"
 
 
 # ---- opencode family: managed server registry ---------------------------------
