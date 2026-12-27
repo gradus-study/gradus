@@ -33,6 +33,11 @@ kind = "动态加载"
 caller = "`tutor/plugin/tm/services/academic_contracts.py` loads it with `PluginModules.load(\"blueprint.py\", ...)`; `tutor/service/tm_service/contracts.py` builds tm.blueprint.v2 from it."
 
 [[entry]]
+path = "deeptutor/services/sandbox/runner/server.py"
+kind = "动态加载"
+caller = "`Dockerfile.runner` copies it into the sandbox-runner image and runs it there; the app calls it over HTTP (`deeptutor/services/sandbox/backends.py`)."
+
+[[entry]]
 path = "deeptutor/capabilities/registry.py"
 kind = "动态加载"
 caller = "`deeptutor/capabilities/__init__.py` imports it in `__getattr__`; `deeptutor/agents/loop/pipeline.py` uses the names it exports."

@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search import jev_client
+from deeptutor.services.jev.client import JevClient, JevTransportError
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.judge import (
     JevJudge,
@@ -100,7 +100,7 @@ def _fast_backoff(monkeypatch):
     async def no_sleep(_attempt: int, _delays: Any) -> None:
         return None
 
-    monkeypatch.setattr(jev_client.JevClient, "_retry_pause", staticmethod(no_sleep))
+    monkeypatch.setattr(JevClient, "_retry_pause", staticmethod(no_sleep))
 
 
 def _config(stub: _Stub, **overrides: Any) -> LibrarySearchConfig:
@@ -293,9 +293,9 @@ def test_figure_transport_failure_is_incomplete_unpriced_and_unavailable(monkeyp
     """A dead transport ends the figure batch the way the old client did: no verdict, no cost."""
 
     async def failing_post(_client, *_args: Any, **_kwargs: Any) -> None:
-        raise jev_client.JevTransportError("transport", 1)
+        raise JevTransportError("transport", 1)
 
-    monkeypatch.setattr(jev_client.JevClient, "post", failing_post)
+    monkeypatch.setattr(JevClient, "post", failing_post)
     judge = JevJudge(
         LibrarySearchConfig(
             jev_url="http://127.0.0.1:9/decisions",
