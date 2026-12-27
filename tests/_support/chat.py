@@ -67,6 +67,17 @@ class Turn:
         return self.ending["assistant_message_id"]
 
 
+def _again(turn: Turn, overrides: dict[str, Any]) -> dict[str, Any]:
+    # The page names the question when no answer was saved.
+    shown = turn.ending.get("assistant_message_id") or turn.question_id
+    return {
+        "session_id": turn.session_id,
+        "message_id": shown,
+        "newest_seen_message_id": shown,
+        "overrides": overrides,
+    }
+
+
 class RecordingTutor:
     """Answers "ok" and keeps what the turn handed over to it."""
 
@@ -127,13 +138,14 @@ class Chat(PageServer):
         )
 
     async def regenerate(self, turn: Turn, **overrides: Any) -> Turn:
-        return await self._turn(
-            "regenerate",
-            session_id=turn.session_id,
-            message_id=turn.answer_id,
-            newest_seen_message_id=turn.answer_id,
-            overrides=overrides,
-        )
+        return await self._turn("regenerate", **_again(turn, overrides))
+
+    async def regenerate_refusal(self, turn: Turn, **overrides: Any) -> Frame:
+        """The refusal a page gets in place of a new answer."""
+        # The title of the old answer can still arrive before the refusal.
+        refusal = (await self._reply("regenerate", **_again(turn, overrides)))[-1]
+        assert refusal["type"] == "protocol_error", refusal
+        return refusal
 
     async def refusal(self, content: str = "Why?", **fields: Any) -> Frame:
         """The refusal a page gets in place of a turn."""
