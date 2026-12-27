@@ -82,7 +82,8 @@ jobs:
       - run: python scripts/checks/plain_comments.py
       - run: python scripts/checks/plain_comments.py --all
 
-  # Baselines of known dead code may lose entries in a pull request, never gain them.
+  # Baselines of known dead code may lose entries in a pull request, never gain them; the entry list names
+  # real callers and existing files.
   dead-code:
     if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
@@ -95,6 +96,10 @@ jobs:
       - run: pip install pytest pytest-asyncio
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_baselines.py
       - run: python scripts/checks/baselines.py
+      - name: Entry list (code that no static import reaches)
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_entrypoints.py
+          python scripts/checks/entrypoints.py
 
   # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:
@@ -179,7 +184,7 @@ jobs:
         # code: anything that is not documentation (import-boundaries).
         # backend: everything except documentation, tutor/ and web/ sources (web/contracts and web/package.json
         #   are read by backend tests).
-        # web: web/ and the shared contracts, minus documentation.
+        # web: web/, the shared contracts and the entry list knip reads, minus documentation.
         # tutor: tutor/, the shared contracts and the package versions it shares with the backend, minus
         #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
         #   inventory at startup, so both count as code here.
@@ -190,7 +195,7 @@ jobs:
           bash .github/scripts/changed-paths.sh
           'code=.@@(\.md$|^docs/|^tutor/docs/)'
           'backend=.@@(\.md$|^docs/|^tutor/|^web/(?!contracts/|package\.json$))'
-          'web=^(web/|contracts/)@@(\.md$|^docs/)'
+          'web=^(web/|contracts/|scripts/checks/entrypoints\.toml$)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
           'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
