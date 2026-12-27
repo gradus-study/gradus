@@ -79,3 +79,8 @@ async def granted_llm_scope() -> AsyncIterator[None]:
 
 
 __all__ = ["LLMNotGranted", "agranted_llm_selection", "granted_llm_scope"]
+
+
+def _probe_local():
+    unused_probe = 1
+    return None

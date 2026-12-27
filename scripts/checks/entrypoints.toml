@@ -81,3 +81,8 @@ caller = "`web/scripts/build-brand-icons.mts` (`npm run build:brand-icons`) read
 path = "web/app/presentation-demo/page.tsx"
 kind = "动态加载"
 caller = "Next.js serves it by its place under `web/app/`; a development page for typesetting that returns notFound() in production."
+
+[[entry]]
+path = "deeptutor/zz_missing_probe.py"
+kind = "动态加载"
+caller = "`deeptutor/zz_missing_probe.py` probe."
