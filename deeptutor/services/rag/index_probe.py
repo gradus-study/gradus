@@ -16,8 +16,8 @@ from typing import Any
 
 from deeptutor.services.rag.factory import (
     CHEAP_FIRST_PROVIDER,
-    GRAPHRAG_PROVIDER,
-    LIGHTRAG_PROVIDER,
+    RETIRED_PROVIDER_MESSAGE,
+    RETIRED_PROVIDERS,
     TM_FTS_PROVIDER,
     normalize_provider_name,
     version_matches_provider,
@@ -51,10 +51,8 @@ def inspect_provider_index(
     path = Path(storage_dir) if storage_dir is not None else None
     if path is None:
         return ProviderIndexProbe(resolved, None, False, "No storage path recorded.")
-    if resolved == GRAPHRAG_PROVIDER:
-        return _inspect_graphrag(path)
-    if resolved == LIGHTRAG_PROVIDER:
-        return _inspect_lightrag(path)
+    if resolved in RETIRED_PROVIDERS:
+        return ProviderIndexProbe(resolved, str(path), False, RETIRED_PROVIDER_MESSAGE)
     if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
         return _inspect_tm_fts(path, provider=resolved, immutable=immutable)
     return ProviderIndexProbe(resolved, str(path), False, "No local index probe for this provider.")
@@ -199,43 +197,6 @@ def provider_failure_summary(
     return "; ".join(failures[:limit])
 
 
-
-
-def _inspect_graphrag(storage_dir: Path) -> ProviderIndexProbe:
-    from deeptutor.services.rag.pipelines.graphrag import storage
-
-    out = storage.output_dir(storage_dir)
-    tables = [name for name in storage.OUTPUT_TABLES if (out / f"{name}.parquet").exists()]
-    if not storage.has_output(storage_dir):
-        return ProviderIndexProbe(
-            GRAPHRAG_PROVIDER,
-            str(storage_dir),
-            False,
-            "GraphRAG output has no core parquet tables.",
-            diagnostics={"output_tables": tables},
-        )
-    return ProviderIndexProbe(
-        GRAPHRAG_PROVIDER,
-        str(storage_dir),
-        True,
-        diagnostics={"output_tables": tables},
-    )
-
-
-def _inspect_lightrag(storage_dir: Path) -> ProviderIndexProbe:
-    from deeptutor.services.rag.pipelines.lightrag import storage
-
-    failure = storage.failure_summary(storage_dir)
-    ready = storage.has_output(storage_dir)
-    return ProviderIndexProbe(
-        LIGHTRAG_PROVIDER,
-        str(storage_dir),
-        ready,
-        failure_summary="" if ready else failure,
-        doc_count=_lightrag_doc_count(storage_dir),
-    )
-
-
 def _inspect_tm_fts(
     storage_dir: Path, *, provider: str = TM_FTS_PROVIDER, immutable: bool = False
 ) -> ProviderIndexProbe:
@@ -284,27 +245,6 @@ def _inspect_tm_fts(
         return ProviderIndexProbe(provider, str(storage_dir), False, str(exc))
     # A library whose files hold no text has an index without rows.
     return ProviderIndexProbe(provider, str(storage_dir), True, doc_count=docs)
-
-
-def _lightrag_doc_count(storage_dir: Path) -> int | None:
-    payload = _read_json(storage_dir / "kv_store_doc_status.json")
-    if not isinstance(payload, dict):
-        return None
-    count = 0
-    for item in payload.values():
-        if not isinstance(item, dict):
-            continue
-        chunks = item.get("chunks_list")
-        status = str(item.get("status") or "").lower()
-        if (isinstance(chunks, list) and chunks) or status in {
-            "processed",
-            "completed",
-            "done",
-            "success",
-            "indexed",
-        }:
-            count += 1
-    return count
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:

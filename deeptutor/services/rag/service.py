@@ -13,7 +13,14 @@ from typing import Any, Dict, List, Optional
 from deeptutor.runtime.home import get_runtime_data_root
 
 from .embedding_binding import with_kb_embedding
-from .factory import DEFAULT_PROVIDER, get_pipeline, list_pipelines, normalize_provider_name
+from .factory import (
+    DEFAULT_PROVIDER,
+    RETIRED_PROVIDERS,
+    RetiredProviderError,
+    get_pipeline,
+    list_pipelines,
+    normalize_provider_name,
+)
 from .provider_binding import resolve_bound_provider
 
 DEFAULT_KB_BASE_DIR = str(get_runtime_data_root() / "knowledge_bases")
@@ -145,6 +152,31 @@ class RAGService:
             CHEAP_FIRST_PROVIDER,
             TM_FTS_PROVIDER,
         )
+
+        if provider in RETIRED_PROVIDERS:
+            # The library stays as it is; the search answers why it cannot
+            # run, before any query rewrite spends a model call on it.
+            error = RetiredProviderError()
+            await self._emit_tool_event(
+                event_sink,
+                "status",
+                str(error),
+                {
+                    "provider": provider,
+                    "kb_name": kb_name,
+                    "trace_layer": "summary",
+                    "call_state": "error",
+                    "error_type": error.code,
+                    "needs_reindex": False,
+                },
+            )
+            return {
+                "query": query,
+                "answer": str(error),
+                "content": str(error),
+                "provider": provider,
+                "error_type": error.code,
+            }
 
         if provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
             rewrite = False

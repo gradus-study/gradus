@@ -4,11 +4,9 @@
 import { KnowledgeBaseCrumb } from "@/components/layout/instance-crumbs";
 import Tooltip from "@/shared/ui/Tooltip";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
-import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import LightRagEmbeddingWarning from "./LightRagEmbeddingWarning";
 import {
   ArrowLeft,
   Database,
@@ -24,7 +22,6 @@ import {
   Upload,
 } from "lucide-react";
 import type {
-  IndexingLLMSelection,
   LinkedFolderInfo,
   KnowledgeUploadPolicy,
   SyncFolderResponse,
@@ -33,9 +30,11 @@ import {
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   kbProvider,
+  kbProviderRetired,
   kbDetailSections,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
+  RETIRED_PROVIDER_MESSAGE,
   type KbDetailSection,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -76,11 +75,7 @@ interface KnowledgeBaseDetailProps {
     kbName: string,
     folderId: string,
   ) => Promise<SyncFolderResponse>;
-  onReindex: (
-    kbName: string,
-    configFingerprint?: string,
-    embeddingModel?: EmbeddingModelSelection,
-  ) => Promise<void>;
+  onReindex: (kbName: string) => Promise<void>;
   onRetry: (kbName: string) => Promise<void>;
   onSetDefault: (kbName: string) => Promise<void>;
   onDelete: (kbName: string) => Promise<void>;
@@ -183,14 +178,15 @@ export default function KnowledgeBaseDetail({
     task.executing === true;
   const status = resolveKbStatus(kb);
   // Nothing to re-run: its content arrives from the add-on, not an index.
-  const canRetry = status === "error" && !kb.read_only && !isMarginNote && kb.metadata?.type !== "kiwix";
+  const canRetry =
+    status === "error" &&
+    !kb.read_only &&
+    !isMarginNote &&
+    kb.metadata?.type !== "kiwix" &&
+    !kbProviderRetired(kb);
 
   const handleRetry = async () => {
     if (!canRetry || retrySubmitting || isReindexingLocally) return;
-    if (kbProvider(kb) === "lightrag") {
-      setSection("versions");
-      return;
-    }
     setRetrySubmitting(true);
     try {
       await onRetry(knowledgeBaseRef(kb));
@@ -259,7 +255,14 @@ export default function KnowledgeBaseDetail({
                   ? ` · ${t("Last indexed")} ${lastIndexedLabel}`
                   : ""}
               </p>
-              <LightRagEmbeddingWarning kb={kb} />
+              {kbProviderRetired(kb) && (
+                <p
+                  role="alert"
+                  className="mt-2 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground"
+                >
+                  {t(RETIRED_PROVIDER_MESSAGE)}
+                </p>
+              )}
             </div>
           </div>
           {canRetry && (
@@ -279,11 +282,7 @@ export default function KnowledgeBaseDetail({
                 )}
                 {retrySubmitting || isReindexingLocally
                   ? t("Retrying…")
-                  : t(
-                      kbProvider(kb) === "lightrag"
-                        ? "Review rebuild"
-                        : "Retry indexing",
-                    )}
+                  : t("Retry indexing")}
               </button>
             </Tooltip>
           )}
@@ -353,18 +352,12 @@ export default function KnowledgeBaseDetail({
                 <KbIndexVersionsSection
                   kb={kb}
                   task={task}
-                  onReindex={(configFingerprint, embeddingModel) =>
+                  onReindex={() =>
                     kb.read_only
                       ? Promise.resolve()
-                      : status === "error" &&
-                          kbProvider(kb) !== "lightrag" &&
-                          !embeddingModel
+                      : status === "error"
                         ? handleRetry()
-                        : onReindex(
-                            knowledgeBaseRef(kb),
-                            configFingerprint,
-                            embeddingModel,
-                          )
+                        : onReindex(knowledgeBaseRef(kb))
                   }
                 />
               )}

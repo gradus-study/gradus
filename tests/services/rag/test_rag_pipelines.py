@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict
 
 import pytest
 
+from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.rag.smart_retriever import SmartRetriever
 
@@ -20,7 +22,7 @@ class _FakePipeline:
         self.search_result = search_result or {
             "answer": "fake answer",
             "sources": [{"id": 1}],
-            "provider": "lightrag",  # deliberately wrong; service must overwrite
+            "provider": "tm_fts",  # deliberately wrong; service must overwrite
         }
 
     async def initialize(self, kb_name: str, file_paths, **kwargs) -> bool:
@@ -57,7 +59,7 @@ def fake_service(tmp_path, monkeypatch) -> tuple[RAGService, _FakePipeline]:
 def test_provider_argument_honored_for_known_provider(tmp_path) -> None:
     """An explicit known provider wins (used at create time); unknown/legacy
     strings collapse to the default engine."""
-    assert RAGService(kb_base_dir=str(tmp_path), provider="lightrag").provider == "lightrag"
+    assert RAGService(kb_base_dir=str(tmp_path), provider="tm_fts").provider == "tm_fts"
     assert RAGService(kb_base_dir=str(tmp_path), provider="raganything").provider == "cheap_first"
 
 
@@ -87,13 +89,13 @@ def test_ragservice_routes_provider_from_kb_config_when_metadata_missing(tmp_pat
     kb = tmp_path / "kb"
     kb.mkdir()
     (tmp_path / "kb_config.json").write_text(
-        '{"knowledge_bases": {"kb": {"rag_provider": "lightrag"}}}',
+        '{"knowledge_bases": {"kb": {"rag_provider": "tm_fts"}}}',
         encoding="utf-8",
     )
 
     service = RAGService(kb_base_dir=str(tmp_path))
 
-    assert service._resolve_provider("kb") == "lightrag"
+    assert service._resolve_provider("kb") == "tm_fts"
 
 
 def test_ragservice_prefers_authoritative_config_over_stale_metadata(tmp_path) -> None:
@@ -101,13 +103,35 @@ def test_ragservice_prefers_authoritative_config_over_stale_metadata(tmp_path) -
     kb.mkdir()
     (kb / "metadata.json").write_text('{"rag_provider": "cheap_first"}', encoding="utf-8")
     (tmp_path / "kb_config.json").write_text(
-        '{"knowledge_bases": {"kb": {"rag_provider": "lightrag"}}}',
+        '{"knowledge_bases": {"kb": {"rag_provider": "tm_fts"}}}',
         encoding="utf-8",
     )
 
     service = RAGService(kb_base_dir=str(tmp_path))
 
-    assert service._resolve_provider("kb") == "lightrag"
+    assert service._resolve_provider("kb") == "tm_fts"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
+async def test_search_of_a_library_on_a_retired_engine_answers_why(tmp_path, retired) -> None:
+    (tmp_path / "kb").mkdir()
+    (tmp_path / "kb_config.json").write_text(
+        json.dumps({"knowledge_bases": {"kb": {"rag_provider": retired}}}), encoding="utf-8"
+    )
+    events: list[tuple[str, str, dict]] = []
+
+    async def sink(event_type: str, message: str = "", metadata: dict | None = None) -> None:
+        events.append((event_type, message, metadata or {}))
+
+    result = await RAGService(kb_base_dir=str(tmp_path)).search(
+        query="hello", kb_name="kb", event_sink=sink
+    )
+
+    assert result["provider"] == retired
+    assert result["error_type"] == "retired_provider"
+    assert result["answer"] == RETIRED_PROVIDER_MESSAGE
+    assert events[-1][2]["call_state"] == "error"
 
 
 @pytest.mark.asyncio

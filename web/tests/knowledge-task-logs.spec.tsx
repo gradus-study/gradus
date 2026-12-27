@@ -52,7 +52,6 @@ const actions = {
   onUnlinkFolder: vi.fn(),
   onSyncFolder: vi.fn(),
   onReindex: vi.fn(),
-  onUpdatePendingIndexingPolicy: vi.fn(),
   onRetry: vi.fn(),
   onSetDefault: vi.fn(),
   onDelete: vi.fn(),
@@ -119,4 +118,23 @@ it("does not show a log panel for an idle KB with no local task", async () => {
   );
   expect(await screen.findByText("Select a file to preview")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Process Logs" })).toBeNull();
+});
+
+it("tells the user a library on a retired engine must be rebuilt, and offers no retry", async () => {
+  render(
+    <KnowledgeBaseDetail
+      kb={{
+        name: "old-graph",
+        status: "error",
+        statistics: { raw_documents: 2, rag_provider: "lightrag", needs_reindex: true },
+      } as KnowledgeBase}
+      history={[]}
+      uploadPolicy={DEFAULT_UPLOAD_POLICY}
+      {...actions}
+    />,
+  );
+  const message =
+    "The retrieval engine of this knowledge base is no longer supported. Create a new knowledge base and upload its files again.";
+  expect((await screen.findAllByText(message)).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: /Retry indexing/ })).toBeNull();
 });

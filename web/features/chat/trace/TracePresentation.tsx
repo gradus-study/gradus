@@ -529,9 +529,7 @@ function renderNiceToolArgs(
  * only the ones whose capitalisation it cannot guess.
  */
 const PROVIDER_LABELS: Record<string, string> = {
-  lightrag: "LightRAG",
   raganything: "RAGAnything",
-  graphrag: "GraphRAG",
   openai: "OpenAI",
   aliyun_iqs: "Aliyun IQS",
   iqs: "IQS",

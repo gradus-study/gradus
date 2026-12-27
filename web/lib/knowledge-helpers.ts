@@ -63,8 +63,6 @@ export interface KnowledgeIndexFailure {
   code?: string;
   message?: string;
   retryable?: boolean;
-  requiresModelChange: boolean;
-  settingsHref?: string;
 }
 
 export interface IndexVersion {
@@ -79,58 +77,8 @@ export interface IndexVersion {
   ready?: boolean;
   legacy?: boolean;
   failure_summary?: string;
-  indexing_policy?: LightRagIndexingPolicy;
   embedding_model?: string;
   embedding_dim?: number;
-}
-
-export interface LightRagIndexingPolicy {
-  schema_version?: number;
-  extract?: LightRagIndexingPolicy;
-  vlm?: { mode: "disabled" | "enabled"; snapshot?: LightRagIndexingPolicy };
-  policy: "pending_pinned" | "pinned" | "legacy_unpinned" | string;
-  selection?: {
-    profile_id: string;
-    model_id: string;
-    reasoning_effort?: string;
-  };
-  descriptor?: {
-    model?: string;
-    binding?: string;
-    provider_mode?: string;
-    reasoning_effort?: string | null;
-  };
-  fingerprint?: string | null;
-  vision_available?: boolean;
-  vlm_used?: boolean;
-}
-
-export type LightRagVersionDisplayState =
-  "published" | "building" | "failed" | "legacy" | "inactive";
-
-export function currentLightRagBuildCandidate(
-  versions: IndexVersion[],
-  rebuildActive: boolean,
-): IndexVersion | undefined {
-  if (!rebuildActive) return undefined;
-  return versions.find((version) => version.ready !== true);
-}
-
-export function lightRagVersionDisplayState(
-  version: IndexVersion,
-  options: {
-    published: boolean;
-    rebuildActive: boolean;
-    kbError: boolean;
-    legacy: boolean;
-  },
-): LightRagVersionDisplayState {
-  if (options.published) return "published";
-  if (options.legacy || version.legacy) return "legacy";
-  if (version.ready) return "inactive";
-  if (options.rebuildActive) return "building";
-  if (options.kbError || version.failure_summary) return "failed";
-  return "inactive";
 }
 
 export interface KnowledgeBase {
@@ -167,8 +115,6 @@ export interface KnowledgeBase {
     zim_title?: string;
     /** Backend of a connected subagent (when type === "subagent"): "claude_code" | "codex" | "antigravity" | "kimi" | "opencode" | "mimo" | "hermes" | "openclaw" | "deepseek_harness". */
     agent_kind?: string;
-    indexing_policy?: LightRagIndexingPolicy;
-    indexing_model_unavailable?: boolean;
   };
   progress?: ProgressInfo;
   statistics?: {
@@ -366,6 +312,19 @@ export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
   !isMarginNoteKb(kb) && !kb.metadata?.type;
 
+/**
+ * Engines the backend still recognises in a stored library config but can no
+ * longer run (``RETIRED_PROVIDERS`` in ``deeptutor/services/rag/factory.py``).
+ * Such a library is kept as it is and refuses uploads, re-indexing and search.
+ */
+const RETIRED_PROVIDERS: ReadonlySet<string> = new Set(["lightrag", "graphrag"]);
+
+export const RETIRED_PROVIDER_MESSAGE =
+  "The retrieval engine of this knowledge base is no longer supported. Create a new knowledge base and upload its files again.";
+
+export const kbProviderRetired = (kb: KnowledgeBase): boolean =>
+  RETIRED_PROVIDERS.has(kbProvider(kb));
+
 /** The retrieval engine a KB is bound to. Connected vaults badge by source. */
 export const kbProvider = (kb: KnowledgeBase): string => {
   if (kb.metadata?.type === "obsidian") return "obsidian";
@@ -408,34 +367,10 @@ export const resolveKnowledgeIndexFailure = (
     storedProgress?.message?.trim() ||
     undefined;
 
-  const embeddingConfigurationCodes = new Set([
-    "graphrag_embedding_authentication_failed",
-    "graphrag_embedding_dimension_mismatch",
-    "graphrag_embedding_endpoint_failed",
-    "graphrag_embedding_incompatible",
-    "graphrag_embedding_provider_unsupported",
-  ]);
-  const completionConfigurationCodes = new Set([
-    "graphrag_model_incompatible",
-    "indexing_model_unavailable",
-    "reindex_required",
-    "graphrag_provider_unsupported",
-    "graphrag_model_authentication_failed",
-    "graphrag_model_endpoint_failed",
-  ]);
-  const requiresEmbeddingChange = embeddingConfigurationCodes.has(code ?? "");
-  const requiresCompletionChange = completionConfigurationCodes.has(code ?? "");
-
   return {
     code,
     message,
     retryable: progress?.retryable ?? storedProgress?.retryable,
-    requiresModelChange: requiresEmbeddingChange || requiresCompletionChange,
-    settingsHref: requiresEmbeddingChange
-      ? "/settings#embedding"
-      : requiresCompletionChange
-        ? "/settings#models"
-        : undefined,
   };
 };
 
@@ -448,19 +383,11 @@ export const kbNeedsReindex = (kb: KnowledgeBase): boolean =>
   Boolean(kb.statistics?.needs_reindex) ||
   resolveKbStatus(kb) === "needs_reindex";
 
-export const kbRequiresLightRagRebuildBeforeAppend = (
-  kb: KnowledgeBase,
-): boolean =>
-  kbProvider(kb) === "lightrag" &&
-  (kb.metadata?.indexing_policy?.policy === "legacy_unpinned" ||
-    Boolean(kb.metadata?.embedding_mismatch));
-
 export const kbIsUploadable = (kb: KnowledgeBase): boolean =>
   resolveKbStatus(kb) === "ready" &&
   !kbEmbeddingUnavailable(kb) &&
   !kbNeedsReindex(kb) &&
-  !kb.metadata?.indexing_model_unavailable &&
-  !kbRequiresLightRagRebuildBeforeAppend(kb);
+  !kbProviderRetired(kb);
 
 export const kbCanUploadDocuments = (
   kb: KnowledgeBase,
@@ -470,11 +397,10 @@ export const kbCanUploadDocuments = (
   (resolveKbStatus(kb) === "error" &&
     !kbEmbeddingUnavailable(kb) &&
     !indexingActive &&
-    !kb.metadata?.indexing_model_unavailable &&
-    !kbRequiresLightRagRebuildBeforeAppend(kb));
+    !kbProviderRetired(kb));
 
 export const kbCanReindex = (kb: KnowledgeBase): boolean => {
-  if (kb.read_only) return false;
+  if (kb.read_only || kbProviderRetired(kb)) return false;
   const status = resolveKbStatus(kb);
   const hasSourceFiles =
     typeof kb.statistics?.raw_documents === "number"
@@ -482,7 +408,6 @@ export const kbCanReindex = (kb: KnowledgeBase): boolean => {
       : true;
   if (!hasSourceFiles) return false;
   if (status === "error") return true;
-  if (["lightrag", "graphrag"].includes(kbProvider(kb))) return !kbHasLiveProgress(kb);
   return (
     Boolean(kb.statistics?.needs_reindex) ||
     kb.statistics?.active_match === false

@@ -435,8 +435,8 @@ class ResearchPipeline:
         )
         # A ceiling on a stalled provider, not a service-level objective. A
         # research tool is not quick by nature: one ``rag`` call against a
-        # LightRAG or GraphRAG index makes its own LLM calls before it returns
-        # anything, and a search-then-fetch chain waits on someone else's site.
+        # remote engine waits on that engine before it returns anything, and a
+        # search-then-fetch chain waits on someone else's site.
         # 60s would have cancelled work that was going to succeed, and each
         # retry then pays the full timeout again. Retries are off by
         # default: only a caller who knows its tools are flaky (rather than
@@ -2090,7 +2090,6 @@ class ResearchPipeline:
         )
         self.registry = view.registry
         self._scientific_mcp_names = [tool.name for tool in view.pool if scientific_mcp_tool(tool)]
-
 
     def _block_tool_names(self) -> list[str]:
         """Tools available inside the per-block research loop.

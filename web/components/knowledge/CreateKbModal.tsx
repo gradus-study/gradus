@@ -18,15 +18,9 @@ import {
   Plus,
   Server,
 } from "lucide-react";
-import { useEmbeddingModels } from "@/hooks/useEmbeddingModels";
-import EmbeddingModelSelector from "./EmbeddingModelSelector";
 import Modal from "@/components/common/Modal";
 import { useImaConnection } from "@/hooks/useImaConnection";
-import { useLLMOptions } from "@/hooks/useLLMOptions";
 import {
-  getGraphRagConfig,
-  getLightRagConfig,
-  getLightRagModelOptions,
   getLightRagServerConfig,
   probeLightRagServer,
   type LightRagServerProbe,
@@ -55,11 +49,6 @@ import { activeWorkspaceId } from "@/lib/workspace-scope";
 import FileDropZone from "./FileDropZone";
 import ImaConnectionFields from "./ImaConnectionFields";
 import KnowledgeEngineIcon from "./KnowledgeEngineIcon";
-import {
-  indexingSelectionFromDefaults,
-  isCompleteIndexingSelection,
-} from "./LightRagIndexingSelector";
-import { resolvedRole } from "./LightRagRoleModelsEditor";
 
 const OBSIDIAN_SOURCE = "obsidian";
 const MARGINNOTE4_SOURCE = "marginnote4";
@@ -171,11 +160,6 @@ export default function CreateKbModal({
   const [weKnoraProbe, setWeKnoraProbe] = useState<WeKnoraProbe | null>(null);
   const [weKnoraProbing, setWeKnoraProbing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [lightRagConfig, setLightRagConfig] = useState<Awaited<
-    ReturnType<typeof getLightRagConfig>
-  > | null>(null);
-  const [lightRagConfigLoaded, setLightRagConfigLoaded] = useState(false);
-  const [lightRagConfigError, setLightRagConfigError] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const linkIsObsidian = linkSource === OBSIDIAN_SOURCE;
   const linkIsMarginNote = linkSource === MARGINNOTE4_SOURCE;
@@ -186,45 +170,7 @@ export default function CreateKbModal({
     onError: setError,
     active: linkIsIma,
   });
-  const llmCatalog = useLLMOptions(getLightRagModelOptions);
-  const lightRagIndexingDefaults = lightRagConfig
-    ? indexingSelectionFromDefaults(
-        llmCatalog.options,
-        lightRagConfig,
-        llmCatalog.activeDefault,
-      )
-    : null;
-  const lightRagModelLabel = (
-    value?: {
-      profile_id: string;
-      model_id: string;
-      reasoning_effort?: string;
-    } | null,
-  ) => {
-    if (!value) return t("Disabled");
-    const option = llmCatalog.options.find(
-      (item) =>
-        item.profile_id === value.profile_id &&
-        item.model_id === value.model_id,
-    );
-    return `${option?.model_name ?? value.model_id} · ${value.reasoning_effort || t("Auto")}`;
-  };
-  const visibleEngineDefaultSummary =
-    provider === "lightrag" && lightRagIndexingDefaults
-      ? [
-          ...engineDefaultSummary,
-          ...(["query", "keyword", "extract", "vlm"] as const).map((role) => {
-            const value = lightRagConfig?.role_models
-              ? resolvedRole(lightRagConfig.role_models, role)
-              : role === "vlm"
-                ? lightRagIndexingDefaults.vlm.selection
-                : lightRagIndexingDefaults.extract;
-            return `${role.toUpperCase()}: ${lightRagModelLabel(value)}`;
-          }),
-        ]
-      : engineDefaultSummary;
   const [defaultsRevision, setDefaultsRevision] = useState(0);
-  const refreshCatalog = llmCatalog.refresh;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -285,42 +231,16 @@ export default function CreateKbModal({
     setWeKnoraKnowledgeBaseId("");
     setWeKnoraProbe(null);
     setWeKnoraProbing(false);
-    setLightRagConfig(null);
-    setLightRagConfigLoaded(false);
-    setLightRagConfigError(false);
   }, [isOpen, providers, firstLinkable, initialMode, initialSource]);
 
   useEffect(() => {
     if (!isOpen || mode !== "new") return;
     let cancelled = false;
-    if (provider === "lightrag") {
-      setLightRagConfig(null);
-      setLightRagConfigLoaded(false);
-      void refreshCatalog({ force: true });
-    }
 
     const load = async () => {
       try {
         let summary: string[] = [];
-        if (provider === "graphrag") {
-          const config = await getGraphRagConfig();
-          summary = [
-            `${t("Response style")}: ${config.response_type}`,
-            `${t("Community level")}: ${config.community_level}`,
-          ];
-        } else if (provider === "lightrag") {
-          const config = await getLightRagConfig({ force: true });
-          if (!cancelled) {
-            setLightRagConfig(config);
-            setLightRagConfigLoaded(true);
-            setLightRagConfigError(false);
-          }
-          summary = [
-            `${t("Results per query")}: ${config.top_k}`,
-            `${t("Files in parallel")}: ${config.max_concurrent_files}`,
-            `${t("Extra extraction passes")}: ${config.entity_extract_max_gleaning}`,
-          ];
-        } else if (provider === LIGHTRAG_SERVER_PROVIDER) {
+        if (provider === LIGHTRAG_SERVER_PROVIDER) {
           const config = await getLightRagServerConfig();
           if (!cancelled) {
             setServerDefault(config);
@@ -335,10 +255,6 @@ export default function CreateKbModal({
       } catch {
         if (!cancelled) {
           setEngineDefaultSummary([]);
-          if (provider === "lightrag") {
-            setLightRagConfigLoaded(true);
-            setLightRagConfigError(true);
-          }
         }
       }
     };
@@ -349,7 +265,7 @@ export default function CreateKbModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, mode, provider, t, defaultsRevision, refreshCatalog]);
+  }, [isOpen, mode, provider, t, defaultsRevision]);
 
   // A fresh path / source invalidates a stale probe verdict.
   useEffect(() => {
@@ -390,12 +306,6 @@ export default function CreateKbModal({
   // all today, which is how a "/" name got registered in the first place.
   const nameProblems = forbiddenKbNameChars(trimmed);
 
-  const needsEmbedding = ["lightrag", "graphrag"].includes(provider);
-  const embeddingCatalog = useEmbeddingModels(
-    undefined,
-    isOpen && mode === "new" && needsEmbedding,
-  );
-
   const canSubmit = (() => {
     if (submitting) return false;
     if (!trimmed) return false;
@@ -413,25 +323,6 @@ export default function CreateKbModal({
           !!weKnoraProbe?.ok
         );
       }
-      if (
-        provider === "lightrag" &&
-        (!lightRagConfigLoaded ||
-          lightRagConfigError ||
-          llmCatalog.loading ||
-          llmCatalog.error ||
-          !isCompleteIndexingSelection(
-            lightRagIndexingDefaults,
-            llmCatalog.options,
-          ))
-      )
-        return false;
-      if (
-        needsEmbedding &&
-        (!embeddingCatalog.selection ||
-          embeddingCatalog.loading ||
-          embeddingCatalog.error)
-      )
-        return false;
       return !providerUnavailable;
     }
     if (linkIsIma) return imaConnection.canSubmit;
@@ -533,9 +424,6 @@ export default function CreateKbModal({
             // A new base is stored in the workspace the library is opened in.
             storageWorkspaceId: activeWorkspaceId(),
             searchMode: retrievalMode || undefined,
-            embeddingModel: needsEmbedding
-              ? embeddingCatalog.selection || undefined
-              : undefined,
           });
         }
       } else if (linkIsIma) {
@@ -654,38 +542,13 @@ export default function CreateKbModal({
             providerNeedsKey={providerNeedsKey}
             onConfigureProvider={onConfigureProvider}
             activeProvider={activeProvider}
-            engineDefaultSummary={visibleEngineDefaultSummary}
+            engineDefaultSummary={engineDefaultSummary}
             modeOptions={modeOptions}
             retrievalMode={retrievalMode}
             setRetrievalMode={setRetrievalMode}
             files={files}
             setFiles={setFiles}
             policyForProvider={policyForProvider}
-            indexingModelField={
-              <div className="space-y-4">
-                {needsEmbedding && (
-                  <EmbeddingModelSelector
-                    catalog={embeddingCatalog}
-                    disabled={submitting}
-                  />
-                )}
-                {provider === "lightrag" &&
-                (lightRagConfigError ||
-                  llmCatalog.error ||
-                  (lightRagConfigLoaded &&
-                    !llmCatalog.loading &&
-                    !isCompleteIndexingSelection(
-                      lightRagIndexingDefaults,
-                      llmCatalog.options,
-                    ))) ? (
-                  <p role="alert" className="text-[12px] text-destructive-surface-foreground">
-                    {t(
-                      "Configure valid LightRAG defaults in Settings before creating a knowledge base.",
-                    )}
-                  </p>
-                ) : null}
-              </div>
-            }
             connectionForm={
               isLightRagServer ? (
                 <LightRagServerFields
@@ -842,7 +705,6 @@ function NewModeFields({
   files,
   setFiles,
   policyForProvider,
-  indexingModelField,
   connectionForm,
   t,
 }: {
@@ -861,7 +723,6 @@ function NewModeFields({
   files: File[];
   setFiles: (files: File[]) => void;
   policyForProvider: KnowledgeUploadPolicy;
-  indexingModelField?: ReactNode;
   /** When set, replaces the upload step (e.g. a server connection form). */
   connectionForm?: ReactNode;
   t: TFn;
@@ -985,7 +846,6 @@ function NewModeFields({
         </div>
       )}
 
-      {indexingModelField && <div>{indexingModelField}</div>}
 
       {modeOptions.length > 0 && (
         <div>
@@ -1521,7 +1381,6 @@ function ProbeVerdict({ probe, t }: { probe: LinkedFolderProbe; t: TFn }) {
     );
   }
 
-  const compatible = probe.embedding.compatible;
   return (
     <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2.5 text-[12px]">
       <div className="flex items-center gap-1.5 font-medium text-success-foreground">
@@ -1532,12 +1391,6 @@ function ProbeVerdict({ probe, t }: { probe: LinkedFolderProbe; t: TFn }) {
         {probe.version && <span className="font-mono">{probe.version}</span>}
         {probe.doc_count != null && (
           <span>{t("{{count}} documents", { count: probe.doc_count })}</span>
-        )}
-        {compatible === true && (
-          <span className="inline-flex items-center gap-1 text-success-foreground">
-            <Check className="h-3 w-3" />
-            {t("Embedding model matches")}
-          </span>
         )}
       </div>
       {probe.warnings.map((warning, index) => (

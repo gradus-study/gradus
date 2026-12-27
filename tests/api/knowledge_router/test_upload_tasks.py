@@ -266,7 +266,6 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
             rag_provider="cheap_first",
             search_mode="",
             rel_paths=None,
-            indexing_llm="",
         )
         kb_dir = base / "Medicine"
         assert not (kb_dir / "version-1").exists()

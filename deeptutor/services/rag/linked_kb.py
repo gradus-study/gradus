@@ -3,15 +3,10 @@
 
 Linking reuses a self-contained index a user already built — no copy, no
 re-index (see :data:`deeptutor.knowledge.kb_types.LINKED_KB_TYPE`). Before we
-register a pointer we must answer two questions for the user:
-
-1. **Does this folder actually hold a ready index for the chosen engine?**
-   We reuse the standard version discovery (``list_kb_versions``) so the same
-   "is this KB ready?" logic that lists ordinary KBs decides linkability.
-2. **Was that index built with a compatible embedding model?** A local vector /
-   graph index is only queryable by the embedding model that built it. A
-   mismatch can make graph retrieval fail silently, so we surface a clear
-   verdict the UI can confirm.
+register a pointer we must answer one question for the user: **does this
+folder actually hold a ready index for the chosen engine?** We reuse the
+standard version discovery (``list_kb_versions``) so the same "is this KB
+ready?" logic that lists ordinary KBs decides linkability.
 
 """
 
@@ -30,8 +25,6 @@ LINK_ROOTS_ENV = "DEEPTUTOR_LINKED_FOLDER_ROOTS"
 
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
-    GRAPHRAG_PROVIDER,
-    LIGHTRAG_PROVIDER,
     normalize_provider_name,
 )
 
@@ -41,15 +34,7 @@ STORED_PATH_DENIED = (
 )
 
 # Engines whose index is self-contained on disk and therefore mountable.
-LINKABLE_PROVIDERS = frozenset({DEFAULT_PROVIDER, GRAPHRAG_PROVIDER, LIGHTRAG_PROVIDER})
-
-
-@dataclass
-class EmbeddingCompat:
-    # True/False once both signatures are known; None when it can't be verified.
-    compatible: Optional[bool] = None
-    index_model: Optional[str] = None
-    current_model: Optional[str] = None
+LINKABLE_PROVIDERS = frozenset({DEFAULT_PROVIDER})
 
 
 @dataclass
@@ -59,7 +44,6 @@ class ProbeResult:
     ok: bool = False
     version: Optional[str] = None
     doc_count: Optional[int] = None
-    embedding: EmbeddingCompat = field(default_factory=EmbeddingCompat)
     warnings: list[str] = field(default_factory=list)
     error: Optional[str] = None
 
@@ -279,51 +263,12 @@ def probe_linked_folder(folder_path: str, provider: str) -> ProbeResult:
 
     latest = ready[0]  # inspect_kb_versions preserves newest-first ordering.
     result.version = str(latest.get("version") or "")
-    if provider in {GRAPHRAG_PROVIDER, LIGHTRAG_PROVIDER}:
-        _check_embedding(provider, latest, result)
     doc_count = latest.get("doc_count")
     result.doc_count = (
         int(doc_count) if isinstance(doc_count, int) else _best_effort_doc_count(folder)
     )
     result.ok = result.error is None
     return result
-
-
-def _check_embedding(provider: str, version: dict, result: ProbeResult) -> None:
-    """Compare the index's embedding identity against the active config."""
-    from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
-
-    current = signature_from_embedding_config()
-    compat = result.embedding
-    compat.current_model = current.model if current else None
-
-    # Graph engines stamp embedding identity separately from provider versions.
-    index_hash = str(version.get("embedding_signature") or "")
-    compat.index_model = version.get("embedding_model") or version.get("model")
-
-    if current is None:
-        compat.compatible = None
-        result.warnings.append(
-            "No embedding model is configured, so embedding compatibility could not "
-            "be verified. Configure one under Settings before querying."
-        )
-        return
-    if not index_hash:
-        compat.compatible = None
-        result.warnings.append(
-            "This index does not record which embedding model built it. Make sure it "
-            "matches your current embedding model, or retrieval may fail."
-        )
-        return
-
-    compat.compatible = index_hash == current.hash()
-    if not compat.compatible:
-        built_with = compat.index_model or "a different model"
-        result.warnings.append(
-            f"This index was built with {built_with}, which differs from your current "
-            f"embedding model ({compat.current_model}). Retrieval will not work until "
-            "you switch back to the matching embedding model."
-        )
 
 
 def _best_effort_doc_count(folder: Path) -> Optional[int]:
@@ -339,7 +284,6 @@ def _best_effort_doc_count(folder: Path) -> Optional[int]:
 
 __all__ = [
     "LINKABLE_PROVIDERS",
-    "EmbeddingCompat",
     "ProbeResult",
     "probe_linked_folder",
     "provider_is_linkable",

@@ -1,56 +1,38 @@
 // Modified by the Gradus project, 2026.
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
-  Boxes,
   Check,
   CheckCircle2,
   ChevronDown,
   CircleSlash,
-  Copy,
   Database,
   ExternalLink,
   KeyRound,
   Loader2,
   RefreshCw,
   Server,
-  Settings2,
   ShieldCheck,
   Workflow,
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import Link from "next/link";
 import {
-  getEngineModelOptions,
   getEnginePreflight,
-  getGraphRagConfig,
-  getLightRagConfig,
-  getLightRagModelOptions,
   getLightRagServerConfig,
   getImaConfig,
-  setEngineActiveModel,
   probeLightRagServer,
-  testGraphRagModelCompatibility,
-  updateGraphRagConfig,
   updateImaConfig,
-  updateLightRagConfig,
   updateLightRagServerConfig,
   type EnginePreflight,
-  type GraphRagModelCompatibility,
-  type GraphRagConfig,
   type ImaAccountConfig,
-  type LightRagConfig,
   type LightRagServerConfig,
   type LightRagServerProbe,
-  type ModelOptionsByKind,
   type RagProviderSummary,
 } from "@/features/knowledge/api/engines";
-import { canApplyGraphRagModelCandidate } from "@/lib/graphrag-model-compatibility";
-import { copyText } from "@/lib/clipboard";
 import {
   kbDocCount,
   kbProvider,
@@ -62,12 +44,6 @@ import {
 import KnowledgeEngineIcon from "@/components/knowledge/KnowledgeEngineIcon";
 
 import { useAuthStatus } from "@/hooks/useAuthStatus";
-import { useLLMOptions } from "@/hooks/useLLMOptions";
-import LightRagRoleModelsEditor, {
-  newRoleModels,
-  roleModelsValidationError,
-} from "@/components/knowledge/LightRagRoleModelsEditor";
-import { selectionFromLightRagDefault } from "@/components/knowledge/IndexingModelSelector";
 
 export interface EngineDetailProps {
   provider: RagProviderSummary;
@@ -80,27 +56,9 @@ export interface EngineDetailProps {
   onError: (message: string) => void;
 }
 
-const INSTALL_HINTS: Record<string, string> = {
-  graphrag: "pip install 'deeptutor[graphrag]'",
-  lightrag: "pip install 'deeptutor[rag-lightrag]'",
-};
-
 // Mode one-liners, keyed by `${engineId}:${mode}`. English source strings double
 // as i18n keys (zh translations live in locales/zh/app.json).
 const MODE_DESCRIPTIONS: Record<string, string> = {
-  "graphrag:local":
-    "Entity-focused retrieval over the relevant local subgraph — fast and economical.",
-  "graphrag:global":
-    "Map-reduce over global community summaries — best for broad, thematic questions.",
-  "graphrag:drift":
-    "Local retrieval with dynamic follow-ups — balances precision and coverage.",
-  "graphrag:basic": "Plain vector retrieval — the lightest option.",
-  "lightrag:naive": "Plain vector retrieval, without the knowledge graph.",
-  "lightrag:local": "Local context focused on the most relevant entities.",
-  "lightrag:global": "Theme-level retrieval over global relationships.",
-  "lightrag:hybrid":
-    "Combines local and global retrieval — a solid general default.",
-  "lightrag:mix": "Fuses knowledge-graph and vector retrieval.",
   "lightrag-server:naive":
     "Plain vector retrieval, without the knowledge graph.",
   "lightrag-server:local":
@@ -112,37 +70,8 @@ const MODE_DESCRIPTIONS: Record<string, string> = {
     "Fuses knowledge-graph and vector retrieval — the server's default.",
 };
 
-// Model kinds each engine needs (for the in-place pickers). "vision" isn't a
-// catalog service — it rides on the active chat model. LightRAG owns its role
-// models separately and only uses the shared embedding selection here.
-const ENGINE_MODEL_KINDS: Record<string, ("llm" | "embedding")[]> = {
-  graphrag: ["llm", "embedding"],
-  lightrag: ["embedding"],
-  "lightrag-server": [],
-  weknora: [],
-};
-
-const MODEL_KIND_LABEL: Record<string, string> = {
-  llm: "Chat model",
-  embedding: "Embedding model",
-};
-
-// Free-form GraphRAG/LightRAG answer styles. Any string is accepted server-side;
-// these are the common presets.
-const RESPONSE_TYPE_PRESETS = [
-  "Multiple Paragraphs",
-  "Single Paragraph",
-  "Single Sentence",
-  "List of 3-7 Points",
-  "Multiple-Page Report",
-];
-
 // Prerequisites prose per engine (English source doubles as i18n key).
 const ENGINE_PREREQUISITES: Record<string, string> = {
-  graphrag:
-    "Local knowledge-graph retrieval. Needs the optional dependency installed; indexing is LLM-heavy. Requires an active chat model and embedding model.",
-  lightrag:
-    "Graph + vector retrieval with multimodal parsing. Needs the optional dependency installed; indexing is LLM-heavy. Requires active chat and embedding models; multimodal also needs a vision model.",
   "lightrag-server":
     "Server engine: retrieval runs on a standalone LightRAG service you operate. Save a reusable URL here, test it, then override it only when a knowledge base needs another server.",
   ima: "Hosted engine: the library lives in Tencent IMA and Gradus keeps no copy. Requires an IMA Client ID and API key. Chat searches it, browses its documents, reads full sources, and — only when you ask — collects a web page or saves a note.",
@@ -199,87 +128,6 @@ function Section({
     </section>
   );
 }
-
-function CopyableCommand({ command }: { command: string }) {
-  const { t } = useTranslation();
-  const [outcome, setOutcome] = useState<"idle" | "copied" | "failed">("idle");
-  return (
-    <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2">
-      <code className="truncate font-mono text-[12px] text-[var(--foreground)]">
-        {command}
-      </code>
-      <button
-        type="button"
-        onClick={() => {
-          // The write is awaited before the label changes. This used to be
-          // `void navigator.clipboard?.writeText(...)` followed by an
-          // unconditional `setCopied(true)` — where the `?.` meant a missing
-          // Clipboard API did not even throw, and the label said 已复制 anyway.
-          void copyText(command).then(
-            () => setOutcome("copied"),
-            () => setOutcome("failed"),
-          );
-          window.setTimeout(() => setOutcome("idle"), 1500);
-        }}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-      >
-        {outcome === "copied" ? (
-          <Check className="h-3 w-3" />
-        ) : (
-          <Copy className="h-3 w-3" />
-        )}
-        {outcome === "copied"
-          ? t("Copied")
-          : outcome === "failed"
-            ? t("Could not copy")
-            : t("Copy")}
-      </button>
-    </div>
-  );
-}
-
-/** Number field shared by engine tuning forms. */
-function NumberField({
-  label,
-  hint,
-  value,
-  min,
-  max,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  hint?: string;
-  value: number;
-  min: number;
-  max: number;
-  onChange: (next: number) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-[var(--foreground)]">
-        {label}
-      </span>
-      <input
-        type="number"
-        min={min}
-        max={max}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-      />
-      {hint && (
-        <span className="text-[11px] text-[var(--muted-foreground)]">
-          {hint}
-        </span>
-      )}
-    </label>
-  );
-}
-
-/* ----------------------------- Mode selector ----------------------------- */
 
 function ModeSelector({
   provider,
@@ -477,412 +325,6 @@ export function ImaForm({
   );
 }
 
-/* --------------------------- Shared form controls ------------------------- */
-
-function ResponseTypeSelect({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-}) {
-  const { t } = useTranslation();
-  const known = RESPONSE_TYPE_PRESETS.includes(value);
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-[var(--foreground)]">
-        {t("Response style")}
-      </span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25"
-      >
-        {RESPONSE_TYPE_PRESETS.map((p) => (
-          <option key={p} value={p}>
-            {p}
-          </option>
-        ))}
-        {!known && <option value={value}>{value}</option>}
-      </select>
-    </label>
-  );
-}
-
-function ToggleField({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex flex-col">
-        <span className="text-[12px] font-medium text-[var(--foreground)]">
-          {label}
-        </span>
-        {hint && (
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            {hint}
-          </span>
-        )}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-          checked ? "bg-[var(--primary)]" : "bg-[var(--border)]"
-        }`}
-      >
-        <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-            checked ? "translate-x-4" : "translate-x-0.5"
-          }`}
-        />
-      </button>
-    </div>
-  );
-}
-
-function SaveButton({
-  dirty,
-  saving,
-  invalid = false,
-  onSave,
-}: {
-  dirty: boolean;
-  saving: boolean;
-  invalid?: boolean;
-  onSave: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex justify-end">
-      <button
-        type="button"
-        onClick={onSave}
-        disabled={!dirty || saving || invalid}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-        {t("Save changes")}
-      </button>
-    </div>
-  );
-}
-
-/** Shared loader + dirty-tracking scaffold for the small engine config forms. */
-function useEngineForm<T>(
-  load: () => Promise<T>,
-  onError: (m: string) => void,
-) {
-  const [loaded, setLoaded] = useState<T | null>(null);
-  const [form, setForm] = useState<T | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    load()
-      .then((cfg) => {
-        if (cancelled) return;
-        setLoaded(cfg);
-        setForm(cfg);
-      })
-      .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
-      );
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const dirty = useMemo(
-    () => !!form && !!loaded && JSON.stringify(form) !== JSON.stringify(loaded),
-    [form, loaded],
-  );
-  const patch = (p: Partial<T>) =>
-    setForm((prev) => (prev ? { ...prev, ...p } : prev));
-  return { loaded, form, setLoaded, setForm, saving, setSaving, dirty, patch };
-}
-
-/* -------------------------- GraphRAG config form -------------------------- */
-
-export function GraphRagForm({
-  onChanged,
-  onError,
-}: {
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
-  const { t } = useTranslation();
-  const { form, setLoaded, setForm, saving, setSaving, dirty, patch } =
-    useEngineForm<GraphRagConfig>(
-      () => getGraphRagConfig({ force: true }),
-      onError,
-    );
-
-  if (!form) return <FormSkeleton />;
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      const next = await updateGraphRagConfig({
-        response_type: form.response_type,
-        community_level: form.community_level,
-        dynamic_community_selection: form.dynamic_community_selection,
-      });
-      setLoaded(next);
-      setForm(next);
-      onChanged();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="space-y-5 rounded-2xl border border-[var(--border)] p-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <ResponseTypeSelect
-          value={form.response_type}
-          onChange={(v) => patch({ response_type: v })}
-        />
-        <NumberField
-          label={t("Community level")}
-          hint={t("Graph traversal granularity (local / drift)")}
-          value={form.community_level}
-          min={0}
-          max={5}
-          onChange={(v) => patch({ community_level: v })}
-        />
-      </div>
-      <ToggleField
-        label={t("Dynamic community selection")}
-        hint={t("Global mode only")}
-        checked={form.dynamic_community_selection}
-        onChange={(v) => patch({ dynamic_community_selection: v })}
-      />
-      <SaveButton dirty={dirty} saving={saving} onSave={() => void save()} />
-    </div>
-  );
-}
-
-/* -------------------------- LightRAG config form -------------------------- */
-
-export function LightRagForm({
-  onChanged,
-  onError,
-}: {
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
-  const { t } = useTranslation();
-  const auth = useAuthStatus();
-  const canEdit = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
-  const { form, setLoaded, setForm, saving, setSaving, dirty, patch } =
-    useEngineForm<LightRagConfig>(
-      () => getLightRagConfig({ force: true }),
-      onError,
-    );
-
-  if (!form) return <FormSkeleton />;
-  const save = async () => {
-    setSaving(true);
-    try {
-      const next = await updateLightRagConfig({
-        top_k: form.top_k,
-        response_type: form.response_type,
-        max_concurrent_files: form.max_concurrent_files,
-        entity_extract_max_gleaning: form.entity_extract_max_gleaning,
-        llm_timeout: form.llm_timeout,
-      });
-      setLoaded(next);
-      setForm(next);
-      onChanged();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <fieldset
-      disabled={!canEdit || saving}
-      className="space-y-5 rounded-2xl border border-[var(--border)] p-4"
-    >
-      {!auth.loading && !canEdit && (
-        <p className="text-xs text-[var(--muted-foreground)]">
-          {t("Only administrators can change shared LightRAG engine settings.")}
-        </p>
-      )}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <NumberField
-          label={t("Results per query")}
-          value={form.top_k}
-          min={1}
-          max={200}
-          onChange={(v) => patch({ top_k: v })}
-        />
-        <ResponseTypeSelect
-          value={form.response_type}
-          onChange={(v) => patch({ response_type: v })}
-        />
-      </div>
-
-      {/* Indexing knobs are a separate axis from the two above: they shape how
-          a knowledge base is built, so changing them only affects the next
-          build — the divider and note keep that from surprising anyone. */}
-      <div className="space-y-4 border-t border-[var(--border)] pt-4">
-        <div className="space-y-0.5">
-          <div className="text-[12px] font-medium text-[var(--foreground)]">
-            {t("Indexing")}
-          </div>
-          <div className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Applies the next time a knowledge base is built or rebuilt.")}
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <NumberField
-            label={t("Files in parallel")}
-            hint={t("Higher finishes sooner but uses more memory")}
-            value={form.max_concurrent_files}
-            min={1}
-            max={16}
-            onChange={(v) => patch({ max_concurrent_files: v })}
-          />
-          <NumberField
-            label={t("Extra extraction passes")}
-            hint={t("Recovers missed entities; each pass costs another call")}
-            value={form.entity_extract_max_gleaning}
-            min={0}
-            max={5}
-            onChange={(v) => patch({ entity_extract_max_gleaning: v })}
-          />
-          <NumberField
-            label={t("LLM timeout (seconds)")}
-            hint={t("Maximum time per LightRAG LLM call")}
-            value={form.llm_timeout}
-            min={60}
-            max={3600}
-            onChange={(v) => patch({ llm_timeout: v })}
-          />
-        </div>
-      </div>
-
-      <SaveButton dirty={dirty} saving={saving} onSave={() => void save()} />
-    </fieldset>
-  );
-}
-
-export function LightRagModelsForm({
-  onChanged,
-  onError,
-}: {
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
-  const { t } = useTranslation();
-  const catalog = useLLMOptions(getLightRagModelOptions);
-  const auth = useAuthStatus();
-  const canEdit = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
-  const { form, setLoaded, setForm, saving, setSaving, dirty, patch } =
-    useEngineForm<LightRagConfig>(
-      () => getLightRagConfig({ force: true }),
-      onError,
-    );
-
-  if (!form) return <FormSkeleton />;
-  const legacyBase = selectionFromLightRagDefault(
-    catalog.options,
-    form,
-    catalog.activeDefault,
-  );
-  const legacyOption = catalog.options.find(
-    (option) =>
-      option.profile_id === legacyBase?.profile_id &&
-      option.model_id === legacyBase?.model_id,
-  );
-  const roleModels =
-    form.role_models ??
-    (legacyBase
-      ? newRoleModels(
-          legacyBase,
-          form.version !== 2 && legacyOption?.supports_vision === true,
-          form.llm_model_max_async,
-        )
-      : null);
-  const validationError = roleModelsValidationError(
-    roleModels,
-    catalog.options,
-  );
-
-  const save = async () => {
-    if (!roleModels) {
-      onError(t("Choose a LightRAG base model before saving."));
-      return;
-    }
-    setSaving(true);
-    try {
-      const next = await updateLightRagConfig({ role_models: roleModels });
-      setLoaded(next);
-      setForm(next);
-      onChanged();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <fieldset
-      disabled={!canEdit || saving}
-      className="space-y-4 rounded-2xl border border-[var(--border)] p-4"
-    >
-      {!auth.loading && !canEdit && (
-        <p className="text-xs text-[var(--muted-foreground)]">
-          {t("Only administrators can change shared LightRAG engine settings.")}
-        </p>
-      )}
-      <LightRagRoleModelsEditor
-        models={roleModels}
-        options={catalog.options}
-        initialMaxAsync={form.llm_model_max_async}
-        loading={catalog.loading}
-        error={catalog.error}
-        disabled={saving}
-        onChange={(role_models) => patch({ role_models })}
-      />
-      <p className="text-xs text-[var(--muted-foreground)]">
-        {t(
-          "KEYWORD and QUERY apply to subsequent queries. EXTRACT and VLM apply to new or fully rebuilt indexes; published indexes keep their pinned models.",
-        )}
-      </p>
-      {validationError && (
-        <p className="text-xs text-red-600">{t(validationError)}</p>
-      )}
-      <SaveButton
-        dirty={dirty || (!form.role_models && roleModels !== null)}
-        saving={saving}
-        invalid={validationError !== null}
-        onSave={() => void save()}
-      />
-    </fieldset>
-  );
-}
-
-/* --------------------- LightRAG Server defaults form -------------------- */
-
 function LightRagServerForm({
   onChanged,
   onError,
@@ -1060,267 +502,6 @@ function FormSkeleton() {
   );
 }
 
-/* ------------------------------ Model pickers ----------------------------- */
-
-function ModelsSection({
-  providerId,
-  onChanged,
-  onError,
-}: {
-  providerId: string;
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
-  const { t } = useTranslation();
-  const kinds = useMemo(
-    () => ENGINE_MODEL_KINDS[providerId] ?? [],
-    [providerId],
-  );
-  const [data, setData] = useState<ModelOptionsByKind | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [busyKind, setBusyKind] = useState<string | null>(null);
-  const [testingKind, setTestingKind] = useState<string | null>(null);
-  const [draftSelections, setDraftSelections] = useState<
-    Record<string, string>
-  >({});
-  const [compatibility, setCompatibility] = useState<{
-    testedKey: string;
-    result: GraphRagModelCompatibility;
-  } | null>(null);
-
-  useEffect(() => {
-    if (kinds.length === 0) return;
-    let cancelled = false;
-    setData(null);
-    setFailed(false);
-    setDraftSelections({});
-    setCompatibility(null);
-    getEngineModelOptions(kinds)
-      .then((d) => !cancelled && setData(d))
-      .catch(() => !cancelled && setFailed(true));
-    return () => {
-      cancelled = true;
-    };
-  }, [kinds]);
-
-  const select = useCallback(
-    async (kind: string, profileId: string, modelId: string) => {
-      setBusyKind(kind);
-      try {
-        const updated = await setEngineActiveModel(kind, profileId, modelId);
-        setData((prev) => (prev ? { ...prev, [kind]: updated } : prev));
-      } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusyKind(null);
-      }
-    },
-    [onError],
-  );
-
-  const testCandidate = useCallback(
-    async (kind: string, candidateKey: string) => {
-      const [profileId, modelId] = candidateKey.split("::");
-      setTestingKind(kind);
-      try {
-        const result = await testGraphRagModelCompatibility(profileId, modelId);
-        setCompatibility({ testedKey: candidateKey, result });
-      } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setTestingKind(null);
-      }
-    },
-    [onError],
-  );
-
-  if (kinds.length === 0) return null;
-
-  return (
-    <Section label={t("Models")} icon={Boxes}>
-      {failed ? (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] p-4">
-          <p className="text-[12px] leading-relaxed text-[var(--muted-foreground)]">
-            {t(
-              "This engine uses your active chat and embedding models. Manage them in the model catalog.",
-            )}
-          </p>
-          <Link
-            href="/settings"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)]"
-          >
-            {t("Open catalog")}
-            <ExternalLink className="h-3 w-3" />
-          </Link>
-        </div>
-      ) : !data ? (
-        <FormSkeleton />
-      ) : (
-        <div className="space-y-4 rounded-2xl border border-[var(--border)] p-4">
-          {kinds.map((kind) => {
-            const entry = data[kind];
-            const activeKey = `${entry?.active.profile_id ?? ""}::${entry?.active.model_id ?? ""}`;
-            const value = draftSelections[kind] ?? activeKey;
-            const hasOptions = (entry?.options.length ?? 0) > 0;
-            const isGraphRagChat = providerId === "graphrag" && kind === "llm";
-            const visibleCompatibility =
-              isGraphRagChat && compatibility?.testedKey === value
-                ? compatibility.result
-                : null;
-            const canApply = canApplyGraphRagModelCandidate({
-              activeKey,
-              candidateKey: value,
-              testedKey: compatibility?.testedKey ?? null,
-              result: compatibility?.result ?? null,
-            });
-            return (
-              <div key={kind} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-medium text-[var(--foreground)]">
-                    {t(MODEL_KIND_LABEL[kind] ?? kind)}
-                  </span>
-                  {busyKind === kind && (
-                    <Loader2 className="h-3 w-3 animate-spin text-[var(--muted-foreground)]" />
-                  )}
-                </div>
-                {hasOptions ? (
-                  <select
-                    value={value}
-                    disabled={busyKind === kind || testingKind === kind}
-                    onChange={(e) => {
-                      const candidateKey = e.target.value;
-                      if (isGraphRagChat) {
-                        setDraftSelections((prev) => ({
-                          ...prev,
-                          [kind]: candidateKey,
-                        }));
-                        setCompatibility(null);
-                        return;
-                      }
-                      const [pid, mid] = candidateKey.split("::");
-                      void select(kind, pid, mid);
-                    }}
-                    className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-                  >
-                    {entry!.options.map((o) => (
-                      <option
-                        key={`${o.profile_id}::${o.model_id}`}
-                        value={`${o.profile_id}::${o.model_id}`}
-                      >
-                        {o.label}
-                        {o.detail ? ` · ${o.detail}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <Link
-                    href="/settings"
-                    className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-dashed border-[var(--border)] px-3 py-1.5 text-[12px] text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-                  >
-                    {t("No models configured — open catalog")}
-                    <ExternalLink className="h-3 w-3" />
-                  </Link>
-                )}
-                {hasOptions && isGraphRagChat && (
-                  <div className="mt-1.5 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void testCandidate(kind, value)}
-                        disabled={testingKind === kind || busyKind === kind}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:border-[var(--ring)] disabled:opacity-50"
-                      >
-                        {testingKind === kind ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                        )}
-                        {t(
-                          testingKind === kind
-                            ? "Testing compatibility…"
-                            : "Test compatibility",
-                        )}
-                      </button>
-                      {canApply && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const [pid, mid] = value.split("::");
-                            void select(kind, pid, mid);
-                          }}
-                          disabled={busyKind === kind}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--foreground)] px-3 py-1.5 text-[12px] font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                        >
-                          {busyKind === kind ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Check className="h-3.5 w-3.5" />
-                          )}
-                          {t("Use this model")}
-                        </button>
-                      )}
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-[var(--muted-foreground)]">
-                      {t(
-                        "Runs one small structured-output request and may incur provider charges. The global active chat model changes only after you choose Use this model.",
-                      )}
-                    </p>
-                    {visibleCompatibility && (
-                      <div
-                        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-[11.5px] leading-relaxed ${
-                          visibleCompatibility.status === "compatible"
-                            ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
-                            : visibleCompatibility.status === "incompatible"
-                              ? "border-red-500/25 bg-red-500/5 text-red-700 dark:text-red-300"
-                              : "border-amber-500/25 bg-amber-500/5 text-amber-700 dark:text-amber-300"
-                        }`}
-                      >
-                        {visibleCompatibility.status === "compatible" ? (
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        ) : visibleCompatibility.status === "incompatible" ? (
-                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <CircleSlash className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <div>
-                          <p className="font-medium">
-                            {t(
-                              visibleCompatibility.status === "compatible"
-                                ? "Compatible with GraphRAG"
-                                : visibleCompatibility.status === "incompatible"
-                                  ? "Incompatible with GraphRAG"
-                                  : "Compatibility could not be verified",
-                            )}
-                          </p>
-                          <p className="mt-0.5 opacity-90">
-                            {t(visibleCompatibility.message)}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {kind === "llm" && providerId === "lightrag" && (
-                  <span className="text-[11px] text-[var(--muted-foreground)]">
-                    {t(
-                      "Multimodal documents need a vision-capable chat model.",
-                    )}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {providerId === "lightrag" && (
-        <div className="mt-4">
-          <LightRagModelsForm onChanged={onChanged} onError={onError} />
-        </div>
-      )}
-    </Section>
-  );
-}
-
 /* ----------------------- Requirements & environment ----------------------- */
 
 function CheckRow({
@@ -1363,12 +544,10 @@ function CheckRow({
 
 function EnvRequirements({
   providerId,
-  installHint,
   defaultOpen,
   onError,
 }: {
   providerId: string;
-  installHint?: string;
   defaultOpen: boolean;
   onError: (message: string) => void;
 }) {
@@ -1414,7 +593,6 @@ function EnvRequirements({
               {t(prereq)}
             </p>
           )}
-          {installHint && <CopyableCommand command={installHint} />}
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -1476,7 +654,6 @@ export default function EngineDetail({
   // Everything but the default mode is shared by the whole deployment.
   const canManage = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
   const status = providerConnectionStatus(provider);
-  const installHint = INSTALL_HINTS[provider.id];
   const hasModes = (provider.modes?.length ?? 0) > 0;
 
   const engineKbs = useMemo(
@@ -1521,7 +698,6 @@ export default function EngineDetail({
         {canManage && (
           <EnvRequirements
             providerId={provider.id}
-            installHint={installHint}
             defaultOpen={status !== "ready"}
             onError={onError}
           />
@@ -1533,7 +709,7 @@ export default function EngineDetail({
           </Section>
         )}
 
-        {/* Retrieval modes (graphrag / lightrag) */}
+        {/* Retrieval modes (lightrag-server) */}
         {hasModes && (
           <Section label={t("Retrieval mode")} icon={Workflow}>
             <p className="-mt-1 mb-3 text-[11.5px] leading-snug text-[var(--muted-foreground)]">
@@ -1545,34 +721,11 @@ export default function EngineDetail({
           </Section>
         )}
 
-        {/* GraphRAG query knobs */}
-        {canManage && provider.id === "graphrag" && (
-          <Section label={t("Retrieval parameters")} icon={Settings2}>
-            <GraphRagForm onChanged={onChanged} onError={onError} />
-          </Section>
-        )}
-
-        {/* LightRAG query knobs */}
-        {canManage && provider.id === "lightrag" && (
-          <Section label={t("Retrieval parameters")} icon={Settings2}>
-            <LightRagForm onChanged={onChanged} onError={onError} />
-          </Section>
-        )}
-
         {/* Tencent IMA credentials */}
         {canManage && provider.id === "ima" && (
           <Section label={t("Credentials")} icon={KeyRound}>
             <ImaForm onChanged={onChanged} onError={onError} />
           </Section>
-        )}
-
-        {/* Models — in-place pickers for the kinds this engine needs */}
-        {canManage && (
-          <ModelsSection
-            providerId={provider.id}
-            onChanged={onChanged}
-            onError={onError}
-          />
         )}
 
         {/* Knowledge bases on this engine */}

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -63,21 +64,21 @@ def test_progress_tracker_persists_structured_failure_metadata(tmp_path) -> None
 
     tracker.update(
         ProgressStage.ERROR,
-        "GraphRAG model is incompatible",
-        error="Choose a chat model that supports structured output.",
-        error_code="graphrag_model_incompatible",
+        "Indexing stopped",
+        error="The retrieval engine of this knowledge base is no longer supported.",
+        error_code="retired_provider",
         retryable=False,
     )
 
     with open(tracker.progress_file, encoding="utf-8") as handle:
         payload = json.load(handle)
 
-    assert payload["error_code"] == "graphrag_model_incompatible"
+    assert payload["error_code"] == "retired_provider"
     assert payload["retryable"] is False
 
     status = KnowledgeBaseManager(base_dir=str(tmp_path)).get_kb_status("demo-kb")
     assert status is not None
-    assert status["progress"]["error_code"] == "graphrag_model_incompatible"
+    assert status["progress"]["error_code"] == "retired_provider"
     assert status["progress"]["retryable"] is False
 
 

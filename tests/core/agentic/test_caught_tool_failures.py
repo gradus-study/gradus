@@ -272,11 +272,11 @@ _CASES = {
     "search": _search("没能检索这份资料，请重试。", error_type="retrieval_error"),
     "search odd kind": _search("没能检索这份资料，请重试。", error_type=_RAW),
     "search unset": _search("资料库 讲义 拒绝了访问", error_type="not_configured"),
-    "search without graphrag": _search(
-        "没能检索这份资料，请重试。", error_type="not_configured", provider="graphrag"
-    ),
-    "search without lightrag": _search(
-        "没能检索这份资料，请重试。", error_type="not_configured", provider="lightrag"
+    "search on a retired engine": _search(
+        "这份资料用的检索引擎已不再支持，请到知识库里新建一个知识库",
+        error_type="retired_provider",
+        provider="lightrag",
+        needs_reindex=True,
     ),
     "search refused": _search("资料库 讲义 拒绝了访问", error_type="authentication_error"),
     "search limited": _search("资料库 讲义 正在限制请求频率", error_type="rate_limited"),

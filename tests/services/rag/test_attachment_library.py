@@ -165,12 +165,12 @@ async def original(filename="notes.txt", data=b"conversation material", attachme
 def submission(manager, *, fail=False):
     calls = []
 
-    def dispatch(_manager, name, paths, provider, snapshot):
-        calls.append((paths, provider, snapshot))
+    def dispatch(_manager, name, paths, provider):
+        calls.append((paths, provider))
         manager.update_kb_status(name, "error" if fail else "processing")
         return "task"
 
-    return UploadSubmission(lambda _: None, lambda *_: None, dispatch, None), calls
+    return UploadSubmission(lambda _: None, dispatch, None), calls
 
 
 @pytest.mark.asyncio
@@ -239,7 +239,7 @@ async def test_rejection_before_dispatch_keeps_library_status(library):
         raise ValueError("embedding binding changed")
 
     calls = []
-    submit = UploadSubmission(refuse, lambda *_: None, lambda *a: calls.append(a), None)
+    submit = UploadSubmission(refuse, lambda *a: calls.append(a), None)
     with pytest.raises(ValueError, match="binding changed"):
         await save_attachment_to_library(
             "session",

@@ -81,7 +81,6 @@ class Library:
             rag_provider=knowledge.NEW_KB_DEFAULT_PROVIDER,
             search_mode="",
             rel_paths=None,
-            indexing_llm="",
             embedding_model="",
             storage_workspace_id="",
         )
@@ -195,7 +194,6 @@ def first_files(library, monkeypatch) -> BackgroundTasks:
                 rag_provider=knowledge.NEW_KB_DEFAULT_PROVIDER,
                 search_mode="",
                 rel_paths=None,
-                indexing_llm="",
                 embedding_model="",
                 storage_workspace_id="",
             )
@@ -254,7 +252,6 @@ async def send(name: str, **files: bytes) -> BackgroundTasks:
         rag_provider=None,
         rel_paths=None,
         dest_subdir=None,
-        image_analysis=None,
     )
     return tasks
 
@@ -595,8 +592,8 @@ def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
     assert Path(opened.path).read_bytes() == NOTE
 
 
-@pytest.mark.parametrize("provider", ["lightrag", "graphrag", "cheap_first", "tm_fts"])
-def test_only_the_text_indexes_take_in_a_second_copy(tmp_path, provider):
+@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])
+def test_the_text_indexes_take_in_a_second_copy(tmp_path, provider):
     raw = tmp_path / NAME / "raw"
     raw.mkdir(parents=True)
     for name in ("a.md", "b.md"):
@@ -607,4 +604,4 @@ def test_only_the_text_indexes_take_in_a_second_copy(tmp_path, provider):
     adder.kb_name, adder.rag_provider, adder.raw_dir = NAME, provider, raw
     adder.metadata_file = tmp_path / NAME / "metadata.json"
     staged = adder.add_documents([str(raw / "a.md"), str(raw / "b.md")])
-    assert staged == ([raw / "b.md"] if provider in {"cheap_first", "tm_fts"} else [])
+    assert staged == [raw / "b.md"]

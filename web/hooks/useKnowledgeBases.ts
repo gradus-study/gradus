@@ -275,16 +275,8 @@ export function useKnowledgeBases() {
   );
 
   const reindex = useCallback(
-    async (
-      kbName: string,
-      configFingerprint?: string,
-      embeddingModel?: EmbeddingModelSelection,
-    ): Promise<KnowledgeTaskResponse> => {
-      const result = await reindexKbApi(
-        kbName,
-        configFingerprint,
-        embeddingModel,
-      );
+    async (kbName: string): Promise<KnowledgeTaskResponse> => {
+      const result = await reindexKbApi(kbName);
       if (result.noop) {
         await load({ force: true, showSpinner: false });
         return result;

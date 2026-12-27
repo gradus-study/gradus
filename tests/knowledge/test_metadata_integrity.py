@@ -68,8 +68,6 @@ ENTRIES = [
     "update",
     "provider",
     "bootstrap",
-    "bootstrap_lightrag",
-    "lightrag_hash",
     "attachment",
     "link",
     "unlink",
@@ -101,20 +99,9 @@ def invoke(entry, records, monkeypatch):
             "missing.txt"
         ),
     }
-    if entry not in {"bootstrap", "bootstrap_lightrag", "lightrag_hash"}:
+    if entry != "bootstrap":
         return calls[entry]()
-
-    if entry == "bootstrap_lightrag":
-        set_provider(r.kb.parent, "lightrag")
-    if entry != "lightrag_hash":
-        return bootstrap(r)
-
-    async def indexed(*args, **kwargs):
-        return True
-
-    # This engine calls a language model for every file.
-    monkeypatch.setattr(documents.RAGService, "add_documents", indexed)
-    return asyncio.run(r.adder._process_lightrag_batch([r.source]))
+    return bootstrap(r)
 
 
 @pytest.mark.parametrize("entry", ENTRIES)

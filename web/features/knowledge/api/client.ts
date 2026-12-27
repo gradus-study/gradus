@@ -41,12 +41,6 @@ export async function getEmbeddingUsage(): Promise<EmbeddingUsage[]> {
   return (await res.json()).knowledge_bases;
 }
 
-export interface IndexingLLMSelection {
-  profile_id: string;
-  model_id: string;
-  reasoning_effort?: string;
-}
-
 export interface KnowledgeBaseSummary {
   id?: string;
   name: string;
@@ -90,52 +84,6 @@ export interface ImaAccountConfig {
   configured: boolean;
 }
 
-export interface GraphRagConfig {
-  version: number;
-  response_type: string;
-  community_level: number;
-  dynamic_community_selection: boolean;
-}
-
-export interface LightRagRoleModel {
-  mode: "inherit" | "model" | "disabled";
-  selection?: IndexingLLMSelection | null;
-  reasoning_effort?: string | null;
-  max_async: number;
-  timeout: number;
-}
-
-export interface LightRagRoleModels {
-  base: IndexingLLMSelection;
-  extract: LightRagRoleModel;
-  keyword: LightRagRoleModel;
-  query: LightRagRoleModel;
-  vlm: LightRagRoleModel;
-}
-
-export interface LightRagIndexingSelection {
-  extract: IndexingLLMSelection;
-  vlm: { mode: "disabled" | "enabled"; selection?: IndexingLLMSelection };
-}
-
-export interface LightRagConfig {
-  role_models?: LightRagRoleModels;
-  version: number;
-  top_k: number;
-  response_type: string;
-  /** Frozen documents LightRAG parses in parallel while indexing. */
-  max_concurrent_files: number;
-  /** Concurrent LLM calls LightRAG's internal queue issues. */
-  llm_model_max_async: number;
-  /** Extra extraction passes per chunk, to recover missed entities. */
-  entity_extract_max_gleaning: number;
-  /** Per-call timeout for LightRAG's LLM requests, in seconds. */
-  llm_timeout: number;
-  /** Query model and default indexing selection; empty uses the active chat model. */
-  llm_profile_id: string;
-  llm_model_id: string;
-}
-
 export interface LightRagServerConfig {
   server_url: string;
   api_key_set: boolean;
@@ -168,16 +116,6 @@ export interface ModelOption {
 export interface ModelKindOptions {
   active: { profile_id: string | null; model_id: string | null };
   options: ModelOption[];
-}
-
-export interface GraphRagModelCompatibility {
-  status: "compatible" | "incompatible" | "unverifiable";
-  compatible: boolean | null;
-  code: string;
-  message: string;
-  model: string;
-  binding: string;
-  retryable: boolean;
 }
 
 /** Map of service kind ("llm" | "embedding") → its options + active selection. */
@@ -480,34 +418,6 @@ async function updateEngineConfig<T>(
   return (await res.json()) as T;
 }
 
-export const getGraphRagConfig = (options?: { force?: boolean }) =>
-  getEngineConfig<GraphRagConfig>("graphrag", "graphrag-config", options);
-export const updateGraphRagConfig = (
-  payload: Partial<Omit<GraphRagConfig, "version">>,
-) => updateEngineConfig<GraphRagConfig>("graphrag", payload);
-
-export async function getLightRagModelOptions(): Promise<
-  import("@/lib/llm-options").LLMOptionsResponse
-> {
-  const res = await fetchList(
-    apiUrl("/api/knowledge-bases/rag-pipelines/lightrag/model-options"),
-    {
-      cache: "no-store",
-    },
-  );
-  if (!res.ok)
-    throw new Error(
-      await readErrorDetail(res, "Failed to load LightRAG models"),
-    );
-  return res.json();
-}
-
-export const getLightRagConfig = (options?: { force?: boolean }) =>
-  getEngineConfig<LightRagConfig>("lightrag", "lightrag-config", options);
-export const updateLightRagConfig = (
-  payload: Partial<Omit<LightRagConfig, "version">>,
-) => updateEngineConfig<LightRagConfig>("lightrag", payload);
-
 export const getLightRagServerConfig = (options?: { force?: boolean }) =>
   getEngineConfig<LightRagServerConfig>(
     "lightrag-server",
@@ -549,26 +459,6 @@ export async function getEngineModelOptions(
     throw new Error(await readErrorDetail(res, "Failed to read model options"));
   }
   return (await res.json()) as ModelOptionsByKind;
-}
-
-export async function testGraphRagModelCompatibility(
-  profileId: string,
-  modelId: string,
-): Promise<GraphRagModelCompatibility> {
-  const res = await apiFetch(
-    apiUrl("/api/knowledge-bases/rag-pipelines/graphrag/model-compatibility"),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ profile_id: profileId, model_id: modelId }),
-    },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, "Failed to test GraphRAG compatibility"),
-    );
-  }
-  return (await res.json()) as GraphRagModelCompatibility;
 }
 
 export async function setEngineActiveModel(
@@ -862,12 +752,6 @@ export interface LinkedFolderProbe {
   external_path: string;
   version: string | null;
   doc_count: number | null;
-  embedding: {
-    /** null when compatibility could not be verified. */
-    compatible: boolean | null;
-    index_model: string | null;
-    current_model: string | null;
-  };
   warnings: string[];
   /** Set when the folder cannot be linked at all (no index, wrong engine, …). */
   error: string | null;
@@ -1364,49 +1248,12 @@ export async function setDefaultKnowledgeBase(name: string): Promise<void> {
   invalidateKnowledgeCaches();
 }
 
-export interface LightRagRebuildConfig {
-  fingerprint: string;
-  indexing_policy: import("@/lib/knowledge-helpers").LightRagIndexingPolicy;
-  embedding: { model: string; dimension: number };
-  embedding_selection?: EmbeddingModelSelection | null;
-}
-
-export async function getReindexConfig(
-  name: string,
-  embeddingModel?: EmbeddingModelSelection,
-): Promise<LightRagRebuildConfig> {
-  const query = embeddingModel
-    ? `?${new URLSearchParams({ embedding_model: JSON.stringify(embeddingModel) })}`
-    : "";
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(name)}/reindex-config${query}`,
-    ),
-    { cache: "no-store" },
-  );
-  if (!res.ok)
-    throw new Error(
-      await readErrorDetail(res, "Failed to load rebuild configuration"),
-    );
-  return (await res.json()) as LightRagRebuildConfig;
-}
-
 export async function reindexKnowledgeBase(
   name: string,
-  configFingerprint?: string,
-  embeddingModel?: EmbeddingModelSelection,
 ): Promise<KnowledgeTaskResponse> {
-  const request: RequestInit = { method: "POST" };
-  if (configFingerprint || embeddingModel) {
-    const form = new FormData();
-    if (configFingerprint) form.append("config_fingerprint", configFingerprint);
-    if (embeddingModel)
-      form.append("embedding_model", JSON.stringify(embeddingModel));
-    request.body = form;
-  }
   const res = await apiFetch(
     apiUrl(`/api/knowledge-bases/${encodeURIComponent(name)}/reindex`),
-    request,
+    { method: "POST" },
   );
   if (!res.ok) {
     const detail = await readErrorDetail(

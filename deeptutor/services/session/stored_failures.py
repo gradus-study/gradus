@@ -131,6 +131,8 @@ def _is_search_failure(metadata: dict[str, Any]) -> bool:
 
 
 def _search_failure(details: dict[str, Any]) -> str:
+    if details.get("error_type") == "retired_provider":
+        return t("tool.library_engine_retired")
     return t("tool.library_needs_reindex" if details.get("needs_reindex") else "turn.step_failed")
 
 

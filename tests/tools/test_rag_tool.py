@@ -7,6 +7,8 @@ import pytest
 
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
+    RETIRED_PROVIDER_MESSAGE,
+    RetiredProviderError,
     get_pipeline,
     list_pipelines,
     normalize_provider_name,
@@ -44,8 +46,6 @@ class TestPipelineFactory:
         assert isinstance(pipelines, list)
         assert {p["id"] for p in pipelines} == {
             DEFAULT_PROVIDER,
-            "graphrag",
-            "lightrag",
             "lightrag-server",
             "ima",
             "weknora",
@@ -73,8 +73,17 @@ class TestPipelineFactory:
 
     def test_get_pipeline_dispatches_known_provider(self) -> None:
         """A real provider name builds its own pipeline (not the default)."""
-        pipe = get_pipeline("lightrag", kb_base_dir="/tmp/kb-test")
-        assert type(pipe).__name__ == "LightRagPipeline"
+        pipe = get_pipeline("lightrag-server", kb_base_dir="/tmp/kb-test")
+        assert type(pipe).__name__ == "LightRagServerPipeline"
+
+    @pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
+    def test_get_pipeline_refuses_a_retired_engine_instead_of_using_another(
+        self, retired: str
+    ) -> None:
+        with pytest.raises(RetiredProviderError) as error:
+            get_pipeline(retired, kb_base_dir="/tmp/kb-test")
+        assert str(error.value) == RETIRED_PROVIDER_MESSAGE
+        assert error.value.code == "retired_provider"
 
 
 class TestRAGServiceClassHelpers:
@@ -82,8 +91,6 @@ class TestRAGServiceClassHelpers:
         providers = RAGService.list_providers()
         assert {p["id"] for p in providers} == {
             DEFAULT_PROVIDER,
-            "graphrag",
-            "lightrag",
             "lightrag-server",
             "ima",
             "weknora",

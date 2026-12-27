@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Helpers for selecting configured LLM models without mutating settings."""
 
 from __future__ import annotations
@@ -163,7 +164,7 @@ def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
             # declaration wins over the process-global override table, which
             # only refreshes on the next runtime resolution -- otherwise a
             # freshly declared model stays hidden until something else resolves
-            # (#2037). Same rule as `lightrag/roles.py` and the save-time gate.
+            # (#2037). Same rule as the save-time gate.
             option["supports_vision"] = supports_vision_declared(
                 declared.get("vision"), model_provider, model_value
             )

@@ -26,7 +26,7 @@ class _RecordingPipeline:
         self.search_result = search_result or {
             "answer": "fake answer",
             "sources": [{"id": 1}],
-            "provider": "graphrag",
+            "provider": "tm_fts",
         }
 
     async def initialize(self, kb_name: str, file_paths, **kwargs) -> bool:
@@ -52,8 +52,8 @@ def service_with_pipeline(tmp_path, monkeypatch) -> tuple[RAGService, _Recording
         index_probe, "latest_ready_provider_version", lambda *args: {"version": "fake"}
     )
     pipeline = _RecordingPipeline()
-    service = RAGService(kb_base_dir=str(tmp_path), provider="graphrag")
-    service._pipelines["graphrag"] = pipeline  # type: ignore[attr-defined]
+    service = RAGService(kb_base_dir=str(tmp_path), provider="tm_fts")
+    service._pipelines["tm_fts"] = pipeline  # type: ignore[attr-defined]
     return service, pipeline
 
 

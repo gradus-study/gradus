@@ -11,8 +11,9 @@ import {
 import {
   kbCanUploadDocuments,
   kbNeedsReindex,
-  kbRequiresLightRagRebuildBeforeAppend,
+  kbProviderRetired,
   providerUsesEmbeddingMetadata,
+  RETIRED_PROVIDER_MESSAGE,
   resolveKbStatus,
   uploadPolicyForProvider,
   validateFiles,
@@ -23,7 +24,6 @@ import type { HistoryEntry } from "@/hooks/useKnowledgeHistory";
 import FileDropZone from "./FileDropZone";
 import KbIndexFailureBanner from "./KbIndexFailureBanner";
 import KbUpdateHistory from "./KbUpdateHistory";
-import LightRagIndexingProvenance from "./LightRagIndexingProvenance";
 
 interface KbDocumentsSectionProps {
   kb: KnowledgeBase;
@@ -81,23 +81,12 @@ export default function KbDocumentsSection({
   }, [kb.name]);
 
   const needsReindex = kbNeedsReindex(kb);
-  const requiresLightRagRebuild = kbRequiresLightRagRebuildBeforeAppend(kb);
+  const retired = kbProviderRetired(kb);
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider =
     kb.statistics?.rag_provider || kb.metadata?.rag_provider || "cheap_first";
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
-  const publishedLightRagVersion =
-    provider === "lightrag"
-      ? kb.statistics?.index_versions?.find(
-          (version) =>
-            version.provider === "lightrag" &&
-            version.ready &&
-            (!kb.metadata?.embedding_selection ||
-              version.version === kb.metadata.indexed_version),
-        )
-      : undefined;
-
   const isUploadingHere =
     (task?.kind === "upload" || task?.kind === "sync") && task.executing;
   const isIndexingHere =
@@ -112,20 +101,10 @@ export default function KbDocumentsSection({
 
   const blockedReason = canUpload
     ? null
-    : kb.metadata?.indexing_model_unavailable
-      ? t(
-          "Restore access to the pinned indexing models in Settings before adding documents.",
-        )
-      : requiresLightRagRebuild
-        ? kb.metadata?.embedding_mismatch
-          ? t(
-              "The current embedding configuration does not match this index. Restore the original configuration or rebuild with the current embedding before querying or adding documents.",
-            )
-          : t(
-              "This legacy LightRAG index remains queryable, but it must be fully rebuilt before incremental uploads.",
-            )
-        : needsReindex
-          ? t(
+    : retired
+      ? t(RETIRED_PROVIDER_MESSAGE)
+      : needsReindex
+        ? t(
               "This knowledge base is in legacy index format and needs reindex before upload.",
             )
           : status !== "ready"
@@ -138,7 +117,7 @@ export default function KbDocumentsSection({
             : null;
 
   const selection = validateFiles(files, policyForProvider, t);
-  const canRetry = Boolean(onRetry) && isError && !isIndexingHere;
+  const canRetry = Boolean(onRetry) && isError && !isIndexingHere && !retired;
   // Unsupported files are skipped (shown in the drop zone), not blocking, so a
   // picked folder with mixed content still uploads its supported members.
   const canSubmit =
@@ -188,14 +167,6 @@ export default function KbDocumentsSection({
         </p>
       </div>
 
-      {provider === "lightrag" && publishedLightRagVersion && (
-        <LightRagIndexingProvenance
-          policy={kb.metadata?.indexing_policy}
-          version={publishedLightRagVersion}
-          compact
-        />
-      )}
-
       {blockedReason && (
         <div className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground">
           {blockedReason}
@@ -220,11 +191,7 @@ export default function KbDocumentsSection({
                 )}
                 {retrySubmitting || isRetryingHere
                   ? t("Retrying…")
-                  : t(
-                      provider === "lightrag"
-                        ? "Review rebuild"
-                        : "Retry indexing",
-                    )}
+                  : t("Retry indexing")}
               </button>
             ) : undefined
           }

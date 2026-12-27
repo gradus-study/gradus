@@ -3,11 +3,6 @@
 
 Selects a KB's index/retrieve engine by provider name. Available pipelines:
 
-* ``graphrag``            — local knowledge-graph retrieval (microsoft/graphrag);
-                            optional dependency, ``pip install 'deeptutor[graphrag]'``.
-* ``lightrag``            — graph + vector retrieval (HKUDS/LightRAG, multimodal
-                            via the LightRAG native pipeline); optional dependency,
-                            ``pip install 'deeptutor[rag-lightrag]'``.
 * ``lightrag-server``     — retrieval offloaded to an external, standalone
                             LightRAG server the user runs. No local index: each
                             KB is a connection pointer queried over HTTP.
@@ -28,6 +23,9 @@ Selects a KB's index/retrieve engine by provider name. Available pipelines:
 
 A KB is bound to one provider at creation time; later adds and retrieval always
 go through that same pipeline (enforced upstream in the knowledge router).
+
+``lightrag`` and ``graphrag`` name local engines this project no longer has. A
+KB bound to one keeps that name and is answered with ``RETIRED_PROVIDER_MESSAGE``.
 """
 
 from __future__ import annotations
@@ -36,8 +34,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_PROVIDER = "cheap_first"
-GRAPHRAG_PROVIDER = "graphrag"
-LIGHTRAG_PROVIDER = "lightrag"
 LIGHTRAG_SERVER_PROVIDER = "lightrag-server"
 IMA_PROVIDER = "ima"
 WEKNORA_PROVIDER = "weknora"
@@ -53,8 +49,6 @@ NEW_KB_DEFAULT_PROVIDER = CHEAP_FIRST_PROVIDER
 KNOWN_PROVIDERS = frozenset(
     {
         DEFAULT_PROVIDER,
-        GRAPHRAG_PROVIDER,
-        LIGHTRAG_PROVIDER,
         LIGHTRAG_SERVER_PROVIDER,
         IMA_PROVIDER,
         WEKNORA_PROVIDER,
@@ -64,18 +58,40 @@ KNOWN_PROVIDERS = frozenset(
     }
 )
 
+# Engines this project no longer has. A KB bound to one is not moved to another
+# engine: it keeps the name, and every use of it is refused with the message below.
+RETIRED_PROVIDERS = frozenset({"lightrag", "graphrag"})
+RETIRED_PROVIDER_MESSAGE = (
+    "The retrieval engine of this knowledge base is no longer supported. "
+    "Create a new knowledge base and upload its files again."
+)
+
+
+class RetiredProviderError(RuntimeError):
+    """A KB is bound to an engine that was removed."""
+
+    code = "retired_provider"
+    retryable = False
+
+    def __init__(self, message: str = RETIRED_PROVIDER_MESSAGE) -> None:
+        super().__init__(message)
+
+
 # Cached pipeline instances keyed by (kb_base_dir, provider).
 _PIPELINE_CACHE: Dict[Tuple[Optional[str], str], Any] = {}
 
 
 def normalize_provider_name(name: Optional[str] = None) -> str:
-    """Return a known provider name, falling back to the default.
+    """Return a known or retired provider name, falling back to the default.
 
-    Unknown / removed provider strings collapse to the default so a stale config
-    never selects a pipeline that no longer exists.
+    Unknown strings collapse to the default. A retired engine keeps its name so
+    that the KB is refused with ``RETIRED_PROVIDER_MESSAGE`` instead of being
+    searched with an engine it was never indexed by.
     """
     candidate = (name or "").strip().lower()
-    return candidate if candidate in KNOWN_PROVIDERS else DEFAULT_PROVIDER
+    if candidate in KNOWN_PROVIDERS or candidate in RETIRED_PROVIDERS:
+        return candidate
+    return DEFAULT_PROVIDER
 
 
 def provider_uses_embedding_versions(provider: Optional[str]) -> bool:
@@ -130,19 +146,8 @@ def provider_failure_summary(
 
 
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
-    if provider == GRAPHRAG_PROVIDER:
-        from .pipelines.graphrag.pipeline import GraphRagPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return GraphRagPipeline(**kwargs)
-
-    if provider == LIGHTRAG_PROVIDER:
-        from .pipelines.lightrag.pipeline import LightRagPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return LightRagPipeline(**kwargs)
+    if provider in RETIRED_PROVIDERS:
+        raise RetiredProviderError()
 
     if provider == LIGHTRAG_SERVER_PROVIDER:
         from .pipelines.lightrag_server.pipeline import LightRagServerPipeline
@@ -218,24 +223,6 @@ def list_pipelines() -> List[Dict[str, Any]]:
         ima_ready = False
 
     try:
-        from .pipelines.graphrag import config as graphrag_config
-
-        graphrag_ready = graphrag_config.is_graphrag_available()
-        graphrag_modes = list(graphrag_config.SUPPORTED_MODES)
-        graphrag_default_mode = graphrag_config.DEFAULT_MODE
-    except Exception:
-        graphrag_ready, graphrag_modes, graphrag_default_mode = False, [], ""
-
-    try:
-        from .pipelines.lightrag import config as lightrag_config
-
-        lightrag_ready = lightrag_config.is_lightrag_available()
-        lightrag_modes = list(lightrag_config.SUPPORTED_MODES)
-        lightrag_default_mode = lightrag_config.DEFAULT_MODE
-    except Exception:
-        lightrag_ready, lightrag_modes, lightrag_default_mode = False, [], ""
-
-    try:
         from deeptutor.services.config import load_lightrag_server_settings
 
         from .pipelines.lightrag_server import config as lightrag_server_config
@@ -251,24 +238,6 @@ def list_pipelines() -> List[Dict[str, Any]]:
     cheap_first_ready = True
 
     return [
-        {
-            "id": GRAPHRAG_PROVIDER,
-            "name": "GraphRAG",
-            "description": "Local knowledge-graph retrieval (global/local/drift/basic). Needs `pip install 'deeptutor[graphrag]'`; indexing is LLM-heavy.",
-            "configured": graphrag_ready,
-            "requires_api_key": False,
-            "modes": graphrag_modes,
-            "default_mode": graphrag_default_mode,
-        },
-        {
-            "id": LIGHTRAG_PROVIDER,
-            "name": "LightRAG",
-            "description": "Graph + vector retrieval with multimodal parsing (naive/local/global/hybrid/mix). Needs `pip install 'deeptutor[rag-lightrag]'`; indexing is LLM-heavy.",
-            "configured": lightrag_ready,
-            "requires_api_key": False,
-            "modes": lightrag_modes,
-            "default_mode": lightrag_default_mode,
-        },
         {
             "id": LIGHTRAG_SERVER_PROVIDER,
             "name": "LightRAG Server",
@@ -334,14 +303,15 @@ def list_pipelines() -> List[Dict[str, Any]]:
 
 __all__ = [
     "DEFAULT_PROVIDER",
-    "GRAPHRAG_PROVIDER",
-    "LIGHTRAG_PROVIDER",
     "LIGHTRAG_SERVER_PROVIDER",
     "IMA_PROVIDER",
     "WEKNORA_PROVIDER",
     "TM_FTS_PROVIDER",
     "CHEAP_FIRST_PROVIDER",
     "KNOWN_PROVIDERS",
+    "RETIRED_PROVIDERS",
+    "RETIRED_PROVIDER_MESSAGE",
+    "RetiredProviderError",
     "get_pipeline",
     "has_ready_provider_index",
     "list_pipelines",

@@ -1725,26 +1725,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/{kb_name}/indexing-policy": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    /**
-     * Update Pending Indexing Policy
-     * @description Reject obsolete model edits instead of saving a policy that will not apply.
-     */
-    readonly put: operations["update_pending_indexing_policy_api_knowledge_bases__kb_name__indexing_policy_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/knowledge-bases/{kb_name}/indexing-readiness": {
     readonly parameters: {
       readonly query?: never;
@@ -2047,26 +2027,6 @@ export interface paths {
      *     globally active embedding-signature precheck.
      */
     readonly post: operations["reindex_knowledge_base_api_knowledge_bases__kb_name__reindex_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/{kb_name}/reindex-config": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Reindex Config
-     * @description Read selected embedding and current role defaults for rebuild confirmation.
-     */
-    readonly get: operations["get_reindex_config_api_knowledge_bases__kb_name__reindex_config_get"];
-    readonly put?: never;
-    readonly post?: never;
     readonly delete?: never;
     readonly options?: never;
     readonly head?: never;
@@ -2775,50 +2735,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/knowledge-bases/rag-pipelines/graphrag/config": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Graphrag Pipeline Config
-     * @description Read GraphRAG's query knobs (response style, community granularity).
-     */
-    readonly get: operations["get_graphrag_pipeline_config_api_knowledge_bases_rag_pipelines_graphrag_config_get"];
-    /**
-     * Update Graphrag Pipeline Config
-     * @description Persist GraphRAG's query knobs. Takes effect on the next query.
-     */
-    readonly put: operations["update_graphrag_pipeline_config_api_knowledge_bases_rag_pipelines_graphrag_config_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/rag-pipelines/graphrag/model-compatibility": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Test Graphrag Model Compatibility
-     * @description Test GraphRAG structured output without changing the active chat model.
-     */
-    readonly post: operations["test_graphrag_model_compatibility_api_knowledge_bases_rag_pipelines_graphrag_model_compatibility_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/knowledge-bases/rag-pipelines/ima/config": {
     readonly parameters: {
       readonly query?: never;
@@ -2860,54 +2776,6 @@ export interface paths {
      * @description Persist reusable defaults without changing existing KB bindings.
      */
     readonly put: operations["update_lightrag_server_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_server_config_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/rag-pipelines/lightrag/config": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Lightrag Pipeline Config
-     * @description Read LightRAG's query knobs plus its indexing concurrency/extraction knobs.
-     */
-    readonly get: operations["get_lightrag_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_config_get"];
-    /**
-     * Update Lightrag Pipeline Config
-     * @description Persist LightRAG's knobs.
-     *
-     *     Query knobs (``top_k``, ``response_type``) take effect on the next query;
-     *     the indexing knobs shape how a KB is built, so they apply to the next
-     *     build or rebuild.
-     */
-    readonly put: operations["update_lightrag_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_config_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/knowledge-bases/rag-pipelines/lightrag/model-options": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /**
-     * Get Lightrag Model Options
-     * @description Return accessible catalog models with supported role capabilities.
-     */
-    readonly get: operations["get_lightrag_model_options_api_knowledge_bases_rag_pipelines_lightrag_model_options_get"];
-    readonly put?: never;
     readonly post?: never;
     readonly delete?: never;
     readonly options?: never;
@@ -8113,11 +7981,6 @@ export interface components {
        * @default []
        */
       readonly files: readonly string[];
-      /**
-       * Indexing Llm
-       * @default
-       */
-      readonly indexing_llm: string;
       /** Name */
       readonly name: string;
       /**
@@ -8182,20 +8045,10 @@ export interface components {
     /** Body_reindex_knowledge_base_api_knowledge_bases__kb_name__reindex_post */
     readonly Body_reindex_knowledge_base_api_knowledge_bases__kb_name__reindex_post: {
       /**
-       * Config Fingerprint
-       * @default
-       */
-      readonly config_fingerprint: string;
-      /**
        * Embedding Model
        * @default
        */
       readonly embedding_model: string;
-      /**
-       * Indexing Llm
-       * @default
-       */
-      readonly indexing_llm: string;
     };
     /** Body_speech_to_text_api_voice_stt_post */
     readonly Body_speech_to_text_api_voice_stt_post: {
@@ -8215,11 +8068,6 @@ export interface components {
       readonly dest_subdir?: string;
       /** Files */
       readonly files: readonly string[];
-      /**
-       * Image Analysis
-       * @description Require image analysis with the pinned VLM; false skips images, omitted follows the pinned policy.
-       */
-      readonly image_analysis?: boolean | null;
       /** Rag Provider */
       readonly rag_provider?: string;
       /** Rel Paths */
@@ -9713,28 +9561,6 @@ export interface components {
         readonly [key: string]: unknown;
       };
     };
-    /**
-     * GraphRagConfigUpdate
-     * @description Partial update for GraphRAG query knobs (omitted fields kept).
-     */
-    readonly GraphRagConfigUpdate: {
-      /** Community Level */
-      readonly community_level?: number | null;
-      /** Dynamic Community Selection */
-      readonly dynamic_community_selection?: boolean | null;
-      /** Response Type */
-      readonly response_type?: string | null;
-    };
-    /**
-     * GraphRagModelCompatibilityRequest
-     * @description Configured chat-model candidate to test without activating it.
-     */
-    readonly GraphRagModelCompatibilityRequest: {
-      /** Model Id */
-      readonly model_id: string;
-      /** Profile Id */
-      readonly profile_id: string;
-    };
     /** HTTPValidationError */
     readonly HTTPValidationError: {
       /** Detail */
@@ -9807,18 +9633,6 @@ export interface components {
     readonly ImportFromBookRequest: {
       /** Chapters */
       readonly chapters: readonly components["schemas"]["ChapterImport"][];
-    };
-    /**
-     * IndexingLLMSelectionRequest
-     * @description Secret-free catalog identity for an empty LightRAG knowledge base.
-     */
-    readonly IndexingLLMSelectionRequest: {
-      /** Model Id */
-      readonly model_id: string;
-      /** Profile Id */
-      readonly profile_id: string;
-      /** Reasoning Effort */
-      readonly reasoning_effort?: string | null;
     };
     /** InitModulesRequest */
     readonly InitModulesRequest: {
@@ -10069,122 +9883,6 @@ export interface components {
       readonly source: "admin" | "user";
     };
     /**
-     * LightRagConfigUpdate
-     * @description Partial update for LightRAG query + indexing knobs (omitted fields kept).
-     */
-    readonly LightRagConfigUpdate: {
-      /** Entity Extract Max Gleaning */
-      readonly entity_extract_max_gleaning?: number | null;
-      /** Llm Model Id */
-      readonly llm_model_id?: string | null;
-      /** Llm Model Max Async */
-      readonly llm_model_max_async?: number | null;
-      /** Llm Profile Id */
-      readonly llm_profile_id?: string | null;
-      /** Llm Timeout */
-      readonly llm_timeout?: number | null;
-      /** Max Concurrent Files */
-      readonly max_concurrent_files?: number | null;
-      /** Response Type */
-      readonly response_type?: string | null;
-      readonly role_models?: components["schemas"]["LightRagRoleModels"] | null;
-      /** Top K */
-      readonly top_k?: number | null;
-    };
-    /**
-     * LightRagIndexingSelection
-     * @description Resolved create/rebuild overrides, without mutable engine inheritance.
-     */
-    readonly LightRagIndexingSelection: {
-      readonly extract: components["schemas"]["LightRagModelSelection"];
-      readonly vlm?: components["schemas"]["LightRagIndexingVision"];
-    };
-    /**
-     * LightRagIndexingVision
-     * @description Represent an explicitly enabled or disabled indexing vision model.
-     */
-    readonly LightRagIndexingVision: {
-      /**
-       * Mode
-       * @default disabled
-       * @enum {string}
-       */
-      readonly mode: "disabled" | "enabled";
-      readonly selection?:
-        components["schemas"]["LightRagModelSelection"] | null;
-    };
-    /**
-     * LightRagModelSelection
-     * @description Identify a catalog model and its optional reasoning selection.
-     */
-    readonly LightRagModelSelection: {
-      /** Model Id */
-      readonly model_id: string;
-      /** Profile Id */
-      readonly profile_id: string;
-      /** Reasoning Effort */
-      readonly reasoning_effort?:
-        | (
-            | "none"
-            | "minimal"
-            | "low"
-            | "medium"
-            | "high"
-            | "xhigh"
-            | "max"
-            | "adaptive"
-          )
-        | null;
-    };
-    /**
-     * LightRagRoleModel
-     * @description Configure a text role through base inheritance or an explicit model.
-     */
-    readonly LightRagRoleModel: {
-      /**
-       * Max Async
-       * @default 4
-       */
-      readonly max_async: number;
-      /**
-       * Mode
-       * @default inherit
-       * @enum {string}
-       */
-      readonly mode: "inherit" | "model";
-      /** Reasoning Effort */
-      readonly reasoning_effort?:
-        | (
-            | "none"
-            | "minimal"
-            | "low"
-            | "medium"
-            | "high"
-            | "xhigh"
-            | "max"
-            | "adaptive"
-          )
-        | null;
-      readonly selection?:
-        components["schemas"]["LightRagModelSelection"] | null;
-      /**
-       * Timeout
-       * @default 240
-       */
-      readonly timeout: number;
-    };
-    /**
-     * LightRagRoleModels
-     * @description Group the independent base model and its four role overrides.
-     */
-    readonly LightRagRoleModels: {
-      readonly base: components["schemas"]["LightRagModelSelection"];
-      readonly extract?: components["schemas"]["LightRagRoleModel"];
-      readonly keyword?: components["schemas"]["LightRagRoleModel"];
-      readonly query?: components["schemas"]["LightRagRoleModel"];
-      readonly vlm?: components["schemas"]["LightRagVisionModel"];
-    };
-    /**
      * LightRagServerConfigUpdate
      * @description Reusable LightRAG Server defaults (individual KBs may override them).
      */
@@ -10193,43 +9891,6 @@ export interface components {
       readonly api_key?: string | null;
       /** Server Url */
       readonly server_url?: string | null;
-    };
-    /**
-     * LightRagVisionModel
-     * @description Configure disabled, inherited, or explicit vision model execution.
-     */
-    readonly LightRagVisionModel: {
-      /**
-       * Max Async
-       * @default 4
-       */
-      readonly max_async: number;
-      /**
-       * Mode
-       * @default disabled
-       * @enum {string}
-       */
-      readonly mode: "disabled" | "inherit" | "model";
-      /** Reasoning Effort */
-      readonly reasoning_effort?:
-        | (
-            | "none"
-            | "minimal"
-            | "low"
-            | "medium"
-            | "high"
-            | "xhigh"
-            | "max"
-            | "adaptive"
-          )
-        | null;
-      readonly selection?:
-        components["schemas"]["LightRagModelSelection"] | null;
-      /**
-       * Timeout
-       * @default 240
-       */
-      readonly timeout: number;
     };
     /**
      * LinkedFolderInfo
@@ -13219,10 +12880,6 @@ export type SchemaGenerateTopicDraftRequest =
   components["schemas"]["GenerateTopicDraftRequest"];
 export type SchemaGitHubSourceInfo = components["schemas"]["GitHubSourceInfo"];
 export type SchemaGrantPayload = components["schemas"]["GrantPayload"];
-export type SchemaGraphRagConfigUpdate =
-  components["schemas"]["GraphRagConfigUpdate"];
-export type SchemaGraphRagModelCompatibilityRequest =
-  components["schemas"]["GraphRagModelCompatibilityRequest"];
 export type SchemaHttpValidationError =
   components["schemas"]["HTTPValidationError"];
 export type SchemaImaConfigUpdate = components["schemas"]["ImaConfigUpdate"];
@@ -13234,8 +12891,6 @@ export type SchemaImportedMessage = components["schemas"]["ImportedMessage"];
 export type SchemaImportedSession = components["schemas"]["ImportedSession"];
 export type SchemaImportFromBookRequest =
   components["schemas"]["ImportFromBookRequest"];
-export type SchemaIndexingLlmSelectionRequest =
-  components["schemas"]["IndexingLLMSelectionRequest"];
 export type SchemaInitModulesRequest =
   components["schemas"]["InitModulesRequest"];
 export type SchemaInstallPayload = components["schemas"]["InstallPayload"];
@@ -13264,22 +12919,8 @@ export type SchemaLibraryOcrCountsModel =
   components["schemas"]["LibraryOcrCountsModel"];
 export type SchemaLibrarySummaryModel =
   components["schemas"]["LibrarySummaryModel"];
-export type SchemaLightRagConfigUpdate =
-  components["schemas"]["LightRagConfigUpdate"];
-export type SchemaLightRagIndexingSelection =
-  components["schemas"]["LightRagIndexingSelection"];
-export type SchemaLightRagIndexingVision =
-  components["schemas"]["LightRagIndexingVision"];
-export type SchemaLightRagModelSelection =
-  components["schemas"]["LightRagModelSelection"];
-export type SchemaLightRagRoleModel =
-  components["schemas"]["LightRagRoleModel"];
-export type SchemaLightRagRoleModels =
-  components["schemas"]["LightRagRoleModels"];
 export type SchemaLightRagServerConfigUpdate =
   components["schemas"]["LightRagServerConfigUpdate"];
-export type SchemaLightRagVisionModel =
-  components["schemas"]["LightRagVisionModel"];
 export type SchemaLinkedFolderInfo = components["schemas"]["LinkedFolderInfo"];
 export type SchemaLinkFolderRequest =
   components["schemas"]["LinkFolderRequest"];
@@ -17435,49 +17076,6 @@ export interface operations {
       };
     };
   };
-  readonly update_pending_indexing_policy_api_knowledge_bases__kb_name__indexing_policy_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly kb_name: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json":
-          | components["schemas"]["LightRagIndexingSelection"]
-          | components["schemas"]["IndexingLLMSelectionRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   readonly get_indexing_readiness_api_knowledge_bases__kb_name__indexing_readiness_get: {
     readonly parameters: {
       readonly query?: never;
@@ -18044,45 +17642,6 @@ export interface operations {
         readonly "application/x-www-form-urlencoded": components["schemas"]["Body_reindex_knowledge_base_api_knowledge_bases__kb_name__reindex_post"];
       };
     };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_reindex_config_api_knowledge_bases__kb_name__reindex_config_get: {
-    readonly parameters: {
-      readonly query?: {
-        readonly embedding_model?: string;
-      };
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path: {
-        readonly kb_name: string;
-      };
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
     readonly responses: {
       /** @description Successful Response */
       readonly 200: {
@@ -19312,113 +18871,6 @@ export interface operations {
       };
     };
   };
-  readonly get_graphrag_pipeline_config_api_knowledge_bases_rag_pipelines_graphrag_config_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly update_graphrag_pipeline_config_api_knowledge_bases_rag_pipelines_graphrag_config_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["GraphRagConfigUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly test_graphrag_model_compatibility_api_knowledge_bases_rag_pipelines_graphrag_model_compatibility_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["GraphRagModelCompatibilityRequest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   readonly get_ima_pipeline_config_api_knowledge_bases_rag_pipelines_ima_config_get: {
     readonly parameters: {
       readonly query?: never;
@@ -19538,109 +18990,6 @@ export interface operations {
         readonly "application/json": components["schemas"]["LightRagServerConfigUpdate"];
       };
     };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_lightrag_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_config_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly update_lightrag_pipeline_config_api_knowledge_bases_rag_pipelines_lightrag_config_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["LightRagConfigUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_lightrag_model_options_api_knowledge_bases_rag_pipelines_lightrag_model_options_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
     readonly responses: {
       /** @description Successful Response */
       readonly 200: {

@@ -6,11 +6,10 @@ to be decided from text. A chunk counts as covering a gold passage when either
 
 * one normalized text contains the other — the common cases are a chunk holding
   the excerpt verbatim, and a *truncated* citation whose opening text sits inside
-  a longer gold passage (GraphRAG caps ``content`` at 200
-  characters); or
+  a longer gold passage; or
 * the two share enough tokens — this catches a paraphrased or synthesized
-  citation (LightRAG reports, GraphRAG community summaries) that never repeats
-  the excerpt word for word.
+  citation (a LightRAG server's reports) that never repeats the excerpt word
+  for word.
 
 The token rule needs both a coverage ratio and a minimum shared-token count, so a
 short generic phrase ("the model") cannot claim a long passage it merely happens
