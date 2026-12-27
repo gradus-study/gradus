@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Loopback host checks for local render-storage access."""
 
 import ipaddress

@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Session details keep bounded answer previews and redact provider-only metadata."""
 
 from __future__ import annotations
