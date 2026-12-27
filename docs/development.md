@@ -116,7 +116,9 @@ python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
   tests/ deeptutor/learning/tests --ignore tests/integration/test_prompt_cache.py
 ```
 
-讲解测试在 `tutor/` 目录运行同样的 pytest 参数，并把测试路径改成 `tests`。本机关闭打乱时去掉 `-p randomly`、`--randomly-seed=N` 和 `--randomly-dont-reset-seed`；worker 数可以保留或去掉 `-n W`。
+讲解测试在 `tutor/` 目录运行同样的 pytest 参数，并把测试路径改成 `tests`。pytest-randomly 会经入口点自动加载，本机关闭打乱时用 `-p no:randomly` 替换 `-p randomly`，并去掉 `--randomly-seed=N` 和 `--randomly-dont-reset-seed`；worker 数可以保留或去掉 `-n W`。
+
+相同种子会固定收集到的测试顺序，但 `-n W` 下测试分到哪个 worker 还受执行时机影响。定位顺序依赖时，先用 `-n 0`（或去掉 `-n W` 并加 `-p no:xdist`）和同一种子复现，再缩小测试范围；并行运行的原始 worker 数也要保留在报告里。
 
 - 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。
