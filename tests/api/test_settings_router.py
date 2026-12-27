@@ -1933,3 +1933,36 @@ def test_llm_provider_choices_include_cloudgpu() -> None:
 
     assert llm["cloudgpu"]["label"] == "CloudGPU"
     assert llm["cloudgpu"]["base_url"] == "https://cloudgpu.app/v1"
+
+
+@pytest.mark.asyncio
+async def test_legacy_starter_customization_is_dropped_on_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from deeptutor.api.routers import settings
+
+    path = tmp_path / "interface.json"
+    path.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "page_customization": {
+                    "chat": {
+                        "hidden_modes": ["deep_research"],
+                        "controls": {"voice": False},
+                        "starters": {
+                            "explain": [{"label": "Old title", "prompt": "Old prompt"}]
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "_settings_file", lambda: path)
+
+    value = await settings.get_page_customization()
+
+    assert value["chat"]["hidden_modes"] == ["deep_research"]
+    assert value["chat"]["controls"]["voice"] is False
+    assert "starters" not in value["chat"]

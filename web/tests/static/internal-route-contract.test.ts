@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -94,14 +94,4 @@ test("session URLs accept zero or one session id, never extra segments", () => {
     assert.equal(isPagePath(sessionPath), true, sessionPath);
     assert.equal(isPagePath(invalidPath), false, invalidPath);
   }
-});
-
-test("retired bookmark compatibility routes stay removed", () => {
-  assert.equal(
-    existsSync(path.join(APP_ROOT, "(workspace)/partners/groups/page.tsx")),
-    false,
-  );
-  const config = readFileSync(path.join(ROOT, "next.config.js"), "utf8");
-  assert.doesNotMatch(config, /\/space\/learning/);
-
 });

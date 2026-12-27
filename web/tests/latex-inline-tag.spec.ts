@@ -7,9 +7,11 @@ function expectInlineKatexRenders(markdown: string) {
   const matches = [...markdown.matchAll(/\$([^$\n]+)\$/g)];
   expect(matches.length).toBeGreaterThan(0);
   for (const [, expr] of matches) {
-    expect(() =>
-      katex.renderToString(expr, { throwOnError: true, displayMode: false }),
-    ).not.toThrow();
+    const html = katex.renderToString(expr, {
+      throwOnError: true,
+      displayMode: false,
+    });
+    expect(html).toContain('class="katex"');
   }
 }
 

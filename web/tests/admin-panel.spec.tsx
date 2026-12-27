@@ -3,10 +3,21 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";
+import {
+  SettingsProvider,
+  defaultCatalog,
+} from "@/features/settings/store/SettingsStore";
 import AdminPanelNav from "@/components/admin/AdminPanelNav";
 import AdminPanelMain from "@/components/admin/AdminPanelMain";
 import AdminPanelContent from "@/components/admin/AdminPanelContent";
 import AdminEntry from "@/app/(admin)/admin/page";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
 
@@ -19,22 +30,6 @@ const nav = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   usePathname: () => nav.pathname,
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
-}));
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: {
-    children: React.ReactNode;
-    href: string;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
 }));
 
 vi.mock("next/dynamic", async () => {
@@ -53,72 +48,113 @@ vi.mock("next/dynamic", async () => {
   };
 });
 
-const device = vi.hoisted(() => ({
-  device: "desktop",
-  isMobile: false,
-  isTablet: false,
-  isDesktop: true,
-  isCompact: false,
-}));
+type DeviceMode = "mobile" | "tablet" | "desktop";
+let currentDevice: DeviceMode = "desktop";
+const widthListeners: Array<{ query: string; listener: (event: MediaQueryListEvent) => void }> = [];
 
-vi.mock("@/hooks/useDevice", () => ({ useDevice: () => device }));
+function matchesQuery(query: string): boolean {
+  if (query.includes("max-width")) return currentDevice === "mobile";
+  if (query.includes("min-width")) return currentDevice === "desktop";
+  return false;
+}
 
-const access = vi.hoisted(() => ({
-  resolved: true,
-  hideAdminOnly: false,
-}));
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  value: (query: string) => {
+    const isWidthQuery = query.includes("max-width") || query.includes("min-width");
+    return {
+      get matches() {
+        return matchesQuery(query);
+      },
+      media: query,
+      onchange: null,
+      addListener: (cb: (event: MediaQueryListEvent) => void) => {
+        if (isWidthQuery) widthListeners.push({ query, listener: cb });
+      },
+      removeListener: (cb: (event: MediaQueryListEvent) => void) => {
+        const idx = widthListeners.findIndex((entry) => entry.listener === cb && entry.query === query);
+        if (idx >= 0) widthListeners.splice(idx, 1);
+      },
+      addEventListener: (_event: string, cb: (event: MediaQueryListEvent) => void) => {
+        if (isWidthQuery) widthListeners.push({ query, listener: cb });
+      },
+      removeEventListener: (_event: string, cb: (event: MediaQueryListEvent) => void) => {
+        const idx = widthListeners.findIndex((entry) => entry.listener === cb && entry.query === query);
+        if (idx >= 0) widthListeners.splice(idx, 1);
+      },
+      dispatchEvent: () => false,
+    };
+  },
+});
 
-vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
-  useSettingsAccess: () => access,
-}));
+function setDevice(next: DeviceMode) {
+  currentDevice = next;
+  for (const { query, listener } of [...widthListeners]) {
+    listener({ matches: matchesQuery(query), media: query } as MediaQueryListEvent);
+  }
+}
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => ({
-    settingsLoading: false,
-    setActiveSection: vi.fn(),
-  }),
-}));
-
-vi.mock("@/components/settings/SettingsLoadStatusBanner", () => ({
-  SettingsLoadStatusBanner: () => null,
-}));
-vi.mock("@/components/common/Modal", () => ({
-  default: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) =>
-    isOpen ? <div role="dialog">{children}</div> : null,
-}));
-
-const auth = vi.hoisted(() => ({
-  status: { authenticated: true, role: "admin" } as {
-    authenticated: boolean;
-    role: string;
-  } | null,
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: async () => auth.status,
-}));
-
-// The configuration pages are heavy editors; stub them so the routing
-// contract stays the assertion.
-vi.mock("@/features/settings/sections/models/LlmSettingsSection", () => ({
-  default: () => <div>Language model settings</div>,
-}));
-vi.mock("@/features/settings/sections/models/ConnectionsSettingsSection", () => ({
-  default: () => <div>Providers settings</div>,
-}));
+let authStatus: {
+  enabled: boolean;
+  authenticated: boolean;
+  role: string;
+  is_admin?: boolean;
+} = {
+  enabled: true,
+  authenticated: true,
+  role: "admin",
+  is_admin: true,
+};
 
 const settle = () => act(async () => {});
+
+function renderWithProviders(ui: React.ReactElement) {
+  return render(
+    <AppShellTestProvider>
+      <SettingsAccessProvider>
+        <SettingsProvider>{ui}</SettingsProvider>
+      </SettingsAccessProvider>
+    </AppShellTestProvider>,
+  );
+}
 
 beforeEach(() => {
   nav.pathname = "/admin/users";
   nav.push.mockReset();
   nav.replace.mockReset();
-  device.device = "desktop";
-  device.isMobile = false;
-  device.isTablet = false;
-  device.isDesktop = true;
-  device.isCompact = false;
-  auth.status = { authenticated: true, role: "admin" };
+  setDevice("desktop");
+  invalidateAuthStatusCache();
+  authStatus = { enabled: true, authenticated: true, role: "admin", is_admin: true };
+  stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse(authStatus);
+    }
+    if (req.pathname === "/api/settings") {
+      return jsonResponse({
+        ui: {
+          theme: "system",
+          language: "en",
+          response_language: "en",
+          code_block_theme: "github-dark",
+          code_block_show_line_numbers: false,
+          code_block_wrap_long_lines: true,
+          content_font_scale: 100,
+          content_line_spacing: "normal",
+        },
+        catalog: defaultCatalog(),
+        providers: {
+          llm: [],
+          task: [],
+          embedding: [],
+          search: [],
+          tts: [],
+          stt: [],
+        },
+        connection_targets: [],
+      });
+    }
+    return undefined;
+  });
 });
 
 const RAIL_ORDER = [
@@ -184,7 +220,7 @@ describe("the admin panel rail", () => {
 
 describe("the admin panel shell gate", () => {
   it("renders the rail and content for admins", async () => {
-    const { container } = render(
+    const { container } = renderWithProviders(
       <AdminPanelMain>
         <div>panel child</div>
       </AdminPanelMain>,
@@ -196,8 +232,8 @@ describe("the admin panel shell gate", () => {
   });
 
   it("sends authenticated non-admins home", async () => {
-    auth.status = { authenticated: true, role: "user" };
-    render(
+    authStatus = { enabled: true, authenticated: true, role: "user" };
+    renderWithProviders(
       <AdminPanelMain>
         <div>panel child</div>
       </AdminPanelMain>,
@@ -207,8 +243,8 @@ describe("the admin panel shell gate", () => {
   });
 
   it("sends unauthenticated visitors to login", async () => {
-    auth.status = { authenticated: false, role: "user" };
-    render(
+    authStatus = { enabled: true, authenticated: false, role: "user" };
+    renderWithProviders(
       <AdminPanelMain>
         <div>panel child</div>
       </AdminPanelMain>,
@@ -226,10 +262,7 @@ describe("the admin panel root", () => {
   });
 
   it("shows the tab list on mobile (the shell renders it)", async () => {
-    device.device = "mobile";
-    device.isMobile = true;
-    device.isDesktop = false;
-    device.isCompact = true;
+    setDevice("mobile");
     const { container } = render(<AdminEntry />);
     await settle();
     expect(nav.replace).not.toHaveBeenCalled();
@@ -239,8 +272,8 @@ describe("the admin panel root", () => {
 
 describe("admin panel page routing", () => {
   it("renders the model page at /admin/llm", async () => {
-    const { container } = render(<AdminPanelContent section="llm" />);
-    await screen.findByText("Language model settings");
+    const { container } = renderWithProviders(<AdminPanelContent section="llm" />);
+    await screen.findByRole("heading", { name: "Models" });
     expect(container.querySelector("[data-admin-page]")).toHaveAttribute(
       "data-admin-page",
       "llm",
@@ -248,8 +281,8 @@ describe("admin panel page routing", () => {
   });
 
   it("folds the tts alias onto the voice page key", async () => {
-    const { container } = render(<AdminPanelContent section="tts" />);
-    await settle();
+    const { container } = renderWithProviders(<AdminPanelContent section="tts" />);
+    await screen.findByRole("heading", { name: "Models" });
     expect(container.querySelector("[data-admin-page]")).toHaveAttribute(
       "data-admin-page",
       "voice",
@@ -257,7 +290,7 @@ describe("admin panel page routing", () => {
   });
 
   it("shows the unavailable state for an unknown key", async () => {
-    render(<AdminPanelContent section="not-a-page" />);
+    renderWithProviders(<AdminPanelContent section="not-a-page" />);
     await screen.findByText("This settings page is unavailable.");
   });
 });

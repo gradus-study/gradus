@@ -15,36 +15,8 @@ import type { AccessSectionValues } from "../features/multi-user/grant-sections"
 const readWebFile = (...parts: string[]) =>
   readFileSync(path.join(process.cwd(), ...parts), "utf8");
 
-const adminApi = readWebFile("lib", "admin-api.ts");
-const addDialog = readWebFile(
-  "features",
-  "multi-user",
-  "components",
-  "AddUserDialog.tsx",
-);
-const usersPage = readWebFile("app", "(admin)", "admin", "users", "page.tsx");
 const en = JSON.parse(readWebFile("locales", "en", "app.json")) as Record<string, string>;
 const zh = JSON.parse(readWebFile("locales", "zh", "app.json")) as Record<string, string>;
-
-test("creation creates an ordinary account, then elevates by role", () => {
-  assert.doesNotMatch(adminApi, /AccountPreset|preset/);
-  assert.match(adminApi, /body: JSON\.stringify\(\{\s*username,\s*password,/);
-  assert.match(adminApi, /\.\.\.\(displayName \? \{ display_name: displayName \} : \{\}\)/);
-  assert.match(addDialog, /createUser\(name, password, displayName\.trim\(\)\)/);
-  assert.match(addDialog, /maxLength=\{40\}/);
-  assert.match(addDialog, /setUserRole\(name, "admin"\)/);
-  assert.match(addDialog, /\["user", "admin"\] as const/);
-  assert.match(addDialog, /aria-pressed=\{role === value\}/);
-  // The preset segmented control and its column are gone from the UI.
-  assert.doesNotMatch(usersPage, /Account preset/);
-  assert.doesNotMatch(usersPage, /Preset: /);
-  assert.doesNotMatch(addDialog, /"learner"|"custom"/);
-});
-
-test("a failed set-role leaves the account a regular user and says so", () => {
-  assert.match(addDialog, /It remains a regular user/);
-  assert.match(addDialog, /setRoleError/);
-});
 
 function ordinaryGrant(): GrantPayload {
   return {

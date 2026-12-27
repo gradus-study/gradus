@@ -108,10 +108,18 @@ it("subscribes without a task ID and tolerates opening a removed target", () => 
   const socket = Socket.instances[0];
   expect(socket.url).toContain("/kb/progress");
   expect(socket.url).not.toContain("task_id");
-  expect(() => socket.onopen?.()).not.toThrow();
+  act(() => {
+    socket.onopen?.();
+  });
+  expect(result.current.progressByKb).toEqual({});
   act(() => result.current.cleanupKb("kb"));
   expect(socket.close).toHaveBeenCalledOnce();
-  expect(() => socket.onopen?.()).not.toThrow();
+  act(() => {
+    socket.onopen?.();
+  });
+  expect(Socket.instances).toHaveLength(1);
+  expect(result.current.progressByKb).toEqual({});
+  expect(result.current.tasksByKb).toEqual({});
 });
 
 it("keeps one log line when process and structured progress interleave", () => {

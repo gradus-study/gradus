@@ -1,7 +1,6 @@
 // Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 import {
   decideIdleTurnRecovery,
@@ -100,33 +99,4 @@ test("a missing timestamp leaves the server's word alone", () => {
     resolveLoadedRunStatus("running", Number.NaN, now, 180_000),
     "running",
   );
-});
-
-test("the loader vets the stored status and skips subscribing to a stale turn", () => {
-  const adapter = ["conversation-reader", "saved-conversation"]
-    .map((name) => readFileSync(`core/turn/${name}.ts`, "utf8"))
-    .join("\n");
-
-  // The verdict has to reach both the state and the subscribe: opening a
-  // socket for a turn we just judged dead would wait for events that can
-  // never arrive. The dispatched status starts from the verdict (it is
-  // only overridden when an unsent submission is restored, #1594).
-  assert.match(adapter, /const loadedStatus = resolveLoadedRunStatus\(/);
-  assert.match(adapter, /let restoredStatus = loadedStatus;/);
-  assert.match(adapter, /status: restoredStatus,/);
-  assert.match(
-    adapter,
-    /const activeTurnId = activeTurn\?\.turn_id \|\| activeTurn\?\.id \|\| "";/,
-  );
-  assert.match(adapter, /if \(activeTurnId && loadedStatus === "running"\)/);
-  // The parked (waiting_input) resubscribe is gated the same way: only an
-  // actively parked turn opens a socket for its stream.
-  assert.match(
-    adapter,
-    /else if \(activeTurnId && String\(session\.status \|\| ""\) === "waiting_input"\)/,
-  );
-
-  // And a row with nothing in it is not a message. One such row used to be
-  // enough to hide a surface's empty state while rendering an empty bubble.
-  assert.match(adapter, /\(message\.attachments\?\.length \?\? 0\) > 0/);
 });

@@ -1,10 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { initI18n } from '@/i18n/init'
+import { invalidateAuthStatusCache } from '@/lib/auth'
 import type { CourseMap } from '@/lib/course-map-api'
 import type { SessionSummary } from '@/lib/session-api'
 import { buildConversationTree, dayBucket, latestOutlineSession } from '@/features/ui-layout/tm/conversation-tree'
+import { AppShellTestProvider, jsonResponse, stubFetch } from '@/tests/helpers/boundary'
+
+initI18n('en')
 
 const state = vi.hoisted(() => ({
   collapsed: false,
@@ -17,37 +22,37 @@ const state = vi.hoisted(() => ({
   setCollapsed: vi.fn(),
 }))
 
+const mediaListeners = new Set<() => void>()
+Object.defineProperty(window, 'matchMedia', {
+  configurable: true,
+  value: (query: string) => ({
+    get matches() {
+      if (query.includes('max-width')) return state.mobile
+      if (query.includes('min-width')) return !state.mobile
+      return false
+    },
+    media: query,
+    onchange: null,
+    addListener: (fn: () => void) => mediaListeners.add(fn),
+    removeListener: (fn: () => void) => mediaListeners.delete(fn),
+    addEventListener: (_event: string, fn: () => void) => mediaListeners.add(fn),
+    removeEventListener: (_event: string, fn: () => void) => mediaListeners.delete(fn),
+    dispatchEvent: () => false,
+  }),
+})
+
+function setMobileViewport(next: boolean) {
+  state.mobile = next
+  for (const listener of mediaListeners) listener()
+}
+
 vi.mock('next/navigation', () => ({
   usePathname: () => state.pathname,
   useRouter: () => ({ push: state.push, replace: vi.fn() }),
 }))
 vi.mock('next/dynamic', () => ({ default: () => () => null }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, values?: Record<string, string>) => (values ? `${key} ${Object.values(values).join(' ')}` : key) }),
-}))
-vi.mock('@/hooks/useDevice', () => ({ useDevice: () => ({ isMobile: state.mobile }) }))
-vi.mock('@/context/AppShellContext', () => ({
-  useAppShell: () => ({ sidebarCollapsed: state.collapsed, setSidebarCollapsed: state.setCollapsed }),
-}))
-vi.mock('@/hooks/useAuthStatus', () => ({
-  useAuthStatus: () => ({
-    enabled: true,
-    isAdmin: state.admin,
-  }),
-}))
-vi.mock('@/lib/auth', () => ({
-  fetchAuthStatus: () => Promise.resolve({ enabled: true, authenticated: true, username: 'lin', user_id: 'u1', avatar: '', role: 'user' }),
-  logout: vi.fn(() => Promise.resolve()),
-  AUTH_PROFILE_CHANGED_EVENT: 'gradus:auth-profile-changed',
-}))
-vi.mock('@/lib/course-map-api', () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: vi.fn(() => (state.mapFails ? Promise.reject(new Error('503')) : Promise.resolve(state.map))),
-}))
-vi.mock('@/components/UserAvatar', () => ({ UserAvatar: () => <span /> }))
 
 const { TmSidebarShell } = await import('@/features/ui-layout/tm/TmSidebarShell')
-const { fetchCourseMap } = await import('@/lib/course-map-api')
 
 const NOW = new Date(2026, 10, 15, 12, 0, 0)
 const seconds = (date: Date) => date.getTime() / 1000
@@ -155,18 +160,67 @@ describe('Gradus sidebar', () => {
   }
 
   beforeEach(() => {
+    invalidateAuthStatusCache()
     state.collapsed = false
-    state.mobile = false
+    setMobileViewport(false)
     state.admin = false
     state.pathname = '/chat'
     state.mapFails = false
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1') } }
+    state.push.mockReset()
+    state.setCollapsed.mockReset()
     Object.values(handlers).forEach(fn => fn.mockReset())
-    vi.mocked(fetchCourseMap).mockClear()
+    stubFetch(request => {
+      if (request.pathname === '/api/auth/status') {
+        return jsonResponse({
+          enabled: true,
+          authenticated: true,
+          username: 'lin',
+          user_id: 'u1',
+          avatar: '',
+          role: state.admin ? 'admin' : 'user',
+        })
+      }
+      if (request.pathname === '/api/courses/session-map') {
+        return state.mapFails ? jsonResponse({ detail: 'unavailable' }, 503) : jsonResponse(state.map)
+      }
+      return undefined
+    })
   })
 
-  async function renderShell(sessions: SessionSummary[] = [chat('a', '极限', 0), chat('loose', '随便问问', 0)]) {
-    const view = render(<TmSidebarShell showSessions sessions={sessions} activeSessionId={null} {...handlers} />)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function wrapShell(ui: React.ReactElement) {
+    return (
+      <AppShellTestProvider
+        value={{
+          sidebarCollapsed: state.collapsed,
+          setSidebarCollapsed: state.setCollapsed,
+        }}
+      >
+        {ui}
+      </AppShellTestProvider>
+    )
+  }
+
+  async function renderShell(
+    sessions: SessionSummary[] = [chat('a', '极限', 0), chat('loose', '随便问问', 0)],
+    extra: { activeSessionId?: string | null; loadingSessions?: boolean } = {},
+  ) {
+    const view = render(
+      wrapShell(
+        <TmSidebarShell
+          showSessions
+          sessions={sessions}
+          activeSessionId={extra.activeSessionId ?? null}
+          loadingSessions={extra.loadingSessions}
+          {...handlers}
+        />,
+      ),
+    )
+    await screen.findByRole('button', { name: 'Account menu: lin' })
     await act(async () => {})
     return view
   }
@@ -175,32 +229,32 @@ describe('Gradus sidebar', () => {
     state.map = { ...state.map, courses: [...state.map.courses, course('c2', '生理学', { path_status: 'designing' })] }
     await renderShell()
     expect(screen.getByRole('img', { name: 'Gradus' })).toBeInTheDocument()
-    const nav = screen.getByRole('navigation', { name: 'shell.mainNavigation' })
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
     expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
-      'shell.newChat',
-      'shell.myLearning',
-      'shell.knowledgeBases',
-      'shell.personas',
+      'New chat',
+      'My learning',
+      'Knowledge bases',
+      'Personas',
     ])
-    expect(within(nav).getByRole('button', { name: 'shell.search' })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Search' })).toBeInTheDocument()
     // Hidden upstream places are not linked.
     expect(screen.queryByText(/partners|workspace/i)).not.toBeInTheDocument()
 
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const toggle = within(tree).getByRole('treeitem', { name: '高等数学' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     // A course folder has its options (page, rename, archive); one being planned has none yet.
-    fireEvent.click(screen.getByRole('button', { name: 'shell.course.options 高等数学' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Course options: 高等数学' }))
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'shell.course.detail',
-      'shell.rename',
-      'shell.course.archive',
+      'Course details',
+      'Rename',
+      'Archive course',
     ])
-    expect(screen.getByRole('menuitem', { name: 'shell.course.detail' })).toHaveAttribute('href', '/learning/courses/c1')
+    expect(screen.getByRole('menuitem', { name: 'Course details' })).toHaveAttribute('href', '/learning/courses/c1')
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(within(tree).getByRole('treeitem', { name: '生理学' })).toBeInTheDocument()
     // A course still being planned keeps its "⋯" for archiving.
-    expect(screen.getByRole('button', { name: 'shell.course.options 生理学' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Course options: 生理学' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '极限' })).not.toBeInTheDocument()
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -209,8 +263,7 @@ describe('Gradus sidebar', () => {
   })
 
   it('opens the course of the conversation being read, and lets the learner fold it', async () => {
-    render(<TmSidebarShell showSessions sessions={[chat('a', '极限', 0)]} activeSessionId="a" {...handlers} />)
-    await act(async () => {})
+    await renderShell([chat('a', '极限', 0)], { activeSessionId: 'a' })
     expect(screen.getByRole('link', { name: '极限' })).toHaveAttribute('aria-current', 'page')
     const toggle = screen.getByRole('treeitem', { name: '高等数学' })
     fireEvent.click(toggle)
@@ -224,7 +277,7 @@ describe('Gradus sidebar', () => {
       sessions: {},
     }
     await renderShell()
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     const second = within(tree).getByRole('treeitem', { name: '生理学' })
     expect(first).toHaveAttribute('tabindex', '0')
@@ -251,7 +304,7 @@ describe('Gradus sidebar', () => {
       sessions: { a: filed('c1'), b: filed('c1'), c: filed('c2') },
     }
     await renderShell([chat('a', '极限', 0), chat('b', '导数', 1), chat('c', '生理', 2)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     const second = within(tree).getByRole('treeitem', { name: '生理学' })
     await act(async () => first.focus())
@@ -308,7 +361,7 @@ describe('Gradus sidebar', () => {
   it('keeps the tree keys working from a conversation link, and the tab stop follows', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1'), b: filed('c1') } }
     await renderShell([chat('a', '极限', 0), chat('b', '导数', 1)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     fireEvent.click(within(tree).getByRole('treeitem', { name: '高等数学' }))
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     const a = within(tree).getByRole('treeitem', { name: '极限' })
@@ -317,7 +370,7 @@ describe('Gradus sidebar', () => {
 
     // Each treeitem is one tab stop; its row's "⋯" menu button is the only other.
     expect(link).toHaveAttribute('tabindex', '-1')
-    expect(within(a).getByRole('button', { name: 'shell.conversationOptions 极限' }).tabIndex).toBe(0)
+    expect(within(a).getByRole('button', { name: 'Chat options: 极限' }).tabIndex).toBe(0)
 
     // Clicking the title moves focus to the link, not to a second tab stop.
     await userEvent.setup().click(link)
@@ -344,7 +397,7 @@ describe('Gradus sidebar', () => {
   it('folds the course of the focused conversation and returns focus to the course', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1'), b: filed('c1') } }
     await renderShell([chat('a', '极限', 0), chat('b', '导数', 1)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     fireEvent.click(first)
     const b = within(tree).getByRole('treeitem', { name: '导数' })
@@ -361,7 +414,7 @@ describe('Gradus sidebar', () => {
   it('hands the tab stop to the sibling above, then the course, when the active conversation leaves the list', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1'), b: filed('c1') } }
     const view = await renderShell([chat('a', '极限', 0), chat('b', '导数', 1)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     fireEvent.click(first)
     const b = within(tree).getByRole('treeitem', { name: '导数' })
@@ -369,14 +422,16 @@ describe('Gradus sidebar', () => {
     expect(b).toHaveAttribute('tabindex', '0')
 
     // The conversation above it survives: the tab stop lands there.
-    view.rerender(<TmSidebarShell showSessions sessions={[chat('a', '极限', 0)]} activeSessionId={null} {...handlers} />)
+    view.rerender(
+      wrapShell(<TmSidebarShell showSessions sessions={[chat('a', '极限', 0)]} activeSessionId={null} {...handlers} />),
+    )
     await act(async () => {})
     const a = within(tree).getByRole('treeitem', { name: '极限' })
     expect(a).toHaveAttribute('tabindex', '0')
     expect(a).toHaveFocus()
 
     // Then the course goes empty: the tab stop moves up to the course itself.
-    view.rerender(<TmSidebarShell showSessions sessions={[]} activeSessionId={null} {...handlers} />)
+    view.rerender(wrapShell(<TmSidebarShell showSessions sessions={[]} activeSessionId={null} {...handlers} />))
     await act(async () => {})
     expect(first).toHaveAttribute('aria-expanded', 'true')
     expect(first).toHaveAttribute('tabindex', '0')
@@ -386,13 +441,13 @@ describe('Gradus sidebar', () => {
   it('expands an empty course without losing its keys', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: {} }
     await renderShell([])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     await act(async () => first.focus())
 
     fireEvent.keyDown(first, { key: 'ArrowRight' })
     expect(first).toHaveAttribute('aria-expanded', 'true')
-    expect(within(tree).getByText('shell.noCourseConversations')).toBeInTheDocument()
+    expect(within(tree).getByText('No chats yet')).toBeInTheDocument()
     // No child to enter, and nothing to fold: focus stays on the course.
     fireEvent.keyDown(first, { key: 'ArrowRight' })
     expect(first).toHaveFocus()
@@ -404,7 +459,7 @@ describe('Gradus sidebar', () => {
   it('folds a course still being planned with Enter instead of opening a page', async () => {
     state.map = { courses: [course('c1', '高等数学', { path_status: 'designing' })], sessions: {} }
     await renderShell([])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     await act(async () => first.focus())
 
@@ -418,9 +473,9 @@ describe('Gradus sidebar', () => {
 
   it('starts a new conversation from the course row\'s "+", not by opening the course page', async () => {
     await renderShell([chat('a', '极限', 0)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
-    const start = within(tree).getByRole('button', { name: 'shell.course.newConversation 高等数学' })
+    const start = within(tree).getByRole('button', { name: 'New conversation in “高等数学”' })
     expect(first).toHaveAttribute('aria-expanded', 'false')
 
     fireEvent.click(start)
@@ -436,8 +491,8 @@ describe('Gradus sidebar', () => {
 
   it('the course "+" is a keyboard-reachable button the tree does not hijack', async () => {
     await renderShell()
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
-    const start = within(tree).getByRole('button', { name: 'shell.course.newConversation 高等数学' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
+    const start = within(tree).getByRole('button', { name: 'New conversation in “高等数学”' })
 
     await act(async () => start.focus())
     const enter = createEvent.keyDown(start, { key: 'Enter' })
@@ -456,9 +511,9 @@ describe('Gradus sidebar', () => {
     sessionStorage.clear()
     state.map = { courses: [course('c2', '生理学', { path_status: 'designing' })], sessions: {} }
     await renderShell([])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '生理学' })
-    const start = within(tree).getByRole('button', { name: 'shell.course.newConversation 生理学' })
+    const start = within(tree).getByRole('button', { name: 'New conversation in “生理学”' })
     expect(first).toHaveAttribute('aria-expanded', 'false')
 
     fireEvent.click(start)
@@ -498,8 +553,8 @@ describe('Gradus sidebar', () => {
       mastery_session_mode: 'study',
     })
     await renderShell([outlineOlder, nonOutline, outlineNewer])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
-    const start = within(tree).getByRole('button', { name: 'shell.course.newConversation 生理学' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
+    const start = within(tree).getByRole('button', { name: 'New conversation in “生理学”' })
 
     fireEvent.click(start)
 
@@ -513,14 +568,14 @@ describe('Gradus sidebar', () => {
     state.push.mockReset()
     state.map = { courses: [course('c2', '生理学', { path_status: 'designing' })], sessions: {} }
     await renderShell([])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '生理学' })
 
-    fireEvent.click(within(tree).getByRole('button', { name: 'shell.course.options 生理学' }))
+    fireEvent.click(within(tree).getByRole('button', { name: 'Course options: 生理学' }))
 
-    expect(screen.getByRole('menuitem', { name: 'shell.course.archive' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'shell.rename' })).toBeNull()
-    expect(screen.queryByRole('menuitem', { name: 'shell.course.detail' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Archive course' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Course details' })).toBeNull()
     expect(first).toHaveAttribute('aria-expanded', 'false')
     expect(state.push).not.toHaveBeenCalled()
   })
@@ -528,7 +583,7 @@ describe('Gradus sidebar', () => {
   it('takes the arrows the tree owns, even when they change nothing', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1') } }
     await renderShell([chat('a', '极限', 0)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const first = within(tree).getByRole('treeitem', { name: '高等数学' })
     fireEvent.click(first)
     const a = within(tree).getByRole('treeitem', { name: '极限' })
@@ -554,10 +609,10 @@ describe('Gradus sidebar', () => {
   it('keeps the row menu button in the tree and leaves its popover and rename field their keys', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1'), b: filed('c1') } }
     await renderShell([chat('a', '极限', 0), chat('b', '导数', 1)])
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     fireEvent.click(within(tree).getByRole('treeitem', { name: '高等数学' }))
     const a = within(tree).getByRole('treeitem', { name: '极限' })
-    const more = within(a).getByRole('button', { name: 'shell.conversationOptions 极限' })
+    const more = within(a).getByRole('button', { name: 'Chat options: 极限' })
 
     // The menu button stays Tab-reachable, and the tree's arrows still work from it.
     await act(async () => more.focus())
@@ -568,8 +623,8 @@ describe('Gradus sidebar', () => {
 
     // Rename field: Space and ←/→ belong to the field, not to the tree.
     fireEvent.click(more)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.rename' }))
-    const input = screen.getByRole('textbox', { name: 'shell.renameConversation' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByRole('textbox', { name: 'Rename chat' })
     await act(async () => input.focus())
     for (const key of [' ', 'ArrowLeft', 'ArrowRight']) {
       const event = createEvent.keyDown(input, { key })
@@ -600,9 +655,8 @@ describe('Gradus sidebar', () => {
 
   it('marks only the open conversation selected', async () => {
     state.map = { courses: [course('c1', '高等数学')], sessions: { a: filed('c1'), b: filed('c1') } }
-    render(<TmSidebarShell showSessions sessions={[chat('a', '极限', 0), chat('b', '导数', 1)]} activeSessionId="a" {...handlers} />)
-    await act(async () => {})
-    const tree = screen.getByRole('tree', { name: 'shell.courses' })
+    await renderShell([chat('a', '极限', 0), chat('b', '导数', 1)], { activeSessionId: 'a' })
+    const tree = screen.getByRole('tree', { name: 'Courses' })
     const courseRow = within(tree).getByRole('treeitem', { name: '高等数学' })
     // The course of the open conversation opens; the tab stop is elsewhere.
     expect(courseRow).toHaveAttribute('tabindex', '0')
@@ -614,26 +668,25 @@ describe('Gradus sidebar', () => {
   it('says where conversations will appear when there are none', async () => {
     state.map = { courses: [], sessions: {} }
     await renderShell([])
-    expect(screen.getByText('shell.noConversations')).toBeInTheDocument()
+    expect(screen.getByText('Chats you start appear here')).toBeInTheDocument()
   })
 
   it('keeps conversations listed and offers a retry when the course map fails', async () => {
     state.mapFails = true
     await renderShell()
-    expect(screen.getByText('shell.coursesFailed')).toBeInTheDocument()
+    expect(screen.getByText('Courses could not be loaded.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '极限' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'shell.retry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
   it('shows a busy placeholder while conversations load', async () => {
-    render(<TmSidebarShell showSessions loadingSessions sessions={[]} {...handlers} />)
-    await act(async () => {})
-    expect(screen.getByLabelText('shell.loadingConversations')).toHaveAttribute('aria-busy', 'true')
+    await renderShell([], { loadingSessions: true })
+    expect(screen.getByLabelText('Loading chats')).toHaveAttribute('aria-busy', 'true')
   })
 
   it('opens the conversation "⋯" menu with its actions, even near the bottom of the viewport', async () => {
     await renderShell()
-    const trigger = screen.getByRole('button', { name: 'shell.conversationOptions 随便问问' })
+    const trigger = screen.getByRole('button', { name: 'Chat options: 随便问问' })
     const rectSpy = vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
       top: window.innerHeight - 40,
       bottom: window.innerHeight - 12,
@@ -649,10 +702,10 @@ describe('Gradus sidebar', () => {
       fireEvent.click(trigger)
       const menu = screen.getByRole('menu', { name: '随便问问' })
       expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-        'shell.rename',
-        'shell.pin',
-        'shell.archive',
-        'shell.delete',
+        'Rename',
+        'Pin',
+        'Archive',
+        'Delete',
       ])
       expect(menu.style.top).toBe('auto')
       expect(menu.style.bottom).toBe('44px')
@@ -663,67 +716,67 @@ describe('Gradus sidebar', () => {
 
   it('archives without asking and leaves delete to the caller', async () => {
     await renderShell()
-    fireEvent.click(screen.getByRole('button', { name: 'shell.conversationOptions 随便问问' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.archive' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options: 随便问问' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }))
     expect(handlers.onOrganizeSession).toHaveBeenCalledWith('loose', { archived: true })
-    fireEvent.click(screen.getByRole('button', { name: 'shell.conversationOptions 随便问问' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options: 随便问问' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     expect(handlers.onDeleteSession).toHaveBeenCalledWith('loose')
   })
 
   it('renames in place with Enter and cancels with Escape', async () => {
     await renderShell()
-    fireEvent.click(screen.getByRole('button', { name: 'shell.conversationOptions 随便问问' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.rename' }))
-    const input = screen.getByRole('textbox', { name: 'shell.renameConversation' })
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options: 随便问问' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByRole('textbox', { name: 'Rename chat' })
     fireEvent.change(input, { target: { value: '新的标题' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(handlers.onRenameSession).toHaveBeenCalledWith('loose', '新的标题')
 
-    fireEvent.click(screen.getByRole('button', { name: 'shell.conversationOptions 随便问问' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.rename' }))
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'shell.renameConversation' }), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Chat options: 随便问问' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename chat' }), { key: 'Escape' })
     expect(handlers.onRenameSession).toHaveBeenCalledTimes(1)
   })
 
   it('collapsed on a wide screen becomes an icon rail, in the shell\'s order', async () => {
     state.collapsed = true
     await renderShell()
-    const rail = screen.getByRole('complementary', { name: 'shell.sidebar' })
+    const rail = screen.getByRole('complementary', { name: 'Sidebar' })
     expect(rail).toHaveClass('tm-rail')
     const controls = [
       ...rail.querySelectorAll<HTMLElement>('.tm-rail-top a, .tm-rail-top button, .tm-rail-nav a, .tm-rail-nav button'),
     ]
     expect(controls.map(node => node.getAttribute('aria-label'))).toEqual([
-      'shell.expandSidebar',
-      'shell.newChat',
-      'shell.search',
-      'shell.myLearning',
-      'shell.knowledgeBases',
-      'shell.personas',
+      'Expand sidebar',
+      'New chat',
+      'Search',
+      'My learning',
+      'Knowledge bases',
+      'Personas',
     ])
     // Every icon names itself and carries a tooltip.
     for (const control of controls) expect(control).toHaveAttribute('aria-describedby')
     // The account stays at the foot.
     const foot = rail.querySelector('.tm-rail-foot')
     expect(foot).not.toBeNull()
-    expect(within(foot as HTMLElement).getByRole('button', { name: 'shell.accountMenu lin' })).toBeInTheDocument()
+    expect(within(foot as HTMLElement).getByRole('button', { name: 'Account menu: lin' })).toBeInTheDocument()
   })
 
   it('the rail marks the open page and expands back to the full sidebar', async () => {
     state.collapsed = true
     state.pathname = '/knowledge-bases'
     await renderShell()
-    expect(screen.getByRole('link', { name: 'shell.knowledgeBases' })).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('link', { name: 'shell.personas' })).not.toHaveAttribute('aria-current')
-    fireEvent.click(screen.getByRole('button', { name: 'shell.expandSidebar' }))
+    expect(screen.getByRole('link', { name: 'Knowledge bases' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Personas' })).not.toHaveAttribute('aria-current')
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
     expect(state.setCollapsed).toHaveBeenCalledWith(false)
   })
 
   it('the rail is reachable item by item from the keyboard', async () => {
     state.collapsed = true
     await renderShell()
-    const rail = screen.getByRole('complementary', { name: 'shell.sidebar' })
+    const rail = screen.getByRole('complementary', { name: 'Sidebar' })
     const controls = [
       ...rail.querySelectorAll<HTMLElement>('.tm-rail-top a, .tm-rail-top button, .tm-rail-nav a, .tm-rail-nav button'),
     ]
@@ -735,17 +788,17 @@ describe('Gradus sidebar', () => {
   })
 
   it('in the drawer offers close instead of collapse', async () => {
-    state.mobile = true
+    setMobileViewport(true)
     state.collapsed = true
     await renderShell()
-    expect(screen.getByRole('button', { name: 'shell.closeSidebar' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'shell.skipToContent' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'shell.collapseSidebar' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close sidebar' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Skip to main content' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).not.toBeInTheDocument()
   })
 
   it('collapsing the sidebar dismisses the toggle hint at the press', async () => {
     await renderShell()
-    const trigger = screen.getByRole('button', { name: 'shell.collapseSidebar' })
+    const trigger = screen.getByRole('button', { name: 'Collapse sidebar' })
     const wrapper = trigger.parentElement!
     fireEvent.pointerEnter(wrapper, {
       pointerType: 'mouse',
@@ -754,7 +807,7 @@ describe('Gradus sidebar', () => {
     })
     await waitFor(() => {
       const hint = document.body.querySelector('[role="tooltip"].fixed')
-      expect(hint).toHaveTextContent('shell.collapseSidebar')
+      expect(hint).toHaveTextContent('Collapse sidebar')
     })
 
     fireEvent.pointerDown(trigger, { pointerType: 'mouse' })
@@ -768,7 +821,7 @@ describe('Gradus sidebar', () => {
   it('expanding the sidebar dismisses the rail hint at the press', async () => {
     state.collapsed = true
     await renderShell()
-    const trigger = screen.getByRole('button', { name: 'shell.expandSidebar' })
+    const trigger = screen.getByRole('button', { name: 'Expand sidebar' })
     const wrapper = trigger.parentElement!
     fireEvent.pointerEnter(wrapper, {
       pointerType: 'mouse',
@@ -777,7 +830,7 @@ describe('Gradus sidebar', () => {
     })
     await waitFor(() => {
       const hint = document.body.querySelector('[role="tooltip"].fixed')
-      expect(hint).toHaveTextContent('shell.expandSidebar')
+      expect(hint).toHaveTextContent('Expand sidebar')
     })
 
     fireEvent.pointerDown(trigger, { pointerType: 'mouse' })
@@ -793,41 +846,41 @@ describe('Gradus sidebar', () => {
     const { container } = await renderShell()
     // The gear is gone; the account menu is the single entry point.
     expect(container.querySelector('.tm-account-settings')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'shell.accountMenu lin' }))
-    const menu = screen.getByRole('menu', { name: 'shell.account' })
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu: lin' }))
+    const menu = screen.getByRole('menu', { name: 'Account' })
     expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'shell.profile',
-      'shell.settings',
-      'shell.archived',
-      'shell.adminPanel',
-      'shell.more',
-      'shell.signOut',
+      'Profile',
+      'Settings',
+      'Archived',
+      'Admin panel',
+      'More',
+      'Sign out',
     ])
-    expect(within(menu).getByRole('menuitem', { name: 'shell.settings' })).toHaveAttribute('href', '/settings')
-    expect(within(menu).getByRole('menuitem', { name: 'shell.adminPanel' })).toHaveAttribute('href', '/admin')
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'shell.more' }))
-    const more = screen.getByRole('menu', { name: 'shell.more' })
+    expect(within(menu).getByRole('menuitem', { name: 'Settings' })).toHaveAttribute('href', '/settings')
+    expect(within(menu).getByRole('menuitem', { name: 'Admin panel' })).toHaveAttribute('href', '/admin')
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'More' }))
+    const more = screen.getByRole('menu', { name: 'More' })
     expect(within(more).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'shell.back',
-      'shell.calendar',
-      'shell.taskBoard',
-      'shell.notebook',
+      'Back',
+      'Calendar',
+      'Task board',
+      'Notes',
     ])
   })
 
   it('an ordinary account sees its navigation destinations', async () => {
     await renderShell()
-    const nav = screen.getByRole('navigation', { name: 'shell.mainNavigation' })
-    expect(within(nav).getByRole('link', { name: 'shell.knowledgeBases' })).toBeInTheDocument()
-    expect(within(nav).getByRole('link', { name: 'shell.personas' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'shell.accountMenu lin' }))
-    expect(screen.queryByRole('menuitem', { name: 'shell.adminPanel' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'shell.more' }))
-    expect(within(screen.getByRole('menu', { name: 'shell.more' })).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      'shell.back',
-      'shell.calendar',
-      'shell.taskBoard',
-      'shell.notebook',
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
+    expect(within(nav).getByRole('link', { name: 'Knowledge bases' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Personas' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu: lin' }))
+    expect(screen.queryByRole('menuitem', { name: 'Admin panel' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'More' }))
+    expect(within(screen.getByRole('menu', { name: 'More' })).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Back',
+      'Calendar',
+      'Task board',
+      'Notes',
     ])
   })
 })

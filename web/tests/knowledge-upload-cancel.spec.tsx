@@ -1,11 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
+import { invalidateKnowledgeCaches } from "@/features/knowledge/api/catalog";
 import { TmKnowledgePage } from "@/features/ui-layout/tm/knowledge/TmKnowledgePage";
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 import {
   rawBook,
@@ -21,8 +23,6 @@ const nav = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
 }));
-const auth = vi.hoisted(() => ({ isAdmin: false, loading: false }));
-const queue = vi.hoisted(() => ({ list: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: nav.replace, push: nav.push }),
@@ -30,111 +30,102 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
   useParams: () => (nav.kbName ? { kbName: nav.kbName } : {}),
 }));
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    enabled: true,
-    authenticated: true,
-    isAdmin: auth.isAdmin,
-    userId: "u1",
-    statusAvailable: true,
-    loading: auth.loading,
-  }),
-}));
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: "desktop",
-    isMobile: false,
-    isTablet: false,
-    isDesktop: true,
-    isCompact: false,
-  }),
-}));
-vi.mock("@/features/knowledge/api/ocrQueue", () => ({
-  OcrQueueClient: queue,
-}));
-vi.mock("@/features/ui-layout/tm/knowledge/TmUploadDialog", () => ({
-  TmUploadDialog: ({
-    defaultLibraryId,
-    onClose,
-  }: {
-    defaultLibraryId: string | null;
-    onClose: () => void;
-  }) => (
-    <div role="dialog" aria-label="Upload">
-      <span data-testid="upload-target">{defaultLibraryId ?? "none"}</span>
-      <button type="button" onClick={onClose}>
-        Cancel upload
-      </button>
-    </div>
-  ),
-}));
 
 initI18n("en");
 
 describe("the upload dialog's target library", () => {
   beforeEach(() => {
+    invalidateAuthStatusCache();
+    invalidateKnowledgeCaches();
     nav.kbName = null;
     nav.search = "";
     nav.pathname = "/knowledge-bases";
     nav.replace.mockReset();
-    auth.isAdmin = false;
-    auth.loading = false;
-    queue.list.mockReset();
-    queue.list.mockImplementation((kbRef: string) =>
-      Promise.resolve({
-        files:
-          kbRef === "user:kb:notes"
-            ? [
-                rawQueueFile({
-                  kb_name: "Notes",
-                  name: "control.pdf",
-                  state: "failed_or_manual",
-                }),
-              ]
-            : [],
-      }),
-    );
-    vi.spyOn(KnowledgeCatalogClient, "list");
-    vi.mocked(KnowledgeCatalogClient.list).mockResolvedValue(
-      rawCatalog({
-        total: 2,
-        items: [
-          rawBook({
-            book_id: "b-mine",
-            kb_id: "user:kb:mine",
-            kb_name: "Mine",
-            kb_source: "user",
-            file_name: "mine.pdf",
-            document_key: "raw/mine.pdf",
-            title: "My Book",
+
+    stubFetch((req) => {
+      if (req.pathname === "/api/auth/status") {
+        return jsonResponse({
+          enabled: true,
+          authenticated: true,
+          role: "user",
+          user_id: "u1",
+        });
+      }
+      if (req.pathname === "/api/kb-catalog/books") {
+        return jsonResponse(
+          rawCatalog({
+            total: 2,
+            items: [
+              rawBook({
+                book_id: "b-mine",
+                kb_id: "user:kb:mine",
+                kb_name: "Mine",
+                kb_source: "user",
+                file_name: "mine.pdf",
+                document_key: "raw/mine.pdf",
+                title: "My Book",
+              }),
+              rawBook({
+                book_id: "b-notes",
+                kb_id: "user:kb:notes",
+                kb_name: "Notes",
+                kb_source: "user",
+                file_name: "control.pdf",
+                document_key: "raw/control.pdf",
+              }),
+            ],
+            libraries: [
+              rawLibrary({
+                kb_id: "user:kb:mine",
+                name: "Mine",
+                source: "user",
+                read_only: false,
+                book_count: 1,
+              }),
+              rawLibrary({
+                kb_id: "user:kb:notes",
+                name: "Notes",
+                source: "user",
+                read_only: false,
+                book_count: 1,
+              }),
+            ],
           }),
-          rawBook({
-            book_id: "b-notes",
-            kb_id: "user:kb:notes",
-            kb_name: "Notes",
-            kb_source: "user",
-            file_name: "control.pdf",
-            document_key: "raw/control.pdf",
-          }),
-        ],
-        libraries: [
-          rawLibrary({
-            kb_id: "user:kb:mine",
-            name: "Mine",
-            source: "user",
-            read_only: false,
-            book_count: 1,
-          }),
-          rawLibrary({
-            kb_id: "user:kb:notes",
-            name: "Notes",
-            source: "user",
-            read_only: false,
-            book_count: 1,
-          }),
-        ],
-      }),
-    );
+        );
+      }
+      const queueMatch = req.pathname.match(
+        /^\/api\/knowledge-bases\/([^/]+)\/ocr-queue$/,
+      );
+      if (queueMatch) {
+        const kbRef = decodeURIComponent(queueMatch[1]);
+        return jsonResponse({
+          files:
+            kbRef === "user:kb:notes"
+              ? [
+                  rawQueueFile({
+                    kb_name: "Notes",
+                    name: "control.pdf",
+                    state: "failed_or_manual",
+                  }),
+                ]
+              : [],
+        });
+      }
+      if (req.pathname === "/api/knowledge-bases/supported-file-types") {
+        return jsonResponse({
+          extensions: [".pdf"],
+          accept: ".pdf",
+          max_file_size_bytes: 50 * 1024 * 1024,
+        });
+      }
+      return undefined;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    invalidateAuthStatusCache();
+    invalidateKnowledgeCaches();
   });
 
   it("drops the re-uploaded row when the dialog is cancelled", async () => {
@@ -144,19 +135,25 @@ describe("the upload dialog's target library", () => {
 
     await user.click(await screen.findByRole("button", { name: "Re-upload" }));
 
-    expect(await screen.findByTestId("upload-target")).toHaveTextContent(
+    const firstDialog = await screen.findByRole("dialog", { name: "Upload" });
+    expect(within(firstDialog).getByLabelText("Upload to")).toHaveValue(
       "user:kb:notes",
     );
 
-    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
-    expect(screen.queryByTestId("upload-target")).not.toBeInTheDocument();
+    await user.click(
+      within(firstDialog).getByRole("button", { name: "Cancel" }),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "Upload" }),
+    ).not.toBeInTheDocument();
 
     // Another tab's toolbar upload starts from that tab, not the cancelled row.
     nav.search = "kb=user%3Akb%3Amine";
     rerender(<TmKnowledgePage />);
     await user.click(await screen.findByRole("button", { name: "Upload" }));
 
-    expect(await screen.findByTestId("upload-target")).toHaveTextContent(
+    const secondDialog = await screen.findByRole("dialog", { name: "Upload" });
+    expect(within(secondDialog).getByLabelText("Upload to")).toHaveValue(
       "user:kb:mine",
     );
   });

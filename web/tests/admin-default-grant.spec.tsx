@@ -3,28 +3,16 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import { DefaultGrantPage } from "@/features/multi-user/components/DefaultGrantPage";
 import UserDetailPage from "@/features/multi-user/components/UserDetailPage";
+import {
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
-
-const h = vi.hoisted(() => ({
-  users: [] as Record<string, unknown>[],
-  resources: null as Record<string, unknown> | null,
-  grant: null as Record<string, unknown> | null,
-  usesDefaultGrant: false,
-}));
-
-const spies = vi.hoisted(() => ({
-  fetchAdminResources: vi.fn(),
-  fetchUserGrant: vi.fn(),
-  saveUserGrant: vi.fn(),
-  fetchDefaultGrant: vi.fn(),
-  saveDefaultGrant: vi.fn(),
-  resetUserGrant: vi.fn(),
-
-
-}));
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 
@@ -33,54 +21,26 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/users/default-grant",
 }));
 
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: {
-    children: React.ReactNode;
-    href: string;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: async () => ({ authenticated: true, role: "admin", username: "admin" }),
-}));
-
-vi.mock("@/lib/admin-api", () => ({
-  listUsers: async () => [...h.users],
-  createUser: vi.fn(),
-  setUserRole: vi.fn(),
-  deleteUser: vi.fn(),
-  deleteUsers: vi.fn(),
-  importUsers: vi.fn(),
-  resetUserPassword: vi.fn(),
-}));
-
-vi.mock("@/features/multi-user/api", () => ({
-  fetchAdminResources: (...args: unknown[]) => spies.fetchAdminResources(...args),
-  fetchUserGrant: (...args: unknown[]) => spies.fetchUserGrant(...args),
-  saveUserGrant: (...args: unknown[]) => spies.saveUserGrant(...args),
-  fetchDefaultGrant: (...args: unknown[]) => spies.fetchDefaultGrant(...args),
-  saveDefaultGrant: (...args: unknown[]) => spies.saveDefaultGrant(...args),
-  resetUserGrant: (...args: unknown[]) => spies.resetUserGrant(...args),
-
-
-
-}));
-
-
+let users: Record<string, unknown>[] = [];
+let resources: Record<string, unknown> | null = null;
+let grant: Record<string, unknown> | null = null;
+let usesDefaultGrant = false;
+let defaultGrantOverride: Record<string, unknown> | null = null;
+let nextSaveDefaultFailure:
+  | { kind: "response"; response: Response }
+  | { kind: "reject"; reason: unknown }
+  | null = null;
+let failReset = false;
+let calls: RecordedFetch[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.usesDefaultGrant = false;
-  h.users = [
+  invalidateAuthStatusCache();
+  usesDefaultGrant = false;
+  defaultGrantOverride = null;
+  nextSaveDefaultFailure = null;
+  failReset = false;
+  users = [
     {
       id: "u1",
       username: "learner",
@@ -90,7 +50,7 @@ beforeEach(() => {
       avatar: "",
     },
   ];
-  h.resources = {
+  resources = {
     models: {
       llm: [
         {
@@ -108,7 +68,7 @@ beforeEach(() => {
     tools: [{ name: "web_search" }],
     mcp_tools: [],
   };
-  h.grant = {
+  grant = {
     version: 2,
     user_id: "__default__",
     models: { llm: [{ profile_id: "p1", model_ids: ["m1"], source: "admin" }] },
@@ -118,24 +78,72 @@ beforeEach(() => {
     mcp_tools: null,
     exec_enabled: null,
   };
-  spies.fetchAdminResources.mockImplementation(async () => h.resources);
-  spies.fetchUserGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    uses_default_grant: h.usesDefaultGrant,
-  }));
-  spies.saveUserGrant.mockImplementation(async (_id: string, grant: unknown) => grant);
-  spies.fetchDefaultGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    configured: true,
-  }));
-  spies.saveDefaultGrant.mockImplementation(async (grant: unknown) => ({
-    grant,
-    configured: true,
-  }));
-  spies.resetUserGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    uses_default_grant: true,
-    removed: true,
+
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        role: "admin",
+        username: "admin",
+      });
+    }
+    if (req.pathname === "/api/auth/users" && req.method === "GET") {
+      return jsonResponse([...users]);
+    }
+    if (req.pathname === "/api/multi-user/admin/resources" && req.method === "GET") {
+      return jsonResponse(resources);
+    }
+    if (req.pathname === "/api/multi-user/admin/default-grant") {
+      if (req.method === "GET") {
+        if (defaultGrantOverride) {
+          const override = defaultGrantOverride;
+          defaultGrantOverride = null;
+          return jsonResponse(override);
+        }
+        return jsonResponse({
+          grant: structuredClone(grant),
+          configured: true,
+        });
+      }
+      if (req.method === "PUT") {
+        if (nextSaveDefaultFailure) {
+          const failure = nextSaveDefaultFailure;
+          nextSaveDefaultFailure = null;
+          if (failure.kind === "reject") {
+            return Promise.reject(failure.reason);
+          }
+          return failure.response;
+        }
+        const body = req.json() as { grant: Record<string, unknown> };
+        return jsonResponse({ grant: body.grant, configured: true });
+      }
+    }
+    const grantMatch = req.pathname.match(/^\/api\/multi-user\/users\/([^/]+)\/grants$/);
+    if (grantMatch) {
+      if (req.method === "GET") {
+        return jsonResponse({
+          grant: structuredClone(grant),
+          uses_default_grant: usesDefaultGrant,
+        });
+      }
+      if (req.method === "PUT") {
+        const body = req.json() as { grant: Record<string, unknown> };
+        return jsonResponse({ grant: body.grant });
+      }
+      if (req.method === "DELETE") {
+        if (failReset) {
+          failReset = false;
+          return jsonResponse({ detail: "Reset rejected by server" }, 500);
+        }
+        return jsonResponse({
+          grant: structuredClone(grant),
+          uses_default_grant: true,
+          removed: true,
+        });
+      }
+    }
+    return undefined;
   }));
 });
 
@@ -151,7 +159,11 @@ describe("the default authorization page", () => {
   it("edits the system default grant through the shared access sections", async () => {
     await renderUi(<DefaultGrantPage />);
     expect(await screen.findByRole("heading", { name: "Default authorization" })).toBeTruthy();
-    expect(spies.fetchDefaultGrant).toHaveBeenCalledTimes(1);
+    expect(
+      calls.filter(
+        (c) => c.pathname === "/api/multi-user/admin/default-grant" && c.method === "GET",
+      ),
+    ).toHaveLength(1);
 
     const access = screen
       .getByRole("heading", { name: "Access" })
@@ -161,8 +173,12 @@ describe("the default authorization page", () => {
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Model 2/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(spies.saveDefaultGrant).toHaveBeenCalledTimes(1));
-    const [saved] = spies.saveDefaultGrant.mock.calls[0] as [Record<string, unknown>];
+    const saveCalls = () =>
+      calls.filter(
+        (c) => c.pathname === "/api/multi-user/admin/default-grant" && c.method === "PUT",
+      );
+    await waitFor(() => expect(saveCalls()).toHaveLength(1));
+    const saved = (saveCalls()[0].json() as { grant: Record<string, unknown> }).grant;
     expect((saved.models as { llm: Array<{ model_ids: string[] }> }).llm[0].model_ids).toEqual([
       "m1",
       "m2",
@@ -171,7 +187,10 @@ describe("the default authorization page", () => {
   });
 
   it("shows the backend detail when saving a section fails, and falls back to i18n otherwise", async () => {
-    spies.saveDefaultGrant.mockRejectedValueOnce(new Error("Raw backend validation detail"));
+    nextSaveDefaultFailure = {
+      kind: "response",
+      response: jsonResponse({ detail: "Raw backend validation detail" }, 422),
+    };
     await renderUi(<DefaultGrantPage />);
     const access = screen
       .getByRole("heading", { name: "Access" })
@@ -184,17 +203,17 @@ describe("the default authorization page", () => {
       "Raw backend validation detail",
     );
 
-    spies.saveDefaultGrant.mockRejectedValueOnce("non-error failure");
+    nextSaveDefaultFailure = { kind: "reject", reason: "non-error failure" };
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Failed to save");
   });
 
   it("shows an alert when the default authorization file on disk is malformed", async () => {
-    spies.fetchDefaultGrant.mockResolvedValueOnce({
-      grant: structuredClone(h.grant),
+    defaultGrantOverride = {
+      grant: structuredClone(grant),
       configured: false,
       error: "malformed",
-    });
+    };
     await renderUi(<DefaultGrantPage />);
     expect(
       await screen.findByText(
@@ -206,7 +225,7 @@ describe("the default authorization page", () => {
 
 describe("the user access source", () => {
   it("shows that an account without its own file follows the default", async () => {
-    h.usesDefaultGrant = true;
+    usesDefaultGrant = true;
     await renderUi(<UserDetailPage userId="u1" />);
     expect(await screen.findByText("Following the default authorization")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
@@ -222,12 +241,19 @@ describe("the user access source", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Reset to default" }));
 
-    await waitFor(() => expect(spies.resetUserGrant).toHaveBeenCalledWith("u1"));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.pathname === "/api/multi-user/users/u1/grants" && c.method === "DELETE",
+        ),
+      ).toBe(true),
+    );
     expect(await screen.findByText("Following the default authorization")).toBeTruthy();
   });
 
   it("shows a localized error when reset fails", async () => {
-    spies.resetUserGrant.mockRejectedValueOnce(new Error("Reset rejected by server"));
+    failReset = true;
     await renderUi(<UserDetailPage userId="u1" />);
     fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
     const dialog = await screen.findByRole("alertdialog", {

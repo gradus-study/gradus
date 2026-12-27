@@ -67,5 +67,7 @@ it("throws only when every knowledge point read failed", async () => {
   vi.mocked(listNotebookEntries)
     .mockRejectedValueOnce(new Error("network down"))
     .mockRejectedValueOnce(new Error("network down"));
-  await expect(loadChapterQuestionIds("path-1", chapter(["kp-a", "kp-b"]), 5)).rejects.toThrow();
+  await expect(loadChapterQuestionIds("path-1", chapter(["kp-a", "kp-b"]), 5)).rejects.toThrow(
+    "Every chapter question read failed",
+  );
 });

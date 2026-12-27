@@ -6,7 +6,7 @@
  * archived.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "./fixtures/mock-academic-metadata";
 import { ACADEMIC_METADATA } from "./fixtures/academic-metadata";
 
@@ -14,6 +14,9 @@ import type { Course, CourseSessionView } from "@/lib/course-api";
 import type { CourseMap } from "@/lib/course-map-api";
 import type { MapModule, MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { subscribeNotifications, type Notification } from "@/lib/notifications";
+import { consumePendingPrompt } from "@/lib/pending-prompt";
 import {
   courseSessions,
   currentModule,
@@ -23,6 +26,7 @@ import {
 } from "@/features/ui-layout/tm/learning/my-learning";
 import { initI18n } from "@/i18n/init";
 import { readPracticeCount, savePracticeCount } from "@/lib/practice-count";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 
 const api = vi.hoisted(() => ({
   courses: [] as Course[],
@@ -33,67 +37,16 @@ const api = vi.hoisted(() => ({
   view: null as CourseSessionView | null,
   push: vi.fn(),
   replace: vi.fn(),
-  archive: vi.fn(),
-  restore: vi.fn(),
-  rename: vi.fn(),
-  createLearningSession: vi.fn(),
-  notify: vi.fn(),
-  pending: vi.fn(),
   courseParam: "",
-  listNotebookEntries: vi.fn(),
-  getPracticeQuestion: vi.fn(),
-  checkPracticeAnswer: vi.fn(),
-  savePracticeReview: vi.fn(),
+  createLearningSessionResponse: null as (() => Promise<Response> | Response) | null,
+  notebookEntries: { items: [] as unknown[], total: 0 },
+  practiceQuestion: null as unknown,
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/learning",
   useRouter: () => ({ push: api.push, replace: api.replace }),
   useParams: () => ({ courseId: api.courseParam }),
-}));
-vi.mock("@/hooks/useUiLayout", () => ({ useUiLayout: () => "tm" }));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async ({ status = "active" }: { status?: string } = {}) => ({
-    courses:
-      status === "archived" ? api.archived : status === "" ? [...api.courses, ...api.archived] : api.courses,
-  }),
-  getCourseSession: async () => api.view,
-  createCourseLearningSession: (...args: unknown[]) => api.createLearningSession(...args),
-  archiveCourse: api.archive,
-  restoreCourse: api.restore,
-  renameCourse: api.rename,
-}));
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => api.map,
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: async () => api.sessions,
-}));
-vi.mock("@/lib/learning-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/learning-api")>()),
-  fetchMasteryTopics: async () => api.topics,
-  fetchMasteryTopic: async (pathId: string) => api.topics.find((topic) => topic.path_id === pathId),
-}));
-vi.mock("@/lib/notebook-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notebook-api")>()),
-  listNotebookEntries: (...args: unknown[]) => api.listNotebookEntries(...args),
-}));
-vi.mock("@/lib/practice-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/practice-api")>()),
-  getPracticeQuestion: (...args: unknown[]) => api.getPracticeQuestion(...args),
-  checkPracticeAnswer: (...args: unknown[]) => api.checkPracticeAnswer(...args),
-  savePracticeReview: (...args: unknown[]) => api.savePracticeReview(...args),
-}));
-vi.mock("@/lib/notifications", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notifications")>()),
-  notify: api.notify,
-}));
-vi.mock("@/lib/pending-prompt", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/pending-prompt")>()),
-  setPendingPrompt: api.pending,
 }));
 
 const { TmLearningHome } = await import("@/features/ui-layout/tm/learning/TmLearningHome");
@@ -185,8 +138,18 @@ function topic(pathId: string, modules: MapModule[], extra: { next?: string; due
 
 const filed = (courseId: string) => ({ course_id: courseId, path_id: `p_${courseId}`, folder_id: null });
 
+let fetchCalls: RecordedFetch[] = [];
+let notifications: Notification[] = [];
+let unsubscribeNotifications: (() => void) | null = null;
+
 beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  invalidateClientCache("sessions:");
+  api.push.mockReset();
+  api.replace.mockReset();
+  api.courseParam = "";
   api.courses = [
     course("calc", "Calculus"),
     course("phys", "Physiology", { discipline: "medical", path_status: "designing" }),
@@ -222,13 +185,72 @@ beforeEach(() => {
     topic("p_stats", [module("s1", "Probability", 1, 0, 2)]),
   ];
   api.view = null;
-  api.archive.mockResolvedValue({});
-  api.restore.mockResolvedValue({});
-  api.rename.mockResolvedValue({});
-  api.createLearningSession.mockResolvedValue({
-    session: { id: "new-study", session_id: "new-study", title: "", created_at: 0, updated_at: 0 },
-    binding: { binding_id: "b-new", state: "bound", course_id: "calc" },
-  });
+  api.notebookEntries = { items: [], total: 0 };
+  api.practiceQuestion = null;
+  api.createLearningSessionResponse = () =>
+    jsonResponse({
+      session: { id: "new-study", session_id: "new-study", title: "", created_at: 0, updated_at: 0 },
+      binding: { binding_id: "b-new", state: "bound", course_id: "calc" },
+    });
+
+  notifications = [];
+  unsubscribeNotifications = subscribeNotifications((item) => notifications.push(item));
+
+  ({ calls: fetchCalls } = stubFetch(async (req) => {
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      const status = req.searchParams.get("status") ?? "active";
+      const courses =
+        status === "archived"
+          ? api.archived
+          : status === ""
+            ? [...api.courses, ...api.archived]
+            : api.courses;
+      return jsonResponse({ courses });
+    }
+    if (req.pathname === "/api/courses/session-map" && req.method === "GET") {
+      return jsonResponse(api.map);
+    }
+    if (req.pathname.startsWith("/api/courses/sessions/") && req.method === "GET") {
+      return jsonResponse(api.view ?? { binding: null, course: null, proposals: [] });
+    }
+    if (/^\/api\/courses\/[^/]+\/sessions$/.test(req.pathname) && req.method === "POST") {
+      return api.createLearningSessionResponse
+        ? await api.createLearningSessionResponse()
+        : jsonResponse({});
+    }
+    if (/^\/api\/courses\/[^/]+\/(archive|restore)$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({});
+    }
+    if (/^\/api\/courses\/[^/]+$/.test(req.pathname) && req.method === "PATCH") {
+      return jsonResponse({});
+    }
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: api.sessions });
+    }
+    if (req.pathname === "/api/mastery-paths/topics" && req.method === "GET") {
+      return jsonResponse({ topics: api.topics });
+    }
+    const topicMatch = req.pathname.match(/^\/api\/mastery-paths\/topics\/([^/]+)$/);
+    if (topicMatch && req.method === "GET") {
+      const pathId = decodeURIComponent(topicMatch[1]);
+      const found = api.topics.find((item) => item.path_id === pathId);
+      return found ? jsonResponse(found) : jsonResponse({ detail: "not found" }, 404);
+    }
+    if (req.pathname === "/api/question-notebook/entries" && req.method === "GET") {
+      return jsonResponse(api.notebookEntries);
+    }
+    if (/^\/api\/question-notebook\/practice\/questions\/\d+$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse(api.practiceQuestion);
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  unsubscribeNotifications?.();
+  unsubscribeNotifications = null;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("my learning model", () => {
@@ -294,7 +316,7 @@ describe("My learning page", () => {
     expect(screen.getByRole("link", { name: /Statistics/ })).toBeTruthy();
 
     fireEvent.click(within(row).getByRole("button", { name: "Review Calculus: 2" }));
-    expect(api.pending).toHaveBeenCalledWith(expect.stringContaining("Chain rule"), "mastery_opening");
+    expect(consumePendingPrompt("mastery_opening")).toContain("Chain rule");
     expect(api.push).toHaveBeenCalledWith("/chat?mode=learning&path=p_calc&kind=review");
   });
 
@@ -302,7 +324,9 @@ describe("My learning page", () => {
     render(<TmLearningHome />);
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await waitFor(() => expect(api.push).toHaveBeenCalledWith("/chat/s1"));
-    expect(api.createLearningSession).not.toHaveBeenCalled();
+    expect(
+      fetchCalls.some((call) => call.method === "POST" && /\/api\/courses\/[^/]+\/sessions$/.test(call.pathname)),
+    ).toBe(false);
     // The only review buttons are the course rows' badges.
     expect(screen.getAllByRole("button", { name: /^Review / }).every((button) => button.closest(".tm-lrow"))).toBe(true);
     expect(screen.queryByText("Start review")).toBeNull();
@@ -322,7 +346,9 @@ describe("My learning page", () => {
 
     await waitFor(() => expect(api.push).toHaveBeenCalledWith("/chat/s1"));
     expect(api.push).not.toHaveBeenCalledWith("/chat/plan");
-    expect(api.createLearningSession).not.toHaveBeenCalled();
+    expect(
+      fetchCalls.some((call) => call.method === "POST" && /\/api\/courses\/[^/]+\/sessions$/.test(call.pathname)),
+    ).toBe(false);
   });
 
   it("creates a bound study conversation when the course has only a planning conversation", async () => {
@@ -337,7 +363,11 @@ describe("My learning page", () => {
     render(<TmLearningHome />);
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
 
-    await waitFor(() => expect(api.createLearningSession).toHaveBeenCalledWith("calc"));
+    await waitFor(() =>
+      expect(
+        fetchCalls.some((call) => call.method === "POST" && call.pathname === "/api/courses/calc/sessions"),
+      ).toBe(true),
+    );
     await waitFor(() => expect(api.push).toHaveBeenCalledWith("/chat/new-study"));
     expect(api.push).not.toHaveBeenCalledWith("/chat/plan");
   });
@@ -350,24 +380,29 @@ describe("My learning page", () => {
     });
     api.sessions = [outline];
     api.map = { courses: [], sessions: { plan: filed("calc") } };
-    let release!: (value: unknown) => void;
-    api.createLearningSession.mockReturnValueOnce(
-      new Promise((resolve) => {
+    let release!: (value: Response) => void;
+    api.createLearningSessionResponse = () =>
+      new Promise<Response>((resolve) => {
         release = resolve;
-      }),
-    );
+      });
 
     render(<TmLearningHome />);
     const button = await screen.findByRole("button", { name: "Continue" });
     fireEvent.click(button);
     fireEvent.click(button);
 
-    await waitFor(() => expect(api.createLearningSession).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(
+        fetchCalls.filter((call) => call.method === "POST" && call.pathname === "/api/courses/calc/sessions"),
+      ).toHaveLength(1),
+    );
     await act(async () => {
-      release({
-        session: { id: "new-study", session_id: "new-study", title: "", created_at: 0, updated_at: 0 },
-        binding: { binding_id: "b-new", state: "bound", course_id: "calc" },
-      });
+      release(
+        jsonResponse({
+          session: { id: "new-study", session_id: "new-study", title: "", created_at: 0, updated_at: 0 },
+          binding: { binding_id: "b-new", state: "bound", course_id: "calc" },
+        }),
+      );
     });
     await waitFor(() => expect(api.push).toHaveBeenCalledWith("/chat/new-study"));
   });
@@ -428,8 +463,12 @@ describe("course page", () => {
     // No "adjust learning plan" until the backend can reopen a plan.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Rename", "Archive course"]);
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Archive course" })));
-    expect(api.archive).toHaveBeenCalledWith("calc");
-    expect(api.notify).toHaveBeenCalledWith(expect.stringContaining("Calculus"), { tone: "success" });
+    expect(
+      fetchCalls.some((call) => call.method === "POST" && call.pathname === "/api/courses/calc/archive"),
+    ).toBe(true);
+    expect(notifications).toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining("Calculus"), tone: "success" }),
+    );
     expect(api.replace).toHaveBeenCalledWith("/learning");
   });
 
@@ -452,14 +491,14 @@ describe("course page", () => {
 
   it("practises a chapter from the practice tab: count first, then cards in the main area", async () => {
     savePracticeCount("chapter", 3);
-    api.listNotebookEntries.mockResolvedValue({
+    api.notebookEntries = {
       items: [
         { id: 41, created_at: 20 },
         { id: 42, created_at: 10 },
       ],
       total: 2,
-    });
-    api.getPracticeQuestion.mockResolvedValue({
+    };
+    api.practiceQuestion = {
       entry: {
         id: 41,
         session_id: "lesson",
@@ -487,7 +526,7 @@ describe("course page", () => {
         updated_at: 20,
       },
       state: { version: 0, review_count: 0, is_mistake: false, due_at: null },
-    });
+    };
 
     render(<TmCourseDetail courseId="calc" />);
     fireEvent.click(await screen.findByRole("tab", { name: /Practice/ }));
@@ -503,9 +542,16 @@ describe("course page", () => {
 
     // The count reaches the bank read, and the recalled preference is written only now.
     await waitFor(() =>
-      expect(api.listNotebookEntries).toHaveBeenCalledWith(
-        expect.objectContaining({ mastery_path_id: "p_calc", knowledge_point_id: "k2", limit: 7 }),
-      ),
+      expect(
+        fetchCalls.some(
+          (call) =>
+            call.method === "GET" &&
+            call.pathname === "/api/question-notebook/entries" &&
+            call.searchParams.get("mastery_path_id") === "p_calc" &&
+            call.searchParams.get("knowledge_point_id") === "k2" &&
+            call.searchParams.get("limit") === "7",
+        ),
+      ).toBe(true),
     );
     expect(readPracticeCount("chapter")).toBe(7);
     expect(await screen.findByText("Differentiate x squared.")).toBeTruthy();
@@ -521,7 +567,10 @@ describe("course page", () => {
     const input = await screen.findByRole("textbox", { name: "Course name" });
     fireEvent.change(input, { target: { value: "Calculus I" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
-    expect(api.rename).toHaveBeenCalledWith("calc", 3, "Calculus I");
+    const renameCall = fetchCalls.find(
+      (call) => call.method === "PATCH" && call.pathname === "/api/courses/calc",
+    );
+    expect(renameCall?.json()).toEqual({ revision: 3, canonical_name: "Calculus I" });
   });
 
   it("says a malformed address names no course", async () => {
@@ -533,7 +582,9 @@ describe("course page", () => {
   it("does not show an archived course: back to My learning", async () => {
     render(<TmCourseDetail courseId="linalg" />);
     await waitFor(() => expect(api.replace).toHaveBeenCalledWith("/learning"));
-    expect(api.notify).toHaveBeenCalledWith(expect.stringContaining("Linear algebra"));
+    expect(notifications).toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining("Linear algebra") }),
+    );
   });
 });
 
@@ -547,7 +598,9 @@ describe("archived courses", () => {
     fireEvent.click(within(group).getByRole("button", { name: /Eigenvalues/ }));
     expect(open).toHaveBeenCalledWith("s4");
     await act(async () => fireEvent.click(within(group).getByRole("button", { name: "Restore course" })));
-    expect(api.restore).toHaveBeenCalledWith("linalg");
+    expect(
+      fetchCalls.some((call) => call.method === "POST" && call.pathname === "/api/courses/linalg/restore"),
+    ).toBe(true);
     expect(changed).toHaveBeenCalled();
   });
 

@@ -6,11 +6,13 @@
  */
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
 import { initI18n } from '@/i18n/init'
+import { invalidateClientCache } from '@/lib/client-cache'
 import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
 initI18n('en')
 
@@ -43,50 +45,32 @@ vi.mock('@/core/turn/UnifiedTurnClient', () => ({
     setResumeState() {}
   },
 }))
-vi.mock('@/lib/session-api', () => ({
-  supportsSubmissionReplacement: async () => false,
-  getSession: async (sessionId: string) => ({ ...JSON.parse(JSON.stringify(fixture.session)), id: sessionId, session_id: sessionId }),
-  getMessageTrace: async () => ({ session_id: '', message_id: 0, events: [], total: 0 }),
-  updateBranchSelection: async () => ({}),
-}))
 vi.mock('next/navigation', () => ({
   usePathname: () => '/chat',
   useRouter: () => ({ push: fixture.push, replace: fixture.replace }),
 }))
-vi.mock('@/hooks/useUiLayout', () => ({ useUiLayout: () => 'tm' }))
-vi.mock('@/hooks/useChatWorkspaces', () => ({ useChatWorkspaces: () => ({ workspaces: [] }) }))
-vi.mock('@/hooks/useSessionOrganization', () => ({ useSessionOrganization: () => ({ row: null, apply: () => {} }) }))
-vi.mock('@/lib/task-board-store', () => ({ useTaskBoard: () => ({ board: null }) }))
-vi.mock('@/core/workspace', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/core/workspace')>()),
-  activeWorkspaceId: () => '',
-}))
-vi.mock('@/lib/course-api', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/course-api')>()
-  const math = {
-    course_id: 'c1', discipline: 'math', discipline_sub: '', canonical_name: '高等数学', aliases: [],
-    path_id: 'p_c1', path_status: 'final', kind: 'multi_book', books: [], status: 'active', origin: 'user_create',
-    revision: 1, created_at: 0, updated_at: 0, outline_prompted_at: null,
-  }
-  return {
-    ...actual,
-    listCourses: async () => ({ courses: [math] }),
-    getCourseSession: async (sessionId: string) => ({
-      binding: { binding_id: 'b1', session_id: sessionId, course_id: 'c1', state: 'bound', source: 'jev_auto',
-        confirmed: true, origin_turn_id: 't1', created_at: 0, resolved_at: 0, ended_at: null },
-      course: math,
-      proposals: [],
-    }),
-    unbindCourse: async (sessionId: string) => {
-      fixture.unbind(sessionId)
-      return { unbound: true, previous_course_id: 'c1', binding: null }
-    },
-  }
-})
 
 const { useTeachingModelTurn, useTurnTools, useWebSearchChoice } = await import('@/features/ui-layout/tm/composer/useGradusTurn')
 const { CourseChip } = await import('@/features/ui-layout/tm/course/CourseChip')
 const { useLeaveCourse } = await import('@/features/ui-layout/tm/course/course-choices')
+
+const mathCourse = {
+  course_id: 'c1',
+  discipline: 'math',
+  discipline_sub: '',
+  canonical_name: '高等数学',
+  aliases: [],
+  path_id: 'p_c1',
+  path_status: 'final',
+  kind: 'multi_book',
+  books: [],
+  status: 'active',
+  origin: 'user_create',
+  revision: 1,
+  created_at: 0,
+  updated_at: 0,
+  outline_prompted_at: null,
+}
 
 const lastTurn = () => [...fixture.sent].reverse().find(message => message.type === 'start_turn')
 
@@ -101,6 +85,8 @@ function Load() {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/chat')
+  invalidateClientCache('')
   updateRecoveryPrincipal({ enabled: false, authenticated: true })
   localStorage.clear()
   sessionStorage.clear()
@@ -112,6 +98,64 @@ beforeEach(() => {
     id: 's1', session_id: 's1', title: 'Limits', created_at: 1, updated_at: 1, status: 'completed', messages: [],
     preferences: { mastery_path_id: 'p_c1', workspace_mode: 'mastery_path', capability: 'tm_mastery' },
   }
+
+  stubFetch((request) => {
+    if (request.pathname === '/api/sessions/capabilities') {
+      return jsonResponse({ submission_replacement: false })
+    }
+    if (request.pathname === '/api/settings/workspace/registrations') {
+      return jsonResponse({ workspaces: [] })
+    }
+    if (request.pathname === '/api/courses') {
+      return jsonResponse({ courses: [mathCourse] })
+    }
+    const unbindMatch = /^\/api\/courses\/sessions\/([^/]+)\/unbind$/.exec(request.pathname)
+    if (unbindMatch && request.method === 'POST') {
+      const sessionId = decodeURIComponent(unbindMatch[1])
+      fixture.unbind(sessionId)
+      return jsonResponse({ unbound: true, previous_course_id: 'c1', binding: null })
+    }
+    const courseSessionMatch = /^\/api\/courses\/sessions\/([^/]+)$/.exec(request.pathname)
+    if (courseSessionMatch && request.method === 'GET') {
+      const sessionId = decodeURIComponent(courseSessionMatch[1])
+      return jsonResponse({
+        binding: {
+          binding_id: 'b1',
+          session_id: sessionId,
+          course_id: 'c1',
+          state: 'bound',
+          source: 'jev_auto',
+          confirmed: true,
+          origin_turn_id: 't1',
+          created_at: 0,
+          resolved_at: 0,
+          ended_at: null,
+        },
+        course: mathCourse,
+        proposals: [],
+      })
+    }
+    const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(request.pathname)
+    if (sessionMatch && request.method === 'GET') {
+      const sessionId = decodeURIComponent(sessionMatch[1])
+      return jsonResponse({
+        ...JSON.parse(JSON.stringify(fixture.session)),
+        id: sessionId,
+        session_id: sessionId,
+      })
+    }
+    if (request.pathname.endsWith('/events')) {
+      return jsonResponse({ session_id: '', message_id: 0, events: [], total: 0 })
+    }
+    if (request.pathname.endsWith('/branch-selection')) {
+      return jsonResponse({ selected_branches: {} })
+    }
+    return undefined
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 function WebSwitchHarness() {

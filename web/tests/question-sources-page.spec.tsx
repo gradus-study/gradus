@@ -1,26 +1,22 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import QuestionSourcesPage from "@/app/(admin)/admin/question-sources/page";
 import { SourceFormDialog } from "@/features/question-sources/components/SourceFormDialog";
-import * as api from "@/lib/question-sources-api";
-import type { PreviewItem, QuestionSource, SourceStats } from "@/lib/question-sources-api";
-import translations from "@/locales/en/app.json";
+import { initI18n } from "@/i18n/init";
+import * as auth from "@/lib/auth";
+import type { LibraryBook, PreviewItem, PreviewSolution, QuestionSource, SourceStats } from "@/lib/question-sources-api";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 
-// One stable `t`, as i18next gives: effects keyed on it must not re-run on every render.
-const translate = (key: string, vars?: Record<string, unknown>) => {
-  let text = (translations as Record<string, string>)[key] ?? key;
-  for (const [k, v] of Object.entries(vars ?? {})) text = text.replace(`{{${k}}}`, String(v));
-  return text;
-};
-const i18nStub = { t: translate, i18n: { language: "en" } };
-vi.mock("react-i18next", () => ({ useTranslation: () => i18nStub }));
 // The page keeps the open source in `?source=`; this stand-in router keeps the query in memory.
 const nav = vi.hoisted(() => {
   let query = "";
   const listeners = new Set<() => void>();
   return {
-    router: { replace: () => {}, push: (href: string) => nav.go(href) },
+    router: {
+      replace: () => {},
+      push: (href: string) => nav.go(href),
+    },
     get: () => query,
     go: (href: string) => {
       query = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
@@ -40,40 +36,25 @@ vi.mock("next/navigation", async () => {
     useSearchParams: () => new URLSearchParams(useSyncExternalStore(nav.subscribe, nav.get)),
   };
 });
-vi.mock("next/link", () => ({
-  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
-    <a
-      href={href}
-      {...rest}
+
+initI18n("en");
+
+function renderPage() {
+  return render(
+    <div
       onClick={(e) => {
-        e.preventDefault();
-        nav.go(href);
+        const anchor = (e.target as Element | null)?.closest("a[href]");
+        const href = anchor?.getAttribute("href");
+        if (href && !e.defaultPrevented) {
+          e.preventDefault();
+          nav.go(href);
+        }
       }}
     >
-      {children}
-    </a>
-  ),
-}));
-const authStatus = vi.hoisted(() => ({
-  fn: async (): Promise<unknown> => ({ authenticated: true, role: "admin" }),
-}));
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: () => authStatus.fn(),
-}));
-vi.mock("@/lib/question-sources-api", async (orig) => {
-  const actual = await orig<typeof import("@/lib/question-sources-api")>();
-  return {
-    ...actual,
-    listSources: vi.fn(),
-    getSourceStats: vi.fn(),
-    listSourceItems: vi.fn(),
-    getItemPreview: vi.fn(),
-    setSourceEnabled: vi.fn(),
-    updateSource: vi.fn(),
-    createSource: vi.fn(),
-    listLibraryBooks: vi.fn(),
-  };
-});
+      <QuestionSourcesPage />
+    </div>,
+  );
+}
 
 // Synthetic data only.
 const source = (over: Partial<QuestionSource> = {}): QuestionSource => ({
@@ -133,7 +114,19 @@ const item: PreviewItem = {
   gradable: true,
 };
 
-const mocked = vi.mocked(api);
+type ItemDetail = { item: PreviewItem; solutions: PreviewSolution[] };
+type ItemPage = { items: PreviewItem[]; total: number; limit: number; offset: number };
+
+const handlers = {
+  books: [] as LibraryBook[],
+  listSources: vi.fn<() => Response | Promise<Response>>(),
+  createSource: vi.fn<(req: RecordedFetch) => Response | Promise<Response>>(),
+  updateSource: vi.fn<(id: string, req: RecordedFetch) => Response | Promise<Response>>(),
+  setEnabled: vi.fn<(id: string, enabled: boolean) => Response | Promise<Response>>(),
+  getStats: vi.fn<(id: string) => Response | Promise<Response>>(),
+  listItems: vi.fn<(id: string, req: RecordedFetch) => Response | Promise<Response>>(),
+  getItemPreview: vi.fn<(id: string) => Response | Promise<Response>>(),
+};
 
 /** A new source the shortest way: a question book, 「没有答案」, and a typed name. */
 async function fillNewSource(name: string) {
@@ -144,36 +137,84 @@ async function fillNewSource(name: string) {
 }
 
 beforeEach(() => {
+  auth.invalidateAuthStatusCache();
   nav.go("/admin/question-sources");
-  mocked.listLibraryBooks.mockResolvedValue([
+  handlers.books = [
     { kb_name: "synth-kb", document_key: "synth-book-a.pdf", title: "SYNTH Algebra", edition: "4" },
     { kb_name: "synth-kb", document_key: "synth-solutions.pdf", title: "SYNTH Algebra solutions", edition: "" },
     { kb_name: "synth-kb-2", document_key: "synth-guide.pdf", title: "SYNTH Algebra 学习指导", edition: "2" },
-  ]);
-  authStatus.fn = async () => ({ authenticated: true, role: "admin" });
-  mocked.getSourceStats.mockResolvedValue(stats);
-  mocked.listSourceItems.mockResolvedValue({ items: [item], total: 1, limit: 10, offset: 0 });
-  mocked.getItemPreview.mockResolvedValue({
-    item: { ...item, kp_labels: ["kp-1"] },
-    solutions: [
-      {
-        origin: "official",
-        solution_ref: "",
-        text: "SYNTH worked solution",
-        final_answer: "SYNTH-FINAL",
-        accepted_answers: [],
-        verification_status: "verified",
-        method: "",
-        report: "",
-      },
-    ],
+  ];
+  handlers.listSources.mockReset().mockImplementation(() => jsonResponse({ sources: [] }));
+  handlers.createSource.mockReset();
+  handlers.updateSource.mockReset();
+  handlers.setEnabled.mockReset();
+  handlers.getStats.mockReset().mockImplementation(() => jsonResponse(stats));
+  handlers.listItems.mockReset().mockImplementation(() => jsonResponse({ items: [item], total: 1, limit: 10, offset: 0 }));
+  handlers.getItemPreview.mockReset().mockImplementation(() =>
+    jsonResponse({
+      item: { ...item, kp_labels: ["kp-1"] },
+      solutions: [
+        {
+          origin: "official",
+          solution_ref: "",
+          text: "SYNTH worked solution",
+          final_answer: "SYNTH-FINAL",
+          accepted_answers: [],
+          verification_status: "verified",
+          method: "",
+          report: "",
+        },
+      ],
+    }),
+  );
+
+  stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: true, authenticated: true, role: "admin" });
+    }
+    if (req.pathname === "/api/question-bank/books" && req.method === "GET") {
+      return jsonResponse({ books: handlers.books });
+    }
+    if (req.pathname === "/api/question-bank/sources" && req.method === "GET") {
+      return handlers.listSources();
+    }
+    if (req.pathname === "/api/question-bank/sources" && req.method === "POST") {
+      return handlers.createSource(req);
+    }
+    const enabledMatch = req.pathname.match(/^\/api\/question-bank\/sources\/([^/]+)\/enabled$/);
+    if (enabledMatch && req.method === "POST") {
+      const body = req.json() as { enabled: boolean };
+      return handlers.setEnabled(decodeURIComponent(enabledMatch[1]), body.enabled);
+    }
+    const statsMatch = req.pathname.match(/^\/api\/question-bank\/sources\/([^/]+)\/stats$/);
+    if (statsMatch && req.method === "GET") {
+      return handlers.getStats(decodeURIComponent(statsMatch[1]));
+    }
+    const itemsMatch = req.pathname.match(/^\/api\/question-bank\/sources\/([^/]+)\/items$/);
+    if (itemsMatch && req.method === "GET") {
+      return handlers.listItems(decodeURIComponent(itemsMatch[1]), req);
+    }
+    const updateMatch = req.pathname.match(/^\/api\/question-bank\/sources\/([^/]+)$/);
+    if (updateMatch && req.method === "PUT") {
+      return handlers.updateSource(decodeURIComponent(updateMatch[1]), req);
+    }
+    const previewMatch = req.pathname.match(/^\/api\/question-bank\/items\/([^/]+)$/);
+    if (previewMatch && req.method === "GET") {
+      return handlers.getItemPreview(decodeURIComponent(previewMatch[1]));
+    }
+    return undefined;
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  auth.invalidateAuthStatusCache();
 });
 
 describe("question sources page", () => {
   it("leads an empty page to registering the first source, with no unavailable entries", async () => {
-    mocked.listSources.mockResolvedValue([]);
-    render(<QuestionSourcesPage />);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [] }));
+    renderPage();
     const empty = await screen.findByTestId("empty-state");
     expect(empty.textContent).toContain("Register your first source");
     expect(screen.queryByText("Import")).toBeNull();
@@ -183,8 +224,15 @@ describe("question sources page", () => {
   });
 
   it("shows each source's name, status and counts, and opens its detail", async () => {
-    mocked.listSources.mockResolvedValue([source({ item_count: 15, gradable_count: 6 }), source({ source_id: "synth-e", name: "SYNTH empty", item_count: 0, gradable_count: 0 })]);
-    render(<QuestionSourcesPage />);
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({
+        sources: [
+          source({ item_count: 15, gradable_count: 6 }),
+          source({ source_id: "synth-e", name: "SYNTH empty", item_count: 0, gradable_count: 0 }),
+        ],
+      }),
+    );
+    renderPage();
     const list = await screen.findByTestId("source-list");
     expect(list.textContent).toContain("15 questions, 6 scorable");
     expect(list.textContent).toContain("No questions yet");
@@ -198,23 +246,35 @@ describe("question sources page", () => {
   });
 
   it("shows the read-only exercise index status of each source", async () => {
-    mocked.listSources.mockResolvedValue([
-      source({
-        exercise_index: {
-          status: "ready",
-          chapters: 12,
-          problems: 238,
-          answers_matched: 231,
-          needs_review: ["SYNTH chapter 7"],
-          error: "",
-        },
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({
+        sources: [
+          source({
+            exercise_index: {
+              status: "ready",
+              chapters: 12,
+              problems: 238,
+              answers_matched: 231,
+              needs_review: ["SYNTH chapter 7"],
+              error: "",
+            },
+          }),
+          source({
+            source_id: "synth-b",
+            name: "SYNTH building",
+            exercise_index: { status: "building", chapters: 0, problems: 0, answers_matched: 0, needs_review: [], error: "" },
+          }),
+          source({
+            source_id: "synth-c",
+            name: "SYNTH failed",
+            exercise_index: { status: "failed", chapters: 0, problems: 0, answers_matched: 0, needs_review: [], error: "no_rules" },
+          }),
+          source({ source_id: "synth-d", name: "SYNTH never built", exercise_index: null }),
+          source({ source_id: "synth-e", name: "SYNTH old backend" }),
+        ],
       }),
-      source({ source_id: "synth-b", name: "SYNTH building", exercise_index: { status: "building", chapters: 0, problems: 0, answers_matched: 0, needs_review: [], error: "" } }),
-      source({ source_id: "synth-c", name: "SYNTH failed", exercise_index: { status: "failed", chapters: 0, problems: 0, answers_matched: 0, needs_review: [], error: "no_rules" } }),
-      source({ source_id: "synth-d", name: "SYNTH never built", exercise_index: null }),
-      source({ source_id: "synth-e", name: "SYNTH old backend" }),
-    ]);
-    render(<QuestionSourcesPage />);
+    );
+    renderPage();
     await screen.findByTestId("source-list");
     const lines = screen.getAllByTestId("exercise-index-status").map((node) => node.textContent);
     expect(lines).toEqual([
@@ -226,9 +286,9 @@ describe("question sources page", () => {
   });
 
   it("keeps the chapter check and the scoring reasons folded until asked for", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
     nav.go("/admin/question-sources?source=synth-a");
-    render(<QuestionSourcesPage />);
+    renderPage();
     const chapters = (await screen.findByTestId("chapter-check")) as HTMLDetailsElement;
     expect(chapters.open).toBe(false);
     expect(chapters.textContent).toContain("Check by chapter");
@@ -237,12 +297,16 @@ describe("question sources page", () => {
   });
 
   it("names the answer book in the detail header only when there is one", async () => {
-    mocked.listSources.mockResolvedValue([
-      source({ solution_kb_name: "synth-kb", solution_document_key: "sub/synth-solutions.pdf" }),
-      source({ source_id: "synth-b", name: "SYNTH plain" }),
-    ]);
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({
+        sources: [
+          source({ solution_kb_name: "synth-kb", solution_document_key: "sub/synth-solutions.pdf" }),
+          source({ source_id: "synth-b", name: "SYNTH plain" }),
+        ],
+      }),
+    );
     nav.go("/admin/question-sources?source=synth-a");
-    render(<QuestionSourcesPage />);
+    renderPage();
     expect(await screen.findByText("Answers in synth-solutions.pdf")).toBeTruthy();
     act(() => nav.go("/admin/question-sources?source=synth-b"));
     await screen.findByRole("heading", { name: "SYNTH plain" });
@@ -250,29 +314,29 @@ describe("question sources page", () => {
   });
 
   it("tells why a source without questions is empty", async () => {
-    mocked.listSources.mockResolvedValue([source({ item_count: 0, active_count: 0 })]);
-    mocked.getSourceStats.mockResolvedValue({ ...stats, total: 0, chapters: [] });
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source({ item_count: 0, active_count: 0 })] }));
+    handlers.getStats.mockImplementation(() => jsonResponse({ ...stats, total: 0, chapters: [] }));
     nav.go("/admin/question-sources?source=synth-a");
-    render(<QuestionSourcesPage />);
+    renderPage();
     expect(await screen.findByText("No questions yet")).toBeTruthy();
     expect(screen.queryByTestId("item-preview")).toBeNull();
   });
 
   it("says so when the source in the address does not exist", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
     nav.go("/admin/question-sources?source=synth-missing");
-    render(<QuestionSourcesPage />);
+    renderPage();
     expect(await screen.findByText("This source does not exist")).toBeTruthy();
     expect(screen.getByText("Back to all sources")).toBeTruthy();
   });
 
   it("keeps the solution out of the page until an administrator expands it", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
     nav.go("/admin/question-sources?source=synth-a");
-    render(<QuestionSourcesPage />);
+    renderPage();
 
     fireEvent.click(await screen.findByText("SYNTH stem 1.1"));
-    await waitFor(() => expect(mocked.getItemPreview).toHaveBeenCalledWith("item-1"));
+    await waitFor(() => expect(handlers.getItemPreview).toHaveBeenCalledWith("item-1"));
     expect(screen.queryByText("SYNTH-FINAL", { exact: false })).toBeNull();
     expect(screen.queryByTestId("solution")).toBeNull();
 
@@ -283,24 +347,28 @@ describe("question sources page", () => {
   });
 
   it("switches a source on at once", async () => {
-    mocked.listSources.mockResolvedValue([source(), source({ source_id: "synth-b", name: "SYNTH source B" })]);
-    mocked.setSourceEnabled.mockImplementation(async (id, enabled) => source({ source_id: id, enabled }));
-    render(<QuestionSourcesPage />);
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({ sources: [source(), source({ source_id: "synth-b", name: "SYNTH source B" })] }),
+    );
+    handlers.setEnabled.mockImplementation((id, enabled) => jsonResponse({ source: source({ source_id: id, enabled }) }));
+    renderPage();
     const switches = await screen.findAllByRole("switch");
 
     fireEvent.click(switches[0]);
-    await waitFor(() => expect(mocked.setSourceEnabled).toHaveBeenCalledWith("synth-a", true));
+    await waitFor(() => expect(handlers.setEnabled).toHaveBeenCalledWith("synth-a", true));
 
     fireEvent.click(switches[1]);
-    await waitFor(() => expect(mocked.setSourceEnabled).toHaveBeenCalledWith("synth-b", true));
+    await waitFor(() => expect(handlers.setEnabled).toHaveBeenCalledWith("synth-b", true));
   });
 
   it("opens a newly registered source", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
-    mocked.createSource.mockResolvedValue(source({ source_id: "synth-new", name: "SYNTH new" }));
-    render(<QuestionSourcesPage />);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
+    handlers.createSource.mockImplementation(() => jsonResponse({ source: source({ source_id: "synth-new", name: "SYNTH new" }) }));
+    renderPage();
     fireEvent.click(await screen.findByText("Register source"));
-    mocked.listSources.mockResolvedValue([source(), source({ source_id: "synth-new", name: "SYNTH new" })]);
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({ sources: [source(), source({ source_id: "synth-new", name: "SYNTH new" })] }),
+    );
     await fillNewSource("SYNTH new");
     fireEvent.click(screen.getByText("Save"));
     await waitFor(() => expect(nav.get()).toBe("source=synth-new"));
@@ -646,7 +714,7 @@ function deferred<T>(): Deferred<T> {
   });
   return { promise, resolve, reject };
 }
-const detailFor = (n: number) => ({
+const detailFor = (n: number): ItemDetail => ({
   item: { ...item, item_id: `item-${n}`, number_label: `1.${n}`, stem: `SYNTH stem 1.${n}` },
   solutions: [
     { origin: "official", solution_ref: "", text: `SYNTH solution ${n}`, final_answer: `SYNTH-FINAL-${n}`, accepted_answers: [], verification_status: "verified" as const, method: "", report: "" },
@@ -654,27 +722,29 @@ const detailFor = (n: number) => ({
 });
 
 async function openPreview() {
-  mocked.listSources.mockResolvedValue([source()]);
-  mocked.listSourceItems.mockResolvedValue({
-    items: [
-      { ...item, item_id: "item-1", number_label: "1.1", stem: "SYNTH stem 1.1" },
-      { ...item, item_id: "item-2", number_label: "1.2", stem: "SYNTH stem 1.2" },
-    ],
-    total: 2,
-    limit: 10,
-    offset: 0,
-  });
+  handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
+  handlers.listItems.mockImplementation(() =>
+    jsonResponse({
+      items: [
+        { ...item, item_id: "item-1", number_label: "1.1", stem: "SYNTH stem 1.1" },
+        { ...item, item_id: "item-2", number_label: "1.2", stem: "SYNTH stem 1.2" },
+      ],
+      total: 2,
+      limit: 10,
+      offset: 0,
+    }),
+  );
   nav.go("/admin/question-sources?source=synth-a");
-  render(<QuestionSourcesPage />);
+  renderPage();
   await screen.findByText("SYNTH stem 1.2");
 }
 
 describe("item preview robustness", () => {
   it("ignores a slow answer for an item that is no longer open", async () => {
     await openPreview();
-    const first = deferred<ReturnType<typeof detailFor>>();
-    mocked.getItemPreview.mockImplementation((id: string) =>
-      id === "item-1" ? first.promise : Promise.resolve(detailFor(2)),
+    const first = deferred<Response>();
+    handlers.getItemPreview.mockImplementation((id: string) =>
+      id === "item-1" ? first.promise : jsonResponse(detailFor(2)),
     );
     fireEvent.click(screen.getByText("SYNTH stem 1.1"));
     fireEvent.click(screen.getByText("SYNTH stem 1.2"));
@@ -682,7 +752,7 @@ describe("item preview robustness", () => {
     await waitFor(() => expect(showButton.disabled).toBe(false));
     fireEvent.click(showButton);
     await act(async () => {
-      first.resolve(detailFor(1));
+      first.resolve(jsonResponse(detailFor(1)));
     });
     const solution = await screen.findByTestId("solution");
     expect(solution.textContent).toContain("SYNTH-FINAL-2");
@@ -691,49 +761,66 @@ describe("item preview robustness", () => {
 
   it("shows a per-item error and clears it after a later successful open", async () => {
     await openPreview();
-    mocked.getItemPreview.mockRejectedValueOnce(new Error("SYNTH boom"));
+    handlers.getItemPreview.mockImplementationOnce(() => jsonResponse({ detail: "SYNTH boom" }, 500));
     fireEvent.click(screen.getByText("SYNTH stem 1.1"));
-    expect((await screen.findByText("SYNTH boom"))).toBeTruthy();
-    mocked.getItemPreview.mockResolvedValueOnce(detailFor(2));
+    expect(await screen.findByText("SYNTH boom")).toBeTruthy();
+    handlers.getItemPreview.mockImplementationOnce(() => jsonResponse(detailFor(2)));
     fireEvent.click(screen.getByText("SYNTH stem 1.2"));
     await waitFor(() => expect(screen.queryByText("SYNTH boom")).toBeNull());
   });
 
   it("applies only the latest item list when the chapter changes quickly", async () => {
     await openPreview();
-    const slow = deferred<{ items: PreviewItem[]; total: number; limit: number; offset: number }>();
-    mocked.listSourceItems.mockReset();
-    mocked.listSourceItems
+    const slow = deferred<Response>();
+    handlers.listItems.mockReset();
+    handlers.listItems
       .mockImplementationOnce(() => slow.promise)
-      .mockResolvedValueOnce({ items: [{ ...item, item_id: "item-9", number_label: "9.9", stem: "SYNTH latest" }], total: 1, limit: 10, offset: 0 });
+      .mockImplementationOnce(() =>
+        jsonResponse({
+          items: [{ ...item, item_id: "item-9", number_label: "9.9", stem: "SYNTH latest" }],
+          total: 1,
+          limit: 10,
+          offset: 0,
+        } satisfies ItemPage),
+      );
     await screen.findByRole("option", { name: "SYNTH chapter 1" });
     const select = screen.getByLabelText("Chapter");
     fireEvent.change(select, { target: { value: "ch01" } });
     fireEvent.change(select, { target: { value: (select as HTMLSelectElement).options[0].value } });
     await screen.findByText("SYNTH latest");
     await act(async () => {
-      slow.resolve({ items: [{ ...item, item_id: "item-8", number_label: "8.8", stem: "SYNTH stale" }], total: 1, limit: 10, offset: 0 });
+      slow.resolve(
+        jsonResponse({
+          items: [{ ...item, item_id: "item-8", number_label: "8.8", stem: "SYNTH stale" }],
+          total: 1,
+          limit: 10,
+          offset: 0,
+        } satisfies ItemPage),
+      );
     });
     expect(screen.queryByText("SYNTH stale")).toBeNull();
     expect(screen.getByText("SYNTH latest")).toBeTruthy();
   });
 
   it("can filter to items that have no chapter", async () => {
-    mocked.getSourceStats.mockResolvedValue({ ...stats, chapters: [{ chapter_key: "", chapter_label: "", count: 1 }, ...stats.chapters] });
+    handlers.getStats.mockImplementation(() =>
+      jsonResponse({ ...stats, chapters: [{ chapter_key: "", chapter_label: "", count: 1 }, ...stats.chapters] }),
+    );
     await openPreview();
     await screen.findByRole("option", { name: "(no chapter)" });
-    mocked.listSourceItems.mockClear();
+    handlers.listItems.mockClear();
     fireEvent.change(screen.getByLabelText("Chapter"), { target: { value: "::none" } });
-    await waitFor(() => expect(mocked.listSourceItems).toHaveBeenCalled());
-    expect(mocked.listSourceItems.mock.calls[0][1]).toMatchObject({ chapterKey: "" });
+    await waitFor(() => expect(handlers.listItems).toHaveBeenCalled());
+    const req = handlers.listItems.mock.calls[0][1];
+    expect(req.searchParams.get("chapter_key")).toBe("");
   });
 });
 
 describe("page resilience", () => {
   it("does not carry an error from the list into a source's detail", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
-    mocked.setSourceEnabled.mockRejectedValue(new Error("SYNTH toggle failed"));
-    render(<QuestionSourcesPage />);
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
+    handlers.setEnabled.mockImplementation(() => jsonResponse({ detail: "SYNTH toggle failed" }, 500));
+    renderPage();
     fireEvent.click((await screen.findAllByRole("switch"))[0]);
     expect(await screen.findByText("SYNTH toggle failed")).toBeTruthy();
     fireEvent.click(screen.getByText("SYNTH source A"));
@@ -744,9 +831,13 @@ describe("page resilience", () => {
   });
 
   it("opens a new source even when reloading the list fails", async () => {
-    mocked.listSources.mockResolvedValueOnce([source()]).mockRejectedValue(new Error("SYNTH reload failed"));
-    mocked.createSource.mockResolvedValue(source({ source_id: "synth-new", name: "SYNTH new", item_count: 0 }));
-    render(<QuestionSourcesPage />);
+    handlers.listSources
+      .mockImplementationOnce(() => jsonResponse({ sources: [source()] }))
+      .mockImplementation(() => jsonResponse({ detail: "SYNTH reload failed" }, 500));
+    handlers.createSource.mockImplementation(() =>
+      jsonResponse({ source: source({ source_id: "synth-new", name: "SYNTH new", item_count: 0 }) }),
+    );
+    renderPage();
     fireEvent.click(await screen.findByText("Register source"));
     await fillNewSource("SYNTH new");
     fireEvent.click(screen.getByText("Save"));
@@ -755,8 +846,10 @@ describe("page resilience", () => {
   });
 
   it("offers a retry when the list fails to load", async () => {
-    mocked.listSources.mockRejectedValueOnce(new Error("SYNTH list down")).mockResolvedValue([source()]);
-    render(<QuestionSourcesPage />);
+    handlers.listSources
+      .mockImplementationOnce(() => jsonResponse({ detail: "SYNTH list down" }, 500))
+      .mockImplementation(() => jsonResponse({ sources: [source()] }));
+    renderPage();
     expect(await screen.findByText("SYNTH list down")).toBeTruthy();
     expect(screen.queryByTestId("empty-state")).toBeNull();
     fireEvent.click(screen.getByText("Retry"));
@@ -765,39 +858,43 @@ describe("page resilience", () => {
   });
 
   it("offers a retry when a source's numbers fail to load", async () => {
-    mocked.listSources.mockResolvedValue([source()]);
-    mocked.getSourceStats.mockRejectedValueOnce(new Error("SYNTH stats down"));
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
+    handlers.getStats
+      .mockImplementationOnce(() => jsonResponse({ detail: "SYNTH stats down" }, 500))
+      .mockImplementation(() => jsonResponse(stats));
     nav.go("/admin/question-sources?source=synth-a");
-    render(<QuestionSourcesPage />);
+    renderPage();
     expect(await screen.findByText("SYNTH stats down")).toBeTruthy();
     fireEvent.click(screen.getByText("Retry"));
     expect(await screen.findByTestId("source-stats")).toBeTruthy();
   });
 
   it("shows an error instead of an endless skeleton when the auth check rejects", async () => {
-    authStatus.fn = async () => {
-      throw new Error("SYNTH auth down");
-    };
-    mocked.listSources.mockResolvedValue([]);
-    render(<QuestionSourcesPage />);
+    vi.spyOn(auth, "fetchAuthStatus").mockRejectedValueOnce(new Error("SYNTH auth down"));
+    handlers.listSources.mockImplementation(() => jsonResponse({ sources: [] }));
+    renderPage();
     expect(await screen.findByText("SYNTH auth down")).toBeTruthy();
   });
 
   it("opens the editor on the answer pages when the 待核对 badge is clicked", async () => {
     // Answer pages the importer detected with low confidence are what the badge is for.
-    mocked.listSources.mockResolvedValue([
-      source({
-        kb_name: "synth-kb",
-        document_key: "synth-book-a.pdf",
-        exercises_include_answers: true,
-        answer_page_index_ranges: [[311, 339]],
-        answer_page_origin: "auto",
-        answer_page_confidence: 0.4,
+    handlers.listSources.mockImplementation(() =>
+      jsonResponse({
+        sources: [
+          source({
+            kb_name: "synth-kb",
+            document_key: "synth-book-a.pdf",
+            exercises_include_answers: true,
+            answer_page_index_ranges: [[311, 339]],
+            answer_page_origin: "auto",
+            answer_page_confidence: 0.4,
+          }),
+        ],
       }),
-    ]);
-    render(<QuestionSourcesPage />);
+    );
+    renderPage();
     fireEvent.click(await screen.findByRole("button", { name: /Needs review/ }));
-    expect((await screen.findByLabelText("Answer range 1 first page") as HTMLInputElement).value).toBe("312");
+    expect(((await screen.findByLabelText("Answer range 1 first page")) as HTMLInputElement).value).toBe("312");
   });
 
   it("keeps the dialog open on backdrop click or Escape after typing, and closes it when pristine", async () => {
@@ -815,7 +912,7 @@ describe("page resilience", () => {
   });
 
   it("shows authors from listLibraryBooks in the book picker without falling back to kb_name", async () => {
-    mocked.listLibraryBooks.mockResolvedValue([
+    handlers.books = [
       {
         kb_name: "synth-kb-1",
         document_key: "alg-1.pdf",
@@ -832,7 +929,7 @@ describe("page resilience", () => {
         authors: [],
         authors_et_al: false,
       },
-    ]);
+    ];
     render(<SourceFormDialog open source={null} busy={false} error="" onSubmit={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getAllByText("Choose a book")[0]);
     const results = await screen.findByTestId("book-picker-results");

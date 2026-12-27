@@ -3,37 +3,20 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import AdminUsersPage from "@/app/(admin)/admin/users/page";
 import UserDetailPage from "@/features/multi-user/components/UserDetailPage";
 import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
+import { SettingsProvider } from "@/features/settings/store/SettingsStore";
+import { UiSettingsProvider } from "@/features/settings/store/UiSettingsProvider";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
-
-const h = vi.hoisted(() => ({
-  users: [] as Record<string, unknown>[],
-  resources: null as Record<string, unknown> | null,
-  grant: null as Record<string, unknown> | null,
-  book: null as Record<string, unknown> | null,
-  role: "admin",
-  username: "admin",
-}));
-
-const spies = vi.hoisted(() => ({
-  createUser: vi.fn(),
-  setUserRole: vi.fn(),
-  deleteUser: vi.fn(),
-  deleteUsers: vi.fn(),
-  importUsers: vi.fn(),
-  resetUserPassword: vi.fn(),
-  fetchAdminResources: vi.fn(),
-  fetchUserGrant: vi.fn(),
-  saveUserGrant: vi.fn(),
-  fetchDefaultGrant: vi.fn(),
-  saveDefaultGrant: vi.fn(),
-  resetUserGrant: vi.fn(),
-
-
-}));
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 
@@ -42,79 +25,48 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/users",
 }));
 
-vi.mock("next/link", () => ({
-  default: ({ children, href, ...props }: { children: React.ReactNode; href: string; [key: string]: unknown }) => (
-    <a href={href} {...props}>{children}</a>
-  ),
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: async () => ({ authenticated: true, role: h.role, username: h.username }),
-  invalidateAuthStatusCache: vi.fn(),
-}));
-
-vi.mock("@/lib/admin-api", () => ({
-  listUsers: async () => [...h.users],
-  createUser: (...args: unknown[]) => spies.createUser(...args),
-  setUserRole: (...args: unknown[]) => spies.setUserRole(...args),
-  deleteUser: (...args: unknown[]) => spies.deleteUser(...args),
-  deleteUsers: (...args: unknown[]) => spies.deleteUsers(...args),
-  importUsers: (...args: unknown[]) => spies.importUsers(...args),
-  resetUserPassword: (...args: unknown[]) => spies.resetUserPassword(...args),
-}));
-
-vi.mock("@/features/multi-user/api", () => ({
-  fetchAdminResources: (...args: unknown[]) => spies.fetchAdminResources(...args),
-  fetchUserGrant: (...args: unknown[]) => spies.fetchUserGrant(...args),
-  saveUserGrant: (...args: unknown[]) => spies.saveUserGrant(...args),
-  fetchDefaultGrant: (...args: unknown[]) => spies.fetchDefaultGrant(...args),
-  saveDefaultGrant: (...args: unknown[]) => spies.saveDefaultGrant(...args),
-  resetUserGrant: (...args: unknown[]) => spies.resetUserGrant(...args),
-
-
-
-}));
-
-
-
-// The appearance section reads the UI settings slice; stub it for the caption test.
-vi.mock("@/features/settings/store", () => ({
-  useUiSettings: () => ({
-    contentFontScale: 100,
-    contentLineSpacing: "normal",
-    updateContentFontScale: vi.fn(),
-    updateContentLineSpacing: vi.fn(),
-    resetLearningText: vi.fn(),
-    codeBlockTheme: "oneDark",
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-    updateCodeBlockTheme: vi.fn(),
-    updateCodeBlockShowLineNumbers: vi.fn(),
-    updateCodeBlockWrapLongLines: vi.fn(),
-  }),
-}));
 vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="code-preview" /> }));
+
+let users: Record<string, unknown>[] = [];
+let resources: Record<string, unknown> | null = null;
+let grant: Record<string, unknown> | null = null;
+let role = "admin";
+let username = "admin";
+let failSetRole = false;
+let grantFetch403 = false;
+let calls: RecordedFetch[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.role = "admin";
-  h.username = "admin";
-  h.users = [
+  invalidateAuthStatusCache();
+  role = "admin";
+  username = "admin";
+  failSetRole = false;
+  grantFetch403 = false;
+  users = [
     { id: "u1", username: "learner", display_name: "李雷", role: "user", created_at: "2026-01-01T00:00:00Z", avatar: "" },
     { id: "u2", username: "bob", display_name: null, role: "user", created_at: "2026-01-02T00:00:00Z", avatar: "" },
     { id: "u3", username: "admin", display_name: null, role: "admin", created_at: "2026-01-03T00:00:00Z", avatar: "" },
   ];
-  h.resources = {
-    models: { llm: [{ profile_id: "p1", name: "Provider 1", models: [
-      { model_id: "m1", name: "Model 1", model: "m1" },
-      { model_id: "m2", name: "Model 2", model: "m2" },
-    ] }] },
+  resources = {
+    models: {
+      llm: [
+        {
+          profile_id: "p1",
+          name: "Provider 1",
+          models: [
+            { model_id: "m1", name: "Model 1", model: "m1" },
+            { model_id: "m2", name: "Model 2", model: "m2" },
+          ],
+        },
+      ],
+    },
     knowledge_bases: [],
     skills: [{ name: "alpha" }, { name: "beta" }],
     tools: [{ name: "web_search" }, { name: "reason" }],
     mcp_tools: [{ name: "svc.tool", provider_id: "svc" }],
   };
-  h.grant = {
+  grant = {
     version: 2,
     user_id: "u1",
     models: { llm: [{ profile_id: "p1", model_ids: ["m1"], source: "admin" }] },
@@ -124,29 +76,68 @@ beforeEach(() => {
     mcp_tools: null,
     exec_enabled: null,
   };
-  h.book = { create: true, default: "none", books: {} };
-  spies.createUser.mockResolvedValue({ user_id: "u_new", username: "new", role: "user", is_admin: false });
-  spies.setUserRole.mockResolvedValue(undefined);
-  spies.deleteUser.mockResolvedValue(undefined);
-  spies.resetUserPassword.mockResolvedValue(undefined);
-  spies.fetchAdminResources.mockImplementation(async () => h.resources);
-  spies.fetchUserGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    uses_default_grant: false,
-  }));
-  spies.saveUserGrant.mockImplementation(async (_id: string, grant: unknown) => grant);
-  spies.fetchDefaultGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    configured: false,
-  }));
-  spies.saveDefaultGrant.mockImplementation(async (grant: unknown) => ({
-    grant,
-    configured: true,
-  }));
-  spies.resetUserGrant.mockImplementation(async () => ({
-    grant: structuredClone(h.grant),
-    uses_default_grant: true,
-    removed: true,
+
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: true, authenticated: true, role, username });
+    }
+    if (req.pathname === "/api/auth/users" && req.method === "GET") {
+      return jsonResponse([...users]);
+    }
+    if (req.pathname === "/api/auth/users" && req.method === "POST") {
+      return jsonResponse({ user_id: "u_new", username: "new", role: "user", is_admin: false });
+    }
+    if (req.pathname.match(/^\/api\/auth\/users\/[^/]+\/role$/) && req.method === "PUT") {
+      if (failSetRole) {
+        failSetRole = false;
+        return jsonResponse({ detail: "role backend down" }, 500);
+      }
+      return jsonResponse({ ok: true });
+    }
+    if (req.pathname === "/api/multi-user/admin/resources" && req.method === "GET") {
+      return jsonResponse(resources);
+    }
+    if (req.pathname.match(/^\/api\/multi-user\/users\/[^/]+\/grants$/)) {
+      if (req.method === "GET") {
+        if (grantFetch403) {
+          grantFetch403 = false;
+          return jsonResponse(
+            { detail: "Admin users use the main workspace and cannot receive assignments." },
+            403,
+          );
+        }
+        return jsonResponse({
+          grant: structuredClone(grant),
+          uses_default_grant: false,
+        });
+      }
+      if (req.method === "PUT") {
+        const body = req.json() as { grant: Record<string, unknown> };
+        return jsonResponse({ grant: body.grant });
+      }
+      if (req.method === "DELETE") {
+        return jsonResponse({
+          grant: structuredClone(grant),
+          uses_default_grant: true,
+          removed: true,
+        });
+      }
+    }
+    if (req.pathname === "/api/settings" && req.method === "GET") {
+      return jsonResponse({
+        ui: {
+          theme: "system",
+          language: "en",
+          response_language: "en",
+          code_block_theme: "github-dark",
+          code_block_show_line_numbers: false,
+          code_block_wrap_long_lines: false,
+          content_font_scale: 100,
+          content_line_spacing: "normal",
+        },
+      });
+    }
+    return undefined;
   }));
 });
 
@@ -181,7 +172,7 @@ describe("the user list", () => {
     const addButton = screen.getByRole("button", { name: "Add user" });
     expect(importButton.parentElement).toBe(addButton.parentElement);
     // The only ⋯ menus left are the per-row ones.
-    expect(screen.getAllByRole("button", { name: "More actions" })).toHaveLength(h.users.length);
+    expect(screen.getAllByRole("button", { name: "More actions" })).toHaveLength(users.length);
     fireEvent.click(importButton);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Import users" })).toBeInTheDocument();
@@ -195,8 +186,26 @@ describe("the user list", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
     fireEvent.click(screen.getByRole("button", { name: "Administrator" }));
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(spies.createUser).toHaveBeenCalledWith("new", "password123", ""));
-    await waitFor(() => expect(spies.setUserRole).toHaveBeenCalledWith("new", "admin"));
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.pathname === "/api/auth/users" && c.method === "POST"),
+      ).toBe(true),
+    );
+    const createCall = calls.find(
+      (c) => c.pathname === "/api/auth/users" && c.method === "POST",
+    )!;
+    expect(createCall.json()).toEqual({ username: "new", password: "password123" });
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.pathname === "/api/auth/users/new/role" && c.method === "PUT",
+        ),
+      ).toBe(true),
+    );
+    const roleCall = calls.find(
+      (c) => c.pathname === "/api/auth/users/new/role" && c.method === "PUT",
+    )!;
+    expect(roleCall.json()).toEqual({ role: "admin" });
   });
 
   it("creates a regular user without calling set-role when User is chosen", async () => {
@@ -206,12 +215,18 @@ describe("the user list", () => {
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "new" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(spies.createUser).toHaveBeenCalled());
-    expect(spies.setUserRole).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.pathname === "/api/auth/users" && c.method === "POST"),
+      ).toBe(true),
+    );
+    expect(
+      calls.some((c) => c.pathname.endsWith("/role") && c.method === "PUT"),
+    ).toBe(false);
   });
 
   it("reports a set-role failure and leaves the account a regular user", async () => {
-    spies.setUserRole.mockRejectedValueOnce(new Error("role backend down"));
+    failSetRole = true;
     await renderUi(<AdminUsersPage />);
     await screen.findByText("李雷");
     fireEvent.click(screen.getByRole("button", { name: "Add user" }));
@@ -219,7 +234,11 @@ describe("the user list", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password123" } });
     fireEvent.click(screen.getByRole("button", { name: "Administrator" }));
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(spies.createUser).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.pathname === "/api/auth/users" && c.method === "POST"),
+      ).toBe(true),
+    );
     expect(await screen.findByText(/It remains a regular user/)).toBeTruthy();
   });
 });
@@ -235,7 +254,11 @@ describe("the user detail page", () => {
     // The five access rows and the account/books sections are present.
     expect(screen.getByRole("heading", { name: "Access" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Account" })).toBeTruthy();
-    expect(spies.fetchUserGrant).toHaveBeenCalledWith("u1");
+    expect(
+      calls.some(
+        (c) => c.pathname === "/api/multi-user/users/u1/grants" && c.method === "GET",
+      ),
+    ).toBe(true);
   });
 
   it("shows the localized workspace note for an admin account and never requests access", async () => {
@@ -246,20 +269,19 @@ describe("the user detail page", () => {
         "Administrators use the main workspace; access permissions are not needed.",
       ),
     ).toBeTruthy();
-    expect(spies.fetchAdminResources).not.toHaveBeenCalled();
-    expect(spies.fetchUserGrant).not.toHaveBeenCalled();
+    expect(
+      calls.some((c) => c.pathname === "/api/multi-user/admin/resources"),
+    ).toBe(false);
+    expect(
+      calls.some((c) => c.pathname.startsWith("/api/multi-user/users/")),
+    ).toBe(false);
     expect(screen.queryByText("May create personal books")).toBeNull();
     expect(screen.queryByText("New shared books default to")).toBeNull();
     expect(screen.queryByText("Failed to load grants")).toBeNull();
   });
 
   it("uses the same note instead of the backend English when grants return 403", async () => {
-    spies.fetchUserGrant.mockRejectedValueOnce(
-      Object.assign(
-        new Error("Admin users use the main workspace and cannot receive assignments."),
-        { status: 403 },
-      ),
-    );
+    grantFetch403 = true;
     await renderUi(<UserDetailPage userId="u1" />);
     await screen.findByText("李雷");
     expect(
@@ -280,9 +302,21 @@ describe("the user detail page", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Change role",
     });
-    expect(spies.setUserRole).not.toHaveBeenCalled();
+    expect(
+      calls.some((c) => c.pathname.endsWith("/role") && c.method === "PUT"),
+    ).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Change" }));
-    await waitFor(() => expect(spies.setUserRole).toHaveBeenCalledWith("learner", "admin"));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.pathname === "/api/auth/users/learner/role" && c.method === "PUT",
+        ),
+      ).toBe(true),
+    );
+    const roleCall = calls.find(
+      (c) => c.pathname === "/api/auth/users/learner/role" && c.method === "PUT",
+    )!;
+    expect(roleCall.json()).toEqual({ role: "admin" });
   });
 
   it("saves only the edited access section", async () => {
@@ -294,19 +328,29 @@ describe("the user detail page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Models" });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Model 2/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(spies.saveUserGrant).toHaveBeenCalledTimes(1));
-    const [, saved] = spies.saveUserGrant.mock.calls[0] as [string, Record<string, unknown>];
+    const saveCalls = () =>
+      calls.filter(
+        (c) => c.pathname === "/api/multi-user/users/u1/grants" && c.method === "PUT",
+      );
+    await waitFor(() => expect(saveCalls()).toHaveLength(1));
+    const saved = (saveCalls()[0].json() as { grant: Record<string, unknown> }).grant;
     expect((saved.models as { llm: Array<{ model_ids: string[] }> }).llm[0].model_ids).toEqual(["m1", "m2"]);
     expect(saved.skills).toEqual([]);
     expect(saved.enabled_tools).toBeNull();
   });
-
-
 });
 
 describe("the appearance page", () => {
   it("has no explanatory caption under the title", async () => {
-    await renderUi(<AppearanceSettingsSection />);
+    await renderUi(
+      <AppShellTestProvider>
+        <SettingsProvider>
+          <UiSettingsProvider>
+            <AppearanceSettingsSection />
+          </UiSettingsProvider>
+        </SettingsProvider>
+      </AppShellTestProvider>,
+    );
     expect(screen.getByRole("heading", { name: "Appearance" })).toBeTruthy();
     expect(
       screen.queryByText(/Customize the visual theme, learning text, and code blocks/),
