@@ -773,3 +773,136 @@ def test_a_failure_while_rewriting_leaves_the_file_as_it_was_and_a_rerun_finishe
     for path in files:
         assert path.read_bytes() != before[path], path
         assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
+
+
+def _set_defaults(root: Path, defaults: object) -> Path:
+    config_path = root / "kb_config.json"
+    config = _read_json(config_path) if config_path.exists() else {"knowledge_bases": {}}
+    _write_json(config_path, {**config, "defaults": defaults})
+    return config_path
+
+
+def _defaults(config_path: Path) -> object:
+    return _read_json(config_path)["defaults"]
+
+
+@pytest.fixture
+def old_defaults(data: Path) -> tuple[Path, Path, Path]:
+    """Defaults as production holds them, plus a root whose default engine was never set."""
+    admin = _set_defaults(
+        data / "knowledge_bases",
+        {
+            "rag_provider": "llamaindex",
+            "search_mode": "hybrid",
+            "provider_modes": {"lightrag": "mix", "kiwix": "full", OLD_ENGINE: "hybrid"},
+        },
+    )
+    user = _set_defaults(data / "user/u1/knowledge_bases", {"rag_provider": OLD_ENGINE})
+    unset = _set_defaults(data / "user/u2/knowledge_bases", {"rag_provider": None})
+    return admin, user, unset
+
+
+def test_defaults_lose_the_old_and_the_unknown_engine_names(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    admin, user, unset = old_defaults
+
+    assert migration.main([str(data)]) == 0
+
+    assert _defaults(admin) == {
+        "rag_provider": NEW_ENGINE,
+        "search_mode": "hybrid",
+        "provider_modes": {"kiwix": "full", NEW_ENGINE: "hybrid"},
+    }
+    assert _defaults(user) == {"rag_provider": NEW_ENGINE}
+    assert _defaults(unset) == {"rag_provider": None}
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        f"replaced the unknown default engine llamaindex -> {NEW_ENGINE} in {admin}; "
+        "--reverse does not restore it"
+    ) in lines
+    assert (
+        f"removed the unknown engine lightrag (mode 'mix') from provider_modes in {admin}; "
+        "--reverse does not restore it"
+    ) in lines
+    assert f"set the provider_modes key {OLD_ENGINE} -> {NEW_ENGINE} in {admin}" in lines
+    assert f"set the default engine {OLD_ENGINE} -> {NEW_ENGINE} in {user}" in lines
+    assert lines[-1] == "3 library roots migrated"
+    assert _old_names_left(data) == []
+
+
+def test_defaults_are_left_alone_by_a_second_run_and_a_dry_run(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    before = _snapshot(data)
+    assert migration.main([str(data), "--dry-run"]) == 0
+    assert _snapshot(data) == before
+    lines = capsys.readouterr().out.splitlines()
+    assert any("would replace the unknown default engine llamaindex" in line for line in lines)
+    assert all(line.startswith("would ") for line in lines[:-1]), lines
+
+    assert migration.main([str(data)]) == 0
+    after_first = _snapshot(data)
+    capsys.readouterr()
+    assert migration.main([str(data)]) == 0
+
+    assert _snapshot(data) == after_first
+    assert capsys.readouterr().out == "3 library roots migrated\n"
+
+
+def test_reverse_restores_the_renamed_defaults_but_not_the_unknown_ones(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    admin, user, unset = old_defaults
+    assert migration.main([str(data)]) == 0
+    capsys.readouterr()
+    # An engine only the earlier release knew, written after the migration, is its to read.
+    config = _read_json(admin)
+    config["defaults"]["provider_modes"]["lightrag"] = "local"
+    _write_json(admin, config)
+
+    assert migration.main([str(data), "--reverse"]) == 0
+
+    # The earlier release reads cheap_first as its default; llamaindex stays gone.
+    assert _defaults(admin) == {
+        "rag_provider": OLD_ENGINE,
+        "search_mode": "hybrid",
+        "provider_modes": {"kiwix": "full", OLD_ENGINE: "hybrid", "lightrag": "local"},
+    }
+    assert _defaults(user) == {"rag_provider": OLD_ENGINE}
+    assert _defaults(unset) == {"rag_provider": None}
+    printed = capsys.readouterr().out
+    assert "unknown" not in printed
+    assert f"set the default engine {NEW_ENGINE} -> {OLD_ENGINE} in {user}" in printed
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [
+        "not an object",
+        {"rag_provider": 5, "provider_modes": ["lightrag"]},
+        {"rag_provider": "  ", "provider_modes": {}},
+        {"rag_provider": "lightrag-server", "provider_modes": {"weknora": "mix"}},
+    ],
+    ids=["not-an-object", "odd-values", "blank", "known-engines"],
+)
+def test_defaults_of_another_shape_or_a_known_engine_keep_every_byte(
+    tmp_path: Path, defaults: object
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    config_path = _set_defaults(root, defaults)
+    before = config_path.read_bytes()
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+    assert migration.main([str(tmp_path / "data"), "--reverse"]) == 0
+
+    assert config_path.read_bytes() == before
+
+
+def test_a_root_without_libraries_still_has_its_defaults_renamed(tmp_path: Path) -> None:
+    config_path = tmp_path / "data" / "kb_config.json"
+    _write_json(config_path, {"defaults": {"rag_provider": OLD_ENGINE}})
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert _read_json(config_path) == {"defaults": {"rag_provider": NEW_ENGINE}}
