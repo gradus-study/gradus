@@ -10,27 +10,38 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import {
-  ComposerInput,
-  type ComposerInputHandle,
-} from "@/components/chat/home/ComposerInput";
-import MarkdownEditorImpl from "@/components/editor/MarkdownEditorImpl";
+import type { ComposerInputHandle } from "@/components/chat/home/ComposerInput";
 import { composerText, waitForComposerEditor } from "./helpers/composer-editor";
 
-const lazy = vi.hoisted(() => ({ ready: false }));
-vi.mock("@/components/editor/useLazyMarkdownEditor", () => ({
-  useLazyMarkdownEditor: () => ({
-    Editor: lazy.ready ? MarkdownEditorImpl : null,
-    status: lazy.ready ? "ready" : "loading",
-  }),
-}));
+// The editor chunk is the one thing held back: it arrives when a test says so,
+// and the composer's real loader takes it from there.
+let editorArrived: () => void = () => undefined;
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-beforeEach(() => {
-  lazy.ready = false;
+let ComposerInput: typeof import("@/components/chat/home/ComposerInput").ComposerInput;
+
+beforeEach(async () => {
+  // The loader keeps the editor once it has it; each test starts before the chunk.
+  vi.resetModules();
+  const arrived = new Promise<void>((resolve) => {
+    editorArrived = resolve;
+  });
+  vi.doMock("@/components/editor/MarkdownEditorImpl", async (importOriginal) => {
+    await arrived;
+    return importOriginal();
+  });
+  ({ ComposerInput } = await import("@/components/chat/home/ComposerInput"));
 });
+
+/** The editor chunk finishes downloading. */
+async function editorArrives() {
+  await act(async () => {
+    editorArrived();
+    await vi.dynamicImportSettled();
+  });
+}
 
 function mountComposer() {
   const ref = createRef<ComposerInputHandle>();
@@ -67,8 +78,10 @@ function mountComposer() {
     ref,
     onSend,
     onInputChange,
-    refresh: () =>
-      result.rerender(<ComposerInput {...props} placeholder="Loaded" />),
+    refresh: async () => {
+      await editorArrives();
+      result.rerender(<ComposerInput {...props} placeholder="Loaded" />);
+    },
   };
 }
 
@@ -84,12 +97,12 @@ it.each(["insertText", "insertFromComposition"])(
       inputType: "insertCompositionText",
       isComposing: true,
     });
-    fireEvent.keyDown(textarea, { key: "Enter" });
+    // The Enter that picks a candidate, while the text is still marked.
+    fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
     expect(onSend).not.toHaveBeenCalled();
 
     // The chunk arrives while WebKit still owns the marked text.
-    lazy.ready = true;
-    refresh();
+    await refresh();
     fireEvent.compositionEnd(textarea, { data: "汉字" });
     // Safari's confirming Enter may also arrive after compositionend.
     fireEvent.keyDown(textarea, { key: "Enter", isComposing: false });
@@ -189,7 +202,7 @@ it("resets a composition that loses focus before WebKit sends compositionend", a
   expect(onSend).toHaveBeenCalledExactlyOnceWith("汉字");
 });
 
-it("keeps a paused composition guarded past five seconds and commits final Chinese input", () => {
+it("keeps a paused composition guarded past five seconds and commits final Chinese input", async () => {
   vi.useFakeTimers();
   try {
     const { ref, refresh, onInputChange, onSend } = mountComposer();
@@ -200,8 +213,7 @@ it("keeps a paused composition guarded past five seconds and commits final Chine
       inputType: "insertCompositionText",
       isComposing: true,
     });
-    lazy.ready = true;
-    refresh();
+    await refresh();
     act(() => {
       vi.advanceTimersByTime(5001);
     });
@@ -254,7 +266,7 @@ it("recovers a lost compositionend from the next non-composing keydown", async (
 
 it.each(["keyCode", "which"])(
   "ignores a non-composing keydown with %s 229 while fallback composition is live",
-  (imeKeyCode) => {
+  async (imeKeyCode) => {
     vi.useFakeTimers();
     try {
       const { ref, refresh, onInputChange } = mountComposer();
@@ -267,8 +279,7 @@ it.each(["keyCode", "which"])(
         isComposing: true,
       });
       ref.current?.runAfterComposition(queuedAction);
-      lazy.ready = true;
-      refresh();
+      await refresh();
       fireEvent.keyDown(textarea, {
         key: "Enter",
         isComposing: false,
@@ -299,8 +310,7 @@ it("does not restore focus when the fallback lost focus before the lazy swap", a
   const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
   textarea.focus();
   fireEvent.compositionStart(textarea);
-  lazy.ready = true;
-  refresh();
+  await refresh();
   await act(async () => {
     textarea.blur();
     await new Promise((resolve) => setTimeout(resolve, 0));

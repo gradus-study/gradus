@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import HistorySessionPicker from "@/components/chat/HistorySessionPicker";
@@ -8,18 +9,6 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-vi.mock("@/components/common/PickerShell", () => ({
-  default: ({
-    open,
-    children,
-  }: {
-    open: boolean;
-    children: React.ReactNode;
-  }) => (open ? <div>{children}</div> : null),
-}));
-vi.mock("@/components/common/PickerHeader", () => ({
-  default: ({ title }: { title: string }) => <h2>{title}</h2>,
 }));
 vi.mock("@/lib/session-api", () => ({
   listSessions: vi.fn(async () => [

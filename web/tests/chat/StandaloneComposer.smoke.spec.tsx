@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
-import * as photoUpload from "@/core/composer/photos";
 import { invalidateClientCache } from "@/lib/client-cache";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 import { replaceComposerText } from "../helpers/composer-editor";
@@ -87,6 +86,39 @@ class UndecodableImage {
     queueMicrotask(() => this.onerror?.());
   }
 }
+
+/** A browser that can decode photos, and does so when a test says the work is done. */
+const decoder = { width: 800, height: 600, waiting: [] as Array<() => void> };
+class SlowImage {
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  naturalWidth = 0;
+  naturalHeight = 0;
+  set src(_url: string) {
+    decoder.waiting.push(() => {
+      this.naturalWidth = decoder.width;
+      this.naturalHeight = decoder.height;
+      this.onload?.();
+    });
+  }
+}
+/** The browser decodes what it was given, and redraws it into a canvas as a small JPEG. */
+function decodePhotos(width: number, height: number) {
+  Object.assign(decoder, { width, height, waiting: [] });
+  vi.stubGlobal("Image", SlowImage);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    fillRect: () => undefined,
+    drawImage: () => undefined,
+    getImageData: () => ({ data: new Uint8ClampedArray([0]) }),
+  } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) =>
+    done(new Blob(["small"], { type: "image/jpeg" })),
+  );
+}
+const decoded = () =>
+  act(async () => {
+    for (const done of decoder.waiting.splice(0)) done();
+  });
 
 class StubUploadRequest {
   upload: { onprogress?: (event: { loaded: number }) => void } = {};
@@ -188,7 +220,6 @@ describe("StandaloneComposer smoke", () => {
   });
 
   it("keeps the chosen files when the text answers the tutor's question", async () => {
-    vi.spyOn(photoUpload, "preparePhoto").mockImplementation(async (file) => file);
     const { send } = await mount({ isStreaming: true, awaitingUserReply: true });
     await act(async () => {
       pasteFiles(new File(["x"], "a.pdf", { type: "application/pdf" }));
@@ -202,11 +233,8 @@ describe("StandaloneComposer smoke", () => {
   it("applies the size limit to the redrawn photo and reports when it is ready", async () => {
     const huge = new File(["x"], "IMG_1.HEIC", { type: "image/heic" });
     Object.defineProperty(huge, "size", { value: 200 * 1024 * 1024 });
-    const small = new File(["small"], "IMG_1.jpg", { type: "image/jpeg" });
-    let finish!: (file: File) => void;
-    const prepare = vi
-      .spyOn(photoUpload, "preparePhoto")
-      .mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    // A large camera photo: redrawn at a size the server takes.
+    decodePhotos(4000, 3000);
     await mount();
 
     let pasteEvent!: Event;
@@ -214,11 +242,10 @@ describe("StandaloneComposer smoke", () => {
       pasteEvent = pasteFiles(huge);
     });
     expect(pasteEvent.defaultPrevented).toBe(true);
-    expect(prepare).toHaveBeenCalledWith(huge);
     expect(document.querySelector('[data-keep-page="true"]')).toBeInTheDocument();
     expect(attachmentNames()).toEqual([]);
 
-    await act(async () => finish(small));
+    await decoded();
     await waitFor(() => expect(attachmentNames()).toEqual(["IMG_1.jpg"]));
     expect(screen.queryByText(/exceeds|too large|cannot open/i)).toBeNull();
   });
@@ -230,14 +257,11 @@ describe("StandaloneComposer smoke", () => {
       Object.defineProperty(file, "size", { value: megabytes * MB });
       return file;
     };
+    // A JPEG the server reads as it is: the page only measures it, and keeps it unchanged.
     const photo = sized("photo.jpg", "image/jpeg", 40);
-    let finish!: () => void;
+    const finish = decoded;
     beforeEach(() => {
-      vi.spyOn(photoUpload, "preparePhoto").mockImplementation((file) =>
-        file.type === "image/jpeg"
-          ? new Promise((resolve) => (finish = () => resolve(file)))
-          : Promise.resolve(file),
-      );
+      decodePhotos(800, 600);
     });
     const documents = ["a", "b", "c", "d"].map((name) =>
       sized(`${name}.pdf`, "application/pdf", 45),
@@ -248,7 +272,7 @@ describe("StandaloneComposer smoke", () => {
       await act(async () => { pasteFiles(photo); });
       await act(async () => { pasteFiles(...documents); });
       await waitFor(() => expect(attachmentNames()).toHaveLength(4));
-      await act(async () => finish());
+      await finish();
       await waitFor(() => expect(screen.queryByText(/Preparing/)).toBeNull());
       expect(attachmentNames()).toEqual(["a.pdf", "b.pdf", "c.pdf", "d.pdf"]);
       expect(screen.getByText(/200 MB.*photo\.jpg/)).toBeInTheDocument();
@@ -262,7 +286,7 @@ describe("StandaloneComposer smoke", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Remove a.pdf" }));
       });
-      await act(async () => finish());
+      await finish();
       await waitFor(() =>
         expect(attachmentNames()).toEqual(["b.pdf", "c.pdf", "d.pdf", "photo.jpg"]),
       );
