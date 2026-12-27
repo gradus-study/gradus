@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { invalidateClientCache } from "@/lib/client-cache";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
-import { replaceComposerText } from "../helpers/composer-editor";
+import { replaceComposerText, waitForComposerEditor } from "../helpers/composer-editor";
 
 initI18n("en");
 
@@ -47,6 +47,9 @@ async function mount(
       />,
     );
   });
+  // The composer starts on a plain textarea and swaps in the editor when its chunk arrives. Arriving
+  // in the middle of a test, the swap leaves a moment with no text box at all.
+  await waitForComposerEditor();
 
   const send = async (content: string) => {
     const textbox = screen.getByRole("textbox");
