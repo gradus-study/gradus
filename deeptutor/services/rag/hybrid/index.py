@@ -10,6 +10,8 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+import threading
+import time
 from typing import Any
 import uuid
 
@@ -31,6 +33,16 @@ logger = logging.getLogger(__name__)
 MANIFEST = "bge_m3.manifest.json"
 DIMENSIONS = 1024
 _ARRAY_KEYS = ("codes", "ids", "parameters", "centroid", "list_order")
+#: The fingerprint of the database, kept beside it so that a new process need not read every
+#: passage again. It holds only while both database files are exactly as when it was written.
+FINGERPRINT_FILE = "bge_m3.fingerprint.json"
+#: File times advance in clock ticks, so a file written this shortly before its fingerprint was
+#: read could change again without a new time; such a fingerprint is not kept.
+SETTLED_NS = 2_000_000_000
+#: Loaded indexes kept in this process. Each holds only its open files, not its vectors.
+LOADED_INDEXES = 16
+_loading = threading.Lock()
+_load_locks: dict[Path, threading.Lock] = {}
 _legacy_backend_warning_emitted = False
 
 
@@ -83,13 +95,69 @@ def database_stamp(directory: Path) -> tuple[Any, ...]:
     return tuple(stamps)
 
 
-@lru_cache(maxsize=8)
-def _fingerprint(directory: Path, stamp: tuple[Any, ...]) -> str:
+def _read_fingerprint(directory: Path) -> str:
     connection = storage.connect_database(storage.database_path(directory), read_only=True)
     try:
         return fingerprint(connection)
     finally:
         connection.close()
+
+
+@lru_cache(maxsize=8)
+def _fingerprint(directory: Path, stamp: tuple[Any, ...]) -> str:
+    return _read_fingerprint(directory)
+
+
+def _file_state(directory: Path) -> list[list[int] | None]:
+    """Device, inode, size, modification and change time of the database and its log."""
+    database = storage.database_path(directory)
+    states: list[list[int] | None] = []
+    for path in (database, Path(str(database) + "-wal")):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            states.append(None)
+        else:
+            states.append(
+                [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+            )
+    return states
+
+
+def _kept_fingerprint(directory: Path) -> str:
+    """The database's fingerprint, read from ``FINGERPRINT_FILE`` while the files are unchanged.
+
+    Otherwise it is read from every passage and kept, unless a file changed shortly before or
+    while it was read. A damaged or unreadable file counts as none.
+
+    A change is seen by the files' change time, which nobody can set back, and by looking at the
+    files again after the kept fingerprint was read. What this cannot see: a file system whose
+    times are coarser than ``SETTLED_NS``, and a clock set back by more than that.
+    """
+    path = directory / FINGERPRINT_FILE
+    state = _file_state(directory)
+    try:
+        kept = json.loads(path.read_bytes())
+        if (
+            kept["files"] == state
+            and isinstance(kept["fingerprint"], str)
+            # A write between the first look and the read of the file must not pass.
+            and _file_state(directory) == state
+        ):
+            return kept["fingerprint"]
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, KeyError):
+        logger.warning("dense_fingerprint_file_unreadable")
+    started = time.time_ns()
+    value = _read_fingerprint(directory)
+    settled = all(item is None or max(item[3], item[4]) < started - SETTLED_NS for item in state)
+    if settled and _file_state(directory) == state:
+        try:
+            atomic_write_json(path, {"files": state, "fingerprint": value})
+        except OSError as exc:
+            logger.warning("dense_fingerprint_unsaved error=%s", type(exc).__name__)
+    return value
 
 
 def _scope_sql(row_scope: Any) -> tuple[list[str], list[Any]]:
@@ -227,7 +295,7 @@ class DenseIndex:
         return []
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=LOADED_INDEXES)
 def _load_numpy(
     directory: Path,
     manifest_bytes: bytes,
@@ -235,6 +303,7 @@ def _load_numpy(
     model: str,
     source_manifest_bytes: bytes = b"",
 ) -> DenseIndex:
+    """``stamp`` only keys this cache: a changed database is loaded and checked again."""
     manifest = json.loads(manifest_bytes)
     if manifest.get("source") == "native":
         # Native generations own their arrays and do not depend on rollback files.
@@ -255,7 +324,7 @@ def _load_numpy(
         or manifest.get("model") != model
         or manifest.get("dimensions") != DIMENSIONS
         or manifest.get("version") != directory.name
-        or manifest.get("fingerprint") != _fingerprint(directory, stamp)
+        or manifest.get("fingerprint") != _kept_fingerprint(directory)
     ):
         raise HybridUnavailable("dense_index_stale")
     if type(manifest.get("by_residual")) is not bool or manifest.get("quantizer") != "QT_8bit":
@@ -299,6 +368,12 @@ def _load_numpy(
     return DenseIndex(NumpySQ8(codes, parameters, centroid, list_order), ids, directory)
 
 
+def _load_lock(directory: Path) -> threading.Lock:
+    """One load of an index at a time, so a search and the preload never both read it."""
+    with _loading:
+        return _load_locks.setdefault(directory, threading.Lock())
+
+
 def load_index(directory: Path) -> DenseIndex:
     global _legacy_backend_warning_emitted
     directory = directory.resolve()
@@ -327,9 +402,11 @@ def load_index(directory: Path) -> DenseIndex:
                 source_manifest_bytes = (directory / MANIFEST).read_bytes()
         except FileNotFoundError:
             raise HybridUnavailable("dense_index_missing") from None
-        stamp = database_stamp(directory)
-        model = HybridConfig.from_env().embed_model
-        return _load_numpy(directory, manifest_bytes, stamp, model, source_manifest_bytes)
+        with _load_lock(directory):
+            # Taken after the wait: whoever waited finds the index the other loaded.
+            stamp = database_stamp(directory)
+            model = HybridConfig.from_env().embed_model
+            return _load_numpy(directory, manifest_bytes, stamp, model, source_manifest_bytes)
     except HybridUnavailable:
         raise
     except FileNotFoundError:
