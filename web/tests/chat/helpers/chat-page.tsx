@@ -85,12 +85,18 @@ export class UploadRequest {
   response: unknown = null;
   filename = "";
   aborted = false;
-  open(_method: string, url: string) {
-    this.filename = new URL(url, "http://localhost").searchParams.get("filename") ?? "file";
+  /** Anything but the upload endpoint is refused, as the server would. */
+  refused = false;
+  open(method: string, url: string) {
+    const target = new URL(url, "http://localhost");
+    this.refused = method !== "POST" || target.pathname !== "/files/uploads";
+    this.filename = target.searchParams.get("filename") ?? "file";
   }
   setRequestHeader() {}
   send() {
-    const work = server.upload?.(this.filename) ?? Promise.resolve(uploaded(this.filename));
+    const work = this.refused
+      ? Promise.reject(new Error("Not found"))
+      : server.upload?.(this.filename) ?? Promise.resolve(uploaded(this.filename));
     void work.then(
       (payload) => {
         if (this.aborted) return;
@@ -207,7 +213,7 @@ function answer(request: RecordedFetch): Answer | undefined {
   }
   if (pathname === "/api/settings/llm-options") return jsonResponse({ options: [], active: null });
   if (pathname === "/api/subagents/settings") return jsonResponse({ consult_budget: 3, backends: {} });
-  if (pathname === "/api/subagents/connections") return jsonResponse([]);
+  if (pathname === "/api/subagents/connections") return jsonResponse({ connections: [] });
   if (pathname === "/api/knowledge-bases/list") return server.knowledgeList();
   if (
     pathname.startsWith("/api/knowledge-bases/") &&

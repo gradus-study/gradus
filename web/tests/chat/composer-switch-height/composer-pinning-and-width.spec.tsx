@@ -132,6 +132,9 @@ describe("composer height and switch stability", () => {
     );
     const loadingEl = composerRef.current;
     const loadingClass = loadingEl?.className ?? "";
+    // Strings, not the element: the same node is updated in place.
+    const loadingWidth = loadingEl?.style.width;
+    const loadingMaxWidth = loadingEl?.style.maxWidth;
     expect(loadingClass).toContain("max-w-[960px]");
     expect(loadingClass).toContain("w-full");
     expect(loadingClass).toContain("mx-auto");
@@ -147,8 +150,8 @@ describe("composer height and switch stability", () => {
     );
     const loadedEl = composerRef.current;
     expect(loadedEl?.className).toBe(loadingClass);
-    expect(loadedEl?.style.width).toBe(loadingEl?.style.width);
-    expect(loadedEl?.style.maxWidth).toBe(loadingEl?.style.maxWidth);
+    expect(loadedEl?.style.width).toBe(loadingWidth);
+    expect(loadedEl?.style.maxWidth).toBe(loadingMaxWidth);
     expect(loadedEl?.style.transition).toBe("max-width 650ms cubic-bezier(0.16, 1, 0.3, 1)");
 
     view.unmount();
