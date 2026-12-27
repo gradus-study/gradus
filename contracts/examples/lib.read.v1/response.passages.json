@@ -1,0 +1,22 @@
+{
+  "document_keys": [],
+  "full_text": null,
+  "passages": [
+    {
+      "document_key": "document-synthetic",
+      "passage": {
+        "chunk_id": "chunk-synthetic-001",
+        "metadata": {
+          "kind": "theorem"
+        },
+        "ordinal": 0,
+        "page": "11",
+        "page_index": 10,
+        "section": "Synthetic section",
+        "text": "Synthetic passage about a fictional theorem."
+      }
+    }
+  ],
+  "schema_version": "lib.read.v1",
+  "visual_blocks": []
+}

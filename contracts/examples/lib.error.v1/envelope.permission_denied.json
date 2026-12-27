@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "permission_denied",
+    "message": "The caller cannot access this library."
+  }
+}

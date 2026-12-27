@@ -1,0 +1,24 @@
+{
+  "contract_versions": {
+    "add_document": "lib.add_document.v1",
+    "error": "lib.error.v1",
+    "read": "lib.read.v1",
+    "rebuild": "lib.rebuild.v1",
+    "remove_document": "lib.remove_document.v1",
+    "rerank": "lib.rerank.v1",
+    "search": "lib.search.v1",
+    "status": "lib.status.v1"
+  },
+  "libraries": [
+    {
+      "clipped_ratio": null,
+      "last_updated_at": null,
+      "library_id": "library-synthetic",
+      "operation_id": null,
+      "reason_code": "service_loading",
+      "vector_state": "loading"
+    }
+  ],
+  "schema_version": "lib.status.v1",
+  "service_state": "loading"
+}

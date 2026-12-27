@@ -1,0 +1,367 @@
+{
+  "$defs": {
+    "Degradation": {
+      "additionalProperties": false,
+      "description": "A per-library or per-stage degradation that did not make the service request fail.",
+      "properties": {
+        "behavior": {
+          "description": "Behavior applied to this request while preserving successful stages.",
+          "enum": [
+            "keyword_and_rerank",
+            "keyword_only",
+            "existing_vectors_and_keyword"
+          ],
+          "title": "Behavior",
+          "type": "string"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Affected library; null for a shared dependency.",
+          "title": "Library Id"
+        },
+        "reason_code": {
+          "description": "Stable reason code corresponding to the stated fallback behavior.",
+          "enum": [
+            "vector_index_missing",
+            "vector_index_corrupt",
+            "vector_model_mismatch",
+            "vector_service_unavailable",
+            "rerank_service_unavailable",
+            "service_loading"
+          ],
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "stage": {
+          "description": "Retrieval stage that degraded.",
+          "enum": [
+            "vector",
+            "rerank"
+          ],
+          "title": "Stage",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "stage",
+        "reason_code",
+        "behavior"
+      ],
+      "title": "Degradation",
+      "type": "object"
+    },
+    "PassageInput": {
+      "additionalProperties": false,
+      "description": "A parsed passage and its stable location, supplied by the backend.",
+      "properties": {
+        "chunk_id": {
+          "description": "Stable passage identifier within this library.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata such as passage kind; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Human-facing page label, independent of page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "page",
+        "section",
+        "ordinal",
+        "metadata"
+      ],
+      "title": "PassageInput",
+      "type": "object"
+    },
+    "RankedPassage": {
+      "additionalProperties": false,
+      "description": "A passage returned from retrieval with independent keyword and match scores.",
+      "properties": {
+        "document_key": {
+          "description": "Stable document identifier within the library.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "keyword_rank": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One-based full-text rank; null when not recalled by keyword search.",
+          "title": "Keyword Rank"
+        },
+        "library_id": {
+          "description": "Opaque identifier of the source library.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "match_score": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Reranker match score in [0, 1]; null only when reranking failed.",
+          "title": "Match Score"
+        },
+        "passage": {
+          "$ref": "#/$defs/PassageInput",
+          "description": "Passage text and source location."
+        },
+        "vector_rank": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One-based vector rank; null when vector retrieval did not return this passage.",
+          "title": "Vector Rank"
+        }
+      },
+      "required": [
+        "library_id",
+        "document_key",
+        "passage",
+        "keyword_rank",
+        "vector_rank",
+        "match_score"
+      ],
+      "title": "RankedPassage",
+      "type": "object"
+    },
+    "SearchRequest": {
+      "additionalProperties": false,
+      "description": "Search one or more explicitly named libraries and return ranked passages.",
+      "properties": {
+        "document_keys": {
+          "description": "Optional allow-list of documents; empty means all documents in the named libraries.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Document Keys",
+          "type": "array"
+        },
+        "exclude_chunk_ids": {
+          "description": "Passage identifiers excluded from results.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 500,
+          "title": "Exclude Chunk Ids",
+          "type": "array"
+        },
+        "library_ids": {
+          "description": "Opaque library identifiers selected and authorized by the backend.",
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^/\\\\]+$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Library Ids",
+          "type": "array"
+        },
+        "limit": {
+          "description": "Maximum number of ranked passages.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page_index_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive zero-based physical page upper bound.",
+          "title": "Page Index End"
+        },
+        "page_index_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive zero-based physical page lower bound.",
+          "title": "Page Index Start"
+        },
+        "query": {
+          "description": "Search text.",
+          "maxLength": 8000,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.search.v1",
+          "default": "lib.search.v1",
+          "description": "Identifies the exact search request/response contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_ids",
+        "query",
+        "limit"
+      ],
+      "title": "SearchRequest",
+      "type": "object"
+    },
+    "SearchResponse": {
+      "additionalProperties": false,
+      "description": "Ranked passages and explicit fallback diagnostics for each requested library.",
+      "properties": {
+        "degradations": {
+          "description": "Per-library/stage fallback details; empty when all requested stages succeeded.",
+          "items": {
+            "$ref": "#/$defs/Degradation"
+          },
+          "title": "Degradations",
+          "type": "array"
+        },
+        "results": {
+          "description": "Results in final relevance order.",
+          "items": {
+            "$ref": "#/$defs/RankedPassage"
+          },
+          "title": "Results",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.search.v1",
+          "default": "lib.search.v1",
+          "description": "Identifies the exact search request/response contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "results",
+        "degradations"
+      ],
+      "title": "SearchResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.search.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.search.v1",
+  "x-roles": {
+    "request": "SearchRequest",
+    "response": "SearchResponse"
+  }
+}

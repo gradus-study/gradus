@@ -1,6 +1,6 @@
-# 两个程序之间的接口
+# 程序之间的接口
 
-后端（`deeptutor/`）和讲解（`tutor/`）是同一个仓库里的两个程序，只经这里的接口来往，不互相导入代码。接口文件只有这一份，两边都从这里读。
+后端（`deeptutor/`）、讲解（`tutor/`）和资料库检索服务（`library_search_service/`）是同一个仓库里的三个程序，只经这里的接口来往，不互相导入代码。接口文件只有这一份，各端都从这里读。
 
 字段的类型、必填和长度以 schema 为准，本页不重复；这里写 schema 看不出来的：每个接口做什么、谁提供、谁来用、字段是什么意思、出错怎么办、怎么改。
 
@@ -35,6 +35,14 @@
 | `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
 | `dt.error.v1` | 上面这些查询出错时的格式 | 后端 | 讲解 |
+| `lib.search.v1` | 按库标识检索并返回排好的段 | 资料库检索服务 | 后端 |
+| `lib.rerank.v1` | 给已召回的段落精排 | 资料库检索服务 | 后端 |
+| `lib.add_document.v1` | 原子写入一本书和它的段落 | 资料库检索服务 | 后端 |
+| `lib.remove_document.v1` | 删除一本书或整个资料库 | 资料库检索服务 | 后端 |
+| `lib.rebuild.v1` | 手动重建一个库的向量索引 | 资料库检索服务 | 后端 |
+| `lib.status.v1` | 查询服务版本和每个库的向量状态 | 资料库检索服务 | 后端 |
+| `lib.read.v1` | 按段、按书读取全文索引内容和定位信息 | 资料库检索服务 | 后端 |
+| `lib.error.v1` | 资料库检索服务错误格式 | 资料库检索服务 | 后端 |
 
 还没有提供服务的草案有三个：`dt.retrieval.v3`、`dt.book_bibliography.v1`、`dt.session_source.v2`，见[草案](#草案)。
 
@@ -74,6 +82,32 @@
 | 500 | `retrieval_failed`、`session_source_failed`、`learning_record_failed`、`about_me_failed` | 意外出错 |
 
 讲解不能把出错当成“没有材料”。请求本身有效、只是没查成时，不走这张表，由找材料和读全文各自的结论说明。
+
+### 后端向资料库检索服务查询
+
+资料库检索服务是证据块内的独立程序。所有请求发到 `/internal/lib/<operation>`，使用 HTTP POST 和 `Authorization: Bearer <LIBRARY_SEARCH_TOKEN>`。服务只识别由后端提供的不透明 `library_id`；它不接收文件路径、不读取用户身份，也不代替后端判断权限。后端须在调用前完成授权。服务不对公网开放。
+
+| 路径 | 接口 | 做什么 |
+|---|---|---|
+| `/internal/lib/search` | `lib.search.v1` | 对显式给出的库、文档和页范围做全文/向量召回、合并和精排；返回最终顺序、来源定位、匹配分和逐库降级 |
+| `/internal/lib/rerank` | `lib.rerank.v1` | 只精排后端给出的候选段；不执行召回 |
+| `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
+| `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除整个库及其全部段落和向量 |
+| `/internal/lib/rebuild` | `lib.rebuild.v1` | 接受管理员发起的整库向量重建；检索在重建时继续使用现有可用向量 |
+| `/internal/lib/status` | `lib.status.v1` | 返回每个 `lib.*` 操作的精确接口版本，以及每个库的向量状态、原因、更新时间和量化截断比例 |
+| `/internal/lib/read` | `lib.read.v1` | 按段号读取段及相邻段、按文档列段、读取完整解析文字、读取图表/定位块或列出库内文档 |
+
+正常检索中的向量或精排故障不返回 HTTP 错误，而在 `degradations` 明确说明应用了什么行为：向量缺失、损坏、模型不符、向量服务不可用或正在载入时，仍用关键词召回并尝试精排；精排单独失败时保留关键词顺序，`match_score` 为空。加书成功不等待向量补算。服务本身无法完成请求则返回非 2xx 的 `lib.error.v1`，后端把它当作“没查成”，不能转成“没有材料”，也不能触发网页补搜。
+
+| HTTP 状态 | `code` | 什么时候 |
+|---|---|---|
+| 400 | `bad_request`、`unsupported_schema_version` | 字段无效或客户端/服务接口版本不匹配 |
+| 401 | `unauthorized` | Bearer 令牌缺失或无效 |
+| 403 | `permission_denied` | 后端调用身份无权执行该操作 |
+| 404 | `library_not_found`、`document_not_found` | 指定库或资料不存在 |
+| 409 | `service_loading`、`operation_conflict` | 请求要求的操作在载入中不可执行，或与当前写入/重建冲突 |
+| 503 | `vector_unavailable`、`reranker_unavailable`、`storage_unavailable` | 对应硬依赖不可用，且本次操作不能按契约降级完成 |
+| 500 | `internal_error` | 未归类的服务内部故障 |
 
 ### 找材料
 

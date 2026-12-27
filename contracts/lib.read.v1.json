@@ -1,0 +1,388 @@
+{
+  "$defs": {
+    "FigureInput": {
+      "additionalProperties": false,
+      "description": "A figure/table reference associated with an indexed passage.",
+      "properties": {
+        "asset_id": {
+          "description": "Stable visual asset identifier.",
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identifier of the source layout block, when known.",
+          "title": "Block Id"
+        },
+        "block_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Text of the layout block associated with the visual.",
+          "title": "Block Text"
+        },
+        "caption": {
+          "description": "Extracted figure or table caption.",
+          "title": "Caption",
+          "type": "string"
+        },
+        "chunk_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Passage identifier associated with this figure or table, when available.",
+          "title": "Chunk Id"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Human-facing page label, when known.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index, when known.",
+          "title": "Page Index"
+        }
+      },
+      "required": [
+        "asset_id",
+        "chunk_id",
+        "caption",
+        "page_index",
+        "page",
+        "block_id",
+        "block_text"
+      ],
+      "title": "FigureInput",
+      "type": "object"
+    },
+    "PassageInput": {
+      "additionalProperties": false,
+      "description": "A parsed passage and its stable location, supplied by the backend.",
+      "properties": {
+        "chunk_id": {
+          "description": "Stable passage identifier within this library.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata such as passage kind; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Human-facing page label, independent of page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "page",
+        "section",
+        "ordinal",
+        "metadata"
+      ],
+      "title": "PassageInput",
+      "type": "object"
+    },
+    "ReadPassage": {
+      "additionalProperties": false,
+      "description": "Stored passage with its source location.",
+      "properties": {
+        "document_key": {
+          "description": "Stable document identifier within the library.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "passage": {
+          "$ref": "#/$defs/PassageInput",
+          "description": "Stored passage content and location."
+        }
+      },
+      "required": [
+        "document_key",
+        "passage"
+      ],
+      "title": "ReadPassage",
+      "type": "object"
+    },
+    "ReadRequest": {
+      "additionalProperties": false,
+      "description": "Read stored passages, document passages, figures, or the library document catalog.",
+      "properties": {
+        "chunk_ids": {
+          "description": "Passage ids for kind=passages, in requested order.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Chunk Ids",
+          "type": "array"
+        },
+        "document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document key for document_passages, document_text, visual_blocks, or a scoped passage lookup.",
+          "title": "Document Key"
+        },
+        "include_adjacent": {
+          "default": false,
+          "description": "For passages, include the immediate previous and next passage for each id.",
+          "title": "Include Adjacent",
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "Select a passage lookup, document listing, visual/layout lookup, or library document catalog.",
+          "enum": [
+            "passages",
+            "document_passages",
+            "document_text",
+            "visual_blocks",
+            "documents"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "library_id": {
+          "description": "Opaque library identifier; never a filesystem path.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "default": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "start_ordinal": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "First passage order for document_passages, inclusive.",
+          "title": "Start Ordinal"
+        }
+      },
+      "required": [
+        "library_id",
+        "kind",
+        "document_key",
+        "start_ordinal",
+        "limit"
+      ],
+      "title": "ReadRequest",
+      "type": "object"
+    },
+    "ReadResponse": {
+      "additionalProperties": false,
+      "description": "Typed rows for the requested read operation.",
+      "properties": {
+        "document_keys": {
+          "description": "Document keys for documents reads.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Document Keys",
+          "type": "array"
+        },
+        "full_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Complete stored parsed text for document_text reads; null for other read kinds.",
+          "title": "Full Text"
+        },
+        "passages": {
+          "description": "Passages returned by passage or document_passages reads.",
+          "items": {
+            "$ref": "#/$defs/ReadPassage"
+          },
+          "title": "Passages",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "default": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "visual_blocks": {
+          "description": "Figure/table and layout blocks for visual_blocks reads.",
+          "items": {
+            "$ref": "#/$defs/ReadVisualBlock"
+          },
+          "title": "Visual Blocks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "passages",
+        "visual_blocks",
+        "document_keys",
+        "full_text"
+      ],
+      "title": "ReadResponse",
+      "type": "object"
+    },
+    "ReadVisualBlock": {
+      "additionalProperties": false,
+      "description": "Figure or table block linked to a document or passage.",
+      "properties": {
+        "chunk_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Related passage identifier, when available.",
+          "title": "Chunk Id"
+        },
+        "visual": {
+          "$ref": "#/$defs/FigureInput",
+          "description": "Figure/table caption and source layout location."
+        }
+      },
+      "required": [
+        "chunk_id",
+        "visual"
+      ],
+      "title": "ReadVisualBlock",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.read.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.read.v1",
+  "x-roles": {
+    "request": "ReadRequest",
+    "response": "ReadResponse"
+  }
+}

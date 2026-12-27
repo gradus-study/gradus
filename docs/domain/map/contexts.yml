@@ -292,6 +292,14 @@ relations:
     contracts: [dt.retrieval_search.v5, dt.source_text.v2, dt.retrieval_figures.v4]
     rules: evidence.md
   - from: evidence
+    to: evidence
+    gives: 资料库检索、写入和读取
+    up: OHS/PL
+    down: ACL
+    what: 后端证据按库标识调用资料库检索服务；服务只认 Bearer 令牌，不接收任意路径，也不判断学生权限。服务负责检索、精排、索引写入、重建、状态和全文索引读取。
+    contracts: [lib.search.v1, lib.rerank.v1, lib.add_document.v1, lib.remove_document.v1, lib.rebuild.v1, lib.status.v1, lib.read.v1, lib.error.v1]
+    rules: evidence.md
+  - from: evidence
     to: academic
     gives: 书目和题
     up: OHS/PL

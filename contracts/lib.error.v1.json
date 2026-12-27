@@ -1,0 +1,61 @@
+{
+  "$defs": {
+    "ErrorBody": {
+      "additionalProperties": false,
+      "description": "Stable failure category and safe diagnostic text.",
+      "properties": {
+        "code": {
+          "description": "Stable error category; it does not include paths, tokens, or source text.",
+          "enum": [
+            "bad_request",
+            "unsupported_schema_version",
+            "unauthorized",
+            "library_not_found",
+            "document_not_found",
+            "permission_denied",
+            "service_loading",
+            "vector_unavailable",
+            "reranker_unavailable",
+            "storage_unavailable",
+            "operation_conflict",
+            "internal_error"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "description": "Safe explanation of the failure.",
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ErrorBody",
+      "type": "object"
+    },
+    "ErrorEnvelope": {
+      "additionalProperties": false,
+      "description": "Error body returned for every non-2xx response.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ErrorBody",
+          "description": "Categorized service failure."
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ErrorEnvelope",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.error.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.error.v1",
+  "x-roles": {
+    "envelope": "ErrorEnvelope"
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "$defs": {
+    "AddDocumentRequest": {
+      "additionalProperties": false,
+      "description": "Atomically add or replace one document and its full-text passages.",
+      "properties": {
+        "document_key": {
+          "description": "Stable document identifier within the library.",
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "figures": {
+          "description": "Figure/table references for these passages.",
+          "items": {
+            "$ref": "#/$defs/FigureInput"
+          },
+          "title": "Figures",
+          "type": "array"
+        },
+        "library_id": {
+          "description": "Opaque library identifier; never a filesystem path.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "passages": {
+          "description": "Backend-parsed and chunked passages to store.",
+          "items": {
+            "$ref": "#/$defs/PassageInput"
+          },
+          "title": "Passages",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.add_document.v1",
+          "default": "lib.add_document.v1",
+          "description": "Identifies the exact add-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "document_key",
+        "passages"
+      ],
+      "title": "AddDocumentRequest",
+      "type": "object"
+    },
+    "AddDocumentResponse": {
+      "additionalProperties": false,
+      "description": "Result of a committed document write; vector backfill may continue asynchronously.",
+      "properties": {
+        "document_key": {
+          "description": "Document that was added or replaced.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "library_id": {
+          "description": "Library that was updated.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "passage_count": {
+          "description": "Number of stored passages.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.add_document.v1",
+          "default": "lib.add_document.v1",
+          "description": "Identifies the exact add-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "vector_backfill": {
+          "description": "Whether newly added passages were queued for asynchronous vector calculation.",
+          "enum": [
+            "queued",
+            "not_applicable"
+          ],
+          "title": "Vector Backfill",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "document_key",
+        "passage_count",
+        "vector_backfill"
+      ],
+      "title": "AddDocumentResponse",
+      "type": "object"
+    },
+    "FigureInput": {
+      "additionalProperties": false,
+      "description": "A figure/table reference associated with an indexed passage.",
+      "properties": {
+        "asset_id": {
+          "description": "Stable visual asset identifier.",
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identifier of the source layout block, when known.",
+          "title": "Block Id"
+        },
+        "block_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Text of the layout block associated with the visual.",
+          "title": "Block Text"
+        },
+        "caption": {
+          "description": "Extracted figure or table caption.",
+          "title": "Caption",
+          "type": "string"
+        },
+        "chunk_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Passage identifier associated with this figure or table, when available.",
+          "title": "Chunk Id"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Human-facing page label, when known.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index, when known.",
+          "title": "Page Index"
+        }
+      },
+      "required": [
+        "asset_id",
+        "chunk_id",
+        "caption",
+        "page_index",
+        "page",
+        "block_id",
+        "block_text"
+      ],
+      "title": "FigureInput",
+      "type": "object"
+    },
+    "PassageInput": {
+      "additionalProperties": false,
+      "description": "A parsed passage and its stable location, supplied by the backend.",
+      "properties": {
+        "chunk_id": {
+          "description": "Stable passage identifier within this library.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata such as passage kind; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Human-facing page label, independent of page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "page",
+        "section",
+        "ordinal",
+        "metadata"
+      ],
+      "title": "PassageInput",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.add_document.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.add_document.v1",
+  "x-roles": {
+    "request": "AddDocumentRequest",
+    "response": "AddDocumentResponse"
+  }
+}

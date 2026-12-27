@@ -1,0 +1,29 @@
+{
+  "document_key": "document-synthetic",
+  "figures": [
+    {
+      "asset_id": "asset-synthetic-001",
+      "block_id": "block-synthetic-001",
+      "block_text": "Synthetic diagram block.",
+      "caption": "Synthetic figure caption.",
+      "chunk_id": "chunk-synthetic-001",
+      "page": "11",
+      "page_index": 10
+    }
+  ],
+  "library_id": "library-synthetic",
+  "passages": [
+    {
+      "chunk_id": "chunk-synthetic-001",
+      "metadata": {
+        "kind": "theorem"
+      },
+      "ordinal": 0,
+      "page": "11",
+      "page_index": 10,
+      "section": "Synthetic section",
+      "text": "Synthetic passage about a fictional theorem."
+    }
+  ],
+  "schema_version": "lib.add_document.v1"
+}

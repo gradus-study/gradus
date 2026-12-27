@@ -1,0 +1,10 @@
+{
+  "chunk_ids": [],
+  "document_key": "document-synthetic",
+  "include_adjacent": false,
+  "kind": "document_passages",
+  "library_id": "library-synthetic",
+  "limit": 100,
+  "schema_version": "lib.read.v1",
+  "start_ordinal": 0
+}

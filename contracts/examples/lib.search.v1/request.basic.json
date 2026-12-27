@@ -1,0 +1,12 @@
+{
+  "document_keys": [],
+  "exclude_chunk_ids": [],
+  "library_ids": [
+    "library-synthetic"
+  ],
+  "limit": 10,
+  "page_index_end": null,
+  "page_index_start": null,
+  "query": "synthetic theorem",
+  "schema_version": "lib.search.v1"
+}

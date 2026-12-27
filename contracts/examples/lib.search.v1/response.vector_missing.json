@@ -1,0 +1,31 @@
+{
+  "degradations": [
+    {
+      "behavior": "keyword_and_rerank",
+      "library_id": "library-synthetic",
+      "reason_code": "vector_index_missing",
+      "stage": "vector"
+    }
+  ],
+  "results": [
+    {
+      "document_key": "document-synthetic",
+      "keyword_rank": 1,
+      "library_id": "library-synthetic",
+      "match_score": 0.82,
+      "passage": {
+        "chunk_id": "chunk-synthetic-001",
+        "metadata": {
+          "kind": "theorem"
+        },
+        "ordinal": 0,
+        "page": "11",
+        "page_index": 10,
+        "section": "Synthetic section",
+        "text": "Synthetic passage about a fictional theorem."
+      },
+      "vector_rank": null
+    }
+  ],
+  "schema_version": "lib.search.v1"
+}

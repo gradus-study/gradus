@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "RemoveDocumentRequest": {
+      "additionalProperties": false,
+      "description": "Remove a document or every document in one library in a single storage transaction.",
+      "properties": {
+        "document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document to remove; null removes the library and all of its passages and vectors.",
+          "title": "Document Key"
+        },
+        "library_id": {
+          "description": "Opaque library identifier; never a filesystem path.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.remove_document.v1",
+          "default": "lib.remove_document.v1",
+          "description": "Identifies the exact removal contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "document_key"
+      ],
+      "title": "RemoveDocumentRequest",
+      "type": "object"
+    },
+    "RemoveDocumentResponse": {
+      "additionalProperties": false,
+      "description": "Removal outcome; repeated removal is successful and reports removed=false.",
+      "properties": {
+        "passage_count": {
+          "description": "Number of passages removed.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "removed": {
+          "description": "Whether the named document or library existed and was removed.",
+          "title": "Removed",
+          "type": "boolean"
+        },
+        "schema_version": {
+          "const": "lib.remove_document.v1",
+          "default": "lib.remove_document.v1",
+          "description": "Identifies the exact removal contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "removed",
+        "passage_count"
+      ],
+      "title": "RemoveDocumentResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.remove_document.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.remove_document.v1",
+  "x-roles": {
+    "request": "RemoveDocumentRequest",
+    "response": "RemoveDocumentResponse"
+  }
+}

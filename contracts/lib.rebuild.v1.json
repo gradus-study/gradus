@@ -1,0 +1,79 @@
+{
+  "$defs": {
+    "RebuildRequest": {
+      "additionalProperties": false,
+      "description": "Rebuild vector data for one library while search continues against existing vectors.",
+      "properties": {
+        "library_id": {
+          "description": "Opaque library identifier to rebuild.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.rebuild.v1",
+          "default": "lib.rebuild.v1",
+          "description": "Identifies the exact rebuild contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id"
+      ],
+      "title": "RebuildRequest",
+      "type": "object"
+    },
+    "RebuildResponse": {
+      "additionalProperties": false,
+      "description": "Accepted vector rebuild operation.",
+      "properties": {
+        "library_id": {
+          "description": "Library being rebuilt.",
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "operation_id": {
+          "description": "Identifier for observing this rebuild through status.",
+          "title": "Operation Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.rebuild.v1",
+          "default": "lib.rebuild.v1",
+          "description": "Identifies the exact rebuild contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "state": {
+          "description": "Current rebuild state.",
+          "enum": [
+            "queued",
+            "running"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "operation_id",
+        "state"
+      ],
+      "title": "RebuildResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.rebuild.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.rebuild.v1",
+  "x-roles": {
+    "request": "RebuildRequest",
+    "response": "RebuildResponse"
+  }
+}
