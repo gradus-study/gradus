@@ -48,6 +48,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-py315t
       - run: pip install PyYAML pytest pytest-asyncio
+      - name: Test web determinism filtering and context inventory
+        run: python -m unittest discover -s tests/checks -p test_web_test_determinism.py
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_context_scope.py
       - run: python scripts/checks/context_scope.py
 
@@ -208,7 +210,7 @@ jobs:
           bash .github/scripts/changed-paths.sh
           'code=.@@(\.md$|^docs/|^tutor/docs/)'
           'backend=.@@(\.md$|^docs/|^tutor/|^web/(?!contracts/|package\.json$))'
-          'web=^(web/|contracts/|scripts/checks/entrypoints\.toml$)@@(\.md$|^docs/)'
+          'web=^(web/|contracts/|scripts/checks/(entrypoints\.toml|web_test_determinism\.py)$|tests/checks/test_web_test_determinism\.py$)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
           'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
@@ -386,6 +388,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -395,6 +399,10 @@ jobs:
       # optional peer deps (highlight.js, lowlight) as missing.
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
+      - name: New web test waits, clocks and randomness
+        run: python3 ../scripts/checks/web_test_determinism.py
+      - name: Test web determinism rules
+        run: node --test scripts/test-determinism.test.mjs
       # eslint's cache is keyed by file content, so an older one is still useful.
       - name: Restore the eslint cache
         if: runner.environment == 'github-hosted'

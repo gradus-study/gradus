@@ -88,6 +88,10 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 
 ## 测试
 
+前端测试新增行的真实等待、当前时间和随机数检查：`python3 scripts/checks/web_test_determinism.py --base-ref origin/main`（需要 web 已安装的 ESLint）。规则由检查脚本启用，全量 `npm run lint` 不拦存量。必须保留的用法写 `// eslint-disable-next-line no-restricted-syntax -- 原因` 或 `no-restricted-properties`，不能省略原因。规则测试在 `web/` 下跑 `node --test scripts/test-determinism.test.mjs`；过滤器测试跑 `python3 -m unittest discover -s tests/checks -p test_web_test_determinism.py`。
+
+测试稳定性修复清单由 `python scripts/checks/test_determinism.py --report`（后端）和 `python3 scripts/checks/web_test_determinism.py --report`（前端）共同生成，按 `contexts.yml` 和文件数统计，逐处判断后按上下文分 PR 修复。容器内只装 Node 时，先用 `GRADUS_TEST_DETERMINISM=1 npx eslint . --format json` 导出结果（退出码 1 表示有诊断，2 表示运行失败），再在宿主机给前端检查传 `--eslint-json <结果文件>`。
+
 改动时先跑相关的测试，全量交给 CI。测试不调用真实模型。
 
 | 改了什么 | 跑什么 |
