@@ -35,7 +35,6 @@ import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { ACTIVITY_TILE } from "@/components/chat/home/SessionActivityPanel";
 import FollowupChatComposer from "@/components/quiz/FollowupChatComposer";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
-import type { SideChatResponder } from "@/lib/side-chat";
 import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
 import { extractMessageSegments, leadingTraceEvents } from "@/core/turn/message-segments";
 import { StreamingStatus, TraceFlow } from "@/features/chat/trace";
@@ -59,16 +58,11 @@ function resolveImageSrc(url: string | null | undefined): string {
 interface QuizFollowupTabBodyProps {
   context: QuizFollowupTabContext;
   resourceCatalog?: ComposerResourceCatalog;
-  agents?: { name: string; kind?: string }[];
-  /** Hand a side chat to someone else from its composer. */
-  onResponderChange?: (responder: SideChatResponder) => void;
 }
 
 export default function QuizFollowupTabBody({
   context,
   resourceCatalog,
-  agents,
-  onResponderChange,
 }: QuizFollowupTabBodyProps) {
   const { t } = useTranslation();
   const controller = useQuizFollowupController();
@@ -143,8 +137,6 @@ export default function QuizFollowupTabBody({
   const visibleMessages = thread.messages.filter((m) => m.role !== "system");
   const isCoding = context.question.question_type === "coding";
   const sideChat = context.sideChat;
-  const responder = sideChat?.responder;
-  const responderName = !responder || responder.kind === "dito" ? "Dito" : responder.name;
 
   // The tab pill already names the thread, so the body opens straight on what
   // it is pinned to — no title strip repeating the tab.
@@ -251,13 +243,11 @@ export default function QuizFollowupTabBody({
               // What this thread can see, so the first question is asked of
               // the right thing — the composer already says what to type.
               <p className="px-1 text-[12px] leading-[1.6] text-[var(--muted-foreground)]">
-                {!responder
+                {!sideChat
                   ? t("Ask why an answer was marked, for another explanation, or for a similar question to try.")
-                  : !sideChat?.parentSessionId && responder.kind === "dito"
+                  : !sideChat.parentSessionId
                     ? t("A conversation with Dito beside the main one. Nothing asked here is added to it.")
-                  : responder.kind === "dito"
-                    ? t("Dito has read the whole conversation. Nothing asked here is added to it.")
-                      : t("{{name}} answers here, in its own session, from what you send — quote a passage to ask about it. Nothing asked here is added to the conversation.", { name: responderName })}
+                    : t("Dito has read the whole conversation. Nothing asked here is added to it.")}
               </p>
             ) : (
               visibleMessages.map((message, index) => {
@@ -316,8 +306,6 @@ export default function QuizFollowupTabBody({
         <FollowupChatComposer
           context={context}
           resourceCatalog={resourceCatalog}
-          agents={agents}
-          onResponderChange={onResponderChange}
         />
       </div>
     </div>

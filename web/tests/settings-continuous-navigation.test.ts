@@ -9,7 +9,6 @@ import {
 import {
   legacySettingsDestination,
   visibleSettingsPages,
-  settingsPageFamily,
 } from "../features/settings/navigation/settings-pages";
 import { ADMIN_PAGE_GROUPS } from "../features/admin/navigation/admin-pages";
 
@@ -47,7 +46,7 @@ test("legacy settings bookmarks resolve to independent pages, preserving profile
 test("every admin configuration page is reachable through the admin panel groups", () => {
   const reachable = new Set(
     ADMIN_PAGE_GROUPS.flatMap(group =>
-      group.entries.flatMap(entry => settingsPageFamily(entry.key)),
+      group.entries.map(entry => entry.key),
     ),
   );
   // These pages belong to the user settings rail (or are user deep links),
@@ -78,7 +77,7 @@ test("the admin panel groups keep their order and members", () => {
       ["users", "question-sources"],
       ["connections", "llm", "task-models", "embedding", "search", "voice", "document-parsing"],
       ["attachments"],
-      ["tools", "capabilities", "agent-claude-code"],
+      ["tools", "capabilities"],
       ["workspace", "data-migration", "usage", "network", "status"],
     ],
   );
@@ -90,7 +89,6 @@ test("admin-only pages stay hidden from ordinary settings navigation", () => {
     hideAdminOnly: true,
   }).map(page => page.key);
   assert.ok(!keys.includes("attachments"));
-  assert.ok(!keys.includes("agent-codex"));
 });
 
 test("settings routes expose their configuration storage destinations", () => {
@@ -103,7 +101,6 @@ test("settings routes expose their configuration storage destinations", () => {
     embedding: "model_catalog.json",
     knowledge: "document_parsing.json",
     general: "interface.json",
-    "agent-codex": "subagent.json",
   }))
     assert.equal(
       storagePathFor(`/settings/${key}`),

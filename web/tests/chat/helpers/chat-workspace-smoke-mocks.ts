@@ -13,7 +13,6 @@ export const fixture = {
     setKBs: vi.fn(),
     setLLMSelection: vi.fn(),
     setPersonaSelection: vi.fn(),
-    setAnswerBy: vi.fn(),
     setResourceSelection: vi.fn(),
     sendMessage: vi.fn(),
     queueMessage: vi.fn(),
@@ -55,7 +54,6 @@ export const fixture = {
     closeSideChatThread: vi.fn(),
     clearSideChatSource: vi.fn(),
     openGeogebraTab: vi.fn(),
-    openSubagentTab: vi.fn(),
     focusActivityHome: vi.fn(),
   },
 };

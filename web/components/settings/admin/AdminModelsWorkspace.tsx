@@ -617,15 +617,13 @@ function ModelTableRow({
                         <option value="">{t("Default")}</option>
                         {[
                           ...new Set([
-                            ...(current.codex_supported_reasoning_levels || [
-                              "none",
-                              "minimal",
-                              "low",
-                              "medium",
-                              "high",
-                              "xhigh",
-                              "max",
-                            ]),
+                            "none",
+                            "minimal",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max",
                             ...(current.reasoning_effort
                               ? [current.reasoning_effort]
                               : []),

@@ -4,13 +4,11 @@
 import { hasVisibleMarkdownContent } from "../answer/markdown-display";
 import { presentationMode, type PresentationMode } from "../answer/presentation/types";
 import { sourcesOf, type Source } from "../answer/sources";
-import { answererOf, type Answerer } from "./answerer";
 import type { AskUserAnswer, AskUserCardData, AskUserQuestion } from "./ask-user-card";
 import type { MessageAttachment } from "./attachments";
 import type { DraftNotice, MessageItem, SessionEntry } from "./conversation-state";
 import { openProposals, type CourseProposal } from "./course-proposals";
 import { extractCreationDraft, type CreationDraft } from "./creation-draft";
-import { consultationsOf, type Consultation } from "./consultations";
 import { mergeGeneratedFiles } from "./generated-files";
 import { keepSame } from "./keep-same";
 import { isMasteryCapability } from "./mastery-capability";
@@ -68,8 +66,6 @@ export interface Message {
   /** Nothing more is added to the parts with `isWork`, so they can be folded away. */
   isWorkOver: boolean;
   notice?: DraftNotice;
-  /** The outside agent that answered in place of the tutor. */
-  answeredBy?: Answerer;
   /** What this answer has used, and the conversation up to and with it. */
   usage?: { answer: UsageSummary; soFar: UsageSummary };
 }
@@ -83,7 +79,7 @@ export interface Message {
  *  thoughts that the short form leaves out stand between two pieces.
  *
  *  `isWork` is what led to the answer, and not the answer: text that a step came after, the steps,
- *  questions already answered and what an outside agent was asked. Text is the answer until a step follows it. */
+ *  and questions already answered. Text is the answer until a step follows it. */
 export type Part = { key: string; isWork: boolean } & (
   /** With a `format` it is written in the markup of teaching; otherwise it is Markdown. */
   | { kind: "text"; text: string; format?: PresentationMode }
@@ -96,8 +92,6 @@ export type Part = { key: string; isWork: boolean } & (
   | { kind: "pages"; pages: PresentedPage[] }
   /** What the student said while the answer was being written, where the tutor read it. */
   | { kind: "added"; texts: string[] }
-  /** Stands below the steps with its call, which hold what the agent did meanwhile. */
-  | ({ kind: "consultation" } & Consultation)
   /** What a research will look into. Its report follows it in the same message. While it is
    *  `editing` it waits to be confirmed, and `config` goes back with it as it is. */
   | { kind: "research"; topic: string; outline: ResearchOutline["sub_topics"];
@@ -267,14 +261,12 @@ interface Reading {
   pieces: Piece[];
   /** The text, when it does not stand between the pieces but below them. */
   text: string | null;
-  consultations: Map<string, Consultation>;
   cards: Part[];
   outline: ResearchOutline | null;
   files: MessageAttachment[];
   end: End;
   isWorkOver: boolean;
   sources: Record<string, Source>;
-  answeredBy: Answerer | undefined;
   usage: UsageSummary | null;
 }
 
@@ -299,7 +291,6 @@ function readAnswer(
   return {
     isWriting, isReport, cards, outline, text: isWhole ? text : null,
     pieces: piecesOf(isWhole ? others : all, item, before),
-    consultations: consultationsOf(events, isWriting),
     files: mergeGeneratedFiles(attachments, events),
     end: isWriting ? { state: "writing", canRetry: false } : endOf(item),
     isWorkOver: !isWriting || hasSettledFinalRound(events),
@@ -307,7 +298,7 @@ function readAnswer(
     sources: sourcesOf(events, {
       explicitNumbersOnly: presentationMode(item.capability, item.answeredBy) !== undefined,
     }),
-    answeredBy: answererOf(events), usage: messageUsage(events),
+    usage: messageUsage(events),
   };
 }
 
@@ -365,21 +356,13 @@ export function createMessageList():
     }
 
     function partsOf(item: MessageItem, messageKey: string, reading: Reading, prefix = ""): Part[] {
-      const { pieces, text, consultations, cards } = reading;
+      const { pieces, text, cards } = reading;
       const mode = presentationMode(item.capability, item.answeredBy);
       const format = mode ? { format: mode } : {};
       const parts = pieces.flatMap((piece): Part[] => {
         const { segment, isWork } = piece;
         const key = `${prefix}${piece.key}`;
-        const part = partOf(segment, { key, isWork });
-        if (part.kind !== "steps") return [part];
-        return [part, ...part.events.flatMap(({ type, metadata }): Part[] => {
-          const id = String(metadata?.call_id ?? "");
-          const consultation = type === "tool_call" ? consultations.get(id) : undefined;
-          return consultation ? [{
-            key: `${prefix}consultation:${id}`, isWork: true, kind: "consultation", ...consultation,
-          }] : [];
-        })];
+        return [partOf(segment, { key, isWork })];
       });
       if (text) parts.push({ key: `${prefix}text:0`, isWork: false, kind: "text", text, ...format });
       return [...parts, ...(prefix
@@ -435,13 +418,11 @@ export function createMessageList():
       const usage = report && reading.usage && ending.usage
         ? combineUsage([reading.usage, ending.usage]) : ending.usage ?? reading.usage;
       if (usage) soFar = { ...combineUsage([soFar, usage]), call_details: [] };
-      const { answeredBy } = reading;
       return {
         ...ending.end, isWorkOver: ending.isWorkOver, sources: ending.sources,
         ...(report ? { text: ending.text ?? "" } : {}),
         files: report ? [...reading.files, ...ending.files] : reading.files,
         parts: [...parts, ...(proposals.get(index) ?? [])],
-        ...(answeredBy ? { answeredBy } : {}),
         ...(usage ? { usage: { answer: usage, soFar } } : {}),
       };
     }

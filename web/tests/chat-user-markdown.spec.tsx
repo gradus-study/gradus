@@ -2,10 +2,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/hooks/useConnectedAgentKinds", () => ({
-  useConnectedAgentKinds: () => ({}),
-}));
-
 import { ChatMessageList } from "@/features/chat/messages";
 import { initI18n } from "@/i18n/init";
 

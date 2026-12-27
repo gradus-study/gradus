@@ -8,8 +8,7 @@ import { browserStorage } from "@/shared/storage";
 /**
  * SessionViewerPanel — full right-side sidebar with browser-style tabs:
  * file previews, web pages, a Markdown note, quiz follow-ups, side chats
- * (with Dito, a partner, an agent or a partner group), GeoGebra boards and
- * subagent runs.
+ * with Dito and GeoGebra boards.
  *
  * - Tabs across the top of the panel; each closeable. The "+" launcher
  *   (``ViewerLauncher``) names everything the panel can hold.
@@ -40,7 +39,6 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
-  Bot,
   BookOpen,
   Compass,
   Download,
@@ -83,9 +81,7 @@ import {
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import { useDevice } from "@/hooks/useDevice";
 import { useInertBackground } from "@/hooks/useModalDialog";
-import ResponderFace from "@/components/chat/home/ResponderFace";
 import QuizFollowupTabBody from "@/components/quiz/QuizFollowupTabBody";
-import ConsultationTabBody from "@/components/chat/home/ConsultationTabBody";
 import {
   type QuizFollowupTabContext,
   useOptionalQuizFollowupController,
@@ -95,16 +91,9 @@ import { apiUrl } from "@/lib/api";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { attachmentSourceUrl, currentUrl } from "@/features/chat/controllers/uploads";
 import { useMovedFiles } from "@/features/chat/controllers/use-uploads";
-import type { StreamEvent } from "@/features/chat/model/protocol";
 import Tooltip from "@/shared/ui/Tooltip";
 import { normalizeSelectedText } from "@/lib/selection-text";
-import {
-  DITO,
-  responderFromPreferences,
-  sameResponder,
-  sideChatKey,
-  type SideChatResponder,
-} from "@/lib/side-chat";
+import { sideChatKey } from "@/lib/side-chat";
 import { listSessionThreads, type SessionSummary } from "@/lib/session-api";
 import { subscribeSessionChanges } from "@/lib/session-events";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
@@ -232,13 +221,6 @@ type ViewerTab =
     }
   | { kind: "new"; id: string; label: string }
   | {
-      kind: "subagent";
-      id: string;
-      label: string;
-      callId: string;
-      events: StreamEvent[];
-    }
-  | {
       kind: "reader";
       id: string;
       label: string;
@@ -257,10 +239,9 @@ export interface SessionViewerPanelHandle {
   /** Opens (or focuses) the follow-up chat tab for a quiz question. */
   openQuizFollowupTab(context: QuizFollowupTabContext): void;
   /**
-   * Opens a side chat about this conversation — with Dito unless another
-   * responder is named. A ``quote`` lands in its composer as an attachment:
-   * an open side chat with the same responder takes it, so asking about a
-   * second passage continues the same thread.
+   * Opens a side chat with Dito about this conversation. A ``quote`` lands in
+   * its composer as an attachment: an open side chat takes it, so asking
+   * about a second passage continues the same thread.
    */
   openSideChatTab(options?: SideChatOpenOptions): void;
   /** Focuses an earlier side chat, its history read from the server. */
@@ -277,8 +258,6 @@ export interface SessionViewerPanelHandle {
   clearSideChatSource(sessionId: string, sourceMessageId: number | string | null): void;
   /** Opens (or focuses) an interactive GeoGebra applet tab. */
   openGeogebraTab(payload: GeogebraTabPayload): void;
-  /** Opens (first time) or live-updates a connected subagent's run tab. */
-  openSubagentTab(callId: string, label: string, events: StreamEvent[], focus?: boolean): void;
   /** Opens the book at a cited page, or moves the open reader tab there. */
   openReaderTab(target: ReaderTabTarget): void;
   /** Opens the panel and switches to the Activity home (where the
@@ -287,7 +266,6 @@ export interface SessionViewerPanelHandle {
 }
 
 export interface SideChatOpenOptions {
-  responder?: SideChatResponder;
   quote?: string;
   /** The message the quote came from. Omitted for a bare side chat, which
    *  keeps the anchor the thread already has; null when the passage has no
@@ -333,8 +311,6 @@ export interface SessionViewerPanelProps {
   onTaskDraftChange?: (ids: string[]) => void;
   /** The conversation's skills and connectors, for side chats to narrow to. */
   resourceCatalog?: ComposerResourceCatalog;
-  /** Connected agents a side chat can be handed to. */
-  agents?: { name: string; kind?: string }[];
   /**
    * The conversation's Compose tab: whether it exists, whose draft it carries
    * and whether it is the visible tab. The composer owns the draft; the panel
@@ -344,8 +320,6 @@ export interface SessionViewerPanelProps {
   /** Where the composer portals its editor when the Compose tab is focused. */
   composeTabHostRef?: (node: HTMLDivElement | null) => void;
 }
-
-const NO_AGENTS: { name: string; kind?: string }[] = [];
 
 function fileTabIdFor(a: MessageAttachment, fallback: number): string {
   return `file:${a.id ?? a.filename ?? `idx-${fallback}`}`;
@@ -390,17 +364,8 @@ function readerTabFromTarget(
   };
 }
 
-const RESPONDER_ICONS: Record<SideChatResponder["kind"], LucideIcon> = {
-  dito: MessagesSquare,
-  subagent: Bot,
-};
-
 function geogebraTabIdFor(payloadId: string): string {
   return `geogebra:${payloadId}`;
-}
-
-function subagentTabIdFor(callId: string): string {
-  return `subagent:${callId}`;
 }
 
 /** One icon per kind of tab, shared by the tab bar and the launcher. */
@@ -413,13 +378,11 @@ function tabIcon(tab: ViewerTab): LucideIcon {
     case "compose":
       return PenLine;
     case "side-chat":
-      return RESPONDER_ICONS[tab.context.sideChat?.responder.kind ?? "dito"];
+      return MessagesSquare;
     case "quiz-followup":
       return MessageSquarePlus;
     case "geogebra":
       return Compass;
-    case "subagent":
-      return Bot;
     case "reader":
       return BookOpen;
     case "new":
@@ -484,7 +447,6 @@ function SessionViewerPanelInner(
     taskDraftIds,
     onTaskDraftChange,
     resourceCatalog,
-    agents = NO_AGENTS,
     onComposeTabStateChange,
     composeTabHostRef,
   }: SessionViewerPanelProps,
@@ -836,26 +798,17 @@ function SessionViewerPanelInner(
     [onAutoOpen],
   );
 
-  // Names for a responder known only by id (a thread reopened from the
-  // server); the shared rosters fill them in once loaded.
-  const named = useCallback((responder: SideChatResponder) => responder, []);
-  const responderLabel = useCallback(
-    (responder: SideChatResponder) => (responder.kind === "dito" ? "Dito" : responder.name),
-    [],
-  );
-
   /** Open (or focus) one side chat. */
   const putSideChatTab = useCallback(
     (
       questionKey: string,
-      responder: SideChatResponder,
       language: string,
       followupSessionId: string | null = null,
       seedQuote?: { id: number; text: string },
       sourceMessageId: number | string | null = null,
     ) => {
       const id = sideChatTabIdFor(questionKey);
-      const label = responderLabel(responder);
+      const label = "Dito";
       const context: QuizFollowupTabContext = {
         questionKey,
         question: {
@@ -879,7 +832,6 @@ function SessionViewerPanelInner(
           leafMessageId: conversation?.leafMessageId ?? null,
           sourceMessageId,
           parentTitle: conversation?.title,
-          responder,
         },
         ...(seedQuote ? { seedQuote } : {}),
       };
@@ -894,22 +846,20 @@ function SessionViewerPanelInner(
       setActiveTabId(id);
       onAutoOpen();
     },
-    [conversation, onAutoOpen, responderLabel, sessionId],
+    [conversation, onAutoOpen, sessionId],
   );
 
   const seedCounter = useRef(0);
   const openSideChatTab = useCallback(
-    ({ responder = DITO, quote, sourceMessageId }: SideChatOpenOptions = {}) => {
+    ({ quote, sourceMessageId }: SideChatOpenOptions = {}) => {
       const text = quote ? normalizeSelectedText(quote) : "";
       const seedQuote = text ? { id: ++seedCounter.current, text } : undefined;
       const sideChats = tabs.filter(
         (tab): tab is Extract<ViewerTab, { kind: "side-chat" }> =>
-          tab.kind === "side-chat" &&
-          Boolean(tab.context.sideChat) &&
-          sameResponder(tab.context.sideChat!.responder, responder),
+          tab.kind === "side-chat" && Boolean(tab.context.sideChat),
       );
-      // A quote joins the side chat already talking to this responder (the
-      // one on screen first); opening one bare reuses only a blank one.
+      // A quote joins a side chat already open (the one on screen first);
+      // opening one bare reuses only a blank one.
       const target = text
         ? (sideChats.find((tab) => tab.id === activeTabId) ?? sideChats.at(-1))
         : sideChats.find(
@@ -952,7 +902,6 @@ function SessionViewerPanelInner(
       }
       putSideChatTab(
         sideChatKey(sessionId ?? null),
-        responder,
         conversation?.language ?? "en",
         null,
         seedQuote,
@@ -960,29 +909,6 @@ function SessionViewerPanelInner(
       );
     },
     [activeTabId, conversation, followups, onAutoOpen, putSideChatTab, sessionId, tabs],
-  );
-
-  /** Hand a side chat to someone else: the tab keeps its thread, takes the
-   *  new name, and the next message goes to them. */
-  const setSideChatResponder = useCallback(
-    (tabId: string, responder: SideChatResponder) => {
-      setTabs((prev) =>
-        prev.map((tab) =>
-          tab.id === tabId && tab.kind === "side-chat" && tab.context.sideChat
-            ? {
-                ...tab,
-                label: responderLabel(responder),
-                context: {
-                  ...tab.context,
-                  tabLabel: responderLabel(responder),
-                  sideChat: { ...tab.context.sideChat, responder },
-                },
-              }
-            : tab,
-        ),
-      );
-    },
-    [responderLabel],
   );
 
   /** Bring back an earlier side chat, its history read from the server. A
@@ -999,7 +925,6 @@ function SessionViewerPanelInner(
         : undefined;
       putSideChatTab(
         live ?? `thread:${thread.session_id}`,
-        named(responderFromPreferences(prefs)),
         conversation?.language ?? prefs.language ?? "en",
         thread.session_id,
         undefined,
@@ -1007,7 +932,7 @@ function SessionViewerPanelInner(
         prefs.tutor_source_message_id || null,
       );
     },
-    [conversation, followups, named, putSideChatTab, sessionId],
+    [conversation, followups, putSideChatTab, sessionId],
   );
 
   const openGeogebraBoard = useCallback(() => {
@@ -1049,33 +974,6 @@ function SessionViewerPanelInner(
         return [...prev, next];
       });
       onAutoOpen();
-    },
-    [onAutoOpen],
-  );
-
-  // A connected subagent's run streams into its own tab. The first call (when
-  // the consult starts) reveals + focuses the tab; later calls only refresh its
-  // events, so live streaming never yanks the user off whatever they're viewing.
-  const subagentSeenRef = useRef<Set<string>>(new Set());
-  const openSubagentTab = useCallback(
-    (callId: string, label: string, events: StreamEvent[], focus = false) => {
-      const id = subagentTabIdFor(callId);
-      const isNew = !subagentSeenRef.current.has(callId);
-      subagentSeenRef.current.add(callId);
-      setTabs((prev) => {
-        const existingIdx = prev.findIndex((tab) => tab.id === id);
-        const tab: ViewerTab = { kind: "subagent", id, label, callId, events };
-        if (existingIdx >= 0) {
-          const next = [...prev];
-          next[existingIdx] = tab;
-          return next;
-        }
-        return [...prev, tab];
-      });
-      if (isNew || focus) {
-        setActiveTabId(id);
-        onAutoOpen();
-      }
     },
     [onAutoOpen],
   );
@@ -1247,7 +1145,6 @@ function SessionViewerPanelInner(
       closeSideChatThread,
       clearSideChatSource,
       openGeogebraTab,
-      openSubagentTab,
       openReaderTab,
       focusActivityHome,
     }),
@@ -1263,7 +1160,6 @@ function SessionViewerPanelInner(
       closeSideChatThread,
       clearSideChatSource,
       openGeogebraTab,
-      openSubagentTab,
       openReaderTab,
       focusActivityHome,
     ],
@@ -1325,16 +1221,13 @@ function SessionViewerPanelInner(
   const launcherThreads: LauncherThread[] = threadRows
     .filter((row) => !openThreadSessionIds.has(row.session_id))
     .slice(0, 6)
-    .map((row) => {
-      const responder = named(responderFromPreferences(row.preferences));
-      return {
-        id: row.session_id,
-        title: isPlaceholderSessionTitle(row.title) ? t("Side chat") : row.title,
-        detail: t("With {{name}}", { name: responderLabel(responder) }),
-        icon: RESPONDER_ICONS[responder.kind],
-        updatedAt: row.updated_at,
-      };
-    });
+    .map((row) => ({
+      id: row.session_id,
+      title: isPlaceholderSessionTitle(row.title) ? t("Side chat") : row.title,
+      detail: t("With {{name}}", { name: "Dito" }),
+      icon: MessagesSquare,
+      updatedAt: row.updated_at,
+    }));
   const threadIds = new Set(threadRows.map((row) => row.session_id));
   const launcherClosedTabs: LauncherClosedTab[] = closedTabs
     .filter((tab) => !tabs.some((open) => open.id === tab.id))
@@ -1595,10 +1488,6 @@ function SessionViewerPanelInner(
             key={tab.context.questionKey}
             context={tab.context}
             resourceCatalog={resourceCatalog}
-            agents={agents}
-            onResponderChange={(responder) =>
-              setSideChatResponder(tab.id, responder)
-            }
           />
         );
       case "geogebra":
@@ -1617,11 +1506,8 @@ function SessionViewerPanelInner(
             onOpenMarkdownNote={() => openFromNewTab(openMarkdownNoteTab)}
             onOpenGeogebraBoard={() => openFromNewTab(openGeogebraBoard)}
             // Always open: beside a draft it is a conversation of its own.
-            onOpenSideChat={(responder) =>
-              openFromNewTab(() => openSideChatTab({ responder }))
-            }
+            onOpenSideChat={() => openFromNewTab(() => openSideChatTab())}
             sideChatAboutConversation={Boolean(sessionId && conversation)}
-            sideChatAgents={agents}
             sideChatShortcut={SHORTCUTS.sideChat}
             threads={launcherThreads}
             onOpenThread={(id) => {
@@ -1630,14 +1516,6 @@ function SessionViewerPanelInner(
             }}
             closedTabs={launcherClosedTabs}
             onReopenTab={reopenClosedTab}
-          />
-        );
-      case "subagent":
-        return (
-          <ConsultationTabBody
-            key={tab.id}
-            tabEvents={tab.events}
-            sessionId={sessionId}
           />
         );
       case "reader":
@@ -1742,7 +1620,6 @@ function SessionViewerPanelInner(
           onCloseTab={closeTab}
           onNewTab={openNewTab}
           onClosePanel={onClose}
-          agents={agents}
           actions={
             activeTab?.kind === "file" ? (
               <FileTabActions source={sentSource(activeTab.source)} />
@@ -1808,12 +1685,9 @@ function TabBar({
   onCloseTab,
   onNewTab,
   onClosePanel,
-  agents,
   actions,
 }: {
   tabs: ViewerTab[];
-  /** Connected agents, so an agent's side chat wears its own glyph. */
-  agents: { name: string; kind?: string }[];
   activeTabId: string | null;
   homeActive: boolean;
   onSelectHome: () => void;
@@ -1853,16 +1727,7 @@ function TabBar({
                 aria-label={tab.label}
                 className={`inline-flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2.5 pr-1 text-left ${TAB_FOCUS}`}
               >
-                {/* A side chat wears the face of whoever answers it. */}
-                {tab.kind === "side-chat" && tab.context.sideChat ? (
-                  <ResponderFace
-                    responder={tab.context.sideChat.responder}
-                    agents={agents}
-                    size={13}
-                  />
-                ) : (
-                  <Icon size={13} strokeWidth={1.8} className="shrink-0" />
-                )}
+                <Icon size={13} strokeWidth={1.8} className="shrink-0" />
                 <span className="truncate">{tab.label}</span>
               </button>
               <Tooltip label={t("Close tab")} side="bottom">

@@ -1223,15 +1223,13 @@ function ModelParameters({
                 <option value="">{t("Default")}</option>
                 {[
                   ...new Set([
-                    ...(model.codex_supported_reasoning_levels || [
-                      "none",
-                      "minimal",
-                      "low",
-                      "medium",
-                      "high",
-                      "xhigh",
-                      "max",
-                    ]),
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
                     ...(model.reasoning_effort ? [model.reasoning_effort] : []),
                   ]),
                 ].map((v) => (

@@ -66,11 +66,6 @@ export interface TraceMetadata {
   section_index?: number | string;
   section_count?: number | string;
   section_title?: string;
-  subagent_channel?: string;
-  subagent_kind?: string;
-  subagent_name?: string;
-  consult_index?: number;
-  subagent_merge_id?: string;
 }
 
 export interface TraceItem {

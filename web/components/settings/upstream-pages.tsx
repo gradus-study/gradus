@@ -34,10 +34,6 @@ const Tools = dynamic(() => import("@/features/settings/sections/ToolsSettingsSe
 const Capabilities = dynamic(() => import("@/features/settings/sections/CapabilitiesSettingsSection"), { loading });
 const Attachments = dynamic(() => import("@/features/settings/sections/AttachmentsSettingsSection"), { loading });
 const Voice = dynamic(() => import("@/features/settings/sections/models/VoiceSettingsSection"), { loading });
-const Agent = dynamic(
-  () => import("./SubagentSettingsEditor").then((module) => module.SubagentSettingsEditor),
-  { loading },
-);
 
 export const UPSTREAM_PAGES: Record<string, React.ComponentType> = {
   "data-migration": DataMigration,
@@ -59,24 +55,8 @@ export const UPSTREAM_PAGES: Record<string, React.ComponentType> = {
   attachments: Attachments,
 };
 
-export const AGENT_KINDS = {
-  "agent-claude-code": "claude_code",
-  "agent-codex": "codex",
-  "agent-grok": "grok",
-  "agent-antigravity": "antigravity",
-  "agent-kimi": "kimi",
-  "agent-opencode": "opencode",
-  "agent-mimo": "mimo",
-  "agent-hermes": "hermes",
-  "agent-hermes-remote": "hermes_remote",
-  "agent-openclaw": "openclaw",
-  "agent-deepseek-harness": "deepseek_harness",
-} as const;
-
 export function UpstreamPage({ pageKey }: { pageKey: string }) {
   const Component = UPSTREAM_PAGES[pageKey];
-  const kind = AGENT_KINDS[pageKey as keyof typeof AGENT_KINDS];
   if (Component) return <Component key={pageKey} />;
-  if (kind) return <Agent key={pageKey} kind={kind} />;
   return null;
 }

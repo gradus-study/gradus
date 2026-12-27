@@ -182,9 +182,6 @@ beforeEach(() => {
     if (request.pathname === '/api/knowledge-bases/list') {
       return jsonResponse([{ name: 'calculus' }])
     }
-    if (request.pathname === '/api/subagents/settings') {
-      return jsonResponse({ consult_budget: 3, backends: {} })
-    }
     if (request.pathname === '/api/tools') {
       return jsonResponse({
         enabled_optional_tools: ['reason'],

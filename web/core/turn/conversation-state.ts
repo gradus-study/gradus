@@ -153,10 +153,6 @@ export interface ChatState {
   /** Session-level persona preference; "" = Default (no persona). Applies
    *  to every following message until changed (persisted on the session). */
   personaSelection: string;
-  /** Who answers this conversation instead of DeepTutor: `subagent:<name>`;
-   *  null when DeepTutor does. Sent with every turn and
-   *  kept on the session, so it holds until the learner hands it back. */
-  answerBy: string | null;
   /** Skills and MCP servers this conversation narrowed itself to. Empty means
    *  inherit — everything the workspace allows — which is what a conversation
    *  that never opened the pickers keeps sending. */
@@ -190,7 +186,7 @@ export interface ChatState {
 export type ConversationSettings = Pick<
   ChatState,
   | "enabledTools" | "activeCapability" | "knowledgeBases" | "llmSelection" | "masteryPathId"
-  | "masterySessionMode" | "personaSelection" | "answerBy" | "resourceSelection" | "createTarget"
+  | "masterySessionMode" | "personaSelection" | "resourceSelection" | "createTarget"
 > & Pick<SessionEntry, "webSearch">;
 
 export interface SessionConfiguration {
@@ -324,7 +320,6 @@ export function createSessionEntry(
     createTarget: null,
     workspaceId: activeWorkspaceId() || null,
     personaSelection: "",
-    answerBy: null,
     resourceSelection: emptyResourceSelection(),
     messages: [],
     isStreaming: false,

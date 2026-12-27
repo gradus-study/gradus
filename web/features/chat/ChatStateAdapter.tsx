@@ -145,7 +145,6 @@ interface ChatContextValue {
   /** What this mastery conversation is doing — see lib/mastery-mode. */
   setMasterySessionMode: (mode: string | null) => void;
   setPersonaSelection: (persona: string) => void;
-  setAnswerBy: (answerBy: string | null) => void;
   setResourceSelection: (selection: ResourceSelection) => void;
   /** Create mode: the artifact kind this conversation authors towards, or
    *  null to leave it. */
@@ -360,7 +359,6 @@ export function ChatStateAdapterProvider({
     setMasterySessionMode: (masterySessionMode: string | null) =>
       flow.change({ masterySessionMode }),
     setPersonaSelection: (personaSelection: string) => flow.change({ personaSelection }),
-    setAnswerBy: (answerBy: string | null) => flow.change({ answerBy }),
     setResourceSelection: (resourceSelection: ResourceSelection) =>
       flow.change({ resourceSelection }),
     setCreateTarget: (createTarget: string | null) => flow.change({ createTarget }),

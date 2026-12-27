@@ -446,7 +446,6 @@ belong to their owners, and the MIT license of Gradus does not cover them.
   `llama-BRAND-USAGE.txt` in that directory.
 - `web/lib/brand-icons.generated.ts`: paths from [Simple Icons](https://github.com/simple-icons/simple-icons),
   CC0-1.0.
-- `web/public/agent-icons/`: each project's own icon; its `README.md` names the source of each file.
 - `web/public/knowledge-engine-icons/`: official marks and organization avatars; its `README.md` names the
   source of each file.
 
