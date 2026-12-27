@@ -9,6 +9,7 @@ import { expect, vi } from "vitest";
 import type { SessionDetail, SessionMessage } from "@/core/turn/session-message";
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import { invalidateClientCache } from "@/lib/client-cache";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
 import type { SessionSummary } from "@/lib/session-api";
@@ -61,33 +62,56 @@ export class Socket extends EventTarget {
   }
 }
 
-/** A finished upload, as POST /files/uploads answers. */
+const MIME_TYPES: Record<string, string> = {
+  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+};
+const mimeOf = (filename: string) =>
+  MIME_TYPES[filename.split(".").at(-1)!.toLowerCase()] ?? "application/octet-stream";
+
+/** What POST /files/uploads answers for a file. */
+export const uploaded = (filename: string, mime_type = mimeOf(filename)) => ({
+  upload_id: `u-${filename}`, filename, mime_type, size_bytes: 1,
+  expires_at: Date.now() / 1000 + 3600,
+});
+
+/** An upload of the page. It finishes at once unless `server.upload` holds it. */
 export class UploadRequest {
   upload: { onprogress?: (event: { loaded: number }) => void } = {};
   onload?: () => void;
+  onerror?: () => void;
+  onabort?: () => void;
   onloadend?: () => void;
   status = 0;
   response: unknown = null;
   filename = "";
+  aborted = false;
   open(_method: string, url: string) {
     this.filename = new URL(url, "http://localhost").searchParams.get("filename") ?? "file";
   }
   setRequestHeader() {}
   send() {
-    queueMicrotask(() => {
-      this.status = 201;
-      this.response = {
-        upload_id: `u-${this.filename}`,
-        filename: this.filename,
-        mime_type: "image/jpeg",
-        size_bytes: 1,
-        expires_at: Date.now() / 1000 + 3600,
-      };
-      this.onload?.();
-      this.onloadend?.();
-    });
+    const work = server.upload?.(this.filename) ?? Promise.resolve(uploaded(this.filename));
+    void work.then(
+      (payload) => {
+        if (this.aborted) return;
+        this.status = 201;
+        this.response = payload;
+        this.onload?.();
+        this.onloadend?.();
+      },
+      () => {
+        if (this.aborted) return;
+        this.status = 500;
+        this.onerror?.();
+        this.onloadend?.();
+      },
+    );
   }
-  abort() {}
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+    this.onloadend?.();
+  }
 }
 
 export const calcCourse = {
@@ -112,6 +136,12 @@ type Answer = Response | Promise<Response>;
 
 /** What the stand-in server holds and how it answers. Reset before every test. */
 export const server = {
+  /** The account signed in. */
+  user: "learner-1",
+  /** Until then the server cannot say who is signed in. */
+  authKnown: Promise.resolve(),
+  /** Holds an upload until the promise settles. */
+  upload: undefined as ((filename: string) => Promise<Json>) | undefined,
   /** Saved conversations, as GET /api/sessions/{id} answers them. */
   sessions: new Map<string, SessionDetail>(),
   /** Reading a conversation waits for this; a rejection fails the read. */
@@ -160,8 +190,10 @@ export function saveSession(id: string, messages: SessionMessage[] = [], more: P
 function answer(request: RecordedFetch): Answer | undefined {
   const { pathname, method } = request;
   if (pathname === "/api/auth/status") {
-    return jsonResponse({ enabled: true, authenticated: true, user_id: "learner-1" });
+    return server.authKnown.then(() =>
+      jsonResponse({ enabled: true, authenticated: true, user_id: server.user }));
   }
+  if (pathname.startsWith("/files/uploads/")) return jsonResponse({ exists: true });
   if (pathname === "/api/capabilities/registered") {
     return jsonResponse({ capabilities: [{ id: "chat", available: true }] });
   }
@@ -234,6 +266,7 @@ function answer(request: RecordedFetch): Answer | undefined {
 }
 
 export function setupChatPage() {
+  invalidateAuthStatusCache();
   invalidateClientCache("");
   invalidateEnabledOptionalToolsCache();
   localStorage.clear();
@@ -244,6 +277,9 @@ export function setupChatPage() {
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "learner-1" });
   Socket.all = [];
   sequences = new Map();
+  server.user = "learner-1";
+  server.authKnown = Promise.resolve();
+  server.upload = undefined;
   server.sessions = new Map();
   server.read = () => Promise.resolve();
   server.threads = [];
