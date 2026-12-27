@@ -3,8 +3,10 @@
 Checks that look at one name at a time miss a group of modules that only import each other.
 This one starts from the programs' entry points and the entry list (entrypoints.toml), follows
 every import, and reports what it never reaches. Tests do not count: they are neither entry
-points nor importers. A string that spells a module name (a route in a module manifest, a
-lazy import) counts as an import of it.
+points nor importers. A string that is nothing but a module name, or `module:attribute`, counts
+as an import of it, and so does f"{__name__}.part": that is how routes in the module manifests
+and lazy imports name their modules. A module named only in such a string, and used nowhere,
+is therefore missed.
 """
 
 from __future__ import annotations
@@ -12,8 +14,10 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterator
+import json
 from pathlib import Path, PurePosixPath
 import re
+import tomllib
 
 if __package__:
     from .entrypoints import load_entries
@@ -30,7 +34,8 @@ ENTRY_FILES = (
     # tutor/service/start.sh runs `uvicorn service.tm_service.app:app`.
     "tutor/service/tm_service/app.py",
 )
-DOTTED = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b")
+# A whole string that names a module, optionally with the attribute a loader takes from it.
+REFERENCE = re.compile(r"(?P<module>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)(?::[A-Za-z_][\w.]*)?")
 
 
 def is_test(path: str) -> bool:
@@ -72,7 +77,12 @@ def module_names(path: str) -> list[str]:
     return names
 
 
-def _imports(tree: ast.AST, package: str) -> Iterator[str]:
+def _reference(text: str) -> str | None:
+    match = REFERENCE.fullmatch(text.strip())
+    return match["module"] if match else None
+
+
+def _imports(tree: ast.AST, package: str, own: str) -> Iterator[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -88,7 +98,20 @@ def _imports(tree: ast.AST, package: str) -> Iterator[str]:
             for alias in node.names:
                 yield f"{stem}.{alias.name}"
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            yield from DOTTED.findall(node.value)
+            if reference := _reference(node.value):
+                yield reference
+        elif isinstance(node, ast.JoinedStr) and len(node.values) == 2:
+            head, tail = node.values
+            # f"{__name__}.loader" in a lazy import.
+            if (
+                isinstance(head, ast.FormattedValue)
+                and isinstance(head.value, ast.Name)
+                and head.value.id == "__name__"
+                and isinstance(tail, ast.Constant)
+                and isinstance(tail.value, str)
+                and (reference := _reference(own + tail.value))
+            ):
+                yield reference
 
 
 def _with_parents(name: str) -> list[str]:
@@ -116,7 +139,7 @@ def build_graph(root: Path, files: list[str]) -> tuple[dict[str, set[str]], dict
         except SyntaxError:
             graph[path] = targets
             continue
-        for name in _imports(tree, package):
+        for name in _imports(tree, package, names[0]):
             for candidate in _with_parents(name):
                 if candidate in by_name:
                     targets.add(by_name[candidate])
@@ -124,16 +147,29 @@ def build_graph(root: Path, files: list[str]) -> tuple[dict[str, set[str]], dict
     return graph, by_name
 
 
+def _strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _strings(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
 def entry_points(root: Path, by_name: dict[str, str], listed: list[str]) -> set[str]:
     """The programs, module manifests, packaging entry points and the entry list."""
     found = {path for path in ENTRY_FILES if (root / path).is_file()}
     found |= {path for path in by_name.values() if path.endswith("__main__.py")}
-    texts = [path.read_text(encoding="utf-8") for path in (root / "deeptutor").rglob("*.json")]
+    references = []
+    for manifest in sorted((root / "deeptutor/modules/manifests").glob("*.json")):
+        references += _strings(json.loads(manifest.read_text(encoding="utf-8")))
     if (root / "pyproject.toml").is_file():
-        texts.append((root / "pyproject.toml").read_text(encoding="utf-8"))
-    for text in texts:
-        for dotted in DOTTED.findall(text):
-            for candidate in _with_parents(dotted):
+        settings = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        references += _strings(settings.get("project", {}).get("entry-points", {}))
+    for text in references:
+        if module := _reference(text):
+            for candidate in _with_parents(module):
                 if candidate in by_name:
                     found.add(by_name[candidate])
     found |= {path for path in listed if path.endswith(".py") and (root / path).is_file()}

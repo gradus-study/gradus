@@ -276,7 +276,8 @@ ignore_decorators = [
 # (scripts/checks/dead_code_report.py adds every module's requirements as dependencies)
 # ============================================
 [tool.deptry]
-known_first_party = ["deeptutor"]
+# The product imports a few helpers from scripts/ at the repository root.
+known_first_party = ["deeptutor", "scripts"]
 extend_exclude = [".*/tests/.*"]
 
 [tool.deptry.per_rule_ignores]

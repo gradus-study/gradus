@@ -149,11 +149,14 @@ def deptry_config(root: Path) -> str:
             if line and not line.startswith("-"):
                 requirements.append(line)
     settings = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    # Optional extras such as the security guard and edge-tts; the profiles that name the project skip.
-    for extra in (
-        settings.get("tool", {}).get("deeptutor", {}).get("optional-dependencies", {}).values()
-    ):
-        requirements += [r for r in extra if "{version}" not in r and not r.startswith("deeptutor")]
+    # Optional extras such as the security guard and edge-tts. Development tools are not imported by
+    # the product, and the profiles that only name the project add nothing.
+    extras = settings.get("tool", {}).get("deeptutor", {}).get("optional-dependencies", {})
+    for name, extra in extras.items():
+        if name != "dev":
+            requirements += [
+                r for r in extra if "{version}" not in r and not r.startswith("deeptutor")
+            ]
     deptry = settings.get("tool", {}).get("deptry", {})
     lines = ["[project]", 'name = "report"', 'version = "0"']
     lines.append(f"dependencies = {_toml_value(sorted(set(requirements)))}")
@@ -339,11 +342,9 @@ SECTIONS: tuple[tuple[str, str, Callable[[], list[str]]], ...] = (
         "从程序入口和入口清单出发，测试的导入不算。",
         reachable_modules.unreachable,
     ),
-    (
-        "全量数量",
-        "门禁只拦新增，这里是仓库里的总数。",
-        lambda: vulture_counts() + knip_counts() + ruff_counts(),
-    ),
+    ("全量数量：vulture", "门禁只拦新增，这里是仓库里的总数，所有种类都算。", vulture_counts),
+    ("全量数量：knip 导出和类型", "前端门禁不查导出和类型，这里是总数。", knip_counts),
+    ("全量数量：ruff ARG、C901、ERA001", "不进门禁的规则，这里是总数。", ruff_counts),
     ("入口清单和基线比上周", "基线应该只减不增；入口清单新增的项要核对调用方。", week_changes),
 )
 
@@ -354,8 +355,11 @@ def collect(sections=SECTIONS) -> list[tuple[str, str, list[str] | str]]:
     for title, note, gather in sections:
         try:
             results.append((title, note, gather()))
-        except (Unavailable, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        # A report keeps going: whatever stops one tool is written into its section.
+        except Unavailable as exc:
             results.append((title, note, f"没跑出来：{exc}"))
+        except Exception as exc:
+            results.append((title, note, f"没跑出来：{type(exc).__name__}: {exc}"))
     return results
 
 

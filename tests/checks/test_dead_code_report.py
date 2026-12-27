@@ -28,7 +28,7 @@ def test_the_dependency_config_declares_every_module_and_keeps_the_projects_exce
         "-r ../core.txt\nfastapi>=0.100\n", encoding="utf-8"
     )
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.deeptutor.optional-dependencies]\nguard = ["fastapi-guard>=8"]\n'
+        '[tool.deeptutor.optional-dependencies]\nguard = ["fastapi-guard>=8"]\ndev = ["pytest>=9"]\n'
         'server = ["deeptutor-server=={version}"]\n'
         '[tool.deptry]\nknown_first_party = ["deeptutor"]\n'
         '[tool.deptry.per_rule_ignores]\nDEP002 = ["tzdata"]\n',
@@ -49,12 +49,20 @@ def test_a_section_whose_tool_fails_says_why_and_the_others_still_run():
     def missing():
         raise dead_code_report.Unavailable("没有 npm")
 
+    def broken():
+        raise RuntimeError("vulture 运行失败")
+
     results = dead_code_report.collect(
-        (("前端", "说明", missing), ("后端", "说明", lambda: ["a", "b", "c"]))
+        (
+            ("前端", "说明", missing),
+            ("坏了", "说明", broken),
+            ("后端", "说明", lambda: ["a", "b", "c"]),
+        )
     )
     report = dead_code_report.render(results, "abc", limit=2)
 
     assert "- 没跑出来：没有 npm" in report
+    assert "- 没跑出来：RuntimeError: vulture 运行失败" in report
     assert "- a\n- b\n- ……另有 1 处" in report
 
 

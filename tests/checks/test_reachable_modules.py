@@ -50,6 +50,30 @@ def test_the_tutor_reaches_its_modules_by_either_import_path(tmp_path):
     assert unreachable(tmp_path, listed=[]) == []
 
 
+def test_a_module_name_inside_a_sentence_is_not_an_import(tmp_path):
+    program(tmp_path)
+    write(
+        tmp_path,
+        "deeptutor/services/used.py",
+        'from . import helper\nLOG = "see deeptutor.services.old for why"\n',
+    )
+    write(tmp_path, "deeptutor/services/old.py")
+
+    assert unreachable(tmp_path, listed=[]) == ["deeptutor/services/old.py"]
+
+
+def test_a_lazy_import_by_name_reaches_the_module(tmp_path):
+    program(tmp_path)
+    write(
+        tmp_path,
+        "deeptutor/services/__init__.py",
+        'from importlib import import_module\nimport_module(f"{__name__}.lazy")\n',
+    )
+    write(tmp_path, "deeptutor/services/lazy.py")
+
+    assert unreachable(tmp_path, listed=[]) == []
+
+
 def test_a_module_named_in_a_manifest_or_the_entry_list_is_reached(tmp_path):
     program(tmp_path)
     write(
