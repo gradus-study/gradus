@@ -115,6 +115,7 @@ class GrantServer:
         self.injected = False
         self.snapshots = []
         self.runtime_only = False
+        self.ignore_permission_deletions = False
 
     def read(self, operation, **params):
         return self.transport.handle_request(
@@ -174,10 +175,28 @@ class GrantServer:
             if self.failure and not self.injected and self.failure(operation, row):
                 self.injected = True
                 return httpx.Response(503, json={"status": "error"})
+            if operation == "delete-permission" and self.ignore_permission_deletions:
+                return httpx.Response(200, json={"status": "ok", "data": "Affected"})
         response = self.transport.handle_request(request)
         if operation in {"add-permission", "delete-permission"}:
             self.snapshots.append((self.injected, deepcopy(self.permissions)))
         return response
+
+
+def test_account_deletion_keeps_denials_if_casdoor_lies_about_allow_removal(server, caplog):
+    server.seed(
+        [
+            permission("allow", "tool:web_search", users=[SUBJECT]),
+            permission("deny", "tool:web_search", users=[SUBJECT], effect="Deny"),
+        ]
+    )
+    server.ignore_permission_deletions = True
+
+    with pytest.raises(ProvisioningError, match="Allow permission removal could not be verified"):
+        casdoor_grants._clear_account("alice-id", actor="operator-id")
+
+    assert [row["name"] for row in server.permissions] == ["allow", "deny"]
+    assert "allow permissions of a deleted account remain" in caplog.text
 
 
 def writer(server):

@@ -652,6 +652,12 @@ def _clear_account(user_id, *, actor):
             writer.set_user_groups(user, [], actor=actor)
             if (account() or {}).get("groups"):
                 raise ProvisioningError("Group removal could not be verified")
+        if any(str(row.get("effect") or "").lower() == "allow" for row in permissions()):
+            logger.error(
+                "Casdoor allow permissions of a deleted account remain user_id=%s",
+                user_id,
+            )
+            raise ProvisioningError("Allow permission removal could not be verified")
         remove(denials)
         if permissions() or naming(writer.role_rows()) or (account() or {}).get("groups"):
             raise ProvisioningError("Permission removal could not be verified")
