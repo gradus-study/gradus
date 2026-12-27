@@ -2,6 +2,7 @@
 """A permission service for library publication, and what one student sees through it."""
 
 import asyncio
+import base64
 from copy import deepcopy
 import json
 import threading
@@ -84,6 +85,20 @@ class PublicationServer(GrantCasdoor):
 
     def __call__(self, request):
         operation = request.url.path.removeprefix("/api/")
+        reader = basic_credentials(
+            ENVIRONMENT["CASDOOR_CLIENT_ID"], ENVIRONMENT["CASDOOR_CLIENT_SECRET"]
+        )
+        writer = basic_credentials(
+            ENVIRONMENT["CASDOOR_PROVISION_CLIENT_ID"],
+            ENVIRONMENT["CASDOOR_PROVISION_CLIENT_SECRET"],
+        )
+        credential = request.headers.get("authorization")
+        if credential not in {reader, writer}:
+            return httpx.Response(403)
+        if operation in {"add-permission", "delete-permission"} and credential != writer:
+            return httpx.Response(403)
+        if operation in {"enforce", "batch-enforce"} and request.url.params.get("modelId") != MODEL:
+            return httpx.Response(403)
         if operation in self.before:
             self.before[operation](json.loads(request.content))
         with self.lock:
@@ -123,6 +138,11 @@ class PublicationServer(GrantCasdoor):
             "isDeleted": False,
             "groups": self.group_names(user_id, record),
         }
+
+
+def basic_credentials(client_id, client_secret):
+    value = f"{client_id}:{client_secret}".encode("utf-8")
+    return "Basic " + base64.b64encode(value).decode("ascii")
 
 
 def serve(server, monkeypatch):

@@ -633,6 +633,7 @@ def test_mcp_metadata_does_not_hide_unrelated_or_account_failures(owner_files, s
         path = mcp_config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         # Nested too deeply to be read, which is neither a missing nor a malformed file.
+        # The depth is enough for the default stack of 8 MB.
         path.write_text("[" * 200_000)
     elif failure is OSError:
         (owner_files / "system").mkdir(exist_ok=True)
