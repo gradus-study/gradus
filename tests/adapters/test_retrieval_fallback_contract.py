@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+import threading
 import time
+
 import httpx
 import pytest
 import requests
@@ -34,16 +37,20 @@ from deeptutor.services.rag.pipelines.cheap_first.judge import (
 from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
     FallbackJevClient,
     FallbackWebSearch,
+    web_chunk_id,
 )
 from deeptutor.services.search import quota
 from deeptutor.services.search.providers import auto as chain_module
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import web_chunk_id
-from tests.rag_fixtures import seed_ready_cheap_first_version
 from tests.adapters.retrieval_fallback_support import (
     catalog_fixture as _catalog_fixture,
+)
+from tests.adapters.retrieval_fallback_support import (
     seed_library_text,
+)
+from tests.adapters.retrieval_fallback_support import (
     write_headings as _write_headings,
 )
+from tests.rag_fixtures import seed_ready_cheap_first_version
 
 
 def _resource(root: Path, name: str) -> KnowledgeResource:
@@ -400,7 +407,7 @@ def test_web_diagnostics_include_scores_queries_and_truncated_titles(
     assert summary_secret not in json.dumps(result.candidates)
 
 
-def test_web_search_timeout_stops_without_second_call(
+def test_web_search_provider_timeout_stops_without_second_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness = _WebRetryHarness(monkeypatch, [], good_urls=set(), search_timeout=True)
@@ -421,6 +428,36 @@ def test_web_search_timeout_stops_without_second_call(
     assert harness.queries == ["first"]
 
 
+def test_web_search_that_cannot_start_in_time_stops_without_second_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = _WebRetryHarness(monkeypatch, [], good_urls=set())
+    released = threading.Event()
+
+    async def search_while_every_thread_is_busy():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(1))
+        # Bounded so that a product without a deadline fails instead of hanging.
+        busy = loop.run_in_executor(None, released.wait, 10)
+        try:
+            return await harness.search.search(
+                query="first",
+                alternate_query="second",
+                intent=None,
+                queries=[],
+                deadline_at=time.monotonic() + 0.5,
+            )
+        finally:
+            released.set()
+            await busy
+
+    result = asyncio.run(search_while_every_thread_is_busy())
+
+    assert (result.status, result.reason) == ("error", "deadline")
+    assert result.search_calls == 1
+    assert "second" not in harness.queries
+
+
 def test_web_judge_timeout_uses_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -438,7 +475,7 @@ def test_web_judge_timeout_uses_deadline(
             alternate_query=None,
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 0.05,
+            deadline_at=time.monotonic() + 0.5,
         )
     )
 
@@ -752,7 +789,7 @@ def test_primary_search_respects_total_deadline(
 
     searcher = SlowSearcher(_qgate_result("passed", sources=1))
     service, request = _service_and_request(monkeypatch, tmp_path, searcher)
-    monkeypatch.setenv(TmRetrievalService._DEADLINE_ENV, "0.05")
+    monkeypatch.setenv(TmRetrievalService._DEADLINE_ENV, "0.5")
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
 
@@ -874,6 +911,8 @@ class _WebRetryHarness:
         self.queries: list[str] = []
         self.judged_urls: list[str] = []
         self.search_timeouts: list[float] = []
+        self.search_urls: list[str] = []
+        self.tavily_raw_content_flags: list[bool] = []
         self.kb_states: list[str] = []
         pending = list(responses)
 
@@ -888,6 +927,9 @@ class _WebRetryHarness:
 
         def search_response(request: requests.PreparedRequest) -> requests.Response:
             payload = json.loads(request.body or "{}")
+            self.search_urls.append(request.url)
+            if "tavily" in request.url:
+                self.tavily_raw_content_flags.append(payload["include_raw_content"])
             response = fake_search(payload["query"])
             rows = [
                 {
@@ -904,15 +946,12 @@ class _WebRetryHarness:
                             "title": row["title"],
                             "url": row["url"],
                             "content": row["highlights"][0],
-                            "raw_content": row["highlights"][0],
                         }
                         for row in rows
                     ]
                 }
             else:
                 payload = {"results": rows}
-            if response.get("error_code"):
-                payload["error_code"] = response["error_code"]
             result = requests.Response()
             result.status_code = 200
             result.url = request.url
@@ -1242,6 +1281,41 @@ def test_a_chain_without_an_answer_is_a_failure_not_an_empty_web(
     assert (result.status, result.reason) == ("error", "web_search_failed")
 
 
+def test_default_chain_failure_does_not_use_configured_other_provider(
+    monkeypatch: pytest.MonkeyPatch, casdoor_models
+) -> None:
+    brave = {
+        "id": "brave-profile",
+        "name": "Brave",
+        "provider": "brave",
+        "api_key": "synthetic-brave-key",
+        "base_url": "",
+        "proxy": "",
+        "models": [],
+    }
+    casdoor_models(
+        {"services": {"search": {"active_profile_id": "brave-profile", "profiles": [brave]}}}
+    )
+    harness = _WebRetryHarness(monkeypatch, [], good_urls=set(), search_error_after=1)
+    other: list[str] = []
+
+    def get(url, **_kwargs):
+        other.append(url)
+        raise requests.ConnectionError("not served here")
+
+    monkeypatch.setattr(requests, "get", get)
+
+    result = harness.run()
+
+    assert (result.status, result.reason) == ("error", "web_search_failed")
+    assert harness.search_urls == [
+        "https://api.exa.ai/search",
+        "https://api.tavily.com/search",
+    ]
+    assert other == []
+    assert harness.tavily_raw_content_flags == [False]
+
+
 def test_web_retry_is_not_starved_by_a_full_first_round(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1320,8 +1394,18 @@ def test_web_judge_failure_does_not_release_unmeasured_sources(monkeypatch) -> N
     assert result.search_calls == 1
 
 
-@pytest.mark.parametrize("scores", [(0.4, 0.9), (0.9, 0.4)])
-def test_web_requires_both_relevance_and_credibility(monkeypatch, scores) -> None:
+@pytest.mark.parametrize(
+    "scores,accepted",
+    [
+        ((0.4, 0.9), False),
+        ((0.5, 0.9), True),
+        ((0.6, 0.9), True),
+        ((0.9, 0.4), False),
+        ((0.9, 0.5), True),
+        ((0.9, 0.6), True),
+    ],
+)
+def test_web_requires_both_relevance_and_credibility(monkeypatch, scores, accepted) -> None:
     harness = _WebRetryHarness(
         monkeypatch,
         [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],
@@ -1329,8 +1413,10 @@ def test_web_requires_both_relevance_and_credibility(monkeypatch, scores) -> Non
         fixed_scores=scores,
     )
     result = harness.run(variants=[])
-    assert (result.status, result.reason) == ("rejected", "low_confidence")
-    assert result.sources == []
+    assert (result.status, result.reason) == (
+        ("accepted", "qualified") if accepted else ("rejected", "low_confidence")
+    )
+    assert bool(result.sources) is accepted
     assert result.candidates[0]["relevance"] == scores[0]
     assert result.candidates[0]["credibility"] == scores[1]
 
