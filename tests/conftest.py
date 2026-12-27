@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import re
 import threading
 from unittest.mock import MagicMock
 
@@ -25,6 +26,29 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
+
+#: Runtime settings read these from the process environment as operator overrides.
+_RUNTIME_OVERRIDES = re.compile(
+    r"DEEPTUTOR_(?!TEST_).*|AUTH_.*|CHAT_ATTACHMENT_.*|CORS_ORIGINS?|IMA_API_KEY|IMA_CLIENT_ID"
+    r"|BACKEND_PORT|BACKEND_WORKERS|FRONTEND_PORT|CHAT_PRIOR_IMAGE_REINJECT_MAX"
+    r"|DISABLE_SSL_VERIFY|PUBLIC_API_BASE|NEXT_PUBLIC_API_BASE(_EXTERNAL)?"
+)
+
+
+def _drop_ambient_runtime_overrides() -> None:
+    """Run every test as CI does, whatever the developer's shell exports.
+
+    A ``DEEPTUTOR_QUERY_REWRITE_ENABLED`` left in a shell sent each library search
+    through a query rewrite that the fake servers do not answer. Tests that need a
+    switch set it themselves with ``monkeypatch.setenv``; ``DEEPTUTOR_TEST_*`` names
+    the services a test run may use and stays.
+    """
+    for name in [name for name in os.environ if _RUNTIME_OVERRIDES.fullmatch(name)]:
+        del os.environ[name]
+
+
+# Module level, so learning tests that import fixtures from here are covered too.
+_drop_ambient_runtime_overrides()
 
 
 @pytest.fixture(scope="session", autouse=True)
