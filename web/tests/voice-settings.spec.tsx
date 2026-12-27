@@ -310,8 +310,12 @@ it('previews the unsaved model, exposes playback and discards the clip after edi
   expect(body.text).toBe('Hello there')
   expect(body.catalog.services.tts.active_model_id).toBe('old')
   fireEvent.click(screen.getByText('Change voice'))
-  await waitFor(() => expect(screen.queryByLabelText('Generated voice preview')).toBeNull())
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+  // React removes the clip from the page first and releases it in the effects that run after; the
+  // check of the page can come in between.
+  await waitFor(() => {
+    expect(screen.queryByLabelText('Generated voice preview')).toBeNull()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+  })
 })
 
 it('aborts stale previews and does not display late audio after voice changes', async () => {
