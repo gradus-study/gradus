@@ -112,7 +112,7 @@ def test_tts_wraps_pcm_bytes_as_browser_playable_wav(speech) -> None:
     client, _, transport = speech
     pcm = b"\x00\x00\x01\x00" * 12
     transport.handler = lambda request: httpx.Response(
-        200, content=pcm, headers={"content-type": "audio/pcm;rate=24000;channels=1"}
+        200, content=pcm, headers={"content-type": "audio/pcm;rate=16000;channels=1"}
     )
     resp = client.post("/voice/tts", json={"text": "hello"})
 
@@ -120,7 +120,7 @@ def test_tts_wraps_pcm_bytes_as_browser_playable_wav(speech) -> None:
     assert resp.headers["content-type"] == "audio/wav"
     assert resp.content.startswith(b"RIFF")
     with wave.open(io.BytesIO(resp.content), "rb") as wav:
-        assert wav.getframerate() == 24000
+        assert wav.getframerate() == 16000
         assert wav.getnchannels() == 1
         assert wav.getsampwidth() == 2
         assert wav.readframes(wav.getnframes()) == pcm
@@ -330,6 +330,26 @@ def test_failures_answer_with_fixed_text_and_log_the_cause_without_keys(
     assert "speech.example" in logged or case == "settings"
     for secret in (KEY, "sk-live-abc123", "tok-9f8e7d"):
         assert secret not in caplog.text
+
+
+def test_a_status_wrapped_by_the_adapter_still_names_the_cause(speech) -> None:
+    """OpenRouter is asked twice; its second refusal carries the status only as a cause."""
+    client, requests, transport = speech
+    transport.handler = lambda request: httpx.Response(503, text=_BODY)
+    catalog = get_model_catalog_service().load()
+    catalog["services"]["tts"]["profiles"][0]["binding"] = "openrouter"
+    get_model_catalog_service().save(catalog)
+
+    response = client.post("/voice/tts", json={"text": "hello"})
+
+    assert [request.url.path for request in requests] == [
+        "/v1/audio/speech",
+        "/v1/chat/completions",
+    ]
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "The speech provider is temporarily unavailable. Try again later."
+    }
 
 
 def test_text_without_words_says_so(client, monkeypatch) -> None:

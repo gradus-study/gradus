@@ -165,7 +165,7 @@ class TestLlmProbeUsesAgentsYaml:
                 return
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         catalog = {
             "version": 1,
@@ -196,6 +196,7 @@ class TestLlmProbeUsesAgentsYaml:
         yield catalog, requests
         server.shutdown()
         thread.join()
+        server.server_close()
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("_patch_project_root")
@@ -261,13 +262,13 @@ class TestLlmProbeUsesAgentsYaml:
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("_patch_project_root")
     async def test_probe_reports_detected_context_window_without_persisting_catalog(
-        self, tmp_path, llm_probe_http
+        self, llm_probe_http
     ):
-        from deeptutor.services.config.model_catalog import ModelCatalogService
+        from deeptutor.services.config.model_catalog import get_model_catalog_service
         from deeptutor.services.config.test_runner import ConfigTestRunner, TestRun
 
         catalog, _ = llm_probe_http
-        service = ModelCatalogService(path=tmp_path / "model_catalog.json")
+        service = get_model_catalog_service()
         service.save(catalog)
 
         runner = ConfigTestRunner()
