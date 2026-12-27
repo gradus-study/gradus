@@ -9,6 +9,7 @@ replaces the capability or the client with a mock.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import FrozenInstanceError
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -321,7 +322,7 @@ def test_config_is_immutable_and_token_is_hidden(monkeypatch):
     assert settings.url == "http://127.0.0.1:8000"
     assert settings.turns_url == "http://127.0.0.1:8000/v1/turns"
     assert SYNTHETIC_TOKEN not in repr(settings)
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError, match="token"):
         settings.token = "other"  # type: ignore[misc]
 
 

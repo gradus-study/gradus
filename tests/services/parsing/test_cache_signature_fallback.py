@@ -12,6 +12,7 @@ import pytest
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.service import ParseService
+from deeptutor.services.parsing.types import ParserError
 from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsCacheMiss, TmFtsPipeline
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
@@ -113,6 +114,6 @@ def test_fallback_hit_is_never_unlinked_when_invalid(tmp_path):
     root = tmp_path / "cache"
     old = _entry(root, pdf, "oldsig0000000000", "mineru", "2026-01-01T00:00:00Z", text="")
     service = ParseService(cache_root=root)
-    with pytest.raises(Exception):
+    with pytest.raises(ParserError, match="engine is cache-only"):
         service.parse(pdf, engine="mineru")  # empty entry -> falls through to live parse, which fails here
     assert (old / "manifest.json").is_file()

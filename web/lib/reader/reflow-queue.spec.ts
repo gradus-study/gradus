@@ -114,6 +114,17 @@ describe('ReflowQueue', () => {
     expect(requests[0].signal.aborted).toBe(true)
   })
 
+  it('does not fetch a page if its only reader leaves during the gather window', async () => {
+    const { requests, want } = setup()
+    const reader = new AbortController()
+    const waiting = want(12, reader.signal)
+    reader.abort()
+
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+    await tick()
+    expect(requests).toEqual([])
+  })
+
   it('keeps the request when a page turn moves on to a page it brings', async () => {
     const { requests, want } = setup()
     const turned = new AbortController()

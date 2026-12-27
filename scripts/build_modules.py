@@ -24,6 +24,41 @@ from build_metadata import optional_dependencies, project_version, requires_pyth
 from build_support import owner
 
 
+def module_plan(root: Path, name: str) -> dict[str, object]:
+    """Return the offline part of a module build without invoking pip."""
+    manifests = {
+        path.stem: json.loads(path.read_text(encoding="utf-8"))
+        for path in (root / "deeptutor/modules/manifests").glob("*.json")
+    }
+    if name not in manifests:
+        raise ValueError(f"Unknown module: {name}")
+    files = [
+        path
+        for base in ("deeptutor", "deeptutor_web")
+        for path in (root / base).rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and "tests" not in path.parts
+        and path.suffix not in {".pyc", ".pyo"}
+        and owner(path.relative_to(root).as_posix()) == name
+    ]
+    module = manifests[name]
+    dependencies = list(module["requirements"])
+    if name != "core":
+        version = project_version(root)
+        dependencies += [f"deeptutor=={version}"]
+        dependencies += [
+            f"{manifests[dep]['distribution']}=={version}"
+            for dep in module["requires"]
+        ]
+    return {
+        "files": sorted(path.relative_to(root).as_posix() for path in files),
+        "requirements": dependencies,
+        "distribution": module["distribution"],
+        "requires": module["requires"],
+    }
+
+
 def build(output: Path, selected: list[str]) -> list[Path]:
     modules = {
         path.stem: json.loads(path.read_text())
@@ -32,37 +67,19 @@ def build(output: Path, selected: list[str]) -> list[Path]:
     version = project_version(ROOT)
     names = selected or list(modules)
     output.mkdir(parents=True, exist_ok=True)
-    files = [
-        path
-        for base in ("deeptutor", "deeptutor_web")
-        for path in (ROOT / base).rglob("*")
-        if path.is_file()
-        and "__pycache__" not in path.parts
-        and "tests" not in path.parts
-        and path.suffix not in {".pyc", ".pyo"}
-    ]
-    ownership = {path: owner(path.relative_to(ROOT).as_posix()) for path in files}
     built = []
     for name in names:
-        if name not in modules:
-            raise ValueError(f"Unknown module: {name}")
+        plan = module_plan(ROOT, name)
         with tempfile.TemporaryDirectory(prefix=f"deeptutor-build-{name}-") as directory:
             stage = Path(directory)
             module = modules[name]
-            package_name = module["distribution"]
-            for source in files:
-                if ownership[source] != name:
-                    continue
-                dest = stage / source.relative_to(ROOT)
+            package_name = plan["distribution"]
+            for relative in plan["files"]:
+                source = ROOT / relative
+                dest = stage / relative
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, dest)
-            dependencies = list(module["requirements"])
-            if name != "core":
-                dependencies += [f"deeptutor=={version}"]
-                dependencies += [
-                    f"{modules[dep]['distribution']}=={version}"
-                    for dep in module["requires"]
-                ]
+            dependencies = plan["requirements"]
             config = f"""[build-system]
 requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
@@ -114,9 +131,14 @@ namespaces = true
                 raise RuntimeError(f"Expected wheel missing: {wheel}")
             built.append(wheel)
             print(wheel.name, flush=True)
-    # One installed file has one owner; namespace parents need no duplicate init.
+    ensure_no_overlap(built)
+    return built
+
+
+def ensure_no_overlap(wheels: list[Path]) -> None:
+    """Raise when two wheels install the same file; each file has one owner."""
     owners = {}
-    for wheel in built:
+    for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
             for path in archive.namelist():
                 if ".dist-info/" in path or path.endswith("/"):
@@ -124,12 +146,23 @@ namespaces = true
                 if path in owners:
                     raise RuntimeError(f"Wheel overlap: {path} in {owners[path]} and {wheel.name}")
                 owners[path] = wheel.name
-    return built
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist/modules")
     parser.add_argument("--module", action="append", default=[])
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="print source ownership and dependencies without building wheels",
+    )
     args = parser.parse_args()
-    build(args.output, args.module)
+    if args.plan:
+        names = args.module or [
+            path.stem for path in (ROOT / "deeptutor/modules/manifests").glob("*.json")
+        ]
+        for name in names:
+            print(json.dumps(module_plan(ROOT, name), sort_keys=True))
+    else:
+        build(args.output, args.module)

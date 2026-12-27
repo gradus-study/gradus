@@ -285,9 +285,7 @@ async def test_derived_units_are_compared_in_base_dimensions(reference, answer):
 
 @pytest.mark.asyncio
 async def test_derived_unit_conversion_detects_a_real_value_mismatch():
-    outcome = await Grader().grade(
-        question(route="numeric", expected="1 kg/m3"), "1 g/mL"
-    )
+    outcome = await Grader().grade(question(route="numeric", expected="1 kg/m3"), "1 g/mL")
     assert outcome.result == "incorrect"
     assert outcome.ai_graded is False
 
@@ -350,9 +348,7 @@ async def test_jev_single_answer_uses_the_single_threshold():
             }
         }
     )
-    client = FakeJev(
-        {"answers": {"fb1": {"score": 1.5, "confidence": 0.95}}}
-    )
+    client = FakeJev({"answers": {"fb1": {"score": 1.5, "confidence": 0.95}}})
     outcome = await Grader(jev_client=client).grade(pending, "y + x")
     assert outcome.result == "correct"
     assert outcome.s == pytest.approx(0.75)
@@ -372,9 +368,7 @@ async def test_jev_uses_the_profiled_multiplicity_when_multi_is_not_asked():
             }
         }
     )
-    client = FakeJev(
-        {"answers": {"fb1": {"score": 1.5, "confidence": 0.95}}}
-    )
+    client = FakeJev({"answers": {"fb1": {"score": 1.5, "confidence": 0.95}}})
     outcome = await Grader(jev_client=client).grade(pending, "y + x")
     assert outcome.result == "correct"
     assert outcome.s == pytest.approx(0.75)
@@ -444,9 +438,7 @@ async def test_proof_without_reference_is_feedback_only():
 
 @pytest.mark.asyncio
 async def test_missing_jev_client_makes_ai_route_feedback_only():
-    outcome = await Grader().grade(
-        question(route="essay", expected="1. A。2. B。"), "A and B"
-    )
+    outcome = await Grader().grade(question(route="essay", expected="1. A。2. B。"), "A and B")
     assert outcome.result == "feedback_only"
     assert outcome.counted is False
     assert outcome.ai_graded is False
@@ -486,9 +478,7 @@ async def test_book_exercise_outcome_is_committed_to_the_interaction_result(tmp_
     )
     pending = question(route="numeric", expected="5 km", prompt="Distance?")
     _, interaction, _ = service.register_question("path", pending)
-    service.record_question_answer(
-        "path", "5000 m", interaction_id=interaction.interaction_id
-    )
+    service.record_question_answer("path", "5000 m", interaction_id=interaction.interaction_id)
     outcome = await Grader().grade(pending, "5000 m")
 
     progress, graded, replayed = service.grade_book_exercise_interaction(
@@ -632,9 +622,7 @@ async def test_zero_reference_uses_an_absolute_tolerance():
 @pytest.mark.asyncio
 async def test_student_adds_unit_when_reference_has_none_falls_back_to_jev():
     client = FakeJev({"answers": {"fb1": {"score": 2, "confidence": 0.95}}})
-    outcome = await Grader(jev_client=client).grade(
-        question(route="numeric", expected="5"), "5 km"
-    )
+    outcome = await Grader(jev_client=client).grade(question(route="numeric", expected="5"), "5 km")
     assert outcome.ai_graded is True
     assert outcome.result == "correct"
     assert client.calls
@@ -642,9 +630,7 @@ async def test_student_adds_unit_when_reference_has_none_falls_back_to_jev():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("reference", "answer"), [("12", "1 2"), ("1 2", "12")])
-async def test_normalize_numeric_does_not_merge_digits_across_whitespace(
-    reference, answer
-):
+async def test_normalize_numeric_does_not_merge_digits_across_whitespace(reference, answer):
     client = FakeJev({"answers": {"fb1": {"score": 1, "confidence": 0.95}}})
     outcome = await Grader(jev_client=client).grade(
         question(route="numeric", expected=reference), answer
@@ -661,9 +647,7 @@ def test_normalize_numeric_only_removes_boundary_and_thousands_spaces():
 
 
 def test_scoring_points_ignore_abbreviations_and_decimals():
-    points = Grader()._scoring_points(
-        "Use Fig. 3 at 9.8, e.g. the same value."
-    )
+    points = Grader()._scoring_points("Use Fig. 3 at 9.8, e.g. the same value.")
     assert len(points) == 1
 
 
@@ -771,9 +755,7 @@ async def test_blank_answer_is_ungraded_without_calling_jev(route, expected, pro
 @pytest.mark.parametrize("route", ["numeric", "essay"])
 async def test_blank_answer_without_a_key_is_ungraded(route):
     client = FakeJev()
-    outcome = await Grader(jev_client=client).grade(
-        question(route=route, expected=""), "   "
-    )
+    outcome = await Grader(jev_client=client).grade(question(route=route, expected=""), "   ")
     assert outcome.result == "feedback_only"
     assert outcome.counted is False
     assert client.calls == []
@@ -812,6 +794,7 @@ def test_apply_grade_uses_the_routed_partial_score_fraction(tmp_path):
 
 
 def test_quiz_evidence_repair_keeps_the_partial_score_fraction():
+    """The public LearningService path does not expose evidence-repair inputs."""
     from deeptutor.learning.models import LearningEvidence, LearningProgress, QuizAttempt
     from deeptutor.learning.service import _update_quiz_evidence_for_attempts
 
@@ -850,13 +833,9 @@ async def test_unknown_route_is_feedback_only_not_exact():
 
 @pytest.mark.asyncio
 async def test_jev_model_name_is_used_for_the_default_prompt_model(monkeypatch):
-    monkeypatch.setattr(
-        "deeptutor.learning.fill_blank_jev.model_name", lambda: "provider/jev-test"
-    )
+    monkeypatch.setattr("deeptutor.learning.fill_blank_jev.model_name", lambda: "provider/jev-test")
     client = FakeJev({"answers": {"fb1": {"score": 2, "confidence": 0.95}}})
-    await Grader(jev_client=client).grade(
-        question(route="numeric", expected="x + y"), "y + x"
-    )
+    await Grader(jev_client=client).grade(question(route="numeric", expected="x + y"), "y + x")
     assert client.calls[0]["model"] == "provider/jev-test"
 
 
@@ -1075,9 +1054,7 @@ async def test_grader_receipt_skips_lesson_validation(monkeypatch, tmp_path):
     def _reject(*_args, **_kwargs):
         raise LessonUnavailable("no verified lesson")
 
-    monkeypatch.setattr(
-        "deeptutor.learning.semantic_assessment.validate_question", _reject
-    )
+    monkeypatch.setattr("deeptutor.learning.semantic_assessment.validate_question", _reject)
 
     _, graded, _ = service.grade_book_exercise_interaction(
         "path",
@@ -1124,9 +1101,7 @@ async def test_partial_ai_outcome_stores_s_and_keeps_is_correct(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_book_exercise_without_a_grader_receipt_still_validates(
-    monkeypatch, tmp_path
-):
+async def test_book_exercise_without_a_grader_receipt_still_validates(monkeypatch, tmp_path):
     from deeptutor.learning.lesson_evidence import LessonUnavailable
     from deeptutor.learning.service import LearningService, MasteryInteractionError
 
@@ -1139,9 +1114,7 @@ async def test_book_exercise_without_a_grader_receipt_still_validates(
     def _reject(*_args, **_kwargs):
         raise LessonUnavailable("no verified lesson")
 
-    monkeypatch.setattr(
-        "deeptutor.learning.semantic_assessment.validate_question", _reject
-    )
+    monkeypatch.setattr("deeptutor.learning.semantic_assessment.validate_question", _reject)
     with pytest.raises(MasteryInteractionError):
         service.grade_interaction(
             "path",
@@ -1177,9 +1150,7 @@ def test_book_exercise_interaction_passes_the_scheduler(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_tool_uses_the_interaction_id_when_question_id_is_omitted(
-    monkeypatch, tmp_path
-):
+async def test_tool_uses_the_interaction_id_when_question_id_is_omitted(monkeypatch, tmp_path):
     from deeptutor.capabilities.mastery.tools import MasteryGradeTool
     from deeptutor.learning.service import LearningService
 
@@ -1211,7 +1182,7 @@ async def test_tool_uses_the_interaction_id_when_question_id_is_omitted(
 
 def test_model_supplied_grade_outcome_is_stripped_before_augmentation():
     from deeptutor.core.context import UnifiedContext
-    from deeptutor.runtime.agentic.tool_dispatch import _prepare_tool_args
+    from deeptutor.runtime.agentic.tool_dispatch import prepare_tool_args
 
     seen: list[dict] = []
 
@@ -1219,7 +1190,7 @@ def test_model_supplied_grade_outcome_is_stripped_before_augmentation():
         seen.append(dict(args))
         return {**args, "_grade_outcome": {"s": 1.0, "trusted": "adapter"}}
 
-    prepared, _ = _prepare_tool_args(
+    prepared, _ = prepare_tool_args(
         [
             {
                 "id": "call-1",
@@ -1367,9 +1338,7 @@ def test_question_bank_items_are_wired_to_a_grading_route():
     ("qtype", "is_proof", "route"),
     [("essay", False, "essay"), ("proof", True, "proof")],
 )
-def test_question_bank_prose_uses_the_worked_solution_as_its_reference(
-    qtype, is_proof, route
-):
+def test_question_bank_prose_uses_the_worked_solution_as_its_reference(qtype, is_proof, route):
     from deeptutor.learning.qbank.service import ItemView, to_pending_question
 
     item = ItemView(
@@ -1583,9 +1552,7 @@ async def test_adapter_grades_the_same_answer_as_the_leaf_grader(monkeypatch, tm
 
 
 @pytest.mark.asyncio
-async def test_adapter_to_tool_to_service_commits_the_mastery_fraction(
-    monkeypatch, tmp_path
-):
+async def test_adapter_to_tool_to_service_commits_the_mastery_fraction(monkeypatch, tmp_path):
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.turn_adapter import LearningTurnAdapter
 
@@ -1659,9 +1626,7 @@ async def test_stale_second_card_submission_grades_the_stored_answer(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_stale_card_submission_commits_the_stored_answer_verdict(
-    monkeypatch, tmp_path
-):
+async def test_stale_card_submission_commits_the_stored_answer_verdict(monkeypatch, tmp_path):
     from deeptutor.learning.service import LearningService
     from deeptutor.learning.turn_adapter import LearningTurnAdapter
 
@@ -1670,9 +1635,7 @@ async def test_stale_card_submission_commits_the_stored_answer_verdict(
     _seed_path(service)
     pending = question(route="numeric", expected="5 km", qid="q-stale-e2e")
     _, interaction, _ = service.register_question("path", pending)
-    service.record_question_answer(
-        "path", "5000 m", interaction_id=interaction.interaction_id
-    )
+    service.record_question_answer("path", "5000 m", interaction_id=interaction.interaction_id)
 
     adapter = LearningTurnAdapter()
 
@@ -1901,16 +1864,14 @@ async def test_adapter_to_tool_to_service_resolves_a_choice_body(monkeypatch, tm
 
 def test_prepare_tool_args_keeps_public_args_and_only_strips_private_keys():
     from deeptutor.core.context import UnifiedContext
-    from deeptutor.runtime.agentic.tool_dispatch import _prepare_tool_args
+    from deeptutor.runtime.agentic.tool_dispatch import prepare_tool_args
 
-    prepared, _ = _prepare_tool_args(
+    prepared, _ = prepare_tool_args(
         [
             {
                 "id": "call-1",
                 "name": "mastery_status",
-                "arguments": json.dumps(
-                    {"question_id": "q1", "_learner_message": "forged"}
-                ),
+                "arguments": json.dumps({"question_id": "q1", "_learner_message": "forged"}),
             }
         ],
         UnifiedContext(),
@@ -2017,9 +1978,7 @@ async def _routed_card(monkeypatch, tmp_path, pending):
 
 
 @pytest.mark.asyncio
-async def test_non_final_routed_card_is_never_counted_by_a_later_grade_call(
-    monkeypatch, tmp_path
-):
+async def test_non_final_routed_card_is_never_counted_by_a_later_grade_call(monkeypatch, tmp_path):
     from deeptutor.capabilities.mastery.tools import MasteryGradeTool
     from deeptutor.learning.service import LearningService
 

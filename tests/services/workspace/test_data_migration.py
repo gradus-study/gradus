@@ -9,6 +9,7 @@ import zipfile
 
 import pytest
 
+from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.session import get_sqlite_session_store
 from deeptutor.services.workspace.context import workspace_context
@@ -35,13 +36,12 @@ def test_independent_task_board_is_not_part_of_workspace_data_migration(account)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt_links", [False, True])
 async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
-    account, monkeypatch, interrupt_links
+    account, interrupt_links
 ):
     from deeptutor.services.task_board import (
         CreateCard,
         LinkStatus,
         LinkTasks,
-        TaskBoardStore,
         get_task_board_store,
         workspace_board,
     )
@@ -57,18 +57,18 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
     board.link_tasks(session["id"], LinkTasks(task_ids=[first.id, second.id]))
     board.link_status(session["id"], LinkStatus(enabled=False))
     board.link_tasks(retained["id"], LinkTasks(task_ids=[first.id]))
-    original = TaskBoardStore.move_session_links
     if interrupt_links:
-
-        def interrupted(*_args, **_kwargs):
-            raise RuntimeError("interrupted task association cleanup")
-
-        monkeypatch.setattr(TaskBoardStore, "move_session_links", interrupted)
-        with pytest.raises(RuntimeError, match="cleanup"):
+        with sqlite3.connect(board.path) as connection:
+            connection.execute(
+                "CREATE TRIGGER interrupted_cleanup BEFORE DELETE ON session_tasks "
+                "BEGIN SELECT RAISE(FAIL, 'interrupted task association cleanup'); END"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="cleanup"):
             move_chat(session["id"], target)
         operation = operations()[0]
         assert operation["status"] == "cleanup_required"
-        monkeypatch.setattr(TaskBoardStore, "move_session_links", original)
+        with sqlite3.connect(board.path) as connection:
+            connection.execute("DROP TRIGGER interrupted_cleanup")
         assert recover_operation(operation["id"])["status"] == "completed"
     else:
         move_chat(session["id"], target)
@@ -200,6 +200,7 @@ def test_export_checksums_and_symlink_exclusion(account, tmp_path):
 
 @pytest.mark.asyncio
 async def test_reverse_dependencies_include_documents_but_not_unrelated_chats(account):
+    target = account.create_workspace("Destination")["workspace_id"]
     with workspace_context():
         store = get_sqlite_session_store()
         a = await store.create_session("Cited")
@@ -207,15 +208,10 @@ async def test_reverse_dependencies_include_documents_but_not_unrelated_chats(ac
         root = get_path_service().get_co_writer_dir() / "book_reverse"
         root.mkdir(parents=True)
         (root / "inputs.json").write_text(json.dumps({"references": [{"session_id": a["id"]}]}))
-        from deeptutor.services.workspace.data_migration import _sessions
-        from deeptutor.services.workspace.dependencies import dependency_closure
-
-        features, ids = dependency_closure(
-            get_path_service(), _sessions(get_path_service()), ["chat"], session_ids={a["id"]}
-        )
-        assert "co-writer" in features
-        assert ids == {a["id"]}
-        assert b["id"] not in ids
+        plan = preview("", target, ["chat"], session_ids={a["id"]})
+        assert "co-writer" in plan["features"]
+        assert plan["session_ids"] == [a["id"]]
+        assert b["id"] not in plan["session_ids"]
 
 
 @pytest.mark.asyncio
@@ -249,7 +245,7 @@ async def test_move_chat_preserves_presented_file_and_denies_source(account):
 
 @pytest.mark.asyncio
 async def test_crash_after_session_commit_can_restore_both_stores(account, monkeypatch):
-    from deeptutor.services.session import transfer as session_transfer
+    from deeptutor.services.session import workspace_io
     from deeptutor.services.workspace.data_migration import (
         assert_no_pending_recovery,
         operations,
@@ -260,13 +256,14 @@ async def test_crash_after_session_commit_can_restore_both_stores(account, monke
     store = get_sqlite_session_store()
     session = await store.create_session("Recover me")
     await store.add_message(session["id"], "user", "retained")
-    transfer = session_transfer.transfer_sessions
+
+    transfer = workspace_io.transfer_workspace_sessions
 
     def crash(*args, **kwargs):
         transfer(*args, **kwargs)
         raise KeyboardInterrupt("simulated process termination")
 
-    monkeypatch.setattr(session_transfer, "transfer_sessions", crash)
+    monkeypatch.setattr(workspace_io, "transfer_workspace_sessions", crash)
     with pytest.raises(KeyboardInterrupt):
         migrate_data("", target, ["chat"])
     op = operations()[0]
@@ -283,20 +280,20 @@ async def test_crash_after_session_commit_can_restore_both_stores(account, monke
 def test_unreadable_journal_blocks_only_migration_paths(account):
     from deeptutor.services.workspace.activity import acquire_activity
     from deeptutor.services.workspace.data_migration import (
-        _journal_root,
         assert_no_pending_recovery,
         operations,
         recover_operation,
     )
 
     valid_id = "1" * 32
-    valid_dir = _journal_root() / valid_id
+    journal_root = get_account_path_service().get_runtime_state_dir() / "data-migrations"
+    valid_dir = journal_root / valid_id
     valid_dir.mkdir(parents=True, exist_ok=True)
     (valid_dir / "operation.json").write_text(
         json.dumps({"id": valid_id, "status": "completed", "created_at": "2026-01-01T00:00:00Z"})
     )
     corrupt_id = "0" * 32
-    corrupt_dir = _journal_root() / corrupt_id
+    corrupt_dir = journal_root / corrupt_id
     corrupt_dir.mkdir(parents=True, exist_ok=True)
     corrupt_journal = corrupt_dir / "operation.json"
     corrupt_journal.write_text("{ truncated journal")
@@ -348,6 +345,7 @@ def test_crash_during_copy_tracks_partial_destination(account, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         migrate_data("", target, ["co-writer"])
     op = operations()[0]
+    assert op["status"] == "copying"
     assert recover_operation(op["id"])["status"] == "recovered"
     assert (source / "draft.md").read_text() == "keep source"
     with workspace_context(target):
@@ -410,14 +408,14 @@ def test_historical_data_can_be_retained_in_workspace_and_exported(account):
 
 
 @pytest.mark.asyncio
-async def test_custom_attachment_root_moves_original_files(account, monkeypatch, tmp_path):
+async def test_custom_attachment_root_moves_original_files(account, tmp_path):
+    from deeptutor.services.config.runtime_settings import get_runtime_settings_service
     from deeptutor.services.storage import attachment_store
     from deeptutor.services.workspace.session_move import move_chat
 
     external = tmp_path / "uploads"
-    monkeypatch.setattr(
-        attachment_store, "load_system_settings", lambda: {"chat_attachment_dir": str(external)}
-    )
+    settings = get_runtime_settings_service()
+    settings.save_system({**settings.load_system(), "chat_attachment_dir": str(external)})
     target = account.create_workspace("With attachment")["workspace_id"]
     session = await get_sqlite_session_store().create_session()
     with workspace_context():
@@ -437,7 +435,6 @@ async def test_custom_attachment_root_moves_original_files(account, monkeypatch,
 @pytest.mark.asyncio
 async def test_moving_chat_moves_legacy_attachment_into_selected_workspace(account):
     from deeptutor.services.storage.attachment_store import (
-        _legacy_attachment_root,
         get_attachment_store,
     )
     from deeptutor.services.workspace.session_move import move_chat
@@ -445,7 +442,14 @@ async def test_moving_chat_moves_legacy_attachment_into_selected_workspace(accou
     target = account.create_workspace("Destination")["workspace_id"]
     with workspace_context():
         session = await get_sqlite_session_store().create_session()
-        legacy = _legacy_attachment_root() / session["id"] / "doc_notes.txt"
+        legacy = (
+            get_path_service().get_user_root()
+            / "workspace"
+            / "chat"
+            / "attachments"
+            / session["id"]
+            / "doc_notes.txt"
+        )
         legacy.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_bytes(b"old upload")
         await get_sqlite_session_store().add_message(
@@ -492,9 +496,9 @@ def test_initialized_empty_feature_can_receive_migration(account):
 
 
 def test_explicit_outputs_include_files_without_sessions(account):
-    from deeptutor.services.workspace.data_migration import _feature_path, export_path
+    from deeptutor.services.workspace.data_migration import export_path
 
-    root = _feature_path(get_path_service(), "outputs")
+    root = account.general_binding().root / "outputs"
     root.mkdir(parents=True, exist_ok=True)
     (root / "orphan.txt").write_text("preserved")
     result = export_data("", ["outputs"])
@@ -503,24 +507,22 @@ def test_explicit_outputs_include_files_without_sessions(account):
 
 
 def test_legacy_adoption_waits_for_recovery(account):
-    from deeptutor.services.workspace.data_migration import _journal_root
     from deeptutor.services.workspace.session_move import migrate_legacy_bindings
 
-    root = _journal_root() / ("a" * 32)
-    root.mkdir()
+    journal_root = get_account_path_service().get_runtime_state_dir() / "data-migrations"
+    root = journal_root / ("a" * 32)
+    root.mkdir(parents=True)
     (root / "operation.json").write_text(json.dumps({"status": "copying"}))
     with pytest.raises(WorkspaceError, match="recovery"):
         migrate_legacy_bindings()
-    assert not (_journal_root() / "default-adoption-v1.json").exists()
+    assert not (journal_root / "default-adoption-v1.json").exists()
 
 
 @pytest.mark.asyncio
 async def test_corrupt_document_manifest_and_feature_json_are_skipped_with_warnings(
     account, caplog
 ):
-    from deeptutor.services.workspace.data_migration import _sessions
-    from deeptutor.services.workspace.dependencies import dependency_closure
-
+    target = account.create_workspace("Destination")["workspace_id"]
     with workspace_context():
         store = get_sqlite_session_store()
         cited = await store.create_session("Cited by good book")
@@ -546,15 +548,9 @@ async def test_corrupt_document_manifest_and_feature_json_are_skipped_with_warni
             json.dumps({"entries": [{"kind": "chat", "ref_id": notebook_chat["id"]}]})
         )
 
-        warnings: list[str] = []
         with caplog.at_level("WARNING", logger="deeptutor.services.workspace.dependencies"):
-            features, ids = dependency_closure(
-                get_path_service(),
-                _sessions(get_path_service()),
-                ["co-writer"],
-                session_ids={cited["id"]},
-                warnings=warnings,
-            )
+            plan = preview("", target, ["co-writer"], session_ids={cited["id"]})
+        features, ids, warnings = plan["features"], plan["session_ids"], plan["warnings"]
         assert "co-writer" in features
         assert "notebook" not in features
         assert cited["id"] in ids
@@ -571,9 +567,7 @@ async def test_corrupt_document_manifest_and_feature_json_are_skipped_with_warni
 
 @pytest.mark.asyncio
 async def test_corrupt_message_metadata_is_skipped_with_session_warning(account):
-    from deeptutor.services.workspace.data_migration import _sessions
-    from deeptutor.services.workspace.dependencies import dependency_closure
-
+    target = account.create_workspace("Destination")["workspace_id"]
     with workspace_context():
         store = get_sqlite_session_store()
         row = await store.create_session("Damaged metadata")
@@ -584,17 +578,10 @@ async def test_corrupt_message_metadata_is_skipped_with_session_warning(account)
                 (row["id"],),
             )
 
-        warnings: list[str] = []
-        features, ids = dependency_closure(
-            get_path_service(),
-            _sessions(get_path_service()),
-            ["chat"],
-            session_ids={row["id"]},
-            warnings=warnings,
-        )
-        assert row["id"] in ids
-        assert any(row["id"] in message and "metadata" in message for message in warnings)
-        assert not any("corrupt" in message for message in warnings)
+        plan = preview("", target, ["chat"], session_ids={row["id"]})
+        assert row["id"] in plan["session_ids"]
+        assert any(row["id"] in message and "metadata" in message for message in plan["warnings"])
+        assert not any("corrupt" in message for message in plan["warnings"])
 
 
 def test_migration_preview_returns_skip_warnings(account):
@@ -622,15 +609,14 @@ def test_migration_preview_returns_skip_warnings(account):
 )
 def test_structurally_invalid_journal_requires_manual_repair(account, payload):
     from deeptutor.services.workspace.data_migration import (
-        _journal_root,
         assert_no_pending_recovery,
         operations,
         recover_operation,
     )
 
     operation_id = "a" * 32
-    root = _journal_root() / operation_id
-    root.mkdir()
+    root = get_account_path_service().get_runtime_state_dir() / "data-migrations" / operation_id
+    root.mkdir(parents=True)
     journal = root / "operation.json"
     content = payload.replace("ID", operation_id)
     journal.write_text(content)
@@ -645,7 +631,7 @@ def test_structurally_invalid_journal_requires_manual_repair(account, payload):
 
 
 def _force_legacy_locale_reads(monkeypatch):
-    """Decode UTF-8 state files with cp1252, like a Windows locale default."""
+    """Decode UTF-8 state files with cp1252, like a legacy locale default."""
     real = Path.read_text
 
     def read_text(self, encoding=None, errors=None, *args, **kwargs):
@@ -654,13 +640,13 @@ def _force_legacy_locale_reads(monkeypatch):
     monkeypatch.setattr(Path, "read_text", read_text)
 
 
-def test_migration_journal_is_read_as_utf8_regardless_of_locale(tmp_path, monkeypatch):
-    from deeptutor.services.workspace.data_migration import _read_journal
+def test_migration_journal_is_read_as_utf8_regardless_of_locale(account, monkeypatch):
+    from deeptutor.services.workspace.data_migration import operations
 
     _force_legacy_locale_reads(monkeypatch)
     operation_id = "c" * 32
-    root = tmp_path / operation_id
-    root.mkdir()
+    root = get_account_path_service().get_runtime_state_dir() / "data-migrations" / operation_id
+    root.mkdir(parents=True)
     journal = root / "operation.json"
     payload = {
         "id": operation_id,
@@ -670,44 +656,48 @@ def test_migration_journal_is_read_as_utf8_regardless_of_locale(tmp_path, monkey
     }
     journal.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    assert _read_journal(journal)["note"] == payload["note"]
+    assert operations()[0]["note"] == payload["note"]
 
 
-def test_migration_journal_retries_a_transient_share_lock(tmp_path, monkeypatch):
+def test_migration_journal_retries_a_transient_share_lock(account, monkeypatch):
     from deeptutor.services import file_io
-    from deeptutor.services.workspace.data_migration import _read_journal
+    from deeptutor.services.workspace.data_migration import operations
 
     operation_id = "d" * 32
-    root = tmp_path / operation_id
-    root.mkdir()
+    root = get_account_path_service().get_runtime_state_dir() / "data-migrations" / operation_id
+    root.mkdir(parents=True)
     journal = root / "operation.json"
     payload = {"id": operation_id, "status": "completed"}
     journal.write_text(json.dumps(payload), encoding="utf-8")
-    real = Path.read_text
     attempts = []
+    failures = []
+
+    def unlock_after_backoff(seconds):
+        attempts.append(seconds)
+
+    real = Path.read_text
 
     def locked(self, encoding=None, errors=None, *args, **kwargs):
-        if self == journal and len(attempts) < 2:
-            attempts.append(self)
+        if self == journal and len(failures) < 2:
+            failures.append(self)
             raise PermissionError(13, "Permission denied", str(self))
         return real(self, encoding=encoding, errors=errors, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", locked)
-    monkeypatch.setattr(file_io.time, "sleep", lambda _seconds: None)
-
-    assert _read_journal(journal)["id"] == operation_id
-    assert len(attempts) == 2
+    monkeypatch.setattr(file_io.time, "sleep", unlock_after_backoff)
+    assert operations()[0]["id"] == operation_id
+    assert operations()[0]["status"] == "completed"
+    assert len(failures) == 2
+    assert attempts == [0.2, 0.4]
 
 
 @pytest.mark.asyncio
 async def test_document_manifest_with_cjk_title_survives_non_utf8_locale(account, monkeypatch):
-    from deeptutor.services.workspace.data_migration import _sessions
-    from deeptutor.services.workspace.dependencies import dependency_closure
-
+    target = account.create_workspace("Destination")["workspace_id"]
     _force_legacy_locale_reads(monkeypatch)
     with workspace_context():
         store = get_sqlite_session_store()
-        cited = await store.create_session("Cited by CJK book")
+        cited = await store.create_session("Cited by CJK book", "会话-synthetic-01")
         books = get_path_service().get_co_writer_dir()
         book = books / "book_cjk_title"
         book.mkdir(parents=True, exist_ok=True)
@@ -721,14 +711,7 @@ async def test_document_manifest_with_cjk_title_survives_non_utf8_locale(account
             ),
             encoding="utf-8",
         )
-        warnings: list[str] = []
-        features, ids = dependency_closure(
-            get_path_service(),
-            _sessions(get_path_service()),
-            ["chat"],
-            session_ids={cited["id"]},
-            warnings=warnings,
-        )
-    assert "co-writer" in features
-    assert cited["id"] in ids
-    assert not any("book_cjk_title" in message for message in warnings)
+        plan = preview("", target, ["chat"], session_ids={cited["id"]})
+    assert "co-writer" in plan["features"]
+    assert cited["id"] in plan["session_ids"]
+    assert not any("book_cjk_title" in message for message in plan["warnings"])

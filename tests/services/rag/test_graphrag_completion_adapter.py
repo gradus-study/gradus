@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression tests for DeepTutor's GraphRAG completion compatibility seam."""
 
 from __future__ import annotations
@@ -114,23 +115,81 @@ def test_settings_route_deepseek_completion_without_changing_embedding() -> None
     assert embedding["model_provider"] == "openai"
 
 
-def test_probe_completion_uses_same_reasoning_options_as_persisted_settings() -> None:
+@pytest.mark.parametrize(
+    ("reasoning_effort", "expected_options"),
+    [
+        (None, {"reasoning_effort": "high", "extra_body": {"thinking": {"type": "enabled"}}}),
+        ("minimal", {"extra_body": {"thinking": {"type": "disabled"}}}),
+    ],
+)
+def test_probe_completion_uses_same_reasoning_options_as_persisted_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reasoning_effort: str | None,
+    expected_options: dict,
+) -> None:
+    litellm = pytest.importorskip("litellm")
     pytest.importorskip("graphrag")
+    from graphrag.index.operations.summarize_communities.community_reports_extractor import (
+        CommunityReportResponse,
+    )
+    from graphrag_llm.completion import create_completion
+
+    from deeptutor.services.rag.pipelines.graphrag import completion_adapter
+
+    completion_adapter.clear_capability_cache()
     cfg = _Cfg(
         "deepseek-v4-pro",
         "https://api.deepseek.com",
         "sk-test",
         binding="deepseek",
+        reasoning_effort=reasoning_effort,
     )
+    requests: list[dict] = []
 
-    completion, _response_model = engine._create_probe_completion(cfg)
-    settings = gr_config.build_settings(
+    async def _acompletion(**kwargs):
+        requests.append(kwargs)
+        return _model_response(litellm, _report_payload())
+
+    monkeypatch.setattr(litellm, "acompletion", _acompletion)
+    probe_result = asyncio.run(engine.probe_completion_model(cfg))
+    assert probe_result == {
+        "status": "compatible",
+        "compatible": True,
+        "code": "graphrag_model_compatible",
+        "message": "The model returned valid GraphRAG structured output.",
+        "model": "deepseek-v4-pro",
+        "binding": "deepseek",
+        "retryable": False,
+    }
+    probe_requests = requests[:]
+    requests.clear()
+
+    gr_config.write_settings(
+        tmp_path,
         llm_cfg=cfg,
         embedding_cfg=_Cfg("embedding-model", "https://embedding.test/v1", "sk-test"),
     )
+    loaded = engine._load_config(tmp_path)
+    completion = create_completion(
+        loaded.get_completion_model_config(gr_config.COMPLETION_MODEL_ID)
+    )
+    response = asyncio.run(
+        completion.completion_async(
+            messages="Return one community report.",
+            response_format=CommunityReportResponse,
+            stream=False,
+        )
+    )
+    assert response.formatted_response.model_dump() == _report_payload()
 
-    expected = settings["completion_models"][gr_config.COMPLETION_MODEL_ID]["call_args"]
-    assert completion._model_config.call_args == expected
+    for phase_requests in (probe_requests, requests):
+        assert [
+            {key: request[key] for key in ("reasoning_effort", "extra_body") if key in request}
+            for request in phase_requests
+        ] == [expected_options]
+        assert all(request["model"] == "deepseek/deepseek-v4-pro" for request in phase_requests)
+        assert all(request["api_base"] == "https://api.deepseek.com" for request in phase_requests)
 
 
 def test_real_graphrag_completion_falls_back_when_schema_type_is_unavailable(

@@ -1,4 +1,6 @@
 # Modified by the Gradus project, 2026.
+"""What a page subscribed to a turn receives: live, reconnected, or from another process."""
+
 from __future__ import annotations
 
 import asyncio
@@ -7,54 +9,56 @@ from types import SimpleNamespace
 import pytest
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
-from deeptutor.learning.storage import LearningStore
-from deeptutor.services.session._turn_runtime_shared import _resolve_turn_failure_metadata
+from deeptutor.runtime.coordination.memory import MemoryCoordinator
+from deeptutor.services.llm.metrics import CallMeasurement, current_usage
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import (
     TurnRuntimeManager,
-    _resolve_turn_outcome,
-    _TurnExecution,
+    resolve_turn_failure_metadata,
+    resolve_turn_outcome,
 )
 from deeptutor.services.session.turns import lifecycle as lifecycle_module
+from tests.services.session.runtime_test_helpers import (
+    HeldTutor,
+    LiveReader,
+    new_store,
+    read_turn,
+    scripted_runtime,
+)
+
+pytestmark = pytest.mark.usefixtures("turns_offline")
 
 
-def _isolate_learning_store(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    def _init(self, root=None):
-        from tests.account_fixtures import current_learning_scope
-
-        self._scope = current_learning_scope()
-        self._root = tmp_path / "learning"
-        self._root.mkdir(parents=True, exist_ok=True)
-
-    monkeypatch.setattr(LearningStore, "__init__", _init)
-
-
-def _mastery_payload(session_id: str, path_id: str) -> dict:
+def _question(session_id: str | None = None, **fields) -> dict:
     return {
         "type": "start_turn",
         "session_id": session_id,
-        "capability": "mastery_path",
-        "mastery_path_id": path_id,
-        "content": "continue",
+        "capability": "chat",
+        "content": "hello",
         "tools": [],
         "knowledge_bases": [],
         "attachments": [],
         "language": "en",
         "config": {},
+        **fields,
     }
 
 
-def _mastery_chat_payload(session_id: str, path_id: str) -> dict:
-    return {
-        **_mastery_payload(session_id, path_id),
-        "capability": "chat",
-        "workspace_mode": "mastery_path",
-    }
+async def _watched_turn(runtime: TurnRuntimeManager, tutor: HeldTutor) -> tuple[LiveReader, str]:
+    """A turn still being answered, and a page that receives its events as they happen."""
+    _, turn = await runtime.start_turn(_question())
+    reader = LiveReader(runtime, turn["id"])
+    # Its first event tells that the page has read what was stored before; the next one
+    # can only reach it live.
+    await reader.until("session")
+    tutor.say("So far.")
+    await reader.until("content")
+    return reader, turn["id"]
 
 
 def test_terminal_error_marks_turn_failed() -> None:
     error_message = "provider authentication failed"
-    status, error = _resolve_turn_outcome(
+    status, error = resolve_turn_outcome(
         [
             {
                 "type": "error",
@@ -74,7 +78,7 @@ def test_terminal_error_marks_turn_failed() -> None:
 
 
 def test_non_terminal_error_keeps_completed_done_status() -> None:
-    status, error = _resolve_turn_outcome(
+    status, error = resolve_turn_outcome(
         [
             {
                 "type": "error",
@@ -94,7 +98,7 @@ def test_non_terminal_error_keeps_completed_done_status() -> None:
 
 
 def test_terminal_error_metadata_resolves_retry_contract() -> None:
-    code, retryable = _resolve_turn_failure_metadata(
+    code, retryable = resolve_turn_failure_metadata(
         [
             {
                 "type": "error",
@@ -112,101 +116,158 @@ def test_terminal_error_metadata_resolves_retry_contract() -> None:
     assert retryable is True
 
 
+class _SlowStore(SQLiteSessionStore):
+    """Storage that stops at the first read of a conversation until it is released."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.reading = asyncio.Event()
+        self.released = asyncio.Event()
+
+    async def get_messages(self, session_id: str):
+        self.reading.set()
+        await self.released.wait()
+        return await super().get_messages(session_id)
+
+
 @pytest.mark.asyncio
-async def test_has_live_executions_counts_placeholders_and_running_tasks(tmp_path) -> None:
-    runtime = TurnRuntimeManager(SQLiteSessionStore(tmp_path / "chat_history.db"))
-    runtime._executions["placeholder"] = SimpleNamespace(task=None)  # type: ignore[assignment]
-    assert await runtime.has_live_executions() is True
-
-    runtime._executions.clear()
-    task = asyncio.create_task(asyncio.sleep(0))
-    runtime._executions["running"] = SimpleNamespace(task=task)  # type: ignore[assignment]
-    assert await runtime.has_live_executions() is True
-
-    await task
+async def test_a_turn_counts_as_live_from_its_preparation_to_its_end(tmp_path) -> None:
+    """An update must not stop the server between admission and the first word either."""
+    store = new_store(tmp_path / "chat_history.db", _SlowStore)
+    tutor = HeldTutor()
+    runtime = scripted_runtime(store, tutor)
     assert await runtime.has_live_executions() is False
+
+    starting = asyncio.create_task(runtime.start_turn(_question(parent_message_id=None)))
+    await asyncio.wait_for(store.reading.wait(), timeout=10)
+    assert await runtime.has_live_executions() is True
+    assert not tutor.started.is_set()
+
+    store.released.set()
+    _, turn = await starting
+    await asyncio.wait_for(tutor.started.wait(), timeout=10)
+    assert await runtime.has_live_executions() is True
+
+    tutor.finish()
+    await read_turn(runtime, turn["id"])
+    assert await runtime.has_live_executions() is False
+
+
+class _StoreAskingWhoIsLive(SQLiteSessionStore):
+    """Storage that notes, while the end of a turn is saved, whether any turn is live."""
+
+    runtime: TurnRuntimeManager
+
+    async def transition_turn(self, *args, **kwargs):
+        self.live_while_saving = await self.runtime.has_live_executions()
+        return await super().transition_turn(*args, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_a_turn_stopped_before_its_first_step_is_not_live_while_its_end_is_saved(
+    tmp_path,
+) -> None:
+    store = new_store(tmp_path / "chat_history.db", _StoreAskingWhoIsLive)
+    tutor = HeldTutor()
+    runtime = scripted_runtime(store, tutor, coordinator=MemoryCoordinator(), owner_id="worker")
+    store.runtime = runtime
+
+    _, turn = await runtime.start_turn(_question())
+    # Nothing is awaited in between, so the turn cannot take its first step.
+    assert await runtime.cancel_turn(turn["id"]) is True
+
+    assert store.live_while_saving is False
+    assert not tutor.started.is_set()
+    stopped = await store.get_turn(turn["id"])
+    assert stopped is not None
+    assert stopped["status"] == "cancelled"
 
 
 @pytest.mark.asyncio
 async def test_subscribe_turn_does_not_synthesize_done_for_running_turn(tmp_path) -> None:
-    """A paused/replaced subscription must not make the UI think the turn ended."""
+    """A subscription ended by the server must not make the UI think the turn ended.
 
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session(None)
-    turn = await store.create_turn(session["id"], capability="chat")
-    execution = _TurnExecution(
-        turn_id=turn["id"],
-        session_id=session["id"],
-        capability="chat",
-        payload={},
-    )
-    runtime._executions[turn["id"]] = execution
+    A shutdown that lets running turns finish lets go of their pages first.
+    """
+    path = tmp_path / "chat_history.db"
+    store = new_store(path)
+    tutor = HeldTutor()
+    runtime = scripted_runtime(store, tutor)
+    reader, turn_id = await _watched_turn(runtime, tutor)
 
-    events: list[dict] = []
+    closing = asyncio.create_task(runtime.close(drain_timeout_seconds=10))
+    await reader.finished()
 
-    async def _collect() -> None:
-        async for event in runtime.subscribe_turn(turn["id"], after_seq=0):
-            events.append(event)
-
-    task = asyncio.create_task(_collect())
-    for _ in range(200):
-        if execution.subscribers:
-            break
-        await asyncio.sleep(0.01)
-
-    assert execution.subscribers
-    await execution.subscribers[0].queue.put(None)
-    await asyncio.wait_for(task, timeout=1)
-
-    assert events == []
-    persisted = await store.get_turn(turn["id"])
+    assert reader.types == ["session", "content"]
+    persisted = await store.get_turn(turn_id)
     assert persisted is not None
     assert persisted["status"] == "running"
+
+    tutor.finish()
+    await closing
+    finished = await SQLiteSessionStore(path).get_turn(turn_id)
+    assert finished is not None
+    assert finished["status"] == "completed"
 
 
 @pytest.mark.asyncio
 async def test_replacing_subscription_does_not_synthesize_duplicate_done(tmp_path) -> None:
     """Cancelling an old replay subscription must leave termination to its replacement."""
 
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session(None)
-    turn = await store.create_turn(session["id"], capability="chat")
-    execution = _TurnExecution(
-        turn_id=turn["id"],
-        session_id=session["id"],
-        capability="chat",
-        payload={},
-    )
-    runtime._executions[turn["id"]] = execution
-    events: list[dict] = []
+    store = new_store(tmp_path / "chat_history.db")
+    tutor = HeldTutor()
+    runtime = scripted_runtime(store, tutor)
+    reader, turn_id = await _watched_turn(runtime, tutor)
 
-    async def _collect() -> None:
-        async for event in runtime.subscribe_turn(turn["id"], after_seq=0):
-            events.append(event)
-
-    task = asyncio.create_task(_collect())
-    for _ in range(200):
-        if execution.subscribers:
-            break
-        await asyncio.sleep(0.01)
-
-    assert execution.subscribers
-    assert await store.update_turn_status(turn["id"], "completed") is True
-    task.cancel()
+    assert await store.update_turn_status(turn_id, "completed") is True
+    reader.task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await reader.task
 
-    assert events == []
+    assert reader.types == ["session", "content"]
+    await runtime.cancel_turn(turn_id)
 
 
 @pytest.mark.asyncio
-async def test_subscribe_turn_does_not_mutate_remote_running_turn(tmp_path, monkeypatch) -> None:
+async def test_a_page_on_another_process_follows_the_turn_without_ending_it(
+    tmp_path, monkeypatch
+) -> None:
     """A subscriber may be on a different worker from the turn owner."""
 
     monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    path = tmp_path / "chat_history.db"
+    tutor = HeldTutor()
+    owner = scripted_runtime(new_store(path), tutor)
+    other_store = SQLiteSessionStore(path)
+    other = TurnRuntimeManager(other_store)
+    _, turn = await owner.start_turn(_question())
+
+    reader = LiveReader(other, turn["id"])
+    tutor.say("So far.")
+    await reader.until("content")
+
+    assert await other.has_live_execution(turn["id"]) is False
+    persisted = await other_store.get_turn(turn["id"])
+    assert persisted is not None
+    assert (persisted["status"], persisted["error"]) == ("running", "")
+    assert reader.types == ["session", "content"]
+
+    tutor.finish()
+    await reader.finished()
+    # The new title may or may not be stored by the time the turn is seen to end.
+    terminal = [event for event in reader.events[2:] if event["type"] != "session_meta"]
+    assert [event["type"] for event in terminal] == ["done"]
+    assert terminal[0]["metadata"]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_remote_turn_that_ends_without_a_done_event_still_ends_for_the_page(
+    tmp_path, monkeypatch
+) -> None:
+    """The row is all that is left of a turn whose worker ended it and stored no event."""
+
+    monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
+    store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
     turn = await store.create_turn(session["id"], capability="chat")
@@ -235,41 +296,29 @@ async def test_worker_lost_unblocks_a_stale_local_subscriber(tmp_path, monkeypat
     """Recovery's durable terminal state reaches an abandoned live queue."""
 
     monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session(None)
-    turn = await store.create_turn(session["id"], capability="mastery_path")
-    execution = _TurnExecution(
-        turn_id=turn["id"], session_id=session["id"], capability="mastery_path", payload={}
+    path = tmp_path / "chat_history.db"
+    tutor = HeldTutor()
+    runtime = scripted_runtime(new_store(path), tutor)
+    reader, turn_id = await _watched_turn(runtime, tutor)
+
+    recovery = SQLiteSessionStore(path)
+    assert await recovery.transition_turn(
+        turn_id, "failed", error="Worker lost", failure_code="worker_lost", retryable=True
     )
-    runtime._executions[turn["id"]] = execution
-    events: list[dict] = []
+    await reader.finished()
 
-    async def _collect() -> None:
-        async for event in runtime.subscribe_turn(turn["id"]):
-            events.append(event)
-
-    task = asyncio.create_task(_collect())
-    for _ in range(100):
-        if execution.subscribers:
-            break
-        await asyncio.sleep(0.01)
-    assert execution.subscribers
-    assert await store.transition_turn(
-        turn["id"], "failed", error="Worker lost", failure_code="worker_lost", retryable=True
-    )
-    await asyncio.wait_for(task, timeout=1)
-
-    assert [event["type"] for event in events] == ["error", "done"]
-    assert events[0]["metadata"]["error_code"] == "worker_lost"
-    assert events[1]["metadata"]["status"] == "failed"
+    assert reader.types == ["session", "content", "error", "done"]
+    error, done = reader.events[-2:]
+    assert error["metadata"]["error_code"] == "worker_lost"
+    assert done["metadata"]["status"] == "failed"
+    await runtime.cancel_turn(turn_id)
 
 
 @pytest.mark.asyncio
 async def test_subscribe_terminal_turn_synthesizes_protocol_valid_done(tmp_path) -> None:
     """A recovered terminal turn must emit a consumable monotonic DONE."""
 
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
     turn = await store.create_turn(session["id"], capability="chat")
@@ -289,7 +338,7 @@ async def test_subscribe_terminal_turn_synthesizes_protocol_valid_done(tmp_path)
 
 @pytest.mark.asyncio
 async def test_subscribe_failed_turn_synthesizes_ordered_error_and_done(tmp_path) -> None:
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
     turn = await store.create_turn(session["id"], capability="chat")
@@ -318,448 +367,59 @@ async def test_subscribe_failed_turn_synthesizes_ordered_error_and_done(tmp_path
 
 @pytest.mark.asyncio
 async def test_close_cancels_local_turns_and_wakes_subscribers(tmp_path) -> None:
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session(None)
-    turn = await store.create_turn(session["id"], capability="chat")
-    execution = _TurnExecution(
-        turn_id=turn["id"],
-        session_id=session["id"],
-        capability="chat",
-        payload={},
-    )
-    execution.task = asyncio.create_task(asyncio.Event().wait())
-    runtime._executions[turn["id"]] = execution
-
-    collected: list[dict] = []
-
-    async def _collect() -> None:
-        async for event in runtime.subscribe_turn(turn["id"]):
-            collected.append(event)
-
-    subscriber_task = asyncio.create_task(_collect())
-    for _ in range(100):
-        if execution.subscribers:
-            break
-        await asyncio.sleep(0.01)
+    path = tmp_path / "chat_history.db"
+    tutor = HeldTutor()
+    runtime = scripted_runtime(new_store(path), tutor)
+    reader, turn_id = await _watched_turn(runtime, tutor)
 
     await runtime.close()
-    await asyncio.wait_for(subscriber_task, timeout=1)
+    await reader.finished()
 
-    assert execution.task.cancelled()
-    assert collected == []
+    assert tutor.cancelled
+    assert reader.types == ["session", "content"]
     assert await runtime.has_live_executions() is False
+    stopped = await SQLiteSessionStore(path).get_turn(turn_id)
+    assert stopped is not None
+    assert (stopped["status"], stopped["failure_code"]) == ("failed", "server_shutdown")
 
 
 @pytest.mark.asyncio
-async def test_start_turn_does_not_mutate_apparently_orphaned_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
+async def test_start_turn_does_not_mutate_apparently_orphaned_turn(tmp_path) -> None:
     """Only the recovery service may resolve a persisted active turn."""
 
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
+    store = new_store(tmp_path / "chat_history.db")
+    tutor = HeldTutor()
+    runtime = scripted_runtime(store, tutor)
     session = await store.ensure_session(None)
     stale = await store.create_turn(session["id"], capability="chat")
 
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
     with pytest.raises(RuntimeError, match="active turn"):
-        await runtime.start_turn(
-            {
-                "type": "start_turn",
-                "session_id": session["id"],
-                "capability": "chat",
-                "content": "hello",
-                "tools": [],
-                "knowledge_bases": [],
-                "attachments": [],
-                "language": "en",
-                "config": {},
-            }
-        )
+        await runtime.start_turn(_question(session["id"]))
 
     persisted = await store.get_turn(stale["id"])
     assert persisted is not None
     assert persisted["status"] == "running"
+    assert await runtime.has_live_executions() is False
+    assert not tutor.started.is_set()
+
+
+def _spend(prompt_tokens: int, completion_tokens: int, **usage) -> None:
+    """Record one finished model call the way the model clients do."""
+    meter = CallMeasurement(model="test", provider="test")
+    meter.finish(
+        SimpleNamespace(
+            usage={
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+                **usage,
+            }
+        )
+    )
 
 
 @pytest.mark.asyncio
-async def test_start_turn_preserves_selection_tutor_runtime_context(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """Selected text must survive public config validation into turn execution."""
-
-    store = SQLiteSessionStore(tmp_path / "selection-tutor.db")
-    runtime = TurnRuntimeManager(store)
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    parent = await store.ensure_session(None)
-    source_text = "系统会把代码和静态数据加载进内存。"
-    source_message_id = await store.add_message(
-        parent["id"],
-        "assistant",
-        source_text,
-    )
-    selected_context = {
-        "selected_text": "把代码和静态数据加载进内存",
-        "parent_session_id": parent["id"],
-        "source_message_id": source_message_id,
-        "source_message_text": "untrusted client fallback",
-    }
-    _, turn = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": None,
-            "capability": "chat",
-            "content": "内存不会爆炸吗？",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "zh",
-            "config": {"selection_tutor_context": selected_context},
-        }
-    )
-
-    execution = runtime._executions[turn["id"]]
-    resolved = execution.payload["selection_tutor_context"]
-    assert resolved["selected_text"] == selected_context["selected_text"]
-    assert resolved["source_message_text"] == source_text
-
-
-@pytest.mark.asyncio
-async def test_side_chat_starts_from_the_parent_alone(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    store = SQLiteSessionStore(tmp_path / "side-chat.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    await store.add_message(parent["id"], "user", "Explain fork()")
-    leaf = await store.add_message(parent["id"], "assistant", "It returns twice.")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    child, turn = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": None,
-            "capability": "chat",
-            "content": "Why twice?",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["parent_session_id"] == parent["id"]
-    assert persisted["preferences"]["session_kind"] == "selection_tutor"
-    assert persisted["preferences"]["tutor_scope"] == "conversation"
-    # The branch tip is a reading bound, not the message this thread was
-    # opened from; without an explicit quote there is nothing to attribute.
-    assert "tutor_source_message_id" not in persisted["preferences"]
-    # The transcript is resolved again when the turn runs, never queued with it.
-    queued = runtime._executions[turn["id"]].payload["selection_tutor_context"]
-    assert "conversation_messages" not in queued
-
-
-@pytest.mark.asyncio
-async def test_side_chat_records_the_quoted_message(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """A quoted passage names the message it came from, even for a side chat
-    about the whole conversation (the branch tip is a different id)."""
-    store = SQLiteSessionStore(tmp_path / "quoted-message.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    await store.add_message(parent["id"], "user", "Explain fork()")
-    quoted = await store.add_message(parent["id"], "assistant", "It returns twice.")
-    leaf = await store.add_message(parent["id"], "user", "So why does the child skip it?")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    child, _ = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": None,
-            "capability": "chat",
-            "content": "Why twice?",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": quoted,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["tutor_source_message_id"] == quoted
-    assert persisted["preferences"]["tutor_scope"] == "conversation"
-
-
-@pytest.mark.asyncio
-async def test_side_chat_keeps_its_quoted_message_when_a_turn_omits_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """The client restates the quote each turn; a turn that does not must not
-    erase the attribution an earlier one recorded."""
-    store = SQLiteSessionStore(tmp_path / "quoted-message-kept.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    quoted = await store.add_message(parent["id"], "assistant", "It returns twice.")
-    leaf = await store.add_message(parent["id"], "user", "So why does the child skip it?")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    child, first_turn = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": None,
-            "capability": "chat",
-            "content": "Why twice?",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": quoted,
-                }
-            },
-        }
-    )
-    await store.update_turn_status(first_turn["id"], "cancelled", "test")
-
-    await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": child["id"],
-            "capability": "chat",
-            "content": "And the parent?",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["tutor_source_message_id"] == quoted
-
-
-@pytest.mark.asyncio
-async def test_side_chat_moves_its_quoted_message_when_the_client_says_so(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    store = SQLiteSessionStore(tmp_path / "quoted-moved.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    first_source = await store.add_message(parent["id"], "assistant", "It returns twice.")
-    second_source = await store.add_message(parent["id"], "user", "And in the child?")
-    leaf = await store.add_message(parent["id"], "assistant", "It skips the parent path.")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    payload = {
-        "type": "start_turn",
-        "capability": "chat",
-        "tools": [],
-        "knowledge_bases": [],
-        "attachments": [],
-        "language": "en",
-    }
-    child, turn = await runtime.start_turn(
-        {
-            **payload,
-            "session_id": None,
-            "content": "Why twice?",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": first_source,
-                }
-            },
-        }
-    )
-    await store.update_turn_status(turn["id"], "cancelled", "test")
-
-    await runtime.start_turn(
-        {
-            **payload,
-            "session_id": child["id"],
-            "content": "Show me the child path.",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": second_source,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["tutor_source_message_id"] == second_source
-
-
-@pytest.mark.asyncio
-async def test_side_chat_clears_its_quoted_message_on_an_explicit_null(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    store = SQLiteSessionStore(tmp_path / "quoted-cleared.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    quoted = await store.add_message(parent["id"], "assistant", "It returns twice.")
-    leaf = await store.add_message(parent["id"], "user", "So why does the child skip it?")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    payload = {
-        "type": "start_turn",
-        "capability": "chat",
-        "tools": [],
-        "knowledge_bases": [],
-        "attachments": [],
-        "language": "en",
-    }
-    child, turn = await runtime.start_turn(
-        {
-            **payload,
-            "session_id": None,
-            "content": "Why twice?",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": quoted,
-                }
-            },
-        }
-    )
-    await store.update_turn_status(turn["id"], "cancelled", "test")
-
-    await runtime.start_turn(
-        {
-            **payload,
-            "session_id": child["id"],
-            "content": "Forget the passage.",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "source_message_id": leaf,
-                    "quoted_message_id": None,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["tutor_source_message_id"] == ""
-    # A deliberate detach must not be undone by the legacy-thread backfill.
-    assert persisted["preferences"]["tutor_source_backfill_attempted"] is True
-
-
-@pytest.mark.asyncio
-async def test_a_quoted_message_outside_the_parent_is_treated_as_a_detach(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    store = SQLiteSessionStore(tmp_path / "quoted-invalid.db")
-    runtime = TurnRuntimeManager(store)
-    parent = await store.ensure_session(None)
-    await store.add_message(parent["id"], "assistant", "It returns twice.")
-
-    async def _noop_run_turn(_execution):
-        return None
-
-    monkeypatch.setattr(runtime, "_run_turn", _noop_run_turn)
-
-    child, _ = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "session_id": None,
-            "capability": "chat",
-            "content": "Why twice?",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": parent["id"],
-                    "quoted_message_id": 999,
-                }
-            },
-        }
-    )
-
-    persisted = await store.get_session(child["id"])
-    assert persisted is not None
-    assert persisted["preferences"]["tutor_source_message_id"] == ""
-    assert persisted["preferences"]["tutor_source_backfill_attempted"] is True
-
-
-@pytest.mark.asyncio
-async def test_reconnect_after_turn_completion_still_carries_message_ids(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
+async def test_reconnect_after_turn_completion_still_carries_message_ids(tmp_path) -> None:
     """A client that (re)subscribes after the turn already finished and its
     in-process execution was cleaned up must still get the persisted-id
     metadata on DONE, not just the bare status.
@@ -772,81 +432,28 @@ async def test_reconnect_after_turn_completion_still_carries_message_ids(
     local tree treats it as unreachable until a full session reload.
     """
 
-    store = SQLiteSessionStore(tmp_path / "reconnect.db")
-    runtime = TurnRuntimeManager(store)
-
-    class FakeContextBuilder:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def build(self, **_kwargs):
-            return SimpleNamespace(
-                conversation_history=[],
-                conversation_summary="",
-                context_text="",
-                token_count=0,
-                budget=0,
-            )
-
-    class FakeOrchestrator:
-        async def handle(self, _context):
-            yield StreamEvent(
+    async def tutor(_context, stream) -> None:
+        _spend(100, 20, prompt_tokens_details={"cached_tokens": 75})
+        await stream.emit(
+            StreamEvent(
                 type=StreamEventType.CONTENT,
-                source="chat",
                 stage="responding",
                 content="hello there",
                 metadata={"call_kind": "llm_final_response"},
             )
-            yield StreamEvent(
-                type=StreamEventType.DONE,
-                source="chat",
-                metadata={
-                    "status": "completed",
-                    "usage_summary": {
-                        "total_tokens": 120,
-                        "total_calls": 1,
-                        "cache_hit_rate": 0.75,
-                        "ttft_seconds": 1.5,
-                    },
-                },
-            )
+        )
 
-    async def _noop_title(**_kwargs):
-        return None
+    store = new_store(tmp_path / "reconnect.db")
+    runtime = scripted_runtime(store, tutor)
+    session, turn = await runtime.start_turn(_question(content="what is 2+2?"))
 
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder",
-        FakeContextBuilder,
-    )
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", FakeOrchestrator)
-    monkeypatch.setattr(runtime, "_maybe_generate_session_title", _noop_title)
-
-    session, turn = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "content": "what is 2+2?",
-            "session_id": None,
-            "capability": "chat",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "config": {},
-        }
-    )
-    turn_id = turn["id"]
-
-    # No one ever subscribed while the turn ran -- ``_run_turn`` is an
-    # independent task started inside ``start_turn``, so it runs (and its
-    # ``finally`` pops ``execution`` from ``_executions``) regardless.
-    execution = runtime._executions[turn_id]
-    await execution.task
-    assert turn_id not in runtime._executions
+    # No one ever subscribed while the turn ran.
+    async with asyncio.timeout(10):
+        while await runtime.has_live_execution(turn["id"]):
+            await asyncio.sleep(0.01)
 
     messages = await store.get_messages(session["id"])
     assert [m["role"] for m in messages] == ["user", "assistant"]
-    real_assistant_id = messages[1]["id"]
     saved_usage = next(
         e["metadata"]["usage_summary"] for e in messages[1]["events"] if e["type"] == "done"
     )
@@ -854,419 +461,76 @@ async def test_reconnect_after_turn_completion_still_carries_message_ids(
     assert saved_usage["cache_hit_rate"] == 0.75
 
     # The client reconnects now and asks to catch up from the start.
-    events = [event async for event in runtime.subscribe_turn(turn_id, after_seq=0)]
+    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
     done_events = [e for e in events if e["type"] == "done"]
     assert len(done_events) == 1
-    assert done_events[0]["metadata"].get("assistant_message_id") == real_assistant_id
-
+    assert done_events[0]["metadata"].get("assistant_message_id") == messages[1]["id"]
     assert done_events[0]["metadata"]["usage_summary"] == saved_usage
 
 
-def _open_mastery_question(path_id: str, *, question_id: str = "q-1"):
-    """A built path with one open choice question, answer key ``C``."""
-    from deeptutor.learning.models import (
-        KnowledgePoint,
-        KnowledgeType,
-        LearningModule,
-        LearningProgress,
-        PendingQuestion,
-    )
-    from deeptutor.learning.service import LearningService
+class _StoreRefusingSummaries(SQLiteSessionStore):
+    """Storage that fails after the summary of the conversation was paid for."""
 
-    progress = LearningProgress(
-        book_id=path_id,
-        modules=[
-            LearningModule(
-                id="module-1",
-                name="Routing",
-                order=0,
-                knowledge_points=[
-                    KnowledgePoint(
-                        id="kp-1",
-                        name="Adaptive routing",
-                        type=KnowledgeType.MEMORY,
-                        module_id="module-1",
-                    )
-                ],
-            )
-        ],
-    )
-    service = LearningService()
-    service.store.save(progress)
-    _, interaction, _ = service.register_question(
-        path_id,
-        PendingQuestion(
-            question_id=question_id,
-            knowledge_point_id="kp-1",
-            prompt="What does the router do on a miss?",
-            question_type="choice",
-            options=[
-                "A: give up and report no results",
-                "B: lower the similarity threshold until something matches",
-                "C: rewrite the query and retry",
-                "D: jump back to the router with goto",
-            ],
-            expected_answer="C",
-            explanation="A miss is feedback: rewrite the query and retry.",
-        ),
-    )
-    return interaction
-
-
-@pytest.mark.asyncio
-async def test_card_answer_is_committed_before_the_turn_runs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """An answer from a question card is engine state before the tutor reads it.
-
-    The card outlives the turn that posed it, so the answer arrives as the next
-    turn's message. Committing it at turn start is what lets the tutor's first
-    ``mastery_status`` report ``answered`` with the learner's own words instead
-    of having to pair a bare "C" with a question from scrollback.
-    """
-    _isolate_learning_store(monkeypatch, tmp_path)
-    from deeptutor.learning.models import InteractionStatus
-    from deeptutor.learning.service import LearningService
-
-    interaction = _open_mastery_question("shared")
-
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    payload = {
-        **_mastery_payload(session["id"], "shared"),
-        "content": "C",
-        "mastery_answer": {"question_id": interaction.interaction_id, "text": "C"},
-    }
-    _, turn = await runtime.start_turn(payload)
-
-    committed = LearningService().store.get_active_interaction("shared")
-    assert committed is not None
-    assert committed.status is InteractionStatus.ANSWERED
-    assert committed.user_answer == "C"
-
-    await runtime.cancel_turn(turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_card_answer_is_ruled_on_before_the_tutor_speaks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """The verdict reaches the card in milliseconds, not after an LLM round.
-
-    Everything it needs was registered when the question was posed, so making
-    the learner watch their own pick until the tutor got around to calling
-    ``mastery_grade`` was a wait for nothing. The ruling is published as the
-    same ``mastery_grade`` tool result the card already reads, so it renders
-    unchanged and survives a reload with the turn.
-    """
-    _isolate_learning_store(monkeypatch, tmp_path)
-    interaction = _open_mastery_question("shared")
-
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    _, turn = await runtime.start_turn(_mastery_payload(session["id"], "shared"))
-    execution = runtime._executions[turn["id"]]
-
-    from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
-
-    grade = await compose_turn_changes(store).hooks.execution._grade_submitted_card_answer(
-        execution,
-        path_id="shared",
-        answer={"question_id": interaction.interaction_id, "text": "C"},
-        publish=runtime._publish_live_event,
-    )
-
-    assert grade is not None
-    assert grade["is_correct"] is True
-    result = grade["result"]
-    assert result["correct_label"] == "C"
-    assert result["explanation"].startswith("A miss is feedback")
-    # The answer key travels to the card only now that the gate has ruled.
-    published = [
-        event
-        for event in execution.events
-        if event.get("type") == "tool_result"
-        and (event.get("metadata") or {}).get("tool_metadata", {}).get("mastery_grade")
-    ]
-    assert len(published) == 1
-    carried = published[0]["metadata"]["tool_metadata"]["mastery_grade"]["result"]
-    assert carried["question_id"] == interaction.interaction_id
-    assert carried["is_correct"] is True
-
-    await runtime.cancel_turn(turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_declining_a_card_drops_the_question_before_the_tutor_speaks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """A question the learner declined is gone by the time the tutor reads.
-
-    The engine holds one open question per path, so a question left open is the
-    one the tutor's next ``mastery_quiz`` re-presents: without this the learner
-    could never get past a question they did not want to answer.
-    """
-    _isolate_learning_store(monkeypatch, tmp_path)
-    from deeptutor.learning.service import LearningService
-
-    interaction = _open_mastery_question("shared")
-
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    _, turn = await runtime.start_turn(_mastery_payload(session["id"], "shared"))
-    execution = runtime._executions[turn["id"]]
-
-    # A card that is no longer the open question drops nothing: by then it is
-    # one the learner cannot have been declining.
-    from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
-
-    adapter = compose_turn_changes(store).hooks.execution
-    assert (
-        await adapter._skip_card_question(
-            execution, path_id="shared", skip={"question_id": "some-other-question"},
-            publish=runtime._publish_live_event,
-        )
-        is None
-    )
-    assert LearningService().store.get_active_interaction("shared") is not None
-
-    skip = await adapter._skip_card_question(
-        execution, path_id="shared", skip={"question_id": interaction.interaction_id},
-        publish=runtime._publish_live_event,
-    )
-
-    assert skip is not None
-    assert skip["skipped"] is True
-    assert skip["question_id"] == interaction.interaction_id
-    assert LearningService().store.get_active_interaction("shared") is None
-    # The card reads the same channel a grade arrives on, so it can show that
-    # this question was set aside rather than staying answerable forever.
-    published = [
-        event
-        for event in execution.events
-        if event.get("type") == "tool_result"
-        and (event.get("metadata") or {}).get("tool_metadata", {}).get("mastery_skip_question")
-    ]
-    assert len(published) == 1
-
-    await runtime.cancel_turn(turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_a_conversation_admits_one_turn_at_a_time_without_a_path_lease(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """The session's active-turn guard admits one turn; paths take no lease."""
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    first_session = await store.ensure_session("session-1")
-    second_session = await store.ensure_session("session-2")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    _, first_turn = await runtime.start_turn(_mastery_payload(first_session["id"], "shared"))
-    racing = await asyncio.gather(
-        runtime.start_turn(_mastery_payload(first_session["id"], "shared")),
-        return_exceptions=True,
-    )
-    assert isinstance(racing[0], RuntimeError)
-    assert (await store.get_active_turn(first_session["id"]))["id"] == first_turn["id"]
-    # Another conversation on the same path is guarded by academic transactions only.
-    _, second_turn = await runtime.start_turn(_mastery_payload(second_session["id"], "shared"))
-    assert (await store.get_turn(second_turn["id"]))["status"] == "running"
-
-    await runtime.cancel_turn(first_turn["id"])
-    await runtime.cancel_turn(second_turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_chat_action_inside_mastery_keeps_path_binding(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    _, turn = await runtime.start_turn(_mastery_chat_payload(session["id"], "shared"))
-
-    detail = await store.get_session(session["id"])
-    assert detail is not None
-    assert detail["preferences"]["workspace_mode"] == "mastery_path"
-    assert detail["preferences"]["capability"] == "chat"
-
-    await runtime.cancel_turn(turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_mastery_turn_rejects_session_from_an_unrelated_topic(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-    await store.update_session_preferences(
-        session["id"],
-        {"mastery_path_id": "topic-a"},
-    )
-    LearningStore().bind_session("topic-a", session["id"])
-
-    with pytest.raises(RuntimeError, match="mastery_session_topic_mismatch"):
-        await runtime.start_turn(_mastery_payload(session["id"], "topic-b"))
-
-    detail = await store.get_session(session["id"])
-    assert detail is not None
-    assert detail["preferences"]["mastery_path_id"] == "topic-a"
-    assert await store.get_active_turn(session["id"]) is None
-    assert LearningStore().path_id_for_session(session["id"]) == "topic-a"
-
-
-@pytest.mark.asyncio
-async def test_a_mid_turn_path_switch_is_pushed_to_the_client(tmp_path) -> None:
-    """Otherwise the composer keeps naming the path the turn started on."""
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    execution = _TurnExecution(
-        turn_id="turn-1",
-        session_id="session-1",
-        capability="mastery_path",
-        payload={},
-    )
-
-    await runtime._publish_mastery_path_change(
-        execution,
-        capability_name="mastery_path",
-        started_on="calculus",
-        ended_on="algebra",
-    )
-
-    pushed = [event for event in execution.events if event["type"] == "session_meta"]
-    assert len(pushed) == 1
-    assert pushed[0]["metadata"]["mastery_path_id"] == "algebra"
-
-
-@pytest.mark.asyncio
-async def test_no_path_push_when_the_turn_never_moved(tmp_path) -> None:
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    execution = _TurnExecution(
-        turn_id="turn-1", session_id="session-1", capability="mastery_path", payload={}
-    )
-
-    await runtime._publish_mastery_path_change(
-        execution, capability_name="mastery_path", started_on="calculus", ended_on="calculus"
-    )
-    await runtime._publish_mastery_path_change(
-        execution, capability_name="chat", started_on="", ended_on="algebra"
-    )
-
-    assert [event for event in execution.events if event["type"] == "session_meta"] == []
+    async def update_summary(self, *_args, **_kwargs):
+        raise RuntimeError("Preparation unavailable")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("preparation_fails", [False, True])
 async def test_context_preparation_usage_is_included_in_durable_turn_total(
-    monkeypatch, tmp_path, preparation_fails
-):
+    monkeypatch, tmp_path, casdoor_models, preparation_fails
+) -> None:
     """#1920/#1926: summary work is paid before the capability starts."""
-    from unittest.mock import AsyncMock, MagicMock
 
-    from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
-    from deeptutor.runtime.orchestrator import ChatOrchestrator
-    from deeptutor.services.llm.metrics import CallMeasurement, current_usage
+    async def summary_model(**_kwargs):
+        _spend(100, 1)
+        yield "SUMMARY OF THE OLD PART"
 
-    store = SQLiteSessionStore(tmp_path / "usage.db")
-    runtime = TurnRuntimeManager(store)
+    summaries = []
 
-    def measure(tokens):
-        meter = CallMeasurement(model="test", provider="test")
-        meter.finish(
-            SimpleNamespace(
-                usage={"prompt_tokens": tokens, "completion_tokens": 1, "total_tokens": tokens + 1}
-            )
-        )
+    async def tutor(context, stream) -> None:
+        summaries.append(context.metadata["conversation_summary"])
+        _spend(20, 1)
+        await stream.content("The answer", source="chat")
 
-    class Builder:
-        async def build(self, **kwargs):
-            measure(100)
-            if preparation_fails:
-                raise RuntimeError("Preparation unavailable")
-            return SimpleNamespace(
-                conversation_history=[],
-                conversation_summary="",
-                context_text="",
-                token_count=0,
-                budget=0,
-            )
+    # A small window, so the stored conversation has to be summarized first.
+    model = {"id": "small", "model": "test-model", "context_window": 1000}
+    profile = {"id": "p", "binding": "openai", "api_key": "synthetic-key", "models": [model]}
+    active = {"active_profile_id": "p", "active_model_id": "small"}
+    casdoor_models({"services": {"llm": {**active, "profiles": [profile]}}})
+    monkeypatch.setattr("deeptutor.agents.base_agent.llm_stream", summary_model)
+    # The runtime home is read once at import, too early for an environment variable.
+    monkeypatch.setattr("deeptutor.services.config.loader.PROJECT_ROOT", tmp_path)
+    settings = tmp_path / "data" / "user" / "settings"
+    settings.mkdir(parents=True, exist_ok=True)
+    (settings / "agents.yaml").write_text("{}\n", encoding="utf-8")
+    store_type = _StoreRefusingSummaries if preparation_fails else SQLiteSessionStore
+    store = new_store(tmp_path / "usage.db", store_type)
+    runtime = scripted_runtime(store, tutor)
+    session = await store.ensure_session(None)
+    for role, content in (("user", "old " * 400), ("assistant", "older reply " * 400)) * 2:
+        await store.add_message(session["id"], role, content)
 
-    class Capability(TurnCapability):
-        manifest = CapabilityManifest(name="chat", description="Usage regression")
+    _, turn = await runtime.start_turn(_question(session["id"], content="Continue"))
+    events = await read_turn(runtime, turn["id"])
 
-        async def run(self, context, stream):
-            measure(20)
-            await stream.content("The answer", source="chat")
-
-    orchestrator = ChatOrchestrator.__new__(ChatOrchestrator)
-    orchestrator._cap_registry = MagicMock()
-    orchestrator._cap_registry.get.return_value = Capability()
-    orchestrator._tool_registry = MagicMock()
-    bus = MagicMock()
-    bus.publish = AsyncMock()
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.get_event_bus", lambda: bus)
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", lambda: orchestrator)
-    monkeypatch.setattr(runtime, "_create_context_builder", lambda **kwargs: Builder())
-    monkeypatch.setattr(runtime, "_maybe_generate_session_title", AsyncMock())
-    session, turn = await runtime.start_turn(
-        {"content": "Continue", "capability": "chat", "tools": []}
-    )
-    events = [e async for e in runtime.subscribe_turn(turn["id"])]
     done = next(e for e in events if e["type"] == "done")
     assert done["metadata"]["usage_summary"]["prompt_tokens"] == (100 if preparation_fails else 120)
     assert done["metadata"]["usage_summary"]["total_calls"] == (1 if preparation_fails else 2)
-    messages = await store.get_messages(session["id"])
+    assert current_usage.get() is None
     if preparation_fails:
         assert done["metadata"]["status"] == "failed"
-        assert current_usage.get() is None
+        assert summaries == []
         return
+    assert summaries == ["SUMMARY OF THE OLD PART"]
+    messages = await store.get_messages(session["id"])
     stored = next(e for e in messages[-1]["events"] if e["type"] == "done")
     assert stored["metadata"]["usage_summary"] == done["metadata"]["usage_summary"]
-    assert current_usage.get() is None
 
 
 @pytest.mark.asyncio
 async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path) -> None:
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
     turn = await store.create_turn(session["id"], capability="chat")
@@ -1280,3 +544,32 @@ async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path
     assert [event["type"] for event in events] == ["error", "done"]
     assert "10.0.0.7" not in str(events)
     assert events[0]["content"] == events[1]["metadata"]["error"] != ""
+
+
+class _EndsWhileLookedAt(SQLiteSessionStore):
+    """The turn ends, by another process, right after its row was read as running."""
+
+    ending = False
+
+    async def get_turn(self, turn_id: str):
+        turn = await super().get_turn(turn_id)
+        if self.ending:
+            self.ending = False
+            await super().transition_turn(turn_id, "completed")
+        return turn
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_turn_keeps_an_end_it_already_has(tmp_path) -> None:
+    store = new_store(tmp_path / "chat.db", _EndsWhileLookedAt)
+    runtime = scripted_runtime(store, HeldTutor())
+    session = await store.ensure_session(None)
+    turn = await store.create_turn(session["id"], capability="chat")
+
+    store.ending = True
+    await runtime.cancel_turn(turn["id"])
+    assert await runtime.cancel_turn(turn["id"]) is False
+
+    ended = await store.get_turn(turn["id"])
+    assert ended is not None
+    assert (ended["status"], ended["error"]) == ("completed", "")

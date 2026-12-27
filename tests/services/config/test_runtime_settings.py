@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -52,7 +54,10 @@ def test_runtime_settings_creates_defaults_without_reading_dotenv(tmp_path: Path
 
     assert service.load_system(include_process_overrides=False)["backend_port"] == 8001
     assert "enabled" not in service.load_auth(include_process_overrides=False)
-    assert service.load_integrations(include_process_overrides=False)["turn_coordination"]["backend"] == "memory"
+    assert (
+        service.load_integrations(include_process_overrides=False)["turn_coordination"]["backend"]
+        == "memory"
+    )
 
     assert _read_json(service.path_for("system"))["backend_port"] == 8001
     assert "enabled" not in _read_json(service.path_for("auth"))
@@ -298,55 +303,104 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert _parsing_file["engines"] == {"text_only": {}}
     assert _read_json(settings_dir / "system.json")["backend_port"] == 8001
     assert "enabled" not in _read_json(settings_dir / "auth.json")
-    assert _read_json(settings_dir / "integrations.json")["turn_coordination"]["backend"] == "memory"
+    assert (
+        _read_json(settings_dir / "integrations.json")["turn_coordination"]["backend"] == "memory"
+    )
     assert set(_read_json(settings_dir / "model_catalog.json")["services"]) == set(SERVICE_NAMES)
+
+
+RETIRED_ENGINES = [
+    "mineru",
+    "ovisocr",
+    "paddlevl",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "tika",
+    "pymupdf4llm",
+]
 
 
 @pytest.mark.parametrize(
     "engine",
-    ["mineru", "ovisocr", "paddlevl", "docling", "liteparse", "markitdown", "tika", "pymupdf4llm"],
+    RETIRED_ENGINES,
 )
 def test_retired_document_parsing_engine_maps_to_default_with_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, engine: str
+    tmp_path: Path, engine: str
 ) -> None:
-    from deeptutor.services.config.runtime_settings import (
-        _WARNED_RETIRED_ENGINES,
-        DEFAULT_DOCUMENT_PARSING_SETTINGS,
-        _atomic_write_json,
-    )
+    from deeptutor.services.config.runtime_settings import DEFAULT_DOCUMENT_PARSING_SETTINGS
 
-    _WARNED_RETIRED_ENGINES.discard(engine)  # the warning is emitted once per process
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    _atomic_write_json(
-        service.path_for("document_parsing"),
-        {
-            "version": 2,
-            "engine": engine,
-            "engines": {
-                "pymupdf4llm": {
-                    "write_images": True,
-                    "image_format": "webp",
-                    "image_dpi": 300,
-                }
-            },
-        },
+    service.path_for("document_parsing").parent.mkdir(parents=True, exist_ok=True)
+    service.path_for("document_parsing").write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "engine": engine,
+                "engines": {
+                    "pymupdf4llm": {
+                        "write_images": True,
+                        "image_format": "webp",
+                        "image_dpi": 300,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
     )
 
-    with caplog.at_level("WARNING"):
-        loaded = service.load_document_parsing(include_process_overrides=False)
+    loaded = service.load_document_parsing(include_process_overrides=False)
 
     assert loaded["engine"] == DEFAULT_DOCUMENT_PARSING_SETTINGS["engine"] == "text_only"
     assert loaded["engines"] == {"text_only": {}}
-    assert "is unavailable" in caplog.text
-    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
-    assert len(warnings) == 1
+
+
+def test_each_retired_engine_warns_once_per_process(tmp_path: Path) -> None:
+    code = """
+import json, logging, sys
+from pathlib import Path
+from deeptutor.services.config.runtime_settings import RuntimeSettingsService
+
+warnings = []
+
+
+class Capture(logging.Handler):
+    def emit(self, record):
+        if record.levelno >= logging.WARNING:
+            warnings.append(record.getMessage())
+
+
+logging.getLogger("deeptutor.services.config.runtime_settings").addHandler(Capture())
+service = RuntimeSettingsService(Path(sys.argv[1]), process_env={})
+path = service.path_for("document_parsing")
+path.parent.mkdir(parents=True, exist_ok=True)
+seen = {}
+for engine in json.loads(sys.argv[2]):
+    warnings.clear()
+    for _ in range(2):
+        # Loading may write the replacement back, so the old choice is stored again.
+        path.write_text(json.dumps({"version": 2, "engine": engine, "engines": {}}))
+        service.load_document_parsing(include_process_overrides=False)
+    seen[engine] = list(warnings)
+print(json.dumps(seen))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path / "settings"), json.dumps(RETIRED_ENGINES)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    seen = json.loads(result.stdout.splitlines()[-1])
+    assert list(seen) == RETIRED_ENGINES
+    for engine, warnings in seen.items():
+        assert len(warnings) == 1, engine
+        assert "is unavailable" in warnings[0]
 
 
 def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
     """A pre-existing v2 ``mineru.json`` is renamed to ``document_parsing.json``
     on first load, preserving its contents."""
-    from deeptutor.services.config.runtime_settings import _atomic_write_json
-
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
     existing = service.save_document_parsing({"engine": "text_only"})
     # save_document_parsing already writes the new filename; simulate an old

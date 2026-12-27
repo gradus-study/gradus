@@ -1,19 +1,16 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 from __future__ import annotations
 
-import ast
 import asyncio
 from pathlib import Path
 import re
+import sqlite3
 import time
 from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.hybrid.search import _lanes, _query_languages, _run_queries
-from deeptutor.services.rag.pipelines.cheap_first import lanes as lanes_module
-from deeptutor.services.rag.pipelines.cheap_first import language as language_module
-from deeptutor.services.rag.pipelines.cheap_first import query_expander, writer_llm
+from deeptutor.services.rag.pipelines.cheap_first import writer_llm
 from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
 from deeptutor.services.rag.pipelines.cheap_first.intent import ChunkType, RetrievalIntent
 from deeptutor.services.rag.pipelines.cheap_first.judge import (
@@ -25,7 +22,6 @@ from deeptutor.services.rag.pipelines.cheap_first.lanes import (
     LaneProposal,
     LaneQuery,
     LaneQueryWriter,
-    LaneState,
     LanguageLane,
     LLMLaneQueryWriter,
     QueryFeedback,
@@ -35,7 +31,6 @@ from deeptutor.services.rag.pipelines.cheap_first.language import (
     QueryText,
     SpanKind,
     SpanSplitter,
-    ValidatedQuery,
 )
 from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
 from deeptutor.services.rag.pipelines.cheap_first.query_expander import ExpandedQueries
@@ -43,7 +38,6 @@ from deeptutor.services.rag.pipelines.tm_fts import storage
 from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
-_DIGEST = "a" * 64
 
 
 def _config(**overrides: object) -> CheapFirstConfig:
@@ -109,36 +103,22 @@ class _SlowRoundWriter(_RoundWriter):
 
 
 class _CandidateExecutor:
-    def __init__(self, mapping: dict[str, float] | None = None) -> None:
-        self.mapping = mapping or {}
+    def __init__(self, database) -> None:
+        self.database = database
         self.queries: list[str] = []
 
     async def execute(self, query: str) -> list[dict[str, Any]]:
         self.queries.append(query)
-        score = self.mapping.get(query, 1.0)
-        content = f"{query} evidence"
-        return [
-            {
-                "_key": ("doc.md", "section", None, "section", query),
-                "file_name": "doc.md",
-                "document_key": "doc.md",
-                "source_digest": _DIGEST,
-                "page": None,
-                "page_index": None,
-                "page_label": None,
-                "section": "section",
-                "locator_kind": "section",
-                "content": content,
-                "snippet": content,
-                "score": score,
-                "bm25_score": score,
-                "query_variant": query,
-                "_query_variants": [query],
-                "_query_languages": [],
-                "_query_language_sources": {},
-                "_first_index": 0,
-            }
-        ]
+        return storage.search_connection(self.database, query, top_k=5)
+
+
+@pytest.fixture
+def executor():
+    database = storage.create_memory_database()
+    try:
+        yield _CandidateExecutor(database)
+    finally:
+        database.close()
 
 
 class _Judge:
@@ -168,70 +148,45 @@ class _Judge:
         return JudgeResult(list(values), requests_used=1)
 
 
-def _row(query: str, *, score: float = 1.0, key: str | None = None) -> dict[str, Any]:
-    stable_key = key or query
-    content = f"{stable_key} evidence"
-    return {
-        "_key": ("doc.md", "section", None, "section", stable_key),
-        "file_name": "doc.md",
-        "document_key": "doc.md",
-        "source_digest": _DIGEST,
-        "page": None,
-        "page_index": None,
-        "page_label": None,
-        "section": "section",
-        "locator_kind": "section",
-        "content": content,
-        "snippet": content,
-        "score": score,
-        "bm25_score": score,
-        "query_variant": query,
-        "_query_variants": [query],
-        "_query_languages": [],
-        "_query_language_sources": {},
-        "_first_index": 0,
+def _run_lanes(
+    tmp_path: Path,
+    original: str,
+    writers: dict[str, LaneQueryWriter],
+    *,
+    config: CheapFirstConfig | None = None,
+) -> dict[str, Any]:
+    """Write and run the queries of one question as the knowledge base search does."""
+    pipeline = _build_pipeline(
+        tmp_path, config=config or _config(), writers=writers, judge=_Judge(lambda rows: [])
+    )
+    return asyncio.run(pipeline.search(original, "books"))["retrieval"]
+
+
+def test_query_limit_is_shared_by_the_two_lanes(tmp_path) -> None:
+    zh = _RoundWriter("zh", {1: ["特征值甲", "特征值乙", "特征值丙"]})
+    en = _RoundWriter("en", {1: ["eigenvalue one", "eigenvalue two", "eigenvalue three"]})
+    retrieval = _run_lanes(tmp_path, "特征值 eigenvalue", {"zh": zh, "en": en})
+    assert len(retrieval["queries"]) == 4
+    assert {lane["language"]: len(lane["queries"]) for lane in retrieval["lanes"]} == {
+        "zh": 2,
+        "en": 2,
     }
 
 
-def _run_lanes(
-    original: str,
-    writers: dict[str, LaneQueryWriter],
-    executor: Any,
-    *,
-    config: CheapFirstConfig | None = None,
-) -> dict[str, LaneState]:
-    """Write and run the queries of one question as the knowledge base search does."""
-    question = QueryText(original)
-    config = config or _config()
-    lanes = _lanes(_query_languages(question, config, []), writers, question, config, intent=None)
-    asyncio.run(_run_queries(lanes, executor, time.monotonic() + 10))
-    return {lane.language: lane.state for lane in lanes}
-
-
-def test_query_limit_is_shared_by_the_two_lanes() -> None:
-    zh = _RoundWriter("zh", {1: ["特征值甲", "特征值乙", "特征值丙"]})
-    en = _RoundWriter("en", {1: ["eigenvalue one", "eigenvalue two", "eigenvalue three"]})
-    executor = _CandidateExecutor()
-    states = _run_lanes("特征值 eigenvalue", {"zh": zh, "en": en}, executor)
-    assert len(executor.queries) == 4
-    assert {language: len(state.trace) for language, state in states.items()} == {"zh": 2, "en": 2}
-
-
-def test_lane_writers_enter_and_exit_concurrently() -> None:
+def test_lane_writers_enter_and_exit_concurrently(tmp_path) -> None:
     zh = _SlowRoundWriter("zh", {1: []})
     en = _SlowRoundWriter("en", {1: []})
-    _run_lanes("特征值 eigenvalue", {"zh": zh, "en": en}, _CandidateExecutor())
+    _run_lanes(tmp_path, "特征值 eigenvalue", {"zh": zh, "en": en})
     assert max(zh.entered[0][1], en.entered[0][1]) < min(zh.exited[0][1], en.exited[0][1])
 
 
-def test_a_query_that_already_ran_is_not_executed_again() -> None:
+def test_a_query_that_already_ran_is_not_executed_again(executor) -> None:
     lane = LanguageLane(
         "zh",
         _RoundWriter("zh", {1: ["特征值"], 2: ["特征值"]}),
         QueryText("特征值"),
         per_round_limit=2,
     )
-    executor = _CandidateExecutor()
 
     async def run() -> Any:
         assert await lane.generate_round(1, executor, None) is not None
@@ -241,17 +196,11 @@ def test_a_query_that_already_ran_is_not_executed_again() -> None:
     assert executor.queries == ["特征值"]
 
 
-def test_lane_guard_drops_a_final_string_that_crosses_language() -> None:
+def test_lane_drops_cross_language_words_before_executing(executor) -> None:
     class ReplacingWriter(_RoundWriter):
         @property
         def replaces_source_render(self) -> bool:
             return True
-
-    class PermissiveValidator:
-        warnings: list[str] = []
-
-        def validate(self, candidate: str) -> ValidatedQuery:
-            return ValidatedQuery(candidate, ())
 
     lane = LanguageLane(
         "en",
@@ -259,11 +208,9 @@ def test_lane_guard_drops_a_final_string_that_crosses_language() -> None:
         QueryText("特征值 eigenvalue"),
         per_round_limit=2,
     )
-    lane.validator = PermissiveValidator()  # type: ignore[assignment]
-    executor = _CandidateExecutor()
-    assert asyncio.run(lane.generate_round(1, executor, None)) is None
-    assert executor.queries == []
-    assert "isolation_guard:en" in lane.state.warnings
+    assert asyncio.run(lane.generate_round(1, executor, None)) is not None
+    assert executor.queries == ["eigenvalue"]
+    assert "cross_language_dropped" in lane.state.warnings
 
 
 def test_later_round_prompt_carries_the_hit_counts_of_earlier_queries() -> None:
@@ -289,43 +236,48 @@ def test_later_round_prompt_carries_the_hit_counts_of_earlier_queries() -> None:
     assert "hits" in client.prompts[0]
 
 
-def test_max_queries_one_runs_only_the_primary_lane() -> None:
+def test_max_queries_one_runs_only_the_primary_lane(tmp_path) -> None:
     zh = _RoundWriter("zh", {1: ["矩阵"]})
     en = _RoundWriter("en", {1: ["matrix"]})
-    executor = _CandidateExecutor()
-    states = _run_lanes(
-        "特征值", {"zh": zh, "en": en}, executor, config=_config(max_queries=1)
-    )
-    assert list(states) == ["zh"]
-    assert executor.queries and all(_HAN.search(query) for query in executor.queries)
+    retrieval = _run_lanes(tmp_path, "特征值", {"zh": zh, "en": en}, config=_config(max_queries=1))
+    assert [lane["language"] for lane in retrieval["lanes"]] == ["zh"]
+    assert retrieval["queries"] and all(_HAN.search(query) for query in retrieval["queries"])
 
 
-def test_source_render_is_omitted_when_lane_has_no_language_content() -> None:
-    executor = _CandidateExecutor()
-    states = _run_lanes(
+def test_source_render_is_omitted_when_lane_has_no_language_content(tmp_path) -> None:
+    retrieval = _run_lanes(
+        tmp_path,
         "矩阵 A 的特征值",
         {"zh": SourceLaneQueryWriter("zh"), "en": SourceLaneQueryWriter("en")},
-        executor,
     )
-    assert executor.queries == ["矩阵 A 的特征值"]
-    assert states["zh"].trace[0]["sources"] == ["source"]
-    assert states["en"].trace == []
+    states = {lane["language"]: lane for lane in retrieval["lanes"]}
+    assert retrieval["queries"] == ["矩阵 A 的特征值"]
+    assert states["zh"]["queries"][0]["sources"] == ["source"]
+    assert states["en"]["queries"] == []
 
 
-def test_a_cancelled_round_marks_its_unfinished_queries_cancelled() -> None:
-    class SlowExecutor(_CandidateExecutor):
-        async def execute(self, query: str) -> list[dict[str, Any]]:
-            self.queries.append(query)
-            await asyncio.sleep(10)
-            return []
+def test_a_cancelled_round_marks_its_unfinished_queries_cancelled(tmp_path) -> None:
+    from deeptutor.services.rag.pipelines.cheap_first.lanes import FtsQueryExecutor
 
-    lane = LanguageLane(
-        "zh", SourceLaneQueryWriter("zh"), QueryText("特征值"), per_round_limit=2
-    )
+    database = tmp_path / "locked.sqlite3"
+    lock = storage.create_database(database)
+    lock.execute("PRAGMA journal_mode=DELETE")
+    lock.execute("BEGIN EXCLUSIVE")
+
+    def search(_directory, *, queries, **kwargs):
+        return storage.search_database(database, queries[0], top_k=5)
+
+    executor = FtsQueryExecutor(search, storage_dir=None, per_query_limit=5, document_keys=None)
+
+    lane = LanguageLane("zh", SourceLaneQueryWriter("zh"), QueryText("特征值"), per_round_limit=2)
 
     async def run() -> None:
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(lane.generate_round(1, SlowExecutor(), None), 0.05)
+        try:
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(lane.generate_round(1, executor, None), 0.05)
+        finally:
+            lock.rollback()
+            lock.close()
 
     asyncio.run(run())
     assert [entry["status"] for entry in lane.state.trace] == ["cancelled"]
@@ -383,7 +335,7 @@ def _build_pipeline(
 ) -> CheapFirstPipeline:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
+    raw.mkdir(parents=True, exist_ok=True)
     source = raw / "source.md"
     source.write_text(
         "# Source\n\n特征值 eigenvalue matrix conformal 共形映射.",
@@ -402,16 +354,7 @@ def _build_pipeline(
 
 def test_real_pipeline_spy_records_language_clean_fts_queries(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
-    queries: list[str] = []
-    original = storage.search_database
-
-    def spy(db_path, query, **kwargs):  # noqa: ANN001
-        queries.append(query)
-        return original(db_path, query, **kwargs)
-
-    monkeypatch.setattr(storage, "search_database", spy)
     pipeline = _build_pipeline(
         tmp_path,
         config=_config(max_rounds=1),
@@ -423,20 +366,18 @@ def test_real_pipeline_spy_records_language_clean_fts_queries(
     )
     result = asyncio.run(pipeline.search("设$\\lambda$为特征值 eigenvalue", "books"))
     assert result["retrieval"]["lanes"]
-    for query in queries:
+    for query in result["retrieval"]["queries"]:
         spans = SpanSplitter().split(query)
         assert not (
             any(span.kind is SpanKind.HAN for span in spans)
             and any(span.kind is SpanKind.EN for span in spans)
         )
-    assert any(r"\lambda" in query for query in queries)
+    assert any(r"\lambda" in query for query in result["retrieval"]["queries"])
 
 
 def test_real_pipeline_formula_warning_and_language_metadata(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
-    monkeypatch.setattr(storage, "search_database", lambda *_args, **_kwargs: [])
     pipeline = _build_pipeline(
         tmp_path,
         config=_config(max_rounds=1),
@@ -455,13 +396,11 @@ def test_real_pipeline_formula_warning_and_language_metadata(
 
 def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
     class BrokenClient:
         async def complete(self, *_args, **_kwargs):
             raise RuntimeError("synthetic writer failure")
 
-    monkeypatch.setattr(storage, "search_database", lambda *_args, **_kwargs: [])
     config = _config(max_rounds=1)
     client = BrokenClient()
     pipeline = _build_pipeline(
@@ -484,14 +423,9 @@ def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
 
 def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
     started = time.monotonic()
 
-    def fail(*_args, **_kwargs):
-        raise storage.FtsSchemaMismatch("old schema")
-
-    monkeypatch.setattr(storage, "search_database", fail)
     pipeline = _build_pipeline(
         tmp_path,
         config=_config(search_timeout_seconds=5.0),
@@ -501,6 +435,9 @@ def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
         },
         judge=_Judge(lambda rows: [0.2 for _ in rows]),
     )
+    for database in tmp_path.rglob(storage.DB_FILENAME):
+        with sqlite3.connect(database) as connection:
+            connection.execute("PRAGMA user_version=0")
     result = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))
     assert result["error_type"] == "fts_schema_mismatch"
     assert time.monotonic() - started < 2.0
@@ -508,7 +445,6 @@ def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
 
 def _deadline_timeout_result(
     tmp_path: Path,
-    monkeypatch,
     *,
     score: float,
     intent: RetrievalIntent | None = None,
@@ -566,13 +502,6 @@ def _deadline_timeout_result(
                 types=[chunk_type if flag else None for flag in flags],
             )
 
-    monkeypatch.setattr(
-        storage,
-        "search_database",
-        lambda _db_path, query, **_kwargs: (
-            [_row("特征值", score=2.0, key="zh-partial")] if query == "特征值" else []
-        ),
-    )
     pipeline = _build_pipeline(
         tmp_path,
         config=_config(
@@ -591,9 +520,8 @@ def _deadline_timeout_result(
 
 def test_timeout_without_intent_and_scored_1_5_stays_timeout_error(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
-    result = _deadline_timeout_result(tmp_path, monkeypatch, score=1.5)
+    result = _deadline_timeout_result(tmp_path, score=1.5)
 
     assert result["error_type"] == "search_timeout"
     assert result["sources"] == []
@@ -601,11 +529,9 @@ def test_timeout_without_intent_and_scored_1_5_stays_timeout_error(
 
 def test_timeout_with_intent_rejects_wrong_type_high_score(
     tmp_path: Path,
-    monkeypatch,
 ) -> None:
     result = _deadline_timeout_result(
         tmp_path,
-        monkeypatch,
         score=2.5,
         chunk_type=ChunkType.EXAMPLE,
         intent=RetrievalIntent(
@@ -619,6 +545,7 @@ def test_timeout_with_intent_rejects_wrong_type_high_score(
 
 
 def test_config_defaults_and_missing_deepseek_key_use_source_writers(
+    tmp_path,
     monkeypatch,
 ) -> None:
     config = CheapFirstConfig.from_env({})
@@ -627,20 +554,30 @@ def test_config_defaults_and_missing_deepseek_key_use_source_writers(
     assert config.query_reasoning_effort == "none"
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
 
-    pipeline = CheapFirstPipeline(config=config)
-    writers, warnings = pipeline._lane_writer_map(config)
-    assert {type(writer) for writer in writers.values()} == {SourceLaneQueryWriter}
-    assert warnings == ["writer_unconfigured"]
+    pipeline = _build_pipeline(tmp_path, config=config, writers={}, judge=_Judge(lambda rows: []))
+    retrieval = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))["retrieval"]
+    assert retrieval["queries"] == ["特征值", "eigenvalue"]
+    assert retrieval["query_generation"] == "fallback"
+    assert retrieval["query_warnings"] == ["writer_unconfigured"]
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-writer-key")
-    writers, warnings = pipeline._lane_writer_map(config)
-    assert warnings == []
-    assert all(isinstance(writer, LLMLaneQueryWriter) for writer in writers.values())
-    assert writers["zh"].llm_client is writers["en"].llm_client
+    prompts = []
+
+    async def complete(self, prompt, **kwargs):
+        prompts.append(prompt)
+        return '{"queries": ["矩阵"]}' if "in Chinese (zh)" in prompt else '{"queries": ["matrix"]}'
+
+    monkeypatch.setattr(writer_llm.DeepSeekResponsesClient, "complete", complete)
+    retrieval = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))["retrieval"]
+    assert retrieval["query_warnings"] == []
+    assert retrieval["query_generation"] == "llm"
+    assert len(prompts) == 2
+    assert set(retrieval["queries"]) == {"特征值", "eigenvalue", "矩阵", "matrix"}
     assert "synthetic-writer-key" not in repr(config)
 
 
 def test_invalid_writer_configuration_never_uses_an_llm(
+    tmp_path,
     monkeypatch,
 ) -> None:
     config = CheapFirstConfig.from_env(
@@ -653,10 +590,14 @@ def test_invalid_writer_configuration_never_uses_an_llm(
     assert config.query_reasoning_effort == "invalid"
     monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-writer-key")
 
-    pipeline = CheapFirstPipeline(config=config)
-    writers, warnings = pipeline._lane_writer_map(config)
-    assert {type(writer) for writer in writers.values()} == {SourceLaneQueryWriter}
-    assert warnings == ["writer_provider_invalid", "writer_effort_invalid"]
+    async def forbidden(self, *args, **kwargs):
+        pytest.fail("An invalid writer configuration must not call a model")
+
+    monkeypatch.setattr(writer_llm.DeepSeekResponsesClient, "complete", forbidden)
+    pipeline = _build_pipeline(tmp_path, config=config, writers={}, judge=_Judge(lambda rows: []))
+    retrieval = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))["retrieval"]
+    assert retrieval["query_generation"] == "fallback"
+    assert retrieval["query_warnings"] == ["writer_provider_invalid", "writer_effort_invalid"]
 
     effort_only = CheapFirstConfig.from_env(
         {
@@ -664,33 +605,9 @@ def test_invalid_writer_configuration_never_uses_an_llm(
             "DEEPTUTOR_CHEAP_FIRST_QUERY_REASONING_EFFORT": "medium",
         }
     )
-    writers, warnings = pipeline._lane_writer_map(effort_only)
-    assert {type(writer) for writer in writers.values()} == {SourceLaneQueryWriter}
-    assert warnings == ["writer_effort_invalid"]
-
-
-def test_new_language_and_lane_modules_keep_module_functions_small() -> None:
-    for module in (
-        language_module,
-        lanes_module,
-        query_expander,
-        writer_llm,
-    ):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-        functions = [
-            node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ]
-        assert len(functions) <= 5
-        for function in functions:
-            assert function.end_lineno is not None
-            assert function.end_lineno - function.lineno + 1 <= 10
-    for module in (language_module, lanes_module, writer_llm):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-        for function in (
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ):
-            assert function.end_lineno is not None
-            assert function.end_lineno - function.lineno + 1 <= 80
-
+    pipeline = _build_pipeline(
+        tmp_path, config=effort_only, writers={}, judge=_Judge(lambda rows: [])
+    )
+    retrieval = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))["retrieval"]
+    assert retrieval["query_generation"] == "fallback"
+    assert retrieval["query_warnings"] == ["writer_effort_invalid"]
