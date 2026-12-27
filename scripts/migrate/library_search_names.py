@@ -9,7 +9,14 @@ stand-alone engine, ``tm_fts``) as a library's ``rag_provider`` in
 ``meta.json`` and in the copy of those versions a library's entry in
 ``kb_config.json`` keeps as ``index_versions``; and named the index file
 ``tm_fts.sqlite3``. A library with no ``rag_provider`` used the default engine,
-which was ``cheap_first``. The current code only knows ``library_search`` and
+which was ``cheap_first``.
+
+The ``defaults`` of each ``kb_config.json`` get the same renaming: its
+``rag_provider`` and the keys of its ``provider_modes``. A default engine the
+current code does not know at all (``llamaindex`` in data from much older
+releases) becomes ``library_search``, and a ``provider_modes`` entry for such an
+engine is removed. Both are listed on their own lines and ``--reverse`` does not
+restore them: the code that wrote them is gone. The current code only knows ``library_search`` and
 ``fulltext_index.sqlite3``: without this migration it finds no index and marks
 every library for a rebuild. ``--reverse`` writes the old names back, so the
 previous release can run again after a rollback.
@@ -59,6 +66,7 @@ import tempfile
 from typing import Any
 
 from deeptutor.knowledge.kb_types import external_root_of, is_connected_kb
+from deeptutor.services.rag.factory import KNOWN_PROVIDERS
 
 CONFIG_FILENAME = "kb_config.json"
 METADATA_FILENAME = "metadata.json"
@@ -379,7 +387,7 @@ def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str]
     config = _read_json(config_path)
     libraries = config.get("knowledge_bases")
     if not isinstance(libraries, dict):
-        return
+        libraries = {}
     renamed: list[str] = []
     for name, entry in sorted(libraries.items()):
         if not isinstance(entry, dict) or not _uses_library_search(entry):
@@ -404,10 +412,85 @@ def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str]
             entry["index_versions"] = versions
         if replacement is not None or versions is not None:
             renamed.append(name)
-    if renamed:
-        plan.renames.append(
-            _json_step(config_path, config, f"provider names of {', '.join(renamed)}")
-        )
+    changes = [Change("set", "set", f"provider names of {', '.join(renamed)}")] if renamed else []
+    defaults = config.get("defaults")
+    if isinstance(defaults, dict):
+        changes += _rename_defaults(defaults, direction, config_path)
+    if changes:
+        plan.renames.append(_config_step(config_path, config, changes))
+
+
+@dataclass(frozen=True)
+class Change:
+    """One change inside a rewritten ``kb_config.json``, worded before and after it is made."""
+
+    verb: str
+    past: str
+    what: str
+    #: Set for a change ``--reverse`` does not undo.
+    one_way: bool = False
+
+    def line(self, path: Path, *, done: bool) -> str:
+        text = f"{self.past if done else 'would ' + self.verb} {self.what} in {path}"
+        return f"{text}; --reverse does not restore it" if self.one_way else text
+
+
+def _rename_defaults(
+    defaults: dict[str, Any], direction: Direction, config_path: Path
+) -> list[Change]:
+    """Rename the engine names in a root's ``defaults`` in place."""
+    changes: list[Change] = []
+    value = defaults.get("rag_provider")
+    if isinstance(value, str) and _provider_text(value):
+        replacement = direction.provider(_provider_text(value))
+        if replacement is not None:
+            changes.append(Change("set", "set", f"the default engine {value} -> {replacement}"))
+        elif not direction.reverse and _provider_text(value) not in KNOWN_PROVIDERS:
+            replacement = NEW_PROVIDER
+            changes.append(
+                Change(
+                    "replace",
+                    "replaced",
+                    f"the unknown default engine {value} -> {replacement}",
+                    one_way=True,
+                )
+            )
+        if replacement is not None:
+            defaults["rag_provider"] = replacement
+    modes = defaults.get("provider_modes")
+    if isinstance(modes, dict):
+        for key in list(modes):
+            replacement = direction.provider(key)
+            if replacement is not None and replacement in modes:
+                raise MigrationError(
+                    f"{config_path} has provider_modes for both {key} and {replacement}; "
+                    "remove one first"
+                )
+            if replacement is not None:
+                modes[replacement] = modes.pop(key)
+                changes.append(
+                    Change("set", "set", f"the provider_modes key {key} -> {replacement}")
+                )
+            elif not direction.reverse and key not in KNOWN_PROVIDERS:
+                mode = modes.pop(key)
+                changes.append(
+                    Change(
+                        "remove",
+                        "removed",
+                        f"the unknown engine {key} (mode {mode!r}) from provider_modes",
+                        one_way=True,
+                    )
+                )
+    return changes
+
+
+def _config_step(path: Path, config: dict[str, Any], changes: list[Change]) -> Step:
+    """One rewrite of ``kb_config.json``, printed as a line for each change in it."""
+    return Step(
+        plan="\n".join(change.line(path, done=False) for change in changes),
+        done="\n".join(change.line(path, done=True) for change in changes),
+        run=lambda: _write_json(path, config),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
