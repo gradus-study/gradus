@@ -2,7 +2,6 @@
 import { createRef, useRef, useState, type RefObject } from "react";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -34,6 +33,8 @@ import {
 } from "./helpers/composer-editor";
 import { authSettled, signedIn } from "@/tests/helpers/auth-status";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import { installBrowserDatabase } from "@/tests/helpers/browser-database";
+import { leaveDraftStore } from "@/tests/helpers/draft-store";
 
 initI18n("en");
 
@@ -242,6 +243,8 @@ beforeEach(() => {
   setMobileViewport(false);
   window.localStorage.clear();
   invalidateAuthStatusCache();
+  // Unsent drafts go to the real store, over a stand-in browser database.
+  installBrowserDatabase();
   stubFetch((req) => {
     if (req.pathname === "/api/auth/status" && req.method === "GET") {
       return jsonResponse(signedIn());
@@ -262,8 +265,8 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  cleanup();
+afterEach(async () => {
+  await leaveDraftStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalVisualViewport) {
