@@ -120,23 +120,30 @@ def qualify(principal, kind, name, workspace=""):
 
 
 def library_owner(encoded):
-    """The account whose storage a permission's resource names a library of; None for any other.
+    """The one account whose libraries a permission's resource names; None if there is no such one.
 
-    The reverse of ``encode`` and ``qualify``. Raises ValueError unless it is written exactly as
-    they write it, for the owner would then be a guess.
+    The reverse of ``encode`` and ``qualify``. The policy model matches with keyMatch: what follows
+    the first ``*`` does not count, and what stands before it may cover the libraries of many.
+    Raises ValueError unless the rest is written exactly as those two write it, for the owner would
+    then be a guess.
     """
-    if not isinstance(encoded, str) or ":" not in encoded:
+    if not isinstance(encoded, str):
         raise ValueError("Unreadable permission resource")
-    kind, value = encoded.split(":", 1)
-    if kind != ResourceType.knowledge_base.value or value == "*":
-        return None
-    library_id = unquote(value)
-    if encode(ResourceType.knowledge_base, library_id) != encoded:
+    prefix = ResourceType.knowledge_base.value + ":"
+    stem, wildcard, _ = encoded.partition("*")
+    if not stem.startswith(prefix):
+        if wildcard or ":" in stem:
+            return None
+        raise ValueError("Unreadable permission resource")
+    library_id = unquote(stem.removeprefix(prefix))
+    if encode(ResourceType.knowledge_base, library_id) != stem:
         raise ValueError("Unreadable permission resource")
     if not library_id.startswith("account:"):
         return None
     scope, separator, name = library_id.removeprefix("account:").partition(":kb:")
-    owner = scope.split(":workspace:", 1)[0]
+    owner, workspace, _ = scope.partition(":workspace:")
+    if wildcard:
+        return owner if owner and (separator or workspace) else None
     if not (separator and name and owner):
         raise ValueError("Unreadable permission resource")
     return owner

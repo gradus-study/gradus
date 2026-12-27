@@ -764,39 +764,122 @@ def test_ids_that_look_alike_once_encoded_are_told_apart(casdoor, deleted, other
     assert [row["name"] for row in casdoor.permissions] == ["default", "of " + other]
 
 
-@pytest.mark.parametrize("alone", [True, False], ids=["alone", "beside a library"])
 @pytest.mark.parametrize(
-    "resource",
+    "pattern",
     [
-        None,
-        7,
-        {"a": 1},
-        "",
-        "knowledge_base",
-        "knowledge_base:account:{id}:kb:notes",
-        "knowledge_base:account%3a{id}%3Akb%3Anotes",
-        "knowledge_base:account%3A{id}%3Akb%3A*",
-        "knowledge_base:account%3A{id}%3Akb%3A%FF",
-        "knowledge_base:account%3A{id}%3A%2A",
-        "knowledge_base:account%3A{id}%3Akb%3A",
-        "knowledge_base:account%3A%3Akb%3Anotes",
+        "*",
+        "knowledge*",
+        "knowledge_base:*",
+        "knowledge_base:account%3A*",
+        "knowledge_base:account%3A{id}*",
+        "knowledge_base:account%3A{id}%3A*",
+        "knowledge_base:admin%3Akb%3A*",
+        "knowledge_base:account%3A{near}%3Akb%3A*",
+        "tool:*",
     ],
 )
-def test_a_resource_that_cannot_be_read_stops_the_removal(ids, casdoor, resource, alone, caplog):
-    if isinstance(resource, str):
-        resource = resource.replace("{id}", ids["alice"])
+def test_a_wildcard_over_more_than_one_account_stays_and_holds_up_nothing(
+    ids, casdoor, pattern, caplog
+):
+    pattern = pattern.replace("{id}", ids["alice"]).replace("{near}", ids["near"])
+    wide = permission("wide", pattern, groups=["gradus/teachers"])
+    casdoor.permissions.append(wide)
     share(casdoor, ids["alice"])
-    if alone:
-        casdoor.permissions.append(permission("odd", resource, users=["gradus/bob"]))
-    else:
-        casdoor.permissions[-1]["resources"].append(resource)
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert [row["name"] for row in casdoor.permissions] == ["default", "wide"]
+    assert casdoor.permissions[1] == wide
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
+    assert "cannot be read" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "pattern", ["kb%3A*", "kb%3Ano*", "workspace%3A*", "workspace%3Aws_1%3Akb%3A*"]
+)
+def test_a_wildcard_over_the_libraries_of_the_account_alone_goes(ids, casdoor, pattern):
+    pattern = f"knowledge_base:account%3A{ids['alice']}%3A{pattern}"
+    casdoor.permissions.append(permission("hers", pattern, users=["gradus/bob"]))
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert [row["name"] for row in casdoor.permissions] == ["default"]
+    assert not home(ids["alice"]).exists()
+
+
+ANOTHER = "u_0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        None,
+        "tool:reason",
+        [None],
+        [7],
+        [{"a": 1}],
+        [""],
+        ["knowledge_base"],
+        ["knowledge_base:account:" + ANOTHER + ":kb:notes"],
+        ["knowledge_base:account%3a" + ANOTHER + "%3Akb%3Anotes"],
+        ["knowledge_base:account%*"],
+        ["knowledge_base:account%3A%3Akb%3Anotes"],
+    ],
+    ids=str,
+)
+def test_an_unreadable_permission_about_something_else_holds_up_nothing(
+    ids, casdoor, resources, caplog
+):
+    odd = permission("odd", "", users=["gradus/bob"], resources=resources)
+    casdoor.permissions.append(odd)
+    share(casdoor, ids["alice"])
+    share(casdoor, ids["alice"], effect="Deny")
+    casdoor.permissions[-1]["name"] = "denied"
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert [row["name"] for row in casdoor.permissions] == ["default", "odd"]
+    assert casdoor.permissions[1] == odd
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
+    assert caplog.text.count("Casdoor permission cannot be read and stays name=odd") == 1
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        "knowledge_base:account%3A{id}%3Akb%3Anotes",
+        ["knowledge_base:account:{id}:kb:notes"],
+        ["knowledge_base:account%3a{id}%3Akb%3Anotes"],
+        ["knowledge_base:account%3A{id}%3Akb%3A%FF"],
+        ["knowledge_base:account%3A{id}%3A%2A"],
+        ["knowledge_base:account%3A{id}%3Akb%3A"],
+        ["knowledge_base:account%3A{id}%3Akb%*"],
+        ["knowledge_base:account%3A{escaped}%3Akb%3Anotes"],
+        [{"library": "{id}"}],
+        ["knowledge_base:account%3A{id}%3Akb%3Anotes", None],
+        ["knowledge_base:account%3A{id}%3Akb%3Anotes", 7],
+        ["", "knowledge_base:account%3A{id}%3Akb%3Anotes"],
+    ],
+    ids=str,
+)
+def test_an_unreadable_permission_that_may_be_about_the_account_stops_the_removal(
+    ids, casdoor, resources, caplog
+):
+    escaped = "%75" + ids["alice"].removeprefix("u")
+    text = json.dumps(resources).replace("{id}", ids["alice"]).replace("{escaped}", escaped)
+    share(casdoor, ids["alice"])
+    casdoor.permissions.append(
+        permission("odd", "", users=["gradus/bob"], resources=json.loads(text))
+    )
     before = [deepcopy(casdoor.permissions), tree(home(ids["alice"]))]
     assert delete(ids)
     expire(ids["alice"])
     check()
     assert [casdoor.permissions, tree(home(ids["alice"]))] == before
     assert list(record()) == [ids["alice"]]
-    assert "reason=A permission names something unreadable" in caplog.text
+    assert "reason=An unreadable permission may be about this account" in caplog.text
 
 
 def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, monkeypatch):
@@ -818,7 +901,7 @@ def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, 
     [
         ("nothing", "Casdoor named no permission at all"),
         ("another model", "Casdoor named no permission at all"),
-        ("no resources", "malformed permission row"),
+        ("no resources", "Casdoor named no permission at all"),
     ],
 )
 def test_everything_stays_if_the_permissions_cannot_be_right(ids, casdoor, answer, reason, caplog):
