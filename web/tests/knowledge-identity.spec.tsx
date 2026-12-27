@@ -7,6 +7,7 @@ import KnowledgeSelector from "@/components/chat/home/KnowledgeSelector";
 import { BookPicker, type PickerBook } from "@/components/knowledge/BookPicker";
 import KnowledgeBaseDetail from "@/components/knowledge/KnowledgeBaseDetail";
 import KnowledgeHome from "@/components/knowledge/KnowledgeHome";
+import { invalidateKnowledgeCaches } from "@/features/knowledge/api/catalog";
 import { PlusMenu } from "@/features/ui-layout/tm/composer/ComposerControls";
 import { KnowledgeCatalog } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeTabs } from "@/features/ui-layout/tm/knowledge/KnowledgeTabs";
@@ -15,30 +16,11 @@ import {
   DEFAULT_UPLOAD_POLICY,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 import { rawCatalog, rawLibrary } from "./knowledge-fixtures";
 
-// The detail view's body panels live behind their own data hooks; the identity
-// assertions only need the shell that keys them.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/components/knowledge/KbFilesTab", () => ({
-  default: () => <div>File browser</div>,
-}));
-vi.mock("@/components/knowledge/KbDocumentsSection", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/knowledge/KbIndexVersionsSection", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/knowledge/KbSettingsSection", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/knowledge/KbGitHubSourcesSection", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/knowledge/KbMarginNoteDevicesSection", () => ({
-  default: () => null,
-}));
 
 initI18n("en");
 
@@ -61,6 +43,8 @@ function captureConsole() {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  invalidateKnowledgeCaches();
   vi.restoreAllMocks();
 });
 
@@ -286,7 +270,14 @@ describe("knowledge base detail", () => {
     onClearHistory: vi.fn(),
   };
 
-  it("switches between three Chinese libraries without remounting on the wrong id", () => {
+  it("switches between three Chinese libraries without remounting on the wrong id", async () => {
+    invalidateKnowledgeCaches();
+    stubFetch((req) => {
+      if (req.pathname.endsWith("/files")) {
+        return jsonResponse({ files: [] });
+      }
+      return undefined;
+    });
     const messages = captureConsole();
     function Harness() {
       const [index, setIndex] = useState(0);
@@ -309,8 +300,11 @@ describe("knowledge base detail", () => {
     // The harness only advances while a further library remains, so the last
     // render stays on "错题本" and the panel chain visits each identity once.
     const next = screen.getByRole("button", { name: "next" });
+    await screen.findByText(/No files yet/);
     fireEvent.click(next);
+    await screen.findByText(/No files yet/);
     fireEvent.click(next);
+    await screen.findByText(/No files yet/);
     expect(screen.getAllByText("错题本").length).toBeGreaterThan(0);
     expect(messages).toEqual([]);
   });

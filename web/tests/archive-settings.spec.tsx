@@ -4,50 +4,35 @@ import { beforeEach, expect, it, vi } from "vitest";
 import "./fixtures/mock-academic-metadata";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateClientCache } from "@/lib/client-cache";
 import ArchiveSettingsSection from "@/features/settings/sections/ArchiveSettingsSection";
 import { useArchiveData } from "@/features/settings/sections/use-archive-data";
 import type { SessionSummary } from "@/lib/session-api";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
 
-const fixture = vi.hoisted(() => ({
-  sessions: [] as SessionSummary[],
-  courses: [] as Record<string, unknown>[],
-  list: vi.fn(),
-  remove: vi.fn(),
-  organize: vi.fn(),
-  push: vi.fn(),
-}));
+const routerPush = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: fixture.push }),
-}));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ activeSessionId: null, setActiveSessionId: vi.fn() }),
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: (...args: unknown[]) => fixture.list(...args),
-  deleteSession: (...args: unknown[]) => fixture.remove(...args),
-  updateSessionOrganization: (...args: unknown[]) => fixture.organize(...args),
-}));
-vi.mock("@/lib/learning-api", () => ({
-  fetchMasteryTopicIndex: async () => [],
-}));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async () => ({ courses: [...fixture.courses] }),
-}));
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => ({ courses: [], sessions: {} }),
-}));
-vi.mock("@/lib/session-events", () => ({
-  notifySessionsChanged: vi.fn(),
+  useRouter: () => ({ push: routerPush }),
 }));
 
+let sessions: SessionSummary[] = [];
+let courses: Record<string, unknown>[] = [];
+let calls: RecordedFetch[] = [];
+let customDelete: ((id: string, req: RecordedFetch) => Response | Promise<Response>) | null = null;
+
 beforeEach(() => {
-  fixture.courses = [
+  routerPush.mockReset();
+  invalidateClientCache("sessions:");
+  customDelete = null;
+  courses = [
     {
       course_id: "geo",
       canonical_name: "Geometry course",
@@ -56,7 +41,7 @@ beforeEach(() => {
       updated_at: 1,
     },
   ];
-  fixture.sessions = [
+  sessions = [
     { session_id: "active", title: "Active chat", preferences: {} },
     {
       session_id: "archive-a",
@@ -76,68 +61,112 @@ beforeEach(() => {
     last_message: "",
     ...row,
   }));
-  fixture.list.mockImplementation(async () => [...fixture.sessions]);
-  fixture.remove.mockImplementation(async (id: string) => {
-    fixture.sessions = fixture.sessions.filter((row) => row.session_id !== id);
-  });
-  fixture.organize.mockImplementation(async (id: string) => {
-    fixture.sessions = fixture.sessions.map((row) =>
-      row.session_id === id
-        ? { ...row, preferences: { archived: false } }
-        : row,
-    );
-  });
+
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: [...sessions] });
+    }
+    const orgMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)\/organization$/);
+    if (orgMatch && req.method === "PATCH") {
+      const id = decodeURIComponent(orgMatch[1]);
+      const patch = req.json() as Record<string, unknown>;
+      sessions = sessions.map((row) =>
+        row.session_id === id
+          ? { ...row, preferences: { ...(row.preferences ?? {}), ...patch } }
+          : row,
+      );
+      const updated = sessions.find((row) => row.session_id === id);
+      return jsonResponse({ session: updated ?? { session_id: id } });
+    }
+    const deleteMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (deleteMatch && req.method === "DELETE") {
+      const id = decodeURIComponent(deleteMatch[1]);
+      if (customDelete) return customDelete(id, req);
+      sessions = sessions.filter((row) => row.session_id !== id);
+      return jsonResponse({ deleted: true });
+    }
+    if (req.pathname === "/api/mastery-paths/topics/index" && req.method === "GET") {
+      return jsonResponse({ topics: [] });
+    }
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      return jsonResponse({ courses: [...courses] });
+    }
+    if (req.pathname === "/api/courses/session-map" && req.method === "GET") {
+      return jsonResponse({ courses: [], sessions: {} });
+    }
+    const restoreMatch = req.pathname.match(/^\/api\/courses\/([^/]+)\/restore$/);
+    if (restoreMatch && req.method === "POST") {
+      const courseId = decodeURIComponent(restoreMatch[1]);
+      const course = courses.find((c) => c.course_id === courseId) ?? { course_id: courseId };
+      return jsonResponse({ course });
+    }
+    return undefined;
+  }));
 });
+
+function renderArchive() {
+  return render(
+    <AppShellTestProvider>
+      <ArchiveSettingsSection />
+    </AppShellTestProvider>,
+  );
+}
+
+const deleteCalls = () =>
+  calls.filter((c) => c.method === "DELETE" && /^\/api\/sessions\/[^/]+$/.test(c.pathname));
+
+const organizeCalls = () =>
+  calls.filter(
+    (c) => c.method === "PATCH" && /^\/api\/sessions\/[^/]+\/organization$/.test(c.pathname),
+  );
 
 // The archive is the only archive page: these behaviours hold for every
 // role because every role renders this same component.
 it("lists only archived chats, never active conversations", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
   expect(screen.getByText("Archived geometry")).toBeTruthy();
   expect(screen.queryByText("Active chat")).toBeNull();
 });
 
 it("restores a record in its originating workspace from the account-wide archive", async () => {
-  fixture.sessions[1].content_workspace_id = "ws_other";
-  render(<ArchiveSettingsSection />);
+  sessions[1].content_workspace_id = "ws_other";
+  renderArchive();
   await screen.findByText("Archived algebra");
   fireEvent.click(screen.getAllByRole("button", { name: "Restore" })[0]);
-  await waitFor(() =>
-    expect(fixture.organize).toHaveBeenCalledWith(
-      "archive-a",
-      { archived: false },
-      "ws_other",
-    ),
-  );
+  await waitFor(() => expect(organizeCalls()).toHaveLength(1));
+  expect(organizeCalls()[0].pathname).toBe("/api/sessions/archive-a/organization");
+  expect(organizeCalls()[0].searchParams.get("dt_workspace")).toBe("ws_other");
+  expect(organizeCalls()[0].json()).toEqual({ archived: false });
 });
 
 it("confirms permanent delete and keeps failed deletions visible", async () => {
-  fixture.remove.mockImplementation(async (id: string) => {
-    if (id === "archive-b") throw new Error("offline");
-    fixture.sessions = fixture.sessions.filter((row) => row.session_id !== id);
-  });
-  render(<ArchiveSettingsSection />);
+  customDelete = (id) => {
+    if (id === "archive-b") return jsonResponse({ detail: "offline" }, 503);
+    sessions = sessions.filter((row) => row.session_id !== id);
+    return jsonResponse({ deleted: true });
+  };
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(
     screen.getByRole("button", { name: "Delete Archived geometry permanently" }),
   );
   const dialog = await screen.findByRole("alertdialog");
-  expect(fixture.remove).not.toHaveBeenCalled();
+  expect(deleteCalls()).toHaveLength(0);
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Delete permanently" }),
   );
 
   await screen.findByRole("alert");
-  await waitFor(() =>
-    expect(fixture.remove).toHaveBeenCalledWith("archive-b", ""),
-  );
+  await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+  expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-b");
+  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
   expect(screen.getByText("Archived geometry")).toBeInTheDocument();
 });
 
 it("shows one mixed list with a counted type filter, not separate sections", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
   // Already there when the chats appear: it never pushes them down afterwards.
   expect(screen.getByText("Geometry course")).toBeTruthy();
@@ -152,7 +181,7 @@ it("shows one mixed list with a counted type filter, not separate sections", asy
 });
 
 it("filters the mixed list by type", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(screen.getByRole("button", { name: "Courses 1" }));
@@ -170,7 +199,7 @@ it("filters the mixed list by type", async () => {
 });
 
 it("gives course rows no checkbox and select-all covers chats only", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   // Courses are never deletable: the row renders no
@@ -192,18 +221,16 @@ it("gives course rows no checkbox and select-all covers chats only", async () =>
 });
 
 it("shows one empty state for the whole tab and per filter", async () => {
-  fixture.courses = [];
-  fixture.sessions = fixture.sessions.filter(
-    (row) => !row.preferences?.archived,
-  );
-  render(<ArchiveSettingsSection />);
+  courses = [];
+  sessions = sessions.filter((row) => !row.preferences?.archived);
+  renderArchive();
   await screen.findByText("No archived content.");
   expect(screen.queryByRole("searchbox")).toBeNull();
 });
 
 it("shows the per-filter empty state when only the other type has content", async () => {
-  fixture.courses = [];
-  render(<ArchiveSettingsSection />);
+  courses = [];
+  renderArchive();
   await screen.findByText("Archived algebra");
   fireEvent.click(screen.getByRole("button", { name: "Courses 0" }));
   expect(screen.getByText("No archived courses.")).toBeTruthy();
@@ -214,7 +241,7 @@ it("shows the per-filter empty state when only the other type has content", asyn
 // Bulk clean: the same toolbar for every role, built on
 // the per-item delete API because no bulk endpoint exists.
 it("shows the bulk toolbar with delete disabled until a selection exists", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
   expect(
     screen.getByRole("searchbox", { name: "Search archived chats" }),
@@ -226,7 +253,7 @@ it("shows the bulk toolbar with delete disabled until a selection exists", async
 });
 
 it("deletes exactly the selected chats after confirmation", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(
@@ -246,14 +273,17 @@ it("deletes exactly the selected chats after confirmation", async () => {
       "Permanently delete the selected chats (2)? This cannot be undone.",
     ),
   ).toBeTruthy();
-  expect(fixture.remove).not.toHaveBeenCalled();
+  expect(deleteCalls()).toHaveLength(0);
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Delete selected" }),
   );
 
-  await waitFor(() => expect(fixture.remove).toHaveBeenCalledTimes(2));
-  expect(fixture.remove).toHaveBeenCalledWith("archive-a", "");
-  expect(fixture.remove).toHaveBeenCalledWith("archive-b", "");
+  await waitFor(() => expect(deleteCalls()).toHaveLength(2));
+  expect(deleteCalls().map((c) => c.pathname)).toEqual([
+    "/api/sessions/archive-a",
+    "/api/sessions/archive-b",
+  ]);
+  expect(deleteCalls().every((c) => c.searchParams.get("dt_workspace") === "")).toBe(true);
   await waitFor(() =>
     expect(screen.queryByText("Archived algebra")).toBeNull(),
   );
@@ -261,7 +291,7 @@ it("deletes exactly the selected chats after confirmation", async () => {
 });
 
 it("cancelling the bulk confirmation deletes nothing", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(
@@ -274,17 +304,18 @@ it("cancelling the bulk confirmation deletes nothing", async () => {
   await waitFor(() =>
     expect(screen.queryByRole("alertdialog")).toBeNull(),
   );
-  expect(fixture.remove).not.toHaveBeenCalled();
+  expect(deleteCalls()).toHaveLength(0);
   expect(screen.getByText("Archived algebra")).toBeTruthy();
   expect(screen.getByText("Archived geometry")).toBeTruthy();
 });
 
 it("reports partial failures and keeps the failed chat in the list", async () => {
-  fixture.remove.mockImplementation(async (id: string) => {
-    if (id === "archive-b") throw new Error("offline");
-    fixture.sessions = fixture.sessions.filter((row) => row.session_id !== id);
-  });
-  render(<ArchiveSettingsSection />);
+  customDelete = (id) => {
+    if (id === "archive-b") return jsonResponse({ detail: "offline" }, 503);
+    sessions = sessions.filter((row) => row.session_id !== id);
+    return jsonResponse({ deleted: true });
+  };
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
@@ -306,7 +337,7 @@ it("reports partial failures and keeps the failed chat in the list", async () =>
 });
 
 it("search filters the list and select-all only covers visible chats", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.change(
@@ -324,8 +355,9 @@ it("search filters the list and select-all only covers visible chats", async () 
     within(dialog).getByRole("button", { name: "Delete selected" }),
   );
 
-  await waitFor(() => expect(fixture.remove).toHaveBeenCalledTimes(1));
-  expect(fixture.remove).toHaveBeenCalledWith("archive-a", "");
+  await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+  expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-a");
+  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
   await waitFor(() =>
     expect(screen.queryByText("Archived algebra")).toBeNull(),
   );
@@ -338,7 +370,7 @@ it("search filters the list and select-all only covers visible chats", async () 
 });
 
 it("shows the search empty state when nothing matches", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search archived chats" }),
@@ -350,7 +382,7 @@ it("shows the search empty state when nothing matches", async () => {
 });
 
 it("never deletes selections the search hides", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   // Select algebra, then filter it out of view: the selection is pruned.
@@ -379,8 +411,9 @@ it("never deletes selections the search hides", async () => {
     within(dialog).getByRole("button", { name: "Delete selected" }),
   );
 
-  await waitFor(() => expect(fixture.remove).toHaveBeenCalledTimes(1));
-  expect(fixture.remove).toHaveBeenCalledWith("archive-b", "");
+  await waitFor(() => expect(deleteCalls()).toHaveLength(1));
+  expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-b");
+  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
   // The hidden chat was never touched: clearing the search brings it back.
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search archived chats" }),
@@ -390,7 +423,7 @@ it("never deletes selections the search hides", async () => {
 });
 
 it("clears the selection after a successful bulk delete", async () => {
-  render(<ArchiveSettingsSection />);
+  renderArchive();
   await screen.findByText("Archived algebra");
 
   fireEvent.click(
@@ -415,14 +448,21 @@ it("clears the selection after a successful bulk delete", async () => {
 });
 
 it("returns null from a concurrent bulk delete so the caller keeps its state", async () => {
-  let resolveFirst!: () => void;
-  fixture.remove.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
+  let resolveFirst!: (res: Response) => void;
+  let firstCall = true;
+  customDelete = (id) => {
+    if (firstCall) {
+      firstCall = false;
+      return new Promise<Response>((resolve) => {
         resolveFirst = resolve;
-      }),
-  );
-  const { result } = renderHook(() => useArchiveData());
+      });
+    }
+    sessions = sessions.filter((row) => row.session_id !== id);
+    return jsonResponse({ deleted: true });
+  };
+  const { result } = renderHook(() => useArchiveData(), {
+    wrapper: ({ children }) => <AppShellTestProvider>{children}</AppShellTestProvider>,
+  });
   await act(async () => {});
   await waitFor(() => expect(result.current.loading).toBe(false));
 
@@ -438,12 +478,14 @@ it("returns null from a concurrent bulk delete so the caller keeps its state", a
     second = result.current.removeMany(["archive-b"]);
   });
   expect(await second).toBeNull();
-  expect(fixture.remove).toHaveBeenCalledTimes(1);
+  expect(deleteCalls()).toHaveLength(1);
 
   await act(async () => {
-    resolveFirst();
+    sessions = sessions.filter((row) => row.session_id !== "archive-a");
+    resolveFirst(jsonResponse({ deleted: true }));
     await first;
   });
-  expect(fixture.remove).toHaveBeenCalledTimes(1);
-  expect(fixture.remove).toHaveBeenCalledWith("archive-a", "");
+  expect(deleteCalls()).toHaveLength(1);
+  expect(deleteCalls()[0].pathname).toBe("/api/sessions/archive-a");
+  expect(deleteCalls()[0].searchParams.get("dt_workspace")).toBe("");
 });

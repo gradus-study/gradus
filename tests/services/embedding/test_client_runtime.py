@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 from typing import Any
 
+import httpx
 import pytest
 
 from deeptutor.services.embedding.client import (
@@ -20,13 +22,11 @@ from deeptutor.services.embedding.config import EmbeddingConfig
 
 
 class _FakeAdapter:
-    instances: list["_FakeAdapter"] = []
     SUPPORTS_INPUT_TYPE = False
 
     def __init__(self, config: dict[str, Any]):
         self.config = config
         self.calls = []
-        _FakeAdapter.instances.append(self)
 
     async def embed(self, request):
         self.calls.append(request)
@@ -63,20 +63,57 @@ def _build_config(
     )
 
 
+def _vector(item: str | dict[str, str]) -> list[float]:
+    """The provider's vector for a one-letter text, so a vector shows whose it is."""
+    return [float(ord(item if isinstance(item, str) else item["text"]))] * 8
+
+
+@pytest.fixture
+def embedding_http(monkeypatch):
+    requests: list[httpx.Request] = []
+    response = None
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if response is None:
+            return httpx.Response(200, json={"data": []})
+        return response(request)
+
+    real_client = httpx.AsyncClient
+
+    def client(**options):
+        return real_client(transport=httpx.MockTransport(respond), **options)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+
+    def set_response(handler) -> None:
+        nonlocal response
+        response = handler
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        items = json.loads(request.content)["input"]
+        return httpx.Response(
+            200,
+            json={
+                "model": "jina-embeddings-v3",
+                "data": [
+                    {"index": index, "embedding": _vector(item)} for index, item in enumerate(items)
+                ],
+            },
+        )
+
+    return requests, set_response, answer
+
+
 @pytest.mark.asyncio
-async def test_embedding_client_batches_requests(monkeypatch) -> None:
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class", lambda _b: _FakeAdapter
-    )
+async def test_embedding_client_batches_requests(embedding_http) -> None:
+    requests, set_response, answer = embedding_http
+    set_response(answer)
     client = EmbeddingClient(_build_config("openai"))
     vectors = await client.embed(["a", "b", "c"])
-    assert len(vectors) == 3
-    adapter = _FakeAdapter.instances[0]
-    assert len(adapter.calls) == 2
-    assert len(adapter.calls[0].texts) == 2
-    assert len(adapter.calls[1].texts) == 1
-    assert adapter.config["dimensions"] == 8
+    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
+    assert [json.loads(request.content)["input"] for request in requests] == [["a", "b"], ["c"]]
+    assert [json.loads(request.content)["dimensions"] for request in requests] == [8, 8]
 
 
 @pytest.mark.asyncio
@@ -108,7 +145,6 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
             finally:
                 type(self).in_flight -= 1
 
-    _FakeAdapter.instances = []
     monkeypatch.setattr(
         "deeptutor.services.embedding.client._resolve_adapter_class",
         lambda _b: _ConcurrentAdapter,
@@ -205,53 +241,57 @@ async def test_cancelled_spacing_wait_releases_cross_thread_lock(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_embedding_client_forwards_input_type_to_every_batch(monkeypatch) -> None:
-    class _RoleAwareAdapter(_FakeAdapter):
-        SUPPORTS_INPUT_TYPE = True
+async def test_embedding_client_sends_jina_task_for_every_batch(embedding_http) -> None:
+    requests, set_response, answer = embedding_http
+    set_response(answer)
+    config = _build_config("jina", model="jina-embeddings-v3")
+    config.batch_size = 2
+    config.dim = 0
+    client = EmbeddingClient(config)
 
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class", lambda _b: _RoleAwareAdapter
-    )
-    client = EmbeddingClient(_build_config("openai"))
+    vectors = await client.embed(["a", "b", "c"], input_type="search_query")
 
-    await client.embed(["a", "b", "c"], input_type="search_query")
-
-    adapter = _FakeAdapter.instances[0]
-    assert [request.input_type for request in adapter.calls] == [
-        "search_query",
-        "search_query",
+    assert len(vectors) == 3
+    assert [json.loads(request.content) for request in requests] == [
+        {
+            "input": ["a", "b"],
+            "model": "jina-embeddings-v3",
+            "task": "retrieval.query",
+            "normalized": True,
+        },
+        {
+            "input": ["c"],
+            "model": "jina-embeddings-v3",
+            "task": "retrieval.query",
+            "normalized": True,
+        },
     ]
 
 
 @pytest.mark.asyncio
 async def test_embedding_client_withholds_input_type_from_opted_out_adapters(
-    monkeypatch,
+    embedding_http,
 ) -> None:
     """Sending a role to a backend that never received one changes the vectors
     it returns, which would invalidate every index already built with it."""
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class", lambda _b: _FakeAdapter
-    )
-    client = EmbeddingClient(_build_config("jina"))
+    requests, set_response, answer = embedding_http
+    set_response(answer)
+    client = EmbeddingClient(_build_config("openai"))
 
     await client.embed(["a"], input_type="search_document")
 
-    adapter = _FakeAdapter.instances[0]
-    assert [request.input_type for request in adapter.calls] == [None]
+    assert json.loads(requests[0].content) == {
+        "input": ["a"],
+        "model": "text-embedding-3-small",
+        "dimensions": 8,
+    }
 
 
 @pytest.mark.asyncio
-async def test_embedding_client_rejects_null_vector_values(monkeypatch) -> None:
-    class _NullValueAdapter(_FakeAdapter):
-        async def embed(self, request):
-            self.calls.append(request)
-            return type("Resp", (), {"embeddings": [[0.1, None, 0.3]]})()
-
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class",
-        lambda _b: _NullValueAdapter,
+async def test_embedding_client_rejects_null_vector_values(embedding_http) -> None:
+    _, set_response, _ = embedding_http
+    set_response(
+        lambda _request: httpx.Response(200, json={"data": [{"embedding": [0.1, None, 0.3]}]})
     )
     client = EmbeddingClient(_build_config("openai"))
 
@@ -260,16 +300,9 @@ async def test_embedding_client_rejects_null_vector_values(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_embedding_client_rejects_dropped_vectors(monkeypatch) -> None:
-    class _DroppedVectorAdapter(_FakeAdapter):
-        async def embed(self, request):
-            self.calls.append(request)
-            return type("Resp", (), {"embeddings": [[0.1, 0.2]]})()
-
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class",
-        lambda _b: _DroppedVectorAdapter,
-    )
+async def test_embedding_client_rejects_dropped_vectors(embedding_http) -> None:
+    _, set_response, _ = embedding_http
+    set_response(lambda _request: httpx.Response(200, json={"data": [{"embedding": [0.1, 0.2]}]}))
     client = EmbeddingClient(_build_config("openai"))
 
     with pytest.raises(ValueError, match="expected 2, got 1"):
@@ -277,15 +310,13 @@ async def test_embedding_client_rejects_dropped_vectors(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_embedding_client_rejects_inconsistent_batch_dimensions(monkeypatch) -> None:
-    class _InconsistentAdapter(_FakeAdapter):
-        async def embed(self, request):
-            self.calls.append(request)
-            return type("Resp", (), {"embeddings": [[0.1, 0.2], [0.3]]})()
-
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class",
-        lambda _b: _InconsistentAdapter,
+async def test_embedding_client_rejects_inconsistent_batch_dimensions(embedding_http) -> None:
+    _, set_response, _ = embedding_http
+    set_response(
+        lambda _request: httpx.Response(
+            200,
+            json={"data": [{"embedding": [0.1, 0.2]}, {"embedding": [0.3]}]},
+        )
     )
     client = EmbeddingClient(_build_config("openai"))
 
@@ -355,49 +386,73 @@ def test_embedding_client_redacts_endpoint_query_credentials_in_validation_error
     assert "%5BREDACTED%5D" in rendered
 
 
-def test_get_embedding_client_refreshes_when_config_changes(monkeypatch) -> None:
-    from deeptutor.services.embedding import client as client_module
+@pytest.mark.asyncio
+async def test_embedding_client_rejects_a_batch_of_another_dimension(embedding_http) -> None:
+    requests, set_response, _ = embedding_http
 
-    _FakeAdapter.instances = []
-    first_config = _build_config("openai")
-    second_config = _build_config("openai")
-    second_config.model = "text-embedding-new"
+    def respond(request: httpx.Request) -> httpx.Response:
+        items = json.loads(request.content)["input"]
+        size = 2 if len(requests) == 1 else 3
+        return httpx.Response(200, json={"data": [{"embedding": [0.1] * size} for _ in items]})
 
-    active_config = {"value": first_config}
-    monkeypatch.setattr(
-        client_module,
-        "_resolve_adapter_class",
-        lambda _b: _FakeAdapter,
-    )
-    monkeypatch.setattr(
-        client_module,
-        "get_embedding_config",
-        lambda: active_config["value"],
-    )
+    set_response(respond)
+    client = EmbeddingClient(_build_config("openai"))
+
+    with pytest.raises(ValueError, match="across batches"):
+        await client.embed(["a", "b", "c"])
+
+
+def test_get_embedding_client_refreshes_when_the_saved_model_changes() -> None:
+    from deeptutor.services.config import get_model_catalog_service
+
+    def choose(model: str) -> None:
+        service = get_model_catalog_service()
+        catalog = service.load()
+        catalog["services"]["embedding"] = {
+            "active_profile_id": "embedding",
+            "active_model_id": "model",
+            "profiles": [
+                {
+                    "id": "embedding",
+                    "binding": "openai",
+                    "base_url": "https://embedding.example/v1/embeddings",
+                    "api_key": "synthetic-embedding-key",
+                    "models": [{"id": "model", "model": model, "dimension": 8}],
+                }
+            ],
+        }
+        service.save(catalog)
 
     reset_embedding_client()
-    first_client = get_embedding_client()
-    active_config["value"] = second_config
-    second_client = get_embedding_client()
-    same_second_client = get_embedding_client()
+    try:
+        choose("text-embedding-3-small")
+        first_client = get_embedding_client()
+        assert get_embedding_client() is first_client
+        choose("text-embedding-new")
+        second_client = get_embedding_client()
 
-    assert first_client is not second_client
-    assert second_client is same_second_client
-    assert second_client.config.model == "text-embedding-new"
-    reset_embedding_client()
+        assert second_client is not first_client
+        assert second_client is get_embedding_client()
+        assert first_client.config.model == "text-embedding-3-small"
+        assert second_client.config.model == "text-embedding-new"
+    finally:
+        reset_embedding_client()
 
 
 @pytest.mark.parametrize("flag", [True, False, None])
 def test_embedding_client_propagates_send_dimensions_to_adapter(
-    monkeypatch, flag: bool | None
+    embedding_http, flag: bool | None
 ) -> None:
-    """``EmbeddingConfig.send_dimensions`` must reach the adapter's config dict."""
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class", lambda _b: _FakeAdapter
-    )
-    EmbeddingClient(_build_config("openai", send_dimensions=flag))
-    assert _FakeAdapter.instances[-1].config["send_dimensions"] is flag
+    requests, set_response, answer = embedding_http
+    set_response(answer)
+    # Left to itself, the adapter sends no dimension for a model it does not know.
+    unknown = _build_config("openai", model="custom-embedding", send_dimensions=flag)
+    asyncio.run(EmbeddingClient(unknown).embed(["a"]))
+    assert json.loads(requests[0].content).get("dimensions") == (8 if flag else None)
+
+    known = _build_config("openai", send_dimensions=flag)
+    asyncio.run(EmbeddingClient(known).embed(["a"]))
+    assert json.loads(requests[1].content).get("dimensions") == (None if flag is False else 8)
 
 
 def test_every_registered_provider_has_adapter() -> None:
@@ -438,23 +493,25 @@ def test_embedding_client_multimodal_detection_uses_model_level_metadata() -> No
 
 
 @pytest.mark.asyncio
-async def test_embed_progress_callback_failure_logged_and_not_fatal(monkeypatch, caplog) -> None:
+async def test_embed_progress_callback_failure_logged_and_not_fatal(caplog, embedding_http) -> None:
     """A failing progress callback must not break embedding, but the failure
     cannot stay silent — swallowed errors make KB index progress untrustworthy."""
 
     def _broken_callback(completed: int, total: int) -> None:
         raise RuntimeError("progress sink offline")
 
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class", lambda _b: _FakeAdapter
-    )
+    requests, set_response, answer = embedding_http
+    set_response(answer)
     client = EmbeddingClient(_build_config("openai"))
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
         vectors = await client.embed(["a", "b", "c"], progress_callback=_broken_callback)
 
     assert len(vectors) == 3
+    assert [json.loads(request.content)["input"] for request in requests] == [
+        ["a", "b"],
+        ["c"],
+    ]
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("progress callback" in r.getMessage() for r in warnings)
     assert any("progress sink offline" in r.getMessage() for r in warnings)
@@ -462,30 +519,19 @@ async def test_embed_progress_callback_failure_logged_and_not_fatal(monkeypatch,
 
 @pytest.mark.asyncio
 async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
-    monkeypatch, caplog
+    caplog, embedding_http
 ) -> None:
-    class _MultimodalAdapter(_FakeAdapter):
-        def get_model_info(self):
-            return {"multimodal": True}
-
-        async def embed(self, request):
-            self.calls.append(request)
-            items = request.contents or [{"text": t} for t in request.texts]
-            return type(
-                "Resp",
-                (),
-                {"embeddings": [[float(i)] * 2 for i, _ in enumerate(items)]},
-            )()
-
     def _broken_callback(completed: int, total: int) -> None:
         raise RuntimeError("progress sink offline")
 
-    _FakeAdapter.instances = []
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.client._resolve_adapter_class",
-        lambda _b: _MultimodalAdapter,
+    requests, set_response, answer = embedding_http
+    set_response(answer)
+    config = _build_config(
+        "openai",
+        model="Qwen/Qwen3-VL-Embedding-8B",
+        base_url="https://api.openai.com/v1/embeddings",
     )
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(config)
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
         vectors = await client.embed_contents(
@@ -493,7 +539,11 @@ async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
             progress_callback=_broken_callback,
         )
 
-    assert len(vectors) == 3
+    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
+    assert [json.loads(request.content)["input"] for request in requests] == [
+        [{"text": "a"}, {"text": "b"}],
+        [{"text": "c"}],
+    ]
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("progress callback" in r.getMessage() for r in warnings)
     assert any("progress sink offline" in r.getMessage() for r in warnings)

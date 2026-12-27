@@ -76,6 +76,28 @@ test("opens a conversation and follows the answer still being written", async ()
   assert.equal(reader.showCached("s1"), true);
 });
 
+test("does not wait for a turn that went quiet long ago", async () => {
+  const { reader, followed, conversations } = page({
+    ...active("running"), messages: [saved(1, "user", "Why?", null)],
+    updated_at: Date.now() / 1000 - 3600,
+  });
+  await reader.read("s1");
+
+  const { messages, status } = conversations.get().sessions.s1;
+  assert.deepEqual(followed, []);
+  assert.notEqual(status, "running");
+  assert.deepEqual(messages.map(({ role }) => role), ["user"]);
+});
+
+test("leaves out a saved message with nothing in it, but keeps one with only a file", async () => {
+  const photo = { ...saved(1, "user", "", null), attachments: [{ type: "image", filename: "a.png" }] };
+  const { reader, conversations } = page({
+    messages: [photo as SessionMessage, saved(2, "assistant", "", 1), saved(3, "assistant", "So.", 1)],
+  });
+  await reader.read("s1");
+  assert.deepEqual(conversations.get().sessions.s1.messages.map(({ id }) => id), [1, 3]);
+});
+
 test("follows a turn that waits for the student once, until the account changes", async () => {
   const { reader, followed } = page(active("waiting_input" as SessionDetail["status"]));
   await reader.read("s1");

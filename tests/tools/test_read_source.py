@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +7,7 @@ import json
 import pytest
 
 from deeptutor.core.context import UnifiedContext
-from deeptutor.runtime.agentic.tool_dispatch import _prepare_tool_args
+from deeptutor.runtime.agentic.tool_dispatch import prepare_tool_args
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.tools.builtin import ReadSourceTool
 
@@ -58,7 +59,7 @@ def test_pdf_alias_is_augmented_as_read_source() -> None:
             augmented["source_index"] = source_index
         return augmented
 
-    prepared, _ = _prepare_tool_args(
+    prepared, _ = prepare_tool_args(
         [{"id": "call-1", "name": "pdf", "arguments": "{}"}],
         UnifiedContext(),
         augment,
@@ -79,7 +80,7 @@ def test_alias_defaults_survive_canonical_argument_augmentation() -> None:
             augmented.setdefault("mode", "hybrid")
         return augmented
 
-    prepared, _ = _prepare_tool_args(
+    prepared, _ = prepare_tool_args(
         [{"id": "call-1", "name": "rag_naive", "arguments": "{}"}],
         UnifiedContext(),
         augment,

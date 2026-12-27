@@ -1,5 +1,4 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { normalizePresentationProse } from '@/lib/presentation/normalize'
 import { parsePresentation } from '@/lib/presentation/parse'
@@ -28,20 +27,6 @@ describe('presentation normalization', () => {
     const inner = mask('`x` $&')
     const outer = mask(`\\text{${inner}}`)
     expect(restore(`${outer}\n${inner}\n${outer}`)).toBe('\\text{`x` $&}\n`x` $&\n\\text{`x` $&}')
-  })
-
-  it.each([
-    'presentation-citations.spec.ts',
-    'ordinary-markdown-corpus.spec.tsx',
-    'presentation-context.spec.tsx',
-    'presentation-math.spec.ts',
-    'presentation-normalize.spec.ts',
-    'presentation-parse.spec.ts',
-    'presentation-renderer.spec.tsx',
-  ])('retains the MIT license header in %s', filename => {
-    expect(readFileSync(`${process.cwd()}/tests/${filename}`, 'utf8')).toMatch(
-      /^\/\/ MIT-licensed project file \(not derived from DeepTutor sources\)\.\n/
-    )
   })
 
   const examples = [

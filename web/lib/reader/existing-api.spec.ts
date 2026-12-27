@@ -1,10 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-
 import { describe, expect, it, vi } from 'vitest'
 
 import {
   encodeReaderBookId,
   ExistingApiReaderDataSource,
+  ReaderReflowBusyError,
   type CatalogBookRecord,
 } from '@/lib/reader'
 
@@ -77,10 +77,14 @@ describe('ExistingApiReaderDataSource reflow pages', () => {
   })
 
   it.each([
-    ['a network failure', async () => Promise.reject(new Error('offline'))],
-    ['an unusable payload', async () => ({ page: 3, quality: 'ok', blocks: [] })],
-  ])('rejects on %s instead of calling the page missing', async (_name, loader) => {
-    await expect(source(loader).getReflowPages(BOOK, ['3'])).rejects.toThrow()
+    ['a network failure', async () => Promise.reject(new Error('offline')), 'offline'],
+    [
+      'an unusable payload',
+      async () => ({ page: 3, quality: 'ok', blocks: [] }),
+      'Reflow pages have an unusable payload',
+    ],
+  ])('rejects on %s instead of calling the page missing', async (_name, loader, expectedError) => {
+    await expect(source(loader).getReflowPages(BOOK, ['3'])).rejects.toThrow(expectedError)
   })
 
   it('asks again after a busy access check, and gives up after the third time', async () => {
@@ -89,7 +93,9 @@ describe('ExistingApiReaderDataSource reflow pages', () => {
       const fetchMock = vi.fn(async () => new Response('{}', { status: 503 }))
       vi.stubGlobal('fetch', fetchMock)
       const api = new ExistingApiReaderDataSource(async () => RECORD)
-      const refused = expect(api.getReflowPages(BOOK, ['1'])).rejects.toThrow()
+      const refused = expect(api.getReflowPages(BOOK, ['1'])).rejects.toThrow(
+        ReaderReflowBusyError
+      )
       await vi.advanceTimersByTimeAsync(2_100)
       await refused
       expect(fetchMock).toHaveBeenCalledTimes(3)

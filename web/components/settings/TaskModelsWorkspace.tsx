@@ -47,7 +47,7 @@ const INHERIT = "inherit";
  * still gets a row (its id), because a task DeepTutor runs is worth configuring
  * before it is worth naming.
  */
-const TASK_TEXT: Record<string, { label: string; detail: string }> = {
+export const TASK_TEXT: Record<string, { label: string; detail: string }> = {
   session_title: {
     label: "Conversation titles",
     detail: "Names a conversation from its opening exchange.",
@@ -75,7 +75,7 @@ const TASK_TEXT: Record<string, { label: string; detail: string }> = {
 };
 
 /** Section heading per task group, in the order the backend returns them. */
-const GROUP_TEXT: Record<string, string> = {
+export const GROUP_TEXT: Record<string, string> = {
   chat: "Conversation",
   mastery: "Mastery path",
 };

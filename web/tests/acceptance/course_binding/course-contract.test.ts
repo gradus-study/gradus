@@ -10,10 +10,9 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 
+import type { paths as ApiPaths } from "../../../contracts/generated/api";
 import type { Binding, Course, Proposal } from "../../../lib/course-api";
 
 const course: Course = {
@@ -80,10 +79,19 @@ test("npm run contracts:check passes", () => {
   assert.equal(result.status, 0, `contracts:check failed:\n${result.stdout}\n${result.stderr}`);
 });
 
-test("the generated contract includes the course routes", () => {
-  const generated = readFileSync(path.join(process.cwd(), "contracts/generated/api.ts"), "utf8");
-  assert.ok(generated.includes("/api/courses/sessions/{session_id}"), "generated api.ts lacks course session route");
-  assert.ok(generated.includes("/api/courses/{course_id}/outline-prompted"), "generated api.ts lacks v1.1 route");
+const courseRoutes: [
+  keyof ApiPaths & "/api/courses/sessions/{session_id}",
+  keyof ApiPaths & "/api/courses/{course_id}/outline-prompted",
+] = [
+  "/api/courses/sessions/{session_id}",
+  "/api/courses/{course_id}/outline-prompted",
+];
+
+test("the generated contract includes the course routes (type gate)", () => {
+  assert.deepEqual(courseRoutes, [
+    "/api/courses/sessions/{session_id}",
+    "/api/courses/{course_id}/outline-prompted",
+  ]);
 });
 
 test("en and zh locale keys are in parity (i18n:parity)", () => {

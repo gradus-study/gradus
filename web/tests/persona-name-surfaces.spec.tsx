@@ -5,34 +5,15 @@
 // name, and never print the id it is stored under.
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import AnswerModeMenu from "@/components/chat/home/AnswerModeMenu";
 import PersonaPicker from "@/components/chat/PersonaPicker";
+import { initI18n } from "@/i18n/init";
+import { invalidatePersonasCache } from "@/lib/personas-api";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
-const api = vi.hoisted(() => ({ list: vi.fn() }));
-
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
-vi.mock("@/lib/personas-api", () => ({
-  listPersonas: (...args: unknown[]) => api.list(...args),
-}));
-vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => (
-    <a href={href}>{children}</a>
-  ),
-}));
-// The shell and header are chrome (motion, resource reuse); what is under test
-// is the list between them.
-vi.mock("@/components/common/PickerShell", () => ({
-  default: ({ open, children }: { open: boolean; children: ReactNode }) =>
-    open ? <div role="dialog">{children}</div> : null,
-}));
-vi.mock("@/components/common/PickerHeader", () => ({
-  default: ({ title }: { title: string }) => <h2>{title}</h2>,
-}));
+initI18n("en");
 
 const mine = {
   name: "persona-1a2b3c4d5e",
@@ -42,9 +23,22 @@ const mine = {
   read_only: false,
 };
 
+const DEFAULT_PERSONA_DESCRIPTION =
+  "Follows your default persona; the standard voice if none is set";
+
 beforeEach(() => {
-  api.list.mockReset();
-  api.list.mockResolvedValue([mine]);
+  invalidatePersonasCache();
+  stubFetch((req) => {
+    if (req.pathname === "/api/personas" && req.method === "GET") {
+      return jsonResponse({ personas: [mine] });
+    }
+    return undefined;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  invalidatePersonasCache();
 });
 
 it("names and searches personas in the picker by their display name", async () => {
@@ -68,7 +62,7 @@ it("offers the default persona, not 'no persona', as the picker's first choice",
     <PersonaPicker open initialPersona={null} onClose={() => {}} onApply={() => {}} />,
   );
 
-  expect(await screen.findByText("shell.persona.defaultDescription")).toBeInTheDocument();
+  expect(await screen.findByText(DEFAULT_PERSONA_DESCRIPTION)).toBeInTheDocument();
   expect(screen.queryByText("No persona")).not.toBeInTheDocument();
 });
 
@@ -83,5 +77,5 @@ it("names the current voice in the composer tray, not its id", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: /Preferences/ }));
   expect(await screen.findByRole("option", { name: /错题陪练/ })).toBeInTheDocument();
-  expect(screen.getByText("shell.persona.defaultDescription")).toBeInTheDocument();
+  expect(screen.getByText(DEFAULT_PERSONA_DESCRIPTION)).toBeInTheDocument();
 });

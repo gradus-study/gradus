@@ -7,19 +7,23 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { subscribeNotifications, type Notification } from "@/lib/notifications";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
+import { replaceComposerText } from "../helpers/composer-editor";
 
 initI18n("en");
 
-vi.mock("@/lib/page-build", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/page-build")>()),
-  newerBuild: async () => "new",
-}));
-vi.mock("@/features/chat/controllers/useChatRouteSession", () => {
-  const router = { push: vi.fn(), replace: vi.fn() };
-  return { useChatRouteSession: () => ({ sessionId: null, router }) };
+// Set before importing ChatWorkspace so `PAGE_BUILD` in `lib/page-build` sees an older build.
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_BUILD_ID = "old";
 });
+
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -27,36 +31,13 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ setActiveSessionId: vi.fn(), language: "en" }),
-}));
-vi.mock("@/hooks/useChatWorkspaces", () => ({
-  useChatWorkspaces: () => ({ workspaces: [], error: "" }),
-}));
-vi.mock("@/features/knowledge/api/catalog", () => ({
-  listKnowledgeBases: async () => [{ name: "calculus" }],
-}));
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
-vi.mock("@/components/chat/home/ChatComposer", () => ({
-  default: (props: {
-    selectedKnowledgeBases: string[];
-    onToggleKB?: (name: string) => void;
-    onSend: (content: string) => void;
-  }) => (
-    <div data-main-composer>
-      <output>{props.selectedKnowledgeBases.join()}</output>
-      <button onClick={() => props.onToggleKB?.("calculus")}>Choose library</button>
-      <button data-send-message onClick={() => props.onSend("Explain limits")}>
-        Send
-      </button>
-    </div>
-  ),
-}));
 
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
 const reload = vi.fn();
 let hidden = false;
+let notifications: Notification[] = [];
+let unsubscribeNotifications: (() => void) | undefined;
 
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 async function leave() {
@@ -67,14 +48,31 @@ async function leave() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  invalidateClientCache("");
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
   localStorage.clear();
   sessionStorage.clear();
+  window.history.replaceState(null, "", "/chat");
   hidden = false;
   reload.mockClear();
-  vi.mocked(notify).mockClear();
+  notifications = [];
+  unsubscribeNotifications = subscribeNotifications((n) => notifications.push(n));
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
-  vi.stubGlobal("fetch", async () => Response.json({}));
+  stubFetch((request) => {
+    if (request.pathname === "/build-id") {
+      return jsonResponse({ build: "new" });
+    }
+    if (request.pathname === "/api/knowledge-bases/list") {
+      return jsonResponse([{ name: "calculus" }]);
+    }
+    if (request.pathname === "/api/settings/workspace/registrations") {
+      return jsonResponse({ workspaces: [] });
+    }
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: false, authenticated: true });
+    }
+    return undefined;
+  });
   vi.stubGlobal("location", { ...window.location, reload });
   vi.stubGlobal(
     "WebSocket",
@@ -97,6 +95,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  unsubscribeNotifications?.();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -104,21 +103,33 @@ afterEach(() => {
 
 async function openPage() {
   render(
-    <ChatStateAdapterProvider>
-      <ChatWorkspace />
-    </ChatStateAdapterProvider>,
+    <AppShellTestProvider>
+      <ChatStateAdapterProvider>
+        <ChatWorkspace />
+      </ChatStateAdapterProvider>
+    </AppShellTestProvider>,
   );
   await pass(1_000);
 }
 
 it("keeps the page, and the library chosen for a message that could not be sent", async () => {
   await openPage();
-  fireEvent.click(screen.getByText("Choose library"));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Knowledge bases/ }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "calculus" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await pass(0);
-  fireEvent.click(screen.getByText("Send"));
+  const textbox = screen.getByRole("textbox");
+  await act(async () => replaceComposerText(textbox, "Explain limits"));
+  fireEvent.keyDown(textbox, { key: "Enter" });
   await pass(20_000);
-  expect(vi.mocked(notify).mock.calls[0]?.[0]).toMatch(/^Couldn't reach the server/);
-  expect(screen.getByText("calculus", { selector: "output" })).toBeVisible();
+  expect(notifications[0]?.message).toMatch(/^Couldn't reach the server/);
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Knowledge bases/ }));
+  expect(screen.getByRole("menuitemcheckbox", { name: "calculus" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   await leave();
   expect(reload).not.toHaveBeenCalled();
 });

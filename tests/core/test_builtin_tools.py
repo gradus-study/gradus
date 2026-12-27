@@ -1,20 +1,28 @@
 # Modified by the Gradus project, 2026.
-"""Tests for built-in tools and unified tool registry behavior."""
+"""Tests for built-in tools and unified tool registry behavior.
+
+The sandbox runs code in another process, so its service is replaced; so are the outside servers.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import json
 from pathlib import Path
-import sys
-import types
-from types import SimpleNamespace
+import socket
 from typing import Any
 
+import httpx
 import pytest
 
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
+from deeptutor.multi_user import paths
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
-from deeptutor.services.path_service import PathService
+from deeptutor.services.i18n import t
+from deeptutor.services.path_service import get_path_service
+from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
 from deeptutor.services.sandbox.spec import ExecResult
+from deeptutor.services.setup import init_user_directories
 from deeptutor.tools.builtin import (
     BrainstormTool,
     ExecTool,
@@ -23,63 +31,49 @@ from deeptutor.tools.builtin import (
     ReasonTool,
     WebSearchTool,
 )
+from tests._support.answering_sources import OutsideServers
+from tests._support.chat import model_catalog
+from tests._support.model_server import serve_models
 
 
-def _install_module(
-    monkeypatch: pytest.MonkeyPatch, fullname: str, **attrs: Any
-) -> types.ModuleType:
-    """Install a fake module (and missing parent packages) into sys.modules."""
-    parts = fullname.split(".")
-    for idx in range(1, len(parts)):
-        pkg_name = ".".join(parts[:idx])
-        if pkg_name not in sys.modules:
-            pkg = types.ModuleType(pkg_name)
-            pkg.__path__ = []  # type: ignore[attr-defined]
-            monkeypatch.setitem(sys.modules, pkg_name, pkg)
-            if idx > 1:
-                parent = sys.modules[".".join(parts[: idx - 1])]
-                # Use monkeypatch (not raw setattr) so the parent package's
-                # attribute is restored on teardown — otherwise a real
-                # submodule the parent exposes (e.g. ``llm.config``) stays
-                # shadowed by the fake and leaks into later tests.
-                monkeypatch.setattr(parent, parts[idx - 1], pkg, raising=False)
+@pytest.fixture(autouse=True)
+def home(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Read from the environment when the module was imported.
+    monkeypatch.setattr(
+        "deeptutor.services.config.loader.PROJECT_ROOT", paths.ADMIN_WORKSPACE_ROOT.parent
+    )
+    init_user_directories()
 
-    module = types.ModuleType(fullname)
-    for key, value in attrs.items():
-        setattr(module, key, value)
-    monkeypatch.setitem(sys.modules, fullname, module)
-    if len(parts) > 1:
-        parent = sys.modules[".".join(parts[:-1])]
-        monkeypatch.setattr(parent, parts[-1], module, raising=False)
-    return module
+
+@pytest.fixture
+def servers(monkeypatch: pytest.MonkeyPatch) -> Iterator[OutsideServers]:
+    servers = OutsideServers()
+    servers.install(monkeypatch)
+    yield servers
+    assert servers.unserved == []
 
 
 @pytest.mark.asyncio
 async def test_exec_tool_reports_generated_public_artifacts(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path_service = PathService(workspace_root=tmp_path / "data")
+    path_service = get_path_service()
     workdir = path_service.get_task_workspace("chat", "turn_1") / "exec"
 
     class FakeSandboxService:
         async def run(self, request, *, user_id: str):
             assert user_id == "user-1"
             assert request.command == "python build_pdf.py"
-            output_dir = PathService(workspace_root=tmp_path / "data").get_task_workspace(
-                "chat", "turn_1"
-            )
-            assert request.workdir == str(output_dir / "exec")
-            work = output_dir / "exec"
+            assert request.workdir == str(workdir)
+            work = Path(request.workdir)
             work.mkdir(parents=True, exist_ok=True)
             (work / "report.pdf").write_bytes(b"%PDF-1.4\n")
             (work / "build_pdf.py").write_text("print('internal')", encoding="utf-8")
             return ExecResult(stdout="created report.pdf\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         code="python build_pdf.py",
@@ -109,9 +103,9 @@ async def test_exec_tool_reports_generated_public_artifacts(
 
 @pytest.mark.asyncio
 async def test_exec_tool_reports_missing_artifacts_after_success(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path_service = PathService(workspace_root=tmp_path / "data")
+    path_service = get_path_service()
     workdir = path_service.get_task_workspace("chat", "turn_1") / "exec"
     workdir.mkdir(parents=True, exist_ok=True)
 
@@ -120,10 +114,8 @@ async def test_exec_tool_reports_missing_artifacts_after_success(
             return ExecResult(stdout="done\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         code="python build_pdf.py",
@@ -138,10 +130,8 @@ async def test_exec_tool_reports_missing_artifacts_after_success(
 
 
 @pytest.mark.asyncio
-async def test_exec_tool_runs_python_source_by_default(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path_service = PathService(workspace_root=tmp_path / "data")
+async def test_exec_tool_runs_python_source_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    path_service = get_path_service()
     code_workdir = path_service.get_task_workspace("chat", "turn_1") / "code_runs"
     captured: dict[str, Any] = {}
 
@@ -155,10 +145,8 @@ async def test_exec_tool_runs_python_source_by_default(
             return ExecResult(stdout="4\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         code="print(2 + 2)",
@@ -176,12 +164,12 @@ async def test_exec_tool_runs_python_source_by_default(
 
 @pytest.mark.asyncio
 async def test_exec_tool_creates_a_pdf_with_the_real_python_runtime(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend
     from deeptutor.services.workspace.execution import prepare_workspace_execution_env
 
-    path_service = PathService(workspace_root=tmp_path / "data")
+    path_service = get_path_service()
     turn_dir = path_service.get_task_workspace("chat", "turn_pdf")
     code_workdir = turn_dir / "code_runs"
     backend = RestrictedSubprocessBackend()
@@ -191,10 +179,8 @@ async def test_exec_tool_creates_a_pdf_with_the_real_python_runtime(
             return await backend.exec(request)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: DirectSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         code=(
@@ -215,10 +201,8 @@ async def test_exec_tool_creates_a_pdf_with_the_real_python_runtime(
 
 
 @pytest.mark.asyncio
-async def test_exec_tool_hides_physical_workspace_paths(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path_service = PathService(workspace_root=tmp_path / "data")
+async def test_exec_tool_hides_physical_workspace_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    path_service = get_path_service()
     workspace_root = path_service.workspace_root.resolve()
     workdir = workspace_root / "outputs" / "chat" / "session" / "turn" / "exec"
     workdir.mkdir(parents=True)
@@ -232,10 +216,8 @@ async def test_exec_tool_hides_physical_workspace_paths(
             )
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         code="exit 1",
@@ -251,13 +233,8 @@ async def test_exec_tool_hides_physical_workspace_paths(
 
 @pytest.mark.asyncio
 async def test_brainstorm_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def fake_brainstorm(**kwargs: Any) -> dict[str, Any]:
-        captured.update(kwargs)
-        return {"answer": "## 1. Test idea\n- Rationale: worth exploring"}
-
-    _install_module(monkeypatch, "deeptutor.tools.brainstorm", brainstorm=fake_brainstorm)
+    _tutor, model = serve_models(monkeypatch)
+    model.answer = "## 1. Test idea\n- Rationale: worth exploring\n"
 
     result = await BrainstormTool().execute(
         topic="agent-native tutoring",
@@ -265,21 +242,18 @@ async def test_brainstorm_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPa
         model="gpt-test",
     )
 
-    assert "Test idea" in result.content
-    assert captured["topic"] == "agent-native tutoring"
-    assert captured["context"] == "Focus on fast ideation"
-    assert captured["model"] == "gpt-test"
+    assert result.content == "## 1. Test idea\n- Rationale: worth exploring"
+    [request] = model.requests
+    assert request["model"] == "gpt-test"
+    assert "breadth-first brainstorming engine" in model.prompt
+    assert model.prompt.endswith(
+        "## Topic\nagent-native tutoring\n\n## Context\nFocus on fast ideation"
+    )
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_forwards_query_and_extra_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def fake_rag_search(**kwargs: Any) -> dict[str, Any]:
-        captured.update(kwargs)
-        return {"answer": "grounded answer", "provider": "fake"}
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers) -> None:
+    servers.lightrag("demo-kb", "grounded answer", "book.pdf", search_mode="naive")
 
     result = await RAGTool().execute(
         query="what is a tensor",
@@ -289,62 +263,56 @@ async def test_rag_tool_forwards_query_and_extra_kwargs(monkeypatch: pytest.Monk
     )
 
     assert result.content == "grounded answer"
-    assert captured["query"] == "what is a tensor"
-    assert captured["kb_name"] == "demo-kb"
-    assert captured["mode"] == "hybrid"
-    assert captured["only_need_context"] is True
+    assert result.metadata["provider"] == "lightrag-server"
+    assert servers.lightrag_requests == [
+        {"query": "what is a tensor", "mode": "hybrid", "only_need_context": True}
+    ]
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_cites_retrieved_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_rag_tool_forwards_the_number_of_passages(servers: OutsideServers) -> None:
+    servers.ima("ima-kb", ("Chapter 3", "tensors"), ("tensor", "rank"))
+
+    result = await RAGTool().execute(query="what is a tensor", kb_name="ima-kb", top_k=1)
+
+    assert [row["title"] for row in result.sources] == ["Chapter 3"]
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_cites_retrieved_sources(servers: OutsideServers) -> None:
     """The retrieval's own provenance must reach the citation stream — echoing
     the query back was all a grounded answer used to carry (issue #694)."""
-
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        return {
-            "answer": "grounded answer",
-            "sources": [
-                {"title": "Chapter 3", "chunk_id": "chunk-7", "content": "…tensors…"},
-                {"title": "tensor", "chunk_id": "entity-2", "content": "…rank…"},
-            ],
-        }
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+    servers.ima("demo-kb", ("Chapter 3", "…tensors…"), ("tensor", "…rank…"))
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
-    assert [s["chunk_id"] for s in result.sources] == ["chunk-7", "entity-2"]
+    assert [s["chunk_id"] for s in result.sources] == ["demo-kb-0", "demo-kb-1"]
     assert [s["title"] for s in result.sources] == ["Chapter 3", "tensor"]
     assert all(s["type"] == "rag" and s["kb_name"] == "demo-kb" for s in result.sources)
+    assert "…tensors…" in result.sources[0]["content"]
+    assert "…rank…" in result.sources[1]["content"]
+    assert "…tensors…" in result.content and "…rank…" in result.content
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_falls_back_to_query_echo(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_rag_tool_falls_back_to_query_echo(servers: OutsideServers) -> None:
     """An engine that surfaces no provenance still names the KB it consulted."""
-
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        return {"answer": "grounded answer", "sources": []}
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+    servers.lightrag("demo-kb", "grounded answer")
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
+    assert result.content == "grounded answer"
     assert result.sources == [{"type": "rag", "query": "what is a tensor", "kb_name": "demo-kb"}]
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_reports_successful_empty_retrieval(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_rag_tool_reports_successful_empty_retrieval(servers: OutsideServers) -> None:
     """A no-hit search must remain visible instead of becoming empty tool output."""
-
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        return {"answer": "", "content": "", "sources": [], "provider": "ima"}
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+    servers.lightrag("demo-kb", "")
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
+    assert len(servers.lightrag_requests) == 1
     assert result.content == (
         "No matching content was found in knowledge base 'demo-kb'. "
         "The search completed successfully."
@@ -355,19 +323,10 @@ async def test_rag_tool_reports_successful_empty_retrieval(
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_does_not_disguise_errors_as_empty_results(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        return {
-            "answer": "",
-            "content": "",
-            "sources": [],
-            "provider": "ima",
-            "error_type": "retrieval_error",
-        }
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+async def test_rag_tool_does_not_disguise_errors_as_empty_results(servers: OutsideServers) -> None:
+    servers.lightrag("demo-kb", "")
+    # httpx gives a time-out no text, so the engine has none to pass on.
+    servers.failure = httpx.ReadTimeout("")
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
@@ -379,36 +338,43 @@ async def test_rag_tool_does_not_disguise_errors_as_empty_results(
 
 @pytest.mark.asyncio
 async def test_rag_tool_preserves_ima_failure_message_without_claiming_a_source(
-    monkeypatch: pytest.MonkeyPatch,
+    servers: OutsideServers,
 ) -> None:
     """A failed remote search is not a completed retrieval or a citable match."""
-
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        return {
-            "answer": "Could not reach Tencent IMA. Try again shortly.",
-            "content": "",
-            "sources": [],
-            "provider": "ima",
-            "error_type": "retrieval_error",
-        }
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+    servers.ima("demo-kb", ("Chapter 3", "…tensors…"))
+    servers.failure = httpx.ConnectError("connection refused")
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 
-    assert result.content == "Could not reach Tencent IMA. Try again shortly."
+    assert result.content == ("Tencent IMA could not be reached. Check the connection and retry.")
     assert result.sources == []
     assert result.success is False
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_does_not_report_reindex_required_as_no_matches(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_rag_tool_does_not_report_reindex_required_as_no_matches(libraries) -> None:
+    libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
+
+    result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
+
+    assert result.metadata["needs_reindex"] is True
+    assert result.content == "Knowledge base FTS index needs rebuilding."
+    assert result.sources == []
+    assert result.success is False
+    assert result.public_result["content"] == t("tool.library_needs_reindex")
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
+    libraries, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
+    libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
+
+    async def search(self, query: str, **_kwargs: Any) -> dict[str, Any]:
         return {"answer": "", "content": "", "sources": [], "needs_reindex": True}
 
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+    # Every engine of today says something itself, so an engine that does not is made up here.
+    monkeypatch.setattr(CheapFirstPipeline, "search", search)
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 
@@ -418,48 +384,42 @@ async def test_rag_tool_does_not_report_reindex_required_as_no_matches(
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_rejects_empty_query(monkeypatch: pytest.MonkeyPatch) -> None:
-    called = False
-
-    async def fake_rag_search(**_kwargs: Any) -> dict[str, Any]:
-        nonlocal called
-        called = True
-        return {"answer": "should not run"}
-
-    _install_module(monkeypatch, "deeptutor.tools.rag_tool", rag_search=fake_rag_search)
+async def test_rag_tool_rejects_empty_query(servers: OutsideServers) -> None:
+    servers.lightrag("demo-kb", "should not run")
 
     with pytest.raises(ValueError, match="RAG query must be a non-empty string"):
         await RAGTool().execute(query="  ", kb_name="demo-kb")
 
-    assert called is False
+    assert servers.lightrag_requests == []
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_web_search_tool_cites_the_answer(
+    servers: OutsideServers, casdoor_models, tmp_path
+) -> None:
+    catalog = model_catalog()
+    catalog["services"]["search"] = {
+        "active_profile_id": "s",
+        "profiles": [{"id": "s", "name": "Serper", "provider": "serper", "api_key": "k"}],
+    }
+    casdoor_models(catalog)
+    servers.web_results = [
+        {"title": "Example", "snippet": "web summary", "link": "https://example.com"}
+    ]
+
+    result = await WebSearchTool().execute(query="latest benchmark", output_dir=str(tmp_path))
+
+    assert servers.asked == [("web", "latest benchmark")]
+    assert "**[1] Example**\nweb summary\n" in result.content
+    assert result.sources == [{"type": "web", "url": "https://example.com", "title": "Example"}]
+    [saved] = tmp_path.glob("search_serper_*.json")
+    assert json.loads(saved.read_text(encoding="utf-8"))["answer"] == result.content
 
 
 @pytest.mark.asyncio
-async def test_web_search_tool_cites_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def fake_web_search(**kwargs: Any) -> dict[str, Any]:
-        captured.update(kwargs)
-        return {
-            "answer": "web summary",
-            "citations": [{"url": "https://example.com", "title": "Example"}],
-        }
-
-    _install_module(monkeypatch, "deeptutor.tools.web_search", web_search=fake_web_search)
-
-    result = await WebSearchTool().execute(query="latest benchmark", output_dir="/tmp/out")
-
-    assert result.content == "web summary"
-    assert captured["query"] == "latest benchmark"
-    assert captured["output_dir"] == "/tmp/out"
-    assert result.sources[0]["url"] == "https://example.com"
-
-
-@pytest.mark.asyncio
-async def test_exec_tool_runs_python_via_sandbox(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from pathlib import Path
-
-    path_service = PathService(workspace_root=tmp_path / "data")
+async def test_exec_tool_runs_python_via_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    path_service = get_path_service()
     workdir = path_service.get_task_workspace("chat", "turn_1") / "code_runs"
 
     class FakeSandboxService:
@@ -474,10 +434,8 @@ async def test_exec_tool_runs_python_via_sandbox(tmp_path, monkeypatch: pytest.M
             return ExecResult(stdout="4\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         language="python",
@@ -498,9 +456,9 @@ async def test_exec_tool_runs_python_via_sandbox(tmp_path, monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_exec_tool_warns_when_no_artifacts_are_generated(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path_service = PathService(workspace_root=tmp_path / "data")
+    path_service = get_path_service()
     workdir = path_service.get_task_workspace("chat", "turn_1") / "code_runs"
 
     class FakeSandboxService:
@@ -508,10 +466,8 @@ async def test_exec_tool_warns_when_no_artifacts_are_generated(
             return ExecResult(stdout="PDF created\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         language="python",
@@ -527,10 +483,8 @@ async def test_exec_tool_warns_when_no_artifacts_are_generated(
 
 
 @pytest.mark.asyncio
-async def test_exec_tool_compiles_cpp(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from pathlib import Path
-
-    path_service = PathService(workspace_root=tmp_path / "data")
+async def test_exec_tool_compiles_cpp(monkeypatch: pytest.MonkeyPatch) -> None:
+    path_service = get_path_service()
     workdir = path_service.get_task_workspace("chat", "turn_1") / "code_runs"
     captured: dict[str, Any] = {}
 
@@ -543,10 +497,8 @@ async def test_exec_tool_compiles_cpp(tmp_path, monkeypatch: pytest.MonkeyPatch)
             return ExecResult(stdout="hi\n", exit_code=0)
 
     import deeptutor.services.sandbox as sandbox_pkg
-    import deeptutor.services.sandbox.artifacts as sandbox_artifacts
 
     monkeypatch.setattr(sandbox_pkg, "get_sandbox_service", lambda: FakeSandboxService())
-    monkeypatch.setattr(sandbox_artifacts, "get_path_service", lambda: path_service)
 
     result = await ExecTool().execute(
         language="cpp",
@@ -591,48 +543,53 @@ async def test_exec_tool_rejects_bad_input() -> None:
 
 @pytest.mark.asyncio
 async def test_reason_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, Any] = {}
-
-    async def fake_reason(**kwargs: Any) -> dict[str, Any]:
-        captured.update(kwargs)
-        return {"answer": "reasoned"}
-
-    _install_module(monkeypatch, "deeptutor.tools.reason", reason=fake_reason)
+    _tutor, model = serve_models(monkeypatch)
+    model.answer = "reasoned"
 
     result = await ReasonTool().execute(
         query="derive the formula",
         context="prior work",
         api_key="key",
-        base_url="url",
+        base_url="https://models.test/v1",
         model="gpt-test",
     )
 
     assert result.content == "reasoned"
-    assert captured["model"] == "gpt-test"
-    assert captured["context"] == "prior work"
+    [request] = model.requests
+    assert request["model"] == "gpt-test"
+    assert model.urls == ["https://models.test/v1/chat/completions"]
+    assert "deep reasoning engine" in model.prompt
+    assert model.prompt.endswith("## Context\nprior work\n\n## Reasoning Focus\nderive the formula")
 
 
 @pytest.mark.asyncio
-async def test_paper_search_tool_formats_papers(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def search_papers(**kwargs: Any) -> list[dict[str, Any]]:
-        assert kwargs["query"] == "graph learning"
-        return [
-            {
-                "title": "Graph Learning 101",
-                "year": 2024,
-                "authors": ["Ada", "Grace"],
-                "arxiv_id": "1234.5678",
-                "url": "https://arxiv.org/abs/1234.5678",
-                "abstract": "A compact abstract.",
-            }
-        ]
+async def test_paper_search_tool_formats_papers(
+    servers: OutsideServers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *_a, **_k: [(2, 1, 6, "", ("93.184.216.34", 0))]
+    )
+    # Another test may have searched within the interval that arXiv asks for.
+    monkeypatch.setattr("deeptutor.services.search.sources.arxiv._NEXT_API", 0.0)
+    servers.arxiv_feed = (
+        '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+        "<id>http://arxiv.org/abs/2401.05678v2</id><title>Graph Learning 101</title>"
+        "<summary>A compact abstract.</summary>"
+        "<author><name>Ada</name></author><author><name>Grace</name></author>"
+        "<published>2024-01-02T03:04:05Z</published></entry></feed>"
+    )
 
-    _install_module(monkeypatch, "deeptutor.tools.paper_search", search_papers=search_papers)
+    result = await PaperSearchToolWrapper().execute(query="graph learning", years_limit=None)
 
-    result = await PaperSearchToolWrapper().execute(query="graph learning")
-
-    assert "Graph Learning 101" in result.content
-    assert result.sources[0]["provider"] == "arxiv"
+    [(server, asked)] = servers.asked
+    assert (server, asked) == ("arxiv", "graph learning")
+    assert result.content == (
+        "**Graph Learning 101** (2024)\nAuthors: Ada, Grace\narXiv: 2401.05678\n"
+        "URL: https://arxiv.org/abs/2401.05678v2\nAbstract: A compact abstract.\n"
+    )
+    [source] = result.sources
+    assert source["provider"] == "arxiv"
+    assert source["title"] == "Graph Learning 101"
 
 
 @pytest.mark.asyncio

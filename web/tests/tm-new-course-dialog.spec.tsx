@@ -6,14 +6,23 @@
  * course, a failure stays in the dialog, and Esc gives focus back.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "./fixtures/mock-academic-metadata";
 
-import { CourseApiError, COURSE_SESSION_CHANGED_EVENT, type Course } from "@/lib/course-api";
+import { COURSE_SESSION_CHANGED_EVENT, type Course } from "@/lib/course-api";
 import type { CourseMap } from "@/lib/course-map-api";
 import type { MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { consumePendingPrompt } from "@/lib/pending-prompt";
 import { initI18n } from "@/i18n/init";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 const api = vi.hoisted(() => ({
   courses: [] as Course[],
@@ -21,8 +30,7 @@ const api = vi.hoisted(() => ({
   sessions: [] as SessionSummary[],
   push: vi.fn(),
   replace: vi.fn(),
-  pending: vi.fn(),
-  createTopic: vi.fn(),
+  createTopicResponse: null as (() => Promise<Response> | Response) | null,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -31,50 +39,6 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/hooks/useUiLayout", () => ({ useUiLayout: () => "tm" }));
-vi.mock("@/hooks/useDevice", () => ({ useDevice: () => ({ isMobile: false }) }));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
-}));
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    enabled: true,
-    isAdmin: false,
-  }),
-}));
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: () =>
-    Promise.resolve({ enabled: true, authenticated: true, username: "lin", user_id: "u1", avatar: "", role: "user" }),
-  logout: vi.fn(() => Promise.resolve()),
-  AUTH_PROFILE_CHANGED_EVENT: "gradus:auth-profile-changed",
-}));
-vi.mock("@/components/UserAvatar", () => ({ UserAvatar: () => <span /> }));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async () => ({ courses: api.courses }),
-  createCourseTopic: (...args: unknown[]) => api.createTopic(...args),
-}));
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => api.map,
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: async () => api.sessions,
-}));
-vi.mock("@/lib/learning-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/learning-api")>()),
-  fetchMasteryTopics: async () => [],
-  fetchMasteryTopic: async () => null,
-}));
-vi.mock("@/lib/notebook-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notebook-api")>()),
-  listNotebookEntries: async () => ({ items: [], total: 0 }),
-}));
-vi.mock("@/lib/pending-prompt", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/pending-prompt")>()),
-  setPendingPrompt: api.pending,
-}));
 
 const { TmLearningHome } = await import("@/features/ui-layout/tm/learning/TmLearningHome");
 const { TmSidebarShell } = await import("@/features/ui-layout/tm/TmSidebarShell");
@@ -111,11 +75,63 @@ const sidebarHandlers = {
   onNewChat: vi.fn(),
 };
 
+let fetchCalls: RecordedFetch[] = [];
+
 beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  invalidateAuthStatusCache();
+  invalidateClientCache("sessions:");
   api.courses = [];
   api.map = { courses: [], sessions: {} };
   api.sessions = [];
-  api.createTopic.mockResolvedValue({ path_id: "p_new" } as MasteryTopic);
+  api.push.mockReset();
+  api.replace.mockReset();
+  api.createTopicResponse = () => jsonResponse({ path_id: "p_new" } as MasteryTopic);
+
+  ({ calls: fetchCalls } = stubFetch(async (req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        username: "lin",
+        user_id: "u1",
+        avatar: "",
+        role: "user",
+      });
+    }
+    if (req.pathname === "/api/auth/logout" && req.method === "POST") {
+      return jsonResponse({});
+    }
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      return jsonResponse({ courses: api.courses });
+    }
+    if (req.pathname === "/api/courses/session-map" && req.method === "GET") {
+      return jsonResponse(api.map);
+    }
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: api.sessions });
+    }
+    if (req.pathname === "/api/mastery-paths/topics" && req.method === "GET") {
+      return jsonResponse({ topics: [] });
+    }
+    if (req.pathname === "/api/mastery-paths/topics" && req.method === "POST") {
+      return api.createTopicResponse
+        ? await api.createTopicResponse()
+        : jsonResponse({ path_id: "p_new" } as MasteryTopic);
+    }
+    if (req.pathname.startsWith("/api/mastery-paths/topics/") && req.method === "GET") {
+      return jsonResponse(null, 404);
+    }
+    if (req.pathname === "/api/question-notebook/entries" && req.method === "GET") {
+      return jsonResponse({ items: [], total: 0 });
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 /** Opens the dialog from "My learning" and fills the two required fields. */
@@ -125,6 +141,14 @@ async function openFromLearningHome() {
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "New course" });
   return { trigger, dialog };
+}
+
+function renderSidebar() {
+  return render(
+    <AppShellTestProvider>
+      <TmSidebarShell showSessions sessions={[]} {...sidebarHandlers} />
+    </AppShellTestProvider>,
+  );
 }
 
 function fillRequired(dialog: HTMLElement) {
@@ -144,7 +168,7 @@ describe("the two entries", () => {
   });
 
   it("the sidebar offers + beside Courses even with no course yet, and it opens the same dialog", async () => {
-    render(<TmSidebarShell showSessions sessions={[]} {...sidebarHandlers} />);
+    renderSidebar();
     await act(async () => {});
     const heading = screen.getByRole("heading", { name: "Courses" });
     const section = heading.closest("section")!;
@@ -158,7 +182,7 @@ describe("the two entries", () => {
   });
 
   it("ordinary accounts can open the course section and create a course", async () => {
-    render(<TmSidebarShell showSessions sessions={[]} {...sidebarHandlers} />);
+    renderSidebar();
     await act(async () => {});
     expect(screen.getByRole("heading", { name: "Courses" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New course" }));
@@ -200,8 +224,11 @@ describe("the dialog", () => {
   });
 
   it("creates the course and opens its outline planning conversation; the lists hear about it", async () => {
-    let resolveCreate!: (topic: MasteryTopic) => void;
-    api.createTopic.mockImplementation(() => new Promise<MasteryTopic>((resolve) => { resolveCreate = resolve; }));
+    let resolveCreate!: (response: Response) => void;
+    api.createTopicResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveCreate = resolve;
+      });
     const changed = vi.fn();
     window.addEventListener(COURSE_SESSION_CHANGED_EVENT, changed);
     const { dialog } = await openFromLearningHome();
@@ -209,26 +236,42 @@ describe("the dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Start planning the course" }));
     // Submitting shows its busy state and cannot be pressed twice.
     expect(within(dialog).getByRole("button", { name: "Creating…" })).toBeDisabled();
-    await act(async () => { resolveCreate({ path_id: "p_new" } as MasteryTopic); });
+    await act(async () => {
+      resolveCreate(jsonResponse({ path_id: "p_new" } as MasteryTopic));
+    });
     // The name was left blank: the goal names the course.
-    expect(api.createTopic).toHaveBeenCalledWith(
+    const createCall = fetchCalls.find(
+      (call) => call.method === "POST" && call.pathname === "/api/mastery-paths/topics",
+    );
+    expect(createCall?.json()).toEqual(
       expect.objectContaining({
         goal: "Finish Signals and Systems",
         modules: [],
-        course: expect.objectContaining({ discipline: "physics", canonical_name: "Finish Signals and Systems" }),
+        course: expect.objectContaining({
+          discipline: "physics",
+          canonical_name: "Finish Signals and Systems",
+        }),
       }),
     );
     await waitFor(() => expect(api.push).toHaveBeenCalledWith("/chat?mode=learning&path=p_new&kind=outline"));
-    expect(api.pending).toHaveBeenCalledWith(OUTLINE_OPENING, "mastery_opening");
+    expect(consumePendingPrompt("mastery_opening")).toBe(OUTLINE_OPENING);
     expect(changed).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     window.removeEventListener(COURSE_SESSION_CHANGED_EVENT, changed);
   });
 
   it("a duplicate name offers the existing course under the name field; it opens that course", async () => {
-    api.createTopic.mockRejectedValue(
-      new CourseApiError("course_exists", 409, "exists", course("calc", "Calculus")),
-    );
+    api.createTopicResponse = () =>
+      jsonResponse(
+        {
+          detail: {
+            code: "course_exists",
+            message: "exists",
+            existing: course("calc", "Calculus"),
+          },
+        },
+        409,
+      );
     const { dialog } = await openFromLearningHome();
     fillRequired(dialog);
     const name = within(dialog).getByLabelText("Course name (optional)");
@@ -244,7 +287,14 @@ describe("the dialog", () => {
   });
 
   it("a failure says why in the dialog and can be retried without closing it", async () => {
-    api.createTopic.mockRejectedValueOnce(new CourseApiError("network_error", 0, "offline"));
+    let attempts = 0;
+    api.createTopicResponse = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return jsonResponse({ detail: { code: "network_error", message: "offline" } }, 503);
+      }
+      return jsonResponse({ path_id: "p_new" } as MasteryTopic);
+    };
     const { dialog } = await openFromLearningHome();
     fillRequired(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Start planning the course" }));

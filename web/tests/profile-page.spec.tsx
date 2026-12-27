@@ -1,26 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import ProfilePage from "@/app/(utility)/profile/page";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
-
-const state = vi.hoisted(() => ({
-  profile: {
-    id: "u1",
-    username: "learner",
-    display_name: null as string | null,
-    avatar: "",
-    role: "user",
-    can_change_password: true,
-    must_change_password: false,
-    created_at: "2026-01-01T00:00:00Z",
-  },
-  changeOwnPassword: vi.fn(),
-  setOwnDisplayName: vi.fn(),
-}));
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 
@@ -28,59 +15,21 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: {
-    children: React.ReactNode;
-    href: string;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: async () => ({
-    enabled: true,
-    authenticated: true,
-    user_id: "u1",
-    username: "learner",
-    role: state.profile.role,
-    avatar: "",
-    display_name: state.profile.display_name,
-  }),
-  patchAuthStatusCache: vi.fn(),
-}));
-
-vi.mock("@/lib/profile-api", () => ({
-  getProfile: async () => ({ ...state.profile }),
-  changeOwnPassword: (...args: unknown[]) => state.changeOwnPassword(...args),
-  setOwnDisplayName: (...args: unknown[]) => state.setOwnDisplayName(...args),
-  setAvatarMarker: vi.fn(),
-  DisplayNameError: class DisplayNameError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
-    }
-  },
-  uploadAvatarImage: vi.fn(),
-  removeAvatarImage: vi.fn(),
-  avatarImageUrl: (id: string) => `/api/users/${id}/avatar`,
-}));
-
-vi.mock("@/lib/avatar-crop", () => ({
-  cropAvatarToSquareBlob: async (file: File) => file,
-  MAX_AVATAR_SOURCE_BYTES: 5_000_000,
-}));
+let profile: {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar: string;
+  role: string;
+  can_change_password: boolean;
+  must_change_password: boolean;
+  created_at: string;
+};
+let fetchControl: ReturnType<typeof stubFetch>;
 
 beforeEach(() => {
-  state.profile = {
+  invalidateAuthStatusCache();
+  profile = {
     id: "u1",
     username: "learner",
     display_name: null,
@@ -90,10 +39,36 @@ beforeEach(() => {
     must_change_password: false,
     created_at: "2026-01-01T00:00:00Z",
   };
-  state.changeOwnPassword.mockReset();
-  state.changeOwnPassword.mockResolvedValue(undefined);
-  state.setOwnDisplayName.mockReset();
-  state.setOwnDisplayName.mockImplementation(async (value: string) => value || null);
+  fetchControl = stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        user_id: profile.id,
+        username: profile.username,
+        role: profile.role,
+        avatar: profile.avatar,
+        display_name: profile.display_name,
+      });
+    }
+    if (request.pathname === "/api/auth/profile" && request.method === "GET") {
+      return jsonResponse({ ...profile });
+    }
+    if (request.pathname === "/api/auth/profile/password" && request.method === "PUT") {
+      return jsonResponse({ ok: true });
+    }
+    if (request.pathname === "/api/auth/profile/display-name" && request.method === "PUT") {
+      const body = request.json() as { display_name?: string };
+      const value = body.display_name || null;
+      profile.display_name = value;
+      return jsonResponse({ ok: true, display_name: value });
+    }
+    return undefined;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("the profile page", () => {
@@ -155,7 +130,9 @@ describe("the profile page", () => {
       within(dialog).getByRole("button", { name: "Update password" }),
     );
     expect(await screen.findByText("Passwords do not match")).toBeTruthy();
-    expect(state.changeOwnPassword).not.toHaveBeenCalled();
+    expect(
+      fetchControl.calls.filter((c) => c.pathname === "/api/auth/profile/password"),
+    ).toHaveLength(0);
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
@@ -178,10 +155,14 @@ describe("the profile page", () => {
       within(dialog).getByRole("button", { name: "Update password" }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(state.changeOwnPassword).toHaveBeenCalledWith(
-      "old-password",
-      "new-password-1",
+    const passwordCalls = fetchControl.calls.filter(
+      (c) => c.pathname === "/api/auth/profile/password" && c.method === "PUT",
     );
+    expect(passwordCalls).toHaveLength(1);
+    expect(passwordCalls[0].json()).toEqual({
+      current_password: "old-password",
+      new_password: "new-password-1",
+    });
     expect(
       screen.getByText("Password updated. Use it the next time you sign in."),
     ).toBeTruthy();
@@ -195,13 +176,16 @@ describe("the profile page", () => {
     const input = await screen.findByLabelText("Display name");
     fireEvent.change(input, { target: { value: "Ada L." } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() =>
-      expect(state.setOwnDisplayName).toHaveBeenCalledWith("Ada L."),
-    );
+    await waitFor(() => {
+      const writes = fetchControl.calls.filter(
+        (c) => c.pathname === "/api/auth/profile/display-name" && c.method === "PUT",
+      );
+      expect(writes).toHaveLength(1);
+      expect(writes[0].json()).toEqual({ display_name: "Ada L." });
+    });
     expect(await screen.findByText("Ada L.")).toBeTruthy();
 
     // Esc cancels a fresh edit without saving.
-    state.setOwnDisplayName.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Change display name" }));
     const again = await screen.findByLabelText("Display name");
     fireEvent.change(again, { target: { value: "Discarded" } });
@@ -209,18 +193,23 @@ describe("the profile page", () => {
     await waitFor(() =>
       expect(screen.queryByLabelText("Display name")).toBeNull(),
     );
-    expect(state.setOwnDisplayName).not.toHaveBeenCalled();
+    expect(
+      fetchControl.calls.filter(
+        (c) => c.pathname === "/api/auth/profile/display-name" && c.method === "PUT",
+      ),
+    ).toHaveLength(1);
     expect(screen.queryByText("Discarded")).toBeNull();
   });
 
   it("shows the admin badge only for admins", async () => {
-    state.profile.role = "admin";
+    profile.role = "admin";
     const admin = render(<ProfilePage />);
     await screen.findByRole("button", { name: "Change avatar" });
     expect(screen.getByText("Administrator")).toBeTruthy();
     admin.unmount();
 
-    state.profile.role = "user";
+    invalidateAuthStatusCache();
+    profile.role = "user";
     render(<ProfilePage />);
     await screen.findByRole("button", { name: "Change avatar" });
     expect(screen.queryByText("Administrator")).toBeNull();

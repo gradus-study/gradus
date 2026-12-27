@@ -1,82 +1,63 @@
 """Storage isolation and facade routing with the offline Casdoor HTTP server."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import contextvars
 import json
+from pathlib import Path
 import sqlite3
-from types import SimpleNamespace
+import threading
 
+from anyio.from_thread import start_blocking_portal
 import pytest
 
-from deeptutor.access import entry
-from deeptutor.access.account import Principal
+from deeptutor.access import entry, tools
+from deeptutor.access.account import Principal, account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import Denied
-from deeptutor.access.casdoor_resources import resolve
+from deeptutor.access.casdoor_resources import listing_candidates, resolve
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Forbidden, Resource, ResourceType
+from deeptutor.services.mcp.config import load_mcp_config, mcp_config_path
+from deeptutor.services.mcp.manager import SHARED_OWNER
+from deeptutor.services.mcp.user_config import USER_MCP_DIRNAME, user_mcp_path
+from tests.access.casdoor_owners_support import (
+    MANIFESTS,
+    McpServers,
+    answer_mcp_requests,
+    audit_records,
+    break_catalog,
+    build_owner_files,
+    client_with_wrong_batches,
+    model_profile,
+    store_private_and_shared,
+    write_libraries,
+    write_manifest,
+    write_models,
+)
 from tests.access.test_casdoor import client as client
 from tests.access.test_casdoor import server as server
 
 
 @pytest.fixture
-def owner_files(mu_isolated_root):
-    root = mu_isolated_root / "data"
-    from deeptutor.multi_user import identity
-
-    users = {}
-    for owner in ("d", "p", "a"):
-        users[owner] = {
-            "id": owner,
-            "hash": "unused-fixture-hash",
-            "role": "admin" if owner == "a" else "user",
-            "created_at": identity.utc_now(),
-            "disabled": False,
-            "avatar": "",
-        }
-        if owner == "a":
-            continue
-        base = root / "users" / owner
-        kb = base / "knowledge_bases" / "own"
-        kb.mkdir(parents=True)
-        (kb.parent / "kb_config.json").write_text(
-            json.dumps(
-                {
-                    "knowledge_bases": {"own": {"type": "book", "description": owner}},
-                }
-            )
-        )
-        for kind, filename in (("skills", "SKILL.md"), ("personas", "PERSONA.md")):
-            directory = base / "user" / "workspace" / kind / "mine"
-            directory.mkdir(parents=True)
-            (directory / filename).write_text("---\nname: mine\n---\nPrivate")
-        db = base / "user" / "chat_history.db"
-        with sqlite3.connect(db) as conn:
-            conn.execute(
-                "CREATE TABLE sessions (id TEXT,title TEXT,created_at REAL,updated_at REAL)"
-            )
-            conn.execute("INSERT INTO sessions VALUES ('same','Private title',0,0)")
-    identity._write_users(users)
-    shared = root / "knowledge_bases"
-    for name in ("visible", "hidden"):
-        (shared / name).mkdir(parents=True)
-    (shared / "kb_config.json").write_text(
-        json.dumps(
-            {
-                "knowledge_bases": {
-                    "visible": {"type": "book", "visible_to_students": True},
-                    "hidden": {"type": "book", "visible_to_students": False},
-                },
-            }
-        )
-    )
-    return root
+def owner_files(mu_isolated_root, make_user):
+    return build_owner_files(mu_isolated_root, make_user)
 
 
 def native_backend(client):
-    return CasdoorBackend(
-        client,
-        account_reader=lambda p: {"d": "default", "a": "operator"}[p.user_id],
-    )
+    """The server's own checks, over the stored accounts and the offline permission service."""
+    return CasdoorBackend(client)
+
+
+@pytest.fixture
+def mcp_servers(owner_files, monkeypatch):
+    """MCP servers for the stored accounts; none is configured yet."""
+    with start_blocking_portal() as portal:
+        servers = McpServers(portal)
+        answer_mcp_requests(servers, monkeypatch)
+        yield servers
+        servers.disconnect()
 
 
 @pytest.mark.parametrize(
@@ -102,7 +83,7 @@ def test_actual_owned_checks_do_not_enforce(owner_files, server, client, kind, r
     ).allowed
 
 
-def test_shared_kb_assignment_and_admin_mutation(owner_files, server, client, monkeypatch):
+def test_shared_kb_assignment_and_admin_mutation(owner_files, server, client):
     selected = native_backend(client)
     principal = Principal("d", "")
     assert selected.check(
@@ -128,12 +109,11 @@ def test_shared_kb_assignment_and_admin_mutation(owner_files, server, client, mo
     assert selected.check(
         Principal("a", ""), Action.write, Resource(ResourceType.knowledge_base, "visible")
     ).allowed
-    audits = []
-    monkeypatch.setattr("deeptutor.multi_user.audit._write", audits.append)
     value = selected.resolve(
         principal, Action.use, Resource(ResourceType.knowledge_base, "visible")
     )
     assert value.id == "admin:kb:visible" and value.assigned and value.read_only
+    audits = audit_records(owner_files)
     assert len(audits) == 1 and audits[0]["resource_id"] == "admin:kb:visible"
 
 
@@ -172,8 +152,6 @@ def test_invalid_own_kb_config_continues_shared_resolution(owner_files, server, 
 
 
 def test_unreadable_own_kb_config_continues_shared_resolution(owner_files, client, monkeypatch):
-    from pathlib import Path
-
     config = owner_files / "users" / "d" / "knowledge_bases" / "kb_config.json"
     read_text = Path.read_text
 
@@ -216,6 +194,7 @@ def test_owner_storage_symlinks_deny(owner_files, server, client):
         owner_files / "users" / "p" / "knowledge_bases" / "own",
         target_is_directory=True,
     )
+    write_libraries(own / "knowledge_bases", {"redirect": {"type": "book"}})
     assert (
         not native_backend(client)
         .check(
@@ -241,9 +220,7 @@ def test_owner_storage_symlinks_deny(owner_files, server, client):
     assert all(operation == "get-user" for operation, _ in server.calls)
 
 
-def test_session_cross_account_read_is_explicit_and_audited(
-    owner_files, server, client, monkeypatch
-):
+def test_session_cross_account_read_is_explicit_and_audited(owner_files, server, client):
     selected = native_backend(client)
     resource = Resource(ResourceType.session, "account:p:session:same")
     assert not selected.check(Principal("d", ""), Action.read, resource).allowed
@@ -255,18 +232,21 @@ def test_session_cross_account_read_is_explicit_and_audited(
         ).object()
     )
     assert not selected.check(Principal("d", ""), Action.read, resource).allowed
-    audits = []
-    monkeypatch.setattr("deeptutor.multi_user.audit._write", audits.append)
     assert selected.check(Principal("a", ""), Action.read, resource).allowed
+    audits = audit_records(owner_files)
     assert len(audits) == 1
     assert audits[0]["actor_id"] == "a" and audits[0]["resource_id"] == resource.id
     assert "Private title" not in json.dumps(audits)
     for action in (Action.use, Action.write, Action.manage):
+        # Not even a permission opens more than reading.
+        server.policies["permissions"].append(
+            Permission("gradus/admin", encode(resource.type, resource.id), (action.value,)).object()
+        )
         assert not selected.check(Principal("a", ""), action, resource).allowed
-    assert len(audits) == 1
+    assert len(audit_records(owner_files)) == 1
 
 
-def test_admin_scope_session_read_uses_real_owner(owner_files, server, client, monkeypatch):
+def test_admin_scope_session_read_uses_real_owner(owner_files, server, client):
     from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
     resource = Resource(ResourceType.session, "account:p:session:same")
@@ -275,8 +255,6 @@ def test_admin_scope_session_read_uses_real_owner(owner_files, server, client, m
         Permission("gradus/admin", encode(resource.type, resource.id), ("read",)).object(),
     ]
     selected = native_backend(client)
-    audits = []
-    monkeypatch.setattr("deeptutor.multi_user.audit._write", audits.append)
     scope = WorkspaceScope("", owner_files.resolve(), owner_files / "user" / "workspace")
     with workspace_context(scope):
         assert selected.check(Principal("a", ""), Action.read, resource).allowed
@@ -284,235 +262,171 @@ def test_admin_scope_session_read_uses_real_owner(owner_files, server, client, m
             "enforce",
             ["gradus/operator", encode(resource.type, resource.id), "read"],
         )
+        audits = audit_records(owner_files)
         assert len(audits) == 1 and audits[0]["resource_id"] == resource.id
         server.policies["permissions"].pop()
         assert not selected.check(Principal("a", ""), Action.read, resource).allowed
-        assert len(audits) == 1
+        assert len(audit_records(owner_files)) == 1
 
 
-def test_kb_adapters_reuse_cached_manager_per_resolved_root(tmp_path, monkeypatch):
-    from deeptutor.access import casdoor_adapters
+def test_kb_adapters_reuse_cached_manager_per_resolved_root(owner_files, client, monkeypatch):
+    from deeptutor.access.knowledge import account_kb_manager, current_kb_manager
     from deeptutor.multi_user.knowledge_access import _cached_manager, _manager_for
 
-    created = []
+    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", native_backend(client))
+    root = owner_files / "users" / "d" / "knowledge_bases"
+    together = threading.Barrier(3)
 
-    def manager(*, base_dir):
-        value = SimpleNamespace(base_dir=base_dir)
-        created.append(value)
-        return value
-
-    monkeypatch.setattr("deeptutor.modules.catalog.require_module", lambda _: None)
-    monkeypatch.setattr("deeptutor.knowledge.manager.KnowledgeBaseManager", manager)
-    monkeypatch.setattr(casdoor_adapters, "_principal", lambda: Principal("d", ""))
-    root = tmp_path / "kb"
-    root.mkdir()
-    selected = SimpleNamespace(
-        storage_paths=lambda _, account_only: SimpleNamespace(
-            get_knowledge_bases_root=lambda: root if account_only else root / ".",
-        )
-    )
-
-    def adapter(name):
-        handled, value = casdoor_adapters.dispatch(
-            selected,
-            "deeptutor.multi_user.knowledge_access",
-            name,
-            (),
-            {},
-        )
-        assert handled
-        return value
+    def ask(function):
+        together.wait(5)
+        return function()
 
     _cached_manager.cache_clear()
     try:
-        current = adapter("current_kb_manager")
-        assert adapter("account_kb_manager") is current
-        assert adapter("current_kb_manager") is current
+        with account_context("d"), ThreadPoolExecutor(3) as pool:
+            asked = [
+                pool.submit(contextvars.copy_context().run, ask, function)
+                for function in (current_kb_manager, account_kb_manager, current_kb_manager)
+            ]
+            managers = [future.result(timeout=10) for future in asked]
+            current = current_kb_manager()
+        assert all(manager is current for manager in managers)
+        assert current.base_dir == root.resolve()
         assert _manager_for(str(root.resolve())) is current
-        root = tmp_path / "other-kb"
-        assert adapter("account_kb_manager") is not current
-        assert len(created) == 2
+        with account_context("p"):
+            other = account_kb_manager()
+            assert other is not current
+            assert other is current_kb_manager()
+        assert other.base_dir == (owner_files / "users" / "p" / "knowledge_bases").resolve()
+        with account_context("d"):
+            assert account_kb_manager() is current
     finally:
         _cached_manager.cache_clear()
 
 
 def test_model_availability_credentials_redaction_and_selection(owner_files, server, client):
-    def catalog(root, profiles):
-        directory = root / "user" / "settings"
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "model_catalog.json").write_text(
-            json.dumps(
-                {
-                    "services": {
-                        "llm": {
-                            "profiles": profiles,
-                            "active_profile_id": "team",
-                            "active_model_id": "m",
-                        }
-                    }
-                }
-            )
+    def profile(pid, binding):
+        return model_profile(pid, binding) | {"api_key": "must-not-leak"}
+
+    write_models(
+        owner_files,
+        [profile("team", "openai"), profile("bound", "codebuddy")],
+        active_profile_id="team",
+        active_model_id="m",
+    )
+    selected = native_backend(client)
+
+    def allowed(account, model):
+        resource = Resource(ResourceType.model, model)
+        return selected.check(Principal(account, ""), Action.use, resource).allowed
+
+    def grant(model):
+        server.policies["permissions"].append(
+            Permission("gradus/default", encode(ResourceType.model, model), ("use",)).object()
         )
 
-    def profile(pid, binding):
-        return {
-            "id": pid,
-            "binding": binding,
-            "api_key": "must-not-leak",
-            "models": [{"id": "m", "name": "Model", "model": "llm"}],
-        }
-
-    catalog(owner_files, [profile("team", "openai"), profile("bound", "codebuddy")])
-    selected = native_backend(client)
-    principal = Principal("d", "")
-    assert not selected.check(principal, Action.use, Resource(ResourceType.model, "llm")).allowed
-    server.policies["permissions"].append(
-        Permission(
-            "gradus/default",
-            encode(ResourceType.model, "admin:model:team/m"),
-            ("use",),
-        ).object()
-    )
-    assert selected.check(principal, Action.use, Resource(ResourceType.model, "llm")).allowed
-    assert selected.check(
-        principal, Action.use, Resource(ResourceType.model, "admin:model:team/m")
-    ).allowed
-    assert selected.check(
-        Principal("a", ""),
-        Action.use,
-        Resource(ResourceType.model, "admin:model:bound/m"),
-    ).allowed
-    server.policies["permissions"].append(
-        Permission(
-            "gradus/default",
-            encode(ResourceType.model, "admin:model:bound/m"),
-            ("use",),
-        ).object()
-    )
-    assert not selected.check(
-        principal,
-        Action.use,
-        Resource(ResourceType.model, "admin:model:bound/m"),
-    ).allowed
-    assert selected.models(principal)["llm"][0]["is_active_default"]
-    assert "must-not-leak" not in json.dumps(selected.models(principal))
-    catalog(owner_files / "users" / "d", [profile("personal", "codebuddy")])
+    assert not allowed("d", "llm")
+    grant("admin:model:team/m")
+    assert allowed("d", "llm")
+    assert allowed("d", "admin:model:team/m")
+    assert allowed("a", "admin:model:bound/m")
+    grant("admin:model:bound/m")
+    assert not allowed("d", "admin:model:bound/m")
+    listed = selected.models(Principal("d", ""))
+    assert listed["llm"][0]["is_active_default"]
+    assert "must-not-leak" not in json.dumps(listed)
+    write_models(owner_files / "users" / "d", [profile("personal", "codebuddy")])
     server.calls.clear()
-    assert selected.check(
-        principal,
-        Action.use,
-        Resource(ResourceType.model, "account:d:model:personal/m"),
-    ).allowed
+    assert allowed("d", "account:d:model:personal/m")
     assert [operation for operation, _ in server.calls] == ["get-user"]
 
 
-def test_mcp_only_discovered_tools_and_owner_overlay(client, server, monkeypatch):
-    names = {"d": ["mcp_own_read"], "_shared": ["mcp_live_read"]}
-    manager = SimpleNamespace(
-        adapters_for=lambda owner: [
-            SimpleNamespace(get_definition=lambda name=name: SimpleNamespace(name=name))
-            for name in names.get(owner, [])
-        ]
-    )
-    monkeypatch.setattr("deeptutor.services.mcp.manager.get_mcp_manager", lambda: manager)
+def test_mcp_only_discovered_tools_and_owner_overlay(client, server, mcp_servers):
+    mcp_servers.configure("d", own=["read"])
+    mcp_servers.configure("p", other=["read"])
+    mcp_servers.configure(SHARED_OWNER, live=["read"])
     selected = native_backend(client)
-    principal = Principal("d", "")
-    assert selected.check(
-        principal, Action.use, Resource(ResourceType.mcp_tool, "mcp_own_read")
-    ).allowed
-    assert not selected.check(
-        principal, Action.use, Resource(ResourceType.mcp_tool, "mcp_live_read")
-    ).allowed
-    assert selected.check(
-        Principal("a", ""), Action.use, Resource(ResourceType.mcp_tool, "mcp_live_read")
-    ).allowed
-    names.clear()
-    assert not selected.check(
-        Principal("a", ""), Action.use, Resource(ResourceType.mcp_tool, "mcp_live_read")
-    ).allowed
 
+    def allowed(account, tool):
+        resource = Resource(ResourceType.mcp_tool, tool)
+        return selected.check(Principal(account, ""), Action.use, resource).allowed
 
-def test_mcp_listing_is_empty_before_start_without_starting_manager(client, monkeypatch):
-    from deeptutor.access import casdoor_resources
-    from deeptutor.services.mcp.manager import MCPConnectionManager
-
-    manager = MCPConnectionManager()
-    monkeypatch.setattr(
-        manager, "adapters_for", lambda _owner: pytest.fail("Adapters queried before startup")
+    # A configured server grants nothing until it said which tools it has.
+    assert not allowed("d", "mcp_own_read")
+    assert not allowed("a", "mcp_live_read")
+    mcp_servers.connect("d", "p")
+    server.calls.clear()
+    assert allowed("d", "mcp_own_read")
+    assert [operation for operation, _ in server.calls] == ["get-user"]
+    assert not allowed("d", "mcp_live_read")
+    assert server.calls[-1] == (
+        "enforce",
+        ["gradus/default", encode(ResourceType.mcp_tool, "_shared:mcp_live_read"), "use"],
     )
-    monkeypatch.setattr("deeptutor.services.mcp.manager.get_mcp_manager", lambda: manager)
-    assert (
-        casdoor_resources.listing_candidates(
-            Principal("d", ""),
-            ResourceType.mcp_tool,
-        )
-        == []
-    )
-    assert not manager._started
+    assert allowed("a", "mcp_live_read")
+    assert not allowed("d", "mcp_own_write")
+    # Another account's tool is unknown, also to an administrator.
+    for tool in ("mcp_other_read", "p:mcp_other_read"):
+        assert not allowed("d", tool)
+        assert not allowed("a", tool)
+    mcp_servers.configure(SHARED_OWNER)
+    mcp_servers.connect()
+    assert not allowed("a", "mcp_live_read")
+    assert allowed("d", "mcp_own_read")
 
 
-def test_live_mcp_listing_scopes_names_and_batches_only_shared(client, server, monkeypatch):
-    from deeptutor.access import casdoor_adapters
-    from deeptutor.services.mcp.manager import MCPConnectionManager
+def test_mcp_listing_is_empty_before_start_without_starting_manager(mcp_servers):
+    mcp_servers.configure("d", own=["read"])
+    mcp_servers.configure(SHARED_OWNER, live=["read"])
+    assert listing_candidates(Principal("d", ""), ResourceType.mcp_tool) == []
+    assert not mcp_servers.manager._started
+    assert not mcp_servers.asked
 
-    manager = MCPConnectionManager()
-    manager._started = True
-    names = {"d": ["mcp_demo_read"], "_shared": ["mcp_demo_read", "mcp_denied_read"]}
-    monkeypatch.setattr(
-        manager,
-        "adapters_for",
-        lambda owner: [
-            SimpleNamespace(get_definition=lambda name=name: SimpleNamespace(name=name))
-            for name in names.get(owner, [])
-        ],
-    )
-    monkeypatch.setattr("deeptutor.services.mcp.manager.get_mcp_manager", lambda: manager)
+
+def test_live_mcp_listing_scopes_names_and_batches_only_shared(
+    client, server, mcp_servers, monkeypatch
+):
+    mcp_servers.configure("d", demo=["read"])
+    mcp_servers.configure("p", other=["read"])
+    mcp_servers.configure(SHARED_OWNER, demo=["read"], denied=["read"])
+    mcp_servers.connect("d", "p")
     selected = native_backend(client)
+    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", selected)
     principal = Principal("d", "")
-    monkeypatch.setattr(casdoor_adapters, "_principal", lambda: principal)
+
+    def usable():
+        """The deployment's tools that a turn of this student gets."""
+        with account_context("d"):
+            return tools.allowed_mcp_tools()
+
+    shared = Resource(ResourceType.mcp_tool, "_shared:mcp_demo_read")
     assert selected.list_visible(principal, ResourceType.mcp_tool) == {"d:mcp_demo_read"}
-    assert casdoor_adapters.dispatch(
-        selected,
-        "deeptutor.multi_user.tool_access",
-        "allowed_mcp_tools",
-        (),
-        {},
-    ) == (True, set())
+    assert usable() == set()
+    # The plain name means the student's own tool, which says nothing about the shared one.
+    own = Resource(ResourceType.mcp_tool, "mcp_demo_read")
+    assert selected.check(principal, Action.use, own).allowed
+    assert not selected.check(principal, Action.use, shared).allowed
     server.policies["permissions"].append(
-        Permission(
-            "gradus/default",
-            encode(ResourceType.mcp_tool, "_shared:mcp_demo_read"),
-            ("use",),
-        ).object()
+        Permission("gradus/default", encode(shared.type, shared.id), ("use",)).object()
     )
     assert selected.list_visible(principal, ResourceType.mcp_tool) == {
         "d:mcp_demo_read",
         "_shared:mcp_demo_read",
     }
-    assert casdoor_adapters.dispatch(
-        selected,
-        "deeptutor.multi_user.tool_access",
-        "allowed_mcp_tools",
-        (),
-        {},
-    ) == (True, {"mcp_demo_read"})
+    assert usable() == {"mcp_demo_read"}
+    assert selected.check(principal, Action.use, shared).allowed
     batches = [body for operation, body in server.calls if operation == "batch-enforce"]
-    assert all(
-        len(batch) == 2 and all(row[1].startswith("mcp_tool:_shared") for row in batch)
-        for batch in batches
-    )
+    both = [
+        ["gradus/default", encode(ResourceType.mcp_tool, "_shared:" + name), "use"]
+        for name in ("mcp_demo_read", "mcp_denied_read")
+    ]
+    assert batches == [both] * 4
 
 
 @pytest.mark.parametrize(
     "kind", [ResourceType.knowledge_base, ResourceType.skill, ResourceType.persona]
 )
-def test_real_shared_catalogs_do_not_read_legacy_grants(
-    owner_files, client, server, monkeypatch, kind
-):
-    monkeypatch.setattr(
-        "deeptutor.multi_user.grants.load_grant", lambda *_: pytest.fail("retired grant read"),
-        raising=False,
-    )
+def test_real_shared_catalogs_do_not_read_legacy_grants(owner_files, client, server, kind):
     if kind is ResourceType.knowledge_base:
         public = "admin:kb:hidden"
         policy = public
@@ -546,14 +460,13 @@ def test_denied_admin_skill_does_not_hide_builtin_fallback(owner_files, client, 
     from deeptutor.services.skill import service
 
     builtin = owner_files.parent / "builtin-skills"
-    for root in (builtin, owner_files / "user" / "workspace" / "skills"):
-        directory = root / "same-name"
-        directory.mkdir(parents=True)
-        (directory / "SKILL.md").write_text("---\nname: same-name\n---\nBody")
+    (builtin / "same-name").mkdir(parents=True)
+    (builtin / "same-name" / "SKILL.md").write_text("---\nname: same-name\n---\nBody")
+    write_manifest(owner_files, ResourceType.skill, "same-name")
+    write_manifest(owner_files, ResourceType.skill, "only-admin")
     monkeypatch.setattr(service, "BUILTIN_SKILLS_ROOT", builtin)
-    assert "same-name" in native_backend(client).list_visible(
-        Principal("d", ""), ResourceType.skill
-    )
+    visible = native_backend(client).list_visible(Principal("d", ""), ResourceType.skill)
+    assert visible == {"mine", "same-name"}
 
 
 @pytest.mark.parametrize(
@@ -567,27 +480,25 @@ def test_denied_admin_skill_does_not_hide_builtin_fallback(owner_files, client, 
     ],
 )
 def test_real_catalog_read_failure_discards_owned(owner_files, client, monkeypatch, kind):
-    from pathlib import Path
-
     selected = native_backend(client)
     principal = Principal("d", "")
-    if kind is ResourceType.knowledge_base:
-        (owner_files / "knowledge_bases" / "kb_config.json").write_text("{invalid")
-    elif kind is ResourceType.model:
-        directory = owner_files / "user" / "settings"
-        directory.mkdir(parents=True)
-        (directory / "model_catalog.json").write_text("{invalid")
-    elif kind is ResourceType.session:
-        (owner_files / "users" / "d" / "user" / "chat_history.db").write_bytes(b"invalid database")
-    else:
+    if kind is ResourceType.model:
+        write_models(owner_files / "users" / "d", [model_profile("personal", "codebuddy")])
+    if kind in MANIFESTS:
+        # One unreadable item refuses the list, although this one can be read.
+        write_manifest(owner_files / "users" / "d", kind, "readable")
+    assert selected.list_visible(principal, kind)
+    if kind in MANIFESTS:
         original = Path.read_text
 
         def read(path, *args, **kwargs):
-            if path.name == ("SKILL.md" if kind is ResourceType.skill else "PERSONA.md"):
+            if path.name == MANIFESTS[kind][1] and path.parent.name == "mine":
                 raise PermissionError("unavailable catalog")
             return original(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, "read_text", read)
+    else:
+        break_catalog(owner_files, None, kind, monkeypatch)
     assert selected.list_visible(principal, kind) == frozenset()
 
 
@@ -598,21 +509,7 @@ def test_admin_model_gate_survives_empty_catalog(owner_files, client):
 @pytest.mark.parametrize("shared_catalog", [False, True])
 def test_direct_llm_grant_matches_check_and_listing(owner_files, client, server, shared_catalog):
     if shared_catalog:
-        directory = owner_files / "user" / "settings"
-        directory.mkdir(parents=True)
-        (directory / "model_catalog.json").write_text(
-            json.dumps(
-                {
-                    "services": {
-                        "llm": {
-                            "profiles": [
-                                {"id": "shared", "binding": "openai", "models": [{"id": "m"}]}
-                            ],
-                        }
-                    }
-                }
-            )
-        )
+        write_models(owner_files, [model_profile("shared", "openai")])
     server.policies["permissions"].append(
         Permission(
             "gradus/default",
@@ -626,47 +523,42 @@ def test_direct_llm_grant_matches_check_and_listing(owner_files, client, server,
     assert selected.list_visible(principal, ResourceType.model) == {"llm"}
     if shared_catalog:
         assert any(operation == "batch-enforce" for operation, _ in server.calls)
-        original = client.call
-
-        def fail_batch(operation, value, deadline):
-            if operation == "batch-enforce":
-                return [[True, False]]  # Invalid length must discard even the direct grant.
-            return original(operation, value, deadline)
-
-        client.call = fail_batch
-        assert selected.list_visible(principal, ResourceType.model) == frozenset()
+        # Invalid length must discard even the direct grant.
+        with closing(client_with_wrong_batches(server, [[True, False]])) as wrong:
+            listed = CasdoorBackend(wrong).list_visible(principal, ResourceType.model)
+        assert listed == frozenset()
 
 
 def test_session_listing_probes_once_and_denies_on_probe_failure(owner_files, client, monkeypatch):
-    from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
+    database = owner_files / "users" / "d" / "user" / "chat_history.db"
+    with sqlite3.connect(database) as conn:
+        conn.executemany(
+            "INSERT INTO sessions VALUES (?,'Private title',0,0)", [("two",), ("three",)]
+        )
+    statements = []
+    connect = sqlite3.connect
 
-    calls = []
+    def traced(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_trace_callback(statements.append)
+        return conn
 
-    def probe(self, **kwargs):
-        calls.append(kwargs)
-        # Never consume the probe's rows or request another page.
-        return None
-
-    monkeypatch.setattr(SQLiteSessionReader, "list_sessions", probe)
+    monkeypatch.setattr(sqlite3, "connect", traced)
     selected = native_backend(client)
     assert selected.list_visible(Principal("d", ""), ResourceType.session) == "all"
-    assert calls == [{"limit": 1}]
-
-    def fail(self, **kwargs):
-        raise OSError("storage unavailable")
-
-    monkeypatch.setattr(SQLiteSessionReader, "list_sessions", fail)
+    # Never consume the probe's rows or request another page.
+    reads = [sql for sql in statements if "FROM sessions" in sql]
+    assert len(reads) == 1
+    assert reads[0].endswith("LIMIT 1 OFFSET 0")
+    database.write_bytes(b"storage unavailable")
     assert selected.list_visible(Principal("d", ""), ResourceType.session) == frozenset()
 
 
-def test_reserved_shared_mcp_owner_never_bypasses_policy(monkeypatch):
-    from deeptutor.access.casdoor_resources import listing_candidates
-    from deeptutor.services.mcp.manager import SHARED_OWNER
-
-    monkeypatch.setattr(
-        "deeptutor.services.mcp.manager.get_mcp_manager",
-        lambda: pytest.fail("Reserved caller must be rejected before querying shared tools"),
-    )
+def test_reserved_shared_mcp_owner_never_bypasses_policy(mcp_servers):
+    """The deployment's tools would otherwise be this caller's own."""
+    mcp_servers.configure(SHARED_OWNER, demo=["read"])
+    mcp_servers.connect()
+    assert mcp_servers.manager.tool_metadata_candidates() == ("mcp_demo_read",)
     principal = Principal(SHARED_OWNER, "")
     with pytest.raises(Denied, match="owner_scope"):
         listing_candidates(principal, ResourceType.mcp_tool)
@@ -697,52 +589,31 @@ def test_knowledge_candidates_expose_only_listing_fields(owner_files):
     ]
 
 
-
-
-
-def test_configured_mcp_servers_are_metadata_not_tool_grants(client, monkeypatch):
-    from deeptutor.access import tools
-    from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
-    from deeptutor.services.mcp.manager import MCPConnectionManager
-
-    manager = MCPConnectionManager()
-    monkeypatch.setattr("deeptutor.services.mcp.manager.get_mcp_manager", lambda: manager)
-    monkeypatch.setattr(
-        "deeptutor.services.mcp.config.load_mcp_config",
-        lambda **_: MCPConfig(
-            servers={"demo": MCPServerConfig(enabled=True)},
-        ),
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.mcp.user_config.load_user_mcp_config", lambda _: (MCPConfig(), [])
-    )
+def test_configured_mcp_servers_are_metadata_not_tool_grants(client, mcp_servers):
+    mcp_servers.configure(SHARED_OWNER, demo=["read"])
     selected = native_backend(client)
-    monkeypatch.setattr(entry, "_casdoor", lambda: selected)
     assert tools.mcp_server_metadata("d") == [
         {"id": "deployment:demo", "name": "demo", "source": "deployment", "available": True},
     ]
     assert selected.list_visible(Principal("d", ""), ResourceType.mcp_tool) == frozenset()
-    assert not manager._started
+    assert not mcp_servers.manager._started
+    # Nor does the connected server show its tools to a student without a permission.
+    mcp_servers.connect("d")
+    assert selected.list_visible(Principal("d", ""), ResourceType.mcp_tool) == frozenset()
+    assert mcp_servers.manager.tool_metadata_candidates() == ("mcp_demo_read",)
 
 
 @pytest.mark.parametrize("failure", [OSError, ValueError])
-def test_mcp_metadata_deployment_failure_keeps_account_rows(monkeypatch, caplog, failure):
-    from deeptutor.access import tools
-    from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
-
-    def fail(**kwargs):
-        assert kwargs == {"strict": True}
-        raise failure("fixture failure")
-
-    monkeypatch.setattr(entry, "_casdoor", lambda: object())
-    monkeypatch.setattr("deeptutor.services.mcp.config.load_mcp_config", fail)
-    monkeypatch.setattr(
-        "deeptutor.services.mcp.user_config.load_user_mcp_config",
-        lambda _: (
-            MCPConfig(servers={"private": MCPServerConfig(enabled=True)}),
-            [],
-        ),
-    )
+def test_mcp_metadata_deployment_failure_keeps_account_rows(mcp_servers, caplog, failure):
+    mcp_servers.configure("d", private=["read"])
+    path = mcp_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if failure is OSError:
+        path.mkdir()
+    else:
+        path.write_text("{invalid")
+    with pytest.raises(failure):
+        load_mcp_config(strict=True)
     assert tools.mcp_server_metadata("d") == [
         {"id": "account:private", "name": "private", "source": "account", "available": True},
     ]
@@ -757,30 +628,19 @@ def test_mcp_metadata_deployment_failure_keeps_account_rows(monkeypatch, caplog,
         ("account", ValueError),
     ],
 )
-def test_mcp_metadata_does_not_hide_unrelated_or_account_failures(monkeypatch, source, failure):
-    from deeptutor.access import tools
-    from deeptutor.services.mcp.config import MCPConfig
-
-    monkeypatch.setattr(entry, "_casdoor", lambda: object())
-    monkeypatch.setattr("deeptutor.services.mcp.config.load_mcp_config", lambda **_: MCPConfig())
-    monkeypatch.setattr(
-        "deeptutor.services.mcp.user_config.load_user_mcp_config",
-        lambda _: (
-            MCPConfig(),
-            [],
-        ),
-    )
-
-    def fail(*args, **kwargs):
-        raise failure("fixture failure")
-
-    target = (
-        "deeptutor.services.mcp.config.load_mcp_config"
-        if source == "deployment"
-        else "deeptutor.services.mcp.user_config.load_user_mcp_config"
-    )
-    monkeypatch.setattr(target, fail)
-    with pytest.raises(failure, match="fixture failure"):
+def test_mcp_metadata_does_not_hide_unrelated_or_account_failures(owner_files, source, failure):
+    if source == "deployment":
+        path = mcp_config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Nested too deeply to be read, which is neither a missing nor a malformed file.
+        # The depth is enough for the default stack of 8 MB.
+        path.write_text("[" * 200_000)
+    elif failure is OSError:
+        (owner_files / "system").mkdir(exist_ok=True)
+        (owner_files / "system" / USER_MCP_DIRNAME).write_text("not a folder")
+    else:
+        user_mcp_path("d").write_bytes(b"\xff not UTF-8")
+    with pytest.raises(failure):
         tools.mcp_server_metadata("d")
 
 
@@ -803,72 +663,27 @@ async def test_async_owned_listing_uses_same_catalog_and_fail_closed(owner_files
     "kind,expected",
     [
         (ResourceType.model, {"llm"}),
-        (ResourceType.mcp_tool, {"d:mcp_private_read"}),
+        (ResourceType.mcp_tool, {"d:mcp_private_item"}),
         (ResourceType.skill, {"mine"}),
         (ResourceType.session, "all"),
         (ResourceType.persona, {"mine"}),
     ],
 )
 async def test_async_owner_listings_use_real_catalogs_and_deny_failures(
-    owner_files,
-    client,
-    monkeypatch,
-    kind,
-    expected,
+    owner_files, client, mcp_servers, monkeypatch, kind, expected
 ):
-    from deeptutor.access import casdoor_resources
-    from deeptutor.services.mcp.manager import MCPConnectionManager
-
-    if kind is ResourceType.model:
-        path = owner_files / "users" / "d" / "user" / "settings" / "model_catalog.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "services": {
-                        "llm": {
-                            "profiles": [
-                                {
-                                    "id": "personal",
-                                    "binding": "codebuddy",
-                                    "models": [{"id": "m", "model": "llm"}],
-                                }
-                            ]
-                        }
-                    }
-                }
-            )
-        )
-    if kind is ResourceType.mcp_tool:
-        manager = MCPConnectionManager()
-        manager._started = True
-        monkeypatch.setattr(
-            manager,
-            "adapters_for",
-            lambda owner: (
-                [
-                    SimpleNamespace(
-                        get_definition=lambda: SimpleNamespace(name="mcp_private_read")
-                    ),
-                ]
-                if owner == "d"
-                else []
-            ),
-        )
-        monkeypatch.setattr("deeptutor.services.mcp.manager.get_mcp_manager", lambda: manager)
+    if kind is not ResourceType.session:
+        store_private_and_shared(owner_files, mcp_servers, kind)
     selected = native_backend(client)
     principal = Principal("d", "")
     try:
         visible = await selected.alist_visible(principal, kind)
         if kind is ResourceType.skill:
             assert expected <= visible  # Builtins may also be present.
+            assert "shared-item" not in visible
         else:
             assert visible == expected
-
-        def fail(*args):
-            raise OSError("catalog unavailable")
-
-        monkeypatch.setattr(casdoor_resources, "listing_candidates", fail)
+        break_catalog(owner_files, mcp_servers, kind, monkeypatch)
         assert await selected.alist_visible(principal, kind) == frozenset()
     finally:
         await client.aclose()
@@ -884,35 +699,22 @@ async def test_async_owner_listings_use_real_catalogs_and_deny_failures(
         ResourceType.persona,
     ],
 )
-async def test_async_batch_failure_discards_owned_rows(client, monkeypatch, kind):
-    from deeptutor.access import casdoor_resources
-
-    monkeypatch.setattr(casdoor_resources, "administrative_scope", lambda: False)
-    monkeypatch.setattr(
-        casdoor_resources,
-        "listing_candidates",
-        lambda *args: [
-            ("own", "account:d:own", True),
-            ("shared", "admin:shared", False),
-        ],
-    )
-    original = client.acall
-
-    async def fail_batch(operation, value, deadline):
-        if operation == "batch-enforce":
-            return [[True, False]]
-        return await original(operation, value, deadline)
-
-    monkeypatch.setattr(client, "acall", fail_batch)
+async def test_async_batch_failure_discards_owned_rows(
+    owner_files, client, server, mcp_servers, kind
+):
+    private, _, _ = store_private_and_shared(owner_files, mcp_servers, kind)
+    principal = Principal("d", "")
+    wrong = client_with_wrong_batches(server, [[True, False]])
     try:
-        assert await native_backend(client).alist_visible(Principal("d", ""), kind) == frozenset()
+        assert private in await native_backend(client).alist_visible(principal, kind)
+        assert await CasdoorBackend(wrong).alist_visible(principal, kind) == frozenset()
     finally:
         await client.aclose()
+        await wrong.aclose()
+        wrong.close()
 
 
-def test_owner_candidate_catalogs_read_each_callers_store(owner_files, monkeypatch):
-    from deeptutor.access.casdoor_resources import listing_candidates
-
+def test_owner_candidate_catalogs_read_each_callers_store(owner_files):
     principal = Principal("d", "")
     kb_rows = listing_candidates(principal, ResourceType.knowledge_base)
     assert ("account:kb:own", "account:d:kb:own", True) in kb_rows
@@ -962,43 +764,26 @@ def test_owner_candidate_catalogs_read_each_callers_store(owner_files, monkeypat
     ],
 )
 def test_owner_listings_batch_shared_candidates_and_keep_owned(
-    client, server, monkeypatch, kind, action
+    owner_files, client, server, mcp_servers, monkeypatch, kind, action
 ):
-    from deeptutor.access import casdoor_resources
+    from deeptutor.services.skill import service
 
-    candidates = [
-        ("private-item", "account:d:private-item", True),
-        ("shared-item", "admin:shared-item", False),
-    ]
+    monkeypatch.setattr(service, "BUILTIN_SKILLS_ROOT", owner_files / "no-builtin-skills")
+    selected = native_backend(client)
+    principal = Principal("d", "")
     if kind is ResourceType.session:
-        candidates = candidates[:1]  # No cross-account session catalog in this workflow.
-    monkeypatch.setattr(casdoor_resources, "administrative_scope", lambda: False)
-    monkeypatch.setattr(
-        casdoor_resources,
-        "listing_candidates",
-        lambda *_args: candidates,
-    )
-    server.policies["permissions"].append(
-        Permission(
-            "gradus/default",
-            encode(kind, "admin:shared-item"),
-            (action,),
-        ).object()
-    )
-
-    visible = native_backend(client).list_visible(Principal("d", ""), kind)
-
-    if kind is ResourceType.session:
-        assert visible == "all"
+        assert selected.list_visible(principal, kind) == "all"
         assert [operation for operation, _ in server.calls] == ["get-user"]
-    elif kind is ResourceType.model:
-        assert visible == frozenset({"llm"})
-        batch = next(body for operation, body in server.calls if operation == "batch-enforce")
-        assert batch == [["gradus/default", encode(kind, "admin:shared-item"), action]]
-    else:
-        assert visible == frozenset({"private-item", "shared-item"})
-        batch = next(body for operation, body in server.calls if operation == "batch-enforce")
-        assert batch == [["gradus/default", encode(kind, "admin:shared-item"), action]]
+        return
+    private, shared, policy = store_private_and_shared(owner_files, mcp_servers, kind)
+    assert selected.list_visible(principal, kind) == {private}
+    server.policies["permissions"].append(
+        Permission("gradus/default", encode(kind, policy), (action,)).object()
+    )
+    server.calls.clear()
+    assert selected.list_visible(principal, kind) == {private, shared}
+    batch = next(body for operation, body in server.calls if operation == "batch-enforce")
+    assert batch == [["gradus/default", encode(kind, policy), action]]
 
 
 @pytest.mark.parametrize(
@@ -1011,32 +796,14 @@ def test_owner_listings_batch_shared_candidates_and_keep_owned(
         ResourceType.persona,
     ],
 )
-def test_owner_listing_batch_failure_discards_owned_candidates(client, server, monkeypatch, kind):
-    from deeptutor.access import casdoor_resources
-
-    monkeypatch.setattr(casdoor_resources, "administrative_scope", lambda: False)
-    monkeypatch.setattr(
-        casdoor_resources,
-        "listing_candidates",
-        lambda *_args: [
-            ("private-item", "account:d:private-item", True),
-            ("shared-item", "admin:shared-item", False),
-        ],
-    )
-    if kind is ResourceType.model:
-        # Let the administrator capability probe complete before failing the batch.
-        original = client.call
-
-        def call(operation, value, deadline):
-            if operation == "batch-enforce":
-                return [[True, True]]
-            return original(operation, value, deadline)
-
-        monkeypatch.setattr(client, "call", call)
-    else:
-        server.reply = {"status": "ok", "data": [[True, True]]}
-
-    assert native_backend(client).list_visible(Principal("d", ""), kind) == frozenset()
+def test_owner_listing_batch_failure_discards_owned_candidates(
+    owner_files, client, server, mcp_servers, kind
+):
+    private, _, _ = store_private_and_shared(owner_files, mcp_servers, kind)
+    principal = Principal("d", "")
+    assert private in native_backend(client).list_visible(principal, kind)
+    with closing(client_with_wrong_batches(server, [[True, True]])) as wrong:
+        assert CasdoorBackend(wrong).list_visible(principal, kind) == frozenset()
 
 
 @pytest.mark.parametrize(
@@ -1050,53 +817,38 @@ def test_owner_listing_batch_failure_discards_owned_candidates(client, server, m
         ResourceType.persona,
     ],
 )
-def test_owner_listing_catalog_failure_denies(kind, client, monkeypatch):
-    from deeptutor.access import casdoor_resources
-
-    monkeypatch.setattr(casdoor_resources, "administrative_scope", lambda: False)
-
-    def fail(*_args):
-        raise OSError("catalog unavailable")
-
-    monkeypatch.setattr(casdoor_resources, "listing_candidates", fail)
-    assert native_backend(client).list_visible(Principal("d", ""), kind) == frozenset()
+def test_owner_listing_catalog_failure_denies(owner_files, client, mcp_servers, monkeypatch, kind):
+    selected = native_backend(client)
+    principal = Principal("d", "")
+    if kind is not ResourceType.session:
+        store_private_and_shared(owner_files, mcp_servers, kind)
+    assert selected.list_visible(principal, kind)
+    break_catalog(owner_files, mcp_servers, kind, monkeypatch)
+    assert selected.list_visible(principal, kind) == frozenset()
 
 
 def test_facade_routes_only_to_casdoor_and_denies_outages(owner_files, client, server, monkeypatch):
-    from deeptutor.access import (
-        account,
-        casdoor_adapters,
-        grants,
-        knowledge,
-        models,
-        tools,
-    )
+    from deeptutor.access import grants, knowledge, models
 
     principal = Principal("d", "")
-    selected = native_backend(client)
-    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", selected)
-    monkeypatch.setattr(casdoor_adapters, "current_principal", lambda: principal)
-    monkeypatch.setattr(casdoor_adapters, "principal_by_id", lambda _: principal)
-    monkeypatch.setattr(
-        "deeptutor.multi_user.grants.load_grant", lambda *_: pytest.fail("legacy fallback"), raising=False
-    )
+    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", native_backend(client))
     request = Resource(ResourceType.tool, "brainstorm")
-    assert entry.check(principal, Action.use, request).allowed
-    entry.require(principal, Action.use, request)
-    assert "brainstorm" in entry.list_visible(principal, ResourceType.tool)
-    assert tools.allowed_optional_tools() is None
-    assert tools.allowed_mcp_tools() == set()
-    assert tools.exec_override() is None
-    assert models.redacted_model_access() == {"llm": []}
-    with account.account_context("d"):
+    with account_context("d"):
+        assert entry.check(principal, Action.use, request).allowed
+        entry.require(principal, Action.use, request)
+        assert "brainstorm" in entry.list_visible(principal, ResourceType.tool)
+        assert tools.allowed_optional_tools() is None
+        assert tools.allowed_mcp_tools() == set()
+        assert tools.exec_override() is None
+        assert models.redacted_model_access() == {"llm": []}
         assert knowledge.resolve_kb("own").name == "own"
         visible = {row["id"] for row in knowledge.list_visible_knowledge_bases()}
-    assert visible == {"user:kb:own", "admin:kb:visible"}
-    with pytest.raises(Forbidden):
-        grants.load_grant("d")
-    server.reply = {"status": "error", "data": [[True] * 8]}
-    assert tools.allowed_optional_tools() == set()
-    assert tools.exec_override() is False
+        assert visible == {"user:kb:own", "admin:kb:visible"}
+        with pytest.raises(Forbidden):
+            grants.load_grant("d")
+        server.reply = {"status": "error", "data": [[True] * 8]}
+        assert tools.allowed_optional_tools() == set()
+        assert tools.exec_override() is False
     with pytest.raises(Forbidden):
         entry.require(principal, Action.use, request)
 
@@ -1137,7 +889,6 @@ def test_installed_admin_scope_requires_policy(owner_files, client, server):
 
 
 def test_owned_workspace_revalidated_and_ids_scoped(owner_files, client, server):
-    from deeptutor.access.casdoor_resources import listing_candidates
     from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
     root = owner_files / "users" / "d"

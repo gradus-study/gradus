@@ -1,77 +1,24 @@
 // Modified by the Gradus project, 2026.
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import * as photoUpload from "@/core/composer/photos";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import { replaceComposerText } from "../helpers/composer-editor";
 
 initI18n("en");
 
-/**
- * Smoke coverage for the state pool `StandaloneComposer` owns behind the
- * stateless `ChatComposer`: the empty-input guard, the happy-path send
- * payload, and the streaming lock (with its ask_user escape hatch). The
- * composer shell itself is stood in by a stub that records the props, so
- * these tests pin the pool's decisions, not the presentation.
- */
-const harness = vi.hoisted(() => ({
-  submitted: vi.fn(),
-  composerProps: null as Record<string, unknown> | null,
-}));
-
-vi.mock("@/components/chat/home/ChatComposer", () => ({
-  default: (props: Record<string, unknown>) => {
-    harness.composerProps = props;
-    return null;
-  },
-}));
-
-vi.mock("@/features/knowledge/api/catalog", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("@/features/knowledge/api/catalog")
-  >()),
-  listKnowledgeBases: vi.fn(async () => [{ name: "calculus" }]),
-}));
-
-vi.mock("@/lib/llm-options", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/llm-options")>()),
-  listLLMOptions: vi.fn(async () => ({ options: [], active: null })),
-}));
-
-vi.mock("@/lib/subagents-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/subagents-api")>()),
-  getSubagentSettings: vi.fn(async () => ({ consult_budget: 3 })),
-}));
-
-vi.mock("@/hooks/useAttachmentLimits", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useAttachmentLimits")>()),
-  useAttachmentLimits: () => ({
-    maxFileBytes: 50 * 1024 * 1024,
-  }),
-}));
-
-vi.mock("@/components/chat/HistorySessionPicker", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/chat/QuestionBankPicker", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/chat/PersonaPicker", () => ({ default: () => null }));
-vi.mock("@/components/chat/BookReferencePicker", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/chat/home/CapabilityConfigCard", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/research/ResearchConfigPanel", () => ({
-  default: () => null,
+vi.mock("next/dynamic", () => ({
+  default: () => () => null,
 }));
 
 const { default: StandaloneComposer } = await import(
   "@/components/chat/home/StandaloneComposer"
 );
 
-type ComposerSend = (content: string) => Promise<void> | void;
+const submitted = vi.fn();
 
 async function mount(
   overrides: {
@@ -79,11 +26,11 @@ async function mount(
     awaitingUserReply?: boolean;
     mode?: "normal" | "learning";
   } = {},
-): Promise<{ onSend: ComposerSend }> {
+) {
   await act(async () => {
     render(
       <StandaloneComposer
-        onSubmit={harness.submitted}
+        onSubmit={submitted}
         onCancelStreaming={() => undefined}
         isStreaming={overrides.isStreaming ?? false}
         awaitingUserReply={overrides.awaitingUserReply ?? false}
@@ -101,13 +48,37 @@ async function mount(
       />,
     );
   });
-  return {
-    onSend: harness.composerProps!.onSend as ComposerSend,
+
+  const send = async (content: string) => {
+    const textbox = screen.getByRole("textbox");
+    await act(async () => {
+      replaceComposerText(textbox, content);
+      fireEvent.keyDown(textbox, { key: "Enter" });
+    });
   };
+
+  return { send };
 }
 
 const lastSubmission = () =>
-  harness.submitted.mock.calls.at(-1)![0] as Record<string, unknown>;
+  submitted.mock.calls.at(-1)![0] as Record<string, unknown>;
+
+const pasteFiles = (...files: File[]) => {
+  const textbox = screen.getByRole("textbox");
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      items: files.map((file) => ({ kind: "file", getAsFile: () => file })),
+    },
+  });
+  fireEvent(textbox, event);
+  return event;
+};
+
+const attachmentNames = () =>
+  screen
+    .queryAllByRole("button", { name: /^Remove / })
+    .map((button) => button.getAttribute("aria-label")!.replace(/^Remove /, ""));
 
 // jsdom never loads pictures; behave like a browser without a decoder for them.
 class UndecodableImage {
@@ -117,21 +88,77 @@ class UndecodableImage {
   }
 }
 
+class StubUploadRequest {
+  upload: { onprogress?: (event: { loaded: number }) => void } = {};
+  onload?: () => void;
+  onloadend?: () => void;
+  status = 0;
+  response: unknown = null;
+  filename = "";
+  open(_method: string, url: string) {
+    const parsed = new URL(url, "http://localhost");
+    this.filename = parsed.searchParams.get("filename") ?? "file";
+  }
+  setRequestHeader() {}
+  send() {
+    queueMicrotask(() => {
+      this.status = 201;
+      this.response = {
+        upload_id: `u-${this.filename}`,
+        filename: this.filename,
+        mime_type: "application/octet-stream",
+        size_bytes: 1,
+        expires_at: Date.now() / 1000 + 3600,
+      };
+      this.onload?.();
+      this.onloadend?.();
+    });
+  }
+  abort() {}
+}
+
 describe("StandaloneComposer smoke", () => {
   beforeEach(() => {
+    submitted.mockClear();
+    invalidateClientCache("");
     vi.stubGlobal("Image", UndecodableImage);
+    vi.stubGlobal("XMLHttpRequest", StubUploadRequest);
     URL.createObjectURL ??= () => "blob:test";
     URL.revokeObjectURL ??= () => undefined;
-  });
-  afterEach(() => vi.unstubAllGlobals());
 
-  beforeEach(() => {
-    harness.submitted.mockClear();
-    harness.composerProps = null;
+    stubFetch((request) => {
+      if (request.pathname === "/api/knowledge-bases/list") {
+        return jsonResponse([{ name: "calculus" }]);
+      }
+      if (request.pathname === "/api/settings/llm-options") {
+        return jsonResponse({ options: [], active: null });
+      }
+      if (request.pathname === "/api/subagents/settings") {
+        return jsonResponse({ consult_budget: 3, backends: {} });
+      }
+      if (request.pathname === "/api/settings/chat-attachments") {
+        return jsonResponse({
+          effective: { max_file_bytes: 50 * 1024 * 1024 },
+        });
+      }
+      if (request.pathname === "/api/knowledge-bases/supported-file-types") {
+        return jsonResponse({
+          max_file_size_bytes: 50 * 1024 * 1024,
+          extensions: [".pdf"],
+          allow_any_extension: false,
+        });
+      }
+      return undefined;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("forwards the panel's Compose tab to the underlying composer", async () => {
     const host = document.createElement("div");
+    document.body.appendChild(host);
     const openCompose = vi.fn();
     const closeCompose = vi.fn();
     const closePanel = vi.fn();
@@ -139,7 +166,7 @@ describe("StandaloneComposer smoke", () => {
     await act(async () => {
       render(
         <StandaloneComposer
-          onSubmit={harness.submitted}
+          onSubmit={submitted}
           onCancelStreaming={() => undefined}
           isStreaming={false}
           hasMessages={false}
@@ -154,33 +181,22 @@ describe("StandaloneComposer smoke", () => {
       );
     });
 
-    expect(harness.composerProps?.composeTab).toEqual({
-      open: true,
-      owner: "main",
-      active: true,
-    });
-    expect(harness.composerProps?.composeOwner).toBe("main");
-    expect(harness.composerProps?.composeTabHost).toBe(host);
-    expect(harness.composerProps?.onOpenComposeTab).toBe(openCompose);
-    expect(harness.composerProps?.onCloseComposeTab).toBe(closeCompose);
-    expect(harness.composerProps?.onCloseComposePanel).toBe(closePanel);
+    // When the Compose tab is open and active for this owner, the Compose tab body portals into the host.
+    expect(host.querySelector('[data-compose-tab="true"]')).toBeInTheDocument();
+    expect(within(host).getByRole("button", { name: "Send" })).toBeInTheDocument();
+    host.remove();
   });
 
   it("keeps the chosen files when the text answers the tutor's question", async () => {
     vi.spyOn(photoUpload, "preparePhoto").mockImplementation(async (file) => file);
-    const { onSend } = await mount({ isStreaming: true, awaitingUserReply: true });
+    const { send } = await mount({ isStreaming: true, awaitingUserReply: true });
     await act(async () => {
-      void (harness.composerProps!.onPaste as (event: unknown) => void)({
-        clipboardData: {
-          items: [{ kind: "file", getAsFile: () => new File(["x"], "a.pdf", { type: "application/pdf" }) }],
-        },
-        preventDefault: vi.fn(),
-      });
+      pasteFiles(new File(["x"], "a.pdf", { type: "application/pdf" }));
     });
-    await waitFor(() => expect(harness.composerProps!.attachments).toHaveLength(1));
-    await act(async () => void (await onSend("because it is even")));
+    await waitFor(() => expect(attachmentNames()).toEqual(["a.pdf"]));
+    await send("because it is even");
     expect(lastSubmission().content).toBe("because it is even");
-    expect(harness.composerProps!.attachments).toMatchObject([{ filename: "a.pdf" }]);
+    expect(attachmentNames()).toEqual(["a.pdf"]);
   });
 
   it("applies the size limit to the redrawn photo and reports when it is ready", async () => {
@@ -192,26 +208,19 @@ describe("StandaloneComposer smoke", () => {
       .spyOn(photoUpload, "preparePhoto")
       .mockReturnValue(new Promise((resolve) => (finish = resolve)));
     await mount();
-    const preventDefault = vi.fn();
 
+    let pasteEvent!: Event;
     await act(async () => {
-      void (harness.composerProps!.onPaste as (event: unknown) => void)({
-        clipboardData: { items: [{ kind: "file", getAsFile: () => huge }] },
-        preventDefault,
-      });
+      pasteEvent = pasteFiles(huge);
     });
-    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(pasteEvent.defaultPrevented).toBe(true);
     expect(prepare).toHaveBeenCalledWith(huge);
-    expect(harness.composerProps!.preparingAttachments).toBe(true);
+    expect(document.querySelector('[data-keep-page="true"]')).toBeInTheDocument();
+    expect(attachmentNames()).toEqual([]);
 
     await act(async () => finish(small));
-    await waitFor(() =>
-      expect(harness.composerProps!.preparingAttachments).toBe(false),
-    );
-    expect(harness.composerProps!.attachmentError).toBeNull();
-    expect(harness.composerProps!.attachments).toEqual([
-      expect.objectContaining({ type: "image", filename: "IMG_1.jpg" }),
-    ]);
+    await waitFor(() => expect(attachmentNames()).toEqual(["IMG_1.jpg"]));
+    expect(screen.queryByText(/exceeds|too large|cannot open/i)).toBeNull();
   });
 
   describe("while a photo is being redrawn", () => {
@@ -221,18 +230,6 @@ describe("StandaloneComposer smoke", () => {
       Object.defineProperty(file, "size", { value: megabytes * MB });
       return file;
     };
-    const paste = (...files: File[]) => {
-      void (harness.composerProps!.onPaste as (event: unknown) => void)({
-        clipboardData: {
-          items: files.map((file) => ({ kind: "file", getAsFile: () => file })),
-        },
-        preventDefault: vi.fn(),
-      });
-    };
-    const names = () =>
-      (harness.composerProps!.attachments as { filename: string }[]).map(
-        (item) => item.filename,
-      );
     const photo = sized("photo.jpg", "image/jpeg", 40);
     let finish!: () => void;
     beforeEach(() => {
@@ -248,43 +245,39 @@ describe("StandaloneComposer smoke", () => {
 
     it("counts files that were added meanwhile", async () => {
       await mount();
-      await act(async () => paste(photo));
-      await act(async () => paste(...documents));
-      await waitFor(() => expect(names()).toHaveLength(4));
+      await act(async () => { pasteFiles(photo); });
+      await act(async () => { pasteFiles(...documents); });
+      await waitFor(() => expect(attachmentNames()).toHaveLength(4));
       await act(async () => finish());
-      await waitFor(() =>
-        expect(harness.composerProps!.preparingAttachments).toBe(false),
-      );
-      expect(names()).toEqual(["a.pdf", "b.pdf", "c.pdf", "d.pdf"]);
-      expect(harness.composerProps!.attachmentError).toMatch(/200 MB.*photo\.jpg/);
+      await waitFor(() => expect(screen.queryByText(/Preparing/)).toBeNull());
+      expect(attachmentNames()).toEqual(["a.pdf", "b.pdf", "c.pdf", "d.pdf"]);
+      expect(screen.getByText(/200 MB.*photo\.jpg/)).toBeInTheDocument();
     });
 
     it("does not count files that were removed meanwhile", async () => {
       await mount();
-      await act(async () => paste(...documents));
-      await waitFor(() => expect(names()).toHaveLength(4));
-      await act(async () => paste(photo));
-      await act(async () =>
-        (harness.composerProps!.onRemoveAttachment as (index: number) => void)(0),
-      );
+      await act(async () => { pasteFiles(...documents); });
+      await waitFor(() => expect(attachmentNames()).toHaveLength(4));
+      await act(async () => { pasteFiles(photo); });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Remove a.pdf" }));
+      });
       await act(async () => finish());
       await waitFor(() =>
-        expect(names()).toEqual(["b.pdf", "c.pdf", "d.pdf", "photo.jpg"]),
+        expect(attachmentNames()).toEqual(["b.pdf", "c.pdf", "d.pdf", "photo.jpg"]),
       );
-      expect(harness.composerProps!.attachmentError).toBeNull();
+      expect(screen.queryByText(/200 MB/)).toBeNull();
     });
 
     it("counts files that were accepted but are still being read", async () => {
       await mount();
       // Both batches pass the check before either of them is listed.
       await act(async () => {
-        paste(...documents);
-        paste(...documents);
+        pasteFiles(...documents);
+        pasteFiles(...documents);
       });
-      await waitFor(() =>
-        expect(harness.composerProps!.preparingAttachments).toBe(false),
-      );
-      expect(names()).toHaveLength(4);
+      await waitFor(() => expect(attachmentNames()).toHaveLength(4));
+      expect(screen.queryByText(/Preparing/)).toBeNull();
     });
   });
 
@@ -293,52 +286,37 @@ describe("StandaloneComposer smoke", () => {
     async (type) => {
       await mount();
       await act(async () => {
-        void (harness.composerProps!.onPaste as (event: unknown) => void)({
-          clipboardData: {
-            items: [
-              {
-                kind: "file",
-                getAsFile: () => new File(["x"], "IMG_1.HEIC", { type }),
-              },
-            ],
-          },
-          preventDefault: vi.fn(),
-        });
+        pasteFiles(new File(["x"], "IMG_1.HEIC", { type }));
       });
-      await waitFor(() =>
-        expect(harness.composerProps!.attachmentError).toBe(
+      expect(
+        await screen.findByText(
           "This browser cannot open IMG_1.HEIC. Convert it to JPEG or take a screenshot, then add it again.",
         ),
-      );
-      expect(harness.composerProps!.attachments).toEqual([]);
+      ).toBeInTheDocument();
+      expect(attachmentNames()).toEqual([]);
     },
   );
 
   it("refuses to send while the input is empty", async () => {
-    const { onSend } = await mount();
+    const { send } = await mount();
 
-    await act(async () => {
-      await onSend("");
-    });
-    await act(async () => {
-      await onSend("   ");
-    });
+    await send("");
+    await send("   ");
 
-    expect(harness.submitted).not.toHaveBeenCalled();
+    expect(submitted).not.toHaveBeenCalled();
   });
 
   it("sends the text and consumes one-shot state after the send", async () => {
-    const { onSend } = await mount();
-    expect(harness.composerProps?.knowledgeBases).toEqual([
-      { name: "calculus" },
-    ]);
-    expect(harness.composerProps?.onToggleKB).toBeTypeOf("function");
+    const { send } = await mount({ mode: "normal" });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Knowledge bases/ }));
+    expect(
+      screen.getByRole("menuitemcheckbox", { name: "calculus" }),
+    ).toBeInTheDocument();
 
-    await act(async () => {
-      await onSend("hello");
-    });
+    await send("hello");
 
-    expect(harness.submitted).toHaveBeenCalledTimes(1);
+    expect(submitted).toHaveBeenCalledTimes(1);
     expect(lastSubmission()).toEqual(
       expect.objectContaining({
         content: "hello",
@@ -355,20 +333,16 @@ describe("StandaloneComposer smoke", () => {
       _persistent_knowledge_bases: [],
     });
 
-    await act(async () => {
-      await onSend("");
-    });
-    expect(harness.submitted).toHaveBeenCalledTimes(1);
+    await send("");
+    expect(submitted).toHaveBeenCalledTimes(1);
   });
 
   it("hides knowledge-base controls and sends no selection in learning mode", async () => {
-    const { onSend } = await mount({ mode: "learning" });
-    expect(harness.composerProps?.knowledgeBases).toEqual([]);
-    expect(harness.composerProps?.selectedKnowledgeBases).toEqual([]);
+    const { send } = await mount({ mode: "learning" });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.queryByRole("menuitem", { name: /Knowledge bases/ })).toBeNull();
 
-    await act(async () => {
-      await onSend("hello");
-    });
+    await send("hello");
     expect(lastSubmission()).toMatchObject({
       knowledgeBases: [],
       config: { _persistent_knowledge_bases: [] },
@@ -376,26 +350,22 @@ describe("StandaloneComposer smoke", () => {
   });
 
   it("locks the send while a turn is streaming", async () => {
-    const { onSend } = await mount({ isStreaming: true });
+    const { send } = await mount({ isStreaming: true });
 
-    await act(async () => {
-      await onSend("hello");
-    });
+    await send("hello");
 
-    expect(harness.submitted).not.toHaveBeenCalled();
+    expect(submitted).not.toHaveBeenCalled();
   });
 
   it("lets an ask_user answer through the streaming lock", async () => {
-    const { onSend } = await mount({
+    const { send } = await mount({
       isStreaming: true,
       awaitingUserReply: true,
     });
 
-    await act(async () => {
-      await onSend("the answer");
-    });
+    await send("the answer");
 
-    expect(harness.submitted).toHaveBeenCalledTimes(1);
+    expect(submitted).toHaveBeenCalledTimes(1);
     expect(lastSubmission()).toEqual(
       expect.objectContaining({ content: "the answer" }),
     );

@@ -7,8 +7,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TurnFlow } from "@/core/turn/turn-flow";
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { subscribeNotifications, type Notification } from "@/lib/notifications";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 import {
   composerText,
   replaceComposerText,
@@ -21,10 +27,6 @@ vi.mock("@/core/composer/photos", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/core/composer/photos")>()),
   preparePhoto: async (file: File) => file,
 }));
-vi.mock("@/features/chat/controllers/useChatRouteSession", () => {
-  const router = { push: vi.fn(), replace: vi.fn() };
-  return { useChatRouteSession: () => ({ sessionId: null, router }) };
-});
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -32,14 +34,6 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ setActiveSessionId: vi.fn(), language: "en" }),
-}));
-vi.mock("@/hooks/useChatWorkspaces", () => ({
-  useChatWorkspaces: () => ({ workspaces: [], error: "" }),
-}));
-vi.mock("@/features/knowledge/api/catalog", () => ({ listKnowledgeBases: async () => [] }));
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 const page = vi.hoisted(() => ({ flow: null as unknown as TurnFlow }));
 vi.mock("@/core/turn/turn-flow", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/core/turn/turn-flow")>();
@@ -125,9 +119,11 @@ const uploaded = (id: string) =>
 
 async function openPage() {
   const { container } = render(
-    <ChatStateAdapterProvider>
-      <ChatWorkspace />
-    </ChatStateAdapterProvider>,
+    <AppShellTestProvider>
+      <ChatStateAdapterProvider>
+        <ChatWorkspace />
+      </ChatStateAdapterProvider>
+    </AppShellTestProvider>,
   );
   const input = await waitForComposerEditor();
   const choose = async () => {
@@ -144,23 +140,43 @@ async function openPage() {
   return { container, input, choose, write };
 }
 
+let notifications: Notification[] = [];
+let unsubscribeNotifications: (() => void) | undefined;
+
 beforeEach(() => {
   seq = 0;
-  vi.mocked(notify).mockClear();
+  notifications = [];
+  unsubscribeNotifications = subscribeNotifications((n) => notifications.push(n));
   Socket.all = [];
   Request.all = [];
   Picture.all = [];
+  invalidateClientCache("");
   localStorage.clear();
   sessionStorage.clear();
+  window.history.replaceState(null, "", "/chat");
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
-  vi.stubGlobal("fetch", async () => Response.json({ enabled: false, authenticated: true }));
+  stubFetch((request) => {
+    if (request.pathname === "/api/settings/workspace/registrations") {
+      return jsonResponse({ workspaces: [] });
+    }
+    if (request.pathname === "/api/knowledge-bases/list") {
+      return jsonResponse([]);
+    }
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: false, authenticated: true });
+    }
+    return undefined;
+  });
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("XMLHttpRequest", Request);
   vi.stubGlobal("Image", Picture);
   URL.createObjectURL = () => "blob:photo";
   URL.revokeObjectURL = vi.fn();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  unsubscribeNotifications?.();
+  vi.unstubAllGlobals();
+});
 
 const uploading = "Files are uploading. The message is sent when they are done.";
 
@@ -243,10 +259,12 @@ it.each([
   });
   await refuse();
   await waitFor(() => expect(composerText(input)).toBe(text));
-  expect(notify).toHaveBeenCalledExactlyOnceWith(
-    "This question has ended, so your answer was not sent. You can carry on in the box below.",
-    { tone: "error" },
-  );
+  expect(notifications).toEqual([
+    expect.objectContaining({
+      message: "This question has ended, so your answer was not sent. You can carry on in the box below.",
+      tone: "error",
+    }),
+  ]);
   expect(commands("start_turn")).toHaveLength(1);
 });
 

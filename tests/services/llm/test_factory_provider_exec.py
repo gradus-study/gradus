@@ -1,408 +1,452 @@
-"""Tests for provider-backed execution in llm.factory."""
+# Modified by the Gradus project, 2026.
+"""Provider-backed factory behavior through real config and HTTP boundaries."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
+import pytest_asyncio
 
-from deeptutor.services.llm.config import LLMConfig
+from deeptutor.services.llm.config import LLMConfig, clear_llm_config_cache
 from deeptutor.services.llm.exceptions import LLMAPIError
 from deeptutor.services.llm.factory import complete, complete_with_config, stream
 from deeptutor.services.llm.provider_core.base import LLMResponse
+from deeptutor.services.llm.provider_factory import close_runtime_provider_pool
 
 
-class _FakeProvider:
-    def __init__(
-        self,
+@pytest.fixture
+def publish_llm_profile(casdoor_models):
+    def publish(
         *,
-        complete_response: LLMResponse | None = None,
-        stream_response: LLMResponse | None = None,
-        stream_chunk: str = "chunk",
-        reasoning_chunk: str = "",
+        binding: str = "openai",
+        model: str = "gpt-4o-mini",
+        headers: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
+        api_format: str = "auto",
     ) -> None:
-        self.complete_kwargs: dict[str, Any] = {}
-        self.stream_kwargs: dict[str, Any] = {}
-        self.complete_response = complete_response or LLMResponse(content="ok")
-        self.stream_response = stream_response or LLMResponse(content=stream_chunk)
-        self.stream_chunk = stream_chunk
-        self.reasoning_chunk = reasoning_chunk
-        self.closed = 0
+        casdoor_models(
+            {
+                "version": 1,
+                "services": {
+                    "llm": {
+                        "active_profile_id": "profile",
+                        "active_model_id": "model",
+                        "profiles": [
+                            {
+                                "id": "profile",
+                                "name": "Synthetic profile",
+                                "binding": binding,
+                                "api_key": "synthetic-key",
+                                "base_url": "https://models.example.test/v1",
+                                "api_format": api_format,
+                                "extra_headers": headers or {},
+                                "models": [
+                                    {
+                                        "id": "model",
+                                        "name": model,
+                                        "model": model,
+                                        "reasoning_effort": reasoning_effort,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                },
+            }
+        )
+        clear_llm_config_cache()
 
-    async def aclose(self) -> None:
-        self.closed += 1
-
-    async def chat_with_retry(self, **kwargs: Any) -> LLMResponse:
-        self.complete_kwargs = kwargs
-        return self.complete_response
-
-    async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
-        self.stream_kwargs = kwargs
-        on_reasoning_delta = kwargs.get("on_reasoning_delta")
-        if on_reasoning_delta is not None and self.reasoning_chunk:
-            await on_reasoning_delta(self.reasoning_chunk)
-        on_content_delta = kwargs.get("on_content_delta")
-        if on_content_delta is not None:
-            await on_content_delta(self.stream_chunk)
-        return self.stream_response
+    return publish
 
 
-def _make_cfg(**overrides: Any) -> LLMConfig:
-    defaults = dict(
-        model="gpt-4o-mini",
-        api_key="test-key",
-        base_url="https://api.example.com/v1",
-        effective_url="https://api.example.com/v1",
+@pytest.fixture
+def http_boundary(monkeypatch):
+    requests: list[Any] = []
+    clients: list[Any] = []
+    queued: list[httpx.Response] = []
+    responses: dict[str, Any] = {
+        "stream": (
+            'data: {"choices":[{"delta":{"reasoning_content":"scratchpad"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ),
+        "json": {
+            "choices": [
+                {"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
+            ]
+        },
+        "anthropic": {
+            "id": "msg_test",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-20250514",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        },
+        "response_type": httpx.Response,
+    }
+
+    def respond(request: Any):
+        requests.append(request)
+        if queued:
+            return queued.pop(0)
+        response_type = responses["response_type"]
+        if json.loads(request.content).get("stream"):
+            return response_type(
+                200, text=responses["stream"], headers={"content-type": "text/event-stream"}
+            )
+        if request.url.path.endswith("/messages"):
+            body = responses["anthropic"]
+        else:
+            body = responses["json"]
+        return response_type(200, json=body)
+
+    from openai import AsyncOpenAI
+
+    import deeptutor.services.llm.provider_core.openai_compat_provider as openai_provider
+
+    native_openai = AsyncOpenAI
+    anthropic_prepared = False
+
+    def openai_client(**kwargs: Any):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        clients.append(client)
+        kwargs["http_client"] = client
+        return native_openai(**kwargs)
+
+    def prepare_anthropic() -> None:
+        nonlocal anthropic_prepared
+        import anthropic
+        import httpx2
+
+        responses["response_type"] = httpx2.Response
+        if anthropic_prepared:
+            return
+        native_anthropic = anthropic.AsyncAnthropic
+
+        def make_anthropic(**kwargs: Any):
+            client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+            clients.append(client)
+            kwargs["http_client"] = client
+            return native_anthropic(**kwargs)
+
+        monkeypatch.setattr(anthropic, "AsyncAnthropic", make_anthropic)
+        anthropic_prepared = True
+
+    monkeypatch.setattr(openai_provider, "AsyncOpenAI", openai_client)
+    return requests, clients, queued, responses, prepare_anthropic
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def close_provider_pool():
+    yield
+    await close_runtime_provider_pool()
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_complete_sends_profile_and_caller_headers(publish_llm_profile, http_boundary):
+    publish_llm_profile(headers={"X-Config": "configured"})
+    requests, _, _, _, _ = http_boundary
+
+    assert await complete("hello", extra_headers={"X-Caller": "supplied"}) == "ok"
+    request = requests[0]
+    assert request.url == "https://models.example.test/v1/chat/completions"
+    assert request.headers["x-config"] == "configured"
+    assert request.headers["x-caller"] == "supplied"
+    assert json.loads(request.content)["model"] == "gpt-4o-mini"
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_complete_disables_image_fallback_for_explicit_override(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile(binding="custom", model="unknown-model")
+    requests, _, queued, _, _ = http_boundary
+    queued.append(httpx.Response(400, json={"error": {"message": "image rejected"}}))
+
+    with pytest.raises(LLMAPIError, match="image rejected"):
+        await complete(
+            "hello",
+            image_data="abc123",
+            allow_image_fallback=False,
+            retry_delay=0,
+        )
+    assert len(requests) == 1
+    payload = json.loads(requests[0].content)
+    assert payload["model"] == "unknown-model"
+    assert payload["messages"][1]["content"][1]["type"] == "image_url"
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_stream_sends_profile_and_caller_headers(publish_llm_profile, http_boundary):
+    publish_llm_profile(headers={"X-Config": "cfg"})
+    requests, _, _, _, _ = http_boundary
+
+    chunks = [chunk async for chunk in stream("hello", extra_headers={"X-Caller": "clr"})]
+
+    assert chunks == ["<think>", "scratchpad", "</think>", "Hello"]
+    assert requests[0].url == "https://models.example.test/v1/chat/completions"
+    assert requests[0].headers["x-config"] == "cfg"
+    assert requests[0].headers["x-caller"] == "clr"
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_explicit_call_inherits_profile_reasoning_and_headers(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile(headers={"User-Agent": "DeepTutor-Test"}, reasoning_effort="minimal")
+    requests, _, _, _, _ = http_boundary
+
+    assert (
+        await complete(
+            "hello",
+            model="gpt-4o-mini",
+            api_key="synthetic-key",
+            base_url="https://models.example.test/v1",
+            binding="openai",
+        )
+        == "ok"
+    )
+    assert requests[0].headers["user-agent"] == "DeepTutor-Test"
+    assert json.loads(requests[0].content)["reasoning_effort"] == "minimal"
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_complete_with_config_uses_snapshot_without_global_resolution(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile(headers={"X-Global": "must-not-merge"}, reasoning_effort="high")
+    requests, clients, _, _, _ = http_boundary
+    snapshot = LLMConfig(
+        model="snapshot-model",
+        api_key="snapshot-key",
+        base_url="https://snapshot.example.test/v1",
         binding="openai",
         provider_name="openai",
-        provider_mode="standard",
         extra_headers={},
     )
-    defaults.update(overrides)
-    return LLMConfig(**defaults)
 
-
-@pytest.mark.asyncio
-async def test_complete_merges_config_and_caller_extra_headers(monkeypatch) -> None:
-    cfg = _make_cfg(extra_headers={"X-Config": "from-config"})
-    provider = _FakeProvider()
-    captured_config: dict[str, Any] = {}
-
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-
-    def _fake_get_runtime_provider(config: LLMConfig):
-        captured_config["config"] = config
-        return provider
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider", _fake_get_runtime_provider
-    )
-
-    result = await complete("hello", extra_headers={"X-Caller": "from-caller"})
-
-    assert result == "ok"
-    merged = captured_config["config"].extra_headers
-    assert merged == {"X-Config": "from-config", "X-Caller": "from-caller"}
-
-
-@pytest.mark.asyncio
-async def test_complete_honors_explicit_image_fallback_override(monkeypatch) -> None:
-    cfg = _make_cfg(model="unknown-model", binding="custom", provider_name="custom")
-    provider = _FakeProvider()
-
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
-    )
-
-    assert await complete("hello", allow_image_fallback=False) == "ok"
-    assert provider.complete_kwargs["allow_image_fallback"] is False
-
-
-@pytest.mark.asyncio
-async def test_stream_merges_config_and_caller_extra_headers(monkeypatch) -> None:
-    cfg = _make_cfg(extra_headers={"X-Config": "cfg"})
-    provider = _FakeProvider(stream_chunk="A")
-    captured_config: dict[str, Any] = {}
-
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-
-    def _fake_get_runtime_provider(config: LLMConfig):
-        captured_config["config"] = config
-        return provider
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider", _fake_get_runtime_provider
-    )
-
-    chunks = []
-    async for chunk in stream("hello", extra_headers={"X-Caller": "clr"}):
-        chunks.append(chunk)
-
-    assert chunks == ["A"]
-    merged = captured_config["config"].extra_headers
-    assert merged == {"X-Config": "cfg", "X-Caller": "clr"}
-
-
-@pytest.mark.asyncio
-async def test_explicit_call_inherits_matching_profile_headers_and_reasoning(
-    monkeypatch,
-) -> None:
-    cfg = _make_cfg(
-        extra_headers={"User-Agent": "DeepTutor-Test"},
-        reasoning_effort="minimal",
-    )
-    provider = _FakeProvider()
-    captured_config: dict[str, LLMConfig] = {}
-
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-
-    def _fake_get_runtime_provider(config: LLMConfig):
-        captured_config["config"] = config
-        return provider
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider", _fake_get_runtime_provider
-    )
-
-    result = await complete(
-        "hello",
-        model=cfg.model,
-        api_key=cfg.api_key,
-        base_url=cfg.base_url,
-        binding=cfg.binding,
-    )
-
-    assert result == "ok"
-    assert captured_config["config"].extra_headers == {"User-Agent": "DeepTutor-Test"}
-    assert captured_config["config"].reasoning_effort == "minimal"
-    assert provider.complete_kwargs["reasoning_effort"] == "minimal"
-
-
-@pytest.mark.asyncio
-async def test_complete_with_config_never_resolves_or_merges_global_config(monkeypatch) -> None:
-    snapshot = _make_cfg(extra_headers={}, reasoning_effort=None)
-    provider = _FakeProvider()
-    captured_config: dict[str, LLMConfig] = {}
-
-    def _unexpected_resolver(**_kwargs: Any):
-        raise AssertionError("explicit config path must not resolve global config")
-
-    def _fake_build_isolated_provider(config: LLMConfig):
-        captured_config["config"] = config
-        return provider
-
-    monkeypatch.setattr("deeptutor.services.llm.factory._resolve_call_config", _unexpected_resolver)
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", _unexpected_resolver)
-    monkeypatch.setattr("deeptutor.services.llm.factory._resolve_provider_spec", lambda **_: None)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.build_isolated_provider",
-        _fake_build_isolated_provider,
-    )
-
+    first_new_client = len(clients)
     assert await complete_with_config(snapshot, "hello") == "ok"
-    assert captured_config["config"] is snapshot
-    assert captured_config["config"].extra_headers == {}
-    assert provider.complete_kwargs["reasoning_effort"] is None
-    assert provider.closed == 1
+    assert requests[0].url == "https://snapshot.example.test/v1/chat/completions"
+    payload = json.loads(requests[0].content)
+    assert payload["model"] == "snapshot-model"
+    assert "reasoning_effort" not in payload
+    assert "x-global" not in requests[0].headers
+    assert clients[first_new_client].is_closed
 
 
 @pytest.mark.asyncio
-async def test_complete_with_config_rejects_identity_overrides() -> None:
-    snapshot = _make_cfg()
+async def test_complete_with_config_rejects_identity_overrides(http_boundary):
+    snapshot = LLMConfig(model="snapshot-model", api_key="synthetic-key")
 
     with pytest.raises(TypeError, match="reasoning_effort"):
         await complete_with_config(snapshot, "hello", reasoning_effort="high")
+    requests, _, _, _, _ = http_boundary
+    assert requests == []
+
+
+@pytest.mark.real_llm_resolver
+@pytest.mark.asyncio
+async def test_stream_keeps_reasoning_inside_think_markers(publish_llm_profile, http_boundary):
+    publish_llm_profile()
+    requests, _, _, responses, _ = http_boundary
+    responses["stream"] = (
+        'data: {"choices":[{"delta":{"reasoning_content":"scratchpad"}}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    chunks = [chunk async for chunk in stream("hello", stream_coalesce_seconds=0)]
+
+    assert chunks == ["<think>", "scratchpad", "</think>"]
+    assert requests[0].url.path == "/v1/chat/completions"
 
 
 @pytest.mark.asyncio
-async def test_stream_does_not_replay_reasoning_as_final_content(monkeypatch) -> None:
-    cfg = _make_cfg()
-    provider = _FakeProvider(
-        stream_chunk="",
-        reasoning_chunk="scratchpad",
-        stream_response=LLMResponse(
-            content="scratchpad",
-            reasoning_content="scratchpad",
-        ),
-    )
+async def test_stream_does_not_replay_reasoning_as_final_content(monkeypatch):
+    class _ReasoningOnlyProvider:
+        async def chat_stream_with_retry(self, **kwargs: Any) -> LLMResponse:
+            await kwargs["on_reasoning_delta"]("scratchpad")
+            return LLMResponse(content="scratchpad", reasoning_content="scratchpad")
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
+    config = LLMConfig(
+        model="synthetic-model",
+        api_key="synthetic-key",
+        base_url="https://models.example.test/v1",
+        binding="openai",
+        provider_name="openai",
+        extra_headers={},
+    )
+    provider = _ReasoningOnlyProvider()
+    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: config)
     monkeypatch.setattr(
         "deeptutor.services.llm.factory.get_runtime_provider",
         lambda _config: provider,
     )
 
-    chunks = []
-    async for chunk in stream("hello"):
-        chunks.append(chunk)
+    # The HTTP boundary cannot produce a provider's synthesized terminal response.
+    chunks = [chunk async for chunk in stream("hello", stream_coalesce_seconds=0)]
 
     assert chunks == ["<think>", "scratchpad", "</think>"]
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_does_not_return_duplicated_reasoning_as_content(monkeypatch) -> None:
-    cfg = _make_cfg()
-    provider = _FakeProvider(
-        complete_response=LLMResponse(
-            content="Let me draft ~320 words.",
-            reasoning_content="Let me draft ~320 words.",
-        )
-    )
-
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
-    )
+async def test_complete_hides_content_duplicated_from_reasoning(publish_llm_profile, http_boundary):
+    publish_llm_profile(binding="anthropic", model="claude-sonnet-4-20250514")
+    requests, clients, _, responses, prepare_anthropic = http_boundary
+    prepare_anthropic()
+    same_trace = "Let me draft ~320 words."
+    responses["anthropic"]["content"] = [
+        {"type": "thinking", "thinking": same_trace},
+        {"type": "text", "text": same_trace},
+    ]
 
     assert await complete("hello") == ""
+    assert requests[0].url.path == "/v1/messages"
+    assert clients
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_injects_openai_image_parts(monkeypatch) -> None:
-    cfg = _make_cfg(model="gpt-4o-mini", binding="openai", provider_name="openai")
-    provider = _FakeProvider()
+async def test_complete_injects_openai_image_parts(publish_llm_profile, http_boundary):
+    publish_llm_profile()
+    requests, _, _, _, _ = http_boundary
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
+    assert (
+        await complete("ignored", messages=[{"role": "user", "content": "hi"}], image_data="abc123")
+        == "ok"
     )
-
-    result = await complete(
-        "ignored",
-        messages=[{"role": "user", "content": "hi"}],
-        image_data="abc123",
-    )
-
-    assert result == "ok"
-    content = provider.complete_kwargs["messages"][0]["content"]
-    assert isinstance(content, list)
-    assert content[0]["type"] == "text"
+    content = json.loads(requests[0].content)["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "hi"}
     assert content[1]["type"] == "image_url"
-    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,abc123")
+    assert content[1]["image_url"]["url"] == "data:image/png;base64,abc123"
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_injects_anthropic_image_parts(monkeypatch) -> None:
-    cfg = _make_cfg(
-        model="claude-sonnet-4-20250514",
-        binding="anthropic",
-        provider_name="anthropic",
-    )
-    provider = _FakeProvider()
+async def test_complete_injects_anthropic_image_parts(publish_llm_profile, http_boundary):
+    publish_llm_profile(binding="anthropic", model="claude-sonnet-4-20250514")
+    requests, _, _, _, prepare_anthropic = http_boundary
+    prepare_anthropic()
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
+    assert (
+        await complete("ignored", messages=[{"role": "user", "content": "hi"}], image_data="abc123")
+        == "ok"
     )
-
-    result = await complete(
-        "ignored",
-        messages=[{"role": "user", "content": "hi"}],
-        image_data="abc123",
-    )
-
-    assert result == "ok"
-    content = provider.complete_kwargs["messages"][0]["content"]
-    assert isinstance(content, list)
+    content = json.loads(requests[0].content)["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "hi"}
     assert content[1]["type"] == "image"
-    assert content[1]["source"]["type"] == "base64"
+    assert content[1]["source"] == {"type": "base64", "media_type": "image/png", "data": "abc123"}
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_injects_custom_anthropic_image_parts(monkeypatch) -> None:
-    cfg = _make_cfg(
-        model="claude-sonnet-4-20250514",
-        binding="custom_anthropic",
-        provider_name="custom_anthropic",
-    )
-    provider = _FakeProvider()
+async def test_complete_injects_custom_anthropic_image_parts(publish_llm_profile, http_boundary):
+    publish_llm_profile(binding="custom", model="claude-sonnet-4-20250514", api_format="anthropic")
+    requests, _, _, _, prepare_anthropic = http_boundary
+    prepare_anthropic()
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
+    assert (
+        await complete("ignored", messages=[{"role": "user", "content": "hi"}], image_data="abc123")
+        == "ok"
     )
-
-    result = await complete(
-        "ignored",
-        messages=[{"role": "user", "content": "hi"}],
-        image_data="abc123",
-    )
-
-    assert result == "ok"
-    content = provider.complete_kwargs["messages"][0]["content"]
-    assert isinstance(content, list)
+    content = json.loads(requests[0].content)["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "hi"}
     assert content[1]["type"] == "image"
-    assert content[1]["source"]["type"] == "base64"
+    assert content[1]["source"]["data"] == "abc123"
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_strips_unsupported_response_format(monkeypatch) -> None:
-    cfg = _make_cfg(
-        model="deepseek-reasoner",
-        binding="deepseek",
-        provider_name="deepseek",
-    )
-    provider = _FakeProvider()
+async def test_complete_omits_unsupported_deepseek_response_format(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile(binding="deepseek", model="deepseek-reasoner")
+    requests, _, _, _, _ = http_boundary
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
-    )
-
-    result = await complete(
-        "hello",
-        response_format={"type": "json_object"},
-    )
-
-    assert result == "ok"
-    assert "response_format" not in provider.complete_kwargs
+    assert await complete("hello", response_format={"type": "json_object"}) == "ok"
+    payload = json.loads(requests[0].content)
+    assert payload["model"] == "deepseek-reasoner"
+    assert "response_format" not in payload
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_complete_passes_retry_delays(monkeypatch) -> None:
-    cfg = _make_cfg()
-    provider = _FakeProvider()
+async def test_complete_retries_using_exponential_delays(
+    publish_llm_profile, http_boundary, monkeypatch
+):
+    publish_llm_profile()
+    requests, _, queued, _, _ = http_boundary
+    queued.extend(
+        [
+            httpx.Response(500, json={"error": {"message": "server error"}}),
+            httpx.Response(502, json={"error": {"message": "server error"}}),
+            httpx.Response(503, json={"error": {"message": "server error"}}),
+        ]
+    )
+    delays: list[float] = []
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
+    async def capture_delay(delay: float) -> None:
+        delays.append(delay)
+
+    from deeptutor.services.llm.provider_core import base
+
     monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
+        base,
+        "asyncio",
+        SimpleNamespace(sleep=capture_delay, CancelledError=asyncio.CancelledError),
     )
 
-    await complete("hello", max_retries=3, retry_delay=0.5, exponential_backoff=True)
+    assert await complete("hello", max_retries=3, retry_delay=0.5) == "ok"
+    assert len(requests) == 4
+    assert delays == [0.5, 1.0, 2.0]
 
-    assert provider.complete_kwargs["retry_delays"] == (0.5, 1.0, 2.0)
 
-
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_stream_raises_when_provider_reports_error_before_any_output(monkeypatch) -> None:
-    """An error-shaped response must surface as an exception, not as answer text."""
-    cfg = _make_cfg()
-    provider = _FakeProvider(
-        stream_chunk="",
-        stream_response=LLMResponse(content="Error calling LLM: boom", finish_reason="error"),
-    )
+async def test_stream_raises_before_any_output_when_provider_fails(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile()
+    requests, _, queued, _, _ = http_boundary
+    queued.append(httpx.Response(500, json={"error": {"message": "boom"}}))
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
-    )
-
-    chunks = []
+    chunks: list[str] = []
     with pytest.raises(LLMAPIError, match="boom"):
-        async for chunk in stream("hello"):
+        async for chunk in stream("hello", max_retries=0, stream_coalesce_seconds=0):
             chunks.append(chunk)
 
     assert chunks == []
+    assert requests[0].url.path == "/v1/chat/completions"
 
 
+@pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
-async def test_stream_keeps_delivered_output_when_provider_reports_error_late(
-    monkeypatch,
-) -> None:
-    """Text already streamed stays the answer; a late error neither replays nor crashes."""
-    cfg = _make_cfg()
-    provider = _FakeProvider(
-        stream_chunk="Hello",
-        stream_response=LLMResponse(content="Error calling LLM: boom", finish_reason="error"),
+async def test_stream_keeps_delivered_output_on_late_provider_error(
+    publish_llm_profile, http_boundary
+):
+    publish_llm_profile()
+    requests, _, _, responses, _ = http_boundary
+    responses["stream"] = (
+        'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"error"}]}\n\n'
+        "data: [DONE]\n\n"
     )
 
-    monkeypatch.setattr("deeptutor.services.llm.factory.get_llm_config", lambda: cfg)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.factory.get_runtime_provider",
-        lambda _config: provider,
-    )
-
-    chunks = []
-    async for chunk in stream("hello"):
-        chunks.append(chunk)
+    chunks = [chunk async for chunk in stream("hello", stream_coalesce_seconds=0)]
 
     assert chunks == ["Hello"]
+    assert requests[0].url.path == "/v1/chat/completions"
