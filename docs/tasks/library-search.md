@@ -73,8 +73,8 @@
 | `<库根>/kb_config.json` 每个库的 `rag_provider` | `cheap_first` | `services/config/knowledge_base_config.py`、`knowledge/manager.py` | 迁移为 `library_search` |
 | `<库目录>/metadata.json` 的 `rag_provider` | `cheap_first` | `knowledge/add_documents.py`、`initializer.py`；`manager.py` 读来回填配置 | 迁移为 `library_search` |
 | `<库目录>/version-N/meta.json` 的 `provider`、`signature` | `tm_fts` | `tm_fts/storage.py` 写死，`tm_fts/pipeline.py` 按它找版本 | 迁移为 `library_search` |
-| `<库根>/kb_config.json` 每个库的 `index_versions[]` 的 `provider`、`signature` | `tm_fts` | `knowledge/manager.py` 从各版本的 `meta.json` 抄来，启动时不一定刷新 | 迁移为 `library_search` |
-| `<库目录>/metadata.json` 的 `update_history[]` 的 `provider` | `cheap_first` | `knowledge/add_documents.py` 每次添加时追加，代码不读 | 迁移为 `library_search`，落盘不留旧名 |
+| `<库根>/kb_config.json` 每个库的 `index_versions[]` 的 `provider`、`signature` | `tm_fts` | `knowledge/manager.py` 写入，内容由 `index_probe.py`、`index_versioning.py` 从各版本的 `meta.json` 读出；启动时不一定刷新 | 迁移为 `library_search` |
+| `<库目录>/metadata.json` 的 `update_history[]` 的 `provider` | `cheap_first` | `knowledge/add_documents.py` 读出列表再追加一条，不看其中的 `provider` | 迁移为 `library_search`，落盘不留旧名 |
 | `<库目录>/.indexing-run.json` 的 `provider` | `cheap_first` | `knowledge/indexing_run.py` 写，建索引进度接口原样返回 | 迁移为 `library_search` |
 | `<库目录>/version-N/tm_fts.sqlite3`（及 `-wal`、`-shm`） | 文件名 | `tm_fts/storage.py`、`cheap_first/pipeline.py`（备份）、`move_guard.py` | 写回后改名为 `fulltext_index.sqlite3` |
 | 版本目录名 `version-N` 及其中其他文件 | 不含引擎名 | — | 不动 |

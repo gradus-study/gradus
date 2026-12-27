@@ -95,7 +95,7 @@ class Direction:
 
     reverse: bool
 
-    def provider(self, value: str) -> str | None:
+    def provider(self, value: Any) -> str | None:
         """Return the library provider to write instead of ``value``, if any."""
         if self.reverse:
             return OLD_PROVIDERS[0] if value == NEW_PROVIDER else None
@@ -329,15 +329,19 @@ def _plan_library(folder: Path, direction: Direction, plan: Plan) -> None:
     _refuse_link(run_path)
     if run_path.is_file():
         run = _read_json(run_path)
-        replacement = direction.provider(_provider_text(run.get("provider")))
+        replacement = direction.provider(run.get("provider"))
         if replacement is not None:
             plan.renames.append(_json_step(run_path, {**run, "provider": replacement}, "provider"))
 
 
 def _renamed_records(
-    records: Any, keys: tuple[str, ...], rename: Callable[[str], str | None]
+    records: Any, keys: tuple[str, ...], rename: Callable[[Any], str | None]
 ) -> list[Any] | None:
-    """``records`` with the engine names under ``keys`` renamed, or None when none is."""
+    """``records`` with the engine names under ``keys`` renamed, or None when none is.
+
+    Only a value that is exactly an engine name is renamed: the app wrote these
+    fields with the engine's own name, so any other spelling is left as it is.
+    """
     if not isinstance(records, list):
         return None
     renamed: list[Any] = []
@@ -345,10 +349,9 @@ def _renamed_records(
         if isinstance(record, dict):
             record = dict(record)
             for key in keys:
-                if isinstance(record.get(key), str):
-                    replacement = rename(_provider_text(record[key]))
-                    if replacement is not None:
-                        record[key] = replacement
+                replacement = rename(record.get(key))
+                if replacement is not None:
+                    record[key] = replacement
         renamed.append(record)
     return renamed if renamed != records else None
 

@@ -504,6 +504,80 @@ def test_a_symbolic_link_leaves_its_library_alone_with_a_warning(
     assert libraries["plain"]["rag_provider"] == "library_search"
 
 
+def test_a_symbolic_link_for_the_indexing_run_leaves_its_library_alone(
+    tmp_path: Path, capsys
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    shared = tmp_path / "shared-run.json"
+    (library / ".indexing-run.json").rename(shared)
+    (library / ".indexing-run.json").symlink_to(shared)
+    shared_before = shared.read_bytes()
+    library_before = _snapshot(library)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert "is a symbolic link; books in" in capsys.readouterr().err
+    assert shared.read_bytes() == shared_before
+    assert _snapshot(library) == library_before
+    assert _read_json(root / "kb_config.json")["knowledge_bases"]["books"]["rag_provider"] == (
+        OLD_ENGINE
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_only_values_that_are_exactly_an_engine_name_are_renamed(
+    tmp_path: Path, reverse: bool
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    if reverse:
+        assert migration.main([str(tmp_path / "data")]) == 0
+    odd_versions = [
+        {"version": 2, "provider": "TM_FTS", "signature": " library_search "},
+        "not a record",
+        {"version": 3, "provider": ["tm_fts"], "signature": None},
+    ]
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["books"]["index_versions"] += odd_versions
+    _write_json(root / "kb_config.json", config)
+    metadata = _read_json(library / "metadata.json")
+    metadata["update_history"] += [{"provider": "Cheap_First"}, {"provider": 5}, "a note"]
+    _write_json(library / "metadata.json", metadata)
+    _write_json(library / ".indexing-run.json", {"schema": 1, "provider": " library_search "})
+
+    assert migration.main([str(tmp_path / "data"), *(["--reverse"] if reverse else [])]) == 0
+
+    versions = _read_json(root / "kb_config.json")["knowledge_bases"]["books"]["index_versions"]
+    assert versions[0]["provider"] == (OLD_INDEX_NAME if reverse else NEW_ENGINE)
+    assert versions[2:] == odd_versions
+    history = _read_json(library / "metadata.json")["update_history"]
+    assert history[0]["provider"] == (OLD_ENGINE if reverse else NEW_ENGINE)
+    assert history[2:] == [{"provider": "Cheap_First"}, {"provider": 5}, "a note"]
+    assert _read_json(library / ".indexing-run.json") == {
+        "schema": 1,
+        "provider": " library_search ",
+    }
+
+
+def test_a_metadata_history_that_is_not_a_list_is_left_as_it_is(tmp_path: Path) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    metadata = _read_json(library / "metadata.json")
+    _write_json(library / "metadata.json", {**metadata, "update_history": {"provider": OLD_ENGINE}})
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["books"]["index_versions"] = "unknown"
+    _write_json(root / "kb_config.json", config)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    metadata = _read_json(library / "metadata.json")
+    assert metadata["rag_provider"] == NEW_ENGINE
+    assert metadata["update_history"] == {"provider": OLD_ENGINE}
+    entry = _read_json(root / "kb_config.json")["knowledge_bases"]["books"]
+    assert (entry["rag_provider"], entry["index_versions"]) == (NEW_ENGINE, "unknown")
+
+
 def test_a_library_of_another_engine_keeps_every_byte(tmp_path: Path) -> None:
     root = tmp_path / "data" / "knowledge_bases"
     _old_library(root, "books")
