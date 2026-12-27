@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from scripts.checks.diff_coverage import (
     FileCoverage,
     _diff,
@@ -72,9 +74,7 @@ def test_i18n_provider_comment_is_removed_before_vitest_statement_mapping(tmp_pa
     )
     changed = {"web/i18n/I18nProvider.tsx": {49}}
 
-    assert statement_changed_lines(
-        "web/i18n/I18nProvider.tsx", {49}, None, "web", coverage
-    ) == {43}
+    assert statement_changed_lines("web/i18n/I18nProvider.tsx", {49}, None, "web", coverage) == {43}
     excluded = comment_only_lines(report_dir, "web", changed, tmp_path)
     changed["web/i18n/I18nProvider.tsx"].difference_update(excluded["web/i18n/I18nProvider.tsx"])
     assert evaluate_block(changed, {"web/i18n/I18nProvider.tsx": coverage}).total == 0
@@ -89,20 +89,32 @@ def test_i18n_provider_comment_is_removed_before_vitest_statement_mapping(tmp_pa
 def test_comment_line_report_is_required_and_must_list_each_changed_file(tmp_path):
     changed = {"web/core.ts": {4}}
 
-    try:
+    with pytest.raises(OSError, match="comment-only-lines-web.json"):
         comment_only_lines(tmp_path, "web", changed, tmp_path)
-    except OSError as error:
-        assert "comment-only-lines-web.json" in str(error)
-    else:
-        raise AssertionError("missing scanner output must fail")
 
     (tmp_path / "comment-only-lines-web.json").write_text("{}", encoding="utf-8")
-    try:
+    with pytest.raises(ValueError, match="web/core.ts"):
         comment_only_lines(tmp_path, "web", changed, tmp_path)
-    except ValueError as error:
-        assert "web/core.ts" in str(error)
-    else:
-        raise AssertionError("scanner output must include every changed file")
+
+
+@pytest.mark.parametrize(
+    ("block", "path"),
+    [("web", "web/core.ts"), ("chat-engine", "packages/chat-engine/src/core.ts")],
+)
+def test_run_fails_with_a_read_error_when_comment_report_is_missing(tmp_path, capsys, block, path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base", "--allow-empty"], cwd=root, check=True)
+    source = root / path
+    source.parent.mkdir(parents=True)
+    source.write_text("export const value = 1;\n", encoding="utf-8")
+
+    assert run("HEAD", tmp_path, root=root) == 1
+    output = capsys.readouterr().out
+    assert f"{block}：TypeScript 注释行扫描结果无法读取" in output
+    assert f"comment-only-lines-{block}.json" in output
 
 
 def test_missing_report_file_is_not_treated_as_covered_or_skipped():
