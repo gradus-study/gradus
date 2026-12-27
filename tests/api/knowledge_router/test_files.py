@@ -538,11 +538,6 @@ def test_move_cannot_bypass_bibliography_with_a_raw_symlink(monkeypatch, tmp_pat
     assert not (kb / "raw" / "New").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Authorization resolves the default alias before an exact library name",
-)
 def test_list_files_preserves_kb_named_default(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
