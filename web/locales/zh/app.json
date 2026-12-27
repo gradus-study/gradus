@@ -705,6 +705,7 @@
   "SVG rendering error": "SVG 渲染错误",
   "Invalid SVG: does not start with <svg": "无效的 SVG：不是以 <svg 开头",
   "Failed to render diagram": "示意图渲染失败",
+  "Diagram took too long to render": "图表渲染超时",
   "image": "图片",
   "calls": "次调用",
   "Quality": "质量",

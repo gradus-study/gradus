@@ -14,11 +14,12 @@
  *   Errors reject with .code (and .existing for course_exists), as course-api.test.ts states.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../fixtures/mock-academic-metadata";
 import type { ComponentType } from "react";
 
 import { initI18n } from "@/i18n/init";
+import { conversation, renderInLearningConversation } from "@/tests/helpers/learning-conversation";
 // Loaded in beforeEach (not statically) so a missing component fails each test, not the whole file.
 const PICKER_MODULE = "../../../components/chat/home/CoursePickerDialog";
 type Props = Record<string, unknown>;
@@ -45,15 +46,6 @@ const router = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/lib/course-api", () => api);
-// The open learning conversation: a binding change gives it the course's path in place.
-const chat = vi.hoisted(() => ({
-  state: { sessionId: "sess_1", workspaceMode: "mastery_path" },
-  setMasteryPathId: vi.fn(),
-}));
-vi.mock("@/features/chat/ChatStateAdapter", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useOptionalChatStateAdapter: () => chat,
-}));
 
 initI18n("zh");
 
@@ -66,6 +58,10 @@ function errorWith(code: string, extra: Record<string, unknown> = {}) {
 function redirects(): string[] {
   return [...router.push.mock.calls, ...router.replace.mock.calls].map((call) => String(call[0]));
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(async () => {
   CoursePickerDialog = (await import(/* @vite-ignore */ PICKER_MODULE)).CoursePickerDialog as ComponentType<Props>;
@@ -122,7 +118,10 @@ describe("the picker chooses resolve or correct from the binding state", () => {
 describe("the create flow", () => {
   it("lookup runs before creation, and creation binds the session, which takes the new course path in place", async () => {
     api.getCourseSession.mockResolvedValue({ binding: { state: "bound" }, course: { course_id: "crs_9", path_id: "path_9" }, proposals: [] });
-    open("none");
+    await renderInLearningConversation(
+      <CoursePickerDialog open sessionId="sess_1" bindingState="none" onClose={vi.fn()} />,
+      "sess_1",
+    );
     await screen.findByRole("option", { name: "数学" });
     const form = createForm();
     const [name] = Array.from(form.querySelectorAll("input"));
@@ -138,7 +137,7 @@ describe("the create flow", () => {
       expect.objectContaining({ discipline: "math", canonical_name: "线性代数", session_id: "sess_1" }),
     );
     // No route of its own to redirect to; the chat page keeps the conversation.
-    await waitFor(() => expect(chat.setMasteryPathId).toHaveBeenCalledWith("path_9"));
+    await waitFor(() => expect(conversation.chat?.state.masteryPathId).toBe("path_9"));
     expect(redirects()).toEqual([]);
   });
 

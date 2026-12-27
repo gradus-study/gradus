@@ -1,26 +1,23 @@
 // Modified by the Gradus project, 2026.
-import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import React, { useLayoutEffect } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   detachProfileConnection,
   reconcileProviderSave,
   providerGroups,
   addDiscoveredModels,
-  modelTestFingerprint,
-  modelTestKey,
 } from "@/lib/model-settings";
-import type { Catalog } from "@/features/settings/store/SettingsStore";
+import { useSettings, type Catalog } from "@/features/settings/store/SettingsStore";
 import { ModelTestPanel } from "@/components/settings/ModelTestPanel";
 import { ProviderModelDiscovery } from "@/components/settings/ProviderModelDiscovery";
+import type { RegistryEdit } from "@/lib/provider-registry";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 
-const mocks = vi.hoisted(() => ({ settings: {} as any, fetch: vi.fn() }));
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => mocks.settings,
-}));
-vi.mock("@/lib/api", () => ({
-  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
-  apiUrl: (url: string) => url,
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -68,6 +65,56 @@ function fixture(): Catalog {
     ),
   } as unknown as Catalog;
 }
+
+/** The provider probe the discovery panel asks; everything else is the settings server below. */
+const providerProbe = vi.fn<() => Promise<Response>>();
+const registry = vi.fn<(edit: RegistryEdit) => void>();
+let live: Catalog;
+let calls: RecordedFetch[];
+
+/** The model test's event stream, which the browser opens as an EventSource. */
+class Stream {
+  static latest: Stream;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  close = vi.fn();
+  constructor() {
+    Stream.latest = this;
+  }
+  emit(entry: object) {
+    this.onmessage?.({ data: JSON.stringify(entry) });
+  }
+}
+
+beforeEach(() => {
+  live = fixture();
+  providerProbe.mockReset();
+  registry.mockReset();
+  vi.stubGlobal("EventSource", Stream);
+  ({ calls } = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      return jsonResponse({ ui: { theme: "light", language: "en" }, catalog: live });
+    }
+    if (request.pathname === "/api/settings/test-provider") return providerProbe();
+    if (request.pathname === "/api/settings/tests/llm/start") return jsonResponse({ run_id: "run-1" });
+    if (request.pathname === "/api/settings/apply/registry" && request.method === "POST") {
+      const edit = request.json() as RegistryEdit;
+      registry(edit);
+      if (edit.kind === "model" && edit.model) {
+        const profile = live.services.llm.profiles.find((item) => item.id === edit.profile_id)!;
+        profile.models = profile.models.map((item) =>
+          item.id === edit.model!.id ? structuredClone(edit.model!) : item,
+        );
+      }
+      return jsonResponse({ catalog: live });
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("provider/model settings", () => {
   it("projects old providers without merging accounts or changing any persisted fields", () => {
@@ -117,8 +164,8 @@ describe("provider/model settings", () => {
   });
 
   it("discards a provider probe after its address changes, including a late response", async () => {
-    let finish!: (value: unknown) => void;
-    mocks.fetch.mockImplementationOnce(
+    let finish!: (value: Response) => void;
+    providerProbe.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = resolve;
@@ -141,13 +188,12 @@ describe("provider/model settings", () => {
       />,
     );
     await act(async () =>
-      finish({
-        ok: true,
-        json: async () => ({
+      finish(
+        jsonResponse({
           status: "connected",
           models: [{ id: "stale-model" }],
         }),
-      }),
+      ),
     );
     expect(screen.queryByText("stale-model")).toBeNull();
     expect(onPickMany).not.toHaveBeenCalled();
@@ -178,48 +224,41 @@ describe("provider/model settings", () => {
   });
 
   it("tests the inactive model on screen and applies metadata to that model only", async () => {
-    const catalog = fixture();
-    const profile = catalog.services.llm.profiles[1];
-    const model = profile.models[0];
-    const run = vi.fn();
-    const saveRegistryWithStatus = vi.fn(async (edit: any) => {
-      if (edit.kind === "model") {
-        Object.assign(model, edit.model);
-      }
-      return { ok: true };
-    });
-    const key = modelTestKey("llm", profile.id, model.id);
-    mocks.settings = {
-      catalog,
-      modelTests: {},
-      testRunning: null,
-      runDetailedTest: run,
-      saveRegistryWithStatus,
-    };
-    const view = render(
-      <ModelTestPanel service="llm" profile={profile} model={model} />,
-    );
+    let settings!: ReturnType<typeof useSettings>;
+    /** The panel as the models page shows it: for the second account's model, read from the store. */
+    function SecondModelPanel() {
+      const current = useSettings();
+      useLayoutEffect(() => {
+        settings = current;
+      });
+      const profile = current.catalog.services.llm.profiles.find((item) => item.id === "two");
+      return profile ? (
+        <ModelTestPanel service="llm" profile={profile} model={profile.models[0]} />
+      ) : null;
+    }
+    await renderWithSettings(<SecondModelPanel />, calls);
+
     fireEvent.click(screen.getByRole("button", { name: "Test model" }));
-    expect(run).toHaveBeenCalledWith("llm", {
-      profileId: "two",
-      modelId: "two-model",
-    });
-    mocks.settings.modelTests[key] = {
-      state: "success",
-      fingerprint: modelTestFingerprint(catalog, "llm", profile.id, model.id),
-      message: "OK",
-      logs: "response OK",
-      context: { value: 128000, source: "metadata" },
-    };
-    view.rerender(
-      <ModelTestPanel service="llm" profile={profile} model={model} />,
+    // The probe addresses the model on screen; the saved default stays "one".
+    await waitFor(() =>
+      expect(calls.some((call) => call.pathname === "/api/settings/tests/llm/start")).toBe(true),
     );
+    const probe = calls.find((call) => call.pathname === "/api/settings/tests/llm/start")!;
+    const probed = (probe.json() as { catalog: Catalog }).catalog.services.llm;
+    expect([probed.active_profile_id, probed.active_model_id]).toEqual(["two", "two-model"]);
+    await waitFor(() => expect(Stream.latest).toBeDefined());
+    act(() => {
+      Stream.latest.emit({ type: "context_window", context_window: 128000, source: "metadata" });
+      Stream.latest.emit({ type: "completed", message: "OK" });
+    });
+
     await act(async () => {
       fireEvent.click(
         screen.getByRole("button", { name: "Use detected value" }),
       );
     });
-    expect(saveRegistryWithStatus).toHaveBeenCalledWith({
+    await waitFor(() => expect(registry).toHaveBeenCalledTimes(1));
+    expect(registry).toHaveBeenCalledWith({
       kind: "model",
       service: "llm",
       profile_id: "two",
@@ -228,15 +267,19 @@ describe("provider/model settings", () => {
         context_window: "128000",
       }),
     });
-    expect(model.context_window).toBe("128000");
-    expect(catalog.services.llm.profiles[0].models[0].context_window).toBe(
+    await waitFor(() =>
+      expect(settings.catalog.services.llm.profiles[1].models[0].context_window).toBe("128000"),
+    );
+    expect(settings.catalog.services.llm.profiles[0].models[0].context_window).toBe(
       "65536",
     );
-    expect(catalog.services.llm.active_profile_id).toBe("one");
-    profile.base_url = "https://changed.invalid/v1";
-    view.rerender(
-      <ModelTestPanel service="llm" profile={profile} model={model} />,
-    );
+    expect(settings.catalog.services.llm.active_profile_id).toBe("one");
+
+    // The account's address changes on the server: the old result no longer speaks for it.
+    live.services.llm.profiles[1].base_url = "https://changed.invalid/v1";
+    await act(async () => {
+      await settings.reloadSettings();
+    });
     expect(screen.queryByText("Model responded successfully")).toBeNull();
     expect(
       screen.getByText(
@@ -246,13 +289,12 @@ describe("provider/model settings", () => {
   });
 
   it("adds multiple discovered models without replacing already configured models", async () => {
-    mocks.fetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({
+    providerProbe.mockImplementation(async () =>
+      jsonResponse({
         status: "connected",
         models: [{ id: "existing" }, { id: "new-a" }, { id: "new-b" }],
       }),
-    });
+    );
     const onPickMany = vi.fn();
     render(
       <ProviderModelDiscovery

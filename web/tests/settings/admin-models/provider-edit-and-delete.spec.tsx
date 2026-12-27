@@ -1,17 +1,14 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Editing and deleting a provider: what is saved, how its key is shown, what blocks a removal.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AdminProvidersWorkspace } from "@/components/settings/admin/AdminProvidersWorkspace";
-import { adminTest, showSettings, resetAdminTest } from "@/tests/helpers/admin-model-settings";
+import { adminTest, renderAdmin, resetAdminTest } from "@/tests/helpers/admin-model-settings";
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => adminTest.mocks.settings,
-}));
-vi.mock("@/lib/api", () => ({
-  apiFetch: vi.fn(),
-  apiUrl: (url: string) => url,
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -28,8 +25,7 @@ vi.mock("@/features/knowledge/api/engines", async (importOriginal) => ({
 beforeEach(resetAdminTest);
 
 it("edits a provider field with inline Apply and restores server value on Cancel", async () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: /^DeepSeek/ }));
   const address = screen.getByLabelText("Address") as HTMLInputElement;
@@ -39,11 +35,11 @@ it("edits a provider field with inline Apply and restores server value on Cancel
     target: { value: "https://api.deepseek.com/v1" },
   });
   fireEvent.blur(address);
-  expect(adminTest.mocks.save).not.toHaveBeenCalled();
+  expect(adminTest.registry).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry).toHaveBeenCalledWith({
     kind: "provider",
     ref: { connection_id: "c1" },
     fields: {
@@ -58,12 +54,11 @@ it("edits a provider field with inline Apply and restores server value on Cancel
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect((screen.getByLabelText("Address") as HTMLInputElement).value).toBe("");
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
-  expect(adminTest.mocks.save).toHaveBeenCalledTimes(1);
+  expect(adminTest.registry).toHaveBeenCalledTimes(1);
 });
 
-it("never renders a stored key, and only asks for a replacement on request", () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+it("never renders a stored key, and only asks for a replacement on request", async () => {
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   expect(screen.getAllByText(/Key set/).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: /^DeepSeek/ }));
@@ -81,8 +76,7 @@ it("never renders a stored key, and only asks for a replacement on request", () 
 });
 
 it("locks the saved name of a custom provider", async () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: /^Custom gateway/ }));
   const name = screen.getByLabelText("Name") as HTMLInputElement;
@@ -92,16 +86,15 @@ it("locks the saved name of a custom provider", async () => {
     target: { value: "https://gateway.test/v2" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save.mock.calls[0][0].fields).toEqual({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry.mock.calls[0][0].fields).toEqual({
     base_url: "https://gateway.test/v2",
     discovery: null,
   });
 });
 
-it("blocks deleting a provider that still owns models and says why", () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+it("blocks deleting a provider that still owns models and says why", async () => {
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: /More · DeepSeek/ }));
   const remove = screen.getByRole("menuitem", { name: "Delete" });
@@ -118,15 +111,14 @@ it("blocks deleting a provider that still owns models and says why", () => {
 });
 
 it("deletes an unused provider after confirmation", async () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: /More · Custom gateway/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
   const dialog = screen.getByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry).toHaveBeenCalledWith({
     kind: "provider",
     ref: { connection_id: "c2" },
     delete: true,

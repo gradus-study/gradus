@@ -675,6 +675,7 @@
   "SVG rendering error": "SVG rendering error",
   "Invalid SVG: does not start with <svg": "Invalid SVG: does not start with <svg",
   "Failed to render diagram": "Failed to render diagram",
+  "Diagram took too long to render": "Diagram took too long to render",
   "image": "image",
   "calls": "calls",
   "Quality": "Quality",

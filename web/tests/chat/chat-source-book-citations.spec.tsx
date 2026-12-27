@@ -1,7 +1,6 @@
 // Modified by the Gradus project, 2026.
 // Book citations open the cited page in the reader panel or retain their full-reader destination.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { chatAdapterMock, chatDynamicMock, chatNavigationMock, fixture } from "./helpers/chat-workspace-smoke-mocks";
 
 import AssistantResponse from "@/components/common/AssistantResponse";
 import { ReaderTabProvider } from "@/context/ReaderTabContext";
@@ -11,9 +10,6 @@ import { render, screen } from "@testing-library/react";
 import { clickAndKeepDefault } from "./helpers/chat-source-citations";
 import { ReaderTabBridge } from "./helpers/chat-workspace-smoke";
 
-vi.mock('@/features/chat/ChatStateAdapter', () => chatAdapterMock(fixture));
-vi.mock('next/navigation', async importOriginal => chatNavigationMock(importOriginal, fixture));
-vi.mock('next/dynamic', async () => chatDynamicMock(fixture));
 
 describe('ReaderTabBridge book citations', () => {
   // A wide screen is the default; the phone-width cases above stub their own
