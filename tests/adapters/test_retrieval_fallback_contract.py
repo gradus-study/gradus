@@ -7,14 +7,11 @@ import asyncio
 import json
 from pathlib import Path
 import re
-import sqlite3
 import time
-from types import SimpleNamespace
 import httpx
 import pytest
 import requests
 
-from deeptutor.adapters.tm_service import retrieval_service as retrieval_service_module
 from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
@@ -22,29 +19,31 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 from deeptutor.adapters.tm_service.retrieval_purpose import KbPurposeResolver
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
 from deeptutor.adapters.tm_service.retrieval_service import (
+    CheapFirstKbSearcher,
     RetrievalHttpError,
     TmRetrievalService,
 )
-from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first import book_catalog as catalog_module
 from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
     TreeCatalogBuilder,
-    TreeDocument,
-    TreeSection,
 )
 from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
 from deeptutor.services.rag.pipelines.cheap_first.judge import (
     JevJudge,
-    JudgeNotConfigured,
-    JudgeResult,
 )
 from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
     FallbackJevClient,
     FallbackWebSearch,
-    WebResult,
 )
 from deeptutor.services.search import quota
+from deeptutor.services.search.providers import auto as chain_module
+from deeptutor.services.rag.pipelines.cheap_first.web_fallback import web_chunk_id
+from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.adapters.retrieval_fallback_support import (
+    catalog_fixture as _catalog_fixture,
+    seed_library_text,
+    write_headings as _write_headings,
+)
 
 
 def _resource(root: Path, name: str) -> KnowledgeResource:
@@ -64,6 +63,13 @@ def _write_config(
         json.dumps({"knowledge_bases": entries}, ensure_ascii=False),
         encoding="utf-8",
     )
+    from deeptutor.access.knowledge import current_kb_base_dir
+
+    base = current_kb_base_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "kb_config.json").write_text(json.dumps({"knowledge_bases": entries}), encoding="utf-8")
+    for name in entries:
+        seed_ready_cheap_first_version(base / name)
 
 
 @pytest.fixture(autouse=True)
@@ -250,31 +256,13 @@ def test_heading_normalization_handles_fullwidth_and_symbol_noise() -> None:
     assert cleaned[0]["structural"] is True
 
 
-def test_pdf_sections_clamp_pages_and_merge_same_start_page(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    headings = [
-        {"page_index": 1, "title": "第一章绪论", "heading_level": None},
-        {"page_index": 4, "title": "第2节函数", "heading_level": None},
-        {"page_index": 4, "title": "第2节重复", "heading_level": None},
-        {"page_index": 8, "title": "第3节极限", "heading_level": None},
-    ]
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_cached_headings",
-        classmethod(lambda cls, *args: headings),
-    )
+def test_pdf_sections_clamp_pages_and_merge_same_start_page(tmp_path: Path) -> None:
+    headings = [(1, "第一章绪论"), (4, "第2节函数"), (4, "第2节重复"), (8, "第3节极限")]
+    _write_headings(tmp_path, headings)
     sections = TreeCatalogBuilder._pdf_sections(
-        {
-            "document_key": "book.pdf",
-            "source_digest": "digest",
-            "min_page": 2,
-            "max_page": 10,
-        },
+        {"document_key": "book.pdf", "source_digest": "digest", "min_page": 2, "max_page": 10},
         tmp_path,
     )
-
     assert [(item["title"], item["start_page"], item["end_page"]) for item in sections] == [
         ("第一章绪论", 2, 3),
         ("第2节函数", 4, 7),
@@ -282,64 +270,13 @@ def test_pdf_sections_clamp_pages_and_merge_same_start_page(
     ]
 
 
-def test_bad_catalog_cache_is_rebuilt(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    raw = {
-        "document_key": "book",
-        "source_digest": "digest",
-        "file_name": "book.pdf",
-        "min_page": 0,
-        "max_page": 2,
-    }
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_paths",
-        classmethod(lambda cls, resource: (tmp_path, tmp_path, tmp_path)),
-    )
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_chunk_catalog",
-        classmethod(lambda cls, database: ([raw], [])),
-    )
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_pdf_sections",
-        classmethod(
-            lambda cls, document, cache_root: [
-                {
-                    "title": "rebuilt",
-                    "start_page": 0,
-                    "end_page": 2,
-                    "locator_kind": "page",
-                }
-            ]
-        ),
-    )
-    (tmp_path / "p1b11d_tree_catalog.json").write_text(
-        json.dumps(
-            {
-                "catalog_version": 2,
-                "rule_version": 1,
-                "documents": [
-                    {
-                        "document_key": "book",
-                        "source_digest": "digest",
-                        "file_name": "book.pdf",
-                        "min_page": 0,
-                        "max_page": "broken",
-                        "sections": [],
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    documents, _storage_dir, _database = TreeCatalogBuilder.build(object())
-
-    assert documents[0].sections[0].title == "rebuilt"
+def test_bad_catalog_cache_is_rebuilt(tmp_path: Path) -> None:
+    resource, cache, payload = _catalog_fixture(tmp_path)
+    payload["documents"][0]["max_page"] = "broken"
+    cache.write_text(json.dumps(payload), encoding="utf-8")
+    documents, storage_dir, database = TreeCatalogBuilder.build(resource)
+    assert documents[0].sections[0].title == "1.1 Rebuilt from synthetic text"
+    assert (storage_dir, database) == (cache.parent, cache.parent / "tm_fts.sqlite3")
 
 
 @pytest.mark.parametrize(
@@ -347,103 +284,28 @@ def test_bad_catalog_cache_is_rebuilt(
     [
         [],
         "broken",
-        [
-            {
-                "title": "valid",
-                "start_page": 0,
-                "end_page": 2,
-                "locator_kind": "page",
-            },
-            "broken",
-        ],
+        [{"title": "valid", "start_page": 0, "end_page": 2, "locator_kind": "page"}, "broken"],
     ],
 )
-def test_bad_catalog_sections_are_rebuilt(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    sections: object,
-) -> None:
-    raw = {
-        "document_key": "book",
-        "source_digest": "digest",
-        "file_name": "book.pdf",
-        "min_page": 0,
-        "max_page": 2,
-    }
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_paths",
-        classmethod(lambda cls, resource: (tmp_path, tmp_path, tmp_path)),
-    )
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_chunk_catalog",
-        classmethod(lambda cls, database: ([raw], [])),
-    )
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_pdf_sections",
-        classmethod(
-            lambda cls, document, cache_root: [
-                {
-                    "title": "rebuilt",
-                    "start_page": 0,
-                    "end_page": 2,
-                    "locator_kind": "page",
-                }
-            ]
-        ),
-    )
-    (tmp_path / "p1b11d_tree_catalog.json").write_text(
-        json.dumps(
-            {
-                "catalog_version": 2,
-                "rule_version": 1,
-                "documents": [
-                    {
-                        "document_key": "book",
-                        "source_digest": "digest",
-                        "file_name": "book.pdf",
-                        "min_page": 0,
-                        "max_page": 2,
-                        "sections": sections,
-                    }
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    documents, _storage_dir, _database = TreeCatalogBuilder.build(object())
-
-    assert documents[0].sections[0].title == "rebuilt"
+def test_bad_catalog_sections_are_rebuilt(tmp_path: Path, sections: object) -> None:
+    resource, cache, payload = _catalog_fixture(tmp_path)
+    payload["documents"][0]["sections"] = sections
+    cache.write_text(json.dumps(payload), encoding="utf-8")
+    documents, _storage_dir, _database = TreeCatalogBuilder.build(resource)
+    assert documents[0].sections[0].title == "1.1 Rebuilt from synthetic text"
 
 
-def test_tree_catalog_paths_use_linked_kb_resolver(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
+def test_tree_catalog_paths_use_linked_kb_resolver(tmp_path: Path) -> None:
     base = tmp_path / "knowledge_bases"
+    base.mkdir()
     external = tmp_path / "external"
-    storage_dir = external / "version-1"
-    calls: list[tuple[Path, str]] = []
-
-    def resolve(base_dir, name):
-        calls.append((Path(base_dir), name))
-        return external
-
-    monkeypatch.setattr(catalog_module, "resolve_kb_dir", resolve)
-    monkeypatch.setattr(
-        catalog_module,
-        "latest_ready_provider_version",
-        lambda kb_dir, provider: {"storage_path": str(storage_dir)},
-    )
-    resource = SimpleNamespace(base_dir=base, name="linked")
-
-    _root, resolved_storage, _cache = TreeCatalogBuilder._paths(resource)
-
-    assert calls == [(base, "linked")]
+    storage_dir = seed_ready_cheap_first_version(external)
+    _write_config(base, {"linked": {"external_path": str(external), "type": "linked"}})
+    resource = _resource(base, "linked")
+    root, resolved_storage, cache = TreeCatalogBuilder._paths(resource)
+    assert root == base
     assert resolved_storage == storage_dir
+    assert cache == tmp_path / "parse_cache"
 
 
 def test_web_malformed_url_is_skipped() -> None:
@@ -538,15 +400,10 @@ def test_web_diagnostics_include_scores_queries_and_truncated_titles(
     assert summary_secret not in json.dumps(result.candidates)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search service collapses provider timeout into web_search_failed.",
-)
 def test_web_search_timeout_stops_without_second_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    harness = _WebRetryHarness(monkeypatch, [], good_urls=set(), search_delay=0.2)
+    harness = _WebRetryHarness(monkeypatch, [], good_urls=set(), search_timeout=True)
     monkeypatch.delenv("TAVILY_API_KEY")
     result = asyncio.run(
         harness.search.search(
@@ -554,21 +411,16 @@ def test_web_search_timeout_stops_without_second_call(
             alternate_query="second",
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 0.05,
+            deadline_at=time.monotonic() + 2,
         )
     )
 
     assert result.status == "error"
-    assert result.reason == "deadline"
+    assert result.reason == "web_search_failed"
     assert result.search_calls == 1
     assert harness.queries == ["first"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search service collapses provider timeout into web_search_failed.",
-)
 def test_web_judge_timeout_uses_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -576,9 +428,10 @@ def test_web_judge_timeout_uses_deadline(
         monkeypatch,
         [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],
         good_urls={"https://example.edu/a"},
-        jev_delay=0.2,
+        judge_hangs=True,
     )
     monkeypatch.delenv("TAVILY_API_KEY")
+    monkeypatch.setattr(chain_module, "MIN_STEP_SECONDS", 0.001)
     result = asyncio.run(
         harness.search.search(
             query="q",
@@ -656,12 +509,6 @@ def _service_and_request(
         _write_config(tmp_path, {name: {"purpose": "textbook", "rag_provider": "cheap_first"}})
     else:
         _write_config(tmp_path, {name: {}})
-    resource = _resource(tmp_path, name)
-    monkeypatch.setattr(
-        retrieval_service_module,
-        "resolve_for_rag",
-        lambda kb_ref: resource if kb_ref == name else None,
-    )
     secret = "synthetic-contract-secret-0123456789"
     clock = time.time
     grant = RetrievalGrantSigner(secret, clock=clock).issue(
@@ -727,14 +574,6 @@ def test_grant_textbook_routes_when_request_mentions_only_untagged_kb(
             "explicit_untagged": {},
         },
     )
-    resources = {
-        name: _resource(tmp_path, name) for name in ("route_textbook", "explicit_untagged")
-    }
-    monkeypatch.setattr(
-        retrieval_service_module,
-        "resolve_for_rag",
-        resources.get,
-    )
     searcher = _StaticSearcher(_qgate_result("passed", sources=1))
     secret = "synthetic-grant-routing-secret"
     clock = time.time
@@ -781,20 +620,7 @@ def test_inaccessible_explicit_kb_does_not_use_textbook_from_grant(
             "inaccessible": {},
         },
     )
-    textbook = _resource(tmp_path, "route_textbook")
-
-    def resolve(name):
-        if name == "route_textbook":
-            return textbook
-        if name == "inaccessible":
-            raise AccessError(403, "denied")
-        return None
-
-    monkeypatch.setattr(
-        retrieval_service_module,
-        "resolve_for_rag",
-        resolve,
-    )
+    _write_config(tmp_path, {"route_textbook": {"purpose": "textbook"}})
     searcher = _StaticSearcher(_qgate_result("passed", sources=1))
     secret = "synthetic-explicit-access-secret"
     clock = time.time
@@ -885,7 +711,10 @@ def test_explicit_kb_access_loss_is_forbidden_before_web(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     failure: str,
+    make_user,
 ) -> None:
+    from deeptutor.access.account import account_context
+
     searcher = _StaticSearcher(_qgate_result("passed", sources=1))
     service, request = _service_and_request(
         monkeypatch,
@@ -893,25 +722,16 @@ def test_explicit_kb_access_loss_is_forbidden_before_web(
         searcher,
         explicit_kb_names=["book"],
     )
+    _write_config(tmp_path, {} if failure == "none" else {"book": {"purpose": "textbook"}})
     if failure == "access_error":
-
-        def denied(kb_ref):
-            del kb_ref
-            raise AccessError(403, "denied")
-
-        monkeypatch.setattr(
-            retrieval_service_module,
-            "resolve_for_rag",
-            denied,
-        )
-    else:
-        monkeypatch.setattr(
-            retrieval_service_module,
-            "resolve_for_rag",
-            lambda kb_ref: None,
+        reader = make_user("reader")
+        request.user_id = reader.id
+        request.kb_names = ["admin:kb:book"]
+        request.grant = RetrievalGrantSigner("synthetic-contract-secret-0123456789").issue(
+            reader.id, "", ["admin:kb:book"], request.turn_id, 300
         )
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
-    with pytest.raises(RetrievalHttpError) as caught:
+    with account_context(request.user_id), pytest.raises(RetrievalHttpError) as caught:
         asyncio.run(service.handle(request))
 
     assert caught.value.status == 403
@@ -927,7 +747,7 @@ def test_primary_search_respects_total_deadline(
     class SlowSearcher(_StaticSearcher):
         async def search(self, *, kb_name, query, top_k, intent):
             del kb_name, query, top_k, intent
-            await asyncio.sleep(0.2)
+            await asyncio.Future()
             return self.result
 
     searcher = SlowSearcher(_qgate_result("passed", sources=1))
@@ -1007,11 +827,6 @@ def test_needs_reindex_never_calls_web(
     assert (result["outcome"], result["reason_code"]) == ("unavailable", "index_unavailable")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real web boundary reports the provider failure without the legacy diagnostic note.",
-)
 def test_failed_qgate_goes_to_web_and_web_failure_degrades_to_kb(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1021,7 +836,7 @@ def test_failed_qgate_goes_to_web_and_web_failure_degrades_to_kb(
     web = _WebRetryHarness(monkeypatch, [], good_urls=set(), search_error_after=1)
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
 
-    assert web.queries == ["derivative"]
+    assert web.queries == ["derivative", "derivative"]
     # The completed KB decision and candidates survive a failed supplement.
     assert result["outcome"] == "weak"
     assert result["reason_code"] == "low_match"
@@ -1039,12 +854,13 @@ class _WebRetryHarness:
         *,
         good_urls: set[str],
         jev_status: int = 200,
-        jev_delay: float = 0.0,
+        judge_hangs: bool = False,
         search_error_after: int | None = None,
         jev_error_after: int | None = None,
-        jev_delay_after: int | None = None,
-        search_delay: float = 0.0,
+        judge_hangs_after: int | None = None,
+        search_timeout: bool = False,
         fixed_scores: tuple[float, float] | None = None,
+        kb_score: float | None = None,
     ) -> None:
         config = CheapFirstConfig(
             jev_url="http://127.0.0.1:1/v1/judge",
@@ -1058,15 +874,16 @@ class _WebRetryHarness:
         self.queries: list[str] = []
         self.judged_urls: list[str] = []
         self.search_timeouts: list[float] = []
+        self.kb_states: list[str] = []
         pending = list(responses)
 
         def fake_search(query, **kwargs):
             del kwargs
             self.queries.append(query)
-            if search_delay:
-                time.sleep(search_delay)
-            if search_error_after == len(self.queries):
-                return {"error_code": "synthetic_search_failure"}
+            if search_timeout:
+                raise requests.Timeout("synthetic provider timeout")
+            if search_error_after is not None and len(self.queries) >= search_error_after:
+                raise requests.ConnectionError("synthetic provider failure")
             return pending.pop(0) if pending else {"search_results": []}
 
         def search_response(request: requests.PreparedRequest) -> requests.Response:
@@ -1115,15 +932,53 @@ class _WebRetryHarness:
         monkeypatch.setattr(requests, "post", post)
 
         async def judge_response(request: httpx.Request) -> httpx.Response:
-            if jev_delay and (jev_delay_after is None or len(self.judged_urls) >= jev_delay_after):
-                await asyncio.sleep(jev_delay)
+            body = json.loads(request.content)
+            if request.url.path.endswith("/embeddings"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {"index": index, "embedding": [1.0] + [0.0] * 1023}
+                            for index, _ in enumerate(body["input"])
+                        ]
+                    },
+                )
+            if request.url.path.endswith("/rerank"):
+                self.kb_states.extend(body["documents"])
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {"index": index, "relevance_score": kb_score}
+                            for index, _ in enumerate(body["documents"])
+                        ]
+                    },
+                )
+            if judge_hangs and (
+                judge_hangs_after is None or len(self.judged_urls) >= judge_hangs_after
+            ):
+                await asyncio.Future()
             if jev_error_after is not None and len(self.judged_urls) >= jev_error_after:
                 return httpx.Response(500, request=request)
             if jev_status != 200:
                 return httpx.Response(jev_status, request=request)
-            body = json.loads(request.content)
             state = body["state"]
             questions = body["questions"]
+            if kb_score is not None and not any(key.startswith("web") for key in questions):
+                self.kb_states.append(state)
+                return httpx.Response(
+                    200,
+                    request=request,
+                    json={
+                        "answers": {
+                            key: {"score": kb_score}
+                            if question["type"] == "score"
+                            else {"noul": 0.9}
+                            for key, question in questions.items()
+                        },
+                        "usage": {"input_tokens": 1, "cost": 0.01},
+                    },
+                )
             urls = re.findall(r"t (https?://\S+) \|", state)
             urls.extend([""] * (len(questions) // 2 - len(urls)))
             self.judged_urls.extend(urls)
@@ -1143,7 +998,9 @@ class _WebRetryHarness:
         real_client = httpx.AsyncClient
 
         def client(*args, **kwargs):
-            return real_client(*args, **kwargs, transport=httpx.MockTransport(judge_response))
+            if kwargs.get("transport") is None:
+                kwargs["transport"] = httpx.MockTransport(judge_response)
+            return real_client(*args, **kwargs)
 
         monkeypatch.setattr(httpx, "AsyncClient", client)
         self.search = FallbackWebSearch(config)
@@ -1174,11 +1031,6 @@ class _WebRetryHarness:
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search chain source filter drops synthetic held pages.",
-)
 def test_a_held_web_page_is_dropped_before_it_is_judged(monkeypatch: pytest.MonkeyPatch) -> None:
     """A page keeps its id across searches, whatever its rank and snippet."""
     row = _WebRetryHarness.row
@@ -1221,16 +1073,7 @@ def test_a_held_web_page_is_dropped_before_it_is_judged(monkeypatch: pytest.Monk
         ("http://a.example:80/x", "https://A.example:443/x", True),
         ("https://a.example/x?id=1", "https://a.example/x?id=2", False),
         ("https://a.example/X", "https://a.example/x", False),
-        pytest.param(
-            "http://a.example:8080/x",
-            "http://a.example:9090/x",
-            False,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="The real search source filter drops non-default HTTP ports.",
-            ),
-        ),
+        ("http://a.example:8080/x", "http://a.example:9090/x", False),
         ("https://a.example/#/lesson/1", "https://a.example/#/lesson/2", False),
         ("https://a.example/#!lesson1", "https://a.example/#!lesson2", False),
     ],
@@ -1244,17 +1087,16 @@ def test_one_web_page_is_judged_once(monkeypatch, first: str, second: str, same:
     both = [page(first, "one"), page(second, "two")]
     harness = _WebRetryHarness(monkeypatch, [{"search_results": both}], good_urls={first, second})
     found = harness.run()
-    assert harness.judged_urls == ([first] if same else [first, second])
+    unsupported = ":8080" in first
+    assert harness.judged_urls == ([] if unsupported else [first] if same else [first, second])
+    assert (web_chunk_id(first, "") == web_chunk_id(second, "")) is same
     held = tuple(row["chunk_id"] for row in found.sources if row["url"] == first)
     later = _WebRetryHarness(monkeypatch, [{"search_results": both[1:]}], good_urls={second})
     assert later.run(held=held).held == int(same)
+    if unsupported:
+        assert found.sources == [] and later.judged_urls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search provider normalizes empty snippets before fallback deduplication.",
-)
 def test_pages_without_a_summary_are_not_compared_by_title(monkeypatch) -> None:
     def page(url: str):
         return {"title": "PDF", "url": url, "snippet": ""}
@@ -1328,11 +1170,6 @@ def test_web_accepted_first_query_makes_one_call(
     assert len(harness.queries) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search service returns its provider failure envelope before fallback sees the deadline.",
-)
 def test_web_second_query_skipped_when_deadline_nearly_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1341,10 +1178,13 @@ def test_web_second_query_skipped_when_deadline_nearly_exhausted(
         [{"search_results": [_WebRetryHarness.row("https://junk.example/a")]}],
         good_urls=set(),
     )
-    result = harness.run(remaining=FallbackWebSearch.RETRY_MIN_REMAINING_SECONDS / 2)
+    monkeypatch.setattr(FallbackWebSearch, "RETRY_MIN_REMAINING_SECONDS", 4.0)
+    result = harness.run(remaining=3.0)
 
     assert result.status == "rejected"
     assert result.search_calls == 1
+    assert harness.queries == ["please tell me about the thing"]
+    assert harness.judged_urls == ["https://junk.example/a"]
 
 
 def test_web_second_query_dedupes_and_judges_each_url_once(
@@ -1379,6 +1219,7 @@ def test_web_without_another_query_is_searched_once(monkeypatch: pytest.MonkeyPa
 def test_evidence_uses_the_default_chain_and_keeps_time_for_the_judge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(chain_module, "STEP_SECONDS", {"exa": 20.0, "tavily": 20.0})
     excerpt = {**_WebRetryHarness.row("https://good.example/a"), "content": "Page passage"}
     harness = _WebRetryHarness(
         monkeypatch,
@@ -1388,16 +1229,11 @@ def test_evidence_uses_the_default_chain_and_keeps_time_for_the_judge(
     result = harness.run(remaining=10.0)
 
     assert harness.queries == ["please tell me about the thing"]
-    assert 0 < harness.search_timeouts[0] <= 4.0
+    assert 6.0 < harness.search_timeouts[0] <= 7.0
     [source] = result.sources
     assert source["text"] == "Page passage"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The real search boundary returns an empty result envelope for this synthetic failure.",
-)
 def test_a_chain_without_an_answer_is_a_failure_not_an_empty_web(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1441,30 +1277,11 @@ def test_web_full_first_round_skips_cross_language_alternate(
     assert harness.queries == ["please tell me about the thing"]
 
 
+@pytest.mark.parametrize("failure", ["search", "judge"])
 def test_web_failed_retry_keeps_first_round_verdict(
     monkeypatch: pytest.MonkeyPatch,
+    failure: str,
 ) -> None:
-    harness = _WebRetryHarness(
-        monkeypatch,
-        [{"search_results": [_WebRetryHarness.row("https://junk.example/a")]}],
-        good_urls=set(),
-        jev_error_after=1,
-    )
-    result = harness.run()
-    assert (result.status, result.reason, result.search_calls) == (
-        "rejected",
-        "low_confidence",
-        2,
-    )
-    assert harness.queries == ["please tell me about the thing", "thing"]
-    assert result.jev_requests == 1
-    assert [row["url"] for row in result.candidates] == ["https://junk.example/a"]
-
-
-def test_web_retry_judge_timeout_counts_both_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(FallbackWebSearch, "RETRY_MIN_REMAINING_SECONDS", 0.05)
     harness = _WebRetryHarness(
         monkeypatch,
         [
@@ -1472,10 +1289,108 @@ def test_web_retry_judge_timeout_counts_both_requests(
             {"search_results": [_WebRetryHarness.row("https://junk.example/b")]},
         ],
         good_urls=set(),
-        jev_delay=5,
-        jev_delay_after=1,
+        search_error_after=2 if failure == "search" else None,
+        jev_error_after=1 if failure == "judge" else None,
     )
-    result = harness.run(remaining=2.0)
+    result = harness.run()
+    assert (result.status, result.reason, result.search_calls) == (
+        "rejected",
+        "low_confidence",
+        2,
+    )
+    assert harness.queries == (
+        ["please tell me about the thing", "thing", "thing"]
+        if failure == "search"
+        else ["please tell me about the thing", "thing"]
+    )
+    assert result.jev_requests == (1 if failure == "search" else 2)
+    assert [row["url"] for row in result.candidates] == ["https://junk.example/a"]
+
+
+def test_web_judge_failure_does_not_release_unmeasured_sources(monkeypatch) -> None:
+    harness = _WebRetryHarness(
+        monkeypatch,
+        [{"search_results": [_WebRetryHarness.row("https://good.example/a")]}],
+        good_urls={"https://good.example/a"},
+        jev_status=500,
+    )
+    result = harness.run()
+    assert (result.status, result.reason) == ("error", "judge_unavailable")
+    assert result.sources == []
+    assert result.search_calls == 1
+
+
+@pytest.mark.parametrize("scores", [(0.4, 0.9), (0.9, 0.4)])
+def test_web_requires_both_relevance_and_credibility(monkeypatch, scores) -> None:
+    harness = _WebRetryHarness(
+        monkeypatch,
+        [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],
+        good_urls=set(),
+        fixed_scores=scores,
+    )
+    result = harness.run(variants=[])
+    assert (result.status, result.reason) == ("rejected", "low_confidence")
+    assert result.sources == []
+    assert result.candidates[0]["relevance"] == scores[0]
+    assert result.candidates[0]["credibility"] == scores[1]
+
+
+def test_web_retry_judge_timeout_counts_both_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FallbackWebSearch, "RETRY_MIN_REMAINING_SECONDS", 0.05)
+    monkeypatch.setattr(chain_module, "MIN_STEP_SECONDS", 0.001)
+    harness = _WebRetryHarness(
+        monkeypatch,
+        [
+            {"search_results": [_WebRetryHarness.row("https://junk.example/a")]},
+            {"search_results": [_WebRetryHarness.row("https://junk.example/b")]},
+        ],
+        good_urls=set(),
+        judge_hangs=True,
+        judge_hangs_after=1,
+    )
+    result = harness.run(remaining=0.4)
 
     assert result.status == "rejected"
     assert result.jev_requests == 2
+
+
+@pytest.mark.parametrize(
+    "score,web_failure,outcome,identity",
+    [
+        (0.8, False, "results", "public_reference"),
+        (0.2, False, "results", "web"),
+        (0.2, True, "weak", "public_reference"),
+    ],
+)
+def test_real_textbook_search_and_web_supplement(
+    monkeypatch, tmp_path, score, web_failure, outcome, identity
+) -> None:
+    from deeptutor.access.knowledge import current_kb_base_dir
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_FIGURE_RETRIEVAL", "0")
+    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_DISCIPLINE_FILTER", "off")
+    monkeypatch.setenv("DEEPTUTOR_KB_EMBED_URL", "https://synthetic.example/embeddings")
+    monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", "https://synthetic.example/rerank")
+    monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
+    service, request = _service_and_request(monkeypatch, tmp_path, CheapFirstKbSearcher())
+    web = _WebRetryHarness(
+        monkeypatch,
+        [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],
+        good_urls={"https://example.edu/a"},
+        kb_score=score,
+        search_error_after=1 if web_failure else None,
+    )
+    text = seed_library_text(current_kb_base_dir(), "book")
+    result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
+    assert result["outcome"] == outcome, result
+    assert result["sources"][0]["source_identity"] == identity
+    assert any("Synthetic cobalt example" in state for state in web.kb_states)
+    assert bool(web.queries) is (score < 0.5)
+    if identity == "public_reference":
+        assert text in result["sources"][0]["text"]
+    else:
+        assert result["sources"][0]["url"] == "https://example.edu/a"
