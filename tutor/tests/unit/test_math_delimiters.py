@@ -1,6 +1,7 @@
 """Delimiter repair preserves mathematical row breaks and uncertain boundaries."""
 
 import pytest
+
 from tm.services.math_delimiters import normalize_double_delimiters, repair_display_mismatches
 
 SCANNER_CASES = [

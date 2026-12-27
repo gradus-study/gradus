@@ -15,10 +15,11 @@
  */
 import "../../fixtures/mock-academic-metadata";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 
 import { initI18n } from "@/i18n/init";
+import { conversation, renderInLearningConversation } from "@/tests/helpers/learning-conversation";
 // Loaded in beforeEach (not statically) so a missing component fails each test, not the whole file.
 const NOTICE_MODULE = "../../../components/chat/home/CourseBindingNotice";
 type Props = Record<string, unknown>;
@@ -45,15 +46,6 @@ const router = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("@/lib/course-api", () => api);
-// The open learning conversation.
-const chat = vi.hoisted(() => ({
-  state: { sessionId: "sess_1", workspaceMode: "mastery_path" },
-  setMasteryPathId: vi.fn(),
-}));
-vi.mock("@/features/chat/ChatStateAdapter", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useOptionalChatStateAdapter: () => chat,
-}));
 
 initI18n("zh");
 
@@ -81,6 +73,10 @@ function proposal(kind: string, extra: Record<string, unknown> = {}) {
 const LINEAR = { course_id: "crs_a", canonical_name: "线性代数", discipline: "math", p: 0.62 };
 const MATRIX = { course_id: "crs_b", canonical_name: "矩阵论", discipline: "math", p: null };
 const NUMERIC = { course_id: "crs_c", canonical_name: "数值分析", discipline: "math", p: 0.41 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(async () => {
   CourseBindingNotice = (await import(/* @vite-ignore */ NOTICE_MODULE)).CourseBindingNotice as ComponentType<Props>;
@@ -197,8 +193,9 @@ describe("the five proposal kinds render", () => {
 
 describe("actions, redirect, declined proposals and streaming", () => {
   it("candidate resolve sends mode resolve, then the conversation takes the course path in place (5)", async () => {
-    render(
+    await renderInLearningConversation(
       <CourseBindingNotice sessionId="sess_1" proposal={proposal("candidates", { candidates: [LINEAR, MATRIX] })} />,
+      "sess_1",
     );
     fireEvent.click(screen.getByText("线性代数"));
     await waitFor(() =>
@@ -208,7 +205,7 @@ describe("actions, redirect, declined proposals and streaming", () => {
       ),
     );
     await waitFor(() => expect(api.getCourseSession).toHaveBeenCalledWith("sess_1"));
-    await waitFor(() => expect(chat.setMasteryPathId).toHaveBeenCalledWith("path_42"));
+    await waitFor(() => expect(conversation.chat?.state.masteryPathId).toBe("path_42"));
     expect(redirects()).toEqual([]);
   });
 

@@ -21,11 +21,11 @@ from typing import Any, Dict
 
 import teaching_pipe
 from tm.services import (
+    conversation_context,
     discipline,
     notation,
     notation_first_use,
     practice,
-    conversation_context,
 )
 
 

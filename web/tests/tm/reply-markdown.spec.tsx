@@ -10,8 +10,7 @@ import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 import { replyMarkdown, replyTitle, type ReplyTurn } from "@/features/ui-layout/tm/chat/message-export";
 import { initI18n } from "@/i18n/init";
 
-vi.mock("@/components/Mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidMock);
-vi.mock("@/components/common/RichCodeBlock", async () => (await import("@/tests/helpers/tm-reply-support")).richCodeMock);
+vi.mock("mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidLibrary);
 
 initI18n("en");
 

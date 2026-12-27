@@ -6,12 +6,12 @@ The service re-exports these definitions when it publishes the ``practice_reques
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import importlib.util
 import json
+from pathlib import Path
 import re
 import sys
-from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator

@@ -6,11 +6,11 @@ import json
 import re
 from types import SimpleNamespace
 
-import pytest
-
-import snapshot_v3 as V3
 from plans import item
+import pytest
+import snapshot_v3 as V3
 from test_dialogue_planner import GOOD, PROMPTS, FakeGateway, chat_call, plan, responses_call, run
+
 from tm.services import dialogue_planner as dp
 from tm.services.dialogue_focus import FIELD, CoursePoints, FocusRejected
 from tm.services.practice import MasterySnapshotView

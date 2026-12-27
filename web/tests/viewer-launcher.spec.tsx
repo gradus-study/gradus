@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import SessionViewerPanel, {
   type SessionViewerPanelHandle,
@@ -10,13 +10,9 @@ import SessionViewerPanel, {
 import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import { initI18n } from "@/i18n/init";
 import { buildSessionActivity } from "@/lib/session-activity";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import { installBrowserDatabase } from "@/tests/helpers/browser-database";
 
-vi.mock("@/components/tasks/TaskPanelSection", () => ({ default: () => null }));
-vi.mock("@/hooks/useConnectedAgentKinds", () => ({
-  useConnectedAgentKinds: () => ({ Ada: "codex" }),
-}));
-// The composer is the main chat's; what this suite checks is the tab around it.
-vi.mock("@/components/quiz/FollowupChatComposer", () => ({ default: () => null }));
 
 const api = vi.hoisted(() => ({
   listSessionThreads: vi.fn(async () => [] as unknown[]),
@@ -30,8 +26,30 @@ vi.mock("@/lib/session-api", async (importOriginal) => ({
 
 initI18n("en");
 
-afterEach(() => {
+beforeEach(() => {
+  // The side chat's composer keeps its draft in the browser under the signed-in account.
+  installBrowserDatabase();
+  stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: true, authenticated: true, user_id: "learner-1" });
+    }
+    if (request.pathname === "/api/subagents/connections") {
+      return jsonResponse({ connections: [{ name: "Ada", agent_kind: "codex", cwd: "/w" }] });
+    }
+    return undefined;
+  });
+});
+
+/** The side chat's composer loads its models, libraries and draft once it mounts. */
+const composerSettled = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+afterEach(async () => {
+  await composerSettled();
   cleanup();
+  vi.unstubAllGlobals();
   api.listSessionThreads.mockReset().mockResolvedValue([]);
   api.getSession.mockReset().mockResolvedValue({ messages: [] });
 });
@@ -107,6 +125,7 @@ it("opens a side chat on the conversation it was started from", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   fireEvent.click(await screen.findByRole("button", { name: /Ask Dito/ }));
+  await composerSettled();
 
   expect(await screen.findByText("About this conversation")).toBeVisible();
   expect(screen.getByText("Fork and exec")).toBeVisible();
@@ -117,6 +136,7 @@ it("opens a side chat on the conversation it was started from", async () => {
   // A second ask focuses the blank side chat instead of stacking another.
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   fireEvent.click(await screen.findByRole("button", { name: /Ask Dito/ }));
+  await composerSettled();
   expect(within(tabBar()).getAllByRole("button", { name: "Dito" })).toHaveLength(1);
 });
 

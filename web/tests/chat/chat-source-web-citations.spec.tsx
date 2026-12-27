@@ -1,16 +1,12 @@
 // Modified by the Gradus project, 2026.
 // Web citations open source tabs when a panel is available and retain browser navigation otherwise.
 import { describe, expect, it, vi } from "vitest";
-import { chatAdapterMock, chatDynamicMock, chatNavigationMock, fixture } from "./helpers/chat-workspace-smoke-mocks";
 
 import { ReaderTabProvider, type ReaderTabController } from "@/context/ReaderTabContext";
 import { readerPageRoute } from "@/lib/learning-routes";
 import { encodeReaderBookId } from "@/lib/reader";
 import { act, render } from "@testing-library/react";
 import { ReaderTabBridge, ReaderTabControllerProbe } from "./helpers/chat-workspace-smoke";
-vi.mock('@/features/chat/ChatStateAdapter', () => chatAdapterMock(fixture));
-vi.mock('next/navigation', async importOriginal => chatNavigationMock(importOriginal, fixture));
-vi.mock('next/dynamic', async () => chatDynamicMock(fixture));
 
 describe('ReaderTabBridge web citations', () => {
   it('declines the URL while the viewer panel has not mounted', () => {

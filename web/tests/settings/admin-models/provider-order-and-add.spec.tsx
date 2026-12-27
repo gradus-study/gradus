@@ -1,22 +1,19 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // The order of the provider choices, and adding a provider.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AdminProvidersWorkspace } from "@/components/settings/admin/AdminProvidersWorkspace";
 import {
   orderProviderChoices, providerChoiceAutoServices,
 } from "@/features/settings/admin/provider-admin";
 import {
-  adminTest, showSettings, saveThroughStore, resetAdminTest,
+  adminTest, renderAdmin, saveThroughStore, resetAdminTest,
 } from "@/tests/helpers/admin-model-settings";
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => adminTest.mocks.settings,
-}));
-vi.mock("@/lib/api", () => ({
-  apiFetch: vi.fn(),
-  apiUrl: (url: string) => url,
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -67,8 +64,7 @@ it("starts a custom connection automatic on language models only", () => {
 });
 
 it("adds a provider through a two-step dialog and saves the connection once", async () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
   const dialog = screen.getByRole("dialog");
@@ -98,8 +94,8 @@ it("adds a provider through a two-step dialog and saves the connection once", as
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
 
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry).toHaveBeenCalledWith({
     kind: "provider",
     ref: { connection_id: expect.stringMatching(/^conn-/) },
     fields: {
@@ -116,8 +112,7 @@ it("adds a provider through a two-step dialog and saves the connection once", as
 
 it("keeps the advanced panel collapsed and saves service overrides immediately including restore auto", async () => {
   saveThroughStore();
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: /^DeepSeek/ }));
   const summary = screen.getByText("Advanced");
@@ -145,7 +140,7 @@ it("keeps the advanced panel collapsed and saves service overrides immediately i
   fireEvent.click(
     within(services).getByRole("button", { name: "Text-to-Speech" }),
   );
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(
       within(services).getByRole("button", { name: "Text-to-Speech" }),
@@ -154,7 +149,7 @@ it("keeps the advanced panel collapsed and saves service overrides immediately i
   expect(screen.getByText(/Manually configured/)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Restore auto" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(screen.getByText("Detected from built-in adapters")).toBeTruthy(),
   );
@@ -164,9 +159,8 @@ it("keeps the advanced panel collapsed and saves service overrides immediately i
   ).toHaveAttribute("aria-pressed", "false");
 });
 
-it("preselects adapter services in the add dialog and defaults custom to automatic", () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+it("preselects adapter services in the add dialog and defaults custom to automatic", async () => {
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
   const dialog = screen.getByRole("dialog");
@@ -199,8 +193,7 @@ it("preselects adapter services in the add dialog and defaults custom to automat
 });
 
 it("saves manual protocol and service overrides with a new provider", async () => {
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
   const dialog = screen.getByRole("dialog");
@@ -222,8 +215,8 @@ it("saves manual protocol and service overrides with a new provider", async () =
   );
   fireEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
 
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry).toHaveBeenCalledWith({
     kind: "provider",
     ref: { connection_id: expect.stringMatching(/^conn-/) },
     fields: {
@@ -245,9 +238,8 @@ it("saves manual protocol and service overrides with a new provider", async () =
 });
 
 it("keeps the add-provider dialog open and explains a refused save", async () => {
-  adminTest.mocks.save.mockResolvedValue({ ok: false, message: "Key rejected" });
-  showSettings();
-  render(<AdminProvidersWorkspace />);
+  adminTest.registry.mockResolvedValue({ ok: false, message: "Key rejected" });
+  await renderAdmin(<AdminProvidersWorkspace />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
   const dialog = screen.getByRole("dialog");

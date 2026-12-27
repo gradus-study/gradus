@@ -5,8 +5,10 @@ import json
 import time
 
 import httpx2
-import pytest
 from plans import as_written, teaching_plan
+import pytest
+from virtual_time import run_virtual
+
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
@@ -14,7 +16,6 @@ from tm.services import dialogue_planner as dp
 from tm.services import dialogue_writer as dw
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.teaching_plan import read_plan
-from virtual_time import run_virtual
 
 PROMPTS = PromptRegistry()
 PLAN = teaching_plan("采样后 $f$ 与 $f+f_s$ 的样本相同")

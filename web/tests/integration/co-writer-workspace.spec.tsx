@@ -2,6 +2,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
+import { composerText } from "@/tests/helpers/composer-editor";
 
 initI18n("en");
 
@@ -13,24 +14,6 @@ const routeState = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({
   useParams: () => ({ docId: routeState.docId }),
   useRouter: () => ({ push: routeState.push }),
-}));
-
-vi.mock("@/components/editor/MarkdownEditor", () => ({
-  MarkdownEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string;
-    onChange: (value: string) => void;
-    ariaLabel: string;
-  }) => (
-    <textarea
-      aria-label={ariaLabel}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  ),
 }));
 
 import CoWriterPage from "@/app/(workspace)/co-writer/[docId]/page";
@@ -92,18 +75,17 @@ afterEach(() => {
 describe("co-writer route integration", () => {
   it("loads the document named by the route param and remounts on docId changes", async () => {
     const { rerender } = render(<CoWriterPage />);
-    const editor = (await screen.findByRole("textbox", {
-      name: "Note content",
-    })) as HTMLTextAreaElement;
-    expect(editor.value).toBe("Basis vectors");
+    await waitFor(
+      () => expect(composerText(screen.getByRole("textbox", { name: "Note content" }))).toBe("Basis vectors"),
+      { timeout: 5000 },
+    );
 
     routeState.docId = ["doc-beta"];
     rerender(<CoWriterPage />);
-    await waitFor(() => {
-      const updated = screen.getByRole("textbox", {
-        name: "Note content",
-      }) as HTMLTextAreaElement;
-      expect(updated.value).toBe("Limits and continuity");
-    });
+    await waitFor(() =>
+      expect(composerText(screen.getByRole("textbox", { name: "Note content" }))).toBe(
+        "Limits and continuity",
+      ),
+    );
   });
 });

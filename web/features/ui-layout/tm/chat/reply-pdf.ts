@@ -421,6 +421,8 @@ export class ReplyStage {
   private pending(): boolean {
     if (this.root.querySelector('[data-md-math="pending"]')) return true;
     for (const figure of Array.from(this.root.querySelectorAll('[data-md-figure="mermaid"]'))) {
+      // A redraw keeps the old picture on screen while marked loading.
+      if (figure.querySelector('[data-mermaid-state="loading"]')) return true;
       // Ready or failed; KaTeX's own SVGs live outside these figures.
       if (!figure.querySelector('[data-mermaid-state="ready"], [data-mermaid-state="error"], svg, pre')) return true;
     }

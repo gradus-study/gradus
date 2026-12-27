@@ -9,8 +9,8 @@ right before ``done`` of a successful turn. A malformed event is logged and drop
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
+import logging
 from typing import Any, List, Optional
 
 from pydantic import ValidationError

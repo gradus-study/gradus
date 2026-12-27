@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+
 from tm.services.contract import ContractBuilder
 from tm.services.writer_budget import evidence, single_web_source_rows
 

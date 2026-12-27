@@ -1,80 +1,82 @@
 // Modified by the Gradus project, 2026.
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { CHAT_CAPABILITIES } from "@/features/capabilities/presentation";
+import {
+  ChatStateAdapterProvider,
+  useChatStateAdapter,
+} from "@/features/chat/ChatStateAdapter";
+import { useWorkspaceChatActions } from "@/hooks/useWorkspaceChatActions";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateEnabledOptionalToolsCache } from "@/lib/tools-settings";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
-const captured = vi.hoisted(() => ({
-  activeCapability: null as string | null,
-  catalogLoading: false,
-  setCapability: vi.fn(),
-}));
+/** Whether the server has answered with its list of actions yet. */
+let catalogAnswered = true;
 
-vi.mock("@/features/chat/ChatStateAdapter", () => ({
-  useChatStateAdapter: () => ({
-    state: { activeCapability: captured.activeCapability, enabledTools: [] },
-    setCapability: captured.setCapability,
-    setTools: vi.fn(),
-  }),
-}));
+beforeEach(() => {
+  catalogAnswered = true;
+  invalidateClientCache("");
+  invalidateEnabledOptionalToolsCache();
+  stubFetch((request) => {
+    if (request.pathname === "/api/capabilities/registered") {
+      if (!catalogAnswered) return new Promise<Response>(() => {});
+      return jsonResponse({
+        capabilities: CHAT_CAPABILITIES.map((capability) => ({
+          id: capability.value || "chat",
+          available: true,
+        })),
+      });
+    }
+    if (request.pathname === "/api/tools") {
+      return jsonResponse({ enabled_optional_tools: [], tools: [] });
+    }
+    return undefined;
+  });
+});
 
-vi.mock("@/features/capabilities/useCapabilityCatalog", () => ({
-  useCapabilityCatalog: () => ({
-    capabilities: CHAT_CAPABILITIES,
-    isLoading: captured.catalogLoading,
-  }),
-}));
-
-vi.mock("@/lib/tools-settings", () => ({
-  getEnabledOptionalTools: () => Promise.resolve([]),
-}));
-
-const { useWorkspaceChatActions } = await import(
-  "@/hooks/useWorkspaceChatActions"
-);
+/** A workspace using the real chat state, whose stored action is ``stored`` when it opens. */
+async function openWorkspace(
+  stored: string,
+  options: Parameters<typeof useWorkspaceChatActions>[0] = {},
+) {
+  const view = renderHook(
+    () => ({ chat: useChatStateAdapter(), actions: useWorkspaceChatActions(options) }),
+    { wrapper: ChatStateAdapterProvider },
+  );
+  await act(async () => {
+    view.result.current.chat.setCapability(stored);
+  });
+  await act(async () => {});
+  return view.result;
+}
 
 describe("useWorkspaceChatActions with a stored action the workspace hides", () => {
-  beforeEach(() => {
-    captured.activeCapability = null;
-    captured.catalogLoading = false;
-    captured.setCapability.mockClear();
-  });
-
   it("sends Chat when Course Study is carried into Reading", async () => {
-    captured.activeCapability = "course_study";
-    const { result } = renderHook(() => useWorkspaceChatActions());
-    await act(async () => {});
+    const result = await openWorkspace("course_study");
 
-    expect(result.current.activeCapabilityValue).toBe("");
-    expect(captured.setCapability).toHaveBeenCalledWith(null);
+    expect(result.current.actions.activeCapabilityValue).toBe("");
+    expect(result.current.chat.state.activeCapability).toBeFalsy();
   });
 
   it("keeps an action the workspace offers", async () => {
-    captured.activeCapability = "deep_research";
-    const { result } = renderHook(() => useWorkspaceChatActions());
-    await act(async () => {});
+    const result = await openWorkspace("deep_research");
 
-    expect(result.current.activeCapabilityValue).toBe("deep_research");
-    expect(captured.setCapability).not.toHaveBeenCalled();
+    expect(result.current.actions.activeCapabilityValue).toBe("deep_research");
+    expect(result.current.chat.state.activeCapability).toBe("deep_research");
   });
 
   it("waits for the catalog before resetting an unknown action", async () => {
-    captured.activeCapability = "plugin_only_action";
-    captured.catalogLoading = true;
-    renderHook(() => useWorkspaceChatActions());
-    await act(async () => {});
+    catalogAnswered = false;
+    const result = await openWorkspace("plugin_only_action");
 
-    expect(captured.setCapability).not.toHaveBeenCalled();
+    expect(result.current.chat.state.activeCapability).toBe("plugin_only_action");
   });
 
   it("still asserts a pinned action", async () => {
-    captured.activeCapability = "course_study";
-    renderHook(() =>
-      useWorkspaceChatActions({ pinnedCapability: "mastery_path" }),
-    );
-    await act(async () => {});
+    const result = await openWorkspace("course_study", { pinnedCapability: "mastery_path" });
 
-    expect(captured.setCapability).toHaveBeenCalledWith("mastery_path");
-    expect(captured.setCapability).not.toHaveBeenCalledWith(null);
+    expect(result.current.chat.state.activeCapability).toBe("mastery_path");
   });
 });

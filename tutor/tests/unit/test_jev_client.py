@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from virtual_time import ManualClock
 
 from tm.infra.judge import JevClient
-from virtual_time import ManualClock
 
 KEY = "sk-jev"
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"

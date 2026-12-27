@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from html import escape
 import json
 import logging
+from pathlib import Path
 import re
 import time
-from html import escape
-from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union, get_args
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+    get_args,
+)
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
@@ -27,19 +40,28 @@ from tm.services.calculation import (
 )
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentSet, refuses_pictures
-from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
+from tm.services.dialogue_focus import FIELD as FOCUS_FIELD
+from tm.services.dialogue_focus import CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
+from tm.services.discipline import DisciplineVerdict
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
-from tm.services.source_identity import MaterialKind
-from tm.services.teaching_plan import (FILL_SCHEMA, NAMES_TO_WRITE, NAMES_WRITTEN, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan,
-                                       schema_to_write)
-from tm.services.turn_points import POINTS_ROLE
-from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
-from tm.services.writer_budget import evidence
-from tm.services.turn_model import RetrievalRequest, RequestCriteria
-from tm.services.discipline import DisciplineVerdict
 from tm.services.retrieval_types import VALID_TYPES
+from tm.services.source_identity import MaterialKind
+from tm.services.teaching_plan import (
+    FILL_SCHEMA,
+    NAMES_TO_WRITE,
+    NAMES_WRITTEN,
+    OUTLINE_SCHEMA,
+    SUBMIT_FIELD,
+    Given,
+    TurnPlan,
+    schema_to_write,
+)
+from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
+from tm.services.turn_model import RequestCriteria, RetrievalRequest
+from tm.services.turn_points import POINTS_ROLE
+from tm.services.writer_budget import evidence
 
 EVIDENCE_TOKENS = 12000
 PAGE_TOOL_NAME = "open_page"

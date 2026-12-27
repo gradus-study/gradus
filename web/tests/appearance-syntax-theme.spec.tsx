@@ -1,9 +1,11 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 
 initI18n("en");
 
@@ -11,28 +13,24 @@ vi.mock("next/dynamic", () => ({
   default: () => () => <div data-testid="code-preview" />,
 }));
 
-const ui = vi.hoisted(() => ({
-  updateCodeBlockTheme: vi.fn(),
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
-vi.mock("@/features/settings/store", () => ({
-  useUiSettings: () => ({
-    contentFontScale: 100,
-    contentLineSpacing: "normal",
-    updateContentFontScale: vi.fn(),
-    updateContentLineSpacing: vi.fn(),
-    resetLearningText: vi.fn(),
-    codeBlockTheme: "oneDark",
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-    updateCodeBlockTheme: (...args: unknown[]) => ui.updateCodeBlockTheme(...args),
-    updateCodeBlockShowLineNumbers: vi.fn(),
-    updateCodeBlockWrapLongLines: vi.fn(),
-  }),
-}));
+let calls: RecordedFetch[];
 
 beforeEach(() => {
-  ui.updateCodeBlockTheme.mockReset();
+  localStorage.clear();
+  ({ calls } = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      return jsonResponse({ ui: { theme: "light", language: "en", code_block_theme: "oneDark" } });
+    }
+    if (request.pathname === "/api/settings/ui" && request.method === "PUT") {
+      return jsonResponse(request.json());
+    }
+    return undefined;
+  }));
 });
 
 function syntaxSelect() {
@@ -47,7 +45,7 @@ function syntaxSelect() {
 
 describe("the Appearance tab", () => {
   it("offers Tokyo Night Storm as a selectable syntax theme", async () => {
-    render(<AppearanceSettingsSection />);
+    await renderWithSettings(<AppearanceSettingsSection />, calls);
     const select = syntaxSelect();
     expect(select).toBeTruthy();
     const option = Array.from(select.querySelectorAll("option")).find(
@@ -58,11 +56,17 @@ describe("the Appearance tab", () => {
     await act(async () => {
       fireEvent.change(select, { target: { value: "tokyo-night-storm" } });
     });
-    expect(ui.updateCodeBlockTheme).toHaveBeenCalledWith("tokyo-night-storm");
+    await waitFor(() =>
+      expect(
+        calls
+          .filter((call) => call.pathname === "/api/settings/ui" && call.method === "PUT")
+          .map((call) => call.json()),
+      ).toEqual([{ code_block_theme: "tokyo-night-storm" }]),
+    );
   });
 
-  it("shows the unified theme picker under a caption-free Theme heading", () => {
-    render(<AppearanceSettingsSection />);
+  it("shows the unified theme picker under a caption-free Theme heading", async () => {
+    await renderWithSettings(<AppearanceSettingsSection />, calls);
     expect(screen.getByText("Theme")).toBeTruthy();
     expect(screen.queryByText(/Pick the colour palette/)).toBeNull();
     // The Demo picker renders one group of palette tiles.

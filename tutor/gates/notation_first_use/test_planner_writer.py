@@ -11,16 +11,16 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from pydantic import ValidationError
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE_VALVES = ROOT / "service" / "tm_service" / "valves.json"
 
 
 from tm.services.blueprint import Blueprint  # noqa: E402
-from tm.services.teaching_plan import NoteLine, PlanItem, TurnPlan  # noqa: E402
 from tm.services.dialogue_turn import _Turn  # noqa: E402
+from tm.services.teaching_plan import NoteLine, PlanItem, TurnPlan  # noqa: E402
 
 
 def _nf():

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import socket
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -471,8 +471,8 @@ class ServiceClient:
 
 def service_pipe(rig: Rig, *, extra_valves: Optional[Dict[str, Any]] = None) -> Any:
     """A Pipe built the way the service builds it (ServiceHost), for direct method probes."""
-    import teaching_pipe
     from service.tm_service.host import ServiceHost
+    import teaching_pipe
 
     host = ServiceHost(
         user_id=UID,
