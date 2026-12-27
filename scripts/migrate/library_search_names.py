@@ -52,10 +52,10 @@ import sqlite3
 import stat
 import struct
 import sys
+import tempfile
 from typing import Any
 
 from deeptutor.knowledge.kb_types import external_root_of, is_connected_kb
-from deeptutor.services.file_io import atomic_write_json
 
 CONFIG_FILENAME = "kb_config.json"
 METADATA_FILENAME = "metadata.json"
@@ -199,14 +199,29 @@ def _write_back_wal(database: Path) -> None:
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Replace ``path`` whole, keeping its permission bits and, where allowed, its owner."""
+    """Replace ``path`` whole with a file that already has its permission bits and owner.
+
+    The new file gets them before it takes the old one's place, so a failure leaves the old
+    file as it was and the next run tries again.
+    """
     before = path.stat()
-    atomic_write_json(path, payload, durable=True)
-    os.chmod(path, stat.S_IMODE(before.st_mode))
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    temporary = Path(name)
     try:
-        os.chown(path, before.st_uid, before.st_gid)
-    except PermissionError:
-        pass  # Only root may give a file away; the app's own user keeps its files.
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fchmod(stream.fileno(), stat.S_IMODE(before.st_mode))
+            try:
+                os.fchown(stream.fileno(), before.st_uid, before.st_gid)
+            except PermissionError:
+                pass  # Only root may give a file away; the app's own user keeps its files.
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        _sync_directory(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _json_step(path: Path, payload: dict[str, Any], what: str) -> Step:

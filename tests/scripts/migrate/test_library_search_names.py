@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -443,14 +444,14 @@ def test_a_library_of_another_engine_keeps_every_byte(tmp_path: Path) -> None:
 
 def _fail_on(monkeypatch, path: Path) -> None:
     """Make the write of ``path`` fail, as a full disk would."""
-    real_write = migration.atomic_write_json
+    real_replace = os.replace
 
-    def write(target, payload, **kwargs):
+    def replace(source, target, *args, **kwargs):
         if Path(target) == path:
             raise OSError(28, "No space left on device", str(target))
-        real_write(target, payload, **kwargs)
+        real_replace(source, target, *args, **kwargs)
 
-    monkeypatch.setattr(migration, "atomic_write_json", write)
+    monkeypatch.setattr(os, "replace", replace)
 
 
 def test_a_run_that_fails_half_way_has_printed_what_it_changed_and_reverses_byte_for_byte(
@@ -586,3 +587,27 @@ def test_the_renamed_index_is_flushed_to_its_directory(tmp_path: Path, monkeypat
 
     assert (version / NEW_FILE).exists()
     assert version.stat().st_ino in synced
+
+
+def test_a_failure_while_rewriting_leaves_the_file_as_it_was_and_a_rerun_finishes(
+    data: Path, monkeypatch
+) -> None:
+    config = data / "knowledge_bases/kb_config.json"
+    config.chmod(0o640)
+    original = config.read_bytes()
+    real_fchmod = os.fchmod
+
+    def fchmod(handle: int, mode: int) -> None:
+        raise OSError("synthetic chmod failure")
+
+    monkeypatch.setattr(os, "fchmod", fchmod)
+    assert migration.main([str(data)]) == 1
+
+    assert config.read_bytes() == original
+    assert stat.S_IMODE(config.stat().st_mode) == 0o640
+    assert not [p for p in config.parent.iterdir() if p.name.startswith(".kb_config.json.")]
+
+    monkeypatch.setattr(os, "fchmod", real_fchmod)
+    assert migration.main([str(data)]) == 0
+    assert _read_json(config) != json.loads(original)
+    assert stat.S_IMODE(config.stat().st_mode) == 0o640
