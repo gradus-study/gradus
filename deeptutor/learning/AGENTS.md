@@ -124,7 +124,7 @@
 
 ```bash
 ruff check deeptutor/ && lint-imports && python scripts/check_architecture.py
-python -m pytest -q deeptutor/learning/tests tests/learning tests/acceptance/course_draft tests/acceptance/learning_data tests/api/test_course_draft.py tests/adapters/test_tm_outline_snapshot.py tests/adapters/test_tm_practice_cards.py
+python -m pytest -q deeptutor/learning/tests tests/learning tests/acceptance/course_draft tests/acceptance/learning_data tests/api/course_draft tests/adapters/test_tm_outline_snapshot.py tests/adapters/test_tm_practice_cards.py
 ```
 
 - `tests/learning/test_db_boundary.py` 检查谁能打开学习库、谁能写哪张表。它报错时改代码，不要给它加例外。
