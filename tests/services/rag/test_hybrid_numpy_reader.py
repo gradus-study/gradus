@@ -271,7 +271,7 @@ def test_missing_database_file_error_is_invalid(synthetic, monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError(storage.database_path(directory))
 
-    monkeypatch.setattr(dense, "_fingerprint", missing)
+    monkeypatch.setattr(dense, "_read_fingerprint", missing)
     with pytest.raises(HybridUnavailable, match="^dense_index_invalid$"):
         dense.load_index(directory)
 
