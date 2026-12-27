@@ -258,6 +258,20 @@ def test_no_change_is_lost_when_pages_and_tutor_save_at_once(
     }
 
 
+@pytest.mark.parametrize(("seconds", "status"), [(29, 422), (30, 200), (1800, 200), (1801, 422)])
+def test_waiting_time_for_answers_has_limits(student, interface_file, seconds, status):
+    """Too short cuts off slow tools; too long leaves a dead connection open."""
+    interface_file.write_text('{"chat_response_timeout": 60}', encoding="utf-8")
+
+    response = student.put(
+        "/api/settings/chat-response-timeout", json={"chat_response_timeout": seconds}
+    )
+
+    assert response.status_code == status
+    kept = seconds if status == 200 else 60
+    assert _saved(interface_file)["chat_response_timeout"] == kept
+
+
 def test_full_disk_while_saving_keeps_the_previous_file(student, interface_file, monkeypatch):
     interface_file.write_text('{"theme": "dark", "language": "zh"}', encoding="utf-8")
 

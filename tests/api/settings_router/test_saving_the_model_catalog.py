@@ -94,7 +94,11 @@ def test_saved_catalog_is_stored_with_keys_and_answered_without(admin, catalog_f
     assert "new-vectors-key" not in response.text
 
 
-def test_saving_a_masked_key_keeps_the_stored_one(admin, catalog_file, make_catalog):
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [("PUT", "/api/settings/catalog"), ("POST", "/api/settings/tour/complete")],
+)
+def test_saving_a_masked_key_keeps_the_stored_one(admin, catalog_file, make_catalog, method, route):
     """The page only ever has the mask, and sends it back with every other change."""
     catalog = make_catalog("old")
     _profile(catalog, "llm")["extra_headers"] = {"Authorization": "Bearer old-header-key"}
@@ -102,14 +106,16 @@ def test_saving_a_masked_key_keeps_the_stored_one(admin, catalog_file, make_cata
     draft = admin.get("/api/settings/catalog").json()["catalog"]
     _profile(draft, "llm")["name"] = "Renamed"
 
-    response = admin.put("/api/settings/catalog", json={"catalog": draft})
+    response = admin.request(method, route, json={"catalog": draft})
 
+    assert response.status_code == 200
     stored = _stored(catalog_file)
     assert _profile(stored, "llm")["name"] == "Renamed"
     assert _profile(stored, "llm")["api_key"] == "old-llm-key"
     assert _profile(stored, "llm")["extra_headers"] == {"Authorization": "Bearer old-header-key"}
     assert _profile(stored, "embedding")["api_key"] == "old-vectors-key"
-    assert _profile(response.json()["catalog"], "llm")["api_key"] == "***"
+    assert "old-llm-key" not in response.text
+    assert "old-header-key" not in response.text
 
 
 def test_applying_one_service_leaves_the_others_as_they_were(admin, catalog_file, make_catalog):
