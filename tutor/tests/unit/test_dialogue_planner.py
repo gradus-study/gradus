@@ -1029,20 +1029,24 @@ def test_waiting_for_a_search_does_not_spend_the_planner_budget(monkeypatch):
 
 
 def test_the_searches_of_one_reply_wait_together():
-    running, most = 0, 0
+    started = []
+    both = asyncio.Event()
 
     async def search(request):
-        nonlocal running, most
-        running += 1
-        most = max(most, running)
-        await asyncio.sleep(0.5)
-        running -= 1
+        started.append(request.content)
+        if len(started) == 2:
+            both.set()
+        # Run one after another, the first would wait here for the second until its time ran out.
+        await asyncio.wait_for(both.wait(), 2)
         return searched(request.content)
 
-    gateway = FakeGateway([together(search_call(call_id="s1"), search_call(call_id="s2")), responses_call(GOOD)])
-    result = run(gateway, search=search)
-    assert isinstance(result, dp.PlannerResult)
-    assert most == 2 and 0.5 <= result.tool_wait_seconds < 0.9
+    other = {**SEARCH_REQUEST, "content": "another passage"}
+    gateway = FakeGateway([together(search_call(call_id="s1"), search_call(other, call_id="s2")),
+                           responses_call(GOOD)])
+    assert isinstance(run(gateway, search=search), dp.PlannerResult)
+    results = tool_results(gateway)
+    assert SEARCH_REQUEST["content"] in results["s1"]["sources"]
+    assert "another passage" in results["s2"]["sources"]
 
 
 def test_results_come_back_in_the_order_of_the_calls_whichever_ends_first():

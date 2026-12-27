@@ -482,6 +482,8 @@ class _Turn:
         # Whether a search of this turn looked into the student's files, with or without a match.
         self.files_searched = False
         self.record_searches: List[Dict[str, Any]] = []
+        # Set when the search begun last has taken what it found into the turn, or ended without.
+        self.last_search_taken: Optional[asyncio.Event] = None
         self.memory = SessionMemory()
         self.attachments = AttachmentSet()
         self.course: Optional[CoursePoints] = None
@@ -849,17 +851,22 @@ class _Turn:
         repeated match is named by id, and one the budget cut before is sent again.
 
         Searches of one planner reply run at the same time. What one search found is kept apart from the
-        others' until it is read here, and from there to the answer nothing waits, so each takes the
-        ids that are free when it ends.
+        others' until it is read here, and it is taken into the turn in the order the searches began:
+        ids, what counts as shown and which answer carries a passage's text are as if they had run one
+        after another, whichever ends first.
         """
         started = time.monotonic()
         entry: Dict[str, Any] = {"request": dataclasses.asdict(request), "count": 0}
         self.record_searches.append(entry)
         self.record.setdefault("retrieval", {"mode": self.arm.retrieval})
         searched: Dict[str, Any] = {}
+        before, taken = self.last_search_taken, asyncio.Event()
+        self.last_search_taken = taken
         try:
             items = await self._retrieve_material(request, searched)
             failed = searched.get("_retrieval_error") or self.record["retrieval"].get("error")
+            if before is not None:
+                await before.wait()
             limits = searched.get("_retrieval_limits")
             noted: Dict[str, Any] = {"notes": limits} if limits else {}
             if new_figures := self._new_figures(searched):
@@ -926,6 +933,7 @@ class _Turn:
             self.record["retrieval"]["error"] = type(exc).__name__
             return {"error": SEARCH_FAILED}
         finally:
+            taken.set()
             entry["latency"] = round(time.monotonic() - started, 3)
             self.record["retrieval"]["latency"] = round(
                 sum(row.get("latency", 0) for row in self.record_searches), 3)

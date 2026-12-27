@@ -488,6 +488,53 @@ def test_searches_that_run_together_keep_what_each_found_apart():
     assert not {"_retrieval_limits", "_no_more_sources", "_retrieval_figures"} & set(turn.inputs.contract)
 
 
+def test_a_passage_two_searches_find_goes_with_the_one_called_first_even_when_it_ends_last():
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        await asyncio.sleep(0.05 if requests[0].content == "甲" else 0.01)
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    first, second = asyncio.run(searches())
+    assert source.text in first["sources"] and "already_shown" not in first
+    assert second == {"sources": dt.ALL_SHOWN, "omitted": 0, "already_shown": [1]}
+    assert [row["source_ids"] for row in turn.record_searches] == [[1], [1]]
+
+
+def test_a_search_that_fails_lets_the_next_one_take_its_material():
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        if requests[0].content == "甲":
+            await asyncio.sleep(0.05)
+            raise RuntimeError("synthetic")
+        from tm.services.bridge import BridgeSourceFormatter
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        # Left waiting for the failed one, the second would never end.
+        return await asyncio.wait_for(asyncio.gather(
+            turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+            turn._search_material(dataclasses.replace(SEARCH, content="乙"))), 2)
+
+    failed, found = asyncio.run(searches())
+    assert failed["error"] == dt.SEARCH_FAILED and source.text in found["sources"]
+
+
 def test_the_turn_keeps_the_failure_of_the_search_that_ended_last():
     turn = _turn_for_retrieval()
     codes = iter(["bridge_timeout", None])
