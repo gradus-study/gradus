@@ -3,8 +3,11 @@
 
 Earlier releases wrote ``cheap_first`` (and, for a library made with the old
 stand-alone engine, ``tm_fts``) as a library's ``rag_provider`` in
-``kb_config.json`` and ``metadata.json``, ``tm_fts`` as ``provider`` and
-``signature`` in every index version's ``meta.json``, and named the index file
+``kb_config.json`` and ``metadata.json`` and as ``provider`` in the records of
+``update_history`` in ``metadata.json`` and in ``.indexing-run.json``;
+``tm_fts`` as ``provider`` and ``signature`` in every index version's
+``meta.json`` and in the copy of those versions a library's entry in
+``kb_config.json`` keeps as ``index_versions``; and named the index file
 ``tm_fts.sqlite3``. A library with no ``rag_provider`` used the default engine,
 which was ``cheap_first``. The current code only knows ``library_search`` and
 ``fulltext_index.sqlite3``: without this migration it finds no index and marks
@@ -59,6 +62,7 @@ from deeptutor.knowledge.kb_types import external_root_of, is_connected_kb
 
 CONFIG_FILENAME = "kb_config.json"
 METADATA_FILENAME = "metadata.json"
+INDEXING_RUN_FILENAME = ".indexing-run.json"
 META_FILENAME = "meta.json"
 VERSION_PREFIX = "version-"
 
@@ -91,7 +95,7 @@ class Direction:
 
     reverse: bool
 
-    def provider(self, value: str) -> str | None:
+    def provider(self, value: Any) -> str | None:
         """Return the library provider to write instead of ``value``, if any."""
         if self.reverse:
             return OLD_PROVIDERS[0] if value == NEW_PROVIDER else None
@@ -247,7 +251,7 @@ def _rename_step(current: Path, target: Path) -> Step:
         _sync_directory(target.parent)
 
     return Step(
-        plan=f"rename {current} -> {target.name}",
+        plan=f"would rename {current} -> {target.name}",
         done=f"renamed {current} -> {target.name}",
         run=run,
     )
@@ -272,7 +276,7 @@ def _plan_version(version: Path, direction: Direction, plan: Plan) -> None:
         if _sidecars(current):
             plan.write_backs.append(
                 Step(
-                    plan=f"write back the -wal of {current}",
+                    plan=f"would write back the -wal of {current}",
                     done=f"wrote back the -wal of {current}",
                     run=lambda: _write_back_wal(current),
                 )
@@ -305,11 +309,51 @@ def _plan_library(folder: Path, direction: Direction, plan: Plan) -> None:
     _refuse_link(metadata_path)
     if metadata_path.is_file():
         metadata = _read_json(metadata_path)
+        updated = dict(metadata)
         replacement = direction.provider(_provider_text(metadata.get("rag_provider")))
         if replacement is not None:
-            plan.renames.append(
-                _json_step(metadata_path, {**metadata, "rag_provider": replacement}, "rag_provider")
-            )
+            updated["rag_provider"] = replacement
+        history = _renamed_records(
+            metadata.get("update_history"), ("provider",), direction.provider
+        )
+        if history is not None:
+            updated["update_history"] = history
+        if updated != metadata:
+            what = [
+                key
+                for key in ("rag_provider", "update_history")
+                if updated.get(key) != metadata.get(key)
+            ]
+            plan.renames.append(_json_step(metadata_path, updated, " and ".join(what)))
+    run_path = folder / INDEXING_RUN_FILENAME
+    _refuse_link(run_path)
+    if run_path.is_file():
+        run = _read_json(run_path)
+        replacement = direction.provider(run.get("provider"))
+        if replacement is not None:
+            plan.renames.append(_json_step(run_path, {**run, "provider": replacement}, "provider"))
+
+
+def _renamed_records(
+    records: Any, keys: tuple[str, ...], rename: Callable[[Any], str | None]
+) -> list[Any] | None:
+    """``records`` with the engine names under ``keys`` renamed, or None when none is.
+
+    Only a value that is exactly an engine name is renamed: the app wrote these
+    fields with the engine's own name, so any other spelling is left as it is.
+    """
+    if not isinstance(records, list):
+        return None
+    renamed: list[Any] = []
+    for record in records:
+        if isinstance(record, dict):
+            record = dict(record)
+            for key in keys:
+                replacement = rename(record.get(key))
+                if replacement is not None:
+                    record[key] = replacement
+        renamed.append(record)
+    return renamed if renamed != records else None
 
 
 def _provider_text(value: Any) -> str:
@@ -353,10 +397,16 @@ def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str]
         replacement = direction.provider(_provider_text(entry.get("rag_provider")))
         if replacement is not None:
             entry["rag_provider"] = replacement
+        versions = _renamed_records(
+            entry.get("index_versions"), ("provider", "signature"), direction.version_provider
+        )
+        if versions is not None:
+            entry["index_versions"] = versions
+        if replacement is not None or versions is not None:
             renamed.append(name)
     if renamed:
         plan.renames.append(
-            _json_step(config_path, config, f"rag_provider of {', '.join(renamed)}")
+            _json_step(config_path, config, f"provider names of {', '.join(renamed)}")
         )
 
 
