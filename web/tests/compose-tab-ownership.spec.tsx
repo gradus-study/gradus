@@ -32,6 +32,7 @@ import {
   replaceComposerText,
   waitForEditor,
 } from "./helpers/composer-editor";
+import { authSettled, signedIn } from "@/tests/helpers/auth-status";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
@@ -243,7 +244,7 @@ beforeEach(() => {
   invalidateAuthStatusCache();
   stubFetch((req) => {
     if (req.pathname === "/api/auth/status" && req.method === "GET") {
-      return jsonResponse({ enabled: false, authenticated: true, user_id: "u1" });
+      return jsonResponse(signedIn());
     }
     if (/^\/api\/sessions\/[^/]+\/threads$/.test(req.pathname) && req.method === "GET") {
       return jsonResponse({ threads: [] });
@@ -277,6 +278,8 @@ describe("Compose tab ownership", () => {
   it("moves the Compose tab to a follow-up without pulling the caret back to main", async () => {
     const viewerRef = createRef<SessionViewerPanelHandle>();
     render(<Harness viewerRef={viewerRef} />);
+    // The page learns its account before the learner types.
+    await authSettled();
 
     const mainContainer = screen.getByTestId("main-composer");
     const mainInline = await editorIn(mainContainer);
@@ -350,6 +353,7 @@ describe("Compose tab ownership", () => {
     async ({ mobile, inset, focuses }) => {
       setMobileViewport(mobile);
       render(<FocusHarness />);
+      await authSettled();
       const mainContainer = screen.getByTestId("main-composer");
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
       const panelHost = document.querySelector(

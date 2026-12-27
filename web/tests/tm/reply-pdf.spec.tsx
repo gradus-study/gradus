@@ -3,6 +3,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
 import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 import type { ReplyTurn } from "@/features/ui-layout/tm/chat/message-export";
 import { PrintedPage, ReplyPdfExporter, ReplyStage } from "@/features/ui-layout/tm/chat/reply-pdf";
@@ -342,5 +343,27 @@ describe("export as PDF", () => {
     await stage.settled();
 
     expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+  });
+
+  it("keeps waiting while a code block's highlighter has not loaded yet", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-md-figure="code"></div>';
+    const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
+
+    const started = Date.now();
+    await stage.settled();
+
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+  });
+
+  it("marks a one-line code block as a figure before its highlighter arrives", async () => {
+    // A slow highlighter chunk used to print a one-line block as nothing:
+    // without the mark, the wait above never knew it was coming.
+    const { container } = renderInShell(
+      <RichMarkdownRenderer content={"```ts\nconst x = 1;\n```"} enableCode />,
+    );
+    const figure = container.querySelector('[data-md-figure="code"]');
+    expect(figure).not.toBeNull();
+    await waitFor(() => expect(figure!.querySelector(".md-code-block pre code")).toHaveTextContent("const x = 1;"));
   });
 });

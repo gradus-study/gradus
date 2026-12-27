@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { COURSE_SESSION_CHANGED_EVENT, type Course } from "@/lib/course-api";
 import type { CourseMap } from "@/lib/course-map-api";

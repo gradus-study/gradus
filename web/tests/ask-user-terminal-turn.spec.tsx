@@ -9,7 +9,7 @@ import {
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
+import { recordToasts } from "./helpers/toasts";
 
 initI18n("en");
 
@@ -94,8 +94,6 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
-
 function Harness() {
   const chat = useChatStateAdapter();
 
@@ -153,6 +151,7 @@ describe("ask_user terminal turn state", () => {
 
   it("does not call a turn lost when its connection closes right after the question", async () => {
     transport.MockUnifiedTurnClient.silent = true;
+    const toasts = recordToasts();
     const user = userEvent.setup();
     render(
       <ChatStateAdapterProvider>
@@ -175,9 +174,8 @@ describe("ask_user terminal turn state", () => {
     });
 
     expect(screen.getByTestId("streaming")).toHaveTextContent("true");
-    expect(notify).not.toHaveBeenCalledWith(
+    expect(toasts.messages()).not.toContainEqual(
       expect.stringContaining("Connection lost"),
-      expect.anything(),
     );
   });
 });

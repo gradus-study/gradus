@@ -12,10 +12,11 @@ import { apiFetch } from "@/lib/api";
 initI18n("en");
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
-  apiFetch: vi.fn(() => new Promise(() => {})),
-}));
-vi.mock("@/hooks/useVoiceAutoplay", () => ({
-  useVoiceAutoplay: () => ({ autoplayEnabled: true }),
+  // The learner's settings turn reading aloud on; speech itself never answers.
+  apiFetch: vi.fn((url: string) =>
+    new URL(url, "http://localhost").pathname === "/api/settings"
+      ? Promise.resolve(Response.json({ ui: { voice_autoplay: true } }))
+      : new Promise(() => {})),
 }));
 /** What was asked to be read aloud. */
 const read = () => vi.mocked(apiFetch).mock.calls.flatMap(([, init]) =>

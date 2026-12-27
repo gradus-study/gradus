@@ -5,7 +5,6 @@ import { observeShown } from "./helpers/turn-order";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Socket, admit, chat, cleanupTurnOrder, comeBack, confirmStop, done, event, failed, giveUp, inlinePhoto, lastStarted, open, pass, saved, send, server, setupTurnOrder, started, step, uploaded } from "./helpers/turn-order";
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 let shown: { failed: boolean; questions: number; returned: string | null }[] = [];
 beforeEach(() => {
   shown = [];
