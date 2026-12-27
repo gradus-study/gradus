@@ -15,12 +15,13 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+from deeptutor.services.jev.client import JevClient, JevTransportError
+from deeptutor.services.jev.cooldown import shared_cooldown
 from deeptutor.services.jev_thresholds import JevThresholds
 
 from .config import LibrarySearchConfig
 from .final_sources import content_hash
 from .intent import RetrievalIntent
-from .jev_client import JevClient, JevTransportError, shared_cooldown
 from .judge import (
     JudgeNotConfigured,
     JudgeUnavailable,

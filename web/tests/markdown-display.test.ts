@@ -12,7 +12,7 @@ import {
   repairMalformedStrongEmphasis,
   safeDecodeURIComponent,
   stripHtmlCommentsForDisplay,
-} from "../lib/markdown-display";
+} from "@/core/answer/markdown-display";
 
 test("repairChineseEmphasis repairs punctuation boundaries only for CJK replies", () => {
   assert.equal(repairChineseEmphasis("中文*，重点*", "zh-CN"), "中文 *，重点*");

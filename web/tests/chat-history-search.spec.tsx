@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ChatHistorySection from "@/components/space/ChatHistorySection";
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import {
   AppShellTestProvider,
   jsonResponse,

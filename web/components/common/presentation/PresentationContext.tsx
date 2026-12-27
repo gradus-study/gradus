@@ -2,7 +2,7 @@
 'use client'
 
 import { createContext, useContext, useId, useMemo, type ReactNode } from 'react'
-import { presentationMode, type PresentationMode } from '@/lib/presentation/types'
+import { presentationMode, type PresentationMode } from '@/core/answer/presentation/types'
 
 interface PresentationContextValue {
   mode: PresentationMode

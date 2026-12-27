@@ -9,7 +9,7 @@ import { ClassicLearningDashboard } from '@/features/ui-layout/classic/ClassicLe
 import { LEARNING_SURFACES, learningSurface } from '@/components/learning/surfaces'
 import type { LearningKind } from '@/lib/learning-dashboard'
 import { initI18n } from '@/i18n/init'
-import { invalidateClientCache } from '@/lib/client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import { jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/learning', useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))

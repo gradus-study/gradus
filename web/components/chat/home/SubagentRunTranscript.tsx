@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { getTraceMeta } from "@/features/chat/trace";
 
 /**

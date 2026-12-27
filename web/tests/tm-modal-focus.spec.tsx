@@ -13,7 +13,7 @@ import { initI18n } from "@/i18n/init";
 import { Dialog } from "@/shared/ui";
 
 const metadata = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: () =>
     metadata.fetch().then((data: typeof ACADEMIC_METADATA) => ({
       ok: true,

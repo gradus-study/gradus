@@ -14,7 +14,7 @@ import type {
   MessageItem,
   MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /** Artifact URLs are `/files/outputs/<path under the data root>`. */
 const OUTPUTS_URL_PREFIX = "/files/outputs/";

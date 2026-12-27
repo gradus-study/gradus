@@ -5,7 +5,7 @@ import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { normalizeMessageContent, truncateText } from "@/core/turn/message-content";
 import {
   deriveSessionMark,
   SessionAvatar,

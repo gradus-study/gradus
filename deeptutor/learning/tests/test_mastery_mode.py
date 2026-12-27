@@ -23,15 +23,15 @@ from deeptutor.capabilities.mastery.mode import (
     owning_modes,
     tool_is_allowed,
 )
-from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
-from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
-from deeptutor.tools.mastery_tool import (
+from deeptutor.capabilities.mastery.tools import (
+    MASTERY_TOOL_NAMES,
     MasteryBuildTool,
     MasteryModeTool,
     MasteryReviseTool,
     MasteryStatusTool,
 )
+from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 @pytest.fixture

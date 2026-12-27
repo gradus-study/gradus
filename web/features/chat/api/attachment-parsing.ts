@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { parseTurnEvent } from '@/contracts/parse/turn-event'
-import { apiFetch } from '@/shared/api/client'
+import { apiFetch } from '@/core/http/client'
 import type { SchemaAttachmentParseStatus } from '@/contracts/generated/api'
 import {
   parsingEvent,

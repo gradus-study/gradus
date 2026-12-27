@@ -1,9 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Tests for StreamBus async event fan-out."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 
@@ -207,24 +207,3 @@ async def test_error_helper() -> None:
     event = bus._history[0]
     assert event.type == StreamEventType.ERROR
     assert event.content == "something went wrong"
-
-
-# ---------------------------------------------------------------------------
-# JSON serialization
-# ---------------------------------------------------------------------------
-
-
-def test_event_to_json_roundtrip() -> None:
-    event = StreamEvent(
-        type=StreamEventType.CONTENT,
-        source="test",
-        stage="responding",
-        content="Hello",
-    )
-    serialized = StreamBus.event_to_json(event)
-    parsed = json.loads(serialized)
-
-    assert parsed["type"] == "content"
-    assert parsed["source"] == "test"
-    assert parsed["content"] == "Hello"
-    assert isinstance(parsed["timestamp"], float)

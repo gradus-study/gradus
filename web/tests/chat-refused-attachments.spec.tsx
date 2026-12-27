@@ -1,10 +1,10 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import { AttachmentsRefusedError } from '@/features/chat/model/attachments'
+import { AttachmentsRefusedError } from '@/core/turn/attachments'
 import { initI18n } from '@/i18n/init'
-import { readFailedSubmissions, storeFailedSubmission } from '@/lib/failed-submissions'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { readFailedSubmissions, storeFailedSubmission } from '@/core/turn/failed-submissions'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 
 initI18n('en')
 

@@ -60,12 +60,12 @@ def test_an_unregistered_model_stops_the_start(tmp_path, valves, registry, setti
 
 @pytest.mark.parametrize("broken, contents, error, message", [
     ("valves.json", None, RuntimeError, "TM_VALVES_PATH is not a file"),
-    ("valves.json", "", json.JSONDecodeError, "Expecting value"),
-    ("valves.json", "{bad", json.JSONDecodeError, "Expecting property name"),
-    ("valves.json", "[]", RuntimeError, "must be a JSON object"),
+    ("valves.json", "", RuntimeError, "valves.json.*could not be read as JSON.*Expecting value"),
+    ("valves.json", "{bad", RuntimeError, "valves.json.*could not be read as JSON.*Expecting property name"),
+    ("valves.json", "[]", RuntimeError, "valves.json.*must be a JSON object"),
     ("registry.json", None, RuntimeError, "TM_MODEL_REGISTRY_PATH is not a file"),
-    ("registry.json", "", json.JSONDecodeError, "Expecting value"),
-    ("registry.json", "{bad", json.JSONDecodeError, "Expecting property name"),
+    ("registry.json", "", RuntimeError, "registry.json.*could not be read as JSON.*Expecting value"),
+    ("registry.json", "{bad", RuntimeError, "registry.json.*could not be read as JSON.*Expecting property name"),
 ])
 def test_a_missing_or_unreadable_settings_file_stops_the_start(
         tmp_path, broken, contents, error, message) -> None:
@@ -83,6 +83,25 @@ def test_a_missing_or_unreadable_settings_file_stops_the_start(
         (tmp_path / broken).write_text(contents, encoding="utf-8")
 
     with pytest.raises(error, match=message):
+        create_app(config)
+
+
+@pytest.mark.parametrize(("broken", "contents", "expected"), [
+    ("valves.json", "[]", "valves.json.*JSON object"),
+    ("registry.json", "[]", "registry.json.*JSON object"),
+])
+def test_a_wrong_type_settings_file_names_the_file_and_explains_the_type(
+        tmp_path, broken, contents, expected) -> None:
+    registry = (DEFAULT_RUNTIME_DIR / "model_registry.json").read_text(encoding="utf-8")
+    (tmp_path / "registry.json").write_text(registry, encoding="utf-8")
+    (tmp_path / "valves.json").write_text("{}", encoding="utf-8")
+    config = ServiceConfig.from_env({
+        "TM_SERVICE_TOKEN": "synthetic-start-token", "GOMODEL_API_KEY": "synthetic-model-key",
+        "TM_VALVES_PATH": str(tmp_path / "valves.json"),
+        "TM_MODEL_REGISTRY_PATH": str(tmp_path / "registry.json")})
+    (tmp_path / broken).write_text(contents, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match=expected):
         create_app(config)
 
 

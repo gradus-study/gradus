@@ -3,15 +3,15 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TmPageBar } from "@/features/ui-layout/tm/TmPageBar";
+import { installViewport } from "./helpers/viewport";
 
 const state = vi.hoisted(() => ({ pathname: "/learning", mobile: false }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => state.pathname,
 }));
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({ isMobile: state.mobile }),
-}));
+// The screen width, read through the real useDevice.
+installViewport(() => state.mobile);
 
 beforeEach(() => {
   state.pathname = "/learning";

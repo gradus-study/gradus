@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
 import { isNoAuthor } from "@/core/reading/author-names";
-import { encodeReaderBookId, readerLibraryName } from "@/lib/reader/book-id";
+import { encodeReaderBookId, readerLibraryName } from "@/core/reading/book-id";
 
 import type { CatalogQueueStatus, OcrQueueState } from "./ocr-queue-types";
 

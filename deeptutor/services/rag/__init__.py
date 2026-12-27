@@ -1,6 +1,8 @@
 # Modified by the Gradus project, 2026.
 """RAG service exports."""
 
+from deeptutor.utils.file_types import DocumentType, FileClassification, FileTypeRouter
+
 from .attachment_execution import parse_attachment_records
 from .attachment_images import UnreadableImage, check_photo, on_picture_thread, photo_jpeg
 from .attachment_source import (
@@ -30,7 +32,6 @@ from .factory import (
     list_pipelines,
     normalize_provider_name,
 )
-from .file_routing import DocumentType, FileClassification, FileTypeRouter
 from .library_copies import (
     LibraryPorts,
     install_library_ports,

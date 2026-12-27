@@ -14,7 +14,7 @@ import {
   toDraftAttachment,
 } from '@/features/chat/controllers/pending-attachments'
 import { useAttachmentIntake } from '@/features/chat/controllers/useAttachmentIntake'
-import { DEFAULT_ATTACHMENT_LIMITS } from '@/lib/attachment-limits'
+import { DEFAULT_ATTACHMENT_LIMITS } from '@/core/composer/limits'
 
 const showError = vi.fn()
 const t = ((key: string, values: Record<string, string>) =>

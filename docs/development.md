@@ -106,9 +106,23 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
 | 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing`。CI 会连另两个仓库一起查，本机要查全，把它们克隆到 `repos/`，再去掉这个参数 |
 | CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
-| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
+| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，要求工作区干净，按与基准分支的 merge-base 到 HEAD 生成改动文件清单；运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；界面和 chat-engine 的纯注释行按锁定版本的 TypeScript 语法树 token 排除，扫描结果缺失会失败；本机由宿主机生成改动文件清单后传入 Node 容器，CI 同时运行 `scripts/checks/comment_only_lines.test.mjs`；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
 | 死代码（交回前必跑） | `bash scripts/checks/local_dead_code.sh origin/main`：对比 `origin/main` 依次跑 ruff、knip、入口清单、基线、vulture、转发文件和脚本登记，列出全部问题后再返回失败；需要 Python 开发依赖，以及装好 `web/node_modules` 的 Node.js 22（没有 npm 时用 Podman 的 `node:22.23.4-slim` 镜像） |
 | 死代码周报（不是门禁） | `python scripts/checks/dead_code_report.py --output <文件>`：列出重复代码、依赖、业务代码到不了的模块、全量数量，以及入口清单和基线比上周的增减。CI 每周一跑一次，也能在 Actions 里手动运行，结果在运行摘要和构建产物里。本机要 Python 3.13 或更早（deptry 没有无 GIL 版本）、开发依赖和装好的 `web/node_modules`；单列业务代码到不了的模块用 `python scripts/checks/reachable_modules.py` |
+
+后端和讲解的 CI 测试会用 `pytest-randomly==5.1.0` 打乱顺序。每次运行的摘要会打印种子和 worker 数；后端分片、`pytest-xdist` 和讲解测试都使用同一个种子。CI 只关闭 pytest-randomly 每个测试前重置 Python `random` 状态的功能（`--randomly-dont-reset-seed`），因为这项任务只检查测试顺序，测试自己的随机行为应继续按现有方式控制。
+
+要复现 CI 的一次运行，把摘要里的 `N` 和 `W` 代入下面命令；分片也要保持相同：
+
+```bash
+python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
+  --randomly-dont-reset-seed -n W -p tests._support.shard --shard 1/1 \
+  tests/ deeptutor/learning/tests --ignore tests/integration/test_prompt_cache.py
+```
+
+讲解测试在 `tutor/` 目录运行同样的 pytest 参数，并把测试路径改成 `tests`。pytest-randomly 会经入口点自动加载，本机关闭打乱时用 `-p no:randomly` 替换 `-p randomly`，并去掉 `--randomly-seed=N` 和 `--randomly-dont-reset-seed`；worker 数可以保留或去掉 `-n W`。
+
+相同种子会固定收集到的测试顺序，但 `-n W` 下测试分到哪个 worker 还受执行时机影响。定位顺序依赖时，先用 `-n 0`（或去掉 `-n W` 并加 `-p no:xdist`）和同一种子复现，再缩小测试范围；并行运行的原始 worker 数也要保留在报告里。
 
 - 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。

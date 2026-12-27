@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { fetchList } from "@/core/http/try-again";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 
 export interface ToolSettingsResponse {
   enabled_optional_tools: string[];

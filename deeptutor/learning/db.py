@@ -245,11 +245,7 @@ class LearningDatabase:
                     """
                 )
                 self._converge_single_membership(conn)
-                from deeptutor.learning.course_schema import CourseSchema
-
                 CourseSchema.ensure(conn)
-                from deeptutor.learning.learning_data_schema import LearningDataSchema
-
                 # Teaching-data tables, the effective-event view and the turn-record counters.
                 LearningDataSchema.ensure(conn)
                 self._point_learning_schema(conn)
@@ -453,13 +449,6 @@ class LearningDatabase:
                 "SELECT 1 FROM mastery_schema_migrations WHERE name=?", (name,)
             ).fetchone()
             is not None
-        )
-
-    @staticmethod
-    def record_migration(conn: sqlite3.Connection, name: str) -> None:
-        conn.execute(
-            "INSERT OR IGNORE INTO mastery_schema_migrations(name,applied_at) VALUES (?,?)",
-            (name, time.time()),
         )
 
     @staticmethod
@@ -670,9 +659,6 @@ class LearningDatabase:
 
     def checkpoint(self) -> None:
         _WorkspaceMigration._checkpoint_database(self.db_path)
-
-    def row_counts(self) -> dict[str, int]:
-        return _WorkspaceMigration._row_counts(self.db_path)
 
     def is_empty_scaffold(self) -> bool:
         if not self.db_path.exists():

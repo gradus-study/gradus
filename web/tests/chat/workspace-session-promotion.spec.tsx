@@ -1,417 +1,165 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Saving a draft preserves compose and announcement state until a real conversation switch.
-import { ChatState } from "@/features/chat/ChatStateAdapter";
-import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupSessionSwitch, makeAdapter, mockCommonDeps, mockDynamicPanels, mockModule, setupSessionSwitch } from "./helpers/workspace-session-switch";
+
+import { UI_LAYOUT_STORAGE_KEY } from "@/lib/ui-layout";
+import { jsonResponse } from "@/tests/helpers/boundary";
+import {
+  admit,
+  chat,
+  cleanupChatPage,
+  commands,
+  goTo,
+  openChat,
+  saveSession,
+  saved,
+  server,
+  setupChatPage,
+  settle,
+  streamed,
+} from "./helpers/chat-page";
+
+vi.mock("next/navigation", async (importOriginal) =>
+  (await import("./helpers/chat-page-route")).chatNavigation(importOriginal));
+vi.mock("next/dynamic", async () => (await import("./helpers/chat-page-route")).appDynamic());
+
+/** The screen reader's announcement of the reply. */
+const announcement = () => document.querySelector('[aria-live="polite"].sr-only')!;
+
+/** Write in the textbox that has focus, and send it with Enter. */
+async function sendFrom(textbox: HTMLElement, content: string) {
+  const { replaceComposerText } = await import("@/tests/helpers/composer-editor");
+  await act(async () => replaceComposerText(textbox, content));
+  await act(async () => {
+    fireEvent.keyDown(textbox, { key: "Enter" });
+  });
+  await settle();
+}
 
 describe("ChatWorkspace persistent session switching", () => {
-  beforeEach(setupSessionSwitch);
-  afterEach(cleanupSessionSwitch);
+  beforeEach(setupChatPage);
+  afterEach(cleanupChatPage);
 
-  it("preserves composeTab, replyAnnouncement, and end-of-turn announcement when draft:general is promoted via BIND_SERVER_SESSION, and resets only on a real conversation switch", async () => {
-    vi.resetModules();
-
-    const React = await import("react");
-    const closeComposeTab = vi.fn();
-    let currentState = makeAdapter({
-      sessionId: null,
-      sessionKey: "draft:general",
-      isStreaming: false,
-    }).state;
-    const listeners = new Set<() => void>();
-    const setSnapshot = (next: ChatState) => {
-      currentState = next;
-      listeners.forEach((listener) => listener());
-    };
-    let routeSessionId: string | null = null;
-    const replace = vi.fn((url: string) => {
-      const match = /^\/chat\/([^?]+)/.exec(url);
-      if (match) routeSessionId = decodeURIComponent(match[1]);
-    });
-
-    mockCommonDeps({
-      useAdapter: () => {
-        const state = React.useSyncExternalStore(
-          (listener) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-          () => currentState,
-          () => currentState,
-        );
-        return {
-          ...makeAdapter(),
-          state,
-          newSession: vi.fn(() => {
-            setSnapshot({
-              ...currentState,
-              sessionId: null,
-              sessionKey: "draft:general",
-              boundFromKey: null,
-              messages: [],
-              isStreaming: false,
-            } as ChatState);
-            return "draft:general";
-          }),
-        };
-      },
-      getRouteSessionId: () => routeSessionId,
-      replace,
-    });
-    mockModule("next/dynamic", () => ({
-      default: () => () => null,
-    }));
-    mockModule("@/components/chat/home/LazySessionViewerPanel", async () => {
-      const ReactInner = await import("react");
-      return {
-        default: ReactInner.forwardRef(function MockViewerPanel(
-          props: {
-            onComposeTabStateChange?: (state: {
-              open: boolean;
-              owner: string | null;
-              active: boolean;
-            }) => void;
-          },
-          ref: React.Ref<{ closeComposeTab: () => void; openComposeTab: () => void }>,
-        ) {
-          ReactInner.useImperativeHandle(ref, () => ({
-            openComposeTab: () =>
-              props.onComposeTabStateChange?.({ open: true, owner: "main", active: true }),
-            closeComposeTab: () => {
-              closeComposeTab();
-              props.onComposeTabStateChange?.({ open: false, owner: null, active: false });
-            },
-          }));
-          return (
-            <button
-              type="button"
-              data-testid="open-compose-tab"
-              onClick={() =>
-                props.onComposeTabStateChange?.({ open: true, owner: "main", active: true })
-              }
-            >
-              Open Compose
-            </button>
-          );
-        }),
-      };
-    });
-    mockModule("@/components/chat/home/ChatComposer", () => ({
-      default: function MockChatComposer(props: { composeTab?: { open: boolean } }) {
-        return (
-          <div
-            data-testid="mock-composer"
-            data-compose-open={String(Boolean(props.composeTab?.open))}
-          />
-        );
-      },
-    }));
-
-    const { default: ChatWorkspace } = await import(
-      "@/features/chat/components/ChatWorkspace"
-    );
-
-    const view = render(<ChatWorkspace />);
-    const composer = view.getByTestId("mock-composer");
-    const status = view.getByRole("status");
-
+  it("preserves the Compose tab and the reply announcement when the draft is saved by the server, and resets them only on a real conversation switch", async () => {
+    await openChat();
+    await sendFrom(screen.getByRole("textbox"), "Why?");
+    await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+    expect(announcement()).toHaveTextContent("Generating…");
+    // Writing the next question in the side panel meanwhile.
     await act(async () => {
-      fireEvent.click(view.getByTestId("open-compose-tab"));
+      fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
     });
-    expect(composer.getAttribute("data-compose-open")).toBe("true");
+    await settle();
+    expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument();
 
-    await act(async () => {
-      setSnapshot({ ...currentState, isStreaming: true } as ChatState);
-    });
-    expect(status.textContent).toBe("Generating…");
+    // The server saves the draft as s1, and the address follows.
+    await admit("t1", "s1");
+    await waitFor(() => expect(window.location.pathname).toBe("/chat/s1"));
+    expect(chat.state.sessionId).toBe("s1");
+    expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument();
+    expect(announcement()).toHaveTextContent("Generating…");
 
-    await act(async () => {
-      setSnapshot({
-        ...currentState,
-        sessionId: "srv-1",
-        sessionKey: "srv-1",
-        boundFromKey: "draft:general",
-        isStreaming: true,
-      } as ChatState);
-    });
-    await act(async () => {
-      view.rerender(<ChatWorkspace />);
-    });
+    saveSession("s1", [saved(1, "user", "Why?"), saved(2, "assistant", "Because.", 1)]);
+    await streamed("t1", "content", {}, "Because.");
+    await streamed("t1", "done", { status: "completed", user_message_id: 1, assistant_message_id: 2 });
+    await waitFor(() => expect(announcement()).toHaveTextContent("Reply complete"));
 
-    expect(closeComposeTab).not.toHaveBeenCalled();
-    expect(composer.getAttribute("data-compose-open")).toBe("true");
-    expect(status.textContent).toBe("Generating…");
-
-    await act(async () => {
-      setSnapshot({ ...currentState, isStreaming: false } as ChatState);
-    });
-    expect(status.textContent).toBe("Reply complete");
-
-    routeSessionId = null;
-    await act(async () => {
-      view.rerender(<ChatWorkspace />);
-    });
-    expect(closeComposeTab).toHaveBeenCalled();
-    expect(composer.getAttribute("data-compose-open")).toBe("false");
-    expect(status.textContent).toBe("");
-
-    view.unmount();
+    await goTo(null);
+    await waitFor(() => expect(chat.state.sessionId).toBeNull());
+    expect(screen.queryByRole("button", { name: "Compose" })).toBeNull();
+    expect(announcement()).toHaveTextContent("");
   });
 
-  it("restores configured subagentBudget default and rotates welcomeGreeting when switching conversations", async () => {
-    vi.resetModules();
+  it("restores the configured subagent budget and rotates the welcome greeting when switching conversations", async () => {
+    let hour = 9;
+    vi.spyOn(Date.prototype, "getHours").mockImplementation(() => hour);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    localStorage.setItem(UI_LAYOUT_STORAGE_KEY, "classic");
+    server.knowledgeList = () => jsonResponse([{ name: "agent-alpha", metadata: { type: "subagent" } }]);
+    saveSession("session-b");
 
-    let currentHour = 9;
-    const hoursSpy = vi.spyOn(Date.prototype, "getHours").mockImplementation(() => currentHour);
-    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
-
-    try {
-      const React = await import("react");
-      let currentState = makeAdapter({
-        sessionId: null,
-        sessionKey: "draft:general",
-      }).state;
-      const listeners = new Set<() => void>();
-      const setSnapshot = (next: ChatState) => {
-        currentState = next;
-        listeners.forEach((listener) => listener());
-      };
-      let routeSessionId: string | null = null;
-
-      mockModule("@/lib/subagents-api", async (importOriginal) => {
-        const actual = await importOriginal<typeof import("@/lib/subagents-api")>();
-        return {
-          ...actual,
-          getSubagentSettings: vi.fn(async () => ({ consult_budget: 2 })),
-        };
-      });
-      mockCommonDeps({
-        useAdapter: () => {
-          const state = React.useSyncExternalStore(
-            (listener) => {
-              listeners.add(listener);
-              return () => listeners.delete(listener);
-            },
-            () => currentState,
-            () => currentState,
-          );
-          return {
-            ...makeAdapter(),
-            state,
-            newSession: vi.fn(() => {
-              setSnapshot({
-                ...currentState,
-                sessionId: null,
-                sessionKey: "draft:general",
-                boundFromKey: null,
-                messages: [],
-              } as ChatState);
-              return "draft:general";
-            }),
-          };
-        },
-        getRouteSessionId: () => routeSessionId,
-        uiLayout: "classic",
-      });
-      mockModule("next/dynamic", () => ({
-        default: () => () => null,
-      }));
-      mockModule("@/components/chat/home/ChatComposer", () => ({
-        default: function MockChatComposer(props: {
-          subagentBudget: number | null;
-          onSubagentBudgetChange: (next: number | null) => void;
-        }) {
-          return (
-            <div
-              data-testid="mock-composer"
-              data-subagent-budget={String(props.subagentBudget)}
-            >
-              <button
-                type="button"
-                data-testid="set-budget"
-                onClick={() => props.onSubagentBudgetChange(3)}
-              >
-                Set Budget
-              </button>
-            </div>
-          );
-        },
-      }));
-
-      const { default: ChatWorkspace } = await import(
-        "@/features/chat/components/ChatWorkspace"
-      );
-
-      const view = render(<ChatWorkspace />);
-      const composer = view.getByTestId("mock-composer");
-
-      expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Good morning.");
-      await waitFor(() => {
-        expect(composer.getAttribute("data-subagent-budget")).toBe("2");
-      });
-
+    /** Ask agent-alpha, and say how many rounds Gradus may ask it. */
+    async function askAlpha() {
+      const agents = await screen.findByRole("button", { name: /^Agents/ });
       await act(async () => {
-        fireEvent.click(view.getByTestId("set-budget"));
+        fireEvent.click(agents);
       });
-      expect(composer.getAttribute("data-subagent-budget")).toBe("3");
-
-      currentHour = 20;
-      routeSessionId = "session-b";
-      await act(async () => {
-        view.rerender(<ChatWorkspace />);
-      });
-      await waitFor(() => {
-        expect(composer.getAttribute("data-subagent-budget")).toBe("2");
-        expect(view.getByRole("heading", { level: 1 }).textContent).toBe("Good evening.");
-      });
-
-      view.unmount();
-    } finally {
-      hoursSpy.mockRestore();
-      randomSpy.mockRestore();
+      const option = await screen.findByRole("option", { name: /agent-alpha/ });
+      if (option.getAttribute("aria-selected") !== "true") {
+        await act(async () => {
+          fireEvent.click(option);
+        });
+      }
     }
+    const rounds = () => document.querySelector(".dt-tray-budget-value")?.textContent;
+
+    await openChat();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good morning.");
+    await askAlpha();
+    await waitFor(() => expect(rounds()).toBe("3"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "More rounds" }));
+    });
+    expect(rounds()).toBe("4");
+    // Closed again before leaving.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Agents/ }));
+    });
+    expect(screen.queryByRole("option", { name: /agent-alpha/ })).toBeNull();
+
+    hour = 20;
+    await goTo("session-b");
+    await waitFor(() => expect(chat.state.sessionId).toBe("session-b"));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good evening."));
+    await askAlpha();
+    await waitFor(() => expect(rounds()).toBe("3"));
   });
 
-  it("keeps viewerPanelOpen open across conversation switches when dt:chat:viewer-panel preference is 1 without writing to storage", async () => {
-    vi.resetModules();
-    window.localStorage.setItem("dt:chat:viewer-panel", "1");
+  it("keeps the side panel open across conversation switches when its preference is on, without writing the preference", async () => {
+    localStorage.setItem("dt:chat:viewer-panel", "1");
+    saveSession("session-a", [saved(1, "user", "First")]);
+    saveSession("session-b", [saved(1, "user", "Second")]);
+    const panel = () => document.querySelector("[data-viewer-open]")?.getAttribute("data-viewer-open");
+    await openChat("session-a");
+    await waitFor(() => expect(panel()).toBe("true"));
 
-    const adapter = makeAdapter({
-      sessionId: "session-a",
-      sessionKey: "session:session-a",
-    });
-    let routeSessionId: string | null = "session-a";
-
-    mockCommonDeps({
-      useAdapter: () => adapter,
-      getRouteSessionId: () => routeSessionId,
-      uiLayout: "tm",
-    });
-    mockModule("next/dynamic", () => ({
-      default: () => () => null,
-    }));
-    mockModule("@/components/chat/home/ChatComposer", () => ({
-      default: () => <div data-testid="mock-composer" />,
-    }));
-
-    const { default: ChatWorkspace } = await import(
-      "@/features/chat/components/ChatWorkspace"
-    );
-
-    const view = render(<ChatWorkspace />);
-    await waitFor(() => {
-      expect(
-        view.container.querySelector("[data-viewer-open]")?.getAttribute("data-viewer-open"),
-      ).toBe("true");
-    });
-
-    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
-    try {
-      routeSessionId = "session-b";
-      await act(async () => {
-        view.rerender(<ChatWorkspace />);
-      });
-
-      await waitFor(() => {
-        expect(
-          view.container.querySelector("[data-viewer-open]")?.getAttribute("data-viewer-open"),
-        ).toBe("true");
-      });
-      expect(window.localStorage.getItem("dt:chat:viewer-panel")).toBe("1");
-      expect(setItemSpy).not.toHaveBeenCalledWith("dt:chat:viewer-panel", expect.anything());
-    } finally {
-      setItemSpy.mockRestore();
-      view.unmount();
-    }
+    const setItem = vi.spyOn(localStorage, "setItem");
+    await goTo("session-b");
+    await waitFor(() => expect(chat.state.sessionId).toBe("session-b"));
+    expect(panel()).toBe("true");
+    expect(localStorage.getItem("dt:chat:viewer-panel")).toBe("1");
+    expect(setItem).not.toHaveBeenCalledWith("dt:chat:viewer-panel", expect.anything());
   });
 
-  it("preserves confirmed draft capability config on draft promotion even when localStorage already has an older record for the assigned sessionId", async () => {
-    vi.resetModules();
-
-    window.localStorage.setItem(
+  it("keeps a confirmed Research setup when the draft is saved under an id with an older record", async () => {
+    server.capabilities = ["chat", "deep_research"];
+    localStorage.setItem(
       "dt:chat:capability-config:session-reused",
       JSON.stringify({ capabilityConfigConfirmed: false }),
     );
+    await openChat(undefined, "?capability=deep_research");
+    await waitFor(() => expect(chat.state.activeCapability).toBe("deep_research"));
 
-    const React = await import("react");
-    let currentState = makeAdapter({
-      sessionId: null,
-      sessionKey: "draft:general",
-      activeCapability: "deep_research",
-    }).state;
-    const listeners = new Set<() => void>();
-    const setSnapshot = (next: ChatState) => {
-      currentState = next;
-      listeners.forEach((listener) => listener());
-    };
-
-    mockCommonDeps({
-      useAdapter: () => {
-        const state = React.useSyncExternalStore(
-          (listener) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-          () => currentState,
-          () => currentState,
-        );
-        return { ...makeAdapter(), state };
-      },
-      getRouteSessionId: () => null,
-      uiLayout: "tm",
-      capabilities: [{ value: "deep_research", label: "Quiz" }],
-    });
-    mockDynamicPanels();
-    mockModule("@/components/chat/home/LazySessionViewerPanel", () => ({
-      default: function MockSessionViewerPanel(props: {
-        configSection?: React.ReactNode;
-      }) {
-        return <div data-testid="mock-viewer-panel">{props.configSection}</div>;
-      },
-    }));
-    mockModule("@/components/chat/home/ChatComposer", () => ({
-      default: function MockChatComposer(props: {
-        capabilityConfigConfirmed: boolean;
-      }) {
-        return (
-          <div
-            data-testid="mock-composer"
-            data-confirmed={String(props.capabilityConfigConfirmed)}
-          />
-        );
-      },
-    }));
-
-    const { default: ChatWorkspace } = await import(
-      "@/features/chat/components/ChatWorkspace"
-    );
-    const view = render(<ChatWorkspace />);
-
-    await waitFor(() => {
-      expect(view.getByTestId("confirm-cap-config")).toBeTruthy();
+    const mode = await screen.findByRole("combobox", { name: "Mode" });
+    await act(async () => {
+      fireEvent.change(mode, { target: { value: "report" } });
+      fireEvent.change(screen.getByRole("combobox", { name: "Depth" }), { target: { value: "quick" } });
     });
     await act(async () => {
-      fireEvent.click(view.getByTestId("confirm-cap-config"));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     });
-    const composer = view.getByTestId("mock-composer");
-    expect(composer.getAttribute("data-confirmed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Confirmed" })).toBeDisabled();
 
-    await act(async () => {
-      setSnapshot({
-        ...currentState,
-        sessionId: "session-reused",
-        sessionKey: "session-reused",
-        boundFromKey: "draft:general",
-      } as ChatState);
-    });
+    await sendFrom(screen.getAllByRole("textbox")[0], "Compare the two methods");
+    await admit("t1", "session-reused");
+    await waitFor(() => expect(chat.state.sessionId).toBe("session-reused"));
 
-    expect(composer.getAttribute("data-confirmed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Confirmed" })).toBeDisabled();
     await waitFor(() => {
-      const saved = window.localStorage.getItem("dt:chat:capability-config:session-reused");
-      expect(saved).not.toBeNull();
-      expect(JSON.parse(saved as string).capabilityConfigConfirmed).toBe(true);
+      const record = localStorage.getItem("dt:chat:capability-config:session-reused");
+      expect(JSON.parse(record as string).capabilityConfigConfirmed).toBe(true);
     });
-    view.unmount();
   });
 });

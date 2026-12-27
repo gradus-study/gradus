@@ -7,7 +7,7 @@ import { Check, Copy, Download, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { docIconFor } from "@/components/common/doc-icon";
 import { formatBytes } from "@/lib/doc-attachments";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
   type FilePreviewSource,

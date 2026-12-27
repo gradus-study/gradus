@@ -1,7 +1,7 @@
 import katex from "katex";
 import { describe, expect, it } from "vitest";
 
-import { processLatexContent, processMarkdownContent } from "@/lib/latex";
+import { processLatexContent, processMarkdownContent } from "@/core/answer/latex";
 
 function expectInlineKatexRenders(markdown: string) {
   const matches = [...markdown.matchAll(/\$([^$\n]+)\$/g)];

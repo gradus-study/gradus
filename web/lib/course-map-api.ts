@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { apiFetch, apiUrl } from "./api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 
 /**
  * The sidebar's conversation → course map (`GET /api/courses/session-map`).

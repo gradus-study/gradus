@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
@@ -11,7 +12,15 @@ SECRET_CAUSE = "GET http://10.0.0.7:8001/v1?token=SEKRET failed, see /app/data/a
 
 
 def _client_with_failing_route() -> TestClient:
-    from deeptutor.api.main import app
+    from deeptutor.api.main import app as production_app
+
+    # Reuse the production stack, including the error boundary inside CORS,
+    # without registering test routes on the shared application.
+    app = FastAPI(middleware=production_app.user_middleware)
+
+    @app.get("/api/health")
+    def _health() -> dict[str, str]:
+        return {"status": "ok"}
 
     @app.get("/api/__test_unhandled_exception__")
     def _raise_unhandled() -> None:

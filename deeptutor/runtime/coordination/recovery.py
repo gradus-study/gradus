@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Leader-only recovery of turns whose owner lease has been lost."""
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ class TurnRecoveryService:
             return None
         token = int(turn.get("fencing_token") or 0)
         # Preserve any events still available from an expired worker before
-        # allocating terminal sequence numbers from the durable journal.
+        # allocating terminal sequence numbers from the durable event store.
         pending = await self.coordinator.read_events(turn_id)
         if pending:
             await self.repository.append_events(turn_id, pending, fencing_token=token)

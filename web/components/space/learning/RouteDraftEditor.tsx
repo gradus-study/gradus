@@ -4,7 +4,7 @@
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 
 import type { ModuleInit, TopicDraft } from "@/lib/learning-api";
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import { useTranslation } from "react-i18next";
 
 import type { Translate } from "./format";

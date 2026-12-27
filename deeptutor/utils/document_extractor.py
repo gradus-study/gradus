@@ -1627,9 +1627,9 @@ async def extract_chat_documents(
 ) -> tuple[list[str], list[dict]]:
     """Parse documents in an isolated process, off the API event loop.
 
-    ``retain_native_pdf_markdown`` must be False when the records will not go
-    through ``parse_chat_pdf_attachments``, the only consumer that pops the
-    retained Markdown; otherwise it is persisted with the records.
+    ``retain_native_pdf_markdown`` keeps each PDF's native Markdown on its record.
+    Nothing pops it before the records are stored, so callers that persist the
+    records pass False.
 
     A timeout, a worker crash or a failure to start the worker degrades to a
     per-document "could not be read" result so the turn still proceeds.

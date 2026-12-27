@@ -786,8 +786,9 @@ def test_source_filter_optional_web_risk_uses_injected_requester() -> None:
         request_web_risk=_fake_web_risk,
     )
 
-    # Duplicate URLs are deduplicated before hitting the lookup API.
-    assert looked_up == ["https://scam.example/gift", "https://school.example/lesson"]
+    # Duplicate URLs are deduplicated before hitting the lookup API. The lookups run
+    # concurrently, so they are recorded in completion order.
+    assert sorted(looked_up) == ["https://scam.example/gift", "https://school.example/lesson"]
     assert [citation.id for citation in filtered.citations] == [1, 2]
     assert [citation.reference for citation in filtered.citations] == ["[1]", "[2]"]
     assert [citation.url for citation in filtered.citations] == [

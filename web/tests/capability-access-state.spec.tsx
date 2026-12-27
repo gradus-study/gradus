@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   listLLMOptions: vi.fn(),
 }));
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: mocks.apiFetch,
   apiUrl: (path: string) => path,
 }));

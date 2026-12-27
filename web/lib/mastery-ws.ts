@@ -1,4 +1,5 @@
-import { wsUrl } from "@/lib/api";
+// Modified by the Gradus project, 2026.
+import { wsUrl } from "@/core/http/client";
 import {
   ReconnectingWebSocket,
   type ReconnectingWebSocketOptions,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.services.rag.file_routing import (
+from deeptutor.utils.file_types import (
     DocumentType,
     FileTypeRouter,
 )

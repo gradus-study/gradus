@@ -11,6 +11,7 @@ import {
   type ReaderPage,
   type ReaderPageRef,
 } from '@/lib/reader'
+import { signedIn, stubFetchWithAuth } from './helpers/auth-status'
 import { settleReaderPages } from './helpers/reader'
 
 const route = vi.hoisted(() => ({
@@ -24,25 +25,6 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(route.search),
   useRouter: () => ({ replace: route.replace, back: vi.fn(), push: vi.fn() }),
 }))
-
-vi.mock('@/hooks/useAuthStatus', () => ({
-  useAuthStatus: () => ({
-    enabled: true,
-    authenticated: true,
-    isAdmin: false,
-    userId: 'learner-1',
-    statusAvailable: true,
-    loading: false,
-  }),
-}))
-
-vi.mock('@/lib/reader', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/reader')>()
-  return {
-    ...actual,
-    createReaderDataSource: () => new actual.SynthReaderDataSource(),
-  }
-})
 
 initI18n('en')
 
@@ -85,10 +67,12 @@ describe('the full-screen reader route', () => {
     route.bookId = BOOK
     route.search = 'source=synth'
     route.replace.mockClear()
+    stubFetchWithAuth(() => signedIn({ user_id: 'learner-1' }))
   })
 
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
   })
 
   it('resumes at the page the learner last read', async () => {

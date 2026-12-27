@@ -4,7 +4,7 @@
  * creation dialog (course name optional, five disciplines, no materials step).
  */
 import { render, screen } from "@testing-library/react";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { describe, expect, it, vi } from "vitest";
 
 import {

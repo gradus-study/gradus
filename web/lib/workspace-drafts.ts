@@ -3,7 +3,7 @@ import type { DraftAttachment } from '@/core/composer/pending-files'
 import { onUploadStored } from '@/core/composer/uploads'
 import { activeWorkspaceId } from './workspace-scope'
 import { fetchAuthStatus } from './auth'
-import { pageAccount, recoveryPrincipal } from './recovery-principal'
+import { pageAccount, recoveryPrincipal } from '@/core/account/recovery-principal'
 
 export type { DraftAttachment }
 

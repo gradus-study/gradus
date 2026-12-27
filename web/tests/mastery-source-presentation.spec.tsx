@@ -1,11 +1,11 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { MasterySourcePresentation } from "@/components/chat/home/MasterySourcePresentation";
 
 const apiFetch = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/api", () => ({ apiFetch, apiUrl: (url: string) => url }));
+vi.mock("@/core/http/client", () => ({ apiFetch, apiUrl: (url: string) => url }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const preview = "/api/knowledge-bases/course/source-page?document=lecture.pdf&page=7&digest=abc";

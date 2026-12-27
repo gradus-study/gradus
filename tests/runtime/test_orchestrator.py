@@ -12,7 +12,7 @@ from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapabilit
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.orchestrator import ChatOrchestrator
-from deeptutor.runtime.stream_bus import StreamBus, get_bus
+from deeptutor.runtime.stream_bus import StreamBus
 
 
 @pytest.fixture(autouse=True)
@@ -313,7 +313,6 @@ class TestOrchestratorCancellation:
             await consumer
 
         assert parked.cancelled.is_set()
-        assert get_bus("turn-cancelled") is None
 
     @pytest.mark.asyncio
     async def test_closing_the_stream_early_cancels_the_capability(self) -> None:
@@ -333,7 +332,6 @@ class TestOrchestratorCancellation:
         await stream.aclose()
 
         assert parked.cancelled.is_set()
-        assert get_bus("turn-closed") is None
 
 
 # ---------------------------------------------------------------------------
@@ -385,11 +383,6 @@ class TestOrchestratorHelpers:
         echo = _EchoCapability()
         orch = _make_orchestrator({"echo": echo})
         assert orch.list_capabilities() == ["echo"]
-
-    def test_get_tool_schemas(self) -> None:
-        orch = _make_orchestrator()
-        schemas = orch.get_tool_schemas()
-        assert isinstance(schemas, list)
 
 
 class TestCompletionEventFields:

@@ -20,7 +20,7 @@ import pytest
 from deeptutor.access.account import get_current_user
 from deeptutor.learning.course_store import BindingDraft, CourseStore
 from deeptutor.learning.learning_data import LearningDataStore
-from deeptutor.learning.learning_data_schema import LearningDataVocabulary
+from deeptutor.learning.learning_data_vocabulary import LearningDataVocabulary
 from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, KnowledgeType, LearningModule
 from deeptutor.learning.storage import LearningStore

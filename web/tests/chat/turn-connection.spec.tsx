@@ -7,14 +7,12 @@ import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
-import { currentUrl } from '@/features/chat/controllers/uploads'
+import { currentUrl } from '@/core/composer/uploads'
 import { initI18n } from '@/i18n/init'
-import { notify } from '@/lib/notifications'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
+import { recordToasts } from '../helpers/toasts'
 
 initI18n('zh')
-
-vi.mock('@/lib/notifications', () => ({ notify: vi.fn() }))
 
 const LOST = '生成过程中连接已断开，请重新发送消息。'
 const UNREACHABLE = '无法连接到服务器，请检查网络后重试。'
@@ -75,7 +73,8 @@ const step = (work: () => unknown) => act(async () => void (await work()))
 const pass = (ms: number) => step(() => vi.advanceTimersByTimeAsync(ms))
 const last = () => Socket.all.at(-1)!
 const answer = () => chat.state.messages.at(-1)!
-const said = () => vi.mocked(notify).mock.calls
+let toasts: ReturnType<typeof recordToasts>
+const said = () => toasts.shown()
 const error = (durationMs: number) => ({ tone: 'error', durationMs })
 
 async function renderPage() {
@@ -125,7 +124,7 @@ beforeEach(async () => {
   reads = 0
   read = Promise.resolve()
   session = { id: 's1', session_id: 's1', title: '', preferences: {}, messages: [] }
-  vi.mocked(notify).mockClear()
+  toasts = recordToasts()
   vi.stubGlobal('WebSocket', Socket)
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     if (!/\/sessions\/s1(\?|$)/.test(String(input))) return Response.json({})
@@ -345,7 +344,7 @@ it('goes on with the turn when the server does not take the stop', async () => {
   await acknowledge(false)
 
   expect(chat.state.isStreaming).toBe(true)
-  expect(said()).toEqual([[UNREACHABLE, { tone: 'error' }]])
+  expect(said()).toEqual([[UNREACHABLE, error(4_000)]])
 })
 
 it('keeps a message as unsent when it is stopped before the server has taken it', async () => {
@@ -439,7 +438,7 @@ it('says so when the server cannot be asked about a failed question', async () =
   read = Promise.reject(new Error('offline'))
   await step(() => void chat.resendLastMessage())
 
-  expect(said()).toEqual([[UNREACHABLE, { tone: 'error' }]])
+  expect(said()).toEqual([[UNREACHABLE, error(4_000)]])
   expect(sent('regenerate')).toEqual([])
   expect(answer().content).toBe('Because')
 })

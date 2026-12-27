@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
 import { initI18n } from '@/i18n/init'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 
 initI18n('en')
 
