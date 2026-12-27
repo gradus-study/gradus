@@ -77,13 +77,13 @@ def test_empty_reference_yields_no_manifest(mu_isolated_root, as_user) -> None:
         assert resolve_kb_manifest(None) is None
 
 
-def test_agent_libraries_keep_the_explicit_rule(mu_isolated_root, as_user) -> None:
+def test_connected_libraries_keep_the_explicit_rule(mu_isolated_root, as_user) -> None:
     """The shared-by-default rule covers book libraries of regular accounts only."""
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     with as_user("u_admin", role="admin"):
         _make_kb(admin_kb_manager(), "admin-kb", "secret.pdf")
-        admin_kb_manager().register_subagent_connection("agent-x", "codex")
+        admin_kb_manager().register_connected_entry("vault-x", {"type": "obsidian", "vault_path": "/unused"})
 
     with as_user("u_alice", role="user"):
-        assert resolve_kb_manifest("admin:kb:agent-x") is None
+        assert resolve_kb_manifest("admin:kb:vault-x") is None

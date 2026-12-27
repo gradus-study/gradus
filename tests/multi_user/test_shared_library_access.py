@@ -77,7 +77,7 @@ def test_grants_stay_additive_and_still_cover_internal_libraries(as_user, seed_u
     add_admin_libraries("shared-a")
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
-    admin_kb_manager().register_subagent_connection("agent-x", "codex")
+    admin_kb_manager().register_connected_entry("vault-x", {"type": "obsidian", "vault_path": "/unused"})
     make_kb(admin_kb_base_dir(), "shared-granted")
     alice = accounts["alice"]["id"]
     save_grant(
@@ -85,37 +85,34 @@ def test_grants_stay_additive_and_still_cover_internal_libraries(as_user, seed_u
         {
             "knowledge_bases": [
                 {"resource_id": "admin:kb:shared-granted"},
-                {"resource_id": "admin:kb:agent-x"},
+                {"resource_id": "admin:kb:vault-x"},
             ]
         },
     )
     with as_user(alice, username="alice"):
         ids = visible_ids()
         # The granted (even missing) library and the internal one keep showing…
-        assert {"admin:kb:shared-granted", "admin:kb:agent-x"} <= ids
+        assert {"admin:kb:shared-granted", "admin:kb:vault-x"} <= ids
         # …next to the shared-by-default library.
         assert "admin:kb:shared-a" in ids
         # Removing the explicit assignment must hide the internal connection.
         save_grant(alice, {"knowledge_bases": [{"resource_id": "admin:kb:shared-granted"}]})
-        assert "admin:kb:agent-x" not in visible_ids()
+        assert "admin:kb:vault-x" not in visible_ids()
 
 
-def test_subagent_and_connected_admin_libraries_are_not_shared(as_user, seed_user) -> None:
+def test_connected_admin_libraries_are_not_shared(as_user, seed_user) -> None:
     accounts = seed_accounts(seed_user)
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     manager = admin_kb_manager()
-    manager.register_subagent_connection("agent-private", "codex")
     manager.register_connected_entry("vault", {"type": "obsidian", "vault_path": "/unused"})
     manager.register_connected_entry(
         "remote", {"type": "lightrag_server", "server_url": "http://127.0.0.1:9"}
     )
     with as_user(accounts["alice"]["id"], username="alice"):
         ids = visible_ids()
-        for name in ("admin:kb:agent-private", "admin:kb:vault", "admin:kb:remote"):
+        for name in ("admin:kb:vault", "admin:kb:remote"):
             assert name not in ids
-        with pytest.raises(AccessError):
-            resolve_kb("admin:kb:agent-private")
         with pytest.raises(AccessError):
             resolve_kb("admin:kb:vault")
 

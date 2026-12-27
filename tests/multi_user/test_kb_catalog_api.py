@@ -246,7 +246,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
         ],
     )
 
-    admin_kb_manager().register_subagent_connection("agent-private", "codex")
+    admin_kb_manager().register_connected_entry("vault-private", {"type": "obsidian", "vault_path": "/unused"})
 
     from tests.casdoor_fake import save_grant
 
@@ -667,7 +667,7 @@ async def test_admin_sees_every_own_book_with_ocr_details(catalog) -> None:
     assert "excluded" in states
     assert "queued" in states
     assert "My Private Notes" not in titles(payload)
-    assert "agent-private" not in {library["name"] for library in payload["libraries"]}
+    assert "vault-private" not in {library["name"] for library in payload["libraries"]}
 
 
 @pytest.mark.asyncio
@@ -686,7 +686,7 @@ async def test_regular_user_reads_shared_libraries_without_error_details(catalog
 
     assert {"Calculus", "Algebra", "Failed Book", "My Private Notes"} <= titles(payload)
     assert "Bob Only" not in titles(payload)
-    assert "agent-private" not in {library["name"] for library in payload["libraries"]}
+    assert "vault-private" not in {library["name"] for library in payload["libraries"]}
     assert not any(item["ocr"]["state"] == "excluded" for item in payload["items"])
     for item in payload["items"]:
         assert item["ocr"]["error"] is None
@@ -742,7 +742,7 @@ async def test_excluded_raw_document_stays_admin_only(catalog) -> None:
 async def test_unknown_and_invisible_library_share_one_404(catalog) -> None:
     invisible = await get(catalog, catalog.alice, kb="user:kb:bob-private")
     missing = await get(catalog, catalog.alice, kb="admin:kb:no-such-library")
-    internal = await get(catalog, catalog.alice, kb="admin:kb:agent-private")
+    internal = await get(catalog, catalog.alice, kb="admin:kb:vault-private")
     assert invisible.status_code == missing.status_code == internal.status_code == 404
     assert invisible.json() == missing.json() == internal.json()
 

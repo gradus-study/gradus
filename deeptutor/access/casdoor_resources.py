@@ -181,19 +181,15 @@ def _usable_paths(root: Path, entry: dict) -> dict:
     """The library record without external paths its account may not use.
 
     The library itself still resolves, so its owner can disconnect it, but the
-    vault tools, MarginNote tools and agents never receive a refused path.
-    A subagent also loses its backend: without a folder it would run in the
-    server process's own one.
+    vault tools and MarginNote tools never receive a refused path.
     """
     from deeptutor.services.rag.linked_kb import stored_path_allowed
 
     refused = {
         key
-        for key in ("external_path", "vault_path", "db_path", "cwd")
+        for key in ("external_path", "vault_path", "db_path")
         if entry.get(key) and not stored_path_allowed(root, entry[key])
     }
-    if "cwd" in refused:
-        refused.add("agent_kind")
     return {key: value for key, value in entry.items() if key not in refused}
 
 

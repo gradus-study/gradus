@@ -41,7 +41,7 @@ from typing import Any, ClassVar
 import unicodedata
 
 from deeptutor.core.errors import AccessError
-from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE, is_connected_kb
+from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn
 from deeptutor.services.rag.book_meta_merge import SubtitleEdition
@@ -66,11 +66,6 @@ OCR_STATES: tuple[str, ...] = (
     OCR_DONE,
     OCR_EXCLUDED,
 )
-
-#: Library kinds that are never a shared book library. Everything else connected
-#: (Obsidian, linked, LightRAG Server/IMA/WeKnora, Kiwix, MarginNote) is a pointer too;
-#: ``is_connected_kb`` covers the whole family.
-INTERNAL_LIBRARY_TYPES = frozenset({SUBAGENT_KB_TYPE})
 
 SORT_LIBRARY = "library"
 SORT_TITLE = "title"
@@ -925,8 +920,9 @@ class BookCatalog:
                 raise
             logger.warning("kb_catalog: could not read the entry of %s", resource.id)
             entry, available = None, False
-        kb_type = str((entry or {}).get("type") or "").strip()
-        if kb_type in INTERNAL_LIBRARY_TYPES or is_connected_kb(entry):
+        # A connected library (Obsidian, linked, LightRAG Server/IMA/WeKnora, Kiwix,
+        # MarginNote) is a pointer, never a shared book library.
+        if is_connected_kb(entry):
             return None
         base_dir = Path(resource.base_dir)
         return LibraryRow(

@@ -231,7 +231,6 @@ def test_moved_away_name_cannot_be_registered_by_connected_providers(as_user, tm
             lambda: manager.register_marginnote4_kb("atlas"),
             lambda: manager.register_ima_kb("atlas", "", "", "remote-id"),
             lambda: manager.register_weknora_kb("atlas", "http://localhost", "key", "remote-id"),
-            lambda: manager.register_subagent_connection("atlas", "local"),
         ]
         for attempt in attempts:
             with pytest.raises(ValueError, match="reserved by an earlier move"):

@@ -261,7 +261,7 @@ def list_libraries() -> list[LibraryEntry]:
     """List registered libraries visible to the current account, including empty ones.
 
     Returns:
-        Access-checked library registrations, excluding subagent connections.
+        Access-checked library registrations.
         Purpose and discipline are bibliographic values; kind is the registered type.
         Source is the registered source, falling back to the resource's owner scope.
     """
@@ -274,7 +274,7 @@ def list_libraries() -> list[LibraryEntry]:
         if resource is None:
             continue
         entry = manager_for_resource(resource).get_kb_entry(resource.name)
-        if entry is None or entry.get("type") == "subagent":
+        if entry is None:
             continue
         libraries.append(
             LibraryEntry(

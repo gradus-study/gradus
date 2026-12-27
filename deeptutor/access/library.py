@@ -77,8 +77,8 @@ def library_registration(manager, name: str):
     if root == admin_kb_base_dir().resolve():
         resource = "admin:kb:" + name
     else:
-        # The manager decides the scope: account-level stores (such as subagent
-        # connections) are registered outside the request's active workspace.
+        # The manager decides the scope: account-level stores (such as library
+        # copies) are registered outside the request's active workspace.
         account_level = root == account_kb_manager().base_dir.resolve()
         workspace = "" if account_level else current_workspace_id()
         resource = _policy_resource(qualified_kb_id(name, workspace), actor)
