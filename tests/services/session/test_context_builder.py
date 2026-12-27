@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from deeptutor.services.session.context_builder import (
+    CONDENSE_RETRY_GROWTH_TOKENS,
     MAX_HISTORY_PLAN_TOKENS,
     MAX_RAW_REBUILD_TOKENS,
-    CONDENSE_RETRY_GROWTH_TOKENS,
     MAX_SUMMARY_OUTPUT_TOKENS,
     SUMMARY_GENERATION_TOKENS,
     ContextBuilder,
@@ -744,14 +744,69 @@ class TestCondensationBackoff:
         assert builder._summarize.await_count == 1
 
     @pytest.mark.asyncio
-    async def test_backoff_is_per_session(self) -> None:
-        store = _make_store(_failing_history(), summary="OLD SUMMARY", up_to=2)
-        builder = ContextBuilder(store=store)
-        builder._summarize = AsyncMock(side_effect=RuntimeError("provider truncated"))
-        await builder.build(session_id="s1", llm_config=_small_window_cfg())
-        await builder.build(session_id="s2", llm_config=_small_window_cfg())
+    async def test_backoff_is_per_session(self, sqlite_store, monkeypatch, tmp_path) -> None:
+        from deeptutor.services.config import loader as config_loader
+        from deeptutor.services.llm.config import LLMConfig
 
-        assert builder._summarize.await_count == 2
+        monkeypatch.setattr(config_loader, "PROJECT_ROOT", tmp_path)
+        settings = tmp_path / "data" / "user" / "settings"
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "agents.yaml").write_text("{}\n", encoding="utf-8")
+        store = sqlite_store
+        history = [
+            ("user", "old " * 100),
+            ("assistant", "older reply " * 100),
+            ("user", "mid " * 400),
+            ("assistant", "middle answer " * 400),
+            ("user", "next question"),
+            ("assistant", "recent answer"),
+        ]
+        message_ids: dict[str, list[int]] = {}
+        for session_id in ("s1", "s2"):
+            await store.create_session(session_id=session_id)
+            message_ids[session_id] = [
+                await store.add_message(session_id, role, content) for role, content in history
+            ]
+            await store.update_summary(session_id, "OLD SUMMARY", message_ids[session_id][1])
+
+        model_available = False
+
+        async def stream_summary(**_kwargs):
+            if not model_available:
+                raise RuntimeError("provider truncated")
+            yield "NEW SUMMARY"
+
+        monkeypatch.setattr("deeptutor.agents.base_agent.llm_stream", stream_summary)
+        config = LLMConfig(model="test-model", api_key="synthetic-key", context_window=1000)
+        builder = ContextBuilder(store=store)
+
+        failed = await builder.build(session_id="s1", llm_config=config)
+        model_available = True
+        backed_off = await builder.build(session_id="s1", llm_config=config)
+        independent = await builder.build(session_id="s2", llm_config=config)
+
+        for result in (failed, backed_off):
+            assert result.conversation_summary == "OLD SUMMARY"
+            assert result.conversation_history == [
+                {"role": "system", "content": "OLD SUMMARY"},
+                {"role": "user", "content": "next question"},
+                {"role": "assistant", "content": "recent answer"},
+            ]
+        assert independent.conversation_summary == "NEW SUMMARY"
+        assert independent.conversation_history == [
+            {"role": "system", "content": "NEW SUMMARY"},
+            {"role": "user", "content": "next question"},
+            {"role": "assistant", "content": "recent answer"},
+        ]
+        for session_id, summary, watermark in (
+            ("s1", "OLD SUMMARY", message_ids["s1"][1]),
+            ("s2", "NEW SUMMARY", message_ids["s2"][3]),
+        ):
+            session = await store.get_session(session_id)
+            assert session["compressed_summary"] == summary
+            assert session["summary_up_to_msg_id"] == watermark
+            messages = await store.get_messages_for_context(session_id)
+            assert [(row["role"], row["content"]) for row in messages] == history
 
 
 class TestSummaryModelScope:

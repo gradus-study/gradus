@@ -238,9 +238,10 @@ async def test_a_second_click_neither_writes_again_nor_answers_the_next_card(des
         await desk.answer(first, YES)
     _, second = await desk.cards(2)
     assert len(desk.courses()) == 1 and desk.points() == []
-    # Still waiting for the student: the extra clicks were not taken for an answer.
+    # The extra clicks were not taken for an answer. Each one wakes the turn for a moment
+    # before it waits again, so ``cards`` waits for that instead of looking once.
     await asyncio.sleep(0.05)
-    assert await desk.talk.status(desk.turn) == "waiting_input"
+    assert len(await desk.cards(2)) == 2
     await desk.answer(second, USE)
     await desk.end()
     assert desk.points() == ["矩阵乘法", "逆矩阵", "特征方程"]
@@ -705,8 +706,9 @@ async def test_a_late_click_does_not_answer_an_ordinary_question(
     before = desk.everything()
     for _click in range(2):
         await desk.answer(first, YES)
+    # Each late click wakes the turn for a moment before it waits again.
     await asyncio.sleep(0.05)
-    assert await desk.talk.status(desk.turn) == "waiting_input"
+    assert len(await desk.cards(2)) == 2
     await desk.answer(second, "考试")
     await desk.end()
     assert "考试" in client.result("ask") and YES not in client.result("ask")

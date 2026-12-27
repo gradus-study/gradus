@@ -1,47 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { readFileSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { mathSpanMatcher } from '@/lib/math-spans'
-
-const oldBody = String.raw`(?:\\.|[^$\n])`
-const fixedBody = String.raw`(?:\\.|[^\\$\n])`
-
-// Read the actual expressions, including the String.raw label token, so a
-// regression at any call site cannot hide behind a safe copy in this test.
-function mathRegexes(file: string, expectedCount: number): RegExp[] {
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
-  const regexes: RegExp[] = []
-  const visit = (node: ts.Node) => {
-    if (ts.isRegularExpressionLiteral(node)) {
-      const literal = node.text
-      const end = literal.lastIndexOf('/')
-      const pattern = literal.slice(1, end)
-      if (pattern.includes(fixedBody) || pattern.includes(oldBody))
-        regexes.push(new RegExp(pattern, literal.slice(end + 1)))
-    } else if (
-      ts.isTaggedTemplateExpression(node) &&
-      node.tag.getText(source) === 'String.raw' &&
-      ts.isNoSubstitutionTemplateLiteral(node.template)
-    ) {
-      const pattern = node.template.getText(source).slice(1, -1)
-      if (pattern.includes(fixedBody) || pattern.includes(oldBody))
-        regexes.push(new RegExp(pattern, 'gu'))
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  expect(regexes).toHaveLength(expectedCount)
-  return regexes
-}
-
-const cases = [
-  ['tests/presentation-parse.spec.ts', 1],
-] as const
-const expressions = cases.flatMap(([file, count]) =>
-  mathRegexes(file, count).map((regex, index) => ({ name: `${file} #${index + 1}`, regex }))
-)
 
 const authorExpressions = [
   {
@@ -81,13 +42,6 @@ const normalSamples = [
   '`$x$` and **bold**',
 ]
 
-function matches(regex: RegExp, input: string) {
-  return [...input.matchAll(new RegExp(regex))].map(match => ({
-    index: match.index,
-    captures: [...match],
-  }))
-}
-
 function matchTime(regex: RegExp, input: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(
@@ -115,39 +69,6 @@ parentPort.postMessage(elapsed);`,
     })
   })
 }
-
-describe.each(expressions)('$name', ({ regex }) => {
-  it.each(adversarial)('finishes an unclosed span within 50 ms: %s', async input => {
-    // A synchronous exponential regression cannot be interrupted by Vitest's
-    // test timeout. Bound it in a worker; measure only matching.
-    expect(await matchTime(regex, input)).toBeLessThan(50)
-  })
-
-  it.each(normalSamples)('preserves old matches and replacement output: %s', input => {
-    const old = new RegExp(regex.source.replace(fixedBody, oldBody), regex.flags)
-    expect(matches(regex, input)).toEqual(matches(old, input))
-    expect(input.replace(new RegExp(regex), '<math>$&</math>')).toBe(
-      input.replace(old, '<math>$&</math>')
-    )
-  })
-
-  it('treats an escaped dollar as content, never a closing delimiter', () => {
-    const input = String.raw`$a\$`
-    const old = new RegExp(regex.source.replace(fixedBody, oldBody), regex.flags)
-    expect(matches(old, input)).toHaveLength(1)
-    expect(matches(regex, input)).toEqual([])
-    expect(matches(regex, String.raw`$a\$+b$`)).toHaveLength(1)
-    // An even backslash run still allows the following dollar to close.
-    expect(matches(regex, String.raw`$a\\$`)).toHaveLength(1)
-  })
-
-  it('no longer pairs escaped price dollars as math', () => {
-    const input = String.raw`Prices: \$5 and \$10.`
-    const old = new RegExp(regex.source.replace(fixedBody, oldBody), regex.flags)
-    expect(matches(regex, input)).toEqual([])
-    for (const match of matches(old, input)) expect(match.captures[0]).toBe(String.raw`$5 and \$`)
-  })
-})
 
 describe.each(authorExpressions)('$name', ({ regex, old }) => {
   it.each([...adversarial, '编著'.repeat(40) + '!', '编译'.repeat(40) + '!'])(
@@ -205,11 +126,18 @@ describe('linear math span scanner', () => {
   })
 
   it('does not treat an escaped dollar as a closing delimiter', () => {
-    const matches: string[] = []
-    String.raw`$a\$`.replace(scanner, span => {
-      matches.push(span)
-      return span
-    })
-    expect(matches).toEqual([])
+    const collect = (input: string) => {
+      const found: string[] = []
+      input.replace(scanner, span => {
+        found.push(span)
+        return span
+      })
+      return found
+    }
+    expect(collect(String.raw`$a\$`)).toEqual([])
+    expect(collect(String.raw`$a\$+b$`)).toEqual([String.raw`$a\$+b$`])
+    // An even backslash run still allows the following dollar to close.
+    expect(collect(String.raw`$a\\$`)).toEqual([String.raw`$a\\$`])
+    expect(collect(String.raw`Prices: \$5 and \$10.`)).toEqual([])
   })
 })

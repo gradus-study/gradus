@@ -24,8 +24,10 @@ import type { CourseMap } from "@/lib/course-map-api";
 import { canDoText, demoCanDoOverlay } from "@/lib/kp-can-do";
 import type { MapKnowledgePoint, MapModule, MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
+import { invalidateClientCache } from "@/lib/client-cache";
 import { knowledgePointLevel } from "@/features/ui-layout/tm/learning/my-learning";
 import { initI18n } from "@/i18n/init";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 const api = vi.hoisted(() => ({
   courses: [] as Course[],
@@ -34,44 +36,12 @@ const api = vi.hoisted(() => ({
   topics: [] as MasteryTopic[],
   push: vi.fn(),
   replace: vi.fn(),
-  fetchVersion: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/learning",
   useRouter: () => ({ push: api.push, replace: api.replace }),
   useParams: () => ({ courseId: "calc" }),
-}));
-vi.mock("@/hooks/useUiLayout", () => ({ useUiLayout: () => "tm" }));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async () => ({ courses: api.courses }),
-  getCourseSession: async () => null,
-  archiveCourse: vi.fn(),
-  restoreCourse: vi.fn(),
-  renameCourse: vi.fn(),
-  fetchCourseDraftVersion: api.fetchVersion,
-}));
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => api.map,
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: async () => api.sessions,
-}));
-vi.mock("@/lib/learning-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/learning-api")>()),
-  fetchMasteryTopics: async () => api.topics,
-  fetchMasteryTopic: async (pathId: string) =>
-    api.topics.find((topic) => topic.path_id === pathId),
-}));
-vi.mock("@/lib/notifications", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notifications")>()),
-  notify: vi.fn(),
-}));
-vi.mock("@/lib/notebook-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notebook-api")>()),
 }));
 
 const { TmCourseDetail } = await import("@/features/ui-layout/tm/learning/TmCourseDetail");
@@ -216,10 +186,44 @@ function visualTooltip(): HTMLElement | null {
   return document.body.querySelector('[role="tooltip"].fixed');
 }
 
+function installFetchStub() {
+  stubFetch((req) => {
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      return jsonResponse({ courses: api.courses });
+    }
+    if (req.pathname === "/api/courses/session-map" && req.method === "GET") {
+      return jsonResponse(api.map);
+    }
+    if (req.pathname.startsWith("/api/courses/sessions/") && req.method === "GET") {
+      return jsonResponse({ binding: null, course: null, proposals: [] });
+    }
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: api.sessions });
+    }
+    if (req.pathname === "/api/mastery-paths/topics" && req.method === "GET") {
+      return jsonResponse({ topics: api.topics });
+    }
+    const topicMatch = req.pathname.match(/^\/api\/mastery-paths\/topics\/([^/]+)$/);
+    if (topicMatch && req.method === "GET") {
+      const pathId = decodeURIComponent(topicMatch[1]);
+      const found = api.topics.find((item) => item.path_id === pathId);
+      return found ? jsonResponse(found) : jsonResponse({ detail: "not found" }, 404);
+    }
+    if (req.pathname === "/api/question-notebook/entries" && req.method === "GET") {
+      return jsonResponse({ items: [], total: 0 });
+    }
+    return undefined;
+  });
+}
+
 describe("course draft knowledge points", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    api.fetchVersion.mockReset();
+    installFetchStub();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("starts folded and opens on Enter and Space", async () => {
@@ -407,14 +411,17 @@ function topic(): MasteryTopic {
 describe("course page knowledge points", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    invalidateClientCache("sessions:");
     api.courses = [course()];
     api.topics = [topic()];
     api.map = { courses: [], sessions: {} };
     api.sessions = [];
+    installFetchStub();
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("opens a section with Enter and keeps each point to one line plus its ⓘ hint", async () => {

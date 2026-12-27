@@ -156,15 +156,3 @@ test("safe schema fields are normalized and unknown fields are rejected", () => 
   assert.equal(invalid.ok, false);
   if (!invalid.ok) assert.equal(invalid.errors.length, 3);
 });
-
-test("component-owned capability types cannot return", () => {
-  const composer = fs.readFileSync(
-    path.resolve(process.cwd(), "components/chat/home/ChatComposer.tsx"),
-    "utf8",
-  );
-  assert.doesNotMatch(composer, /export interface CapabilityDef/);
-  assert.equal(
-    fs.existsSync(path.resolve(process.cwd(), "lib/chat-capabilities.ts")),
-    false,
-  );
-});

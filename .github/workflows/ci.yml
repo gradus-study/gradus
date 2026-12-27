@@ -30,6 +30,7 @@ permissions:
 env:
   PIP_INDEX_URL: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
   UV_DEFAULT_INDEX: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
+  DIFF_COVERAGE: ${{ github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch }}
   # npm also fetches the registry.npmjs.org addresses of a lockfile from this registry.
   npm_config_registry: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://registry.npmmirror.com' || 'https://registry.npmjs.org' }}
   PYTEST_WORKERS: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && '8' || '4' }}
@@ -148,6 +149,8 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       tutor: ${{ steps.filter.outputs.tutor }}
       chat_engine: ${{ steps.filter.outputs.chat_engine }}
+      browser: ${{ steps.filter.outputs.browser }}
+      runtime_integration: ${{ steps.filter.outputs.runtime_integration }}
     steps:
       # Only .github is checked out (no blobs of the rest); the base commit's trees are fetched by the script.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -167,6 +170,7 @@ jobs:
         #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
         #   inventory at startup, so both count as code here.
         # chat_engine: packages/chat-engine/, minus documentation.
+        # browser: what the running app is made of, minus documentation. Prompts count, as for tutor.
         # A change to a workflow, a shared action or a CI script runs everything.
         run: >
           bash .github/scripts/changed-paths.sh
@@ -175,6 +179,8 @@ jobs:
           'web=^(web/|contracts/)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
+          'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
+          'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   lint:
     needs: changes
@@ -237,6 +243,7 @@ jobs:
       - name: Pytest (offline suite)
         env:
           SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.${{ strategy.job-index }}
           TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
           # Offline: accidental network calls fail fast. Set on this step only
           # (a job-level proxy would break checkout and pip).
@@ -246,8 +253,28 @@ jobs:
         # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
         # Exit code 5 means that this part holds none of them.
         run: |
-          bash .github/scripts/backend-tests.sh "$SHARD" -n "$PYTEST_WORKERS" -m "not wall_clock"
-          bash .github/scripts/backend-tests.sh "$SHARD" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
+            append_args=(--cov-append)
+          fi
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+      - name: Skipped tests
+        if: always()
+        run: python scripts/checks/run_summary.py "Backend tests, part ${{ matrix.shard }}" "$RUNNER_TEMP"/backend*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Python coverage shard
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/.coverage.backend.${{ strategy.job-index }}
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
 
   tutor-tests:
     needs: changes
@@ -272,17 +299,49 @@ jobs:
       # The setup action keeps context variables out of new threads, as the image does for the backend.
       # tutor/service/start.sh drops that setting, so the tutor tests run without it.
       - name: Pytest (offline)
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
         # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
         run: |
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -n "$PYTEST_WORKERS" -m "not wall_clock" tests
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -m wall_clock tests
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
+            append_args=(--cov-append)
+          fi
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
       - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
         run: |
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
+            append_args=(--cov-append)
+          fi
           for gate in gates/*/; do
             echo "::group::$gate"
-            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" "${append_args[@]}" "$gate"
             echo "::endgroup::"
           done
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python scripts/checks/run_summary.py "Tutor tests" "$RUNNER_TEMP"/tutor*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Save tutor coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-tutor
+          path: ${{ runner.temp }}/.coverage.tutor
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
 
   web:
     needs: changes
@@ -318,9 +377,23 @@ jobs:
           npm run contracts:check
           npm run architecture:check
           npm run typecheck
-          npm run test:node
+          if [ "$DIFF_COVERAGE" = true ]; then export NODE_TEST_COVERAGE_FILE="$RUNNER_TEMP/web-node.lcov"; fi
+          npm run test:node -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/node.xml"
           npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
           npm run i18n:check
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python3 scripts/checks/run_summary.py "Node tests" "$RUNNER_TEMP/node.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save web Node coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-web-node
+          path: ${{ runner.temp }}/web-node.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   web-unit:
     needs: changes
@@ -344,7 +417,30 @@ jobs:
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
       - name: Unit tests (vitest, worker count from vitest.config.mts)
-        run: npm run test:unit -- --shard=${{ matrix.shard }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          report=(--reporter=default --reporter=junit --outputFile="$RUNNER_TEMP/vitest.xml")
+          if [ "$DIFF_COVERAGE" = true ]; then
+            npm run test:unit -- --coverage --coverage.reporter=json \
+              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" "${report[@]}"
+            cp "$RUNNER_TEMP/web-coverage/coverage-final.json" "$RUNNER_TEMP/web.${{ strategy.job-index }}.json"
+          else
+            npm run test:unit -- --shard="$SHARD" "${report[@]}"
+          fi
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python3 scripts/checks/run_summary.py "Unit tests (vitest), part ${{ matrix.shard }}" "$RUNNER_TEMP/vitest.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save web coverage shard
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-web-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/web.${{ strategy.job-index }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   chat-engine:
     needs: changes
@@ -360,7 +456,257 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci
-      - run: npm test
+      - name: Tests and coverage
+        env:
+          COVERAGE_DIR: ${{ runner.temp }}
+        run: |
+          if [ "$DIFF_COVERAGE" = true ]; then
+            npm run test:coverage
+          else
+            npm test
+          fi
+      - name: Save chat-engine coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-chat-engine
+          path: ${{ runner.temp }}/chat-engine.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  runtime-integration:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    env:
+      COVERAGE_CORE: sysmon
+      DEEPTUTOR_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: runtime-integration
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: packages/chat-engine/package-lock.json
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          for i in 1 2 3; do
+            pip install -r requirements/dev.txt \
+              -r requirements/modules/parsing.txt \
+              -r requirements/modules/mastery.txt \
+              -r requirements/modules/calendar.txt \
+              -r requirements/modules/providers.txt \
+              -r requirements/modules/research.txt \
+              -c deploy/prod/constraints.txt && break
+            [ "$i" = 3 ] && exit 1
+          done
+          pip install flask requests
+          pip install -e . --no-deps
+      - name: Build chat-engine
+        working-directory: packages/chat-engine
+        run: npm ci && npm run build
+      # No proxy settings here: behind a proxy the app leaves the TypeScript engine for the Python one.
+      - name: Engine tests
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS"
+          -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml"
+          tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
+      - name: Redis tests
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider
+          -p pytest_cov --cov=deeptutor --cov-report= --cov-append --junitxml="$RUNNER_TEMP/runtime-redis.xml"
+          -m redis_integration tests/runtime/coordination
+      - name: Search bridge tests
+        env:
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
+          deploy/tm-searxng/bridge/tests/test_bridge.py
+      - name: Skipped tests
+        if: always()
+        run: >-
+          python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-engine.xml"
+          "$RUNNER_TEMP/runtime-redis.xml" "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Python coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-runtime
+          path: ${{ runner.temp }}/.coverage.backend.runtime
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
+
+  # fastapi-guard has no release for Python 3.15, which the other jobs and the production image use.
+  security-guard:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/guard"
+          uv pip install --python "$RUNNER_TEMP/guard" -r requirements/dev.txt \
+            -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt \
+            -r requirements/modules/calendar.txt -r requirements/guard.txt
+          uv pip install --python "$RUNNER_TEMP/guard" --no-deps -e .
+      - name: Security guard tests
+        env:
+          COVERAGE_CORE: sysmon
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.guard
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          "$RUNNER_TEMP/guard/bin/python" -m pytest -q -rs -p no:cacheprovider
+          -p pytest_cov --cov=deeptutor --cov-report=
+          --junitxml="$RUNNER_TEMP/guard.xml" tests/api/test_security_guard.py
+      - name: Skipped tests
+        if: always()
+        run: >-
+          python3 scripts/checks/run_summary.py "Security guard tests" "$RUNNER_TEMP/guard.xml"
+          --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Python coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-guard
+          path: ${{ runner.temp }}/.coverage.backend.guard
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
+
+  # The app as a student uses it, with a real backend, tutor and sign-in service and a scripted model. No secrets,
+  # so it is the same for a pull request from a fork. What it leaves out is listed in web/tests/not-in-ci.json.
+  browser:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.browser == 'true'
+    # The Playwright version in web/package.json has no browsers for ubuntu-latest (26.04).
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: browser
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: |
+          for i in 1 2 3; do pip install -r requirements/dev.txt -r requirements/tutor-dev.txt -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt -r requirements/modules/calendar.txt -r requirements/modules/providers.txt -r requirements/modules/research.txt -c deploy/prod/constraints.txt && break; [ "$i" = 3 ] && exit 1; done
+          pip install -e . --no-deps
+          [ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0
+          npm --prefix web ci
+      - name: Install Chromium and WebKit
+        working-directory: web
+        run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Restore the tiktoken encoding
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.tool_cache }}/tiktoken
+          key: tiktoken-cl100k_base
+      - name: Cache the tiktoken encoding
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+        run: python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Browser tests
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+        run: bash .github/scripts/browser-tests.sh "$RUNNER_TEMP/browser"
+      - name: What did not run, and what needed a retry
+        if: always()
+        run: python scripts/checks/run_summary.py "Browser tests" "$RUNNER_TEMP/browser/results.json" --browser-tests web/tests >> "$GITHUB_STEP_SUMMARY"
+      # Sessions and the password are taken out by tests/e2e/clean_artifacts.py. The program logs stay here.
+      - name: Screenshots and traces of failures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-failures
+          path: ${{ runner.temp }}/browser/failures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  diff-coverage:
+    needs: [changes, backend, tutor-tests, web, web-unit, chat-engine, runtime-integration, security-guard]
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.base_ref == github.event.repository.default_branch &&
+      !github.event.pull_request.draft &&
+      needs.changes.result == 'success' &&
+      needs.backend.result != 'failure' &&
+      needs.backend.result != 'cancelled' &&
+      needs.tutor-tests.result != 'failure' &&
+      needs.tutor-tests.result != 'cancelled' &&
+      needs.web.result != 'failure' &&
+      needs.web.result != 'cancelled' &&
+      needs.web-unit.result != 'failure' &&
+      needs.web-unit.result != 'cancelled' &&
+      needs.chat-engine.result != 'failure' &&
+      needs.chat-engine.result != 'cancelled' &&
+      needs.runtime-integration.result != 'failure' &&
+      needs.runtime-integration.result != 'cancelled' &&
+      needs.security-guard.result != 'failure' &&
+      needs.security-guard.result != 'cancelled'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: python -m pip install coverage==7.18.0 pytest==9.2.0 pytest-xdist==3.9.0
+      - name: Test diff-coverage logic
+        run: >-
+          python -m pytest -q -c /dev/null -p no:cacheprovider -n 3
+          --import-mode=importlib --confcutdir=tests/checks tests/checks/test_diff_coverage.py
+      - name: Download test coverage shards
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: diff-coverage-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/diff-coverage
+      - name: Check changed executable lines
+        env:
+          REPORT_DIR: ${{ runner.temp }}/diff-coverage
+        # The checkout is the merge commit; its first parent is the main branch it was made from.
+        run: python scripts/checks/diff_coverage.py --base "HEAD^1" --reports "$REPORT_DIR" --summary "$GITHUB_STEP_SUMMARY"
 
   # A job that a path filter skipped is fine; one that failed or was cancelled is not. always() makes this job run,
   # and so report, in every one of those cases.
@@ -378,6 +724,10 @@ jobs:
       - web
       - web-unit
       - chat-engine
+      - runtime-integration
+      - security-guard
+      - browser
+      - diff-coverage
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 3

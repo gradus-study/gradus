@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+import shutil
 import time
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -16,8 +16,7 @@ from deeptutor.adapters.tm_service.capability import TurnGrantIssuer
 from deeptutor.adapters.tm_service.given_passages import UNREAD_NOTE
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
-from deeptutor.services.path_service import PathService
-from deeptutor.services.rag import attachments
+from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.hybrid import search as hybrid
 from tests.adapters.test_tm_own_materials import (
     FAILED,
@@ -27,7 +26,9 @@ from tests.adapters.test_tm_own_materials import (
     TIMED_OUT,
     Library,
     World,
+    break_index,
     found,
+    lists_unanswered,
     outcome,
     scores,
     slow_reads,
@@ -44,27 +45,25 @@ SAVED = ("own_material", "lecture.md")
 
 
 @pytest.fixture
-def chat(world, monkeypatch, tmp_path) -> World:  # noqa: F811
+def chat(world) -> World:  # noqa: F811
     """A conversation without files, beside a textbook that would match."""
-    paths = PathService(workspace_root=tmp_path / "chat")
-    monkeypatch.setattr(attachments, "get_path_service", lambda: paths)
-    world.files = []
-    reader = SimpleNamespace(
-        get_turn=AsyncMock(return_value={"session_id": "session-1"}),
-        list_turn_attachments=AsyncMock(
-            side_effect=lambda _turn: tuple(
-                {"session_id": "session-1", "attachment_id": name} for name in world.files
-            )
-        ),
-    )
-    monkeypatch.setattr("deeptutor.services.session.ports.session_reader", lambda: reader)
-    world.textbook({"book.md": TEXTBOOK})
+    world.textbook_library = world.textbook({"book.md": TEXTBOOK})
     return world
 
 
-def send(chat: World, *pages: str, name: str = "a1", **status) -> None:
-    store_attachment(list(pages), attachment_id=name, **status)
-    chat.files.append(name)
+def send(chat: World, *pages: str, name: str = "a1", user: str = "bob", **status) -> None:
+    with account_context(user):
+        store_attachment(list(pages), attachment_id=name, **status)
+    chat.converse(user, name)
+
+
+def lose_sent_files() -> None:
+    """Opening the records of the sent files fails, with a message that names the folder."""
+    with account_context("bob"):
+        folder = get_path_service().get_parse_cache_root()
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("in the way")
 
 
 def ask(chat: World, user: str = "bob", **overrides) -> dict:
@@ -88,14 +87,14 @@ def test_a_chinese_question_finds_a_saved_english_lecture(chat):
     assert found(ask(chat, query="频谱泄漏该用什么窗")) == [SAVED]
 
 
-def test_a_match_in_what_was_sent_is_enough(chat, monkeypatch):
+def test_a_match_in_what_was_sent_is_enough(chat):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     send(chat, "Cover.", SENT)
-    lookup = AsyncMock(side_effect=AssertionError("own libraries are not looked up"))
-    monkeypatch.setattr(student_content_search, "look_up_own_materials", lookup)
     response = ask(chat)
     assert outcome(response) == ("results", "retrieved")
     assert {row[0] for row in found(response)} == {"from_student"}
+    # Nothing saved was even ranked.
+    assert LECTURE not in {text for texts in chat.reranker.requests for text in texts}
 
 
 @pytest.mark.parametrize(
@@ -131,11 +130,11 @@ def test_a_match_in_neither_is_a_miss(chat):
     assert outcome(ask(chat)) == ("weak", "no_sources")
 
 
-def test_without_own_libraries_nothing_more_is_asked(chat, monkeypatch):
-    searched = AsyncMock(side_effect=AssertionError("there is nothing to search"))
-    monkeypatch.setattr(chat.service._searcher, "search_own", searched)
+def test_without_own_libraries_nothing_more_is_asked(chat):
     response = ask(chat)
+    # A search without any library would fail, and the note would say so.
     assert (outcome(response), response["notes"]) == (("weak", "no_sources"), [])
+    assert chat.reranker.requests == []
 
 
 def test_files_too_short_to_search_are_still_named(chat):
@@ -162,17 +161,17 @@ def test_a_course_book_of_the_textbook_library_is_not_the_own_file_of_that_name(
     assert [row["source_identity"] for row in own] == ["own_material"]
 
 
-def test_a_failed_search_of_the_sent_files_keeps_what_was_saved(chat, monkeypatch):
-    def broken(*_args, **_kwargs):
-        raise OSError("private path")
-
-    monkeypatch.setattr("deeptutor.services.rag.student_files_state", broken)
+def test_a_failed_search_of_the_sent_files_keeps_what_was_saved(chat, tmp_path):
     send(chat, SENT)
-    assert outcome(ask(chat)) == ("unavailable", "search_failed")
+    lose_sent_files()
+    failed = ask(chat)
+    assert outcome(failed) == ("unavailable", "search_failed")
+    assert failed["notes"] and str(tmp_path) not in str(failed)
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     response = ask(chat)
     assert (outcome(response), found(response)) == (("results", "retrieved"), [SAVED])
     assert "部分检索不可用:search_failed" in response["notes"]
+    assert str(tmp_path) not in str(response)
 
 
 # An English handout and Chinese questions -------------------------------------------------------
@@ -269,8 +268,8 @@ def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
     monkeypatch.setattr(chat.reranker.client, "rerank", slow)
     monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 4.0)
     if kind == "reference":
-        monkeypatch.setattr(chat.service, "_fallback_deadlines", lambda: (4.0, 1.0))
-        monkeypatch.setattr(chat.service, "_search_selected", AsyncMock(side_effect=OSError))
+        monkeypatch.setenv("DEEPTUTOR_TM_FALLBACK_DEADLINE_SECONDS", "4")
+        break_index(chat.textbook_library)
     response, seconds = timed(chat, material_kind=kind, query=ASKED)
     own = [row for row in response["sources"] if row["source_identity"] == "own_material"]
     assert own[0]["document_key"] == "unit010.md" and seconds < 4.2
@@ -406,43 +405,46 @@ def test_a_saved_copy_does_not_come_back_as_a_reference(chat):
     assert found(response) == [("public_reference", "book.md")]
 
 
-@pytest.mark.parametrize("from_library", [False, True])
-def test_given_passages_that_cannot_be_read_are_reported(chat, monkeypatch, from_library):
-    chat.own("bob", "notes", {"lecture.md": LECTURE, "other.md": f"{LECTURE} More."})
-    if from_library:
-        given = [ids(ask(chat))[0]]
-
-        async def unread(*_args, **_kwargs):
-            return None
-
-        monkeypatch.setattr(hybrid, "_held_contents", unread)
-    else:
+@pytest.mark.parametrize("broken", ["textbook", "own library", "sent files"])
+def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken):
+    """Any of the three places may hold a copy of a given passage."""
+    lost = chat.own("bob", "notes", {"lecture.md": LECTURE, "other.md": f"{LECTURE} More."})
+    if broken == "own library":
+        chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
+    if broken == "sent files":
         send(chat, SENT)
-        given = ids(ask(chat))
-
-        def broken(*_args):
-            raise OSError("private path")
-
-        monkeypatch.setattr("deeptutor.services.rag.attachment_passage_texts", broken)
+    places = {"lecture.md", "attachment:a1"}
+    given = [row["chunk_id"] for row in ask(chat)["sources"] if row["document_key"] in places]
+    assert len(given) == 1
+    if broken == "textbook":
+        break_index(chat.textbook_library)
+    elif broken == "own library":
+        break_index(lost)
+    else:
+        lose_sent_files()
     response = ask(chat, exclude_chunk_ids=given)
     assert response["sources"] and not set(given) & set(ids(response))
     assert UNREAD_NOTE in response["notes"]
+    assert str(tmp_path) not in str(response)
 
 
-@pytest.mark.parametrize("step", ["lookup", "search"])
-def test_a_failure_leaves_the_question_open(chat, monkeypatch, step):
-    def broken(*_args, **_kwargs):
-        raise RuntimeError("private path")
-
+def test_a_failed_lookup_of_the_libraries_leaves_the_question_open(chat, monkeypatch):
     send(chat, SENT)
     given = ids(ask(chat))
     chat.own("bob", "notes", {"lecture.md": LECTURE})
-    if step == "lookup":
-        monkeypatch.setattr(chat.service, "_find_own_materials", broken)
-    else:
-        monkeypatch.setattr(chat.service._searcher, "search_own", broken)
-    response = ask(chat, exclude_chunk_ids=given)
+    grant = chat.grant()
+    with lists_unanswered(monkeypatch):
+        response = ask(chat, exclude_chunk_ids=given, grant=grant)
     assert (outcome(response), response["notes"]) == (("weak", "no_sources"), FAILED)
+
+
+def test_a_broken_own_index_leaves_the_question_open(chat):
+    send(chat, SENT)
+    given = ids(ask(chat))
+    break_index(chat.own("bob", "notes", {"lecture.md": LECTURE}))
+    response = ask(chat, exclude_chunk_ids=given)
+    assert (outcome(response), response["sources"]) == (("weak", "no_sources"), [])
+    assert response["notes"] == FAILED
 
 
 def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
@@ -477,8 +479,8 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
         monkeypatch.setattr(hybrid, "_run_queries", hang)
     monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 3.0)
     if kind == "reference":
-        monkeypatch.setattr(chat.service, "_fallback_deadlines", lambda: (3.0, 1.0))
-        monkeypatch.setattr(chat.service, "_search_selected", AsyncMock(side_effect=OSError))
+        monkeypatch.setenv("DEEPTUTOR_TM_FALLBACK_DEADLINE_SECONDS", "3")
+        break_index(chat.textbook_library)
     response, seconds = timed(chat, material_kind=kind)
     assert [row for row in found(response) if row[0] == "own_material"] == [SAVED]
     assert seconds < 3.2
@@ -491,6 +493,7 @@ def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, mo
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     send(chat, SENT)
     monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 4.0)
+    # The index of a conversation is built in memory, so no file or service can be slow instead.
     monkeypatch.setattr(
         "deeptutor.services.rag.search_attachment_chunks", lambda *_a, **_k: time.sleep(5) or []
     )
@@ -516,6 +519,16 @@ def test_another_students_file_is_never_found(chat, kind, shared_with_bob):
     assert LECTURE in str(chat.ask("owner", material_kind=kind))
 
 
+def test_what_another_student_sent_is_never_found(chat):
+    """Both conversations and both files have the same ids, each in its own account."""
+    send(chat, SENT, user="owner")
+    send(chat, "Cover.")
+    response = ask(chat)
+    assert (outcome(response), found(response)) == (("weak", "no_sources"), [])
+    assert SENT not in str(chat.reranker.requests)
+    assert [row["text"] for row in ask(chat, "owner")["sources"]] == [SENT]
+
+
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 @pytest.mark.parametrize(
     "forged",
@@ -530,11 +543,8 @@ def test_another_students_file_is_never_found(chat, kind, shared_with_bob):
 def test_no_forged_name_reaches_another_students_file(chat, kind, forged):
     """The grant is the student's own; the request claims something else."""
     chat.own("owner", "private", {"secret.md": LECTURE})
-    with account_context("bob"):
-        names = TurnGrantIssuer._expanded_kb_names([])
-    grant = RetrievalGrantSigner(SECRET, clock=lambda: NOW).issue("bob", "", names, "turn-1", 300)
     with pytest.raises(RetrievalHttpError) as refused:
-        chat.ask("bob", material_kind=kind, grant=grant, **forged)
+        chat.ask("bob", material_kind=kind, grant=chat.grant(), **forged)
     assert refused.value.status == 403
 
 

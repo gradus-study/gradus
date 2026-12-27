@@ -3,142 +3,113 @@
 
 from __future__ import annotations
 
-import asyncio
-from types import SimpleNamespace
-from typing import Any
-
 import pytest
+
+from deeptutor.learning.storage import LearningStore
+from deeptutor.services.session import get_session_store
+from deeptutor.services.session.attachments import (
+    get_attachment_store,
+    resolve_attachment_original,
+)
+from deeptutor.services.session.conversation_cleanup import ConversationCleanup
+from tests._support.lessons import Course, Pages
+
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-def effects(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, list[Any]]:
-    log: dict[str, list[Any]] = {"detach": [], "attachments": [], "abandon": []}
+def pages(explicit_account):
+    return Pages(explicit_account.id)
 
-    from deeptutor.learning.session_cleanup import AcademicSessionCleanup
-    from deeptutor.learning.storage import LearningStore
 
-    learning = LearningStore(tmp_path / "learning")
-    detach = learning.detach_session
-
-    def record_detach(session_id, **kwargs):
-        log["detach"].append(session_id)
-        return detach(session_id, **kwargs)
-
-    def abandon(session_id, turn_ids):
-        log["abandon"].append((session_id, list(turn_ids)))
-        return []
-
-    monkeypatch.setattr(learning, "detach_session", record_detach)
-    monkeypatch.setattr(learning, "abandon_session_interactions", abandon)
-    monkeypatch.setattr(
-        LearningStore,
-        "abandon_session_interactions",
-        lambda _self, session_id, turn_ids: abandon(session_id, turn_ids),
+async def conversation_with_records(session_id: str) -> None:
+    """A conversation with a file, and with a scratch path that only it can see."""
+    await get_session_store().create_session(session_id=session_id)
+    await get_attachment_store().put(
+        session_id=session_id, attachment_id="doc", filename="notes.txt", data=b"notes"
     )
-
-    class FakeAttachments:
-        async def delete_session(self, session_id: str) -> None:
-            log["attachments"].append(session_id)
-
-        def delete_session_sync(self, session_id: str) -> None:
-            log["attachments"].append(session_id)
-
-        def session_references(self, **_kwargs):
-            return ()
-
-    monkeypatch.setattr(
-        "deeptutor.learning.service.session_deletion_consumer",
-        lambda scope: AcademicSessionCleanup(scope, lambda: learning),
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.storage.attachment_store.get_attachment_store",
-        lambda: FakeAttachments(),
-    )
-    monkeypatch.setattr("deeptutor.modules.catalog.module_enabled", lambda name: name == "mastery")
-    return log
+    LearningStore().bind_session(f"scratch-{session_id}", session_id, owns_path=True)
 
 
-class _Sessions:
-    def __init__(self, tmp_path):
-        from deeptutor.services.session.deletion_lifecycle import compose_session_deletions
-        from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+async def through_the_application(session_id: str, _pages: Pages) -> bool:
+    from deeptutor.app.container import ApplicationContainer
 
-        self.store = SQLiteSessionStore(tmp_path / "sessions.db")
-        compose_session_deletions(self.store)
-
-    async def delete_session(self, sid: str, *, operation="delete") -> bool:
-        self.store._create_session_sync(session_id=sid)
-        return await self.store.delete_session(sid, operation=operation)
-
-    async def list_active_turns(self, _sid: str) -> list[dict[str, Any]]:
-        return []
+    return await ApplicationContainer.build().turns.delete_session(session_id)
 
 
-def _assert_full_cleanup(log: dict[str, list[Any]], sid: str) -> None:
-    assert log["detach"] == [sid]
-    assert log["attachments"] == [sid]
+async def through_the_sidebar(session_id: str, pages: Pages) -> bool:
+    return (await pages.ok("DELETE", f"/sessions/{session_id}"))["deleted"]
 
 
-def test_application_service_delete_runs_the_full_cleanup(
-    monkeypatch: pytest.MonkeyPatch, effects: dict[str, list[Any]], tmp_path
-) -> None:
-    from deeptutor.app.service import TurnApplicationService
-
-    service = TurnApplicationService.__new__(TurnApplicationService)
-    monkeypatch.setattr(service, "_resolve", lambda: (_Sessions(tmp_path), None), raising=False)
-    assert asyncio.run(service.delete_session("s1")) is True
-    _assert_full_cleanup(effects, "s1")
+async def through_the_recycle_bin(session_id: str, pages: Pages) -> bool:
+    assert await get_session_store().soft_delete_session(session_id)
+    return (await pages.ok("DELETE", f"/sessions/{session_id}/purge"))["purged"]
 
 
-def test_sessions_router_cleanup_runs_the_full_cleanup(
-    monkeypatch: pytest.MonkeyPatch, effects: dict[str, list[Any]], tmp_path
-) -> None:
-    from deeptutor.api.routers import sessions
+@pytest.mark.parametrize(
+    "delete", [through_the_application, through_the_sidebar, through_the_recycle_bin]
+)
+async def test_every_way_to_delete_runs_the_full_cleanup(pages, delete):
+    for session_id in ("deleted", "other"):
+        await conversation_with_records(session_id)
 
-    store = _Sessions(tmp_path)
-    store.store._create_session_sync(session_id="s2")
-    monkeypatch.setattr(sessions, "get_session_store", lambda: store.store)
-    asyncio.run(sessions.delete_session("s2"))
-    assert effects["detach"] == ["s2"]
-    assert effects["attachments"] == ["s2"]
+    assert await delete("deleted", pages) is True
 
-
-def test_abandon_turn_cards_passes_only_real_turn_ids(effects: dict[str, list[Any]]) -> None:
-    from deeptutor.services.session.conversation_cleanup import ConversationCleanup
-
-    asyncio.run(ConversationCleanup.abandon_turn_cards("s4", [None, "", "t1", "t2"]))
-    asyncio.run(ConversationCleanup.abandon_turn_cards("s4", [None]))
-    assert effects["abandon"] == [("s4", ["t1", "t2"])]
+    assert await get_session_store().get_session("deleted") is None
+    assert resolve_attachment_original("deleted", "doc", "notes.txt") is None
+    assert not LearningStore().exists("scratch-deleted")
+    assert resolve_attachment_original("other", "doc", "notes.txt").read_bytes() == b"notes"
+    assert LearningStore().exists("scratch-other")
 
 
-def test_deleting_one_message_abandons_the_card_its_turn_posed(
-    monkeypatch: pytest.MonkeyPatch, effects: dict[str, list[Any]], tmp_path
-) -> None:
-    from deeptutor.api.routers import sessions
+async def test_abandoning_cards_of_turns_ignores_missing_turn_ids(pages):
+    courses = {}
+    # A missing id is not the text "None" either.
+    turn_ids = {"one": "t1", "two": "t2", "other-turn": "t3", "no-turn": "", "text": "None"}
+    for card, turn_id in turn_ids.items():
+        # A course has one open card at a time.
+        courses[card] = await Course.create(pages, card, ["point"])
+        courses[card].pose("s4", turn_id, card, "point")
 
-    from deeptutor.learning.application import LearningApplication
-    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+    assert await ConversationCleanup.abandon_turn_cards("s4", [None]) == []
+    assert [course.questions() for course in courses.values()] == [
+        {card: "registered"} for card in courses
+    ]
+    abandoned = await ConversationCleanup.abandon_turn_cards("s4", [None, "", "t1", "t2"])
+    assert sorted(abandoned) == ["one", "two"]
+    assert [course.questions() for course in courses.values()] == [
+        {"one": "abandoned"},
+        {"two": "abandoned"},
+        {"other-turn": "registered"},
+        {"no-turn": "registered"},
+        {"text": "registered"},
+    ]
 
-    def abandon(_self, session_id, turn_ids, **_kwargs):
-        effects["abandon"].append((session_id, list(turn_ids)))
-        return []
 
-    monkeypatch.setattr(LearningApplication, "_abandon", abandon)
-    store = SQLiteSessionStore(tmp_path / "turns.db")
-    store._create_session_sync(session_id="s5")
-    with store._connect() as conn:
-        conn.execute(
-            "INSERT INTO turns (id,session_id,capability,status,created_at,updated_at) "
-            "VALUES ('turn-9','s5','chat','completed',0,0)"
+async def test_deleting_one_message_abandons_the_card_its_turn_posed(pages):
+    store = get_session_store()
+    await store.create_session(session_id="s5")
+    courses, messages = {}, {}
+    for card in ("deleted", "kept"):
+        turn = await store.create_turn("s5")
+        await get_attachment_store().put(
+            session_id="s5", attachment_id=card, filename="notes.txt", data=b"notes"
         )
-    message_id = asyncio.run(
-        store.add_message("s5", "user", "hello", metadata={"turn_id": "turn-9"})
-    )
-    monkeypatch.setattr(sessions, "get_sqlite_session_store", lambda: store)
-    monkeypatch.setattr(
-        sessions,
-        "get_attachment_store",
-        lambda: SimpleNamespace(delete_attachment=lambda *_a: None),
-    )
-    asyncio.run(sessions.delete_turn_by_message("s5", message_id))
-    assert effects["abandon"] == [("s5", ["turn-9"])]
+        messages[card] = await store.add_message(
+            "s5",
+            "user",
+            card,
+            attachments=[{"id": card, "filename": "notes.txt"}],
+            metadata={"turn_id": turn["id"]},
+        )
+        courses[card] = await Course.create(pages, card, ["point"])
+        courses[card].pose("s5", turn["id"], card, "point")
+        await store.update_turn_status(turn["id"], "completed")
+
+    await pages.ok("DELETE", f"/sessions/s5/messages/{messages['deleted']}")
+
+    assert [row["content"] for row in await store.get_messages("s5")] == ["kept"]
+    assert courses["deleted"].questions() == {"deleted": "abandoned"}
+    assert courses["kept"].questions() == {"kept": "registered"}
+    assert resolve_attachment_original("s5", "deleted", "notes.txt") is None
+    assert resolve_attachment_original("s5", "kept", "notes.txt").read_bytes() == b"notes"

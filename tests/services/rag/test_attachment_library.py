@@ -1,15 +1,19 @@
 """Attachment saves exercise real account access, SQLite sessions and KB metadata."""
 
 import asyncio
+from datetime import datetime
+import importlib
 import io
 import json
 from pathlib import Path
+import pickle
+import subprocess
 import threading
-import time
 from types import SimpleNamespace
 
 import pikepdf
 import pytest
+import pytest_asyncio
 
 from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.core.errors import AccessError
@@ -24,28 +28,39 @@ from deeptutor.services.session.attachments import get_attachment_store, resolve
 PERSONAL = "account:kb:personal"
 
 
-@pytest.mark.asyncio
-async def test_corrupt_metadata_during_save_keeps_library_unchanged(library, monkeypatch):
-    from deeptutor.services.rag import attachment_library
+@pytest_asyncio.fixture
+async def recognition(monkeypatch):
+    from deeptutor.services.ocr_incremental import service
+    from deeptutor.services.ocr_incremental.clock import SimClock
 
+    service.reset_for_tests()
+    clock = SimClock(0)
+    monkeypatch.setattr(service, "SystemClock", lambda: clock)
+    try:
+        yield service.get_queue(), clock
+    finally:
+        await service.stop_ticker(timeout_s=1)
+        service.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_corrupt_metadata_during_save_keeps_library_unchanged(library):
     manager, kb_dir = library
     await original()
     submit, calls = submission(manager)
-    real_hash = attachment_library.content_hash
     damaged = b'{"attachment_saves":'
 
-    def corrupt_after_lookup(path):
-        digest = real_hash(path)
+    def resolve_with_corrupt_metadata(*args):
+        resolved = resolve_attachment_original(*args)
         (kb_dir / "metadata.json").write_bytes(damaged)
-        return digest
+        return resolved
 
-    monkeypatch.setattr(attachment_library, "content_hash", corrupt_after_lookup)
     with pytest.raises(MetadataReadError):
         await save_attachment_to_library(
             "session",
             "attachment",
             PERSONAL,
-            resolve_original=resolve_attachment_original,
+            resolve_original=resolve_with_corrupt_metadata,
             submission=submit,
         )
     assert (kb_dir / "metadata.json").read_bytes() == damaged
@@ -62,13 +77,13 @@ async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library, capl
     path = kb_dir / "metadata.json"
     recorded = None
 
-    async def refuse(*args):
+    def refuse(*args):
         nonlocal recorded
         recorded = path.read_bytes()
         path.write_bytes(b'{"attachment_saves":')
         raise ValueError("dispatch refused")
 
-    submit.submit_saved = refuse
+    submit.dispatch = refuse
     with pytest.raises(ValueError, match="dispatch refused"):
         await save_attachment_to_library(
             "session",
@@ -124,9 +139,15 @@ def library():
     (kb_dir / "metadata.json").write_text("{}")
     manager.register_knowledge_base("personal")
     manager.set_default("personal")
-    manager.config["knowledge_bases"]["personal"]["rag_provider"] = "tm_fts"
-    manager._save_config()
+    configure_library(manager, rag_provider="tm_fts")
     return manager, kb_dir
+
+
+def configure_library(manager, **fields):
+    path = manager.base_dir / "kb_config.json"
+    catalog = json.loads(path.read_text())
+    catalog["knowledge_bases"]["personal"].update(fields)
+    path.write_text(json.dumps(catalog))
 
 
 async def original(filename="notes.txt", data=b"conversation material", attachment="attachment"):
@@ -341,23 +362,37 @@ async def test_target_access_uses_real_access_error(library, make_user):
     assert not calls
 
 
-def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library):
-    from deeptutor.knowledge.add_documents import _write_metadata
+def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library, monkeypatch):
+    from deeptutor.knowledge import add_documents
 
     manager, kb_dir = library
     path = kb_dir / "metadata.json"
-    path.write_text(
-        json.dumps({"attachment_saves": {"a": "notes.txt"}, "adders": {"notes.txt": "u"}})
-    )
-    _write_metadata(path, {"last_updated": "now"})
+    adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="tm_fts")
+
+    class DuringIndexUpdate:
+        @staticmethod
+        def now():
+            path.write_text(
+                json.dumps(
+                    {
+                        "attachment_saves": {"a": "notes.txt"},
+                        "adders": {"notes.txt": "u"},
+                    }
+                )
+            )
+            return datetime(2026, 1, 1)
+
+    monkeypatch.setattr(add_documents, "datetime", DuringIndexUpdate)
+    adder.update_metadata(1)
     manager.update_kb_status("personal", "error")
     metadata = json.loads(path.read_text())
     assert metadata["attachment_saves"] == {"a": "notes.txt"}
     assert metadata["adders"] == {"notes.txt": "u"}
 
 
-def test_rename_moves_save_identity_with_adder(library):
-    from deeptutor.api.routers.knowledge import _move_material_adders
+@pytest.mark.asyncio
+async def test_rename_moves_save_identity_with_adder(library):
+    from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
 
     _, kb_dir = library
     path = kb_dir / "metadata.json"
@@ -366,7 +401,15 @@ def test_rename_moves_save_identity_with_adder(library):
             {"attachment_saves": {"a": "folder/notes.txt"}, "adders": {"folder/notes.txt": "u"}}
         )
     )
-    _move_material_adders(kb_dir, ["folder/notes.txt"], "folder", "renamed")
+    source = kb_dir / "raw" / "folder" / "notes.txt"
+    source.parent.mkdir()
+    source.write_text("Synthetic notes")
+    result = await move_kb_file(
+        PERSONAL, MoveFilePayload(source="folder/notes.txt", dest_folder="renamed")
+    )
+    assert result == {"status": "ok", "path": "renamed/notes.txt"}
+    assert not source.exists()
+    assert (kb_dir / "raw" / "renamed" / "notes.txt").read_text() == "Synthetic notes"
     metadata = json.loads(path.read_text())
     assert metadata["attachment_saves"] == {"a": "renamed/notes.txt"}
     assert metadata["adders"] == {"renamed/notes.txt": "u"}
@@ -374,46 +417,52 @@ def test_rename_moves_save_identity_with_adder(library):
 
 @pytest.mark.asyncio
 async def test_real_upload_task_failure_and_retry(library, monkeypatch):
+    from docx import Document
     from fastapi import BackgroundTasks
 
-    from deeptutor.api.routers.knowledge import _upload_submission
+    from deeptutor.api.routers.attachments import AttachmentSaveRequest, save_attachment
 
     manager, kb_dir = library
-    await original()
+    document = Document()
+    document.add_paragraph("Synthetic conversation material")
+    upload = io.BytesIO()
+    document.save(upload)
+    await original("notes.docx", upload.getvalue())
     attempts = []
 
-    async def process(self, files):
-        from deeptutor.knowledge.add_documents import DocumentIndexFailure, DocumentIndexResult
-
-        attempts.append(files)
+    def process(command, **kwargs):
+        attempts.append(command)
         if len(attempts) == 1:
-            return DocumentIndexResult([], [DocumentIndexFailure(files[0], "engine offline")])
-        for path in files:
-            self._record_successful_hash(path)
-        return DocumentIndexResult(files, [])
+            raise OSError("engine offline")
+        # Keep extraction and indexing real while avoiding interpreter startup in this test.
+        request = pickle.loads(Path(command[3]).read_bytes())
+        module, name = request["callable_path"].split(":")
+        result = getattr(importlib.import_module(module), name)(
+            *request["args"], **request["kwargs"]
+        )
+        Path(command[4]).write_bytes(pickle.dumps({"ok": True, "result": result}))
+        return SimpleNamespace(pid=2**30, poll=lambda: 0, communicate=lambda **_kwargs: (b"", b""))
 
-    monkeypatch.setattr(DocumentAdder, "process_new_documents", process)
+    monkeypatch.setattr(subprocess, "Popen", process)
     tasks = BackgroundTasks()
-    first = await save_attachment_to_library(
+    saved = await save_attachment(
         "session",
         "attachment",
-        PERSONAL,
-        resolve_original=resolve_attachment_original,
-        submission=_upload_submission(tasks),
+        AttachmentSaveRequest(target_kb=PERSONAL),
+        tasks,
     )
+    first = saved.material_id
     await tasks()
     assert manager.get_kb_status("personal")["status"] == "error"
     tasks = BackgroundTasks()
     assert (
-        await save_attachment_to_library(
+        await save_attachment(
             "session",
             "attachment",
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=_upload_submission(tasks),
+            AttachmentSaveRequest(target_kb=PERSONAL),
+            tasks,
         )
-        == first
-    )
+    ).material_id == first
     await tasks()
     assert manager.get_kb_status("personal")["status"] == "ready"
     assert len(attempts) == 2
@@ -421,19 +470,14 @@ async def test_real_upload_task_failure_and_retry(library, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
-    library, tmp_path, monkeypatch
-):
+async def test_scanned_pdf_queues_budget_failure_persists_and_retries(library, recognition):
     from fastapi import BackgroundTasks
 
-    from deeptutor.api.routers.knowledge import _upload_submission
+    from deeptutor.api.routers.attachments import AttachmentSaveRequest, save_attachment
     from deeptutor.services.ocr_incremental import service
-    from deeptutor.services.ocr_incremental.clock import SimClock
-    from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 
     manager, kb_dir = library
-    manager.config["knowledge_bases"]["personal"]["ocr_mode"] = "modal_batch"
-    manager._save_config()
+    configure_library(manager, ocr_mode="modal_batch")
     with pikepdf.Pdf.new() as document:
         document.add_blank_page()
         out = io.BytesIO()
@@ -444,19 +488,16 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
         def run_batch(self, files):
             return {row.file_id: "budget_exhausted" for row in files}
 
-    clock = SimClock(0)
-    queue = IncrementalQueue(tmp_path / "queue", clock=clock, runner=BudgetRefused())
-    monkeypatch.setattr(service, "get_queue", lambda: queue)
-    monkeypatch.setattr(service, "ensure_ticker", lambda: None)
+    queue, clock = recognition
+    service.set_batch_runner(BudgetRefused())
     tasks = BackgroundTasks()
-    submit = _upload_submission(tasks)
-    material = await save_attachment_to_library(
+    saved = await save_attachment(
         "session",
         "attachment",
-        PERSONAL,
-        resolve_original=resolve_attachment_original,
-        submission=submit,
+        AttachmentSaveRequest(target_kb=PERSONAL),
+        tasks,
     )
+    material = saved.material_id
     assert not tasks.tasks
     (row,) = queue.list_files()
     assert row.name == material and row.state == "queued"
@@ -465,15 +506,13 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
     assert queue.status(row.file_id).state == "failed_or_manual"
     assert queue.status(row.file_id).error == "budget_exhausted"
     assert (
-        await save_attachment_to_library(
+        await save_attachment(
             "session",
             "attachment",
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=submit,
+            AttachmentSaveRequest(target_kb=PERSONAL),
+            tasks,
         )
-        == material
-    )
+    ).material_id == material
     assert queue.status(row.file_id).state == "queued"
     assert len(list((kb_dir / "raw").rglob("*.pdf"))) == 1
 
@@ -481,19 +520,12 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
 @pytest.mark.parametrize("ocr_mode", [None, "modal_batch"])
 @pytest.mark.asyncio
 async def test_waiting_for_the_metadata_does_not_block_the_server(
-    library, tmp_path, monkeypatch, ocr_mode
+    library, recognition, ocr_mode, monkeypatch
 ):
     from deeptutor.services.file_io import PathLock
-    from deeptutor.services.ocr_incremental import service
-    from deeptutor.services.ocr_incremental.clock import SimClock
-    from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 
     manager, kb_dir = library
-    manager.config["knowledge_bases"]["personal"]["ocr_mode"] = ocr_mode
-    manager._save_config()
-    queue = IncrementalQueue(tmp_path / "queue", clock=SimClock(0), runner=None)
-    monkeypatch.setattr(service, "get_queue", lambda: queue)
-    monkeypatch.setattr(service, "ensure_ticker", lambda: None)
+    configure_library(manager, ocr_mode=ocr_mode)
     await original("scan.pdf", b"%PDF-1.4 synthetic")
     submit, _ = submission(manager)
     submit.queue_scope = lambda _ref: SimpleNamespace(
@@ -504,22 +536,44 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(
     loop_thread = threading.get_ident()
     takers = []
     locked = PathLock.locked
+    metadata_lock = PathLock(kb_dir / "metadata.json").path
 
     def noted(self):
         if self.path == metadata_lock:
             takers.append(threading.get_ident())
         return locked(self)
 
-    metadata_lock = PathLock((kb_dir / "metadata.json").resolve()).path
     monkeypatch.setattr(PathLock, "locked", noted)
     for _ in range(2):
-        await save_attachment_to_library(
-            "session",
-            "attachment",
-            PERSONAL,
-            resolve_original=resolve_attachment_original,
-            submission=submit,
+        held, release = threading.Event(), threading.Event()
+        expired = []
+
+        def hold_metadata():
+            with PathLock(kb_dir / "metadata.json").locked():
+                held.set()
+                if not release.wait(timeout=2):
+                    expired.append(True)
+
+        holder = threading.Thread(target=hold_metadata)
+        holder.start()
+        assert await asyncio.to_thread(held.wait, 2)
+        saving = asyncio.create_task(
+            save_attachment_to_library(
+                "session",
+                "attachment",
+                PERSONAL,
+                resolve_original=resolve_attachment_original,
+                submission=submit,
+            )
         )
+        try:
+            await asyncio.sleep(0.05)
+            assert not expired
+            assert not saving.done()
+        finally:
+            release.set()
+            await asyncio.to_thread(holder.join, 2)
+            await asyncio.wait_for(saving, timeout=5)
     assert takers and loop_thread not in takers
 
 
@@ -553,9 +607,9 @@ async def test_a_saved_file_keeps_the_name_the_student_gave_it(library):
 
 @pytest.mark.parametrize("gone", ["moved", "deleted while another file is indexed"])
 @pytest.mark.asyncio
-async def test_a_used_name_is_not_given_to_another_file(library, gone):
-    from deeptutor.api.routers.knowledge import _move_material_adders
-    from deeptutor.knowledge.add_documents import _write_metadata
+async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypatch):
+    from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
+    from deeptutor.knowledge import add_documents
 
     manager, kb_dir = library
     submit, _ = submission(manager)
@@ -572,11 +626,19 @@ async def test_a_used_name_is_not_given_to_another_file(library, gone):
 
     first = await save("a", b"first")
     if gone == "moved":
-        (kb_dir / "raw" / first).rename(kb_dir / "raw" / "guide.txt")
-        _move_material_adders(kb_dir, [first], first, "guide.txt")
+        manager.update_kb_status("personal", "ready")
+        result = await move_kb_file(PERSONAL, MoveFilePayload(source=first, dest_folder=""))
+        assert result == {"status": "ok", "path": "guide.txt"}
     else:
-        before = json.loads((kb_dir / "metadata.json").read_text())
-        remove_raw_document(kb_dir, kb_dir / "raw" / first)
-        _write_metadata(kb_dir / "metadata.json", before)
+        adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="tm_fts")
+
+        class DuringIndexUpdate:
+            @staticmethod
+            def now():
+                remove_raw_document(kb_dir, kb_dir / "raw" / first)
+                return datetime(2026, 1, 1)
+
+        monkeypatch.setattr(add_documents, "datetime", DuringIndexUpdate)
+        adder.update_metadata(1)
     assert await save("b", b"second") != first
     assert not (kb_dir / "raw" / first).exists()

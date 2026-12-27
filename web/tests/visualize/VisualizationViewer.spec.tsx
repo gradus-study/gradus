@@ -3,25 +3,18 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import VisualizationViewer from "@/components/visualize/VisualizationViewer";
+import { initI18n } from "@/i18n/init";
 import type {
   VisualizeCanvasResult,
   VisualizeResult,
 } from "@/lib/visualize-types";
 
+initI18n("en");
+
 const fixture = vi.hoisted(() => ({
-  t: (key: string, opts?: Record<string, unknown>) =>
-    opts
-      ? key.replace(/\{\{(\w+)\}\}/g, (_match, name: string) =>
-          String(opts[name] ?? ""),
-        )
-      : key,
   mermaidRender: vi.fn(),
   chartInstances: [] as Array<{ config: Record<string, unknown> }>,
   destroyedCharts: 0,
-}));
-
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: fixture.t }),
 }));
 
 vi.mock("mermaid", () => ({

@@ -6,12 +6,14 @@ import re
 
 import pytest
 
-from deeptutor.services.session._turn_runtime_shared import (
-    _protected_spans,
-    _repair_chinese_emphasis_for_persistence,
-    _repair_chinese_emphasis_line,
+from deeptutor.services.session.turn_runtime import (
+    protected_spans,
+    repair_chinese_emphasis_for_persistence,
 )
 from tests._support.timing import assert_scales_linearly
+from tests.services.session.test_persistence_emphasis_insertions import (
+    _old_repair_chinese_emphasis_line,
+)
 
 # Keep the original expression as a reference ONLY for small,
 # well-formed answers; never run it on the adversarial fixtures below.
@@ -52,7 +54,7 @@ def _old_repair(content: str, language: str, *, honor_dollar_escapes: bool = Fal
         cursor = match.end()
     pieces.append(content[cursor:])
     masked = "".join(pieces)
-    repaired = "\n".join(_repair_chinese_emphasis_line(line) for line in masked.split("\n"))
+    repaired = "\n".join(_old_repair_chinese_emphasis_line(line) for line in masked.split("\n"))
     return re.sub(
         r"\x00CJK_PROTECTED_(\d+)\x00",
         lambda match: protected[int(match[1])],
@@ -94,7 +96,7 @@ def _old_repair(content: str, language: str, *, honor_dollar_escapes: bool = Fal
 )
 def test_well_formed_answers_match_old_output_byte_for_byte(content: str, language: str) -> None:
     expected = _old_repair(content, language)
-    actual = _repair_chinese_emphasis_for_persistence(content, language)
+    actual = repair_chinese_emphasis_for_persistence(content, language)
     assert actual.encode("utf-8") == expected.encode("utf-8")
 
 
@@ -102,30 +104,30 @@ def test_well_formed_answers_match_old_output_byte_for_byte(content: str, langua
 def test_escaped_dollar_cannot_open_a_span(delimiter: str) -> None:
     content = "\\" + delimiter + "中文*，重点*内容"
     # A second, unescaped dollar in \$$ may be an opener, but has no closer.
-    assert list(_protected_spans(content)) == []
-    assert _repair_chinese_emphasis_for_persistence(content, "zh") == (
+    assert list(protected_spans(content)) == []
+    assert repair_chinese_emphasis_for_persistence(content, "zh") == (
         "\\" + delimiter + "中文 *，重点* 内容"
     )
 
 
 def test_escaped_price_does_not_mask_following_emphasis_or_math() -> None:
     content = r"价格 \$5，中文*，重点*内容；公式 $x+\text{价格 \$5}$。"
-    assert _repair_chinese_emphasis_for_persistence(content, "zh") == (
+    assert repair_chinese_emphasis_for_persistence(content, "zh") == (
         r"价格 \$5，中文 *，重点* 内容；公式 $x+\text{价格 \$5}$。"
     )
 
 
 def test_escaped_dollar_with_a_later_dollar_still_does_not_open_math() -> None:
     content = r"\$中文*，重点*内容$"
-    assert list(_protected_spans(content)) == []
-    assert _repair_chinese_emphasis_for_persistence(content, "zh") == r"\$中文 *，重点* 内容$"
+    assert list(protected_spans(content)) == []
+    assert repair_chinese_emphasis_for_persistence(content, "zh") == r"\$中文 *，重点* 内容$"
 
 
 def test_whitespace_preceded_dollar_terminates_inline_math_candidate() -> None:
     content = "价格 $5 或 $10，中文*，重点*内容；公式 $x$。"
-    assert [content[start:end] for start, end in _protected_spans(content)] == ["$x$"]
+    assert [content[start:end] for start, end in protected_spans(content)] == ["$x$"]
     assert (
-        _repair_chinese_emphasis_for_persistence(content, "zh")
+        repair_chinese_emphasis_for_persistence(content, "zh")
         == _old_repair(content, "zh")
         == "价格 $5 或 $10，中文 *，重点* 内容；公式 $x$。"
     )
@@ -153,10 +155,10 @@ def test_randomized_protected_spans_match_old_regex() -> None:
     )
     for _ in range(5_000):
         content = "".join(random.choices(alphabet, k=random.randrange(40)))
-        assert list(_protected_spans(content)) == [
+        assert list(protected_spans(content)) == [
             match.span() for match in _old_span_matches(content, honor_dollar_escapes=True)
         ], repr(content)
-        assert _repair_chinese_emphasis_for_persistence(content, "zh") == _old_repair(
+        assert repair_chinese_emphasis_for_persistence(content, "zh") == _old_repair(
             content, "zh", honor_dollar_escapes=True
         ), repr(content)
 
@@ -178,7 +180,7 @@ def test_randomized_protected_spans_match_old_regex() -> None:
     ],
 )
 def test_delimiters_and_incomplete_spans(content: str, spans: list[str]) -> None:
-    assert [content[start:end] for start, end in _protected_spans(content)] == spans
+    assert [content[start:end] for start, end in protected_spans(content)] == spans
 
 
 DIRECTIVE = ' :eqref[式 (1)]{n="1"}'
@@ -203,7 +205,7 @@ DIRECTIVE = ' :eqref[式 (1)]{n="1"}'
 )
 def test_pathological_protected_spans_scale_linearly(build) -> None:
     content = build(20_000)
-    assert _repair_chinese_emphasis_for_persistence(content, "zh") == content
+    assert repair_chinese_emphasis_for_persistence(content, "zh") == content
     assert_scales_linearly(
-        lambda text: _repair_chinese_emphasis_for_persistence(text, "zh"), build, 20_000
+        lambda text: repair_chinese_emphasis_for_persistence(text, "zh"), build, 20_000
     )

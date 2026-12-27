@@ -10,6 +10,7 @@ import pytest
 
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
+from deeptutor.services.parsing.types import ParserError
 from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsCacheMiss, TmFtsPipeline
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
@@ -349,7 +350,7 @@ def test_failed_documents_get_no_signature_record_and_remove_drops_it(tmp_path):
             raise ParserError("boom")
 
     pipeline = TmFtsPipeline(str(base), cache_root=root, parse_service=Stub())
-    with pytest.raises(Exception):
+    with pytest.raises(ParserError, match="boom"):
         asyncio.run(pipeline.initialize("books", [str(blank)]))
     assert asyncio.run(pipeline.initialize("books", [str(good)]))
     storage_dir = kb / "version-1"

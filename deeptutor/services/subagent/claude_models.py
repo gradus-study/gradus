@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Sync Claude Code models through the SDK, with a legacy terminal fallback.
 
 The optional official Agent SDK exposes a machine-readable catalog in its
@@ -89,7 +90,7 @@ async def sync_claude_models() -> tuple[list[dict[str, str]], str]:
         return [], ""
     if not screen:
         return [], ""
-    models = _parse_model_screen(screen)
+    models = parse_model_screen(screen)
     if not models:
         logger.warning("claude /model capture parsed no models")
         return [], ""
@@ -111,7 +112,7 @@ def _write_cache(models: list[dict[str, str]], fetched_at: str) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _parse_model_screen(text: str) -> list[dict[str, str]]:
+def parse_model_screen(text: str) -> list[dict[str, str]]:
     """Parse the rendered ``/model`` picker into ``{slug, display_name}`` entries.
 
     Maps each selectable row to the value ``--model`` accepts: the tier alias

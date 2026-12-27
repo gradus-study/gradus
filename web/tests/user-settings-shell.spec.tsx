@@ -4,15 +4,24 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { invalidateClientCache } from "@/lib/client-cache";
 import ThemeChoicePicker from "@/components/settings/ThemeChoicePicker";
 import SettingsNav from "@/components/settings/SettingsNav";
 import ArchiveSettingsSection from "@/features/settings/sections/ArchiveSettingsSection";
+import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";
 import {
   SETTINGS_TABS,
   resolveSettingsRoute,
 } from "@/features/settings/navigation/settings-tabs";
 import { resetLibraryProbeCache } from "@/features/settings/sections/library-availability";
 import type { SessionSummary } from "@/lib/session-api";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
 
@@ -27,103 +36,43 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
 }));
 
-// Tab semantics are viewport-independent; pin the device so the rail renders
-// its desktop form here (the tablet Tooltip wrapper lives in settings-layout).
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: "desktop",
-    isMobile: false,
-    isTablet: false,
-    isDesktop: true,
-    isCompact: false,
+// Tab semantics are viewport-independent; pin matchMedia to desktop so the
+// rail renders its desktop form here (the tablet Tooltip wrapper lives in settings-layout).
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  value: (query: string) => ({
+    matches: query.includes("min-width"),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: () => false,
   }),
-}));
+});
 
-const access = vi.hoisted(() => ({
-  resolved: true,
-  hideAdminOnly: true,
-}));
+let role: "user" | "admin" = "user";
+let discoverStatus = 200;
+let sessions: SessionSummary[] = [];
+let calls: RecordedFetch[] = [];
 
-vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
-  useSettingsAccess: () => access,
-}));
-
-const api = vi.hoisted(() => ({ fetch: vi.fn() }));
-
-vi.mock("@/lib/api", () => ({
-  apiUrl: (path: string) => path,
-  apiFetch: (...args: unknown[]) => api.fetch(...args),
-}));
-
-const discoverOk = {
-  ok: true,
-  status: 200,
-  json: async () => ({
-    features: [
-      { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-    ],
-  }),
+const discoverPayload = {
+  features: [
+    { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
+  ],
 };
-
-const archive = vi.hoisted(() => ({
-  sessions: [] as SessionSummary[],
-  list: vi.fn(),
-  organize: vi.fn(),
-  remove: vi.fn(),
-  restoreCourse: vi.fn(),
-}));
-
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ activeSessionId: null, setActiveSessionId: vi.fn() }),
-}));
-
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: (...args: unknown[]) => archive.list(...args),
-  updateSessionOrganization: (...args: unknown[]) => archive.organize(...args),
-  deleteSession: (...args: unknown[]) => archive.remove(...args),
-}));
-
-vi.mock("@/lib/learning-api", () => ({
-  fetchMasteryTopicIndex: async () => [],
-}));
-
-
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async () => ({
-    courses: [
-      {
-        course_id: "geo",
-        canonical_name: "Geometry course",
-        discipline: "math",
-        status: "archived",
-        updated_at: 1,
-      },
-    ],
-  }),
-  restoreCourse: (...args: unknown[]) => archive.restoreCourse(...args),
-}));
-
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => ({ courses: [], sessions: {} }),
-}));
-
-vi.mock("@/lib/session-events", () => ({
-  notifySessionsChanged: vi.fn(),
-}));
 
 beforeEach(() => {
   nav.pathname = "/settings/general";
   nav.push.mockReset();
   nav.replace.mockReset();
-  access.resolved = true;
-  access.hideAdminOnly = true;
+  role = "user";
+  discoverStatus = 200;
+  invalidateAuthStatusCache();
+  invalidateClientCache("sessions:");
   resetLibraryProbeCache();
-  api.fetch.mockReset();
-  api.fetch.mockImplementation(async () => discoverOk);
-  archive.sessions = [
+  sessions = [
     {
       id: "archive-a",
       session_id: "archive-a",
@@ -135,17 +84,74 @@ beforeEach(() => {
       last_message: "",
     },
   ];
-  archive.list.mockImplementation(async () => [...archive.sessions]);
-  archive.organize.mockImplementation(async (id: string) => {
-    archive.sessions = archive.sessions.map((row) =>
-      row.session_id === id
-        ? { ...row, preferences: { archived: false } }
-        : row,
-    );
-  });
-  archive.remove.mockReset();
-  archive.restoreCourse.mockReset();
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        role,
+        is_admin: role === "admin",
+        user_id: role === "admin" ? "u_admin" : "u_student",
+      });
+    }
+    if (req.pathname === "/api/settings/workspace/data/discover") {
+      return discoverStatus === 200
+        ? jsonResponse(discoverPayload)
+        : jsonResponse({ detail: "Forbidden" }, discoverStatus);
+    }
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: [...sessions] });
+    }
+    const orgMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)\/organization$/);
+    if (orgMatch && req.method === "PATCH") {
+      const id = decodeURIComponent(orgMatch[1]);
+      sessions = sessions.map((row) =>
+        row.session_id === id
+          ? { ...row, preferences: { archived: false } }
+          : row,
+      );
+      return jsonResponse({ session: sessions.find((r) => r.session_id === id) });
+    }
+    const deleteMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (deleteMatch && req.method === "DELETE") {
+      const id = decodeURIComponent(deleteMatch[1]);
+      sessions = sessions.filter((row) => row.session_id !== id);
+      return jsonResponse({ deleted: true });
+    }
+    if (req.pathname === "/api/mastery-paths/topics/index") {
+      return jsonResponse({ topics: [] });
+    }
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      return jsonResponse({
+        courses: [
+          {
+            course_id: "geo",
+            canonical_name: "Geometry course",
+            discipline: "math",
+            status: "archived",
+            updated_at: 1,
+          },
+        ],
+      });
+    }
+    if (req.pathname === "/api/courses/session-map") {
+      return jsonResponse({ courses: [], sessions: {} });
+    }
+    const restoreMatch = req.pathname.match(/^\/api\/courses\/([^/]+)\/restore$/);
+    if (restoreMatch && req.method === "POST") {
+      return jsonResponse({ course: { course_id: decodeURIComponent(restoreMatch[1]) } });
+    }
+    return undefined;
+  }));
 });
+
+function renderNav() {
+  return render(
+    <SettingsAccessProvider>
+      <SettingsNav />
+    </SettingsAccessProvider>,
+  );
+}
 
 // The six user tabs, identical for every role.
 const SHARED_LABELS = [
@@ -158,7 +164,7 @@ const SHARED_LABELS = [
 
 describe("the user settings rail", () => {
   it("renders the six tabs in order for students and navigates on click", async () => {
-    render(<SettingsNav />);
+    renderNav();
     await screen.findByRole("tab", { name: "Library" });
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -173,7 +179,7 @@ describe("the user settings rail", () => {
   });
 
   it("moves selection with arrows, Home and End", async () => {
-    render(<SettingsNav />);
+    renderNav();
     await screen.findByRole("tab", { name: "Library" });
     const general = screen.getByRole("tab", { name: "General" });
 
@@ -194,8 +200,8 @@ describe("the user settings rail", () => {
   });
 
   it("renders the same seven tabs for admins, with no admin block", async () => {
-    access.hideAdminOnly = false;
-    render(<SettingsNav />);
+    role = "admin";
+    renderNav();
     await screen.findByRole("tab", { name: "Library" });
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -213,8 +219,8 @@ describe("the user settings rail", () => {
   });
 
   it("hides the Library tab for any role with no rows", async () => {
-    api.fetch.mockImplementation(async () => ({ ok: false, status: 403 }));
-    const student = render(<SettingsNav />);
+    discoverStatus = 403;
+    const student = renderNav();
     await waitFor(() =>
       expect(screen.queryByRole("tab", { name: "Library" })).toBeNull(),
     );
@@ -222,21 +228,24 @@ describe("the user settings rail", () => {
     student.unmount();
 
     resetLibraryProbeCache();
-    access.hideAdminOnly = false;
-    const admin = render(<SettingsNav />);
+    invalidateAuthStatusCache();
+    role = "admin";
+    const admin = renderNav();
     await waitFor(() =>
       expect(screen.queryByRole("tab", { name: "Library" })).toBeNull(),
     );
     admin.unmount();
 
     resetLibraryProbeCache();
-    api.fetch.mockImplementation(async () => discoverOk);
-    render(<SettingsNav />);
+    invalidateAuthStatusCache();
+    discoverStatus = 200;
+    renderNav();
     expect(await screen.findByRole("tab", { name: "Library" })).toBeTruthy();
     await act(async () => {});
   });
 
   it("maps old section keys onto the user rail, the profile page and the admin panel", () => {
+    const studentAccess = { resolved: true, hideAdminOnly: true };
     expect(SETTINGS_TABS).toEqual([
       "general",
       "appearance",
@@ -245,70 +254,70 @@ describe("the user settings rail", () => {
       "ext",
       "about",
     ]);
-    expect(resolveSettingsRoute("keys", access)).toEqual({
+    expect(resolveSettingsRoute("keys", studentAccess)).toEqual({
       tab: "general",
       redirectTo: "general",
     });
     // Appearance is a user tab for every role now.
-    expect(resolveSettingsRoute("appearance", access)).toEqual({
+    expect(resolveSettingsRoute("appearance", studentAccess)).toEqual({
       tab: "appearance",
     });
-    expect(resolveSettingsRoute("learner-profile", access)).toEqual({
+    expect(resolveSettingsRoute("learner-profile", studentAccess)).toEqual({
       tab: "general",
       unknown: true,
     });
     // The profile is its own page.
-    expect(resolveSettingsRoute("profile", access)).toEqual({
+    expect(resolveSettingsRoute("profile", studentAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/profile",
     });
-    expect(resolveSettingsRoute("memory", access)).toEqual({
+    expect(resolveSettingsRoute("memory", studentAccess)).toEqual({
       tab: "general",
       unknown: true,
     });
     // Admin configuration is closed to students.
-    expect(resolveSettingsRoute("document-parsing", access)).toEqual({
+    expect(resolveSettingsRoute("document-parsing", studentAccess)).toEqual({
       tab: "general",
       adminOnly: true,
     });
-    expect(resolveSettingsRoute("tools", access)).toEqual({
+    expect(resolveSettingsRoute("tools", studentAccess)).toEqual({
       tab: "general",
       adminOnly: true,
     });
-    expect(resolveSettingsRoute("llm", access).adminOnly).toBe(true);
-    expect(resolveSettingsRoute("agent-codex", access).adminOnly).toBe(true);
+    expect(resolveSettingsRoute("llm", studentAccess).adminOnly).toBe(true);
+    expect(resolveSettingsRoute("agent-codex", studentAccess).adminOnly).toBe(true);
   });
 
   it("redirects admins to the matching /admin panel page", () => {
-    access.hideAdminOnly = false;
-    expect(resolveSettingsRoute("connections", access)).toEqual({
+    const adminAccess = { resolved: true, hideAdminOnly: false };
+    expect(resolveSettingsRoute("connections", adminAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/admin/connections",
     });
-    expect(resolveSettingsRoute("llm", access)).toEqual({
+    expect(resolveSettingsRoute("llm", adminAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/admin/llm",
     });
-    expect(resolveSettingsRoute("document-parsing", access)).toEqual({
+    expect(resolveSettingsRoute("document-parsing", adminAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/admin/document-parsing",
     });
-    expect(resolveSettingsRoute("memory", access)).toEqual({
+    expect(resolveSettingsRoute("memory", adminAccess)).toEqual({
       tab: "general",
       unknown: true,
     });
-    expect(resolveSettingsRoute("network", access)).toEqual({
+    expect(resolveSettingsRoute("network", adminAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/admin/network",
     });
     // Aliases fold to the canonical panel key.
-    expect(resolveSettingsRoute("tts", access).externalRedirectTo).toBe("/admin/voice");
-    expect(resolveSettingsRoute("models", access).externalRedirectTo).toBe("/admin/llm");
+    expect(resolveSettingsRoute("tts", adminAccess).externalRedirectTo).toBe("/admin/voice");
+    expect(resolveSettingsRoute("models", adminAccess).externalRedirectTo).toBe("/admin/llm");
   });
 
   it("selects the owning tab when a legacy deep link is opened", async () => {
     nav.pathname = "/settings/learner-profile";
-    const first = render(<SettingsNav />);
+    const first = renderNav();
     await screen.findByRole("tab", { name: "Library" });
     expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute(
       "aria-selected",
@@ -317,7 +326,7 @@ describe("the user settings rail", () => {
     first.unmount();
 
     nav.pathname = "/settings/knowledge";
-    render(<SettingsNav />);
+    renderNav();
     expect(await screen.findByRole("tab", { name: "Library" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -441,25 +450,48 @@ describe("unified theme choice", () => {
 
 describe("archived settings restore", () => {
   it("restores a chat through updateSessionOrganization and a course through restoreCourse", async () => {
-    render(<ArchiveSettingsSection />);
+    render(
+      <AppShellTestProvider>
+        <ArchiveSettingsSection />
+      </AppShellTestProvider>,
+    );
     await screen.findByText("Archived algebra");
     expect(screen.getByText("Geometry course")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() =>
-      expect(archive.organize).toHaveBeenCalledWith(
-        "archive-a",
-        { archived: false },
-        "",
-      ),
+      expect(
+        calls.some(
+          (c) =>
+            c.pathname === "/api/sessions/archive-a/organization" &&
+            c.method === "PATCH",
+        ),
+      ).toBe(true),
     );
+    const orgCall = calls.find(
+      (c) =>
+        c.pathname === "/api/sessions/archive-a/organization" &&
+        c.method === "PATCH",
+    )!;
+    expect(orgCall.json()).toEqual({ archived: false });
+    expect(orgCall.searchParams.get("dt_workspace")).toBe("");
 
     fireEvent.click(screen.getByRole("button", { name: "Restore course" }));
-    await waitFor(() => expect(archive.restoreCourse).toHaveBeenCalledWith("geo"));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.pathname === "/api/courses/geo/restore" && c.method === "POST",
+        ),
+      ).toBe(true),
+    );
   });
 
   it("confirms permanent delete in a dialog and calls deleteSession", async () => {
-    render(<ArchiveSettingsSection />);
+    render(
+      <AppShellTestProvider>
+        <ArchiveSettingsSection />
+      </AppShellTestProvider>,
+    );
     await screen.findByText("Archived algebra");
 
     fireEvent.click(
@@ -469,13 +501,25 @@ describe("archived settings restore", () => {
     );
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toBeTruthy();
-    expect(archive.remove).not.toHaveBeenCalled();
+    expect(
+      calls.some(
+        (c) => c.pathname === "/api/sessions/archive-a" && c.method === "DELETE",
+      ),
+    ).toBe(false);
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Delete permanently" }),
     );
     await waitFor(() =>
-      expect(archive.remove).toHaveBeenCalledWith("archive-a", ""),
+      expect(
+        calls.some(
+          (c) => c.pathname === "/api/sessions/archive-a" && c.method === "DELETE",
+        ),
+      ).toBe(true),
     );
+    const delCall = calls.find(
+      (c) => c.pathname === "/api/sessions/archive-a" && c.method === "DELETE",
+    )!;
+    expect(delCall.searchParams.get("dt_workspace")).toBe("");
   });
 });

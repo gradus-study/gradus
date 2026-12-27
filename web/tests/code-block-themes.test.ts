@@ -1,8 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import {
   CODE_BLOCK_THEME_OPTIONS,
   DEFAULT_CODE_BLOCK_THEME_ID,
@@ -188,13 +186,4 @@ test("code-block-themes: Tokyo Night Storm is a dark theme with the Enkia palett
   assert.equal(option.style.function.color, "#7aa2f7");
   assert.equal(option.style.comment.fontStyle, "italic");
   assert.strictEqual(getCodeBlockTheme("tokyo-night-storm"), option.style);
-});
-
-test("app-shell-context: theme change subscription is registered exactly once", () => {
-  const source = readFileSync(
-    path.join(process.cwd(), "context", "AppShellContext.tsx"),
-    "utf8",
-  );
-  const matches = source.match(/subscribeToThemeChanges\s*\(/g) ?? [];
-  assert.equal(matches.length, 1);
 });

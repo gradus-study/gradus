@@ -1,7 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-
-import { createRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createRef } from "react";
 import {
   act,
   cleanup,
@@ -11,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ComposeTabContext,
@@ -20,107 +18,23 @@ import {
 import SessionViewerPanel, {
   type SessionViewerPanelHandle,
 } from "@/components/chat/home/SessionViewerPanel";
-import type { QuizFollowupTabContext } from "@/context/QuizFollowupContext";
+import FollowupChatComposer from "@/components/quiz/FollowupChatComposer";
+import {
+  QuizFollowupProvider,
+  type QuizFollowupTabContext,
+} from "@/context/QuizFollowupContext";
+import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import { buildSessionActivity } from "@/lib/session-activity";
 import type { SessionSummary } from "@/lib/session-api";
+import {
+  composerText,
+  editorViewFor,
+  replaceComposerText,
+} from "./helpers/composer-editor";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
-
-vi.mock("@/components/tasks/TaskPanelSection", () => ({
-  default: () => null,
-}));
-
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: "desktop",
-    isMobile: false,
-    isTablet: false,
-    isDesktop: true,
-    isCompact: false,
-  }),
-}));
-
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listSessionThreads: vi.fn(async () => []),
-}));
-
-const composer = vi.hoisted(() => ({
-  props: null as Record<string, unknown> | null,
-}));
-
-vi.mock("@/components/chat/home/StandaloneComposer", () => ({
-  default: (props: Record<string, unknown>) => {
-    composer.props = props;
-    return null;
-  },
-}));
-
-const controller = vi.hoisted(() => ({
-  sendMessage: vi.fn(),
-  updateThread: vi.fn(),
-  cancelTurn: vi.fn(),
-  submitAskUserReply: vi.fn(),
-}));
-
-vi.mock("@/context/QuizFollowupContext", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/context/QuizFollowupContext")>()),
-  useQuizFollowupController: () => controller,
-  useFollowupThread: () => ({
-    sessionId: null,
-    messages: [],
-    isStreaming: false,
-    error: null,
-    resourceSelection: { skills: [], mcp: [] },
-  }),
-}));
-
-// A stand-in follow-up body that uses the panel's Compose context the way
-// FollowupChatComposer does, while keeping a local draft we can observe.
-vi.mock("@/components/quiz/QuizFollowupTabBody", async () => {
-  const React = await import("react");
-  const { useComposeTab } = await import(
-    "@/components/chat/home/ComposeTabContext"
-  );
-  function Probe({ context }: { context: QuizFollowupTabContext }) {
-    const compose = useComposeTab();
-    const [draft, setDraft] = useState("");
-    const expanded =
-      compose?.open === true && compose.owner === `followup:${context.questionKey}`;
-    return (
-      <div>
-        <textarea
-          aria-label="Probe editor"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button
-          type="button"
-          onClick={() => compose?.openComposeTab(`followup:${context.questionKey}`)}
-        >
-          Expand editor
-        </button>
-        {expanded && compose.host
-          ? createPortal(
-              <textarea
-                aria-label="Probe compose"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-              />,
-              compose.host,
-            )
-          : null}
-      </div>
-    );
-  }
-  return { default: Probe };
-});
-
-const { default: FollowupChatComposer } = await import(
-  "@/components/quiz/FollowupChatComposer"
-);
+initI18n("en");
 
 function followupContext(): QuizFollowupTabContext {
   return {
@@ -161,6 +75,30 @@ function composeContext(
   };
 }
 
+/** Wait for a CodeMirror composer inside one container. */
+async function editorIn(container: HTMLElement): Promise<HTMLElement> {
+  let element: HTMLElement | null = null;
+  await waitFor(
+    () => {
+      element =
+        within(container)
+          .queryAllByRole("textbox")
+          .find((candidate) => editorViewFor(candidate) !== null) ?? null;
+      expect(element).not.toBeNull();
+    },
+    { timeout: 5000 },
+  );
+  return element as unknown as HTMLElement;
+}
+
+async function composeHost(): Promise<HTMLElement> {
+  return await waitFor(() => {
+    const node = document.querySelector("[data-compose-tab-host]");
+    expect(node).not.toBeNull();
+    return node as HTMLElement;
+  });
+}
+
 /** The panel enters (and stops being inert) one frame after it opens. */
 async function waitForPanelOpen() {
   await waitFor(() =>
@@ -170,117 +108,161 @@ async function waitForPanelOpen() {
   );
 }
 
+beforeEach(() => {
+  window.localStorage.clear();
+  invalidateAuthStatusCache();
+  stubFetch((req) => {
+    if (req.pathname === "/api/auth/status" && req.method === "GET") {
+      return jsonResponse({ enabled: false, authenticated: true, user_id: "u1" });
+    }
+    if (/^\/api\/sessions\/[^/]+\/threads$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse({ threads: [] });
+    }
+    if (req.pathname === "/api/knowledge/bases" && req.method === "GET") {
+      return jsonResponse({ knowledge_bases: [] });
+    }
+    if (req.pathname === "/api/llm/options" && req.method === "GET") {
+      return jsonResponse({ options: [] });
+    }
+    if (req.pathname === "/api/settings/subagents" && req.method === "GET") {
+      return jsonResponse({ subagents: [] });
+    }
+    return undefined;
+  });
+});
+
 afterEach(() => {
   cleanup();
-  composer.props = null;
+  vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 describe("follow-up composer Compose tab", () => {
-  it("forwards the panel's Compose tab to the composer and opens it for its own thread", () => {
+  it("forwards the panel's Compose tab to the composer and opens it for its own thread", async () => {
     const host = document.createElement("div");
-    const compose = composeContext({
-      open: true,
-      owner: "followup:q1",
-      active: true,
-      host,
-    });
-    render(
-      <ComposeTabContext.Provider value={compose}>
-        <FollowupChatComposer context={followupContext()} />
-      </ComposeTabContext.Provider>,
-    );
+    document.body.appendChild(host);
+    try {
+      const closed = composeContext();
+      const { rerender } = render(
+        <QuizFollowupProvider>
+          <ComposeTabContext.Provider value={closed}>
+            <FollowupChatComposer context={followupContext()} />
+          </ComposeTabContext.Provider>
+        </QuizFollowupProvider>,
+      );
 
-    expect(composer.props?.composeTab).toEqual({
-      open: true,
-      owner: "followup:q1",
-      active: true,
-    });
-    expect(composer.props?.composeOwner).toBe("followup:q1");
-    expect(composer.props?.composeTabHost).toBe(host);
-    act(() => (composer.props?.onOpenComposeTab as () => void)());
-    expect(compose.openComposeTab).toHaveBeenCalledWith("followup:q1");
+      fireEvent.click(await screen.findByRole("button", { name: "Expand editor" }));
+      expect(closed.openComposeTab).toHaveBeenCalledWith("followup:q1");
+
+      const opened = composeContext({
+        open: true,
+        owner: "followup:q1",
+        active: true,
+        host,
+      });
+      rerender(
+        <QuizFollowupProvider>
+          <ComposeTabContext.Provider value={opened}>
+            <FollowupChatComposer context={followupContext()} />
+          </ComposeTabContext.Provider>
+        </QuizFollowupProvider>,
+      );
+
+      await editorIn(host);
+    } finally {
+      host.remove();
+    }
   });
 
-  it("does not claim a Compose tab another composer owns", () => {
-    const compose = composeContext({ open: true, owner: "main", active: true });
-    render(
-      <ComposeTabContext.Provider value={compose}>
-        <FollowupChatComposer context={followupContext()} />
-      </ComposeTabContext.Provider>,
-    );
+  it("does not claim a Compose tab another composer owns", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      const compose = composeContext({
+        open: true,
+        owner: "main",
+        active: true,
+        host,
+      });
+      const { container } = render(
+        <QuizFollowupProvider>
+          <ComposeTabContext.Provider value={compose}>
+            <FollowupChatComposer context={followupContext()} />
+          </ComposeTabContext.Provider>
+        </QuizFollowupProvider>,
+      );
 
-    // A tab owned elsewhere is still reported: this composer must know the
-    // draft moved instead of treating it as a close.
-    expect(composer.props?.composeTab).toEqual({
-      open: true,
-      owner: "main",
-      active: true,
-    });
+      // The follow-up composer stays inline instead of portaling into main's host.
+      await editorIn(container);
+      expect(within(host).queryAllByRole("textbox")).toHaveLength(0);
+    } finally {
+      host.remove();
+    }
   });
 
   it("opens and closes the real panel's Compose tab without unmounting the follow-up draft", async () => {
     const ref = createRef<SessionViewerPanelHandle>();
     render(
-      <SessionViewerPanel
-        ref={ref}
-        open
-        sessionId="session-a"
-        sessionKey="session-a"
-        activity={buildSessionActivity([])}
-        onClose={() => {}}
-        onAutoOpen={() => {}}
-      />,
+      <QuizFollowupProvider>
+        <SessionViewerPanel
+          ref={ref}
+          open
+          sessionId="session-a"
+          sessionKey="session-a"
+          activity={buildSessionActivity([])}
+          onClose={() => {}}
+          onAutoOpen={() => {}}
+        />
+      </QuizFollowupProvider>,
     );
 
     act(() => ref.current?.openQuizFollowupTab(followupContext()));
-    const inline = await screen.findByLabelText("Probe editor");
-    fireEvent.change(inline, { target: { value: "draft in the follow-up" } });
-    await waitFor(() =>
-      expect(screen.getByRole("dialog", { name: "Viewer panel" })).toHaveAttribute(
-        "data-open",
-        "true",
-      ),
-    );
+    await waitForPanelOpen();
+    const panel = screen.getByRole("dialog", { name: "Viewer panel" });
+    const inline = await editorIn(panel);
+    replaceComposerText(inline, "draft in the follow-up");
 
-    fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Expand editor" }));
     expect(
       screen.getByRole("button", { name: "Compose" }),
     ).toHaveAttribute("aria-pressed", "true");
-    expect(await screen.findByLabelText("Probe compose")).toHaveValue(
-      "draft in the follow-up",
-    );
+    const host = await composeHost();
+    const expanded = await editorIn(host);
+    expect(composerText(expanded)).toBe("draft in the follow-up");
     // The tab body stays mounted behind the Compose tab, so its state (and
     // the caret that belongs to it) survives the round trip.
-    expect(inline.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(panel.querySelector('[aria-hidden="true"]')).not.toBeNull();
 
     act(() => ref.current?.closeComposeTab());
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Compose" })).not.toBeInTheDocument(),
     );
-    expect(screen.getByLabelText("Probe editor")).toHaveValue(
-      "draft in the follow-up",
-    );
+    const restored = await editorIn(panel);
+    expect(composerText(restored)).toBe("draft in the follow-up");
   });
 
   it("closes the Compose tab when its follow-up tab closes from the tab bar", async () => {
     const ref = createRef<SessionViewerPanelHandle>();
     render(
-      <SessionViewerPanel
-        ref={ref}
-        open
-        sessionId="session-a"
-        sessionKey="session-a"
-        activity={buildSessionActivity([])}
-        onClose={() => {}}
-        onAutoOpen={() => {}}
-      />,
+      <QuizFollowupProvider>
+        <SessionViewerPanel
+          ref={ref}
+          open
+          sessionId="session-a"
+          sessionKey="session-a"
+          activity={buildSessionActivity([])}
+          onClose={() => {}}
+          onAutoOpen={() => {}}
+        />
+      </QuizFollowupProvider>,
     );
 
     act(() => ref.current?.openQuizFollowupTab(followupContext()));
-    await screen.findByLabelText("Probe editor");
     await waitForPanelOpen();
-    fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
-    await screen.findByLabelText("Probe compose");
+    const panel = screen.getByRole("dialog", { name: "Viewer panel" });
+    await editorIn(panel);
+    fireEvent.click(within(panel).getByRole("button", { name: "Expand editor" }));
+    await editorIn(await composeHost());
     expect(
       screen.getByRole("button", { name: "Compose" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -302,7 +284,7 @@ describe("follow-up composer Compose tab", () => {
         screen.queryByRole("button", { name: "Compose" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.queryByLabelText("Probe compose")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-compose-tab-host]")).toBeNull();
     expect(screen.getByRole("button", { name: "Activity" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -312,15 +294,17 @@ describe("follow-up composer Compose tab", () => {
   it("closes the Compose tab when closeSideChatThread closes its underlay", async () => {
     const ref = createRef<SessionViewerPanelHandle>();
     render(
-      <SessionViewerPanel
-        ref={ref}
-        open
-        sessionId="session-a"
-        sessionKey="session-a"
-        activity={buildSessionActivity([])}
-        onClose={() => {}}
-        onAutoOpen={() => {}}
-      />,
+      <QuizFollowupProvider>
+        <SessionViewerPanel
+          ref={ref}
+          open
+          sessionId="session-a"
+          sessionKey="session-a"
+          activity={buildSessionActivity([])}
+          onClose={() => {}}
+          onAutoOpen={() => {}}
+        />
+      </QuizFollowupProvider>,
     );
 
     const thread: SessionSummary = {
@@ -334,10 +318,11 @@ describe("follow-up composer Compose tab", () => {
       preferences: { parent_session_id: "session-a" },
     };
     act(() => ref.current?.openSideChatThread(thread));
-    await screen.findByLabelText("Probe editor");
     await waitForPanelOpen();
-    fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
-    await screen.findByLabelText("Probe compose");
+    const panel = screen.getByRole("dialog", { name: "Viewer panel" });
+    await editorIn(panel);
+    fireEvent.click(within(panel).getByRole("button", { name: "Expand editor" }));
+    await editorIn(await composeHost());
     expect(
       screen.getByRole("button", { name: "Compose" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -349,7 +334,7 @@ describe("follow-up composer Compose tab", () => {
         screen.queryByRole("button", { name: "Compose" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.queryByLabelText("Probe compose")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-compose-tab-host]")).toBeNull();
     expect(screen.getByRole("button", { name: "Activity" })).toHaveAttribute(
       "aria-pressed",
       "true",

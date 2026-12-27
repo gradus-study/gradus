@@ -1,5 +1,4 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-
 import { createRef, useRef, useState, type RefObject } from "react";
 import {
   act,
@@ -13,16 +12,19 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  composeOwnerForQuestion,
   noComposeTab,
-  useComposeTab,
   type ComposeTabState,
 } from "@/components/chat/home/ComposeTabContext";
 import { ComposerInput } from "@/components/chat/home/ComposerInput";
 import SessionViewerPanel, {
   type SessionViewerPanelHandle,
 } from "@/components/chat/home/SessionViewerPanel";
-import type { QuizFollowupTabContext } from "@/context/QuizFollowupContext";
+import {
+  QuizFollowupProvider,
+  type QuizFollowupTabContext,
+} from "@/context/QuizFollowupContext";
+import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import { buildSessionActivity } from "@/lib/session-activity";
 import {
   composerText,
@@ -30,33 +32,41 @@ import {
   replaceComposerText,
   waitForEditor,
 } from "./helpers/composer-editor";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
+initI18n("en");
 
-vi.mock("@/components/tasks/TaskPanelSection", () => ({
-  default: () => null,
-}));
-
-const device = vi.hoisted(() => ({ isMobile: false }));
-
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: device.isMobile ? "mobile" : "desktop",
-    isMobile: device.isMobile,
-    isTablet: false,
-    isDesktop: !device.isMobile,
-    isCompact: device.isMobile,
+// Controllable matchMedia so real `useDevice()` switches between mobile and desktop.
+const viewport = { isMobile: false };
+const mediaListeners = new Set<() => void>();
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  writable: true,
+  value: (query: string) => ({
+    media: query,
+    get matches() {
+      if (query.includes("max-width")) return viewport.isMobile;
+      if (query.includes("min-width")) return !viewport.isMobile;
+      return false;
+    },
+    onchange: null,
+    addEventListener: (_event: string, listener: () => void) => {
+      mediaListeners.add(listener);
+    },
+    removeEventListener: (_event: string, listener: () => void) => {
+      mediaListeners.delete(listener);
+    },
+    addListener: (listener: () => void) => mediaListeners.add(listener),
+    removeListener: (listener: () => void) => mediaListeners.delete(listener),
+    dispatchEvent: () => true,
   }),
-}));
+});
 
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listSessionThreads: vi.fn(async () => []),
-}));
+function setMobileViewport(mobile: boolean) {
+  viewport.isMobile = mobile;
+  for (const listener of mediaListeners) listener();
+}
 
-const sent = vi.hoisted(() => ({ main: vi.fn(), followup: vi.fn() }));
 const originalVisualViewport = Object.getOwnPropertyDescriptor(
   window,
   "visualViewport",
@@ -69,69 +79,6 @@ function setVisualViewport(inset: number) {
   });
 }
 
-/** The follow-up tab's real composer, wired the way FollowupChatComposer
- *  wires it: its identity and the panel's Compose tab come from the tab. */
-vi.mock("@/components/quiz/QuizFollowupTabBody", async () => {
-  const React = await import("react");
-  const { ComposerInput: Input } = await import(
-    "@/components/chat/home/ComposerInput"
-  );
-  const { composeOwnerForQuestion: ownerFor, useComposeTab: useTab } =
-    await import("@/components/chat/home/ComposeTabContext");
-  const counts = {
-    attachments: 0,
-    knowledge: 0,
-    chatHistory: 0,
-    myAgents: 0,
-
-
-    questionBank: 0,
-    persona: 0,
-  };
-
-  function FollowupProbe({ context }: { context: QuizFollowupTabContext }) {
-    const compose = useTab();
-    const owner = ownerFor(context.questionKey);
-    const state = React.useMemo(
-      () =>
-        compose
-          ? {
-              open: compose.open,
-              owner: compose.owner,
-              active: compose.active,
-            }
-          : { open: false, owner: null, active: false },
-      [compose],
-    );
-    return (
-      <Input
-        textareaRef={React.createRef<HTMLElement>()}
-        canSendEmpty={false}
-        onSend={sent.followup}
-        onInputChange={() => {}}
-        onPaste={() => {}}
-        selectedCounts={counts}
-        knowledgeAvailable={false}
-        personaAvailable={false}
-        onSelectAttach={() => {}}
-
-        onSelectHistoryPicker={() => {}}
-        onSelectQuestionBankPicker={() => {}}
-        onSelectPersonaPicker={() => {}}
-        draftSessionId={`followup:${context.questionKey}`}
-        composeTab={state}
-        composeOwner={owner}
-        composeTabHost={compose?.host ?? null}
-        onOpenComposeTab={
-          compose ? () => compose.openComposeTab(owner) : undefined
-        }
-        onCloseComposeTab={compose?.closeComposeTab}
-      />
-    );
-  }
-  return { default: FollowupProbe };
-});
-
 interface HarnessProps {
   viewerRef: RefObject<SessionViewerPanelHandle | null>;
 }
@@ -141,8 +88,6 @@ const mainCounts = {
   knowledge: 0,
   chatHistory: 0,
   myAgents: 0,
-
-
   questionBank: 0,
   persona: 0,
 };
@@ -206,19 +151,18 @@ function Harness({ viewerRef }: HarnessProps) {
   };
 
   return (
-    <>
+    <QuizFollowupProvider>
       <div data-testid="main-composer">
         <ComposerInput
           textareaRef={textareaRef}
           canSendEmpty={false}
-          onSend={sent.main}
+          onSend={() => {}}
           onInputChange={() => {}}
           onPaste={() => {}}
           selectedCounts={mainCounts}
           knowledgeAvailable={false}
           personaAvailable={false}
           onSelectAttach={() => {}}
-
           onSelectHistoryPicker={() => {}}
           onSelectQuestionBankPicker={() => {}}
           onSelectPersonaPicker={() => {}}
@@ -241,7 +185,7 @@ function Harness({ viewerRef }: HarnessProps) {
         onComposeTabStateChange={setComposeTab}
         composeTabHostRef={setHost}
       />
-    </>
+    </QuizFollowupProvider>
   );
 }
 
@@ -294,20 +238,38 @@ async function composeHost(): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
-  device.isMobile = false;
+  setMobileViewport(false);
   window.localStorage.clear();
+  invalidateAuthStatusCache();
+  stubFetch((req) => {
+    if (req.pathname === "/api/auth/status" && req.method === "GET") {
+      return jsonResponse({ enabled: false, authenticated: true, user_id: "u1" });
+    }
+    if (/^\/api\/sessions\/[^/]+\/threads$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse({ threads: [] });
+    }
+    if (req.pathname === "/api/knowledge/bases" && req.method === "GET") {
+      return jsonResponse({ knowledge_bases: [] });
+    }
+    if (req.pathname === "/api/llm/options" && req.method === "GET") {
+      return jsonResponse({ options: [] });
+    }
+    if (req.pathname === "/api/settings/subagents" && req.method === "GET") {
+      return jsonResponse({ subagents: [] });
+    }
+    return undefined;
+  });
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   if (originalVisualViewport) {
     Object.defineProperty(window, "visualViewport", originalVisualViewport);
   } else {
     Reflect.deleteProperty(window, "visualViewport");
   }
-  sent.main.mockClear();
-  sent.followup.mockClear();
   window.localStorage.clear();
 });
 
@@ -386,7 +348,7 @@ describe("Compose tab ownership", () => {
   ])(
     "closing Compose: mobile=$mobile inset=$inset returns focus=$focuses",
     async ({ mobile, inset, focuses }) => {
-      device.isMobile = mobile;
+      setMobileViewport(mobile);
       render(<FocusHarness />);
       const mainContainer = screen.getByTestId("main-composer");
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));

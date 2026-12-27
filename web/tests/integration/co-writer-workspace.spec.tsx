@@ -1,26 +1,109 @@
 // Modified by the Gradus project, 2026.
-import fs from "node:fs";
-import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { initI18n } from "@/i18n/init";
 
-const source = (relative: string) =>
-  fs.readFileSync(path.resolve(process.cwd(), relative), "utf8");
+initI18n("en");
 
-describe("co-writer workspace boundaries", () => {
-  it("keeps the dynamic route as composition only", () => {
-    const route = source("app/(workspace)/co-writer/[docId]/page.tsx");
-    expect(route).toMatch(/<NoteWorkspace[^>]*docId=/);
-    expect(route).not.toMatch(/apiFetch|localStorage|useState|useEffect/);
-    expect(route.split("\n").length).toBeLessThan(20);
-  });
+const routeState = vi.hoisted(() => ({
+  docId: "doc-alpha" as string | string[],
+  push: vi.fn(),
+}));
 
-  it("uses revisioned Markdown and scoped recovery", () => {
-    const workspace = source("features/notes/components/NoteWorkspace.tsx");
-    expect(workspace).toMatch(/MarkdownEditor/);
-    expect(workspace).toMatch(/content: snapshot.content/);
-    expect(workspace).not.toMatch(/reviewSuggestion|BlockNote|note_generation|note_document_id/);
-    expect(workspace).toMatch(/expected_revision/);
-    expect(workspace).toMatch(/persistDraft/);
-    expect(workspace).not.toMatch(/\.localStorage\.(?:getItem|setItem|removeItem)/);
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ docId: routeState.docId }),
+  useRouter: () => ({ push: routeState.push }),
+}));
+
+vi.mock("@/components/editor/MarkdownEditor", () => ({
+  MarkdownEditor: ({
+    value,
+    onChange,
+    ariaLabel,
+  }: {
+    value: string;
+    onChange: (value: string) => void;
+    ariaLabel: string;
+  }) => (
+    <textarea
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+
+import CoWriterPage from "@/app/(workspace)/co-writer/[docId]/page";
+
+const DOCS: Record<string, { id: string; title: string; content: string; revision: number }> = {
+  "doc-alpha": { id: "doc-alpha", title: "Linear Algebra", content: "Basis vectors", revision: 1 },
+  "doc-beta": { id: "doc-beta", title: "Calculus", content: "Limits and continuity", revision: 2 },
+};
+
+beforeEach(() => {
+  routeState.docId = "doc-alpha";
+  routeState.push.mockReset();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/auth/status")) {
+        return Response.json({ enabled: false, authenticated: false });
+      }
+      if (url.includes("/backlinks")) {
+        return Response.json({ pages: [] });
+      }
+      const match = url.match(/\/api\/documents\/([^/?]+)/);
+      if (match && DOCS[match[1]]) {
+        const doc = DOCS[match[1]];
+        return Response.json({
+          ...doc,
+          parent_id: null,
+          icon: "",
+          cover: "",
+          pinned: false,
+          created_at: 1,
+          updated_at: 1,
+        });
+      }
+      if (url.includes("/api/documents")) {
+        return Response.json({
+          documents: Object.values(DOCS).map((doc) => ({
+            ...doc,
+            preview: doc.content,
+            parent_id: null,
+            icon: "",
+            cover: "",
+            pinned: false,
+            created_at: 1,
+            updated_at: 1,
+          })),
+        });
+      }
+      return Response.json({});
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("co-writer route integration", () => {
+  it("loads the document named by the route param and remounts on docId changes", async () => {
+    const { rerender } = render(<CoWriterPage />);
+    const editor = (await screen.findByRole("textbox", {
+      name: "Note content",
+    })) as HTMLTextAreaElement;
+    expect(editor.value).toBe("Basis vectors");
+
+    routeState.docId = ["doc-beta"];
+    rerender(<CoWriterPage />);
+    await waitFor(() => {
+      const updated = screen.getByRole("textbox", {
+        name: "Note content",
+      }) as HTMLTextAreaElement;
+      expect(updated.value).toBe("Limits and continuity");
+    });
   });
 });

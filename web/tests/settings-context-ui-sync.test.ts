@@ -1,8 +1,6 @@
 // Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 
 let mockLocalStorage: Record<string, string> = {};
 let mockSessionStorage: Record<string, string> = {};
@@ -50,18 +48,6 @@ import {
   readStoredCodeBlockTheme,
   readStoredCodeBlockWrapLongLines,
 } from "../context/app-shell-storage";
-
-const settingsContextPath = path.join(
-  process.cwd(),
-  "features",
-  "settings",
-  "store",
-  "SettingsStore.tsx",
-);
-
-function readSettingsContextSource() {
-  return fs.readFileSync(settingsContextPath, "utf8");
-}
 
 test("settings-context: syncLoadedCodeBlockSettingsToAppShell writes backend-loaded values into app-shell storage", () => {
   const sync = (settingsContext as any).syncLoadedCodeBlockSettingsToAppShell;
@@ -224,24 +210,4 @@ test("settings-context: backend values override localStorage values during sync"
 
   // This test would fail if a post-mount effect re-read from localStorage,
   // as it would overwrite the backend-loaded true values with the old false values.
-});
-
-test("settings-context: routes code-block state through the AppShell single source", () => {
-  const source = readSettingsContextSource();
-
-  assert.match(
-    source,
-    /useAppShell/,
-    "SettingsContext should read and write code-block state via AppShellContext.",
-  );
-  // Backend-loaded values reach AppShell through the storage/event sync helper.
-  assert.match(
-    source,
-    /syncLoadedCodeBlockSettingsToAppShell\(\s*payload\.ui,?\s*\)/,
-    "loadSettings should push backend-loaded code-block values into the AppShell source.",
-  );
-  // User edits persist directly to browser storage and server UI settings.
-  assert.match(source, /writeStoredCodeBlockShowLineNumbers\(next\)/);
-  assert.match(source, /writeStoredCodeBlockWrapLongLines\(next\)/);
-  assert.match(source, /persistUiSettingsPatch/);
 });

@@ -97,10 +97,12 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 给界面用的接口 | `python scripts/export_frontend_contracts.py`，再 `npm --prefix web run contracts:generate`，提交生成的文件 |
 | `contracts/` 里的接口 | 在主人那边改代码，再运行 `python scripts/export_contracts.py`（讲解的在 `tutor/` 下运行） |
 | 界面 | 在 `web/` 下 `npm run check:fast`；`npm run check` 另外构建并检查页面体积 |
+| 学生离不了的流程（登录、提问、停止、断线、读书） | `bash .github/scripts/browser-tests.sh <输出目录>`：在本机起整套程序和假模型，用浏览器跑。先装好 `requirements/tutor-dev.txt`，再在 `web/` 里运行 `npx playwright install chromium webkit`。不在 CI 里跑的浏览器测试和原因写在 `web/tests/not-in-ci.json` |
 | 讲解 | 见 [tutor/README.md](../tutor/README.md#测试) |
 | 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
 | 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing`。CI 会连另两个仓库一起查，本机要查全，把它们克隆到 `repos/`，再去掉这个参数 |
 | CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
+| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
 
 - 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。

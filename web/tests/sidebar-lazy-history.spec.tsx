@@ -1,22 +1,20 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initI18n } from "@/i18n/init";
+import AppShell from "@/components/layout/AppShell";
 import { SidebarShell } from "@/components/sidebar/SidebarShell";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { invalidateClientCache } from "@/lib/client-cache";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 
-const fixture = vi.hoisted(() => ({ push: vi.fn(), close: vi.fn() }));
+initI18n("en");
 
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    enabled: false,
-    authenticated: false,
-    isAdmin: false,
-    userId: null,
-    statusAvailable: true,
-    loading: false,
-  }),
-}));
-
-vi.mock("@/hooks/useChatWorkspaces", () => ({ useChatWorkspaces: () => ({ workspaces: [], error: "" }) }));
+const fixture = vi.hoisted(() => ({ push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -24,48 +22,61 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: fixture.push }),
 }));
 vi.mock("next/image", () => ({ default: () => null }));
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
-}));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({
-    sidebarCollapsed: false,
-    setSidebarCollapsed: vi.fn(),
-  }),
-}));
-vi.mock("@/components/layout/AppShell", () => ({
-  useSidebarDrawer: () => ({ close: fixture.close }),
-}));
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({ isMobile: false }),
-}));
+
+beforeEach(() => {
+  fixture.push.mockReset();
+  invalidateAuthStatusCache();
+  invalidateClientCache("");
+  window.history.replaceState({}, "", "/co-writer?dt_workspace=");
+  stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: false, authenticated: false });
+    }
+    if (request.pathname === "/api/settings/workspace/registrations") {
+      return jsonResponse({ workspaces: [] });
+    }
+    return undefined;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 it("loads conversation history while navigation remains usable, then preserves session actions", async () => {
   const onSelect = vi.fn();
   const onRename = vi.fn();
   const onOrganize = vi.fn();
   const { container } = render(
-    <SidebarShell
-      showSessions
-      sessions={[
-        {
-          id: "session-1",
-          session_id: "session-1",
-          title: "Retained session",
-          created_at: 1,
-          updated_at: 1,
-          message_count: 1,
-          last_message: "Hello",
-        },
-      ]}
-      onSelectSession={onSelect}
-      onRenameSession={onRename}
-      onDeleteSession={vi.fn()}
-      onOrganizeSession={onOrganize}
-    />,
+    <AppShellTestProvider>
+      <AppShell
+        sidebar={
+          <SidebarShell
+            showSessions
+            sessions={[
+              {
+                id: "session-1",
+                session_id: "session-1",
+                title: "Retained session",
+                created_at: 1,
+                updated_at: 1,
+                message_count: 1,
+                last_message: "Hello",
+              },
+            ]}
+            onSelectSession={onSelect}
+            onRenameSession={onRename}
+            onDeleteSession={vi.fn()}
+            onOrganizeSession={onOrganize}
+          />
+        }
+      >
+        <div />
+      </AppShell>
+    </AppShellTestProvider>,
   );
   expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Notebook workspace" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Notebook" })).toHaveAttribute(
     "href",
     "/co-writer",
   );
@@ -73,10 +84,10 @@ it("loads conversation history while navigation remains usable, then preserves s
   const history = await screen.findByText("Retained session");
   const scroller = history.closest(".overflow-y-auto");
   expect(scroller).toContainElement(
-    screen.getByRole("link", { name: "Notebook workspace" }),
+    screen.getByRole("link", { name: "Notebook" }),
   );
   expect(scroller).not.toContainElement(
-    screen.getByRole("tab", { name: "navigation.home" }),
+    screen.getByRole("tab", { name: "Home" }),
   );
   // Settings lives in the header's workspace menu, outside the history scroller.
   fireEvent.click(screen.getByRole("button", { name: /General workspace/ }));
@@ -84,9 +95,13 @@ it("loads conversation history while navigation remains usable, then preserves s
     screen.getByRole("menuitem", { name: "Settings" }),
   );
 
+  const navToggle = screen.getByRole("button", { name: "Open navigation" });
+  fireEvent.click(navToggle);
+  expect(navToggle).toHaveAttribute("aria-expanded", "true");
+
   fireEvent.click(await screen.findByText("Retained session"));
   expect(onSelect).toHaveBeenCalledWith("session-1");
-  expect(fixture.close).toHaveBeenCalled();
+  expect(navToggle).toHaveAttribute("aria-expanded", "false");
   expect(container.querySelector('[aria-busy="true"]')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Conversation actions" }));
@@ -103,7 +118,7 @@ it("loads conversation history while navigation remains usable, then preserves s
   expect(onRename).toHaveBeenCalledWith("session-1", "Renamed session");
 });
 
-it("keeps Home pinned even when a previous layout folded it into More", () => {
+it("keeps Home pinned even when a previous layout folded it into More", async () => {
   localStorage.setItem(
     "deeptutor.sidebar.navLayout",
     JSON.stringify({
@@ -111,16 +126,26 @@ it("keeps Home pinned even when a previous layout folded it into More", () => {
       collapsed: ["/chat"],
     }),
   );
-  render(<SidebarShell />);
-  expect(screen.getAllByRole("tab", { name: "navigation.home" })).toHaveLength(1);
+  render(
+    <AppShellTestProvider>
+      <SidebarShell />
+    </AppShellTestProvider>,
+  );
+  await act(async () => {});
+  expect(screen.getAllByRole("tab", { name: "Home" })).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Arrange Home" })).toBeNull();
-  fireEvent.click(screen.getByRole("link", { name: "navigation.newChat" }));
+  fireEvent.click(screen.getByRole("link", { name: "New conversation" }));
   // The new chat stays in the tab's workspace (General here).
   expect(fixture.push).toHaveBeenCalledWith("/chat?dt_workspace=");
 });
 
-it("resizes with the keyboard, persists across mounts, and resets on double click", () => {
-  const first = render(<SidebarShell />);
+it("resizes with the keyboard, persists across mounts, and resets on double click", async () => {
+  const first = render(
+    <AppShellTestProvider>
+      <SidebarShell />
+    </AppShellTestProvider>,
+  );
+  await act(async () => {});
   const handle = screen.getByRole("separator", { name: "Resize sidebar" });
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(handle).toHaveAttribute("aria-valuenow", "282");
@@ -130,7 +155,12 @@ it("resizes with the keyboard, persists across mounts, and resets on double clic
       .style.getPropertyValue("--sidebar-width"),
   ).toBe("282px");
   first.unmount();
-  render(<SidebarShell />);
+  render(
+    <AppShellTestProvider>
+      <SidebarShell />
+    </AppShellTestProvider>,
+  );
+  await act(async () => {});
   const restored = screen.getByRole("separator", { name: "Resize sidebar" });
   expect(restored).toHaveAttribute("aria-valuenow", "282");
   fireEvent.keyDown(restored, { key: "Home" });

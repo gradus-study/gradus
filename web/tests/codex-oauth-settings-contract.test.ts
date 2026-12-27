@@ -8,49 +8,37 @@ import { createInstance } from "i18next";
 import {
   CODEX_MANAGED_BY,
   isBoundManagedCodexProfile,
+  isCodexOAuthProfile,
+  isManagedCodexProfile,
 } from "../components/settings/codex-profile";
 
-const ADD_DIALOG = path.resolve(
-  process.cwd(),
-  "components/settings/admin/AddProviderDialog.tsx",
-);
-const ADMIN_MODELS = path.resolve(
-  process.cwd(),
-  "components/settings/admin/AdminModelsWorkspace.tsx",
-);
-const MODELS = path.resolve(
-  process.cwd(),
-  "components/settings/ModelsWorkspace.tsx",
-);
-const CARD = path.resolve(
-  process.cwd(),
-  "components/settings/CodexOAuthCard.tsx",
-);
-const CLIENT = path.resolve(process.cwd(), "lib/codex-oauth.ts");
-const HELPER = path.resolve(
-  process.cwd(),
-  "components/settings/codex-profile.ts",
-);
 const EN = path.resolve(process.cwd(), "locales/en/app.json");
 const ZH = path.resolve(process.cwd(), "locales/zh/app.json");
 
-test("Codex OAuth profile renders the OAuth card from provider metadata", () => {
-  const source = readFileSync(ADD_DIALOG, "utf8");
-
-  assert.match(source, /auth_mode === "oauth"/);
-  assert.match(source, /<CodexOAuthCard/);
-  assert.match(readFileSync(HELPER, "utf8"), /auth_mode === "oauth"/);
-});
-
-test("the Codex profile predicates live in one place", () => {
-  const models = readFileSync(MODELS, "utf8");
-  const adminModels = readFileSync(ADMIN_MODELS, "utf8");
-
-  assert.equal(models.includes('=== "openai_codex_oauth"'), false);
-  assert.equal(adminModels.includes('=== "openai_codex_oauth"'), false);
-  assert.match(
-    readFileSync(HELPER, "utf8"),
-    /CODEX_MANAGED_BY = "openai_codex_oauth"/,
+test("Codex OAuth profile predicate recognizes oauth metadata and managed profiles", () => {
+  assert.equal(CODEX_MANAGED_BY, "openai_codex_oauth");
+  assert.equal(isManagedCodexProfile({ managed_by: CODEX_MANAGED_BY }), true);
+  assert.equal(isManagedCodexProfile({ managed_by: "other" }), false);
+  assert.equal(
+    isCodexOAuthProfile("llm", "openai_codex", { auth_mode: "oauth" }, null),
+    true,
+  );
+  assert.equal(
+    isCodexOAuthProfile(
+      "llm",
+      "openai_codex",
+      undefined,
+      { managed_by: CODEX_MANAGED_BY },
+    ),
+    true,
+  );
+  assert.equal(
+    isCodexOAuthProfile("llm", "openai_codex", { auth_mode: "api_key" }, null),
+    false,
+  );
+  assert.equal(
+    isCodexOAuthProfile("tts", "openai_codex", { auth_mode: "oauth" }, null),
+    false,
   );
 });
 
@@ -66,29 +54,13 @@ test("managed Codex reasoning predicates check the current account binding", () 
     isBoundManagedCodexProfile({ managed_by: CODEX_MANAGED_BY }),
     false,
   );
-  assert.match(readFileSync(HELPER, "utf8"), /codex_account_binding/);
-});
-
-test("managed Codex profiles expose only provider-supported reasoning effort", () => {
-  const models = readFileSync(MODELS, "utf8");
-  const adminModels = readFileSync(ADMIN_MODELS, "utf8");
-
-  assert.match(models, /codex_supported_reasoning_levels/);
-  assert.match(adminModels, /codex_supported_reasoning_levels/);
-});
-
-test("ordinary users can edit only their owner-scoped Codex reasoning overrides", () => {
-  const card = readFileSync(CARD, "utf8");
-  const client = readFileSync(CLIENT, "utf8");
-
-  assert.match(client, /models: CodexReasoningModel\[\]/);
-  assert.match(card, /catalogEditable === false/);
-  assert.match(card, /status\.models\.map\(\(model\)/);
-  assert.match(
-    card,
-    /reasoningEffortOptionsFromSupportedLevels\(\s*model\.supported_reasoning_levels/,
+  assert.equal(
+    isBoundManagedCodexProfile({
+      managed_by: CODEX_MANAGED_BY,
+      codex_account_binding: "   ",
+    }),
+    false,
   );
-  assert.match(card, /setCodexReasoningEffort\(/);
 });
 
 test("Codex OAuth copy stays in sync across locales", () => {

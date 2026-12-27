@@ -71,6 +71,14 @@ def casdoor_kbs(explicit_account, synthetic_casdoor):
 
 
 @pytest.fixture
+def libraries(synthetic_casdoor, mu_isolated_root):
+    """Real libraries, and grants of them to accounts that the test can take back."""
+    from tests._support.libraries import Libraries
+
+    return Libraries()
+
+
+@pytest.fixture
 def casdoor_models(synthetic_casdoor, mu_isolated_root):
     """Publish the model metadata a test explicitly authorizes through Casdoor."""
     import json
@@ -91,6 +99,16 @@ def _fresh_jev_cooldowns(monkeypatch):
     from deeptutor.services.jev import cooldown
 
     monkeypatch.setattr(cooldown, "_SHARED", {})
+
+
+@pytest.fixture(autouse=True)
+def _own_event_bus(monkeypatch):
+    """The bus belongs to the event loop it first ran in, and every test has a loop of its own."""
+    from deeptutor.events import event_bus
+
+    monkeypatch.setattr(event_bus, "_event_bus", None)
+    monkeypatch.setattr(event_bus.EventBus, "_instance", None)
+    monkeypatch.setattr(event_bus.EventBus, "_initialized", False)
 
 
 @pytest.fixture(autouse=True)

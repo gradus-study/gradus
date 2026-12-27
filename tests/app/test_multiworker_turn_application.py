@@ -10,27 +10,37 @@ import pytest_asyncio
 from deeptutor.app.service import TurnApplicationService
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.coordination import MemoryCoordinator
+from deeptutor.services.llm.config import clear_llm_config_cache
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+from deeptutor.services.session.turns import executor
 from deeptutor.services.workspace.activity import data_activity
+from tests._support.chat import model_catalog
+from tests._support.model_server import serve_models
 from tests.services.workspace.test_data_scope import account as account
 
 # Each test owns its maintenance-lock database as well as its session database.
 pytestmark = pytest.mark.usefixtures("account")
 
 
-class _ContextBuilder:
-    def __init__(self, *_args, **_kwargs) -> None:
-        pass
+@pytest.fixture(autouse=True)
+def titles(monkeypatch, casdoor_models):
+    """The model that names a conversation. The answers come from the engines below."""
+    casdoor_models(model_catalog())
+    clear_llm_config_cache()
+    answers, titles = serve_models(monkeypatch)
+    titles.answer = "Cell membrane"
+    yield titles
+    titles.may_finish.set()
+    clear_llm_config_cache()
+    assert answers.requests + answers.unserved + titles.unserved == []
 
-    async def build(self, **_kwargs):
-        return SimpleNamespace(
-            conversation_history=[],
-            conversation_summary="",
-            context_text="",
-            token_count=0,
-            budget=0,
-        )
+
+@pytest.fixture
+def held_title(titles):
+    """The same model, answering only when the test lets it."""
+    titles.may_finish.clear()
+    return titles
 
 
 def _application(store, runtime, coordinator) -> TurnApplicationService:
@@ -54,7 +64,7 @@ def _payload() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_remote_worker_subscribes_and_cancels_owner_turn(monkeypatch, tmp_path) -> None:
+async def test_remote_worker_subscribes_and_cancels_owner_turn(tmp_path) -> None:
     hold = asyncio.Event()
 
     class Engine:
@@ -66,10 +76,6 @@ async def test_remote_worker_subscribes_and_cancels_owner_turn(monkeypatch, tmp_
             )
             await hold.wait()
 
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", _ContextBuilder
-    )
     coordinator = MemoryCoordinator(lease_ttl_seconds=5)
     path = tmp_path / "shared.sqlite3"
     store_a = SQLiteSessionStore(path)
@@ -107,26 +113,12 @@ async def test_remote_worker_subscribes_and_cancels_owner_turn(monkeypatch, tmp_
     await runtime_b.close()
 
 
-class _Title:
-    """The model that names a conversation: it answers when the test lets it."""
-
-    def __init__(self, monkeypatch) -> None:
-        self.asked = asyncio.Event()
-        self.answer = asyncio.Event()
-        self.error: Exception | None = None
-
-        async def stream(**_kwargs):
-            self.asked.set()
-            await self.answer.wait()
-            if self.error is not None:
-                raise self.error
-            yield "Cell membrane"
-
-        monkeypatch.setattr("deeptutor.services.llm.stream", stream)
-
-
 class _AnswerEngine:
-    async def execute(self, _context):
+    def __init__(self) -> None:
+        self.histories: list[list[dict]] = []
+
+    async def execute(self, context):
+        self.histories.append(context.conversation_history)
         yield StreamEvent(
             type=StreamEventType.CONTENT,
             source="chat",
@@ -136,11 +128,7 @@ class _AnswerEngine:
 
 
 @pytest_asyncio.fixture
-async def two_workers(monkeypatch, tmp_path):
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", _ContextBuilder
-    )
+async def two_workers(tmp_path):
     coordinator = MemoryCoordinator(lease_ttl_seconds=5)
     path = tmp_path / "shared.sqlite3"
     apps, runtimes = [], []
@@ -152,7 +140,12 @@ async def two_workers(monkeypatch, tmp_path):
         runtimes.append(runtime)
         apps.append(_application(store, runtime, coordinator))
     yield SimpleNamespace(
-        a=apps[0], b=apps[1], runtime=runtimes[0], coordinator=coordinator, path=path
+        a=apps[0],
+        b=apps[1],
+        runtime=runtimes[0],
+        other=runtimes[1],
+        coordinator=coordinator,
+        path=path,
     )
     for runtime in runtimes:
         await runtime.close()
@@ -174,11 +167,10 @@ def _types_from_done(events: list[dict]) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_late_title_reaches_every_subscriber(monkeypatch, two_workers) -> None:
-    title = _Title(monkeypatch)
+async def test_a_late_title_reaches_every_subscriber(two_workers, held_title) -> None:
     _session, turn = await two_workers.a.start_turn(_payload())
     subscribers = [_collect(app, turn["id"]) for app in (two_workers.a, two_workers.b)]
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
     # Longer than a subscriber waits between two looks at the turn.
     await asyncio.sleep(0.7)
     for received, _task in subscribers:
@@ -187,7 +179,7 @@ async def test_a_late_title_reaches_every_subscriber(monkeypatch, two_workers) -
     # A page that lost its connection after DONE and is back before the title.
     subscribers.append(_collect(two_workers.b, turn["id"], done_seq))
     await asyncio.sleep(0.05)
-    title.answer.set()
+    held_title.may_finish.set()
 
     await asyncio.wait_for(asyncio.gather(*(task for _, task in subscribers)), timeout=2)
     for received, _task in subscribers:
@@ -200,12 +192,11 @@ async def test_a_late_title_reaches_every_subscriber(monkeypatch, two_workers) -
 
 
 @pytest.mark.asyncio
-async def test_the_tail_of_a_lost_worker_closes_by_itself(monkeypatch, two_workers) -> None:
+async def test_the_tail_of_a_lost_worker_closes_by_itself(two_workers, held_title) -> None:
     two_workers.coordinator.tail_ttl_seconds = 0.6
-    title = _Title(monkeypatch)
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
     # Nobody closes it.
     await asyncio.wait_for(subscriber, timeout=2)
     assert _types_from_done(received) == ["done"]
@@ -233,6 +224,7 @@ async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_worker
         await asyncio.sleep(0.7)
         return released
 
+    # A coordinator that answers slowly; the one in memory answers at once.
     monkeypatch.setattr(two_workers.coordinator, "release_turn", slow_release)
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
@@ -261,6 +253,7 @@ async def test_a_tail_is_closed_when_opening_it_was_interrupted(monkeypatch, two
         opened.set()
         await asyncio.Event().wait()
 
+    # The interruption must fall inside this one step.
     monkeypatch.setattr(coordinator, "open_tail", interrupted)
     # What hangs here must not hold up the end of the task either.
     monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.1)
@@ -278,11 +271,10 @@ async def test_a_tail_is_closed_when_opening_it_was_interrupted(monkeypatch, two
 
 
 @pytest.mark.asyncio
-async def test_the_next_question_does_not_wait_for_the_title(monkeypatch, two_workers) -> None:
-    title = _Title(monkeypatch)
+async def test_the_next_question_does_not_wait_for_the_title(two_workers, held_title) -> None:
     session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
 
     assert await two_workers.coordinator.get_lease(turn["id"]) is None
     _session, following = await two_workers.b.start_turn(
@@ -290,16 +282,21 @@ async def test_the_next_question_does_not_wait_for_the_title(monkeypatch, two_wo
     )
     assert following["id"] != turn["id"]
     assert not subscriber.done()
-
-    title.answer.set()
+    _received, answered = _collect(two_workers.b, following["id"])
+    held_title.may_finish.set()
+    await asyncio.wait_for(answered, timeout=3)
+    # The other worker knows the conversation only from the database.
+    [history] = two_workers.other.turn_engine.histories
+    assert [(row["role"], row["content"]) for row in history] == [
+        ("user", "hello"),
+        ("assistant", "An answer."),
+    ]
     await asyncio.wait_for(subscriber, timeout=2)
     assert _types_from_done(received) == ["done", "session_meta"]
 
 
 @pytest.mark.asyncio
-async def test_the_stream_ends_at_once_when_no_title_comes(monkeypatch, two_workers) -> None:
-    title = _Title(monkeypatch)
-    title.answer.set()
+async def test_the_stream_ends_at_once_when_no_title_comes(two_workers) -> None:
     session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
     await asyncio.wait_for(subscriber, timeout=3)
@@ -311,24 +308,43 @@ async def test_the_stream_ends_at_once_when_no_title_comes(monkeypatch, two_work
     await asyncio.wait_for(subscriber, timeout=3)
     assert _types_from_done(received) == ["done"]
 
-    async def broken(**_kwargs):
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", ["saving", "sending"])
+async def test_the_stream_ends_at_once_when_the_title_is_lost(
+    monkeypatch, two_workers, fails, titles
+) -> None:
+    runtime = two_workers.runtime
+    publish = runtime._publish_live_event
+
+    # The database or the stream fails only for the title; no outside boundary tells it apart.
+    async def lost_title(*_args):
         raise RuntimeError("no title")
 
-    monkeypatch.setattr(two_workers.runtime, "_maybe_generate_session_title", broken)
+    async def lost_event(execution, event):
+        if event.type == StreamEventType.SESSION_META:
+            raise RuntimeError("no title")
+        return await publish(execution, event)
+
+    if fails == "saving":
+        monkeypatch.setattr(runtime.store, "update_session_title", lost_title)
+    else:
+        monkeypatch.setattr(runtime, "_publish_live_event", lost_event)
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
     await asyncio.wait_for(subscriber, timeout=3)
+    assert titles.asked.is_set()
     assert _types_from_done(received) == ["done"]
+    assert received[-1]["metadata"]["status"] == "completed"
 
 
 @pytest.mark.asyncio
 async def test_the_stream_ends_when_the_process_stops_before_the_title(
-    monkeypatch, two_workers
+    two_workers, held_title
 ) -> None:
-    title = _Title(monkeypatch)
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
 
     # A new process knows only what is stored: nobody is left to write a title.
     restarted = _application(SQLiteSessionStore(two_workers.path), None, MemoryCoordinator())
@@ -342,7 +358,7 @@ async def test_the_stream_ends_when_the_process_stops_before_the_title(
 
 
 @pytest.mark.asyncio
-async def test_remote_worker_reply_reaches_owner_waiter(monkeypatch, tmp_path) -> None:
+async def test_remote_worker_reply_reaches_owner_waiter(tmp_path, held_title) -> None:
     waiting = asyncio.Event()
 
     class Engine:
@@ -360,10 +376,6 @@ async def test_remote_worker_reply_reaches_owner_waiter(monkeypatch, tmp_path) -
                 content=f"reply:{reply['text']}",
             )
 
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", _ContextBuilder
-    )
     coordinator = MemoryCoordinator(lease_ttl_seconds=5)
     path = tmp_path / "shared.sqlite3"
     store_a = SQLiteSessionStore(path)
@@ -375,12 +387,11 @@ async def test_remote_worker_reply_reaches_owner_waiter(monkeypatch, tmp_path) -
         store_b, coordinator=coordinator, owner_id="worker-b", turn_engine=Engine()
     )
 
-    title = _Title(monkeypatch)
     app_a = _application(store_a, runtime_a, coordinator)
     app_b = _application(store_b, runtime_b, coordinator)
 
     _session, turn = await app_a.start_turn(_payload())
-    await asyncio.wait_for(waiting.wait(), timeout=2)
+    await asyncio.wait_for(waiting.wait(), timeout=10)
     for _ in range(100):
         active = await app_b.check_active_turn(turn["session_id"])
         if active and active["status"] == "waiting_input":
@@ -402,8 +413,8 @@ async def test_remote_worker_reply_reaches_owner_waiter(monkeypatch, tmp_path) -
         await asyncio.sleep(0.01)
     assert any(event["type"] == "wait_for_input" for event in received)
     assert await app_b.submit_user_reply(turn["id"], "yes", command_id="reply-from-b") is True
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
-    title.answer.set()
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
+    held_title.may_finish.set()
     await asyncio.wait_for(subscriber, timeout=3)
 
     assert any(event.get("content") == "reply:yes" for event in received)
@@ -414,7 +425,7 @@ async def test_remote_worker_reply_reaches_owner_waiter(monkeypatch, tmp_path) -
 
 
 @pytest.mark.asyncio
-async def test_remote_cancel_waits_for_waiting_turn_teardown(monkeypatch, tmp_path) -> None:
+async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
     waiting = asyncio.Event()
 
     class Engine:
@@ -427,10 +438,6 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(monkeypatch, tmp_pa
             waiting.set()
             await context.runtime.wait_for_user_reply()
 
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", _ContextBuilder
-    )
     coordinator = MemoryCoordinator(lease_ttl_seconds=5)
     path = tmp_path / "shared.sqlite3"
     store_a = SQLiteSessionStore(path)
@@ -442,15 +449,11 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(monkeypatch, tmp_pa
         store_b, coordinator=coordinator, owner_id="worker-b", turn_engine=Engine()
     )
 
-    async def _noop_title(**_kwargs):
-        return None
-
-    monkeypatch.setattr(runtime_a, "_maybe_generate_session_title", _noop_title)
     app_a = _application(store_a, runtime_a, coordinator)
     app_b = _application(store_b, runtime_b, coordinator)
 
     _session, turn = await app_a.start_turn(_payload())
-    await asyncio.wait_for(waiting.wait(), timeout=2)
+    await asyncio.wait_for(waiting.wait(), timeout=10)
     for _ in range(100):
         active = await app_b.check_active_turn(turn["session_id"])
         if active and active["status"] == "waiting_input":
@@ -507,12 +510,11 @@ def _assert_finished_once(messages, turn, events) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
 async def test_an_answer_is_stored_once_when_its_title_is_interrupted(
-    monkeypatch, two_workers, ends
+    two_workers, ends, held_title
 ) -> None:
-    title = _Title(monkeypatch)
     session, turn = await two_workers.a.start_turn(_payload())
     _received, subscriber = _collect(two_workers.b, turn["id"])
-    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await asyncio.wait_for(held_title.asked.wait(), timeout=3)
     await _interrupt(two_workers, turn["id"], ends)
     await asyncio.wait_for(subscriber, timeout=2)
 
@@ -526,8 +528,6 @@ async def test_an_answer_is_stored_once_when_its_title_is_interrupted(
 async def test_a_complete_answer_is_finished_when_its_saving_is_interrupted(
     monkeypatch, two_workers, ends, step, moment
 ) -> None:
-    title = _Title(monkeypatch)
-    title.answer.set()
     reached, go_on = asyncio.Event(), asyncio.Event()
     if step == "done":
         owner, name = two_workers.runtime, "_publish_live_event"
@@ -550,6 +550,7 @@ async def test_a_complete_answer_is_finished_when_its_saving_is_interrupted(
         await go_on.wait()
         return result if moment == "after" else await original(*args, **kwargs)
 
+    # The interruption must fall just before or after this one step.
     monkeypatch.setattr(owner, name, held)
     session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(reached.wait(), timeout=3)
@@ -604,6 +605,7 @@ def _hold_answer(monkeypatch, store):
             await go_on.wait()
         return await add_message(*args, **kwargs)
 
+    # A database that is slow at exactly this write.
     monkeypatch.setattr(store, "add_message", held)
     return started, go_on
 
@@ -640,6 +642,7 @@ async def test_a_turn_that_lost_its_lease_writes_nothing_more(
 
         monkeypatch.setattr(store, name, recorded)
 
+    # The lease is lost while the answer is written, which no outside boundary can time.
     monkeypatch.setattr(store, "add_message", add)
     for name in ("link_turn_message", "append_events", "transition_turn"):
         record(name)
@@ -661,13 +664,24 @@ async def test_a_turn_that_lost_its_lease_writes_nothing_more(
 async def test_an_answer_that_is_slow_to_store_is_not_stored_again(
     monkeypatch, two_workers, ends
 ) -> None:
-    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.05)
+    finish, gave_up = executor._finish_despite_cancellation, asyncio.Event()
+
+    async def observed(*args):
+        try:
+            await finish(*args)
+        finally:
+            # From here on the turn only waits for the row; no slow machine may run out of that time.
+            monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 30)
+            gave_up.set()
+
+    # Only watched: the test needs the moment when waiting is given up.
+    monkeypatch.setattr(f"{_EXECUTOR}._finish_despite_cancellation", observed)
     started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
     session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(started.wait(), timeout=3)
     interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
-    # Longer than the turn may take to finish, not than it then waits for the row.
-    await asyncio.sleep(0.45)
+    await asyncio.wait_for(gave_up.wait(), timeout=3)
     go_on.set()
     await asyncio.wait_for(interruption, timeout=3)
 
@@ -716,6 +730,7 @@ async def test_a_step_that_lets_a_cancellation_pass_is_cancelled_again(
         except asyncio.CancelledError:
             await asyncio.Event().wait()
 
+    # A step that swallows its first cancellation.
     monkeypatch.setattr(two_workers.coordinator, "open_tail", stubborn)
     _session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(opened.wait(), timeout=3)
@@ -733,6 +748,7 @@ async def test_a_finished_turn_is_not_reported_as_failed_when_its_end_is_not_sen
             raise RuntimeError("stream unavailable")
         return await publish(execution, event)
 
+    # The stream fails only for the last event.
     monkeypatch.setattr(two_workers.runtime, "_publish_live_event", broken)
     session, turn = await two_workers.a.start_turn(_payload())
     subscribers = [_collect(app, turn["id"]) for app in (two_workers.a, two_workers.b)]

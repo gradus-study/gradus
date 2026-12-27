@@ -273,8 +273,9 @@ def test_web_search_raises_when_every_candidate_fails(monkeypatch) -> None:
         "deeptutor.services.search.get_provider",
         lambda name, **kwargs: _FailingProvider(name),
     )
-    with pytest.raises(Exception, match="brave: 202 Ratelimit"):
+    with pytest.raises(Exception, match="web search failed: brave: 202 Ratelimit") as caught:
         web_search("hello")
+    assert type(caught.value) is Exception
 
 
 def test_web_search_explicit_provider_uses_its_own_key(monkeypatch) -> None:

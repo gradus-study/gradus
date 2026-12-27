@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import pytest
 
 from deeptutor.services.session._turn_runtime_shared import (
-    _format_selection_tutor_context,
+    format_selection_tutor_context,
 )
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
@@ -180,7 +181,7 @@ def _selection_prompt(
     role: str,
     language: str = "en",
 ) -> str:
-    return _format_selection_tutor_context(
+    return format_selection_tutor_context(
         {
             "parent_session_id": parent_id,
             "selected_text": selection,

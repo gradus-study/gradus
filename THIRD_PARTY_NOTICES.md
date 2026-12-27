@@ -30,6 +30,7 @@ JSON has no comments.
 - `deeptutor/modules/manifests/questions.json`
 - `deeptutor/modules/manifests/research.json`
 - `deeptutor/modules/manifests/server.json`
+- `packages/chat-engine/package.json`
 - `web/contracts/schema/openapi.json`
 - `web/contracts/schema/turn-protocol.json`
 - `web/locales/en/app.json`
