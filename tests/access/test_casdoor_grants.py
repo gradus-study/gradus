@@ -10,17 +10,16 @@ import httpx
 import pytest
 
 from deeptutor.access import casdoor_adapters, casdoor_grants
+from deeptutor.access.account import account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Forbidden, Principal, ResourceType
-from deeptutor.access.account import account_context
 from deeptutor.access.provisioning import MigrationWriter, ProvisioningError
 from deeptutor.api.routers import multi_user as multi_user_router
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
+from tests.access.grant_casdoor import MODEL, SUBJECT, grant, permission
 
-MODEL = "gradus/model-gradus"
-SUBJECT = "gradus/alice"
 GROUPS = ["gradus/user", "gradus/all-users", "gradus/default-standard", "gradus/standard-users"]
 
 
@@ -74,7 +73,7 @@ def server(monkeypatch, isolated_grant_locks):
     with pytest.MonkeyPatch.context() as setup:
         client = install(setup)
         transport = client._sync._transport
-    state = GrantCasdoor(transport)
+    state = GrantServer(transport)
     original_sync = httpx.Client.__init__
     original_async = httpx.AsyncClient.__init__
 
@@ -105,22 +104,7 @@ def server(monkeypatch, isolated_grant_locks):
     client.close()
 
 
-def permission(name, resource, *, users=(), groups=(), actions=("use",), **extra):
-    return {
-        "owner": "gradus",
-        "name": name,
-        "model": MODEL,
-        "resources": [resource],
-        "actions": list(actions),
-        "users": list(users),
-        "groups": list(groups),
-        "effect": "Allow",
-        "isEnabled": True,
-        **extra,
-    }
-
-
-class GrantCasdoor:
+class GrantServer:
     """HTTP fault injection around the shared in-memory Casdoor service."""
 
     def __init__(self, transport):
@@ -201,21 +185,6 @@ def writer(server):
         "http://casdoor.test", "gradus", "provisioning", "writer-id", "credential", MODEL
     )
     return MigrationWriter(config, transport=httpx.MockTransport(server))
-
-
-def grant(**overrides):
-    value = {
-        "version": 2,
-        "user_id": "alice-id",
-        "models": {"llm": []},
-        "knowledge_bases": [],
-        "skills": [],
-        "enabled_tools": [],
-        "mcp_tools": [],
-        "exec_enabled": None,
-    }
-    value.update(overrides)
-    return value
 
 
 def test_permission_read_filters_exact_subject_and_pages(server):
