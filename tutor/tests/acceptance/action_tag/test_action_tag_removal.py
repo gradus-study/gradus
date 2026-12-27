@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -15,8 +15,9 @@ for _p in (ROOT, PLUGIN, STUBS):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from tm.services.citation_sources import render_citations  # noqa: E402
 from prompt_layout import PromptLayout  # noqa: E402
+
+from tm.services.citation_sources import render_citations  # noqa: E402
 
 PROMPTS = PLUGIN / "runtime" / "prompts"
 

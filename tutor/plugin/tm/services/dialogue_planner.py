@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
+from html import escape
 import json
 import logging
+from pathlib import Path
 import re
 import time
-from html import escape
-from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union, get_args
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+    get_args,
+)
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
@@ -27,19 +41,28 @@ from tm.services.calculation import (
 )
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentSet, refuses_pictures
-from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
+from tm.services.dialogue_focus import FIELD as FOCUS_FIELD
+from tm.services.dialogue_focus import CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
+from tm.services.discipline import DisciplineVerdict
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
-from tm.services.source_identity import MaterialKind
-from tm.services.teaching_plan import (FILL_SCHEMA, NAMES_TO_WRITE, NAMES_WRITTEN, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan,
-                                       schema_to_write)
-from tm.services.turn_points import POINTS_ROLE
-from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
-from tm.services.writer_budget import evidence
-from tm.services.turn_model import RetrievalRequest, RequestCriteria
-from tm.services.discipline import DisciplineVerdict
 from tm.services.retrieval_types import VALID_TYPES
+from tm.services.source_identity import MaterialKind
+from tm.services.teaching_plan import (
+    FILL_SCHEMA,
+    NAMES_TO_WRITE,
+    NAMES_WRITTEN,
+    OUTLINE_SCHEMA,
+    SUBMIT_FIELD,
+    Given,
+    TurnPlan,
+    schema_to_write,
+)
+from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
+from tm.services.turn_model import RequestCriteria, RetrievalRequest
+from tm.services.turn_points import POINTS_ROLE
+from tm.services.writer_budget import evidence
 
 EVIDENCE_TOKENS = 12000
 PAGE_TOOL_NAME = "open_page"
@@ -60,6 +83,16 @@ MAX_SEARCH_CHARS = 800
 MAX_PICTURE_TURNS = 6
 PICTURE_TURN_SECONDS = 8.0
 PLANNER_BUDGET_RESERVE_SECONDS = 10.0
+#: How long one ``search_material`` call may take. On a cold start the server checks the whole vector index as it
+#: loads it, and a search then took more than 30 seconds; the limit is raised for now, with the project lead's
+#: approval.
+SEARCH_SECONDS = 60.0
+#: The planner's budget is the models' time: waiting for its tools (searches, pages, checks, earlier turns,
+#: pictures) moves the end on, up to this many seconds in a run. It holds three searches of 30 seconds that
+#: each ran in a reply of their own, or one at its full :data:`SEARCH_SECONDS` and another; searches of one
+#: reply run at once. A run whose tools wait longer spends
+#: its budget on them too, so budget and this together are the longest a run can take, its plan's grace aside.
+TOOL_WAIT_SECONDS = 90.0
 #: With less than this left (at most a quarter of the budget) a usable draft is taken as it is, and a
 #: planner without one is offered only the tools that write and submit it.
 SUBMIT_ONLY_SECONDS = 20.0
@@ -613,7 +646,7 @@ class MaterialSearch:
         if self.calls > self.MAX_CALLS:
             self._note("refused", request.material_kind, ["call_limit"])
             return {"error": "Material search limit reached (three calls per turn). Submit the plan now."}
-        seconds = 30.0
+        seconds = SEARCH_SECONDS
         if deadline is not None:
             seconds = min(seconds, deadline - time.monotonic() - PLANNER_BUDGET_RESERVE_SECONDS)
         if seconds <= 0:
@@ -675,6 +708,7 @@ class PlannerContext:
     prompts: PromptRegistry
     default_model: str = ""
     call_timeout: float = 240.0
+    #: Seconds for the model calls of the run; waiting for tools is not counted (:data:`TOOL_WAIT_SECONDS`).
     budget_seconds: Optional[float] = None
     sources: Sequence[BridgeSource] = ()
     evidence_tokens: int = EVIDENCE_TOKENS
@@ -714,6 +748,7 @@ class PlannerResult:
     which ``wiki_opened`` lists only when the planner opened it.
     ``second_requests`` has a row for each call that was sent twice. ``usage`` adds up both requests as far as the
     provider said what they used; it does not for one that was stopped, whose row says ``unknown``.
+    ``tool_wait_seconds`` is the waiting for tools that the budget was moved on by (:data:`TOOL_WAIT_SECONDS`).
     """
 
     plan: TurnPlan
@@ -734,6 +769,7 @@ class PlannerResult:
     completed_after: str = ""
     gist_used: int = 0
     turn_focus: Any = None
+    tool_wait_seconds: float = 0.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -754,6 +790,51 @@ class PlannerFailure:
     revisions: Tuple[Mapping[str, Any], ...] = ()
     claim_runs: Tuple[Mapping[str, Any], ...] = ()
     second_requests: Tuple[Mapping[str, Any], ...] = ()
+    tool_wait_seconds: float = 0.0
+
+
+class _Clock:
+    """A run's budget, spent by its model calls; the time its tools take is added on (:data:`TOOL_WAIT_SECONDS`)."""
+
+    def __init__(self, started: float, budget: Optional[float]) -> None:
+        self._started = started
+        self.budget = budget if budget is not None and budget > 0 else None
+        self._waited = 0.0
+
+    def waited(self) -> float:
+        """The seconds of waiting for tools that the budget has been moved on by."""
+        return min(self._waited, TOOL_WAIT_SECONDS)
+
+    def end(self) -> Optional[float]:
+        """When the models' time is up; ``None`` without a budget."""
+        return None if self.budget is None else self._started + self.budget + self.waited()
+
+    def limit(self) -> Optional[float]:
+        """The latest a run ends, however long its tools take; what the tools themselves are held to."""
+        return None if self.budget is None else self._started + self.budget + TOOL_WAIT_SECONDS
+
+    @contextlib.contextmanager
+    def tools(self) -> Any:
+        """Count what the block waits for as the tools', not the models'."""
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self._waited += time.monotonic() - began
+
+
+async def _together(*jobs: Awaitable[Any]) -> List[Any]:
+    """The results of ``jobs`` run at the same time, in their order.
+
+    The first that raises stops the others, and its exception goes on as it would have alone.
+    """
+    tasks = [asyncio.ensure_future(job) for job in jobs]
+    try:
+        return await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class _CallError(Exception):
@@ -785,14 +866,12 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     wiki = context.wiki if context.wiki is not None else WikiReader(context.prompts)
     calculation = (context.calculation if context.calculation is not None
                    else CalculationChecker()) if context.calculation_enabled else None
-    ends = (started + context.budget_seconds
-            if context.budget_seconds and context.budget_seconds > 0 else None)
-    # What tools may use: the rest is kept for the call that ends the plan.
-    tools_end = ends - PLANNER_BUDGET_RESERVE_SECONDS if ends is not None else None
-    # A plan that was being written when the budget ended is still checked once.
-    plan_end = ends + PLAN_GRACE_SECONDS if ends is not None else None
+    clock = _Clock(started, context.budget_seconds)
+    # What tools may use, whatever the models have left: the rest is kept for the call that ends the plan.
+    limit = clock.limit()
+    tools_end = limit - PLANNER_BUDGET_RESERVE_SECONDS if limit is not None else None
     if calculation is not None:
-        calculation.deadline = ends
+        calculation.deadline = limit
     searcher = MaterialSearch(context)
     claims = ClaimRunner(verify_fn=calculation.verify_fn if calculation else verify,
                          enabled=calculation is not None)
@@ -808,7 +887,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     calculation_checks=tuple(calculation.checks) if calculation else (),
                     search_notes=tuple(searcher.notes),
                     revisions=tuple(drafting.revisions), claim_runs=tuple(claims.runs),
-                    second_requests=tuple(second_requests))
+                    second_requests=tuple(second_requests), tool_wait_seconds=round(clock.waited(), 3))
 
     def failure(reason: FailureReason, detail: str) -> Union[PlannerResult, PlannerFailure]:
         """The run ends without a submitted plan: the best draft, or the failure when there is none."""
@@ -855,7 +934,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
         *address, second_protocol = registry.provider_of(context.second_model)
         if second_protocol == "responses":
             second = _Model(context.second_model, tuple(address), registry.gen_for_model(context.second_model))
-    call = _Caller(context, planner, second, protocol, mode, started, turner, usage, second_requests)
+    call = _Caller(context, planner, second, protocol, mode, clock, turner, usage, second_requests)
     conversation: List[Dict[str, Any]] = [opening]
     # Spans of the conversation that rest on a picture as it lay and hold no tool result.
     stale: List[Tuple[int, int]] = []
@@ -946,50 +1025,53 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 picture_calls = []
             auxiliary_calls_used += len(auxiliary_calls)
             results = {}
-            for c in page_calls:
-                result = wiki.invoke(str(c["function"].get("arguments") or ""))
-                results[str(c.get("id") or "")] = json.dumps(result, ensure_ascii=False)
-            for c in calculation_calls:
-                result = (await calculation.invoke(
-                    str(c["function"].get("arguments") or ""), deadline=calculation.deadline)
-                    if calculation is not None else {
-                        "error": "Calculation checks are unavailable this turn; continue from your derivation."})
+
+            def record(c: Mapping[str, Any], result: Any) -> None:
                 encoded = json.dumps(result, ensure_ascii=False)
                 for call_id in (c.get("id"), c.get("call_id")):
                     if call_id:
                         results[str(call_id)] = encoded
-            for c in earlier_calls:
-                result = (await context.earlier_turns.read(
-                    str(c["function"].get("arguments") or ""),
-                    tools_end)
-                    if context.earlier_turns is not None else
-                    {"error": "Earlier turns cannot be read this turn; plan from the conversation."})
-                encoded = json.dumps(result, ensure_ascii=False)
-                for call_id in (c.get("id"), c.get("call_id")):
-                    if call_id:
-                        results[str(call_id)] = encoded
-            for c in search_calls:
-                result = await searcher.invoke(
-                    str(c["function"].get("arguments") or ""),
-                    deadline=ends)
+
+            def arguments(c: Mapping[str, Any]) -> str:
+                return str(c["function"].get("arguments") or "")
+
+            async def check(c: Mapping[str, Any]) -> Dict[str, Any]:
+                if calculation is None:
+                    return {"error": "Calculation checks are unavailable this turn; continue from your derivation."}
+                return await calculation.invoke(arguments(c), deadline=calculation.deadline)
+
+            async def read_all() -> List[Dict[str, Any]]:
+                # One after another: a read counts against the next and fetches what it may reuse.
+                if context.earlier_turns is None:
+                    return [{"error": "Earlier turns cannot be read this turn; plan from the conversation."}
+                            for _c in earlier_calls]
+                return [await context.earlier_turns.read(arguments(c), tools_end) for c in earlier_calls]
+
+            async def turn_all() -> List[Tuple[bool, Dict[str, Any]]]:
+                # One after another: a second turn of a picture starts from the first.
+                return [await turner.invoke(arguments(c), deadline=limit) for c in picture_calls]
+
+            with clock.tools():
+                for c in page_calls:
+                    results[str(c.get("id") or "")] = json.dumps(wiki.invoke(arguments(c)), ensure_ascii=False)
+                # The calls of one reply wait together, so a reply with two searches waits for the slower.
+                *done, read, turns = await _together(
+                    *(check(c) for c in calculation_calls),
+                    *(searcher.invoke(arguments(c), deadline=limit) for c in search_calls),
+                    read_all(), turn_all())
+            for c, result in zip(calculation_calls, done):
+                record(c, result)
+            for c, result in zip(earlier_calls, read):
+                record(c, result)
+            for c, result in zip(search_calls, done[len(calculation_calls):]):
                 shown |= _shown_sources(result.get("sources"))
                 # Whatever came back: an empty or failed search is what the page is needed for most.
                 page = wiki.attach(MATERIAL_PAGE) if can_search else None
-                if page is not None:
-                    result = {**result, "wiki_page": page}
-                encoded = json.dumps(result, ensure_ascii=False)
-                for call_id in (c.get("id"), c.get("call_id")):
-                    if call_id:
-                        results[str(call_id)] = encoded
+                record(c, {**result, "wiki_page": page} if page is not None else result)
             turned = False
-            for c in picture_calls:
-                replaced, result = await turner.invoke(
-                    str(c["function"].get("arguments") or ""),
-                    deadline=ends)
+            for c, (replaced, result) in zip(picture_calls, turns):
                 turned = turned or replaced
-                for call_id in (c.get("id"), c.get("call_id")):
-                    if call_id:
-                        results[str(call_id)] = json.dumps(result, ensure_ascii=False)
+                record(c, result)
             if turned:
                 # An earlier plan was made from the picture as it lay; it stays only for the case
                 # that no other comes.
@@ -1029,7 +1111,11 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             may_wait = auxiliary_calls_used < auxiliary_limit and not call.short_of_time()
             texts = []
             for call_id, name, args in plan_calls:
-                text, submitted = await drafting.handle(name, args, given, plan_end, may_wait=may_wait)
+                # A plan that was being written when the budget ended is still checked once.
+                ends = clock.end()
+                text, submitted = await drafting.handle(name, args, given,
+                                                        ends + PLAN_GRACE_SECONDS if ends is not None else None,
+                                                        may_wait=may_wait)
                 if submitted:
                     plan, focus = drafting.best()
                     return PlannerResult(plan=plan, turn_focus=focus, **fields())
@@ -1207,7 +1293,7 @@ class _Request:
 
 class _Caller:
     def __init__(self, context: PlannerContext, planner: _Model, second: _Model, protocol: str, mode: Mode,
-                 started: float, turner: PictureTurner, usage: Dict[str, int],
+                 clock: _Clock, turner: PictureTurner, usage: Dict[str, int],
                  second_requests: List[Dict[str, Any]]) -> None:
         """``usage`` and ``second_requests`` are added to with each call."""
         self._gateway = context.gateway
@@ -1217,14 +1303,14 @@ class _Caller:
         self._earlier_turns_enabled = context.earlier_turns is not None
         self._course = context.course
         self._turner = turner
-        budget = context.budget_seconds
-        self._budget = budget if budget is not None and budget > 0 else None
-        self._deadline = started + self._budget if self._budget is not None else None
+        self._clock = clock
+        self._budget = clock.budget
         self._planner, self._second, self._protocol, self.mode = planner, second, protocol, mode
         self._usage, self._second_requests = usage, second_requests
 
     def _remaining(self) -> float:
-        return float("inf") if self._deadline is None else self._deadline - time.monotonic()
+        end = self._clock.end()
+        return float("inf") if end is None else end - time.monotonic()
 
     def short_of_time(self) -> bool:
         return self._budget is not None and self._remaining() < min(SUBMIT_ONLY_SECONDS,

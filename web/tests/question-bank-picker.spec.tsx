@@ -1,14 +1,10 @@
 // Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
 import QuestionBankPicker, { type SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { listNotebookEntries, type NotebookEntry } from "@/lib/notebook-api";
 import { initI18n } from "@/i18n/init";
 
-vi.mock("@/components/common/PickerShell", () => ({
-  default: ({ open, children }: { open: boolean; children: ReactNode }) => open ? <div>{children}</div> : null,
-}));
 vi.mock("@/lib/notebook-api", () => ({
   listCategories: vi.fn(async () => []),
   listQuestionBankMaterials: vi.fn(async () => [
@@ -40,8 +36,10 @@ it("shows partial and ungraded results without labeling them incorrect", async (
     total: 2,
   });
   render(<QuestionBankPicker open initialSelected={[]} onApply={vi.fn()} onClose={vi.fn()} />);
-  expect(await screen.findByText("Partially Correct")).toBeVisible();
-  expect(screen.getByText("Not Graded")).toBeVisible();
+  // The real shell is still fading in here, so check the labels are rendered
+  // rather than painted.
+  expect(await screen.findByText("Partially Correct")).toBeInTheDocument();
+  expect(screen.getByText("Not Graded")).toBeInTheDocument();
   expect(screen.queryByText("Incorrect")).not.toBeInTheDocument();
 });
 

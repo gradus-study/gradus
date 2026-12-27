@@ -7,9 +7,9 @@ picture in a reply would show nothing, so it is taken out.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+import re
 from urllib.parse import quote
 
 from .bridge import BridgeFigure

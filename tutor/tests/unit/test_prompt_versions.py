@@ -11,10 +11,10 @@ import hashlib
 import json
 import pathlib
 
-import pytest
-
 from prompt_layout import PromptLayout
 from prompt_versions import LOCK_PATH, collect
+import pytest
+
 from tm.infra.prompt_registry import PromptRegistry
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi.testclient import TestClient
+from retrieval_turn_fixtures import NT_DOC, REAL_REQUEST, _dt  # noqa: E402
 
 # test_tm_bridge puts tests/stubs on sys.path.
 from test_tm_bridge import (  # noqa: F401, I001  (fixtures are used by name)
@@ -23,7 +24,6 @@ from test_tm_bridge import (  # noqa: F401, I001  (fixtures are used by name)
     model_backend,
     service_files,
 )
-from retrieval_turn_fixtures import NT_DOC, REAL_REQUEST, _dt  # noqa: E402
 
 
 def _stream(sf: SimpleNamespace, endpoint: Any, *, declared: bool) -> list[dict[str, Any]]:

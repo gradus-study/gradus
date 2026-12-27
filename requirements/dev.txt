@@ -19,6 +19,7 @@ pytest-cov==7.1.0
 safety<3.0.0
 bandit>=1.8.0
 import-linter==2.15
+vulture==2.16
 
 # --- Test fixture builders for document-loader tests ---
 # These are also pulled by core.txt at runtime; keep explicit here so dev/test

@@ -7,7 +7,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
-import { releaseSentFiles } from "@/features/chat/controllers/uploads";
+import { currentUrl } from "@/features/chat/controllers/uploads";
 import { initI18n } from "@/i18n/init";
 import { notify } from "@/lib/notifications";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
@@ -15,10 +15,6 @@ import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
 initI18n("zh");
 
 vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
-vi.mock("@/features/chat/controllers/uploads", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  releaseSentFiles: vi.fn(),
-}));
 
 const LOST = "生成过程中连接已断开，请重新发送消息。";
 const UNREACHABLE = "无法连接到服务器，请检查网络后重试。";
@@ -114,7 +110,6 @@ beforeEach(async () => {
   read = Promise.resolve();
   session = { id: "s1", session_id: "s1", title: "", preferences: {}, messages: [] };
   vi.mocked(notify).mockClear();
-  vi.mocked(releaseSentFiles).mockClear();
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     if (!/\/sessions\/s1(\?|$)/.test(String(input))) return Response.json({});
@@ -242,14 +237,15 @@ it("puts the reason into an answer that could not be asked for again", async () 
 });
 
 it("hands over the files of a message once the server has taken it", async () => {
-  const file = { type: "file", filename: "a.pdf", id: "up-1", url: "/a", upload: true };
+  // The file as this page uploaded it, before any conversation holds it.
+  const unsent = "/files/uploads/up-1/content";
+  const file = { type: "file", filename: "a.pdf", id: "up-1", upload: true };
   await step(() => void chat.sendMessage("Why?", [file]));
   await pass(200);
-  expect(releaseSentFiles).not.toHaveBeenCalled();
+  expect(currentUrl(unsent)).toBe(unsent);
   await step(() => last().receive(event(1, "session", { session_id: "s1", turn_id: "t1" })));
-  expect(releaseSentFiles).toHaveBeenCalledExactlyOnceWith("s1", [
-    expect.objectContaining({ id: "up-1" }),
-  ]);
+  // From now on the page fetches it from the conversation that took it.
+  expect(currentUrl(unsent)).toBe("/files/attachments/s1/up-1/a.pdf");
 });
 
 it("says so when the copy of an unsent message cannot follow into its conversation", async () => {

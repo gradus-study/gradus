@@ -10,9 +10,8 @@ import importlib
 import socket
 from typing import Any, Iterator
 
-import pytest
-
 from gate_support import LOOPBACK, ROOT, model_backend, service_files  # noqa: F401  (fixtures)
+import pytest
 
 
 @pytest.fixture(autouse=True)

@@ -20,6 +20,7 @@ for _p in (str(_ROOT), str(_ROOT / "plugin"), str(_ROOT / "tests" / "support")):
         sys.path.insert(0, _p)
 
 from prompt_layout import PromptLayout  # noqa: E402
+
 from tm.infra.prompt_registry import PromptRegistry  # noqa: E402
 
 LOCK_PATH = _ROOT / "tests" / "fixtures" / "prompt_golden" / "VERSIONS.lock.json"

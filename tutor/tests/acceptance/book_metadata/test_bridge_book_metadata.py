@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 import re
 import socket
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest

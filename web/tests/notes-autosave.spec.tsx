@@ -8,23 +8,11 @@ import { invalidateClientCache } from '@/lib/client-cache'
 import type { NotePage } from '@/lib/notes-api'
 import { browserStorage } from '@/shared/storage'
 import { jsonResponse, stubFetch, type RecordedFetch } from '@/tests/helpers/boundary'
+import { composerText, replaceComposerText } from '@/tests/helpers/composer-editor'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
   usePathname: () => '/co-writer/abcdef123456',
-}))
-vi.mock('@/components/editor/MarkdownEditor', () => ({
-  MarkdownEditor: ({
-    value,
-    onChange,
-    ariaLabel,
-  }: {
-    value: string
-    onChange: (value: string) => void
-    ariaLabel: string
-  }) => (
-    <textarea aria-label={ariaLabel} value={value} onChange={event => onChange(event.target.value)} />
-  ),
 }))
 
 initI18n('en')
@@ -42,6 +30,19 @@ const page: NotePage = {
   updated_at: 1,
 }
 const draftKey = `deeptutor.notes.draft:local:${page.id}`
+
+/** The real editor, once its chunk has loaded. */
+async function noteEditor(): Promise<HTMLElement> {
+  let editor: HTMLElement | null = null
+  await waitFor(
+    () => {
+      editor = screen.getByRole('textbox', { name: 'Note content' })
+      expect(composerText(editor)).not.toBe('')
+    },
+    { timeout: 5000 },
+  )
+  return editor!
+}
 
 type RouteOverrides = {
   getNote?: () => Response | Promise<Response>
@@ -113,13 +114,13 @@ it('preserves typing during a save and sends it with the acknowledged revision',
     calls.filter(c => c.pathname === `/api/documents/${page.id}` && c.method === 'PUT')
 
   render(<NoteWorkspace docId={page.id} />)
-  const editor = await screen.findByRole('textbox', { name: 'Note content' })
-  fireEvent.change(editor, { target: { value: 'First edit' } })
+  const editor = await noteEditor()
+  replaceComposerText(editor, 'First edit')
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, 950))
   })
   await waitFor(() => expect(saveRequests()).toHaveLength(1))
-  fireEvent.change(editor, { target: { value: 'Later **Markdown**' } })
+  replaceComposerText(editor, 'Later **Markdown**')
   await act(async () => acknowledge({ ...page, content: 'First edit', revision: 2 }))
   await waitFor(() => expect(saveRequests()).toHaveLength(2))
   expect(saveRequests().at(-1)?.json()).toEqual({
@@ -128,7 +129,7 @@ it('preserves typing during a save and sends it with the acknowledged revision',
     expected_revision: 2,
   })
   await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy())
-  expect((editor as HTMLTextAreaElement).value).toBe('Later **Markdown**')
+  expect(composerText(editor)).toBe('Later **Markdown**')
   expect(browserStorage.readRaw('local', draftKey)).toBeNull()
 })
 
@@ -150,15 +151,18 @@ it('keeps a rejected revision locally and recovers it independently after reload
     calls.filter(c => c.pathname === '/api/documents' && c.method === 'POST')
 
   render(<NoteWorkspace docId={page.id} />)
-  const editor = await screen.findByRole('textbox', { name: 'Note content' })
-  fireEvent.change(editor, { target: { value: 'Local edit' } })
+  const editor = await noteEditor()
+  replaceComposerText(editor, 'Local edit')
   await screen.findByText('This note was edited elsewhere. Reload to keep your changes as a draft.')
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
   expect(saveRequests()).toHaveLength(1)
   expect(JSON.parse(browserStorage.readRaw('local', draftKey)!).content).toBe('Local edit')
   fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
-  await waitFor(() => expect((editor as HTMLTextAreaElement).value).toBe('Remote edit'))
+  await waitFor(() => expect(composerText(editor)).toBe('Remote edit'))
+  // Showing the server's copy is not an edit: the unsaved draft stays as written.
+  expect(JSON.parse(browserStorage.readRaw('local', draftKey)!).content).toBe('Local edit')
+  expect(screen.getByText('Saved')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Save draft as a new note' }))
   await waitFor(() => expect(createRequests()).toHaveLength(1))
   expect(createRequests()[0].json()).toEqual({
@@ -186,8 +190,8 @@ it('restores a same-revision draft and flushes it before a workspace switch', as
     calls.filter(c => c.pathname === `/api/documents/${page.id}` && c.method === 'PUT')
 
   render(<NoteWorkspace docId={page.id} />)
-  const editor = await screen.findByRole('textbox', { name: 'Note content' })
-  expect((editor as HTMLTextAreaElement).value).toBe('Recovered **Markdown**')
+  const editor = await noteEditor()
+  expect(composerText(editor)).toBe('Recovered **Markdown**')
   const pending: Promise<void>[] = []
   await act(async () => {
     window.dispatchEvent(new CustomEvent('deeptutor:before-workspace-switch', { detail: pending }))

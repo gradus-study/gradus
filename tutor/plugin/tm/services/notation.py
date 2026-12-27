@@ -18,11 +18,11 @@ module never reads valves.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import logging
 import os
 import re
-from dataclasses import dataclass
 from typing import Any, ClassVar, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..infra.prompt_registry import PromptRegistry

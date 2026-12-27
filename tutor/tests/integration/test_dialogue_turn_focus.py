@@ -7,12 +7,12 @@ import json
 from typing import Any
 from unittest.mock import patch
 
-import pytest
-
-from test_tm_bridge import model_backend, service_files  # noqa: F401
-import snapshot_v3 as V3
 from contracts_helpers import CONTRACTS, errors
+import pytest
+import snapshot_v3 as V3
 from test_dialogue_turn import Script, _dialogue, _record, _turn, plan
+from test_tm_bridge import model_backend, service_files  # noqa: F401
+
 from tm.services import dialogue_turn
 
 INGEST = {"learning_ingest": {"schema": "tm.learning_event.v3"}, "course_id": "crs-syn"}

@@ -7,10 +7,10 @@ with the model.
 from __future__ import annotations
 
 import asyncio
-import math
-import time
 from collections.abc import Awaitable
 from dataclasses import dataclass, replace
+import math
+import time
 from typing import Any, Literal, TypeVar, get_args
 
 from .discipline import DisciplineVerdict

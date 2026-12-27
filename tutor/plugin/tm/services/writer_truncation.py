@@ -7,8 +7,8 @@ before delivery. An open ending alone is advisory after one retry; other signals
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
+import re
 from typing import Any
 
 from .math_delimiters import open_math_delimiters
