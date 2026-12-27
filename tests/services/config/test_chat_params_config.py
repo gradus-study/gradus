@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for chat capability per-stage token configuration via agents.yaml."""
 
 from __future__ import annotations
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import pytest
 
 from deeptutor.services.config import loader as loader_module
 from deeptutor.services.config.loader import (
@@ -154,35 +156,23 @@ class TestGetChatParams:
         assert params["responding"]["max_tokens"] == 9000
         assert "answer_now" not in params
 
+    @pytest.mark.parametrize(
+        ("responding", "expected"),
+        [
+            (None, 8000),
+            ({"max_tokens": 5000}, 5000),
+            ({"max_tokens": "5000"}, 5000),
+            ({"max_tokens": "not-a-number"}, 8000),
+            (12345, 8000),
+        ],
+    )
+    def test_file_settings_reach_the_public_chat_token_budget(
+        self, tmp_path: Path, monkeypatch, responding, expected
+    ):
+        from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 
-class TestReadIntHelper:
-    """Verify ``_read_int`` gracefully resolves nested chat token budgets."""
-
-    def test_empty_dict_falls_back_to_default(self):
-        from deeptutor.agents.loop.pipeline import _read_int
-
-        assert _read_int({}, key="max_tokens", default=8000) == 8000
-
-    def test_resolves_nested_max_tokens(self):
-        from deeptutor.agents.loop.pipeline import _read_int
-
-        cfg = {"max_tokens": 5000}
-        assert _read_int(cfg, key="max_tokens", default=8000) == 5000
-
-    def test_coerces_string_numbers(self):
-        from deeptutor.agents.loop.pipeline import _read_int
-
-        cfg = {"max_tokens": "5000"}
-        assert _read_int(cfg, key="max_tokens", default=8000) == 5000
-
-    def test_falls_back_on_garbage(self):
-        from deeptutor.agents.loop.pipeline import _read_int
-
-        cfg = {"max_tokens": "abc"}
-        assert _read_int(cfg, key="max_tokens", default=8000) == 8000
-
-    def test_non_dict_input_falls_back(self):
-        from deeptutor.agents.loop.pipeline import _read_int
-
-        assert _read_int(12345, key="max_tokens", default=8000) == 8000
-        assert _read_int(None, key="max_tokens", default=8000) == 8000
+        chat = {} if responding is None else {"responding": responding}
+        project_root = _write_agents_yaml(tmp_path, {"capabilities": {"chat": chat}})
+        monkeypatch.setattr(loader_module, "PROJECT_ROOT", project_root)
+        pipeline = AgenticLoopPipeline(language="en")
+        assert pipeline.respond_max_tokens == expected

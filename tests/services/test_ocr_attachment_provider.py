@@ -20,6 +20,7 @@ from deeptutor.services.ocr import provider as ocr_provider
 from deeptutor.services.ocr.billing import LedgerAccounting, ServerBudget
 from deeptutor.services.ocr.interface import OcrDocument, OcrError, OcrFailure, OcrRequest
 from deeptutor.services.ocr.provider import SqliteOcrService
+from deeptutor.services.ocr.retention import discard_billing_contexts, stored_tasks
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
     attachment_parse_status,
@@ -408,8 +409,6 @@ async def test_transient_get_failure_preserves_state_and_later_success_parses(
 
 @pytest.mark.asyncio
 async def test_total_attachment_parse_wait_limit_marks_failed(attachment_environment, monkeypatch):
-    from deeptutor.services.rag import attachments as evidence
-
     service = SimpleNamespace(
         submit=AsyncMock(
             return_value=SimpleNamespace(
@@ -422,6 +421,7 @@ async def test_total_attachment_parse_wait_limit_marks_failed(attachment_environ
         get=AsyncMock(),
     )
     monkeypatch.setenv("DEEPTUTOR_ATTACHMENT_PARSE_MAX_WAIT_S", "10")
+    monkeypatch.setattr("deeptutor.services.rag.attachments.time.time", lambda: 0)
     await submit_attachment_parse(
         "expired",
         "doc",
@@ -431,10 +431,7 @@ async def test_total_attachment_parse_wait_limit_marks_failed(attachment_environ
         request_id="expired",
         ocr=service,
     )
-    with evidence._database() as db:
-        status = attachment_parse_status("expired", "doc")
-        status["started_at"] = 1
-        db.execute("UPDATE attachment_jobs SET snapshot=?", (json.dumps(status),))
+    monkeypatch.setattr("deeptutor.services.rag.attachments.time.time", lambda: 300)
 
     result = await refresh_attachment_parse("expired", "doc", ocr=service)
     assert result["state"] == "failed"
@@ -680,7 +677,6 @@ async def test_late_products_cannot_replace_current_attempt(tmp_path, monkeypatc
 @pytest.mark.parametrize("pages", [3, 20, 40])
 async def test_evidence_page_products_chunks_isolation_and_deletion(tmp_path, monkeypatch, pages):
     from deeptutor.services.rag import session_deletion_consumer
-    from deeptutor.services.rag.attachments import _product_prefix
     from deeptutor.services.session.events import SessionDeleted, SessionScope
 
     paths = PathService(workspace_root=tmp_path / "data")
@@ -708,21 +704,12 @@ async def test_evidence_page_products_chunks_isolation_and_deletion(tmp_path, mo
                 break
             await asyncio.sleep(0.01)
     assert status["state"] == "parsed"
-    prefix = _product_prefix(initial["request_id"])
-    path = store.resolve_path(
-        session_id="session-a", attachment_id="doc", filename=f"{prefix}-p2.md"
-    )
+    path = next((tmp_path / "attachments").rglob("*-p2.md"))
     assert "resonance page 2" in path.read_text()
     found = search_attachment_chunks("session-a", "resonance")
     assert bool(found) == (pages > 20)
     assert search_attachment_chunks("session-other", "resonance") == []
-    assert (
-        store.resolve_path(
-            session_id="session-a", attachment_id="doc", filename=f"{prefix}-p0-e2.png"
-        )
-        .read_bytes()
-        .startswith(b"\x89PNG")
-    )
+    assert next((tmp_path / "attachments").rglob("*.png")).read_bytes().startswith(b"\x89PNG")
     if pages == 40:
         from unittest.mock import AsyncMock
 
@@ -1359,7 +1346,11 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
                 await service.get(item.request_id, billing_context=item.billing_context)
             await asyncio.sleep(0.05)
         assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
-        assert ocr_provider._JOBS._work_queue.qsize() == 6
+        states = [
+            (await service.get(item.request_id, billing_context=item.billing_context)).state
+            for service in services
+        ]
+        assert states.count("pending") == 6
         names = {thread.name for thread in threading.enumerate() if "asyncio_" in thread.name}
         started = asyncio.get_running_loop().time()
         await asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40)))
@@ -1402,9 +1393,36 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
     for service, key in [*keys, (other, "other")]:
         assert (await finish(service, key)).state == "parsed"
     assert len(transport.calls) == 6
-    async with asyncio.timeout(5):
-        while ocr_provider._running or ocr_provider._waiting or ocr_provider._scheduled:
+
+    # Finished jobs gave their places back: the same student has two at once again.
+    transport.gate.clear()
+    again = [(mine[0], "again-0"), (mine[1], "again-1")]
+    try:
+        for service, key in again:
+            await service.submit(request(pdf(1), key))
+        async with asyncio.timeout(60):
+            while len(transport.calls) < 8:
+                await asyncio.sleep(0.02)
+    finally:
+        transport.gate.set()
+    for service, key in again:
+        assert (await finish(service, key)).state == "parsed"
+
+
+@pytest.mark.asyncio
+async def test_a_removed_file_can_be_recognised_again(tmp_path):
+    transport = FakeGradusOcr()
+    service = provider(tmp_path, transport)
+    await service.submit(request(pdf(1)))
+    assert (await finish(service)).state == "parsed"
+    discard_billing_contexts(service.root, ["opaque-scope"])
+    async with asyncio.timeout(10):
+        while stored_tasks(service.root):
             await asyncio.sleep(0.01)
+
+    await service.submit(request(pdf(1)))
+    assert (await finish(service)).state == "parsed"
+    assert len(transport.calls) == 2
 
 
 @pytest.mark.asyncio
@@ -1593,8 +1611,8 @@ async def test_retry_uses_saved_mime_with_legacy_fallback(
     from unittest.mock import AsyncMock
 
     from deeptutor.api.routers import attachments as router
-    from deeptutor.services.rag import attachments as evidence
 
+    paths = PathService(workspace_root=tmp_path / "data")
     path = tmp_path / "scan.pdf"
     path.write_bytes(b"original")
     service = SimpleNamespace(
@@ -1613,12 +1631,19 @@ async def test_retry_uses_saved_mime_with_legacy_fallback(
     assert status["mime_type"] == (saved_mime or "application/pdf")
     if saved_mime is None:
         # Existing rows predate MIME persistence.
-        import json
-
-        with evidence._database() as db:
-            status.pop("mime_type")
-            db.execute("UPDATE attachment_jobs SET snapshot=?", (json.dumps(status),))
-    monkeypatch.setattr(router, "_parse_in_session", AsyncMock(return_value=status))
+        database = paths.get_parse_cache_root() / "chat_attachments.sqlite"
+        with sqlite3.connect(database) as db:
+            (snapshot,) = db.execute(
+                "SELECT snapshot FROM attachment_jobs WHERE session_id=? AND attachment_id=?",
+                ("retry-mime", "doc"),
+            ).fetchone()
+            legacy = json.loads(snapshot)
+            legacy.pop("mime_type")
+            db.execute(
+                "UPDATE attachment_jobs SET snapshot=? WHERE session_id=? AND attachment_id=?",
+                (json.dumps(legacy), "retry-mime", "doc"),
+            )
+    monkeypatch.setattr(router, "attachments_open", lambda _session_id: True)
     monkeypatch.setattr(
         "deeptutor.services.session.ports.session_reader",
         lambda: SimpleNamespace(get_turn=AsyncMock(return_value={"session_id": "retry-mime"})),

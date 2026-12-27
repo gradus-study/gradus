@@ -33,7 +33,40 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 from tests.api.knowledge_router.support import (
     _build_app,
     _store_entry,
+    _write_ready_cheap_first_version,
 )
+
+
+def _cheap_first_pipeline(kb_base: Path, fts):
+    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
+    from deeptutor.services.rag.pipelines.cheap_first.judge import JudgeResult
+    from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+
+    class Expander:
+        async def expand(self, original: str, *, max_queries: int):
+            del max_queries
+            return SimpleNamespace(queries=[original], generation="fallback")
+
+    class Judge:
+        @staticmethod
+        def is_configured() -> bool:
+            return True
+
+        async def score(self, _query, candidates, *, max_requests=None):
+            del max_requests
+            return JudgeResult([2.0] * len(candidates), requests_used=1)
+
+    return CheapFirstPipeline(
+        str(kb_base),
+        config=CheapFirstConfig(
+            jev_url="http://127.0.0.1:9/decisions",
+            jev_api_key_env="SYNTHETIC_TEST_KEY",
+            qgate_max_calls=48,
+        ),
+        expander=Expander(),
+        judge=Judge(),
+        fts_pipeline=fts,
+    )
 
 
 @pytest.mark.xfail(
@@ -158,8 +191,7 @@ def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
     )
 
     manager = knowledge_router_module.current_kb_manager()
-    kb_base = Path(manager.base_dir)
-    kb_dir = kb_base / "chem"
+    kb_dir = Path(manager.base_dir) / "chem"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
     target = raw_dir / "notes.md"
@@ -169,12 +201,11 @@ def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
         "status": "ready",
     }
     manager._save_config()
-    monkeypatch.setattr(
-        TreeCatalogBuilder,
-        "_paths",
-        classmethod(lambda cls, _resource: (kb_base, kb_dir, tmp_path / "parse_cache")),
+    _write_ready_cheap_first_version(kb_dir)
+    _kb_root, storage_dir, _cache_root = TreeCatalogBuilder._paths(
+        SimpleNamespace(base_dir=manager.base_dir, name="chem")
     )
-    catalog = TreeCatalogBuilder._document_catalog_path(kb_dir, "notes.md")
+    catalog = TreeCatalogBuilder._document_catalog_path(storage_dir, "notes.md")
     catalog.parent.mkdir(parents=True, exist_ok=True)
     catalog.write_text("{}", encoding="utf-8")
 
@@ -184,11 +215,7 @@ def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
 
     import deeptutor.services.rag.factory as rag_factory
 
-    monkeypatch.setattr(
-        rag_factory,
-        "get_pipeline",
-        lambda *_args, **_kwargs: Pipeline(),
-    )
+    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
 
     # Call the route directly: this environment's Starlette TestClient portal
     # cannot start, and the behavior under test is the delete path itself.
@@ -282,9 +309,6 @@ def test_delete_cheap_first_file_uses_relative_key_and_search_drops_it(
     monkeypatch, tmp_path: Path
 ) -> None:
     from deeptutor.services.rag import factory as rag_factory
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-    from deeptutor.services.rag.pipelines.cheap_first.judge import JudgeResult
-    from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
     from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
 
     manager = knowledge_router_module.current_kb_manager()
@@ -316,37 +340,7 @@ def test_delete_cheap_first_file_uses_relative_key_and_search_drops_it(
     fts = TmFtsPipeline(str(kb_base), document_loader=loader)
     assert asyncio.run(fts.initialize("chem", [str(first), str(second)]))
 
-    class Expander:
-        async def expand(self, original: str, *, max_queries: int):
-            del max_queries
-            return SimpleNamespace(queries=[original], generation="fallback")
-
-    class Judge:
-        @staticmethod
-        def is_configured() -> bool:
-            return True
-
-        async def score(
-            self,
-            _query: str,
-            candidates: list[str],
-            *,
-            max_requests: int | None = None,
-        ) -> JudgeResult:
-            del max_requests
-            return JudgeResult([2.0] * len(candidates), requests_used=1)
-
-    pipeline = CheapFirstPipeline(
-        str(kb_base),
-        config=CheapFirstConfig(
-            jev_url="http://127.0.0.1:9/decisions",
-            jev_api_key_env="SYNTHETIC_TEST_KEY",
-            qgate_max_calls=48,
-        ),
-        expander=Expander(),
-        judge=Judge(),
-        fts_pipeline=fts,
-    )
+    pipeline = _cheap_first_pipeline(kb_base, fts)
     monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: pipeline)
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "cheap_first",

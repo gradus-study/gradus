@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 import deeptutor.services.config as config_module
-from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 from tests._knowledge_router_import import import_knowledge_router
 from tests.account_fixtures import auth_headers
 from tests.rag_fixtures import seed_ready_fts
@@ -36,7 +36,7 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 from tests.api.knowledge_router.support import (
     _build_app,
     _config_library,
-    _FakeInitializer,
+    _install_http_transport,
     _store_entry,
     _upload_payload,
     _write_ready_cheap_first_version,
@@ -124,7 +124,6 @@ def test_create_mode_aware_kb_persists_per_kb_search_mode(monkeypatch, tmp_path:
             "vision_available": True,
         }
     )
-    monkeypatch.setattr(knowledge_router_module, "KnowledgeBaseInitializer", _FakeInitializer)
     preflight = importlib.import_module("deeptutor.services.rag.preflight")
     monkeypatch.setattr(preflight, "engine_preflight", lambda _provider: {"ok": True, "checks": []})
     lightrag_config = importlib.import_module("deeptutor.services.rag.pipelines.lightrag.config")
@@ -171,7 +170,6 @@ def test_create_empty_lightrag_kb_does_not_persist_creation_time_policy(
             "vision_available": True,
         }
     )
-    monkeypatch.setattr(knowledge_router_module, "KnowledgeBaseInitializer", _FakeInitializer)
     monkeypatch.setattr(knowledge_router_module, "_assert_provider_ready", lambda _provider: None)
     monkeypatch.setattr(knowledge_router_module, "_freeze_default_indexing_llm", lambda: snapshot)
 
@@ -360,14 +358,6 @@ def test_lightrag_config_endpoint_round_trips_the_indexing_knobs(
     all five back on save, so a field the router drops is a field the UI
     silently cannot change.
     """
-    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
-
-    service = RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(
-        "deeptutor.services.config.get_runtime_settings_service",
-        lambda: service,
-    )
-
     client = TestClient(_build_app(), headers=auth_headers())
 
     initial = client.get("/api/knowledge-bases/rag-pipelines/lightrag/config")
@@ -400,36 +390,19 @@ def test_lightrag_config_endpoint_round_trips_the_indexing_knobs(
 def test_lightrag_server_defaults_are_redacted_and_reused_for_probe(
     monkeypatch, tmp_path: Path
 ) -> None:
-    service = RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(config_module, "get_runtime_settings_service", lambda: service)
-    monkeypatch.setattr(
-        config_module, "load_lightrag_server_settings", service.load_lightrag_server
-    )
+    requests = []
 
-    calls: list[tuple[str, str]] = []
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/auth-status":
+            return httpx.Response(
+                200,
+                json={"auth_configured": True, "core_version": "1.0", "api_version": "1"},
+            )
+        assert request.url.path == "/documents/pipeline_status"
+        return httpx.Response(200, json={"status": "ok"})
 
-    class Result:
-        ok = True
-
-        def to_dict(self) -> dict:
-            return {
-                "ok": True,
-                "base_url": "http://localhost:9621",
-                "reachable": True,
-                "auth_required": True,
-                "auth_ok": True,
-                "core_version": "1.0",
-                "api_version": "1",
-                "error": None,
-            }
-
-    async def fake_probe(server_url: str, api_key: str, *, public_only: bool):
-        assert public_only is False  # an administrator
-        calls.append((server_url, api_key))
-        return Result()
-
-    probe_module = importlib.import_module("deeptutor.services.rag.pipelines.lightrag_server.probe")
-    monkeypatch.setattr(probe_module, "probe_server", fake_probe)
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         saved = client.put(
@@ -453,15 +426,18 @@ def test_lightrag_server_defaults_are_redacted_and_reused_for_probe(
         )
 
     assert probed.status_code == 200
-    assert calls == [("http://localhost:9621", "private-key")]
+    assert probed.json()["ok"] is True
+    assert [request.url.path for request in requests] == [
+        "/auth-status",
+        "/documents/pipeline_status",
+    ]
+    assert requests[1].headers["X-API-Key"] == "private-key"
 
 
 def test_lightrag_config_validates_dedicated_llm_selection(monkeypatch, tmp_path: Path) -> None:
-    from deeptutor.services.config.model_catalog import ModelCatalogService
-
-    settings_service = RuntimeSettingsService(tmp_path, process_env={})
+    settings_service = config_module.get_runtime_settings_service()
     settings_service.save_lightrag({"version": 1})
-    catalog_service = ModelCatalogService(tmp_path / "model_catalog.json")
+    catalog_service = config_module.get_model_catalog_service()
     catalog_service.save(
         {
             "services": {
@@ -482,8 +458,6 @@ def test_lightrag_config_validates_dedicated_llm_selection(monkeypatch, tmp_path
             }
         }
     )
-    monkeypatch.setattr(config_module, "get_runtime_settings_service", lambda: settings_service)
-    monkeypatch.setattr(config_module, "get_model_catalog_service", lambda: catalog_service)
 
     client = TestClient(_build_app(), headers=auth_headers())
     saved = client.put(
@@ -508,8 +482,7 @@ def test_lightrag_config_validates_dedicated_llm_selection(monkeypatch, tmp_path
 @pytest.mark.parametrize("role, expected", [("user", 403), ("admin", 200)])
 def test_shared_lightrag_settings_require_admin_over_http(monkeypatch, tmp_path, role, expected):
     auth = importlib.import_module("deeptutor.api.routers.auth")
-    service = RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(config_module, "get_runtime_settings_service", lambda: service)
+    service = config_module.get_runtime_settings_service()
     app = _build_app()
 
     async def authenticated():
@@ -527,8 +500,7 @@ def test_shared_lightrag_settings_require_admin_over_http(monkeypatch, tmp_path,
 def test_lightrag_role_settings_validate_before_save(monkeypatch, tmp_path):
     from deeptutor.services.rag.pipelines.lightrag import roles
 
-    service = RuntimeSettingsService(tmp_path, process_env={})
-    monkeypatch.setattr(config_module, "get_runtime_settings_service", lambda: service)
+    config_module.get_runtime_settings_service()
     observed = []
 
     def validate(models):
