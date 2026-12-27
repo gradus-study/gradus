@@ -70,8 +70,18 @@ def test_windows_parser_worker_dependency_is_scoped():
 
 def test_optional_sdk_constraints_remain_intact():
     extras = optional_dependencies()
-    assert extras["rag-lightrag"] == ["lightrag-hku==1.5.7"]
-    assert extras["graphrag"] == ["graphrag>=3.0.1,<4.0.0; python_version < '3.14'"]
+    third_party = {
+        name: rows
+        for name, rows in extras.items()
+        if not any(Requirement(raw).name.startswith("deeptutor") for raw in rows)
+    }
+    assert third_party == {
+        "codebuddy": ["codebuddy-agent-sdk>=0.3,<0.4"],
+        "claude-code": ["claude-agent-sdk>=0.2.174,<0.3"],
+        "edge-tts": ["edge-tts>=7.0,<8.0"],
+        "rag-rerank": ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"],
+        "guard": ["fastapi-guard>=8.1.1,<9.0.0"],
+    }
 
 
 def test_next_release_pins_every_internal_dependency_to_the_new_version(tmp_path):

@@ -59,7 +59,7 @@ def test_register_linked_kb_rejects_name_clash(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Dup", str(ext), "cheap_first")
     with pytest.raises(ValueError):
-        manager.register_linked_kb("Dup", str(ext), "graphrag")
+        manager.register_linked_kb("Dup", str(ext), "tm_fts")
 
 
 def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
@@ -77,7 +77,7 @@ def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
 def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "graphrag")
+    manager.register_linked_kb("Linked", str(ext), "tm_fts")
 
     # No ``kbs/Linked`` directory exists, yet the pointer must not be pruned.
     assert "Linked" in manager.list_knowledge_bases()
@@ -86,12 +86,12 @@ def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
 def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "graphrag")
+    manager.register_linked_kb("Linked", str(ext), "tm_fts")
 
     meta = manager.get_metadata("Linked")
     assert meta["type"] == "linked"
     assert Path(meta["external_path"]) == ext.resolve()
-    assert meta["rag_provider"] == "graphrag"
+    assert meta["rag_provider"] == "tm_fts"
 
 
 def test_reconcile_skips_linked_entry(tmp_path: Path) -> None:

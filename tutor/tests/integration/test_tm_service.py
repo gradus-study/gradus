@@ -165,7 +165,7 @@ class TmServiceTests(unittest.TestCase):
                     "content": "练习：写出一个开口向下的二次函数并说明顶点。",
                     "source": "kb|math|practice",
                 },
-            ]
+            ],
         )
 
     def _request(
@@ -182,7 +182,9 @@ class TmServiceTests(unittest.TestCase):
         if deeptutor is not None:
             metadata["deeptutor"] = deeptutor
         return {
-            "schema_version": "tm.turn_request.v6", "attachments": [], "earlier_turns": [],
+            "schema_version": "tm.turn_request.v6",
+            "attachments": [],
+            "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
             "session_id": session_id,
             "turn_id": turn_id,
@@ -244,9 +246,7 @@ class TmServiceTests(unittest.TestCase):
 
         async def post() -> httpx.Response:
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 return await client.post(
                     "/v1/turns",
                     json=self._request(),
@@ -263,9 +263,7 @@ class TmServiceTests(unittest.TestCase):
 
         async def post() -> tuple[httpx.Response, httpx.Response]:
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 accepted = await client.post(
                     "/v1/turns",
                     content=b"{not-json",
@@ -277,9 +275,7 @@ class TmServiceTests(unittest.TestCase):
                 rejected = await client.post(
                     "/v1/turns",
                     json=self._request(),
-                    headers={
-                        "Authorization": "Bearer tök-124".encode("latin-1")
-                    },
+                    headers={"Authorization": "Bearer tök-124".encode("latin-1")},
                 )
             return accepted, rejected
 
@@ -349,9 +345,7 @@ class TmServiceTests(unittest.TestCase):
                 headers={"Authorization": f"Bearer {TOKEN}"},
             )
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(
-            response.headers["content-type"].startswith("application/x-ndjson")
-        )
+        self.assertTrue(response.headers["content-type"].startswith("application/x-ndjson"))
         events = self._parse_ndjson(response.text)
         types = [event["type"] for event in events]
         self.assertGreater(types.count("status"), 0)
@@ -360,11 +354,8 @@ class TmServiceTests(unittest.TestCase):
         self.assertEqual(types.count("done"), 1)
         self.assertNotIn("error", types)
         self.assertTrue(
-            "二次函数" in "".join(
-                event["data"]["content"]
-                for event in events
-                if event["type"] == "content"
-            )
+            "二次函数"
+            in "".join(event["data"]["content"] for event in events if event["type"] == "content")
         )
 
         # The course comes from metadata.deeptutor.course; tm_params.course is ignored.
@@ -373,9 +364,7 @@ class TmServiceTests(unittest.TestCase):
             for event in events
             if event["type"] == "status"
         ]
-        self.assertTrue(
-            any(line.startswith("② 课程=高等数学") for line in statuses), statuses
-        )
+        self.assertTrue(any(line.startswith("② 课程=高等数学") for line in statuses), statuses)
         self.assertTrue(
             any(line.startswith("① 选科 → math（DeepTutor") for line in statuses),
             statuses,
@@ -385,10 +374,13 @@ class TmServiceTests(unittest.TestCase):
         self.assertEqual(retrieval.queries[0]["top_k"], 10)
         model_requests = self.backend.model_requests()
         # The planner's search, its plan, then the writer.
-        self.assertEqual([bool(req["body"].get("tools")) for req in model_requests], [True, True, False])
+        self.assertEqual(
+            [bool(req["body"].get("tools")) for req in model_requests], [True, True, False]
+        )
         self.assertIn(WRITER_MARK, json.dumps(model_requests[-1]["body"], ensure_ascii=False))
-        self.assertTrue(all(req["authorization"] == f"Bearer {MODEL_KEY}"
-                            for req in model_requests))
+        self.assertTrue(
+            all(req["authorization"] == f"Bearer {MODEL_KEY}" for req in model_requests)
+        )
         self.assertNotIn(TOKEN, response.text)
         self.assertNotIn(MODEL_KEY, response.text)
         self.assertNotIn(JEV_KEY, response.text)
@@ -442,9 +434,7 @@ class TmServiceTests(unittest.TestCase):
         for session_id, events in results:
             self.assertEqual(events[-1]["type"], "done")
             self.assertEqual(events[-1]["data"]["session_id"], session_id)
-            self.assertEqual(
-                [event["type"] for event in events].count("done"), 1
-            )
+            self.assertEqual([event["type"] for event in events].count("done"), 1)
             self.assertNotIn(
                 "session-3" if session_id == "session-1" else "session-1",
                 json.dumps(events, ensure_ascii=False),
@@ -520,31 +510,32 @@ class TmServiceTests(unittest.TestCase):
                     headers={"Authorization": f"Bearer {TOKEN}"},
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertTrue(
-                    response.headers["content-type"].startswith(
-                        "application/x-ndjson"
-                    )
-                )
+                self.assertTrue(response.headers["content-type"].startswith("application/x-ndjson"))
                 events = self._parse_ndjson(response.text)
-                self.assertEqual(
-                    [event["type"] for event in events], ["error", "done"]
-                )
+                self.assertEqual([event["type"] for event in events], ["error", "done"])
                 self.assertEqual(events[0]["data"]["code"], "invalid_tm_params")
                 self.assertNotIn("Internal Server Error", response.text)
 
     def test_retired_valve_keys_are_logged_at_startup_and_change_nothing(self) -> None:
         valves = json.loads(self.valves.read_text(encoding="utf-8"))
         for mode in ("handout", "dialogue"):
-            self.valves.write_text(json.dumps(
-                {**valves, **dict.fromkeys(RETIRED_VALVES, 1), "explanation_mode": mode}), encoding="utf-8")
+            self.valves.write_text(
+                json.dumps(
+                    {**valves, **dict.fromkeys(RETIRED_VALVES, 1), "explanation_mode": mode}
+                ),
+                encoding="utf-8",
+            )
             with self.assertLogs("tm_service", level="WARNING") as captured:
                 app = create_app(self._config(), retrieval=self._retrieval())
-            self.assertEqual([record.getMessage() for record in captured.records],
-                             [f"retired_valve_ignored key={key}" for key in RETIRED_VALVES])
+            self.assertEqual(
+                [record.getMessage() for record in captured.records],
+                [f"retired_valve_ignored key={key}" for key in RETIRED_VALVES],
+            )
             before = len(self.backend.model_requests())
             with TestClient(app) as client:
                 response = client.post(
-                    "/v1/turns", json=self._request(), headers={"Authorization": f"Bearer {TOKEN}"})
+                    "/v1/turns", json=self._request(), headers={"Authorization": f"Bearer {TOKEN}"}
+                )
             types = [event["type"] for event in self._parse_ndjson(response.text)]
             self.assertIn("content", types)
             self.assertNotIn("error", types)
@@ -568,7 +559,9 @@ class TmServiceTests(unittest.TestCase):
         self.assertNotIn("error", types)
         self.assertGreater(types.count("content"), 0)
         # Without a course the judge picks the discipline, with its own key.
-        self.assertEqual([req["authorization"] for req in self.backend.judge_requests()], [f"Bearer {JEV_KEY}"])
+        self.assertEqual(
+            [req["authorization"] for req in self.backend.judge_requests()], [f"Bearer {JEV_KEY}"]
+        )
 
     def test_pipe_receives_host_at_construction(self) -> None:
         import teaching_pipe
@@ -603,8 +596,10 @@ class TmServiceTests(unittest.TestCase):
             "runtime_dir": str(self.runtime),
             "model_registry_path": str(self.runtime / "model_registry.json"),
         }
-        with patch.object(tm.services, "ServiceCourseSource", boom), \
-                self.assertRaises(RuntimeError) as caught:
+        with (
+            patch.object(tm.services, "ServiceCourseSource", boom),
+            self.assertRaises(RuntimeError) as caught,
+        ):
             teaching_pipe.Pipe(host=host, valves=valves)
         self.assertIn("ServiceCourseSource", str(caught.exception))
 
@@ -615,9 +610,7 @@ class TmServiceTests(unittest.TestCase):
                 "[flow] synthetic upstream echo: %s", MODEL_KEY
             )
         with self.assertLogs("tm_service", level="WARNING") as service_captured:
-            logging.getLogger("tm_service").warning(
-                "%s", f"service echo {JEV_KEY}"
-            )
+            logging.getLogger("tm_service").warning("%s", f"service echo {JEV_KEY}")
         rendered = "\n".join(captured.output)
         self.assertNotIn(MODEL_KEY, rendered)
         service_rendered = "\n".join(service_captured.output)
@@ -661,11 +654,11 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
         )
 
     @staticmethod
-    def _request(
-        *, session_id: str = "session-1", turn_id: str = "turn-1"
-    ) -> dict[str, Any]:
+    def _request(*, session_id: str = "session-1", turn_id: str = "turn-1") -> dict[str, Any]:
         return {
-            "schema_version": "tm.turn_request.v6", "attachments": [], "earlier_turns": [],
+            "schema_version": "tm.turn_request.v6",
+            "attachments": [],
+            "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
             "session_id": session_id,
             "turn_id": turn_id,
@@ -745,10 +738,7 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
 
             async def send(message: dict[str, Any]) -> None:
                 sent.append(message)
-                if (
-                    message["type"] == "http.response.body"
-                    and message.get("body")
-                ):
+                if message["type"] == "http.response.body" and message.get("body"):
                     # Client stops reading as soon as the first NDJSON line arrives.
                     disconnected.set()
 
@@ -786,9 +776,7 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
             )
 
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 health = await client.get("/healthz")
                 self.assertEqual(health.status_code, 200)
 
@@ -806,157 +794,139 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_empty_pipe_emits_empty_response_error_then_done(self) -> None:
-        from service.tm_service.app import _iter_pipe_events
+    def _http_client(self, pipe_class):
+        import teaching_pipe
 
+        if not hasattr(TmServiceTests, "backend"):
+            TmServiceTests.setUpClass()
+        owner = TmServiceTests()
+        owner.backend = TmServiceTests.backend
+        owner.setUp()
+        self.addCleanup(owner.tearDown)
+        pipe_patch = patch.object(teaching_pipe, "Pipe", pipe_class)
+        pipe_patch.start()
+        self.addCleanup(pipe_patch.stop)
+        app = create_app(config=owner._config(), retrieval=owner._retrieval())
+        return TestClient(app), owner
+
+    def _stream_request(self, client, owner):
+        return client.stream(
+            "POST",
+            "/v1/turns",
+            json=owner._request(),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+
+    async def test_empty_pipe_emits_empty_response_error_then_done(self) -> None:
         class EmptyPipe:
+            def __init__(self, **_kwargs):
+                pass
+
             async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
                 if False:
                     yield ""
 
-        config = SimpleNamespace(secret_values=lambda: ())
-        turn = SimpleNamespace(session_id="s", turn_id="t")
-        events = [
-            event
-            async for event in _iter_pipe_events(
-                EmptyPipe(),
-                {"messages": []},
-                user={"id": "u1"},
-                metadata={},
-                request=None,
-                config=config,
-                turn=turn,
-            )
-        ]
-        self.assertEqual([event.type for event in events], ["error", "done"])
-        self.assertEqual(events[0].data["code"], "empty_response")
+        client, owner = self._http_client(EmptyPipe)
+        response = client.post(
+            "/v1/turns", json=owner._request(), headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event["type"] for event in events], ["error", "done"])
+        self.assertEqual(events[0]["data"]["code"], "empty_response")
 
     async def test_aclose_is_bounded_when_pipe_floods_full_queue(self) -> None:
-        from service.tm_service.app import _iter_pipe_events
+        instances = []
 
         class FloodPipe:
+            def __init__(self, *, cancel_event, **_kwargs):
+                self.cancel_event = cancel_event
+                instances.append(self)
+
             async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
                 for index in range(1000):
                     yield f"chunk-{index}"
 
-        config = SimpleNamespace(secret_values=lambda: ())
-        turn = SimpleNamespace(session_id="s", turn_id="t")
-        cancel_event = asyncio.Event()
-        stream = _iter_pipe_events(
-            FloodPipe(),
-            {"messages": []},
-            user={"id": "u1"},
-            metadata={},
-            request=None,
-            config=config,
-            turn=turn,
-            cancel_event=cancel_event,
-        )
-        first = await anext(stream)
-        self.assertEqual(first.data["content"], "chunk-0")
-        await asyncio.wait_for(stream.aclose(), timeout=2)
-        self.assertTrue(cancel_event.is_set())
+        client, owner = self._http_client(FloodPipe)
+        with self._stream_request(client, owner) as response:
+            first = json.loads(next(response.iter_lines()))
+            self.assertEqual(first["data"]["content"], "chunk-0")
+        self.assertTrue(instances[0].cancel_event.is_set())
 
     async def test_cancelling_stream_closes_pipe_and_stops_further_calls(self) -> None:
-        from service.tm_service.app import _iter_pipe_events
-
-        closed = asyncio.Event()
-        calls = 0
+        closed = threading.Event()
+        calls: list[str] = []
+        instances = []
 
         class SlowPipe:
+            def __init__(self, *, cancel_event, **_kwargs):
+                self.cancel_event = cancel_event
+                instances.append(self)
+
             async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
-                nonlocal calls
-                calls += 1
+                calls.append("started")
                 yield "first"
                 try:
                     await asyncio.sleep(30)
                 finally:
                     closed.set()
-                    calls += 1
+                    calls.append("closed")
                 yield "must-not-run"
 
-        config = SimpleNamespace(secret_values=lambda: ())
-        turn = SimpleNamespace(session_id="s", turn_id="t")
-        cancel_event = asyncio.Event()
-        stream = _iter_pipe_events(
-            SlowPipe(),
-            {"messages": []},
-            user={"id": "u1"},
-            metadata={},
-            request=None,
-            config=config,
-            turn=turn,
-            cancel_event=cancel_event,
-        )
-        first = await anext(stream)
-        self.assertEqual(first.type, "content")
-        await stream.aclose()
-        await asyncio.wait_for(closed.wait(), timeout=2)
-        await asyncio.sleep(0.05)
-        self.assertTrue(cancel_event.is_set())
-        self.assertEqual(calls, 2)
+        client, owner = self._http_client(SlowPipe)
+        with self._stream_request(client, owner) as response:
+            first = json.loads(next(response.iter_lines()))
+            self.assertEqual(first["type"], "content")
+        self.assertTrue(await asyncio.to_thread(closed.wait, 2))
+        self.assertTrue(instances[0].cancel_event.is_set())
+        self.assertEqual(calls, ["started", "closed"])
 
     async def test_aclose_stops_real_sync_judge_retry_on_loopback(self) -> None:
-        import teaching_pipe
-        from service.tm_service.app import _iter_pipe_events
         from tm.infra.judge import JevClient
 
+        instances = []
         server = _CancelRetryServer()
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         try:
-            cancel_event = asyncio.Event()
-            judge_pipe = object.__new__(teaching_pipe.Pipe)
-            judge_pipe._cancel_event = cancel_event
-            judge_pipe._judge = JevClient(
-                {"timeout": 1.0},
-                SimpleNamespace(
-                    systemone_provider="jev",
-                    systemone_endpoint=(
-                        f"http://127.0.0.1:{server.server_port}/judge"
-                    ),
-                    systemone_model="typesafe/jev-1.13",
-                    systemone_api_key="loopback-synthetic-key",
-                    systemone_timeout=1.0,
-                    openrouter_api_key="",
-                ),
-            )
 
-            class JudgeBridge:
-                async def pipe(
-                    self, *args: Any, **kwargs: Any
-                ) -> AsyncIterator[str]:
-                    yield "started"
-                    result = await asyncio.to_thread(
-                        judge_pipe._sysone,
-                        "state",
-                        {"q1": {"type": "noul", "instructions": "test"}},
-                        1.0,
+            class JudgePipe:
+                def __init__(self, *, cancel_event, **_kwargs):
+                    self.cancel_event = cancel_event
+                    self.done = threading.Event()
+                    instances.append(self)
+                    self.judge = JevClient(
+                        {"timeout": 1.0},
+                        SimpleNamespace(
+                            systemone_provider="jev",
+                            systemone_endpoint=f"http://127.0.0.1:{server.server_port}/judge",
+                            systemone_model="typesafe/jev-1.13",
+                            systemone_api_key="loopback-synthetic-key",
+                            systemone_timeout=1.0,
+                            openrouter_api_key="",
+                        ),
                     )
+
+                async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
+                    yield "started"
+                    try:
+                        result = await asyncio.to_thread(
+                            self.judge.score,
+                            "state",
+                            {"q1": {"type": "noul", "instructions": "test"}},
+                            1.0,
+                            self.cancel_event,
+                        )
+                    finally:
+                        self.done.set()
                     yield json.dumps(result) if result else "none"
 
-            config = SimpleNamespace(secret_values=lambda: ())
-            turn = SimpleNamespace(session_id="s", turn_id="t")
-            stream = _iter_pipe_events(
-                JudgeBridge(),
-                {"messages": []},
-                user={"id": "u1"},
-                metadata={},
-                request=None,
-                config=config,
-                turn=turn,
-                cancel_event=cancel_event,
-            )
-            first = await anext(stream)
-            self.assertEqual(first.data["content"], "started")
+            client, owner = self._http_client(JudgePipe)
+            with self._stream_request(client, owner) as response:
+                first = json.loads(next(response.iter_lines()))
+                self.assertEqual(first["data"]["content"], "started")
             self.assertTrue(await asyncio.to_thread(server.first_seen.wait, 2))
             self.assertEqual(server.request_count, 1)
-
-            await stream.aclose()
-            self.assertTrue(cancel_event.is_set())
-            # Let the complete original 503 retry delay elapse; the in-flight
-            # urllib response is not force-closed, but no retry may start.
-            await asyncio.sleep(6.4)
+            self.assertTrue(instances[0].done.wait(2))
             self.assertEqual(server.request_count, 1)
         finally:
             server.shutdown()

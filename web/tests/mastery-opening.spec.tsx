@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { StrictMode, useCallback, useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ChatStateAdapterProvider,
   useChatStateAdapter,
@@ -13,36 +13,18 @@ import {
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
 import { initI18n } from "@/i18n/init";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
+
 const mocks = vi.hoisted(() => ({
-  refresh: vi.fn(),
-  revision: 0,
-  topic: vi.fn(),
-  getSession: vi.fn(),
   replace: vi.fn(),
   requests: [] as Record<string, unknown>[],
-  emit: undefined as
-    undefined | ((event: Record<string, unknown>) => void),
+  emit: undefined as undefined | ((event: Record<string, unknown>) => void),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.replace }) }));
-vi.mock("@/lib/learning-api", () => ({
-  fetchMasteryTopic: mocks.topic,
-  setMasterySessionMode: async () => ({}),
-}));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  getCourseSession: async () => ({ binding: null, course: null, proposals: [] }),
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  getSession: mocks.getSession,
-}));
-vi.mock("@/hooks/useMasteryPathActivity", () => ({
-  useMasteryPathActivity: () => ({
-    revision: mocks.revision,
-    refresh: mocks.refresh,
-  }),
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: mocks.replace, push: mocks.replace }),
 }));
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
@@ -62,6 +44,26 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
     }
   },
 }));
+
+class FakeWebSocket {
+  static instances: FakeWebSocket[] = [];
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onclose: ((event: { code?: number }) => void) | null = null;
+  constructor(public url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+  send() {}
+  close() {
+    this.readyState = 3;
+  }
+  deliver(payload: unknown) {
+    this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: Error) => void;
@@ -71,6 +73,7 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
 const topic = (pathId: string) => ({
   path_id: pathId,
   path_revision: 1,
@@ -119,6 +122,7 @@ function Harness({
     </>
   );
 }
+
 const view = (pathId: string, sessionId?: string) => (
   <StrictMode>
     <ChatStateAdapterProvider>
@@ -126,22 +130,65 @@ const view = (pathId: string, sessionId?: string) => (
     </ChatStateAdapterProvider>
   </StrictMode>
 );
-const starts = () =>
-  mocks.requests.filter((r) => r.type === "start_turn");
+
+const starts = () => mocks.requests.filter((r) => r.type === "start_turn");
+
+let fetchCalls: RecordedFetch[] = [];
+let topicHandler: (pathId: string) => Promise<Response> | Response = (pathId) =>
+  jsonResponse(topic(pathId));
+let sessionHandler: (sessionId: string) => Promise<Response> | Response = () =>
+  jsonResponse({ detail: "not found" }, 404);
+
+const topicCallCount = () =>
+  fetchCalls.filter(
+    (call) => call.method === "GET" && /^\/api\/mastery-paths\/topics\/[^/]+$/.test(call.pathname),
+  ).length;
+
+const sessionCallCount = () =>
+  fetchCalls.filter(
+    (call) => call.method === "GET" && /^\/api\/sessions\/[^/]+$/.test(call.pathname),
+  ).length;
+
 beforeEach(() => {
-  mocks.revision = 0;
+  FakeWebSocket.instances = [];
+  vi.stubGlobal("WebSocket", FakeWebSocket);
   mocks.requests.length = 0;
   mocks.emit = undefined;
-  mocks.topic.mockReset();
-  mocks.getSession.mockReset();
   mocks.replace.mockClear();
   sessionStorage.clear();
+  topicHandler = (pathId) => jsonResponse(topic(pathId));
+  sessionHandler = () => jsonResponse({ detail: "not found" }, 404);
+
+  ({ calls: fetchCalls } = stubFetch(async (req) => {
+    const topicMatch = req.pathname.match(/^\/api\/mastery-paths\/topics\/([^/]+)$/);
+    if (topicMatch && req.method === "GET") {
+      return await topicHandler(decodeURIComponent(topicMatch[1]));
+    }
+    if (/^\/api\/mastery-paths\/topics\/[^/]+\/sessions\/[^/]+\/mode$/.test(req.pathname) && req.method === "PUT") {
+      return jsonResponse({ session_id: "", mode: "study" });
+    }
+    if (/^\/api\/mastery-paths\/progress\/[^/]+\/events$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse({ events: [] });
+    }
+    if (req.pathname.startsWith("/api/courses/sessions/") && req.method === "GET") {
+      return jsonResponse({ binding: null, course: null, proposals: [] });
+    }
+    const sessionMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (sessionMatch && req.method === "GET") {
+      return await sessionHandler(decodeURIComponent(sessionMatch[1]));
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("learning mode's opening", () => {
   it("waits for an empty topic's map and sends exactly once with its path, without navigating", async () => {
     const pending = deferred<ReturnType<typeof topic>>();
-    mocks.topic.mockReturnValue(pending.promise);
+    topicHandler = () => pending.promise.then((data) => jsonResponse(data));
     setPendingPrompt("Design my outline", MASTERY_OPENING_SCOPE);
     render(view("topic_created"));
     expect(starts()).toHaveLength(0);
@@ -173,9 +220,8 @@ describe("learning mode's opening", () => {
   it("ignores a delayed topic after switching paths", async () => {
     const old = deferred<ReturnType<typeof topic>>();
     const next = deferred<ReturnType<typeof topic>>();
-    mocks.topic.mockImplementation((id: string) =>
-      id === "topic_old" ? old.promise : next.promise,
-    );
+    topicHandler = (id) =>
+      (id === "topic_old" ? old.promise : next.promise).then((data) => jsonResponse(data));
     const rendered = render(view("topic_old"));
     rendered.rerender(view("topic_next"));
     await act(async () => old.resolve(topic("topic_old")));
@@ -189,28 +235,29 @@ describe("learning mode's opening", () => {
   });
 
   it("blocks the opening while an existing conversation loads", async () => {
-    const pending = deferred<never>();
-    mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.getSession.mockReturnValue(pending.promise);
+    const pending = deferred<Response>();
+    topicHandler = () => jsonResponse(topic("topic_created"));
+    sessionHandler = () => pending.promise;
     setPendingPrompt("Design my outline", MASTERY_OPENING_SCOPE);
     render(view("topic_created", "session_saved"));
-    await waitFor(() => expect(mocks.getSession).toHaveBeenCalled());
+    await waitFor(() => expect(sessionCallCount()).toBeGreaterThan(0));
     expect(screen.getByTestId("loading")).toHaveTextContent("true");
     await act(async () => pending.reject(new Error("Session unavailable")));
     expect(starts()).toHaveLength(0);
   });
 
   it("preserves an existing session's stored study mode", async () => {
-    mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.getSession.mockResolvedValue({
-      session_id: "session_saved",
-      messages: [],
-      preferences: {
-        workspace_mode: "mastery_path",
-        mastery_path_id: "topic_created",
-        mastery_session_mode: "study",
-      },
-    });
+    topicHandler = () => jsonResponse(topic("topic_created"));
+    sessionHandler = () =>
+      jsonResponse({
+        session_id: "session_saved",
+        messages: [],
+        preferences: {
+          workspace_mode: "mastery_path",
+          mastery_path_id: "topic_created",
+          mastery_session_mode: "study",
+        },
+      });
     render(view("topic_created", "session_saved"));
     await waitFor(() =>
       expect(screen.getByTestId("loading")).toHaveTextContent("false"),
@@ -223,17 +270,18 @@ describe("learning mode's opening", () => {
   });
 
   it("loads a legacy mastery session and sends tm_mastery on the next turn", async () => {
-    mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.getSession.mockResolvedValue({
-      session_id: "session_saved",
-      messages: [],
-      preferences: {
-        capability: "mastery_path",
-        workspace_mode: "mastery_path",
-        mastery_path_id: "topic_created",
-        mastery_session_mode: "study",
-      },
-    });
+    topicHandler = () => jsonResponse(topic("topic_created"));
+    sessionHandler = () =>
+      jsonResponse({
+        session_id: "session_saved",
+        messages: [],
+        preferences: {
+          capability: "mastery_path",
+          workspace_mode: "mastery_path",
+          mastery_path_id: "topic_created",
+          mastery_session_mode: "study",
+        },
+      });
     setPendingPrompt("Continue the legacy lesson", MASTERY_OPENING_SCOPE);
     render(view("topic_created", "session_saved"));
     await waitFor(() => expect(starts()).toHaveLength(1));
@@ -247,28 +295,41 @@ describe("learning mode's opening", () => {
   });
 
   it("refreshes the learning map without reloading an existing conversation", async () => {
-    mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.getSession.mockResolvedValue({
-      session_id: "session_saved",
-      messages: [],
-      preferences: {
-        workspace_mode: "mastery_path",
-        mastery_path_id: "topic_created",
-        mastery_session_mode: "study",
-      },
-    });
-    const rendered = render(view("topic_created", "session_saved"));
+    topicHandler = () => jsonResponse(topic("topic_created"));
+    sessionHandler = () =>
+      jsonResponse({
+        session_id: "session_saved",
+        messages: [],
+        preferences: {
+          workspace_mode: "mastery_path",
+          mastery_path_id: "topic_created",
+          mastery_session_mode: "study",
+        },
+      });
+    render(view("topic_created", "session_saved"));
     await waitFor(() =>
       expect(screen.getByTestId("loading")).toHaveTextContent("false"),
     );
-    const loads = mocks.getSession.mock.calls.length;
-    const topics = mocks.topic.mock.calls.length;
-    mocks.revision++;
-    rendered.rerender(view("topic_created", "session_saved"));
+    await waitFor(() => expect(topicCallCount()).toBeGreaterThan(0));
+    await waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0));
+    const loads = sessionCallCount();
+    const topics = topicCallCount();
+    act(() => {
+      for (const socket of FakeWebSocket.instances) {
+        socket.deliver({
+          type: "topic_event",
+          path_id: "topic_created",
+          revision: 2,
+          reason: "updated",
+          sequence: 1,
+          events: [],
+        });
+      }
+    });
     await waitFor(() =>
-      expect(mocks.topic.mock.calls.length).toBeGreaterThan(topics),
+      expect(topicCallCount()).toBeGreaterThan(topics),
     );
-    expect(mocks.getSession).toHaveBeenCalledTimes(loads);
+    expect(sessionCallCount()).toBe(loads);
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
   });
 });

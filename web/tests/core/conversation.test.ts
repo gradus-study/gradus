@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createConversationReducer, type Action } from "../../core/turn/conversation-reducer";
-import { ensureSelectedSession, initialState } from "../../core/turn/conversation-state";
+import {
+  ensureSelectedSession,
+  initialState,
+  type MessageItem,
+} from "../../core/turn/conversation-state";
 import type { StreamEvent } from "../../core/turn/protocol";
 
 function conversation() {
@@ -54,6 +58,58 @@ test("one turn runs through the state without an interface", () => {
   assert.equal(chat.session.sessionId, "s1");
   assert.equal(chat.session.boundFromKey, "draft");
   assert.equal(chat.session.isStreaming, false);
+});
+
+test("a replayed event does not duplicate the words shown in the answer", () => {
+  const chat = conversation();
+  chat.dispatch({ type: "NEW_SESSION", key: "draft" });
+  chat.dispatch({ type: "ADD_USER_MSG", key: "draft", content: "Why?" });
+  chat.dispatch({ type: "STREAM_EVENT", key: "draft", event: content(1, "Because.") });
+  chat.dispatch({ type: "STREAM_EVENT", key: "draft", event: content(1, "Because.") });
+
+  assert.equal(chat.session.messages.at(-1)?.content, "Because.");
+  assert.equal(chat.session.messages.at(-1)?.events?.length, 1);
+});
+
+test("an answer event after the question creates its reply under that question", () => {
+  const chat = conversation();
+  chat.dispatch({ type: "NEW_SESSION", key: "draft" });
+  chat.dispatch({ type: "ADD_USER_MSG", key: "draft", content: "Why?" });
+
+  chat.dispatch({ type: "STREAM_EVENT", key: "draft", event: content(1, "Because.") });
+
+  const [question, answer] = chat.session.messages;
+  assert.deepEqual(
+    [question.role, answer.role, answer.content, answer.parentMessageId],
+    ["user", "assistant", "Because.", question.id],
+  );
+});
+
+test("a saved conversation without newer run fields opens idle with its history intact", () => {
+  const chat = conversation();
+  const oldAnswer = {
+    id: 8,
+    role: "assistant",
+    content: "Saved explanation",
+    parentMessageId: 7,
+  } as const;
+
+  chat.dispatch({
+    type: "LOAD_SESSION",
+    key: "old-session",
+    sessionId: "old-session",
+    messages: [oldAnswer as unknown as MessageItem],
+  });
+
+  assert.deepEqual(
+    [
+      chat.session.messages[0].content,
+      chat.session.status,
+      chat.session.activeTurnId,
+      chat.session.selectedBranches,
+    ],
+    ["Saved explanation", "idle", null, {}],
+  );
 });
 
 test("a conversation takes the answer language that is set when it is opened", () => {

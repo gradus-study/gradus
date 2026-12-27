@@ -9,15 +9,17 @@
 # Runtime data (knowledge bases, partner workspaces, memory, etc.)
 data/
 /multi-user/
-# docs/ holds the current rules, the domain map, the developer site and the three guides; anything else there is a local note.
+# docs/ holds the current rules, the domain map, the developer site, the guides and open task sheets; anything else there is a local note.
 /docs/*
 !/docs/rules/
+!/docs/tasks/
 !/docs/domain/
 !/docs/site/
 !/docs/architecture.md
 !/docs/development.md
 !/docs/deployment.md
 !/docs/design-guidelines.md
+!/docs/DEAD_CODE_REMEDIATION.md
 /docs-for-use/
 /docs-for-user/
 /design-qa.md
@@ -39,8 +41,6 @@ data/
 *.out
 *.synctex.gz
 *.pdf
-!tests/fixtures/lightrag_bridge/original.pdf
-!tests/fixtures/lightrag_bridge/mineru-v2-current/*_origin.pdf
 
 # ============================================
 # Python Related
@@ -142,7 +142,7 @@ cache/
 .ruff_cache
 .import_linter_cache/
 .playwright-cli/
-# Written by `npm run audit` (the playwright ui-audit project).
+# Written by the browser tests (`npm run test:e2e`).
 web/test-results/
 web/playwright-report/
 

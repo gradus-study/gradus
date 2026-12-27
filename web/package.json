@@ -25,11 +25,8 @@
     "i18n:audit:strict": "node ./scripts/i18n_audit.mjs --strict",
     "i18n:check": "npm run i18n:parity && npm run i18n:audit",
     "architecture:check": "depcruise --config .dependency-cruiser.cjs app components context contracts core features hooks lib page-view shared",
-    "audit": "playwright test --project=ui-audit",
-    "audit:ui": "playwright test --ui --project=ui-audit",
     "audit:report": "playwright show-report",
-    "test:e2e:critical": "playwright test --project=critical-turns",
-    "test:e2e:multi-worker": "playwright test --project=multi-worker-turns-desktop --project=multi-worker-turns-mobile",
+    "test:e2e": "playwright test --project=critical-turns --project=signed-in-pages --project=mobile-keyboard-webkit --project=backend-restart",
     "build:brand-icons": "tsx ./scripts/build-brand-icons.mts"
   },
   "dependencies": {
@@ -92,6 +89,7 @@
     }
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "4.1.12",
     "@playwright/test": "^1.53.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/dom": "^10.4.1",

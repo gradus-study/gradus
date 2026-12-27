@@ -8,12 +8,14 @@ import math
 import re
 from typing import Any
 
+from pydantic import ValidationError
 import pytest
 
 from deeptutor.access.account import reset_current_user, set_current_user
 from deeptutor.adapters.tm_service import client as tm_client
 from deeptutor.adapters.tm_service.capability import build_turn_request
 from deeptutor.adapters.tm_service.contracts import TmTurnRequest
+from deeptutor.adapters.tm_service.errors import TmServiceError
 from deeptutor.adapters.tm_service.practice import PracticeRequest
 from deeptutor.adapters.tm_service.turn_points import TurnPoints
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
@@ -149,24 +151,25 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
     }
     assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v6"}) == []
     TmTurnRequest(**good)
-    for bad in (
-        {**good, "messages": []},
-        {**good, "turn_id": ""},
-        {**good, "schema_version": "tm.turn_request.v1"},
-        {**good, "schema_version": "tm.turn_request.v5"},
-        {k: v for k, v in good.items() if k != "user"},
-        {k: v for k, v in good.items() if k != "style_card"},
-        {k: v for k, v in good.items() if k != "attachments"},
-        {**good, "attachments": [{**PHOTO, "attachment_id": ""}]},
-        {**good, "attachments": [{**PHOTO, "kind": "video"}]},
-        {**good, "attachments": [{**PHOTO, "turns_ago": -1}]},
-        {**good, "attachments": [{**PHOTO, "url": "/files/a"}]},
-        {**good, "attachments": [{**PHOTO, "attachment_id": f"a{i}"} for i in range(21)]},
-        {**good, "style_card": {**good["style_card"], "address": ""}},
+    for field, bad in (
+        ("messages", {**good, "messages": []}),
+        ("turn_id", {**good, "turn_id": ""}),
+        ("schema_version", {**good, "schema_version": "tm.turn_request.v1"}),
+        ("schema_version", {**good, "schema_version": "tm.turn_request.v5"}),
+        ("user", {k: v for k, v in good.items() if k != "user"}),
+        ("style_card", {k: v for k, v in good.items() if k != "style_card"}),
+        ("attachments", {k: v for k, v in good.items() if k != "attachments"}),
+        ("attachments", {**good, "attachments": [{**PHOTO, "attachment_id": ""}]}),
+        ("attachments", {**good, "attachments": [{**PHOTO, "kind": "video"}]}),
+        ("attachments", {**good, "attachments": [{**PHOTO, "turns_ago": -1}]}),
+        ("attachments", {**good, "attachments": [{**PHOTO, "url": "/files/a"}]}),
+        ("attachments", {**good, "attachments": [{**PHOTO, "attachment_id": f"a{i}"} for i in range(21)]}),
+        ("style_card", {**good, "style_card": {**good["style_card"], "address": ""}}),
     ):
         assert errors(TURN, "request", bad)
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError) as caught:
             TmTurnRequest(**bad)
+        assert {error["loc"][0] for error in caught.value.errors()} == {field}
 
 
 def test_a_request_that_breaks_the_contract_is_an_input_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,12 +217,14 @@ def test_schema_invalid_practice_requests_are_refused_by_the_parser() -> None:
     for key in ("answer", "expected_answer", "explanation", "correct_label"):
         data = {**PRACTICE_DATA, key: "x"}
         assert errors(PRACTICE, "data", data)
-        with pytest.raises(Exception):
+        with pytest.raises(TmServiceError, match="must not carry an answer") as caught:
             PracticeRequest.parse(data, partial_response=False)
+        assert caught.value.error_code == "tm_service_protocol"
     data = {**PRACTICE_DATA, "question_type": "essay"}
     assert errors(PRACTICE, "data", data)
-    with pytest.raises(Exception):
+    with pytest.raises(TmServiceError, match="invalid field") as caught:
         PracticeRequest.parse(data, partial_response=False)
+    assert caught.value.error_code == "tm_service_protocol"
 
 
 def test_status_content_error_done_samples_match_the_envelope() -> None:
@@ -405,7 +410,7 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         "turn_points", "handoff",
     }
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
-    with pytest.raises(Exception):
+    with pytest.raises(TmServiceError, match="unknown tm-service event type"):
         undeclared._parse_line(
             (CONTRACTS / "examples/tm.stream_event.v7/event.learning_event.json").read_bytes(),
             event_count=0,

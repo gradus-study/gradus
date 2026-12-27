@@ -66,11 +66,6 @@ for owner in sorted(allowed):
 """
 CASES = {
     "core": """
-import importlib.util
-assert importlib.util.find_spec("deeptutor.services.suggestions") is None
-from deeptutor.services.doctor import run_diagnostics
-report = asyncio.run(run_diagnostics())
-assert next(row for row in report.checks if row.key == "rag").status == "skip"
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 registry = ToolRegistry(); registry.load_builtins()
 assert registry.get("paper_search") is None

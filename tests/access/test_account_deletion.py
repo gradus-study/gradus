@@ -40,6 +40,8 @@ class Provider:
         self.writes: list[str] = []
         self.before_write = lambda operation: None
         self.ignores_groups = False
+        # What to answer to an operation instead of carrying it out.
+        self.answers: dict[str, object] = {}
 
     def add_user(self, user_id: str, name: str) -> None:
         self.users[user_id] = {
@@ -59,7 +61,9 @@ class Provider:
             self.before_write(operation)
             self.writes.append(operation)
         data, total = "Affected", None
-        if operation == "get-user":
+        if operation in self.answers:
+            data = self.answers[operation]
+        elif operation == "get-user":
             data = self.users.get(params.get("userId")) or next(
                 (u for u in self.users.values() if "gradus/" + u["name"] == params.get("id")), None
             )
@@ -293,6 +297,98 @@ def test_groups_that_casdoor_did_not_clear_keep_the_account(provider, people):
     with pytest.raises(ProvisioningError, match="keeps its permissions"):
         delete(people)
     assert identity.get_user("alice")["disabled"] is True
+
+
+@pytest.mark.parametrize("operation", ["delete-permission", "update-permission", "update-role"])
+def test_a_removal_that_casdoor_only_claims_keeps_the_account(provider, people, operation):
+    row = {
+        "delete-permission": permission("one", "tool:one", users=["gradus/alice"]),
+        "update-permission": permission("two", "tool:two", users=["gradus/alice", "gradus/bob"]),
+    }.get(operation)
+    if row:
+        provider.permissions = [row]
+    else:
+        provider.roles[0]["users"] = ["gradus/boss", "gradus/alice"]
+    left = provider.naming("gradus/alice")
+    assert len(left) == 1
+    provider.answers[operation] = "Affected"
+    with pytest.raises(ProvisioningError, match="keeps its permissions") as caught:
+        delete(people)
+    assert caught.value.category == "retry_required"
+    assert identity.get_user("alice")["disabled"] is True
+    assert provider.naming("gradus/alice") == left
+
+    provider.answers.clear()
+    assert delete(people)
+    assert provider.naming("gradus/alice") == []
+
+
+def test_groups_given_back_during_the_deletion_keep_the_account(provider, people):
+    provider.permissions = [permission("denied", "tool:x", users=["gradus/alice"], effect="Deny")]
+
+    def give_back(operation):
+        if operation == "delete-permission":
+            provider.users[people["alice"]]["groups"] = ["gradus/default-standard"]
+
+    provider.before_write = give_back
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    assert identity.get_user("alice")["disabled"] is True
+
+
+def test_a_denial_stays_if_casdoor_does_not_confirm_the_removal_before_it(provider, people):
+    provider.permissions = [
+        permission("denied", "tool:web_search", users=["gradus/alice"], effect="Deny"),
+        permission("allowed", "tool:*", users=["gradus/alice", "gradus/alice-b"]),
+    ]
+    provider.answers["update-permission"] = "Unaffected"
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    assert identity.get_user("alice")["disabled"] is True
+    assert provider.naming("gradus/alice") == ["denied", "allowed"]
+
+
+@pytest.mark.parametrize("roles", [{}, [{"users": []}]], ids=["no list", "a role without a name"])
+def test_an_unreadable_list_of_roles_keeps_the_account(provider, people, roles):
+    provider.permissions = [permission("one", "tool:one", users=["gradus/alice"])]
+    provider.answers["get-roles"] = roles
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    assert identity.get_user("alice")["disabled"] is True
+    assert provider.naming("gradus/alice") == ["one"]
+
+
+@pytest.mark.parametrize("field", ["id", "owner"])
+def test_an_answer_about_somebody_else_does_not_confirm_the_deletion(provider, people, field):
+    """Of the same name, so only the id or the organization tells them apart."""
+    provider.permissions = [permission("one", "tool:one", users=["gradus/alice"])]
+
+    def replace(operation):
+        if operation == "delete-permission":
+            provider.users[people["alice"]] |= {field: "other", "groups": []}
+
+    provider.before_write = replace
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    assert identity.get_user("alice")["disabled"] is True
+
+
+def test_the_slower_of_two_deletions_finds_no_account(provider, people):
+    from deeptutor.api.routers.auth import _delete_admin_user
+
+    provider.permissions = [permission("one", "tool:one", users=["gradus/alice"])]
+    faster = []
+
+    def overtake(operation):
+        provider.before_write = lambda current: None
+        faster.append(_delete_admin_user("alice", None))
+
+    provider.before_write = overtake
+    with account_context(people["boss"]):
+        assert _delete_admin_user("alice", None) == (404, "User not found")
+    assert faster == [(200, "")]
+    assert identity.get_user("alice") is None
+    assert provider.permissions == []
 
 
 @pytest.mark.parametrize("lock", ["system:default-editor", "user:alice"])

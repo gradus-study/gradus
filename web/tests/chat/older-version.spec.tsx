@@ -6,8 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
+import { invalidateClientCache } from "@/lib/client-cache";
+import { subscribeNotifications, type Notification } from "@/lib/notifications";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 import {
   composerText,
   replaceComposerText,
@@ -16,10 +22,6 @@ import {
 
 initI18n("en");
 
-vi.mock("@/features/chat/controllers/useChatRouteSession", () => {
-  const router = { push: vi.fn(), replace: vi.fn() };
-  return { useChatRouteSession: () => ({ sessionId: null, router }) };
-});
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -27,14 +29,6 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ setActiveSessionId: vi.fn(), language: "en" }),
-}));
-vi.mock("@/hooks/useChatWorkspaces", () => ({
-  useChatWorkspaces: () => ({ workspaces: [], error: "" }),
-}));
-vi.mock("@/features/knowledge/api/catalog", () => ({ listKnowledgeBases: async () => [] }));
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
@@ -75,24 +69,55 @@ const streamed = (type: string, metadata: Json, content = "") =>
     session_id: "s1", turn_id: "t1", seq: ++seq, timestamp: seq,
   });
 
+let notifications: Notification[] = [];
+let unsubscribeNotifications: (() => void) | undefined;
+
 beforeEach(() => {
   seq = 0;
-  vi.mocked(notify).mockClear();
+  notifications = [];
+  unsubscribeNotifications = subscribeNotifications((n) => notifications.push(n));
   Socket.all = [];
+  invalidateClientCache("");
   localStorage.clear();
   sessionStorage.clear();
+  window.history.replaceState(null, "", "/chat");
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
-    String(input).endsWith("/api/sessions/s1")
-      ? Response.json({ id: "s1", session_id: "s1", title: "", messages: [
-        { id: 1, session_id: "s1", role: "user", content: "Why?", events: [] },
-        { id: 2, session_id: "s1", role: "assistant", content: "So.", events: [],
-          parent_message_id: 1 },
-      ] })
-      : Response.json({ enabled: false, authenticated: true }));
+  stubFetch((request) => {
+    if (request.pathname === "/api/sessions/s1" && request.method === "GET") {
+      return jsonResponse({
+        id: "s1",
+        session_id: "s1",
+        title: "",
+        messages: [
+          { id: 1, session_id: "s1", role: "user", content: "Why?", events: [] },
+          {
+            id: 2,
+            session_id: "s1",
+            role: "assistant",
+            content: "So.",
+            events: [],
+            parent_message_id: 1,
+          },
+        ],
+      });
+    }
+    if (request.pathname === "/api/settings/workspace/registrations") {
+      return jsonResponse({ workspaces: [] });
+    }
+    if (request.pathname === "/api/knowledge-bases/list") {
+      return jsonResponse([]);
+    }
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({ enabled: false, authenticated: true });
+    }
+    return undefined;
+  });
   vi.stubGlobal("WebSocket", Socket);
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  unsubscribeNotifications?.();
+  vi.unstubAllGlobals();
+});
 
 const confirmStop = () => receive({
   protocol_version: "8.0", type: "command_ack", command_type: "cancel_turn",
@@ -108,9 +133,11 @@ const stopped = () => receive({
 /** The first question has been reworded, and the page shows its first wording again. */
 async function backInOldVersion() {
   render(
-    <ChatStateAdapterProvider>
-      <ChatWorkspace />
-    </ChatStateAdapterProvider>,
+    <AppShellTestProvider>
+      <ChatStateAdapterProvider>
+        <ChatWorkspace />
+      </ChatStateAdapterProvider>
+    </AppShellTestProvider>,
   );
   const input = await waitForComposerEditor();
   const write = async (text: string) => {
@@ -151,7 +178,7 @@ it("keeps the words in the box until the other version has stopped, then sends t
   expect(commands("start_turn")[2]).toMatchObject({ content: "Go on", parent_message_id: 2 });
   expect(composerText(input)).toBe("");
   expect(screen.queryByText(stopping)).toBeNull();
-  expect(notify).not.toHaveBeenCalled();
+  expect(notifications).toEqual([]);
 });
 
 it("does not send what the student has taken back meanwhile", async () => {

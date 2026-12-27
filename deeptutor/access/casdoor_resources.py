@@ -239,7 +239,14 @@ def knowledge(principal, action, resource, administrative=False):
             if is_connected_kb(entry) or directory.is_dir():
                 available[key] = entry
         name = rid
-        if rid.lower() in DEFAULT_KB_ALIASES and available:
+        # An id names one library, and a library may itself be called "default". Only a bare
+        # word that no library bears stands for the default one.
+        if (
+            source is None
+            and rid.lower() in DEFAULT_KB_ALIASES
+            and rid.lower() not in {key.lower() for key in entries}
+            and available
+        ):
             default = config.get("defaults", {}).get("default_kb")
             name = default if default in available else sorted(available)[0]
         child(root, name)

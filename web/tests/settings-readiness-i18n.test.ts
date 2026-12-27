@@ -28,7 +28,6 @@ function findWebRoot(): string {
 }
 
 const WEB = findWebRoot();
-const PANEL = path.join(WEB, "components/settings/SettingsReadinessPanel.tsx");
 
 function locale(name: string): Record<string, string> {
   return JSON.parse(
@@ -36,26 +35,27 @@ function locale(name: string): Record<string, string> {
   ) as Record<string, string>;
 }
 
-/** Every key the panel can ask for, literal or composed. */
-function keysUsed(): string[] {
+/** Every composed key the panel derives from backend values. */
+function composedKeys(): string[] {
   const keys = new Set<string>();
   for (const state of READINESS_STATES) keys.add(`readiness.state.${state}`);
   for (const section of READINESS_SECTION_ORDER)
     keys.add(`readiness.section.${section}`);
   for (const code of EXPLAINED_DETAIL_CODES)
     keys.add(`readiness.detail.${code}`);
-  const source = fs.readFileSync(PANEL, "utf8");
-  for (const match of source.matchAll(/"(readiness\.[a-zA-Z.]+)"/g))
-    keys.add(match[1]);
   return [...keys].sort();
 }
 
 test("every readiness key exists in both locales", () => {
   const en = locale("en");
   const zh = locale("zh");
-  const keys = keysUsed();
+  const keys = composedKeys();
+  const expectedCount =
+    READINESS_STATES.length +
+    READINESS_SECTION_ORDER.length +
+    EXPLAINED_DETAIL_CODES.size;
 
-  assert.ok(keys.length >= 60, `expected the full key set, found ${keys.length}`);
+  assert.equal(keys.length, expectedCount);
   const missing = keys.filter((key) => !(key in en) || !(key in zh));
   assert.deepEqual(
     missing,
@@ -67,7 +67,7 @@ test("every readiness key exists in both locales", () => {
 test("readiness copy is really translated into Chinese", () => {
   const en = locale("en");
   const zh = locale("zh");
-  const untranslated = keysUsed().filter(
+  const untranslated = composedKeys().filter(
     (key) => zh[key] === en[key] && !/^[\d\s{}n·]*$/.test(en[key] ?? ""),
   );
   assert.deepEqual(

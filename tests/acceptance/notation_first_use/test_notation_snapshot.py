@@ -11,6 +11,7 @@ Rule L11 is locked here: the tie-break "first introduction time" is
 
 from __future__ import annotations
 
+from pydantic import ValidationError
 import pytest
 
 from tests.acceptance.notation_first_use.harness import (
@@ -365,7 +366,7 @@ def test_the_wire_contract_accepts_the_field_and_bounds_it(notation_env: Notatio
     snapshot["notation"] = [
         _item(norm_key=f"term:item-{index:02d}") for index in range(MAX_SNAPSHOT_ITEMS + 1)
     ]
-    with pytest.raises(Exception) as raised:
+    with pytest.raises(ValidationError, match="notation") as raised:
         contract.model_validate(snapshot)
     assert "notation" in str(raised.value), f"the contract must reject 61 items: {raised.value}"
 

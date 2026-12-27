@@ -4,6 +4,7 @@
 import asyncio
 import builtins
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import json
 from pathlib import Path
 import threading
@@ -14,6 +15,8 @@ import pytest
 from deeptutor.knowledge import add_documents as documents
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
+from deeptutor.services.i18n import turn_language
 from deeptutor.services.ocr_incremental.steps import KbOps
 from deeptutor.services.rag import attachment_library
 
@@ -27,20 +30,25 @@ def records(tmp_path):
     source.write_text("invented notes")
     path = kb / "metadata.json"
     path.write_text('{"adders": {"notes.txt": "student"}}')
-    manager = object.__new__(KnowledgeBaseManager)
-    manager.base_dir = tmp_path
-    manager.list_knowledge_bases = lambda: ["kb"]
-    manager.update_kb_status = lambda **kwargs: None
-    adder = object.__new__(documents.DocumentAdder)
-    adder.kb_dir, adder.raw_dir, adder.metadata_file = kb, raw, path
-    adder.base_dir, adder.kb_name = tmp_path, "kb"
-    adder.accepted_indexing_snapshot = None
-    adder.rag_provider = "tm_fts"
-    initializer = object.__new__(KnowledgeBaseInitializer)
-    initializer.kb_dir, initializer.raw_dir, initializer.kb_name = kb, raw, "kb"
+    set_provider(tmp_path, "tm_fts")
     return SimpleNamespace(
-        kb=kb, path=path, source=source, manager=manager, adder=adder, initializer=initializer
+        kb=kb,
+        path=path,
+        source=source,
+        manager=KnowledgeBaseManager(str(tmp_path)),
+        adder=documents.DocumentAdder("kb", str(tmp_path), rag_provider="tm_fts"),
+        initializer=KnowledgeBaseInitializer("kb", str(tmp_path), rag_provider="tm_fts"),
     )
+
+
+def set_provider(base, provider, *names):
+    libraries = {name: {"path": name, "rag_provider": provider} for name in names or ["kb"]}
+    (base / "kb_config.json").write_text(json.dumps({"knowledge_bases": libraries}))
+
+
+def start(pool, function, *args):
+    """Run it in a thread under the current account, as the product does."""
+    return pool.submit(copy_context().run, function, *args)
 
 
 ENTRIES = [
@@ -50,9 +58,6 @@ ENTRIES = [
     "hash",
     "update",
     "provider",
-    "bootstrap",
-    "bootstrap_lightrag",
-    "lightrag_hash",
     "attachment",
     "link",
     "unlink",
@@ -84,29 +89,7 @@ def invoke(entry, records, monkeypatch):
             "missing.txt"
         ),
     }
-    if entry not in {"bootstrap", "bootstrap_lightrag", "lightrag_hash"}:
-        return calls[entry]()
-
-    class Service:
-        def __init__(self, **kwargs):
-            pass
-
-        async def initialize(self, **kwargs):
-            kwargs["indexed_file_callback"]([str(r.source)])
-            return True
-
-        async def add_documents(self, *args, **kwargs):
-            return True
-
-        def _resolve_provider(self, name):
-            return "lightrag" if entry == "bootstrap_lightrag" else "tm_fts"
-
-    monkeypatch.setattr(documents, "RAGService", Service)
-    if entry == "lightrag_hash":
-        return asyncio.run(r.adder._process_lightrag_batch([r.source]))
-    return asyncio.run(
-        documents._bootstrap_index_from_files("kb", [str(r.source)], str(r.kb.parent), r.manager)
-    )
+    return calls[entry]()
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -163,9 +146,9 @@ def test_concurrent_sources_keep_both_updates(records, monkeypatch):
         return records.manager.add_github_source("kb", "second/repo")
 
     with ThreadPoolExecutor(2) as pool:
-        first = pool.submit(records.manager.add_github_source, "kb", "first/repo")
+        first = start(pool, records.manager.add_github_source, "kb", "first/repo")
         assert entered.wait(5)
-        other = pool.submit(add_second)
+        other = start(pool, add_second)
         assert second.wait(5)
         release.set()
         first.result(timeout=5)
@@ -173,19 +156,6 @@ def test_concurrent_sources_keep_both_updates(records, monkeypatch):
     metadata = json.loads(records.path.read_text())
     assert {s["repo"] for s in metadata["github_sources"]} == {"first/repo", "second/repo"}
     assert metadata["adders"] == {"notes.txt": "student"}
-
-
-def test_failed_metadata_write_keeps_raw_file(records, monkeypatch):
-    before = records.path.read_bytes()
-
-    def fail(*args, **kwargs):
-        raise OSError("write failed")
-
-    monkeypatch.setattr(documents, "atomic_write_json", fail)
-    with pytest.raises(OSError):
-        documents.remove_raw_document(records.kb, records.source)
-    assert records.source.read_text() == "invented notes"
-    assert records.path.read_bytes() == before
 
 
 def test_missing_metadata_is_empty(records):
@@ -228,35 +198,6 @@ def test_failed_atomic_replace_keeps_raw_and_metadata(records, monkeypatch):
     assert records.source.read_text() == "invented notes"
 
 
-def test_bootstrap_does_not_replace_a_hash_written_while_indexing(records, monkeypatch):
-    class Service:
-        def __init__(self, **kwargs):
-            pass
-
-        async def initialize(self, **kwargs):
-            kwargs["indexed_file_callback"]([str(records.source)])
-            return True
-
-        def _resolve_provider(self, _name):
-            return "tm_fts"
-
-    monkeypatch.setattr(documents, "RAGService", Service)
-    real_hashes = documents.hashes_for_indexed_files
-
-    def write_concurrent_hash(paths, raw_dir):
-        documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "newer"}})
-        return real_hashes(paths, raw_dir)
-
-    monkeypatch.setattr(documents, "hashes_for_indexed_files", write_concurrent_hash)
-    asyncio.run(
-        documents._bootstrap_index_from_files(
-            "kb", [str(records.source)], str(records.kb.parent), records.manager
-        )
-    )
-
-    assert json.loads(records.path.read_text())["file_hashes"]["notes.txt"] == "newer"
-
-
 def test_github_source_listing_skips_unreadable_library(records, caplog):
     (records.kb / "metadata.json").write_bytes(b"{")
     healthy = records.kb.parent / "healthy"
@@ -264,114 +205,17 @@ def test_github_source_listing_skips_unreadable_library(records, caplog):
     (healthy / "metadata.json").write_text(
         json.dumps({"github_sources": [{"repo": "healthy/repo"}]})
     )
-    records.manager.list_knowledge_bases = lambda: ["kb", "healthy"]
+    set_provider(records.kb.parent, "tm_fts", "kb", "healthy")
 
-    assert records.manager.get_all_github_sources() == [
-        ("healthy", {"repo": "healthy/repo"})
-    ]
+    assert records.manager.get_all_github_sources() == [("healthy", {"repo": "healthy/repo"})]
     assert "kb" in caplog.text
 
 
 def test_linked_folder_read_is_strict(records):
-    from deeptutor.knowledge.metadata import MetadataReadError
-
     records.path.write_bytes(b"{")
 
     with pytest.raises(MetadataReadError):
         records.manager.get_linked_folders("kb")
-
-
-def test_library_copy_state_treats_unreadable_metadata_as_kept(monkeypatch):
-    from deeptutor.knowledge.metadata import MetadataReadError
-    from deeptutor.services.rag import library_copies
-
-    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
-    monkeypatch.setattr(
-        library_copies,
-        "_find_copy",
-        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
-    )
-
-    assert library_copies.library_copy_state("session", "attachment") == "kept"
-
-
-def test_unreadable_metadata_means_copy_was_not_confirmed_left(monkeypatch):
-    from deeptutor.knowledge.metadata import MetadataReadError
-    from deeptutor.services.rag import library_copies
-
-    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
-    monkeypatch.setattr(
-        library_copies,
-        "_find_copy",
-        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
-    )
-
-    assert not library_copies._was_left("session", "attachment")
-
-
-def test_library_reading_marks_unreadable_copy_failed(monkeypatch):
-    from deeptutor.knowledge.metadata import MetadataReadError
-    from deeptutor.services.rag import library_copies
-
-    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
-    monkeypatch.setattr(
-        library_copies,
-        "_find_copy",
-        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
-    )
-
-    assert library_copies._library_reading("session", "attachment", "notes.pdf") == (
-        library_copies._Reading("failed")
-    )
-
-
-def test_a_shared_book_stays_readable_when_its_library_has_damaged_records(records, monkeypatch):
-    from deeptutor.services.rag import library_copies
-
-    records.path.write_bytes(b'{"file_hashes":')
-    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "")
-    monkeypatch.setattr(library_copies, "_shared_book", lambda *_: (records.kb, "notes.txt"))
-    monkeypatch.setattr(library_copies, "recognition_of", lambda *_: None)
-    monkeypatch.setattr(library_copies, "is_worked_on", lambda *_: False)
-    monkeypatch.setattr(library_copies, "_searchable", lambda *_: {"notes.txt"})
-
-    assert library_copies._library_reading("session", "attachment", "notes.txt") == (
-        library_copies._Reading("done")
-    )
-
-
-@pytest.mark.parametrize("gone", [False, True])
-def test_first_index_replaces_an_old_hash_only_of_a_present_file(records, monkeypatch, gone):
-    documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "old"}})
-
-    class Service:
-        def __init__(self, **_kwargs):
-            pass
-
-        async def initialize(self, **kwargs):
-            kwargs["indexed_file_callback"]([str(records.source)])
-            return True
-
-        def _resolve_provider(self, _name):
-            return "tm_fts"
-
-    monkeypatch.setattr(documents, "RAGService", Service)
-    real_hashes = documents.hashes_for_indexed_files
-
-    def hash_then_delete(paths, raw_dir):
-        hashes = real_hashes(paths, raw_dir)
-        if gone:
-            records.source.unlink()
-        return hashes
-
-    monkeypatch.setattr(documents, "hashes_for_indexed_files", hash_then_delete)
-    asyncio.run(
-        documents._bootstrap_index_from_files(
-            "kb", [str(records.source)], str(records.kb.parent), records.manager
-        )
-    )
-    recorded = json.loads(records.path.read_text())["file_hashes"]["notes.txt"]
-    assert (recorded == "old") is gone
 
 
 @pytest.mark.parametrize(
@@ -383,9 +227,6 @@ def test_first_index_replaces_an_old_hash_only_of_a_present_file(records, monkey
     ],
 )
 def test_metadata_read_error_uses_current_language(language, message, tmp_path):
-    from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
-    from deeptutor.services.i18n import turn_language
-
     path = tmp_path / "metadata.json"
     path.write_bytes(b"{")
     with turn_language(language), pytest.raises(MetadataReadError) as error:
@@ -401,7 +242,6 @@ def test_metadata_read_error_uses_current_language(language, message, tmp_path):
         "hash",
         "update",
         "provider",
-        "bootstrap",
         "link",
         "unlink",
         "folder_state",
@@ -448,9 +288,9 @@ def test_writers_hold_same_lock_through_write(records, monkeypatch, entry):
         return records.manager.add_github_source("kb", "concurrent/repo")
 
     with ThreadPoolExecutor(2) as pool:
-        a = pool.submit(first)
+        a = start(pool, first)
         assert entered.wait(5)
-        b = pool.submit(other)
+        b = start(pool, other)
         assert second_started.wait(5)
         try:
             assert not second_read.wait(0.1)

@@ -47,8 +47,17 @@ def _same(path: Path, text: str, *, canonical: bool) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="fail when a file differs from its model")
+    parser.add_argument(
+        "--contracts-dir",
+        type=Path,
+        default=ROOT / "contracts",
+        help="directory containing the generated contract files",
+    )
     args = parser.parse_args()
-    target = ROOT / "contracts"
+    if args.contracts_dir != ROOT / "contracts" and not args.check:
+        # Writing also removes example files it does not know.
+        parser.error("--contracts-dir only works with --check")
+    target = args.contracts_dir.resolve()
     documents = {**build_schema_documents(), **build_draft_schema_documents()}
     files = {name: (render_schema(doc), True) for name, doc in documents.items()}
     files.update({f"examples/{name}": (render_example(v), False) for name, v in build_examples().items()})

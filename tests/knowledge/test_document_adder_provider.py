@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 import json
 from pathlib import Path
 
@@ -21,65 +20,44 @@ from tests.rag_fixtures import seed_ready_fts
 def _write_provider_version(kb_dir: Path, provider: str) -> None:
     version_dir = kb_dir / "version-1"
     version_dir.mkdir(parents=True)
-    if provider == "graphrag":
-        output_dir = version_dir / "output"
-        output_dir.mkdir()
-        (output_dir / "entities.parquet").write_bytes(b"placeholder")
-    elif provider == "lightrag":
-        (version_dir / "kv_store_doc_status.json").write_text(
-            json.dumps({"doc": {"status": "processed", "chunks_list": ["chunk"]}}),
-            encoding="utf-8",
-        )
-    else:
-        (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-        (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
+    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
+    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     meta = {"provider": provider, "signature": provider, "version": "version-1"}
-    if provider == "lightrag":
-        meta.update(
-            {
-                "lightrag_adapter_schema": 2,
-                "parser_bridge_schema": 1,
-                "state": "published",
-            }
-        )
     (version_dir / "meta.json").write_text(
         json.dumps(meta),
         encoding="utf-8",
     )
-    if provider == "cheap_first":
-        seed_ready_fts(version_dir)
+    seed_ready_fts(version_dir)
 
 
 def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
     tmp_path: Path,
 ) -> None:
-    kb_dir = tmp_path / "graph-kb"
+    kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "graphrag")
+    _write_provider_version(kb_dir, "tm_fts")
     (tmp_path / "kb_config.json").write_text(
-        json.dumps(
-            {"knowledge_bases": {"graph-kb": {"path": "graph-kb", "rag_provider": "graphrag"}}}
-        ),
+        json.dumps({"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "tm_fts"}}}),
         encoding="utf-8",
     )
 
-    adder = DocumentAdder(kb_name="graph-kb", base_dir=str(tmp_path))
+    adder = DocumentAdder(kb_name="fts-kb", base_dir=str(tmp_path))
 
-    assert adder.rag_provider == "graphrag"
+    assert adder.rag_provider == "tm_fts"
 
 
 def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "graph-kb"
+    kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "graphrag")
+    _write_provider_version(kb_dir, "tm_fts")
 
     adder = DocumentAdder(
-        kb_name="graph-kb",
+        kb_name="fts-kb",
         base_dir=str(tmp_path),
-        rag_provider="graphrag",
+        rag_provider="tm_fts",
     )
 
-    assert adder.rag_provider == "graphrag"
+    assert adder.rag_provider == "tm_fts"
 
 
 @pytest.mark.asyncio
@@ -116,50 +94,6 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     assert seen == [(owner.id, workspace_id)]
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "lightrag"])
-def test_document_adder_allows_empty_kb_to_bootstrap(monkeypatch, tmp_path: Path, provider) -> None:
-    from deeptutor.services import config
-    from deeptutor.services.llm.config import LLMConfig
-    from deeptutor.services.rag.pipelines.lightrag import roles
-
-    monkeypatch.setattr(
-        config,
-        "load_lightrag_settings",
-        lambda: {
-            "version": 2,
-            "role_models": {"base": {"profile_id": "fixture", "model_id": "fixture"}},
-        },
-    )
-    monkeypatch.setattr(
-        roles,
-        "resolve_selection",
-        lambda *_args, **_kwargs: LLMConfig(
-            model="fixture", binding="openai", api_key="offline-fixture"
-        ),
-    )
-    from deeptutor.services.embedding.config import EmbeddingConfig
-
-    monkeypatch.setattr(
-        "deeptutor.services.embedding.get_embedding_config",
-        lambda: EmbeddingConfig(
-            model="embed-fixture", api_key="fake", dim=3, base_url="https://embed.test"
-        ),
-    )
-    (tmp_path / "empty-kb").mkdir()
-
-    adder = DocumentAdder(
-        kb_name="empty-kb",
-        base_dir=str(tmp_path),
-        rag_provider=provider,
-    )
-
-    assert adder.rag_provider == provider
-    assert adder.raw_dir.is_dir()
-    if provider == "lightrag":
-        assert adder.accepted_indexing_snapshot.extract.config.model == "fixture"
-        assert adder.accepted_indexing_snapshot.vlm is None
-
-
 def test_adding_rejects_unready_existing_version(tmp_path: Path) -> None:
     kb_dir = tmp_path / "kb"
     kb_dir.mkdir()
@@ -187,50 +121,6 @@ def test_document_adder_allows_empty_cheap_first_kb_to_bootstrap(tmp_path: Path)
 
     assert adder.rag_provider == "cheap_first"
     assert adder.raw_dir.is_dir()
-
-
-@pytest.mark.parametrize("provider", ["graphrag"])
-def test_empty_provider_kb_bootstraps_on_first_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str
-) -> None:
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
-
-    kb_dir = tmp_path / "empty"
-    (kb_dir / "raw").mkdir(parents=True)
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    manager.register_knowledge_base("empty")
-    manager.config["knowledge_bases"]["empty"]["rag_provider"] = provider
-    manager._save_config()
-    manager.update_kb_status(name="empty", status="ready")
-    assert manager.get_info("empty")["status"] == "ready"
-
-    doc = tmp_path / "lesson.md"
-    doc.write_text("Lesson", encoding="utf-8")
-    initialized: list[tuple[str, list[str]]] = []
-
-    class FakeRagService:
-        def __init__(self, *, kb_base_dir: str) -> None:
-            assert kb_base_dir == str(tmp_path)
-
-        async def initialize(
-            self,
-            *,
-            kb_name: str,
-            file_paths: list[str],
-            indexed_file_callback: Callable[[list[str]], None],
-        ) -> bool:
-            initialized.append((kb_name, file_paths))
-            indexed_file_callback(file_paths)
-            return True
-
-        def _resolve_provider(self, _kb_name: str) -> str:
-            return provider
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", FakeRagService)
-
-    assert asyncio.run(add_documents("empty", [str(doc)], base_dir=str(tmp_path))) == 1
-    assert initialized == [("empty", [str(doc)])]
-    assert KnowledgeBaseManager(base_dir=str(tmp_path)).get_info("empty")["status"] == "ready"
 
 
 def test_unready_index_reports_probe_summary(tmp_path: Path) -> None:
@@ -272,48 +162,6 @@ def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
     assert "not initialized" not in str(caught.value)
 
 
-def test_empty_kb_bootstrap_hashes_only_files_confirmed_by_index(
-    monkeypatch, tmp_path: Path
-) -> None:
-    from deeptutor.knowledge import add_documents as add_module
-
-    raw_dir = tmp_path / "kb" / "raw"
-    raw_dir.mkdir(parents=True)
-    indexed = raw_dir / "indexed.txt"
-    skipped = raw_dir / "skipped.txt"
-    indexed.write_text("searchable", encoding="utf-8")
-    skipped.write_text("", encoding="utf-8")
-
-    class PartialIndexService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def initialize(self, *_args, **kwargs) -> bool:
-            kwargs["indexed_file_callback"]([str(indexed)])
-            return True
-
-        def _resolve_provider(self, _name: str) -> str:
-            return "cheap_first"
-
-    statuses: list[dict] = []
-    manager = type(
-        "Manager", (), {"update_kb_status": lambda _self, **kwargs: statuses.append(kwargs)}
-    )()
-    monkeypatch.setattr(add_module, "RAGService", PartialIndexService)
-
-    count = asyncio.run(
-        add_module._bootstrap_index_from_files(
-            "kb", [str(indexed), str(skipped)], str(tmp_path), manager
-        )
-    )
-
-    metadata = json.loads((tmp_path / "kb" / "metadata.json").read_text(encoding="utf-8"))
-    assert count == 1
-    assert set(metadata["file_hashes"]) == {"indexed.txt"}
-    assert metadata["last_indexed_count"] == 1
-    assert statuses[-1]["progress"]["indexed_count"] == 1
-
-
 def test_process_new_documents_returns_failures_without_marking_processed(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -343,42 +191,6 @@ def test_process_new_documents_returns_failures_without_marking_processed(
     assert result.failed_count == 1
     assert "provider exploded" in result.failure_summary()
     assert adder.get_ingested_hashes() == {}
-
-
-def test_lightrag_hash_bookkeeping_failure_does_not_deny_published_success(
-    monkeypatch, tmp_path: Path
-) -> None:
-    kb_dir = tmp_path / "kb"
-    raw_dir = kb_dir / "raw"
-    raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "lightrag")
-    doc = raw_dir / "published.txt"
-    doc.write_text("hello", encoding="utf-8")
-
-    class _SuccessfulRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _SuccessfulRagService)
-    adder = DocumentAdder(
-        kb_name="kb",
-        base_dir=str(tmp_path),
-        rag_provider="lightrag",
-        accepted_indexing_snapshot=object(),
-    )
-    monkeypatch.setattr(
-        adder,
-        "_record_successful_hash",
-        lambda _path: (_ for _ in ()).throw(OSError("metadata unavailable")),
-    )
-
-    result = asyncio.run(adder.process_new_documents([doc]))
-
-    assert result.processed_files == [doc]
-    assert result.failures == []
 
 
 def test_remove_raw_document_deletes_file_and_hash_without_index(
@@ -548,37 +360,6 @@ def test_cheap_first_batch_permission_error_is_not_retried(monkeypatch, tmp_path
     with pytest.raises(DataVolumePermissionError):
         asyncio.run(adder.process_new_documents(files))
     assert calls == [1]
-
-
-def test_non_cheap_first_provider_still_indexes_one_file_per_call(
-    monkeypatch, tmp_path: Path
-) -> None:
-    kb_dir = tmp_path / "kb"
-    raw_dir = kb_dir / "raw"
-    raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "graphrag")
-    files = []
-    for name in ("a.txt", "b.txt"):
-        path = raw_dir / name
-        path.write_text(name, encoding="utf-8")
-        files.append(path)
-    calls: list[list[str]] = []
-
-    class _PerFileService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, _kb_name, file_paths, **_kwargs):
-            calls.append(list(file_paths))
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _PerFileService)
-    adder = DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider="graphrag")
-
-    result = asyncio.run(adder.process_new_documents(files))
-
-    assert calls == [[str(files[0])], [str(files[1])]]
-    assert result.processed_files == files
 
 
 @pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])

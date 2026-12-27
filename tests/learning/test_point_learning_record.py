@@ -3,7 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
+from pathlib import Path
 import sqlite3
+from uuid import uuid4
 
 import pytest
 
@@ -31,10 +33,8 @@ def create_legacy_turn_admissions(conn):
 
 @pytest.fixture
 def world(tmp_path):
-    database = LearningDatabase(tmp_path / "academic")
-    app = LearningApplication(
-        database, scope=SessionScope(get_current_user().id, current_workspace_id())
-    )
+    store = LearningStore(scope=SessionScope(get_current_user().id, current_workspace_id()))
+    app = store._application
     course, _, _ = app.create_course(
         discipline="math", canonical_name="Synthetic course", user_id=get_current_user().id
     )
@@ -52,9 +52,6 @@ def world(tmp_path):
     ]
     progress.current_module_id = "m"
     app.save(progress)
-    store = LearningStore.__new__(LearningStore)
-    store._database = database
-    store._scope = app.scope
     service = LearningService(store)
     return app, course, service
 
@@ -119,15 +116,161 @@ def state(world, kp="kp-0"):
     return world[2].read_point_learning_states(world[1].course_id, [kp])[kp].state
 
 
-def empty_reader():
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+def session_reader(tmp_path, session=None, turns=()):
+    """Seed synthetic legacy identities in a real isolated session database."""
+    from deeptutor.services.session.port_adapters import AsyncSessionReader
+    from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
-    return SimpleNamespace(
-        get_turn=AsyncMock(return_value=None),
-        get_session=AsyncMock(return_value=None),
-        list_sessions=AsyncMock(return_value=()),
+    store = SQLiteSessionStore(
+        tmp_path / f"sessions-{uuid4().hex}.sqlite3",
+        session_scope=SessionScope(get_current_user().id, current_workspace_id()),
     )
+    seed_session(store.db_path, session, turns)
+    return AsyncSessionReader(SQLiteSessionReader(store.db_path))
+
+
+def seed_session(path, session, turns=()):
+    with sqlite3.connect(path) as conn:
+        if session:
+            conn.execute(
+                "INSERT INTO sessions(id,title,created_at,updated_at) VALUES (?,'Synthetic',1,1)",
+                (session,),
+            )
+        for turn in turns:
+            conn.execute(
+                "INSERT INTO turns(id,session_id,status,created_at,updated_at) "
+                "VALUES (?,?,'completed',1,1)",
+                (turn, session),
+            )
+
+
+def empty_reader(tmp_path):
+    return session_reader(tmp_path)
+
+
+def trace_database(monkeypatch, database):
+    """Observe every statement at SQLite's boundary without replacing academic services."""
+    import threading
+
+    original = sqlite3.connect
+    statements = []
+
+    def connect(*args, **kwargs):
+        connection = original(*args, **kwargs)
+        if str(database.db_path) in str(args[0]):
+            connection.set_trace_callback(
+                lambda sql: statements.append((threading.get_ident(), sql.strip()))
+            )
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return statements
+
+
+def trace_backups(monkeypatch):
+    """Record real SQLite backup destinations at the driver boundary."""
+    original = sqlite3.connect
+    destinations = []
+
+    class Connection(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            destinations.append(Path(target.execute("PRAGMA database_list").fetchone()[2]))
+            return super().backup(target, **kwargs)
+
+    def connect(*args, **kwargs):
+        kwargs.setdefault("factory", Connection)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return destinations
+
+
+def account_sessions(user):
+    """Initialize the real default reader's store for an explicitly stored account."""
+    from deeptutor.multi_user.paths import get_account_path_service, user_context
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    with user_context(user):
+        path = get_account_path_service().get_chat_history_db()
+        SQLiteSessionStore(path, session_scope=SessionScope(user.id, ""))
+    return path
+
+
+def registered_workspace(name, root, kind="workspace"):
+    """Seed a legacy workspace registration through its persisted catalog format."""
+    from deeptutor.multi_user.paths import get_account_path_service
+
+    root.mkdir(parents=True, exist_ok=True)
+    catalog = get_account_path_service().get_runtime_state_dir() / "workspaces.sqlite3"
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(catalog) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,payload TEXT)")
+        conn.execute(
+            "INSERT INTO workspaces VALUES (?,?)",
+            (
+                name,
+                json.dumps(
+                    {
+                        "owner_id": get_current_user().scope.user_id,
+                        "workspace_id": name,
+                        "kind": kind,
+                        "path": str(root),
+                        "archived": False,
+                        "display_name": name,
+                        "created_at": "2026-01-01T00:00:00Z",
+                    }
+                ),
+            ),
+        )
+
+
+def workspace_sessions(name, root, session=None, turns=()):
+    from deeptutor.multi_user.paths import get_account_path_service
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+    from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
+
+    registered_workspace(name, root)
+    account = get_account_path_service()
+    paths = WorkspacePathService(account, WorkspaceScope(name, account.workspace_root, root))
+    store = SQLiteSessionStore(
+        paths.get_chat_history_db(), session_scope=SessionScope(get_current_user().id, name)
+    )
+    seed_session(store.db_path, session, turns)
+    return store.db_path
+
+
+def prepare_cli_reader_scope(world, tmp_path, make_user):
+    from deeptutor.multi_user.paths import user_context
+
+    app, course, _ = world
+    request(world)
+    user, workspace = "cli-learner", "cli-workspace"
+    legacy = {
+        "kp-0": {
+            "session_id": "s1",
+            "turn_id": "t1",
+            "coverage": "partial",
+            "learner_said": "A question",
+            "explanation_quote": "An explanation",
+        }
+    }
+    with app._database.connect(initialize=False) as conn:
+        conn.execute("UPDATE tm_courses SET user_id=? WHERE course_id=?", (user, course.course_id))
+        conn.execute(
+            "UPDATE mastery_paths SET state_json=json_set(state_json, "
+            "'$.explained_objectives',json(?)) WHERE path_id=?",
+            (json.dumps(legacy), course.path_id),
+        )
+    account = make_user(user)
+    account_sessions(account)
+    with user_context(account):
+        workspace_sessions(workspace, tmp_path / workspace, "s1", ("t1",))
+        workspace_sessions("another-workspace", tmp_path / "another-workspace")
+        # The built-in workspaces are on the account's list too, but hold no sessions to read.
+        for kind in ("system", "general"):
+            registered_workspace(f"ws-{kind}", tmp_path / f"ws-{kind}", kind)
+    return user, workspace
 
 
 @pytest.mark.parametrize(
@@ -255,14 +398,7 @@ def test_message_only_revocation_removes_record_without_message_id(world):
         )
 
 
-@pytest.mark.parametrize("event", ["deleted", "regenerated", "session_deleted", "detach", "failed"])
-def test_scoped_cleanup_ignores_ambient_identity(world, event, monkeypatch):
-    from deeptutor.services.session.events import (
-        SessionDeleted,
-        SessionScope,
-        TurnVoided,
-    )
-
+def prepare_foreign_cleanup(world):
     app, course, _ = world
     app.bind_session(course.path_id, "s1")
     app.ingest(request(world, navigation="next"))
@@ -279,49 +415,55 @@ def test_scoped_cleanup_ignores_ambient_identity(world, event, monkeypatch):
             )
         conn.execute("UPDATE tm_turn_records SET message_id='assistant-1' WHERE turn_id='t1'")
         assert conn.execute("SELECT message_id FROM point_learning_records").fetchone()[0] is None
+    return scope
 
-    def ambient_forbidden():
-        pytest.fail("Scoped revocation must not read ambient identity")
 
-    with monkeypatch.context() as patch:
-        patch.setattr("deeptutor.access.account.get_current_user", ambient_forbidden)
-        patch.setattr(
-            "deeptutor.services.workspace.context.current_workspace_id", ambient_forbidden
-        )
-        if event == "detach":
-            app._learning.detach_session(
-                "s1", user_id=scope.user_id, workspace_id=scope.workspace_id
-            )
-        elif event == "failed":
-            from deeptutor.learning.learning_data import LearningDataStore
+def cleanup_foreign_scope(app, scope, event):
+    from deeptutor.services.session.events import SessionDeleted, TurnVoided
 
-            with app._database.connect(initialize=False) as conn:
-                with app._database.transaction(connection=conn):
-                    LearningDataStore.void_failed_turn(
-                        conn,
-                        turn_id="t1",
-                        status="failed",
-                        user_id=scope.user_id,
-                        workspace_id=scope.workspace_id,
-                    )
-        elif event == "session_deleted":
-            app._learning.apply_session_deletion(
-                SessionDeleted(
-                    "cleanup-1", scope.user_id, scope.workspace_id, "s1", "2026-12-08T00:00:00Z"
+    if event == "detach":
+        app._learning.detach_session("s1", user_id=scope.user_id, workspace_id=scope.workspace_id)
+    elif event == "failed":
+        from deeptutor.learning.learning_data import LearningDataStore
+
+        with app._database.connect(initialize=False) as conn:
+            with app._database.transaction(connection=conn):
+                LearningDataStore.void_failed_turn(
+                    conn,
+                    turn_id="t1",
+                    status="failed",
+                    user_id=scope.user_id,
+                    workspace_id=scope.workspace_id,
                 )
+    elif event == "session_deleted":
+        app._learning.apply_session_deletion(
+            SessionDeleted(
+                "cleanup-1", scope.user_id, scope.workspace_id, "s1", "2026-12-08T00:00:00Z"
             )
-        else:
-            change = TurnVoided(
-                "cleanup-1",
-                scope.user_id,
-                scope.workspace_id,
-                "s1",
-                "2026-12-08T00:00:00Z",
-                (),
-                message_ids=("assistant-1",),
-            )
-            app._scope = scope
-            app.void_turn(change)
+        )
+    else:
+        change = TurnVoided(
+            "cleanup-1",
+            scope.user_id,
+            scope.workspace_id,
+            "s1",
+            "2026-12-08T00:00:00Z",
+            (),
+            message_ids=("assistant-1",),
+        )
+        LearningApplication(app._database, scope=scope).void_turn(change)
+
+
+@pytest.mark.parametrize("event", ["deleted", "regenerated", "session_deleted", "detach", "failed"])
+def test_scoped_cleanup_ignores_ambient_identity(world, event, tmp_path):
+    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+
+    app, course, _ = world
+    scope = prepare_foreign_cleanup(world)
+    # Both the signed-in account and the open workspace are someone else's.
+    assert get_current_user().id != scope.user_id
+    with workspace_context(WorkspaceScope("ambient", tmp_path, tmp_path / "ambient")):
+        cleanup_foreign_scope(app, scope, event)
     with app._database.connect(initialize=False, read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM point_learning_records").fetchone()[0] == 0
         receipts = conn.execute(
@@ -471,6 +613,7 @@ def test_last_write_failure_rolls_back(world, monkeypatch):
     app, course, _ = world
     req = request(world)
     revision = app.load(course.path_id).version
+    # Fail the final repository write to exercise rollback after earlier writes.
     monkeypatch.setattr(
         TeachingRepository,
         "_mark_turn",
@@ -486,18 +629,7 @@ async def test_migration_verifiable_only_and_idempotent(world, tmp_path):
     app, course, service = world
     request(world)
     request(world, turn="t2")
-    from unittest.mock import AsyncMock
-
-    reader = type(
-        "Reader",
-        (),
-        {
-            "get_turn": AsyncMock(
-                side_effect=lambda turn: {"id": turn, "session_id": "s1", "status": "completed"}
-            ),
-            "get_session": AsyncMock(return_value={"id": "s1"}),
-        },
-    )()
+    reader = session_reader(tmp_path, "s1", ("t1", "t2"))
     legacy = {
         "kp-0": {
             "session_id": "s1",
@@ -564,7 +696,6 @@ def test_schema_constraints_and_query_plan(world):
 
 @pytest.mark.asyncio
 async def test_migration_explicit_scope_and_native_delivery(world, tmp_path):
-    from unittest.mock import AsyncMock
 
     app, course, _ = world
     request(world)
@@ -590,35 +721,21 @@ async def test_migration_explicit_scope_and_native_delivery(world, tmp_path):
             "'$.explained_objectives',json(?)) WHERE path_id=?",
             (json.dumps(legacy), course.path_id),
         )
-    reader = type(
-        "Reader",
-        (),
-        {
-            "get_turn": AsyncMock(
-                return_value={"id": "t1", "session_id": "s1", "status": "completed"}
-            ),
-            "get_session": AsyncMock(return_value={"id": "s1"}),
-        },
-    )()
+    reader = session_reader(tmp_path, "s1", ("t1",))
     report = await app.migrate_point_learning_records(
-        {"": empty_reader(), workspace: reader},
+        {"": empty_reader(tmp_path), workspace: reader},
         user_id=user,
         apply=True,
         backup_path=tmp_path / "scoped-backup.sqlite3",
     )
     assert report["applied"] and len(report["accepted"]) == 1
-    reader.get_turn.assert_awaited_once_with("t1")
     with app._database.connect(initialize=False, read_only=True) as conn:
         row = conn.execute("SELECT * FROM point_learning_records").fetchone()
     assert (row["user_id"], row["workspace_id"], row["delivered_at"]) == (user, workspace, 13.0)
     assert json.loads(row["delivery_ref_json"]) == delivery
 
 
-@pytest.mark.asyncio
-async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owners(world, tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
+def prepare_legacy_owners(world):
     app, first, _ = world
     request(world)
     request(world, turn="t-other-workspace", session="s-other-workspace")
@@ -679,27 +796,20 @@ async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owne
                 "'$.explained_objectives',json(?)) WHERE path_id=?",
                 (json.dumps(legacy), course.path_id),
             )
+    return second, unowned
+
+
+@pytest.mark.asyncio
+async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owners(world, tmp_path):
+    app, first, _ = world
+    second, unowned = prepare_legacy_owners(world)
 
     def reader_for(session, turn):
-        return SimpleNamespace(
-            get_turn=AsyncMock(
-                side_effect=lambda value: (
-                    {
-                        "session_id": session,
-                        "status": "completed",
-                    }
-                    if value == turn
-                    else None
-                )
-            ),
-            get_session=AsyncMock(
-                side_effect=lambda value: {"id": session} if value == session else None
-            ),
-        )
+        return session_reader(tmp_path, session, (turn,))
 
     workspace_a, workspace_b = "workspace-a", "workspace-b"
     readers = {
-        "": empty_reader(),
+        "": empty_reader(tmp_path),
         workspace_a: reader_for("s1", "t1"),
         workspace_b: reader_for("s-other-workspace", "t-other-workspace"),
     }
@@ -743,9 +853,33 @@ async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owne
         assert (
             conn.execute("SELECT COUNT(*) FROM point_learning_legacy_migrations").fetchone()[0] == 1
         )
+    rerun = await app.migrate_point_learning_records(readers, **scope_a, apply=True)
+    assert rerun["already_applied"] and not rerun["applied"]
+    other_workspace = await app.migrate_point_learning_records(
+        {"": empty_reader(tmp_path), "another-workspace": reader_for("s1", "t1")}, **scope_a
+    )
+    assert other_workspace["already_applied"]
+
+
+@pytest.mark.asyncio
+async def test_second_owner_migration_preserves_its_legacy_backup(world, tmp_path):
+    app, _, _ = world
+    second, _ = prepare_legacy_owners(world)
+    workspace_a = "workspace-a"
+    scope_b = {"user_id": "learner-b"}
+    await app.migrate_point_learning_records(
+        {
+            "": empty_reader(tmp_path),
+            workspace_a: session_reader(tmp_path, "s1", ("t1",)),
+            "workspace-b": session_reader(tmp_path, "s-other-workspace", ("t-other-workspace",)),
+        },
+        user_id=get_current_user().id,
+        apply=True,
+        backup_path=tmp_path / "a.sqlite3",
+    )
     backup_b = tmp_path / "b.sqlite3"
     second_report = await app.migrate_point_learning_records(
-        {"": empty_reader(), workspace_a: reader_for("s2", "t2")},
+        {"": empty_reader(tmp_path), workspace_a: session_reader(tmp_path, "s2", ("t2",))},
         **scope_b,
         apply=True,
         backup_path=backup_b,
@@ -767,78 +901,16 @@ async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owne
             ).fetchone()[0]
             == 1
         )
-    rerun = await app.migrate_point_learning_records(readers, **scope_a, apply=True)
-    assert rerun["already_applied"] and not rerun["applied"]
-    other_workspace = await app.migrate_point_learning_records(
-        {"": empty_reader(), "another-workspace": reader_for("s1", "t1")}, **scope_a
-    )
-    assert other_workspace["already_applied"]
 
 
 def test_migration_cli_selects_explicit_reader_scope(world, tmp_path, monkeypatch, make_user):
-    from contextlib import contextmanager
     import sys
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
 
     from scripts.migrate import point_learning_record as cli
 
-    app, course, _ = world
-    request(world)
-    user, workspace = "cli-learner", "cli-workspace"
-    legacy = {
-        "kp-0": {
-            "session_id": "s1",
-            "turn_id": "t1",
-            "coverage": "partial",
-            "learner_said": "A question",
-            "explanation_quote": "An explanation",
-        }
-    }
-    with app._database.connect(initialize=False) as conn:
-        conn.execute("UPDATE tm_courses SET user_id=? WHERE course_id=?", (user, course.course_id))
-        conn.execute(
-            "UPDATE mastery_paths SET state_json=json_set(state_json, "
-            "'$.explained_objectives',json(?)) WHERE path_id=?",
-            (json.dumps(legacy), course.path_id),
-        )
-    reader = SimpleNamespace(
-        get_turn=AsyncMock(return_value={"session_id": "s1", "status": "completed"}),
-        get_session=AsyncMock(return_value={"id": "s1"}),
-    )
-    selected = []
-
-    @contextmanager
-    def workspace_context(workspace_id):
-        selected.append((get_current_user().id, workspace_id))
-        yield
-
-    make_user(user)
-    monkeypatch.setattr(cli, "workspace_context", workspace_context)
-    monkeypatch.setattr(
-        cli,
-        "get_content_workspace_service",
-        lambda: SimpleNamespace(
-            registered_workspace_rows=lambda: [
-                {"workspace_id": "ws-system", "kind": "system"},
-                {"workspace_id": "ws-general", "kind": "general"},
-                {"workspace_id": workspace, "kind": "workspace"},
-                {"workspace_id": "another-workspace", "kind": "workspace"},
-            ]
-        ),
-    )
-    reader.list_sessions = AsyncMock(return_value=())
-    absent = empty_reader()
-    monkeypatch.setattr(
-        cli,
-        "session_reader_factory",
-        lambda: SimpleNamespace(
-            reader=lambda workspace_id: (
-                selected.append((get_current_user().id, workspace_id))
-                or (reader if workspace_id == workspace else absent)
-            )
-        ),
-    )
+    app, _, _ = world
+    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", str(tmp_path))
+    user, workspace = prepare_cli_reader_scope(world, tmp_path, make_user)
     report_path = tmp_path / "cli-report.json"
     args = [
         "migrate",
@@ -862,9 +934,8 @@ def test_migration_cli_selects_explicit_reader_scope(world, tmp_path, monkeypatc
     cli.main()
     report = json.loads(report_path.read_text())
     assert len(report["accepted"]) == 1 and not report["applied"]
-    assert selected == [(user, ""), (user, ""), (user, workspace), (user, "another-workspace")]
     assert report["accepted"][0]["workspace_id"] == workspace
-    reader.get_turn.assert_awaited_once_with("t1")
+    assert report["accepted"][0]["turn_id"] == "t1"
 
 
 def test_migration_markers_are_per_user(world):
@@ -940,7 +1011,6 @@ async def test_point_read_gate_is_per_user(world, monkeypatch, marker, legacy, e
     assert app.load(course.path_id).point_learning_states["kp-0"] == expected
     if expected == "migration_pending":
         assert not app.load(course.path_id).explained_objectives
-    monkeypatch.setattr(mastery_path, "get_learning_service", lambda: service)
     result = await mastery_path.get_progress_map(course.path_id)
     assert result["map"]["modules"][0]["knowledge_points"][0]["teaching_state"] == expected
     if marker or legacy:
@@ -948,18 +1018,15 @@ async def test_point_read_gate_is_per_user(world, monkeypatch, marker, legacy, e
 
 
 @pytest.mark.asyncio
-async def test_migration_requires_default_reader(world):
+async def test_migration_requires_default_reader(world, tmp_path):
     with pytest.raises(ValueError, match="default"):
         await world[0].migrate_point_learning_records(
-            {"another-workspace": empty_reader()}, user_id=get_current_user().id
+            {"another-workspace": empty_reader(tmp_path)}, user_id=get_current_user().id
         )
 
 
 @pytest.mark.asyncio
 async def test_migration_rejects_turn_verified_in_multiple_workspaces(world, tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     app, course, _ = world
     request(world)
     legacy = {
@@ -979,10 +1046,7 @@ async def test_migration_rejects_turn_verified_in_multiple_workspaces(world, tmp
             "'$.taught_points',json(?)) WHERE path_id=?",
             (json.dumps(legacy), course.path_id),
         )
-    reader = SimpleNamespace(
-        get_turn=AsyncMock(return_value={"session_id": "s1", "status": "completed"}),
-        get_session=AsyncMock(return_value={"id": "s1"}),
-    )
+    reader = session_reader(tmp_path, "s1", ("t1",))
     readers = {"": reader, "duplicate": reader}
     original = app._database.db_path.read_bytes()
     report = await app.migrate_point_learning_records(readers, user_id=get_current_user().id)
@@ -999,9 +1063,6 @@ async def test_migration_rejects_turn_verified_in_multiple_workspaces(world, tmp
 
 @pytest.mark.asyncio
 async def test_migration_revokes_only_in_session_workspace(world, tmp_path):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     app, _, _ = world
     request(world)
     request(world, turn="t2", session="s2")
@@ -1030,15 +1091,14 @@ async def test_migration_revokes_only_in_session_workspace(world, tmp_path):
             )
 
     def reader_for(session):
-        return SimpleNamespace(
-            get_session=AsyncMock(
-                side_effect=lambda value: {"id": session} if value == session else None
-            ),
-            get_turn=AsyncMock(return_value=None),
-        )
+        return session_reader(tmp_path, session)
 
     await app.migrate_point_learning_records(
-        {"": empty_reader(), "workspace-a": reader_for("s1"), "workspace-b": reader_for("s2")},
+        {
+            "": empty_reader(tmp_path),
+            "workspace-a": reader_for("s1"),
+            "workspace-b": reader_for("s2"),
+        },
         user_id=get_current_user().id,
         apply=True,
         backup_path=tmp_path / "revoked.sqlite3",
@@ -1061,13 +1121,12 @@ async def test_migration_revokes_only_in_session_workspace(world, tmp_path):
 def test_cli_unavailable_workspace_refuses_before_write(
     world, tmp_path, monkeypatch, broken_workspace, failure
 ):
-    from contextlib import nullcontext
     import sys
-    from types import SimpleNamespace
 
     from scripts.migrate import point_learning_record as cli
 
     app, course, _ = world
+    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", str(tmp_path))
     with app._database.connect(initialize=False) as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations")
         conn.execute(
@@ -1075,28 +1134,11 @@ def test_cli_unavailable_workspace_refuses_before_write(
             "'$.taught_points',json(?)) WHERE path_id=?",
             (json.dumps({"kp-0": {"mode": "teach"}}), course.path_id),
         )
-    monkeypatch.setattr(cli, "migration_user", lambda _: get_current_user())
-    monkeypatch.setattr(cli, "workspace_context", lambda _: nullcontext())
-    monkeypatch.setattr(
-        cli,
-        "get_content_workspace_service",
-        lambda: SimpleNamespace(
-            registered_workspace_rows=lambda: [
-                {"workspace_id": "unavailable", "kind": "workspace"}
-            ],
-            registered_bindings=lambda: [],
-        ),
-    )
-
-    def reader(workspace):
-        result = empty_reader()
-        if workspace == broken_workspace:
-            if failure == "construction":
-                raise ValueError("storage moved")
-            result.list_sessions.side_effect = OSError("storage unreadable")
-        return result
-
-    monkeypatch.setattr(cli, "session_reader_factory", lambda: SimpleNamespace(reader=reader))
+    paths = {
+        "": account_sessions(get_current_user()),
+        "unavailable": workspace_sessions("unavailable", tmp_path / "unavailable"),
+    }
+    fail_session_storage(monkeypatch, paths[broken_workspace], failure)
     backup, report = tmp_path / "backup.sqlite3", tmp_path / "report.json"
     monkeypatch.setattr(
         sys,
@@ -1128,15 +1170,27 @@ def test_cli_unavailable_workspace_refuses_before_write(
         )
 
 
-@pytest.mark.parametrize("apply,fail", [(False, False), (True, False), (False, True), (True, True)])
-def test_cli_all_users_sequential_stop_and_report(
-    world, tmp_path, monkeypatch, make_user, apply, fail
-):
-    import sys
-    from unittest.mock import AsyncMock
+def fail_session_storage(monkeypatch, target, failure):
+    """Fail connection construction or the first real session query at SQLite's boundary."""
+    original = sqlite3.connect
 
-    from scripts.migrate import point_learning_record as cli
+    class Connection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if "FROM sessions" in sql:
+                raise sqlite3.OperationalError("storage unreadable")
+            return super().execute(sql, *args, **kwargs)
 
+    def connect(*args, **kwargs):
+        if str(target) in str(args[0]):
+            if failure == "construction":
+                raise sqlite3.OperationalError("storage moved")
+            kwargs["factory"] = Connection
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+
+
+def prepare_batch_owners(world, make_user):
     app, first, _ = world
     with app._database.connect(initialize=False) as conn:
         conn.execute("UPDATE tm_courses SET user_id='a' WHERE course_id=?", (first.course_id,))
@@ -1144,30 +1198,44 @@ def test_cli_all_users_sequential_stop_and_report(
         app.create_course(discipline="math", canonical_name=f"User {user}", user_id=user)
     with app._database.connect(initialize=False) as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations")
-    for user in ("a", "b", "c"):
-        make_user(user)
-    backup_calls = []
-    original_backup = LearningDatabase.backup_to
+    return {user: account_sessions(make_user(user)) for user in ("a", "b", "c")}
 
-    def backup_once(database, destination):
-        backup_calls.append(destination)
-        original_backup(database, destination)
 
-    monkeypatch.setattr(LearningDatabase, "backup_to", backup_once)
+def trace_batch_readers(monkeypatch, session_paths, backup, failure):
+    original_connect = getattr(sqlite3.connect, "batch_base", sqlite3.connect)
     calls = []
 
-    async def migrate(database, user, *, apply, backup):
-        if apply:
-            assert backup.exists()
-        calls.append((user, apply, backup))
-        if fail and user == "b":
-            raise ValueError("synthetic workspace failure")
-        if apply:
-            with database.connect(initialize=False) as conn:
-                database.record_point_legacy_migration(conn, user_id=user)
-        return {"accepted": [], "preserved": [], "conflicts": [], "unowned": [], "applied": apply}
+    def connect(*args, **kwargs):
+        for user, path in session_paths.items():
+            if str(path) in str(args[0]):
+                if not calls or calls[-1] != user:
+                    calls.append(user)
+                if backup:
+                    assert backup.exists()
+                if failure and user == "b":
+                    # A failed storage open interrupts the real batch between owners.
+                    raise sqlite3.OperationalError("synthetic workspace failure")
+        return original_connect(*args, **kwargs)
 
-    monkeypatch.setattr(cli, "migrate_user", AsyncMock(side_effect=migrate))
+    connect.batch_base = original_connect
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return calls
+
+
+@pytest.mark.parametrize("apply,fail", [(False, False), (True, False), (False, True), (True, True)])
+def test_cli_all_users_sequential_stop_and_report(
+    world, tmp_path, monkeypatch, make_user, apply, fail
+):
+    import sys
+
+    from scripts.migrate import point_learning_record as cli
+
+    app, _, _ = world
+    session_paths = prepare_batch_owners(world, make_user)
+    backup_calls = trace_backups(monkeypatch)
+    calls = trace_batch_readers(
+        monkeypatch, session_paths, tmp_path / "backup.sqlite3" if apply else None, fail
+    )
     report = tmp_path / "all-users.json"
     args = [
         "migrate",
@@ -1189,11 +1257,12 @@ def test_cli_all_users_sequential_stop_and_report(
         cli.main()
     payload = json.loads(report.read_text())
     assert payload["completed_users"] == (["a"] if fail else ["a", "b", "c"])
-    assert [user for user, _, _ in calls] == (["a", "b"] if fail else ["a", "b", "c"])
-    assert all(mode == apply for _, mode, _ in calls)
-    assert backup_calls == ([tmp_path / "backup.sqlite3"] if apply else [])
-    assert [backup for _, _, backup in calls] == (
-        [tmp_path / "backup.sqlite3"] * len(calls) if apply else [None] * len(calls)
+    assert calls == (["a", "b"] if fail else ["a", "b", "c"])
+    assert all(row["applied"] == apply for row in payload["users"].values())
+    assert len(backup_calls) == int(apply)
+    assert all(
+        app.point_migration_applied(user) == (apply and user in payload["completed_users"])
+        for user in ("a", "b", "c")
     )
     if fail:
         assert payload["failed_user"] == "b"
@@ -1206,11 +1275,11 @@ def test_cli_all_users_sequential_stop_and_report(
             )
         if fail:
             before = destination.read_bytes()
-            fail = False
+            trace_batch_readers(monkeypatch, session_paths, destination, False)
             args[args.index("--report") + 1] = str(tmp_path / "retry.json")
             monkeypatch.setattr(sys, "argv", args)
             cli.main()
-            assert backup_calls == [destination]
+            assert len(backup_calls) == 1
             assert destination.read_bytes() == before
 
 
@@ -1254,9 +1323,13 @@ async def test_migration_rechecks_user_marker_inside_write_transaction(
         with app._write() as conn:
             app._database.record_point_legacy_migration(conn, user_id=user)
 
+    # Pause after the real backup so a competing migration wins before the write.
     monkeypatch.setattr(app._database, "backup_to", concurrent_apply)
     report = await app.migrate_point_learning_records(
-        {"": empty_reader()}, user_id=user, apply=True, backup_path=tmp_path / "race.sqlite3"
+        {"": empty_reader(tmp_path)},
+        user_id=user,
+        apply=True,
+        backup_path=tmp_path / "race.sqlite3",
     )
     assert report["already_applied"] and not report["applied"]
 
@@ -1287,9 +1360,7 @@ async def test_event_only_legacy_sources_gate_reads_until_migration(world, tmp_p
     assert state(world) == "migration_pending"
     assert app.load(course.path_id).point_learning_states["kp-0"] == "migration_pending"
     assert not service.read_point_learning_record(course.course_id, "kp-0").entries
-    reader = empty_reader()
-    reader.get_session.return_value = {"id": "s1"}
-    reader.get_turn.return_value = {"session_id": "s1", "status": "completed"}
+    reader = session_reader(tmp_path, "s1", ("t1",))
     report = await app.migrate_point_learning_records(
         {"": reader}, user_id=user, apply=True, backup_path=tmp_path / "legacy.sqlite3"
     )
@@ -1300,52 +1371,45 @@ async def test_event_only_legacy_sources_gate_reads_until_migration(world, tmp_p
 
 @pytest.mark.parametrize("reader", ["load", "point_records"])
 def test_clean_user_gate_is_stamped_once(world, monkeypatch, reader):
-    from deeptutor.learning.teaching_repository import TeachingRepository
-
     app, course, _ = world
     user = get_current_user().id
     with app._write() as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations WHERE user_id=?", (user,))
-    original = TeachingRepository.has_legacy_point_sources
-    queries = []
+    statements = trace_database(monkeypatch, app._database)
 
-    def check(repository, user_id):
-        queries.append(user_id)
-        return original(repository, user_id)
+    def queries():
+        return [
+            sql for _, sql in statements if sql.startswith("SELECT 1 FROM (") and "json_each" in sql
+        ]
 
-    monkeypatch.setattr(TeachingRepository, "has_legacy_point_sources", check)
     load = (lambda: app.load(course.path_id)) if reader == "load" else (lambda: state(world))
     load()
-    assert queries and set(queries) == {user}
-    first_queries = list(queries)
+    assert queries() and all(f"'{user}'" in sql for sql in queries())
+    first_queries = queries()
     assert app.point_migration_applied(user)
     load()
-    assert queries == first_queries
+    assert queries() == first_queries
 
 
 def test_first_course_clean_marker_is_idempotent_and_transactional(world, monkeypatch):
-    from deeptutor.learning.teaching_repository import TeachingRepository
-
     app, _, _ = world
     user = "new-course-owner"
-    original = app._insert_alias
-
-    def fail(*args, **kwargs):
-        raise ValueError("synthetic course failure")
-
-    monkeypatch.setattr(app, "_insert_alias", fail)
-    with pytest.raises(ValueError, match="synthetic course failure"):
+    with app._database.connect(initialize=False) as conn:
+        # Abort after the clean-user stamp, at the same alias write that used to fail.
+        conn.execute(
+            "CREATE TRIGGER fail_course BEFORE INSERT ON tm_course_aliases "
+            "BEGIN SELECT RAISE(ABORT, 'synthetic course failure'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic course failure"):
         app.create_course(discipline="math", canonical_name="Rolled back", user_id=user)
     assert not app.point_migration_applied(user)
-    monkeypatch.setattr(app, "_insert_alias", original)
+    with app._database.connect(initialize=False) as conn:
+        conn.execute("DROP TRIGGER fail_course")
     app.create_course(discipline="math", canonical_name="New owner first course", user_id=user)
     assert app.point_migration_applied(user)
-
-    def no_scan(*args):
-        pytest.fail("A marked user must not query legacy sources")
-
-    monkeypatch.setattr(TeachingRepository, "has_legacy_point_sources", no_scan)
+    statements = trace_database(monkeypatch, app._database)
     app.create_course(discipline="math", canonical_name="New owner second course", user_id=user)
+    assert not any("explained_objectives" in sql for _, sql in statements)
 
 
 @pytest.mark.asyncio
@@ -1365,9 +1429,12 @@ async def test_retired_admission_receipts_are_ignored_by_migration(world, tmp_pa
                 "{}",
             ),
         )
-    holder = empty_reader()
-    holder.get_session.return_value = {"id": "s1"}
-    readers = {"": empty_reader(), "holding-workspace": holder, "wrong-workspace": empty_reader()}
+    holder = session_reader(tmp_path, "s1")
+    readers = {
+        "": empty_reader(tmp_path),
+        "holding-workspace": holder,
+        "wrong-workspace": empty_reader(tmp_path),
+    }
     before = app._database.db_path.read_bytes()
     report = await app.migrate_point_learning_records(readers, user_id=user)
     assert report["conflicts"] == []
@@ -1377,7 +1444,7 @@ async def test_retired_admission_receipts_are_ignored_by_migration(world, tmp_pa
 @pytest.mark.parametrize("fail_first", [False, True])
 def test_cli_single_user_backup_name_skip_and_retry(world, tmp_path, monkeypatch, fail_first):
     import sys
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import Mock
 
     from deeptutor.learning.path_repository import PathRepository
     from scripts.migrate import point_learning_record as cli
@@ -1386,23 +1453,16 @@ def test_cli_single_user_backup_name_skip_and_retry(world, tmp_path, monkeypatch
     user = get_current_user().id
     with app._write() as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations WHERE user_id=?", (user,))
-    monkeypatch.setattr(cli, "migration_user", lambda _: get_current_user())
-    monkeypatch.setattr(cli, "migration_readers", AsyncMock(return_value={"": empty_reader()}))
+    account_sessions(get_current_user())
     original_strip = PathRepository.strip_legacy_point_fields
     if fail_first:
+        # Interrupt the real apply transaction after the durable backup, before stripping legacy fields.
         monkeypatch.setattr(
             PathRepository,
             "strip_legacy_point_fields",
             Mock(side_effect=ValueError("synthetic apply failure")),
         )
-    backup_calls = []
-    original_backup = LearningDatabase.backup_to
-
-    def backup(database, destination):
-        backup_calls.append(destination)
-        original_backup(database, destination)
-
-    monkeypatch.setattr(LearningDatabase, "backup_to", backup)
+    backup_calls = trace_backups(monkeypatch)
     args = [
         "migrate",
         "--database",
@@ -1427,7 +1487,7 @@ def test_cli_single_user_backup_name_skip_and_retry(world, tmp_path, monkeypatch
     before = destination.read_bytes()
     monkeypatch.setattr(sys, "argv", [*args, str(tmp_path / "second.json")])
     cli.main()
-    assert backup_calls == [destination]
+    assert backup_calls == [destination.with_name(destination.name + ".partial")]
     assert destination.read_bytes() == before
     assert app.point_migration_applied(user)
     payload = json.loads((tmp_path / "second.json").read_text())
@@ -1439,8 +1499,8 @@ def test_cli_single_user_backup_name_skip_and_retry(world, tmp_path, monkeypatch
 @pytest.mark.parametrize("apply", [False, True])
 def test_cli_all_users_skips_disabled_and_deleted(world, tmp_path, monkeypatch, make_user, apply):
     import sys
-    from unittest.mock import AsyncMock, Mock
 
+    from deeptutor.multi_user import identity
     from scripts.migrate import point_learning_record as cli
 
     app, course, _ = world
@@ -1452,30 +1512,14 @@ def test_cli_all_users_skips_disabled_and_deleted(world, tmp_path, monkeypatch, 
         app.create_course(discipline="math", canonical_name=user, user_id=user)
     with app._write() as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations")
-    from deeptutor.access.account import Unauthenticated
-
     active = make_user("active")
-
-    def lookup(user_id):
-        if user_id != active.id:
-            raise Unauthenticated("Unknown or disabled account")
-        return active
-
-    monkeypatch.setattr(cli, "user_by_id", lookup)
-    migrate = AsyncMock(
-        return_value={
-            "accepted": [],
-            "preserved": [],
-            "conflicts": [],
-            "unowned": [],
-            "applied": apply,
-        }
-    )
-    monkeypatch.setattr(cli, "migrate_user", migrate)
+    make_user("disabled")
+    users = identity.load_users()
+    users["disabled"]["disabled"] = True
+    identity._write_users(users)
+    account_sessions(active)
     backup = tmp_path / "batch.sqlite3"
-    backup_call = Mock(wraps=LearningDatabase.backup_to)
-    # Bind the real backup explicitly so the spy also captures the database instance.
-    monkeypatch.setattr(LearningDatabase, "backup_to", lambda db, path: backup_call(db, path))
+    backup_calls = trace_backups(monkeypatch)
     report = tmp_path / "report.json"
     args = [
         "migrate",
@@ -1490,40 +1534,32 @@ def test_cli_all_users_skips_disabled_and_deleted(world, tmp_path, monkeypatch, 
         args += ["--backup", str(backup)]
     monkeypatch.setattr(sys, "argv", args)
     before = app._database.db_path.read_bytes()
+    with sqlite3.connect(app._database.db_path) as conn:
+        before_dump = tuple(conn.iterdump())
     cli.main()
     payload = json.loads(report.read_text())
     assert payload["skipped_inactive"] == ["deleted", "disabled"]
     assert payload["completed_users"] == ["active"]
-    assert migrate.await_args.args[1] == "active" and migrate.await_count == 1
-    assert backup_call.call_count == int(apply)
-    assert app._database.db_path.read_bytes() == before
+    assert set(payload["users"]) == {"active"}
+    assert len(backup_calls) == int(apply)
+    assert app.point_migration_applied("active") == apply
+    assert not app.point_migration_applied("disabled")
+    assert not app.point_migration_applied("deleted")
+    if not apply:
+        assert app._database.db_path.read_bytes() == before
+    else:
+        with sqlite3.connect(backup) as conn:
+            assert tuple(conn.iterdump()) == before_dump
 
 
 def test_cli_all_users_already_applied_takes_no_backup(world, tmp_path, monkeypatch, make_user):
     import sys
-    from unittest.mock import AsyncMock, Mock
 
     from scripts.migrate import point_learning_record as cli
 
     app, _, _ = world
     app.create_course(discipline="math", canonical_name="Another marked owner", user_id="marked")
     make_user("marked")
-    monkeypatch.setattr(
-        cli,
-        "migrate_user",
-        AsyncMock(
-            return_value={
-                "accepted": [],
-                "preserved": [],
-                "conflicts": [],
-                "unowned": [],
-                "already_applied": True,
-                "applied": False,
-            }
-        ),
-    )
-    backup = Mock(side_effect=AssertionError("Already applied users need no backup"))
-    monkeypatch.setattr(LearningDatabase, "backup_to", backup)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -1540,28 +1576,29 @@ def test_cli_all_users_already_applied_takes_no_backup(world, tmp_path, monkeypa
         ],
     )
     cli.main()
-    backup.assert_not_called()
+    assert not (tmp_path / "unused.sqlite3").exists()
+    payload = json.loads((tmp_path / "report.json").read_text())
+    assert set(payload["completed_users"]) == {get_current_user().id, "marked"}
+    assert all(row["already_applied"] for row in payload["users"].values())
 
 
-def test_migration_user_uses_the_authoritative_lookup(monkeypatch, explicit_account):
-    from unittest.mock import Mock
-
+def test_migration_user_uses_the_authoritative_lookup(explicit_account, make_user):
     from deeptutor.access.account import Unauthenticated
     from deeptutor.multi_user.models import LOCAL_ADMIN_ID
     from scripts.migrate import point_learning_record as cli
 
-    lookup = Mock(return_value=explicit_account)
-    monkeypatch.setattr("deeptutor.multi_user.context.user_by_id", lookup)
     assert cli.migration_user(explicit_account.id) == explicit_account
-    lookup.assert_called_once_with(explicit_account.id)
-    lookup.side_effect = Unauthenticated("Unknown or disabled account")
+    make_user("disabled")
+    from deeptutor.multi_user import identity
+
+    users = identity.load_users()
+    users["disabled"]["disabled"] = True
+    identity._write_users(users)
     for user_id in ("disabled", "deleted"):
         with pytest.raises(cli.InactiveMigrationUser) as error:
             cli.migration_user(user_id)
         assert isinstance(error.value.__cause__, Unauthenticated)
-    lookup.reset_mock()
     assert cli.migration_user(LOCAL_ADMIN_ID) is None
-    lookup.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1589,10 +1626,37 @@ async def test_migration_refuses_an_unusable_existing_backup(world, tmp_path, ki
     before = app._database.db_path.read_bytes()
     with pytest.raises(LearningBackupIntegrityError):
         await app.migrate_point_learning_records(
-            {"": empty_reader()}, user_id=user, apply=True, backup_path=backup
+            {"": empty_reader(tmp_path)}, user_id=user, apply=True, backup_path=backup
         )
     assert app._database.db_path.read_bytes() == before
     assert backup.read_bytes() == backup_before
+
+
+def trace_backup_validation(monkeypatch, partial, destination, before, failure):
+    from deeptutor.learning.db import LearningBackupIntegrityError
+
+    original_connect = sqlite3.connect
+    validated = []
+
+    class Connection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            if sql == "PRAGMA integrity_check":
+                assert partial.exists() and destination.read_bytes() == before
+                if failure == "validation":
+                    # Interrupt the real integrity check at the SQLite driver boundary.
+                    raise LearningBackupIntegrityError("injected validation failure")
+            cursor = super().execute(sql, *args, **kwargs)
+            if sql == "SELECT name FROM sqlite_master WHERE type='table'":
+                validated.append(True)
+            return cursor
+
+    def connect(path, *args, **kwargs):
+        if Path(path) == partial:
+            kwargs["factory"] = Connection
+        return original_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    return validated
 
 
 @pytest.mark.parametrize(
@@ -1609,18 +1673,10 @@ def test_backup_publishes_only_a_validated_copy(world, tmp_path, monkeypatch, fa
     partial = destination.with_name(destination.name + ".partial")
     database.backup_to(destination)
     before = destination.read_bytes()
-    original_validate = database._validate_backup
     original_replace = db.os.replace
     original_fsync = db.os.fsync
-    validated = []
+    validated = trace_backup_validation(monkeypatch, partial, destination, before, failure)
     synced = []
-
-    def validate(connection):
-        assert partial.exists() and destination.read_bytes() == before
-        if failure == "validation":
-            raise LearningBackupIntegrityError("injected validation failure")
-        original_validate(connection)
-        validated.append(True)
 
     def publish(source, target):
         assert source == partial and target == destination and validated
@@ -1636,13 +1692,12 @@ def test_backup_publishes_only_a_validated_copy(world, tmp_path, monkeypatch, fa
         original_fsync(fd)
         synced.append(kind)
 
-    monkeypatch.setattr(database, "_validate_backup", validate)
     monkeypatch.setattr(db.os, "replace", publish)
     monkeypatch.setattr(db.os, "fsync", sync)
     if failure == "copy":
         # An empty source passes SQLite integrity but has no academic schema.
         database = LearningDatabase(tmp_path / "empty", initialize=False)
-        database._root.mkdir()
+        (tmp_path / "empty").mkdir()
         with sqlite3.connect(database.db_path) as conn:
             conn.execute("PRAGMA user_version=1")
     if failure:
@@ -1657,22 +1712,9 @@ def test_backup_publishes_only_a_validated_copy(world, tmp_path, monkeypatch, fa
 
 @pytest.mark.parametrize("reader", ["states", "record", "load", "evidence"])
 def test_stamped_point_reads_never_open_a_write_transaction(world, monkeypatch, reader):
-    from contextlib import contextmanager
-
     app, course, service = world
     assert app.point_migration_applied(app.scope.user_id)
-    original = app._database.transaction
-    modes = []
-
-    @contextmanager
-    def transaction(**kwargs):
-        mode = kwargs.get("mode", "IMMEDIATE")
-        modes.append(mode)
-        assert mode != "IMMEDIATE"
-        with original(**kwargs) as conn:
-            yield conn
-
-    monkeypatch.setattr(app._database, "transaction", transaction)
+    statements = trace_database(monkeypatch, app._database)
     if reader == "states":
         service.read_point_learning_states(course.course_id, ["kp-0"])
     elif reader == "record":
@@ -1681,7 +1723,11 @@ def test_stamped_point_reads_never_open_a_write_transaction(world, monkeypatch, 
         app.load(course.path_id)
     else:
         app.load_with_learning_evidence(course.path_id, "kp-0")
-    assert "DEFERRED" in modes
+    modes = [sql for _, sql in statements if sql.startswith("BEGIN")]
+    assert modes and all(mode in ("BEGIN", "BEGIN DEFERRED") for mode in modes)
+    assert not any(
+        sql.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE")) for _, sql in statements
+    )
 
 
 @pytest.mark.no_account
@@ -1706,8 +1752,6 @@ def test_cli_migrates_shared_admin_without_an_account(
     )
     with app._write() as conn:
         conn.execute("DELETE FROM point_learning_legacy_migrations")
-    lookup = Mock(side_effect=AssertionError("Shared storage is not an account"))
-    monkeypatch.setattr(cli, "user_by_id", lookup)
     report = tmp_path / "report.json"
     args = [
         "migrate",
@@ -1731,7 +1775,8 @@ def test_cli_migrates_shared_admin_without_an_account(
     assert payload["applied"] == apply
     assert app.point_migration_applied("local-admin") == apply
     assert app.get_course(course.course_id) is not None
-    lookup.assert_not_called()
+    with pytest.raises(Unauthenticated):
+        get_current_user()
 
 
 @pytest.mark.parametrize("explicit_scope", [False, True])
@@ -1827,6 +1872,7 @@ def test_clean_user_stamp_rechecks_after_the_read_transaction(world, monkeypatch
         with original(**kwargs) as conn:
             yield conn
 
+    # Inject precisely between the read and write transactions, not inside either.
     monkeypatch.setattr(app._database, "transaction", transaction)
     assert state(world) == "untaught"
     assert raced and not app.point_migration_applied(app.scope.user_id)
@@ -1859,58 +1905,81 @@ def test_v3_move_vocabulary_controls_real_ingest(world):
     assert world[0].ingest(bad).rejected_count == 1
 
 
+def prepare_stream_session(world):
+    from deeptutor.learning.models import KnowledgeKind, KnowledgeWeight
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+    app, course, _ = world
+    sessions = SQLiteSessionStore()
+    progress = app.load(course.path_id)
+    for module in progress.modules:
+        for kp in module.knowledge_points:
+            kp.kind = KnowledgeKind.CONCEPT
+            kp.weight = KnowledgeWeight.NORMAL
+    app.save(progress)
+    seed_session(sessions.db_path, "s1", ("t1",))
+    with sqlite3.connect(sessions.db_path) as conn:
+        conn.execute(
+            "INSERT INTO messages(session_id,role,content,metadata_json,created_at) "
+            "VALUES ('s1','user','A question',?,1)",
+            (json.dumps({"turn_id": "t1"}),),
+        )
+
+
+def install_mastery_stream(monkeypatch, bus, event):
+    import httpx
+
+    monkeypatch.setenv("TM_SERVICE_URL", "http://localhost")
+    monkeypatch.setenv("TM_SERVICE_TOKEN", "prefix-secret")
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield (json.dumps({"type": "content", "data": {"content": "prefix"}}) + "\n").encode()
+            assert not bus.public_content_snapshot(source="tm_mastery", stage="responding")
+            yield (json.dumps({"type": "learning_event", "data": event}) + "\n").encode()
+            yield b'{"type":"done","data":{"session_id":"s1","turn_id":"t1"}}\n'
+
+    original = httpx.AsyncClient.__init__
+
+    def response(request):
+        payload = json.loads(request.content)
+        snapshot = payload["metadata"]["deeptutor"]["mastery_snapshot"]
+        assert snapshot["current"]["kp_id"] == "kp-0", snapshot
+        return httpx.Response(
+            200, headers={"content-type": "application/x-ndjson"}, stream=Stream()
+        )
+
+    def client(instance, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(response)
+        original(instance, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", client)
+
+
 @pytest.mark.asyncio
 async def test_redactor_flush_records_delivery_in_real_database(world, monkeypatch):
-    from unittest.mock import AsyncMock
-
     from deeptutor.adapters.tm_service import capability
-    from deeptutor.adapters.tm_service.config import TmServiceSettings
     from deeptutor.core.context import UnifiedContext
-    from deeptutor.learning.learning_data import LearningDataStore
     from deeptutor.learning.policy import learning_stage
     from deeptutor.runtime.stream_bus import StreamBus
 
     app, course, _ = world
-    req = request(world)
-    payload = {
-        "session_id": "s1",
-        "turn_id": "t1",
-        "metadata": {
-            "deeptutor": {
-                "course_id": course.course_id,
-                "learning_ingest": {"schema": "tm.learning_event.v3"},
-                "mastery_snapshot": {"current": {"kp_id": "kp-0", "name": "Point 0"}},
-            }
-        },
-    }
-
-    async def stream_events(_client, _payload):
-        yield {"type": "content", "data": {"content": "prefix"}}
-        assert not bus.public_content_snapshot(source="tm_mastery", stage="responding")
-        yield {"type": "learning_event", "data": req.events[0]}
-        yield {"type": "done", "data": {"session_id": "s1", "turn_id": "t1"}}
-
-    monkeypatch.setattr(capability, "collect_turn_attachments", AsyncMock(return_value=[]))
-    monkeypatch.setattr(capability, "build_turn_request", lambda _context, _attachments: payload)
-    monkeypatch.setattr(
-        capability.TmMasteryCapability, "_gate_snapshot", AsyncMock(return_value=False)
-    )
-    monkeypatch.setattr(
-        capability.TmServiceSettings,
-        "from_env",
-        lambda: TmServiceSettings(url="http://localhost", token="prefix-secret"),
-    )
-    monkeypatch.setattr(capability.TmServiceClient, "stream", stream_events)
-    monkeypatch.setattr(LearningDataStore, "ingest_default", app.ingest)
+    prepare_stream_session(world)
+    bus = StreamBus(assign_seq=True)
+    install_mastery_stream(monkeypatch, bus, request(world).events[0])
     context = UnifiedContext(
         session_id="s1",
         user_message="A question",
         metadata={
             "turn_id": "t1",
-            "course": {"course_id": course.course_id, "path_id": course.path_id},
+            "mastery_mode": True,
+            "course": {
+                "status": "bound",
+                "course_id": course.course_id,
+                "path_id": course.path_id,
+            },
         },
     )
-    bus = StreamBus(assign_seq=True)
     await capability.TmMasteryCapability().run(context, bus)
     with app._database.connect(initialize=False, read_only=True) as conn:
         row = conn.execute(
@@ -2036,6 +2105,7 @@ def test_clean_user_stamp_serializes_with_a_concurrent_writer(world, monkeypatch
             )
         writer_finished.set()
 
+    # Hold the completed scan open so a real competing SQLite writer overlaps it.
     monkeypatch.setattr(TeachingRepository, "has_legacy_point_sources", check)
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending_writer = pool.submit(writer)

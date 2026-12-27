@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 
 from .embedding_signature import signature_from_config
 
-EMBEDDING_PROVIDERS = {"graphrag", "lightrag"}
+# Engines whose index is bound to one embedding model. None of the current
+# engines is: tm_fts and cheap_first keep their own vectors, the others are remote.
+EMBEDDING_PROVIDERS: frozenset[str] = frozenset()
 
 
 def get_embedding_config(selection=None, *, catalog=None):
@@ -158,37 +160,6 @@ def entry_signature(entry: dict):
     return signature_from_config(config) if config is not None else None
 
 
-def bound_graph_storage_root(kb_dir: Path, provider: str, fallback: Path | None) -> Path | None:
-    """Keep graph reads on a compatible version if publishing a new binding failed."""
-    from deeptutor.services.embedding.config import scoped_embedding_config
-
-    from .index_probe import inspect_provider_version
-    from .index_versioning import list_kb_versions
-
-    config = scoped_embedding_config()
-    if config is None or fallback is None:
-        return fallback
-    expected = signature_from_config(config).hash()
-    versions = list_kb_versions(kb_dir)
-    for version in versions:
-        if version.get("embedding_signature") != expected or not version.get("ready"):
-            continue
-        root = Path(version["storage_path"])
-        if provider == "lightrag":
-            from .pipelines.lightrag.storage import meta_is_native_published
-
-            if not meta_is_native_published(root):
-                continue
-        if inspect_provider_version(version, provider).ready:
-            return root
-    fallback_entry = next((v for v in versions if Path(v["storage_path"]) == fallback), {})
-    if not fallback_entry.get("embedding_signature"):
-        return fallback  # Older graph indexes did not record embedding identity.
-    raise ValueError(
-        "No index version matches the bound embedding model. Re-index this knowledge base."
-    )
-
-
 def reconcile_bindings(entries: dict, base_dir: Path) -> bool:
     """Refresh binding health without touching files or changing index identity."""
     changed = False
@@ -248,10 +219,6 @@ def with_kb_embedding(method):
             return await method(self, *args, **kwargs)
         selection = kwargs.pop("embedding_selection", None)
         frozen_config = kwargs.pop("embedding_config", None)
-        if frozen_config is None and entry["rag_provider"] == "lightrag":
-            snapshot = kwargs.get("indexing_snapshot") or kwargs.get("accepted_indexing_snapshot")
-            if snapshot is not None:
-                frozen_config = snapshot.embedding_config
         explicit = selection is not None
         if not explicit:
             if migrate_binding(entry, Path(self.kb_base_dir) / kb_name):
@@ -263,9 +230,8 @@ def with_kb_embedding(method):
                 from .index_versioning import list_kb_versions
 
                 if list_kb_versions(Path(self.kb_base_dir) / kb_name):
-                    # In particular, old GraphRAG indexes use the model in
-                    # their saved settings.yaml. Do not overwrite that runtime
-                    # with today's default when migration could not identify it.
+                    # An index whose model migration could not identify keeps
+                    # its own runtime instead of today's default.
                     return await method(self, *args, **kwargs)
         try:
             if selection:
@@ -302,30 +268,9 @@ def with_kb_embedding(method):
             }
         from deeptutor.services.embedding.config import embedding_config_scope
 
-        locked_publication = entry["rag_provider"] == "lightrag" and method.__name__ != "search"
-        if locked_publication:
-            expected_binding = (entry.get("embedding_selection"), entry.get("embedding_signature"))
-
-            def validate_binding():
-                current = service.get_kb_config(kb_name)
-                if (
-                    current.get("embedding_selection"),
-                    current.get("embedding_signature"),
-                ) != expected_binding:
-                    raise ValueError(
-                        "The knowledge-base embedding binding changed before indexing started; resubmit the operation."
-                    )
-
-            def publish_binding():
-                persist_binding(self.kb_base_dir, kb_name, selection, config)
-
-            # LightRAG invokes both callbacks under its existing write ownership.
-            kwargs["validate_embedding_binding"] = validate_binding
-            kwargs["publish_embedding_binding"] = publish_binding
-
         with embedding_config_scope(config):
             result = await method(self, *args, **kwargs)
-            if result and method.__name__ != "search" and selection and not locked_publication:
+            if result and method.__name__ != "search" and selection:
                 persist_binding(self.kb_base_dir, kb_name, selection, config)
             return result
 

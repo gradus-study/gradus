@@ -17,7 +17,7 @@
 | [ui.md](ui.md) | 界面的职责，页面参考谁，阅读、语音和前端技术 |
 | [visualization.md](visualization.md) | 怎么要一张图，怎么画 |
 | [repositories.md](repositories.md) | 有几个仓库，各放什么，分支和许可 |
-| [working-together.md](working-together.md) | 怎么提方案、做决定、分工 |
+| [working-together.md](working-together.md) | 怎么提方案、做决定、分工，多步任务怎么写任务单 |
 | [code-and-docs.md](code-and-docs.md) | 代码、测试、注释和文档怎么写 |
 | [testing.md](testing.md) | 测试要证明什么，怎么避免假阳性和脆弱测试 |
 

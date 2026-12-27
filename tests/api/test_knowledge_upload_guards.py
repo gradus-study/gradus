@@ -195,7 +195,7 @@ def test_upload_rejects_provider_mismatch_with_kb(monkeypatch, tmp_path: Path) -
     with TestClient(_build_app()) as client:
         response = client.post(
             "/api/knowledge-bases/kb/upload",
-            data={"rag_provider": "graphrag"},
+            data={"rag_provider": "tm_fts"},
             files=_upload("demo.txt", b"hello"),
         )
 

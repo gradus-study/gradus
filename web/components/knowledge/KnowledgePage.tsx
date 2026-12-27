@@ -4,7 +4,6 @@
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveKnowledgeBase, resourceUsage } from "@/lib/workspaces-api";
 import { apiFetch, apiUrl } from "@/lib/api";
-import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -19,7 +18,6 @@ import {
   knowledgeBaseRoute,
 } from "@/lib/resource-routes";
 import type {
-  IndexingLLMSelection,
   LinkedFolderInfo,
   SyncFolderResponse,
 } from "@/features/knowledge/model/types";
@@ -240,7 +238,6 @@ export default function KnowledgePage() {
       provider: string;
       files: File[];
       storageWorkspaceId?: string;
-      searchMode?: string;
     }) => {
       try {
         const result = await createKb(params);
@@ -353,13 +350,9 @@ export default function KnowledgePage() {
   );
 
   const handleReindex = useCallback(
-    async (
-      kbName: string,
-      configFingerprint?: string,
-      embeddingModel?: EmbeddingModelSelection,
-    ) => {
+    async (kbName: string) => {
       try {
-        await reindex(kbName, configFingerprint, embeddingModel);
+        await reindex(kbName);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
         throw err;

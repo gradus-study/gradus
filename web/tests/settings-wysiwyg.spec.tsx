@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import {
@@ -21,31 +21,20 @@ import {
 import { UiSettingsProvider } from "@/features/settings/store/UiSettingsProvider";
 import ChatResponseTimeoutSection from "@/components/settings/ChatResponseTimeoutSection";
 import { InlineTextConfirmField } from "@/components/settings/InlineSettingField";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { invalidateLLMOptionsCache } from "@/lib/llm-options";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
 
 const mocks = vi.hoisted(() => ({
-  fetch: vi.fn(),
   chatRequests: [] as Record<string, unknown>[],
   settings: null as ReturnType<typeof useSettings> | null,
-}));
-
-vi.mock("@/lib/api", () => ({
-  apiUrl: (path: string) => path,
-  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: vi.fn(async () => null),
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/settings/general",
-}));
-
-vi.mock("@/lib/llm-options", () => ({
-  invalidateLLMOptionsCache: vi.fn(),
 }));
 
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
@@ -76,19 +65,14 @@ function ChatSendProbe() {
 let serverUi: Record<string, unknown>;
 let failUiPut: boolean;
 let failTimeoutPut: boolean;
-
-function okJson(body: unknown, ok = true) {
-  return {
-    ok,
-    status: ok ? 200 : 500,
-    json: async () => body,
-  } as Response;
-}
+let fetchControl: ReturnType<typeof stubFetch>;
 
 beforeEach(() => {
   // jsdom reports no window focus; a real page in the foreground has it.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   localStorage.clear();
+  invalidateAuthStatusCache();
+  invalidateLLMOptionsCache();
   mocks.chatRequests.length = 0;
   mocks.settings = null;
   failUiPut = false;
@@ -101,37 +85,42 @@ beforeEach(() => {
     language_configured: true,
     chat_response_timeout: 120,
   };
-  mocks.fetch.mockReset();
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (url === "/api/settings") {
-      return okJson({
+  fetchControl = stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return new Response(null, { status: 404 });
+    }
+    if (request.pathname === "/api/settings") {
+      return jsonResponse({
         catalog: defaultCatalog(),
         ui: serverUi,
         editable: true,
       });
     }
-    if (url === "/api/settings/ui") {
-      if (method === "PUT") {
+    if (request.pathname === "/api/settings/ui") {
+      if (request.method === "PUT") {
         if (failUiPut) {
-          return okJson({ detail: "UI preference rejected" }, false);
+          return jsonResponse({ detail: "UI preference rejected" }, 500);
         }
-        serverUi = { ...serverUi, ...JSON.parse(String(init?.body)) };
+        serverUi = { ...serverUi, ...(request.json() as Record<string, unknown>) };
       }
-      return okJson(serverUi);
+      return jsonResponse(serverUi);
     }
-    if (url === "/api/settings/chat-response-timeout" && method === "PUT") {
+    if (request.pathname === "/api/settings/chat-response-timeout" && request.method === "PUT") {
       if (failTimeoutPut) {
-        return okJson({ detail: "Timeout write rejected" }, false);
+        return jsonResponse({ detail: "Timeout write rejected" }, 500);
       }
-      serverUi = { ...serverUi, ...JSON.parse(String(init?.body)) };
-      return okJson(serverUi);
+      serverUi = { ...serverUi, ...(request.json() as Record<string, unknown>) };
+      return jsonResponse(serverUi);
     }
-    if (url === "/api/system/status") {
-      return okJson({});
+    if (request.pathname === "/api/system/status") {
+      return jsonResponse({});
     }
-    return okJson({});
+    return undefined;
   });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("settings WYSIWYG flow", () => {
@@ -210,9 +199,10 @@ describe("settings WYSIWYG flow", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 
     const timeoutWrites = () =>
-      mocks.fetch.mock.calls.filter(
-        ([u, i]) =>
-          u === "/api/settings/chat-response-timeout" && i?.method === "PUT",
+      fetchControl.calls.filter(
+        (c) =>
+          c.pathname === "/api/settings/chat-response-timeout" &&
+          c.method === "PUT",
       );
 
     // Blurring or pressing Enter when value is unchanged sends no PUT request.

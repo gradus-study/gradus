@@ -124,6 +124,31 @@ def test_disabled_step_leaves_document_and_adapter_version_unchanged(
         assert block.provenance.flags == ["fffd:1"]
 
 
+def test_clean_and_furniture_blocks_are_not_repair_candidates(tmp_path: Path) -> None:
+    path = tmp_path / "raw" / "non-candidates.pdf"
+    _pdf(path, ["page"])
+    document = _index_document(
+        path,
+        [
+            {"type": "text", "text": "already clean", "bbox": [100, 100, 900, 400], "page_idx": 0},
+            {"type": "text", "text": "header\ufffd", "bbox": [100, 500, 900, 900], "page_idx": 0},
+        ],
+    )
+    document.pages[0].blocks[1].kind = "furniture"
+
+    class _UnexpectedStrategy:
+        method = "test"
+
+        def replacement(self, *_args):
+            raise AssertionError("non-candidates must not call the repair strategy")
+
+    report = FffdRepairStep(_UnexpectedStrategy(), enabled=True).apply(document)
+
+    assert (report.candidates, report.repaired, report.unrepaired) == (0, 0, 0)
+    assert report.fffd_before == report.fffd_after == 1
+    assert [block.text for block in document.pages[0].blocks] == ["already clean", "header\ufffd"]
+
+
 def test_enabled_matching_repair_updates_text_spans_equation_and_provenance(
     tmp_path: Path,
 ) -> None:

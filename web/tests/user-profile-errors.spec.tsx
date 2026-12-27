@@ -1,84 +1,68 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import ProfilePage from "@/app/(utility)/profile/page";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 // Chinese copy makes the assertion meaningful: a raw English reason.message
 // would stand out against the translated fallbacks.
 initI18n("zh");
 
-const api = vi.hoisted(() => ({
-  removeAvatarImage: vi.fn(),
-  changeOwnPassword: vi.fn(),
-}));
-
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: {
-    children: React.ReactNode;
-    href: string;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-}));
-
-vi.mock("@/lib/auth", () => ({
-  fetchAuthStatus: async () => ({
-    enabled: true,
-    authenticated: true,
-    user_id: "u1",
-    username: "learner",
-    role: "user",
-    avatar: "img:abc",
-    display_name: null,
-  }),
-  patchAuthStatusCache: vi.fn(),
-}));
-
-vi.mock("@/lib/profile-api", () => ({
-  getProfile: async () => ({
-    id: "u1",
-    username: "learner",
-    avatar: "img:abc",
-    role: "user",
-    can_change_password: true,
-    must_change_password: false,
-  }),
-  removeAvatarImage: (...args: unknown[]) => api.removeAvatarImage(...args),
-  changeOwnPassword: (...args: unknown[]) => api.changeOwnPassword(...args),
-  setOwnDisplayName: vi.fn(),
-  setAvatarMarker: vi.fn(),
-  DisplayNameError: class DisplayNameError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
-    }
-  },
-  uploadAvatarImage: vi.fn(),
-  avatarImageUrl: (id: string) => `/api/users/${id}/avatar`,
-}));
-
-vi.mock("@/lib/avatar-crop", () => ({
-  cropAvatarToSquareBlob: async (file: File) => file,
-  MAX_AVATAR_SOURCE_BYTES: 5_000_000,
-}));
+let removeAvatarError: string | null = null;
+let changePasswordError: string | null = null;
 
 beforeEach(() => {
-  api.removeAvatarImage.mockReset();
-  api.changeOwnPassword.mockReset();
+  invalidateAuthStatusCache();
+  removeAvatarError = null;
+  changePasswordError = null;
+  stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        user_id: "u1",
+        username: "learner",
+        role: "user",
+        avatar: "img:abc",
+        display_name: null,
+      });
+    }
+    if (request.pathname === "/api/auth/profile" && request.method === "GET") {
+      return jsonResponse({
+        id: "u1",
+        username: "learner",
+        avatar: "img:abc",
+        role: "user",
+        can_change_password: true,
+        must_change_password: false,
+        created_at: "2026-01-01T00:00:00Z",
+      });
+    }
+    if (request.pathname === "/api/auth/profile/avatar" && request.method === "DELETE") {
+      if (removeAvatarError !== null) {
+        return jsonResponse({ detail: removeAvatarError }, 400);
+      }
+      return jsonResponse({ ok: true });
+    }
+    if (request.pathname === "/api/auth/profile/password" && request.method === "PUT") {
+      if (changePasswordError !== null) {
+        return jsonResponse({ detail: changePasswordError }, 400);
+      }
+      return jsonResponse({ ok: true });
+    }
+    return undefined;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 async function openAvatarDialog() {
@@ -88,7 +72,7 @@ async function openAvatarDialog() {
 
 describe("profile errors are translated, never raw", () => {
   it("maps a known avatar failure to its translation", async () => {
-    api.removeAvatarImage.mockRejectedValue(new Error("Failed to remove avatar"));
+    removeAvatarError = "Failed to remove avatar";
     render(<ProfilePage />);
     await openAvatarDialog();
     fireEvent.click(screen.getByRole("button", { name: "移除照片" }));
@@ -96,7 +80,7 @@ describe("profile errors are translated, never raw", () => {
   });
 
   it("falls back to a generic translated error for an unknown message", async () => {
-    api.removeAvatarImage.mockRejectedValue(new Error("upstream detail nobody translated"));
+    removeAvatarError = "upstream detail nobody translated";
     render(<ProfilePage />);
     await openAvatarDialog();
     fireEvent.click(screen.getByRole("button", { name: "移除照片" }));
@@ -105,7 +89,7 @@ describe("profile errors are translated, never raw", () => {
   });
 
   it("maps the wrong-current-password failure and hides other detail", async () => {
-    api.changeOwnPassword.mockRejectedValue(new Error("Current password is incorrect"));
+    changePasswordError = "Current password is incorrect";
     render(<ProfilePage />);
     // The password fields live in the change-password dialog now.
     fireEvent.click(await screen.findByRole("button", { name: "修改密码" }));
@@ -116,7 +100,7 @@ describe("profile errors are translated, never raw", () => {
     fireEvent.click(screen.getByRole("button", { name: "更新密码" }));
     expect(await screen.findByText("当前密码不正确")).toBeTruthy();
 
-    api.changeOwnPassword.mockRejectedValue(new Error("raw server detail"));
+    changePasswordError = "raw server detail";
     fireEvent.click(screen.getByRole("button", { name: "更新密码" }));
     expect(await screen.findByText("修改密码失败")).toBeTruthy();
     expect(screen.queryByText("raw server detail")).toBeNull();

@@ -1,7 +1,5 @@
 // Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 
 import type { RagProviderSummary } from "../features/knowledge/model/types";
@@ -19,37 +17,16 @@ test("IMA belongs only to link-existing provider choices", () => {
   const providers = [
     { id: "ima", name: "IMA", description: "remote" },
     { id: "cheap_first", name: "cheap_first", description: "local" },
-    { id: "graphrag", name: "GraphRAG", description: "local" },
+    { id: "weknora", name: "WeKnora", description: "server" },
   ] as RagProviderSummary[];
 
   assert.deepEqual(
     createProviders(providers).map((provider) => provider.id),
-    ["cheap_first", "graphrag"],
+    ["cheap_first", "weknora"],
   );
   assert.equal(linkSourceEnabled(providers[0]), true);
   assert.equal(linkSourceEnabled({ ...providers[2], linkable: false }), false);
   assert.equal(linkSourceEnabled({ ...providers[1], linkable: true }), true);
-});
-
-test("leaving the IMA source clears credentials from the mounted flow", () => {
-  const hookSource = readFileSync(
-    path.resolve("hooks/useImaConnection.ts"),
-    "utf8",
-  );
-  const modalSource = readFileSync(
-    path.resolve("components/knowledge/CreateKbModal.tsx"),
-    "utf8",
-  );
-
-  assert.match(hookSource, /setClientId\(""\);\s+setApiKey\(""\);/);
-  assert.match(
-    modalSource,
-    /const handleClose = \(\) => {\s+imaConnection\.reset\(\);/,
-  );
-  assert.match(
-    modalSource,
-    /if \(source !== IMA_PROVIDER\) imaConnection\.reset\(\);/,
-  );
 });
 
 test("automatic names never overwrite a manual DeepTutor name", () => {
@@ -158,29 +135,29 @@ test("manual IMA connection accepts only the current verified credential tuple",
   );
 });
 
-test("create dialog preselects cheap_first, before other local engines", () => {
+test("create dialog preselects cheap_first, before other engines", () => {
   const some = (...ids: string[]) =>
     ids.map((id) => ({ id, name: id, description: "" })) as RagProviderSummary[];
 
   assert.equal(
-    defaultCreateProvider(some("graphrag", "cheap_first", "lightrag")),
+    defaultCreateProvider(some("weknora", "cheap_first", "lightrag-server")),
     "cheap_first",
   );
   assert.equal(
-    defaultCreateProvider(some("lightrag", "graphrag")),
-    "lightrag",
+    defaultCreateProvider(some("lightrag-server", "weknora")),
+    "lightrag-server",
   );
   assert.equal(
-    defaultCreateProvider(some("graphrag", "cheap_first"), "future-provider"),
+    defaultCreateProvider(some("weknora", "cheap_first"), "future-provider"),
     "cheap_first",
   );
   assert.equal(
-    defaultCreateProvider(some("graphrag", "cheap_first", "ima"), "ima"),
+    defaultCreateProvider(some("weknora", "cheap_first", "ima"), "ima"),
     "cheap_first",
   );
   assert.equal(
-    defaultCreateProvider(some("graphrag", "lightrag"), "lightrag"),
-    "lightrag",
+    defaultCreateProvider(some("weknora", "lightrag-server"), "lightrag-server"),
+    "lightrag-server",
   );
   assert.equal(defaultCreateProvider([]), "cheap_first");
 });

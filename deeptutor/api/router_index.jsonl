@@ -1,7 +1,5 @@
 {"unindexed": "deeptutor.api.routers.ocr_admin"}
 {"unindexed": "deeptutor.api.routers.render_storage"}
-{"router": "deeptutor.api.routers.agent_config:router", "path": "/agents", "name": "get_agent_config", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.agent_config:router", "path": "/agents/{agent_type}", "name": "get_single_agent_config", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/parse", "name": "get_attachment_parse", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/parse/retry", "name": "retry_attachment_parse", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/save", "name": "save_attachment", "kind": "http", "methods": ["POST"]}
@@ -98,17 +96,11 @@
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-providers/{provider}/mode", "name": "set_rag_provider_mode", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/ima/config", "name": "get_ima_pipeline_config", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/ima/config", "name": "update_ima_pipeline_config", "kind": "http", "methods": ["PUT"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/graphrag/config", "name": "get_graphrag_pipeline_config", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/graphrag/config", "name": "update_graphrag_pipeline_config", "kind": "http", "methods": ["PUT"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/lightrag/config", "name": "get_lightrag_pipeline_config", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/lightrag/model-options", "name": "get_lightrag_model_options", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/lightrag/config", "name": "update_lightrag_pipeline_config", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/lightrag-server/config", "name": "get_lightrag_server_pipeline_config", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/lightrag-server/config", "name": "update_lightrag_server_pipeline_config", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/{provider}/preflight", "name": "get_rag_pipeline_preflight", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/model-options", "name": "get_rag_model_options", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/embedding-usage", "name": "get_embedding_usage", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/graphrag/model-compatibility", "name": "test_graphrag_model_compatibility", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-pipelines/active-model", "name": "set_rag_active_model", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/supported-file-types", "name": "get_supported_file_types", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/configs", "name": "get_all_kb_configs", "kind": "http", "methods": ["GET"]}
@@ -156,9 +148,7 @@
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/tasks/{task_id}/stream", "name": "stream_task_logs", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/upload", "name": "upload_files", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases", "name": "create_knowledge_base", "kind": "http", "methods": ["POST"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/reindex-config", "name": "get_reindex_config", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/reindex", "name": "reindex_knowledge_base", "kind": "http", "methods": ["POST"]}
-{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-policy", "name": "update_pending_indexing_policy", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/retry", "name": "retry_knowledge_base", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-run", "name": "get_indexing_run", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-run/{task_id}/cancel", "name": "cancel_indexing_run", "kind": "http", "methods": ["POST"]}

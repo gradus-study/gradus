@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for LLM capability helpers."""
 
 from deeptutor.services.llm.capabilities import (
@@ -150,7 +151,7 @@ def test_gemini_models_resource_prefix_is_vision_capable() -> None:
     with ``startswith``, so a catalog-supplied ``models/``-prefixed id missed the
     Gemini rule and fell through to the binding default. On an OpenAI-compatible
     binding that default is no vision, so a model card left on **Vision: Auto**
-    resolved to text-only and the model could not be selected as a LightRAG VLM.
+    resolved to text-only and the model could not be used to read images.
     The embedding layer already strips this prefix, so capability resolution now
     matches against the same normalized form.
     """

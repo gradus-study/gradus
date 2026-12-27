@@ -47,9 +47,12 @@ it("stops waiting when the page no longer needs the list", async () => {
   fetchMock.mockImplementation(async () => busy());
   const controller = new AbortController();
   const response = fetchList("/api/list", { signal: controller.signal });
-  const stopped = expect(response).rejects.toThrow();
+  const stopped = response.catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(100);
   controller.abort();
-  await stopped;
+  const error = await stopped;
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).name).toBe("AbortError");
+  expect((error as Error).message).toMatch(/abort/i);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });

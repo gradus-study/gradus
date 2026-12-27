@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the retrieval-evaluation runner."""
 
 from __future__ import annotations
@@ -177,7 +178,7 @@ async def test_a_non_mapping_result_is_reported_rather_than_crashing() -> None:
 
 @pytest.mark.asyncio
 async def test_context_without_citations_is_scored_as_one_span() -> None:
-    search = _Recorder({"content": f"prefix {GOLD} suffix", "provider": "graphrag"})
+    search = _Recorder({"content": f"prefix {GOLD} suffix", "provider": "cheap_first"})
 
     report = await evaluate_dataset(_dataset("q"), kb_name="kb", k=5, search_fn=search)
 

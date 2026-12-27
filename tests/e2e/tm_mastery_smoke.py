@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-process smoke test for the tm_mastery browser/API path.
+"""Real-process smoke test for the tm_mastery API path.
 
 Topology (all loopback, no external model):
 
@@ -336,91 +336,11 @@ async def _fetch_turn_trace(
     return [event for event in payload if isinstance(event, dict)] if isinstance(payload, list) else []
 
 
-async def _browser_smoke(
-    *,
-    web_root: Path,
-    web_port: int,
-    dt_base: str,
-    path_id: str,
-    artifacts: Path,
-) -> None:
-    node_modules = web_root / "node_modules"
-    if not node_modules.is_dir():
-        print("BROWSER_SKIP: web/node_modules is missing (run npm ci)")
-        return
-    playwright_bin = node_modules / ".bin" / "playwright"
-    if not playwright_bin.exists():
-        print("BROWSER_SKIP: Playwright executable is missing from web/node_modules")
-        return
-
-    (artifacts / "browser-home").mkdir(parents=True, exist_ok=True)
-    env = _clean_child_env(
-        home=artifacts / "browser-home",
-        extra={
-            "NEXT_PUBLIC_API_BASE": dt_base,
-            "DEEPTUTOR_API_BASE_URL": dt_base,
-            "NEXT_PUBLIC_WS_URL": dt_base.replace("http", "ws", 1),
-            "WEB_BASE_URL": f"http://127.0.0.1:{web_port}",
-            "TM_MASTERY_E2E_PATH_ID": path_id,
-            "PW_SERIAL": "1",
-            "CI": "1",
-        },
-    )
-    web_log = artifacts / "web-dev.log"
-    handle = web_log.open("w", encoding="utf-8")
-    process = subprocess.Popen(
-        ["npm", "run", "dev", "--", "--hostname", "127.0.0.1", "--port", str(web_port)],
-        cwd=str(web_root),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=handle,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            await _wait_http(client, f"http://127.0.0.1:{web_port}/", timeout=120)
-        result = subprocess.run(
-            [str(playwright_bin), "test", "--project=ui-audit", "tests/e2e/tm-mastery.audit.ts", "--reporter=line"],
-            cwd=str(web_root),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        output = (result.stdout or "") + "\n" + (result.stderr or "")
-        (artifacts / "playwright.log").write_text(output, encoding="utf-8")
-        if result.returncode == 0:
-            print("BROWSER_PASS: Playwright tm_mastery page smoke passed")
-            return
-        missing_browser_markers = (
-            "Executable doesn't exist",
-            "browserType.launch: Executable",
-            "Please run the following command to download new browsers",
-            "Executable was not found",
-        )
-        if any(marker in output for marker in missing_browser_markers):
-            print(f"BROWSER_SKIP: Playwright browser executable is missing: {output[-500:]}")
-            return
-        raise RuntimeError(f"Playwright browser smoke failed:\n{output[-4000:]}")
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        handle.close()
-
-
 async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--deeptutor-root", required=True)
     parser.add_argument("--tm-service-root", required=True)
     parser.add_argument("--artifacts-dir", default="/tmp/tm-mastery-e2e")
-    parser.add_argument("--browser", action="store_true")
     args = parser.parse_args()
 
     deeptutor_root = Path(args.deeptutor_root).resolve()
@@ -728,15 +648,6 @@ async def main() -> int:
                 encoding="utf-8",
             )
             print(json.dumps(summary, ensure_ascii=False))
-
-            if args.browser:
-                await _browser_smoke(
-                    web_root=deeptutor_root / "web",
-                    web_port=_free_port(),
-                    dt_base=dt_base,
-                    path_id=path_id,
-                    artifacts=run_dir,
-                )
 
             print("P1B09_E2E_PASS")
             return 0

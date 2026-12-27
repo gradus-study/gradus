@@ -58,8 +58,8 @@
 ```bash
 npm run check:fast   # 接口类型、依赖方向、类型、测试、lint、翻译
 npm run check        # 上面这些，再加构建和体积
-npm run audit        # 用浏览器检查桌面和手机页面，要先启动页面
 ```
 
+- 用浏览器跑整套程序的测试，见[本机开发的测试表](../docs/development.md#测试)。
 - 后端接口变了，先在仓库根目录运行 `python scripts/export_frontend_contracts.py`，再运行 `npm run contracts:generate`。
 - 改了界面要真的打开页面，在 1400 和 390 两种宽度、浅色和深色下各走一遍。什么时候先出原型、怎么送审，见[设计规范的流程](../docs/design-guidelines.md#9-流程)。

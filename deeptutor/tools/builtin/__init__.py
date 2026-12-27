@@ -80,8 +80,8 @@ def _rag_sources(result: dict[str, Any], *, query: str, kb_name: str) -> list[di
     """Citations for one ``rag`` call, from the retrieval's own provenance.
 
     Every pipeline normalises what it retrieved into ``result["sources"]``
-    (``{title, content, source, page, chunk_id, score}`` — see the GraphRAG and
-    LightRAG-server pipelines). Forward those so a grounded claim is traceable
+    (``{title, content, source, page, chunk_id, score}`` — see the
+    LightRAG-server pipeline). Forward those so a grounded claim is traceable
     to the chunk / entity / report behind it; without this the tool reported
     only an echo of its own query (issue #694). ``type``/``kb_name`` are kept on
     every entry so consumers that key on them still work. Only a successful
@@ -142,9 +142,6 @@ def _rag_failure_key(details: dict[str, Any]) -> str:
     if details.get("evidence_kind") == "exact_source_visual":
         return "tool.source_page_failed"
     kind = str(details.get("error_type") or "")
-    if kind == "not_configured" and details.get("provider") in {"graphrag", "lightrag"}:
-        # The server lacks the engine; no credentials of the learner are involved.
-        return "tool.library_search_failed"
     return _RAG_FAILURE_KEYS.get(kind, "tool.library_search_failed")
 
 

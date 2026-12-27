@@ -22,9 +22,6 @@ def _patch_event_bus():
     mock_bus.publish = AsyncMock()
     with patch("deeptutor.runtime.orchestrator.get_event_bus", return_value=mock_bus):
         yield
-    from deeptutor.events.event_bus import EventBus
-
-    EventBus.reset()
 
 
 # ---------------------------------------------------------------------------
@@ -210,8 +207,8 @@ class TestOrchestratorErrorHandling:
             assert error.metadata["turn_terminal"] is True
             assert notice in error.content
             from deeptutor.services.session._turn_runtime_shared import (
-                _resolve_turn_failure_metadata,
-                _resolve_turn_outcome,
+                resolve_turn_failure_metadata,
+                resolve_turn_outcome,
             )
 
             persisted = [
@@ -219,8 +216,8 @@ class TestOrchestratorErrorHandling:
                 for e in events
                 if e is not done
             ]
-            assert _resolve_turn_outcome(persisted, done)[0] == "failed"
-            assert _resolve_turn_failure_metadata(persisted) == ("capability_incomplete", True)
+            assert resolve_turn_outcome(persisted, done)[0] == "failed"
+            assert resolve_turn_failure_metadata(persisted) == ("capability_incomplete", True)
         else:
             assert done.metadata["status"] == "completed"
             assert not any(e.type == StreamEventType.ERROR for e in events)

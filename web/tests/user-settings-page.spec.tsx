@@ -3,10 +3,22 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { invalidateClientCache } from "@/lib/client-cache";
 import SettingsPageContent from "@/components/settings/SettingsPageContent";
 import ShortcutHelpDialog from "@/components/common/ShortcutHelpDialog";
+import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";
 import { SETTINGS_TABS } from "@/features/settings/navigation/settings-tabs";
 import { resetLibraryProbeCache } from "@/features/settings/sections/library-availability";
+import { SettingsProvider } from "@/features/settings/store/SettingsStore";
+import { UiSettingsProvider } from "@/features/settings/store/UiSettingsProvider";
+import type { SessionSummary } from "@/lib/session-api";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
 
@@ -14,22 +26,6 @@ const nav = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
-}));
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    href,
-    ...props
-  }: {
-    children: React.ReactNode;
-    href: string;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
 }));
 
 // Render the real tab sections through React.lazy instead of Next's runtime
@@ -50,158 +46,119 @@ vi.mock("next/dynamic", async () => {
   };
 });
 
-const access = vi.hoisted(() => ({
-  resolved: true,
-  hideAdminOnly: true,
-}));
+let role: "user" | "admin" = "user";
+let discoverStatus = 200;
+let archiveSessions: SessionSummary[] = [];
+let calls: RecordedFetch[] = [];
 
-vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
-  useSettingsAccess: () => access,
-}));
-
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => ({
-    settingsLoading: false,
-  }),
-}));
-
-vi.mock("@/features/settings/store", () => ({
-  RESPONSE_LANGUAGE_OPTIONS: [{ value: "auto", label: "Auto" }],
-  useUiSettings: () => ({
-    language: "en",
-    responseLanguage: "auto",
-    updateLanguage: vi.fn(),
-    updateResponseLanguage: vi.fn(),
-  }),
-}));
-
-const api = vi.hoisted(() => ({ fetch: vi.fn() }));
-
-vi.mock("@/lib/api", () => ({
-  apiUrl: (path: string) => path,
-  apiFetch: (...args: unknown[]) => api.fetch(...args),
-}));
-
-const discoverOk = {
-  ok: true,
-  status: 200,
-  json: async () => ({
-    features: [
-      { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-    ],
-  }),
+const discoverPayload = {
+  features: [
+    { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
+  ],
 };
 
-// The appearance page is a real user tab now; stub the heavy editor so the
-// routing contract (which page mounts for which role) stays the assertion.
-vi.mock("@/features/settings/sections/AppearanceSettingsSection", () => ({
-  default: () => <div>Appearance settings</div>,
-}));
-vi.mock("@/features/settings/sections/models/LlmSettingsSection", () => ({
-  default: () => <div>Language model settings</div>,
-}));
-vi.mock("@/features/settings/sections/DocumentParsingSettingsSection", () => ({
-  default: () => <div>Document parsing settings</div>,
-}));
-
-vi.mock("@/lib/profile-api", () => ({
-  getProfile: async () => ({
-    id: "u1",
-    username: "learner",
-    avatar: "",
-    role: "user",
-    can_change_password: true,
-    must_change_password: false,
-  }),
-  changeOwnPassword: vi.fn(),
-  setOwnDisplayName: vi.fn(),
-  DisplayNameError: class DisplayNameError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
-    }
-  },
-  uploadAvatarImage: vi.fn(),
-  removeAvatarImage: vi.fn(),
-}));
-
-vi.mock("@/hooks/useMcpServers", () => ({
-  useMcpServers: () => ({
-    servers: {},
-    serverNames: [],
-    loadError: null,
-    saveError: null,
-    saving: false,
-    toggleEnabled: vi.fn(),
-  }),
-}));
-
-vi.mock("@/lib/subagents-api", () => ({
-  listSubagentConnections: async () => [],
-}));
-
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ activeSessionId: null, setActiveSessionId: vi.fn() }),
-}));
-
-const archiveList = vi.hoisted(() => ({ list: vi.fn() }));
-
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  listAllSessions: (...args: unknown[]) => archiveList.list(...args),
-  updateSessionOrganization: vi.fn(),
-  deleteSession: vi.fn(),
-}));
-
-vi.mock("@/lib/learning-api", () => ({
-  fetchMasteryTopicIndex: async () => [],
-}));
-
-
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: async () => ({ courses: [] }),
-  restoreCourse: vi.fn(),
-}));
-
-vi.mock("@/lib/course-map-api", () => ({
-  EMPTY_COURSE_MAP: { courses: [], sessions: {} },
-  fetchCourseMap: async () => ({ courses: [], sessions: {} }),
-}));
-
-vi.mock("@/lib/session-events", () => ({
-  notifySessionsChanged: vi.fn(),
-}));
+function renderPage(ui: React.ReactElement) {
+  return render(
+    <AppShellTestProvider>
+      <SettingsAccessProvider>
+        <SettingsProvider>
+          <UiSettingsProvider>{ui}</UiSettingsProvider>
+        </SettingsProvider>
+      </SettingsAccessProvider>
+    </AppShellTestProvider>,
+  );
+}
 
 beforeEach(() => {
   nav.push.mockReset();
   nav.replace.mockReset();
-  access.resolved = true;
-  access.hideAdminOnly = true;
+  role = "user";
+  discoverStatus = 200;
+  archiveSessions = [];
+  invalidateAuthStatusCache();
+  invalidateClientCache("sessions:");
   resetLibraryProbeCache();
-  api.fetch.mockReset();
-  api.fetch.mockImplementation(async (url: string) =>
-    url.includes("/document-parsing")
-      ? {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            engine: "text_only",
-            engines: { text_only: {} },
-            available_engines: [],
-            readiness: {},
-          }),
-        }
-      : discoverOk,
-  );
-  archiveList.list.mockReset();
-  archiveList.list.mockImplementation(async () => []);
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        role,
+        is_admin: role === "admin",
+        user_id: role === "admin" ? "u_admin" : "u_student",
+      });
+    }
+    if (req.pathname === "/api/settings") {
+      return jsonResponse({
+        ui: {
+          theme: "system",
+          language: "en",
+          response_language: "auto",
+          code_block_theme: "github-dark",
+          code_block_show_line_numbers: false,
+          code_block_wrap_long_lines: true,
+          content_font_scale: 100,
+          content_line_spacing: "normal",
+        },
+      });
+    }
+    if (req.pathname === "/api/settings/workspace/data/discover") {
+      return discoverStatus === 200
+        ? jsonResponse(discoverPayload)
+        : jsonResponse({ detail: "Forbidden" }, discoverStatus);
+    }
+    if (req.pathname === "/api/settings/document-parsing") {
+      return jsonResponse({
+        engine: "text_only",
+        engines: { text_only: {} },
+        available_engines: [],
+        readiness: {},
+      });
+    }
+    if (req.pathname === "/api/auth/profile") {
+      return jsonResponse({
+        id: "u1",
+        username: "learner",
+        avatar: "",
+        role: "user",
+        can_change_password: true,
+        must_change_password: false,
+      });
+    }
+    if (req.pathname === "/api/subagents/connections") {
+      return jsonResponse({ connections: [] });
+    }
+    if (req.pathname === "/api/space/mcp") {
+      return jsonResponse({
+        servers: {},
+        status: [],
+        user: {
+          servers: {},
+          rejected: [],
+          deployment_servers: [],
+          max_servers: 20,
+        },
+      });
+    }
+    if (req.pathname === "/api/sessions" && req.method === "GET") {
+      return jsonResponse({ sessions: [...archiveSessions] });
+    }
+    if (req.pathname === "/api/mastery-paths/topics/index") {
+      return jsonResponse({ topics: [] });
+    }
+    if (req.pathname === "/api/courses") {
+      return jsonResponse({ courses: [] });
+    }
+    if (req.pathname === "/api/courses/session-map") {
+      return jsonResponse({ courses: [], sessions: {} });
+    }
+    return undefined;
+  }));
 });
 
 describe("legacy deep links resolve to the owning tab (student)", () => {
   it("renders the first tab (General) at the settings root", async () => {
-    const { container } = render(<SettingsPageContent section="" />);
+    const { container } = renderPage(<SettingsPageContent section="" />);
     await screen.findByText("Interface language");
     expect(container.querySelector("[data-settings-page]")).toHaveAttribute(
       "data-settings-page",
@@ -211,8 +168,8 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
   });
 
   it("opens /settings/appearance as the Appearance tab for students", async () => {
-    const { container } = render(<SettingsPageContent section="appearance" />);
-    await screen.findByText("Appearance settings");
+    const { container } = renderPage(<SettingsPageContent section="appearance" />);
+    await screen.findByRole("heading", { name: "Appearance" });
     expect(nav.replace).not.toHaveBeenCalled();
     expect(container.querySelector("[data-settings-page]")).toHaveAttribute(
       "data-settings-page",
@@ -221,31 +178,29 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
   });
 
   it("opens /settings/knowledge under Library", async () => {
-    render(<SettingsPageContent section="knowledge" />);
+    renderPage(<SettingsPageContent section="knowledge" />);
     await screen.findByText("Storage usage");
     expect(nav.replace).toHaveBeenCalledWith("/settings/kb", { scroll: false });
   });
 
   it("redirects /settings/profile to the profile page", async () => {
-    render(<SettingsPageContent section="profile" />);
+    renderPage(<SettingsPageContent section="profile" />);
     await waitFor(() =>
       expect(nav.replace).toHaveBeenCalledWith("/profile", { scroll: false }),
     );
   });
 
   it("shows the unavailable state for /settings/document-parsing without calling its admin endpoint", async () => {
-    render(<SettingsPageContent section="document-parsing" />);
+    renderPage(<SettingsPageContent section="document-parsing" />);
     await screen.findByText("This settings page is unavailable.");
     expect(
-      api.fetch.mock.calls.some((call) =>
-        String(call[0]).includes("/api/settings/document-parsing"),
-      ),
+      calls.some((call) => call.pathname.includes("/api/settings/document-parsing")),
     ).toBe(false);
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
   it("shows the unavailable state for an admin-only key", async () => {
-    render(<SettingsPageContent section="llm" />);
+    renderPage(<SettingsPageContent section="llm" />);
     await screen.findByText("This settings page is unavailable.");
     expect(screen.queryByText("Interface language")).toBeNull();
     expect(nav.replace).not.toHaveBeenCalled();
@@ -254,27 +209,27 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
   it.each(["network", "status"])(
     "shows the unavailable state for /settings/%s without calling its admin endpoint",
     async (key) => {
-      render(<SettingsPageContent section={key} />);
+      renderPage(<SettingsPageContent section={key} />);
       await screen.findByText("This settings page is unavailable.");
-      const called = api.fetch.mock.calls.map((call) => String(call[0]));
-      expect(called.some((url) => url.includes("/api/settings/network"))).toBe(
+      const paths = calls.map((call) => call.pathname);
+      expect(paths.some((url) => url.includes("/api/settings/network"))).toBe(
         false,
       );
-      expect(called.some((url) => url.includes("/api/system/runtime"))).toBe(
+      expect(paths.some((url) => url.includes("/api/system/runtime"))).toBe(
         false,
       );
-      expect(called.some((url) => url.includes("/api/modules"))).toBe(false);
+      expect(paths.some((url) => url.includes("/api/modules"))).toBe(false);
     },
   );
 
   it("routes the retired /settings/progress to the unavailable state", async () => {
-    render(<SettingsPageContent section="progress" />);
+    renderPage(<SettingsPageContent section="progress" />);
     await screen.findByText("This settings page is unavailable.");
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
   it("routes the retired /settings/keys to General", async () => {
-    const { container } = render(<SettingsPageContent section="keys" />);
+    const { container } = renderPage(<SettingsPageContent section="keys" />);
     await screen.findByText("Interface language");
     expect(nav.replace).toHaveBeenCalledWith("/settings/general", {
       scroll: false,
@@ -286,19 +241,19 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
   });
 
   it.each([
-    ["student", true],
-    ["admin", false],
-  ] as const)("renders no first-run guide on General (%s)", async (_role, hideAdminOnly) => {
-    access.hideAdminOnly = hideAdminOnly;
-    render(<SettingsPageContent section="general" />);
+    ["student", "user"],
+    ["admin", "admin"],
+  ] as const)("renders no first-run guide on General (%s)", async (_label, nextRole) => {
+    role = nextRole;
+    renderPage(<SettingsPageContent section="general" />);
     await screen.findByText("Interface language");
     expect(screen.queryByText("Set up chat first")).toBeNull();
     expect(screen.queryByText("Add more when you need it")).toBeNull();
   });
 
   it("returns to General when the Library tab has no rows for the role", async () => {
-    api.fetch.mockImplementation(async () => ({ ok: false, status: 403 }));
-    render(<SettingsPageContent section="kb" />);
+    discoverStatus = 403;
+    renderPage(<SettingsPageContent section="kb" />);
     await waitFor(() =>
       expect(nav.replace).toHaveBeenCalledWith("/settings/general", {
         scroll: false,
@@ -309,7 +264,7 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
 
 describe("admin deep links redirect to the /admin panel", () => {
   beforeEach(() => {
-    access.hideAdminOnly = false;
+    role = "admin";
   });
 
   it.each([
@@ -319,14 +274,14 @@ describe("admin deep links redirect to the /admin panel", () => {
     ["status", "/admin/status"],
     ["usage", "/admin/usage"],
   ])("redirects /settings/%s to %s", async (key, target) => {
-    render(<SettingsPageContent section={key} />);
+    renderPage(<SettingsPageContent section={key} />);
     await waitFor(() =>
       expect(nav.replace).toHaveBeenCalledWith(target, { scroll: false }),
     );
   });
 
   it("renders the same Archive page for admins as for students", async () => {
-    const { container } = render(<SettingsPageContent section="archive" />);
+    const { container } = renderPage(<SettingsPageContent section="archive" />);
     await screen.findByText("No archived content.");
     expect(container.querySelector("[data-settings-page]")).toHaveAttribute(
       "data-settings-page",
@@ -335,24 +290,25 @@ describe("admin deep links redirect to the /admin panel", () => {
   });
 
   it("renders the same Library rows for admins as for students", async () => {
-    const admin = render(<SettingsPageContent section="kb" />);
+    const admin = renderPage(<SettingsPageContent section="kb" />);
     await screen.findByText("Storage usage");
     expect(screen.queryByText("Engine")).toBeNull();
     expect(screen.queryByText("Image description model")).toBeNull();
     expect(screen.queryByText("Document parsing settings")).toBeNull();
     admin.unmount();
 
-    access.hideAdminOnly = true;
+    role = "user";
+    invalidateAuthStatusCache();
     resetLibraryProbeCache();
-    render(<SettingsPageContent section="kb" />);
+    renderPage(<SettingsPageContent section="kb" />);
     await screen.findByText("Storage usage");
     expect(screen.queryByText("Engine")).toBeNull();
     expect(screen.queryByText("Document parsing settings")).toBeNull();
   });
 
   it("renders the Appearance tab for admins too", async () => {
-    render(<SettingsPageContent section="appearance" />);
-    await screen.findByText("Appearance settings");
+    renderPage(<SettingsPageContent section="appearance" />);
+    await screen.findByRole("heading", { name: "Appearance" });
     expect(nav.replace).not.toHaveBeenCalled();
   });
 });
@@ -360,7 +316,7 @@ describe("admin deep links redirect to the /admin panel", () => {
 describe("the retired modern/classic layout switch is gone", () => {
   const markers: Record<string, string> = {
     general: "Interface language",
-    appearance: "Appearance settings",
+    appearance: "Theme",
     personal: "Likes algebra",
     kb: "Storage usage",
     archive: "No archived content.",
@@ -371,7 +327,7 @@ describe("the retired modern/classic layout switch is gone", () => {
   it.each(SETTINGS_TABS.map((tab) => [tab, markers[tab]] as const))(
     "renders the %s tab without any layout switch",
     async (tab, marker) => {
-      render(<SettingsPageContent section={tab} />);
+      renderPage(<SettingsPageContent section={tab} />);
       await screen.findByText(marker);
       expect(screen.getByRole("tabpanel")).toBeTruthy();
       expect(
@@ -389,7 +345,7 @@ describe("the retired modern/classic layout switch is gone", () => {
 
 describe("demo row details", () => {
   it("opens the shortcut help from General's View row, one kbd per combo", async () => {
-    const { container } = render(
+    const { container } = renderPage(
       <>
         <SettingsPageContent section="general" />
         <ShortcutHelpDialog />
@@ -413,15 +369,14 @@ describe("demo row details", () => {
   });
 
   it("keeps the theme choice in Appearance, not General", async () => {
-    render(<SettingsPageContent section="general" />);
+    renderPage(<SettingsPageContent section="general" />);
     await screen.findByText("Interface language");
     expect(screen.queryByText("Theme")).toBeNull();
   });
-
 });
 
 describe("archive bulk controls render for every role", () => {
-  const archivedSession = {
+  const archivedSession: SessionSummary = {
     id: "s_arch",
     session_id: "s_arch",
     title: "Archived algebra",
@@ -433,14 +388,14 @@ describe("archive bulk controls render for every role", () => {
   };
 
   it.each([
-    ["student", true],
-    ["admin", false],
+    ["student", "user"],
+    ["admin", "admin"],
   ] as const)(
     "shows search, select-all and delete-selected for %s",
-    async (_role, hideAdminOnly) => {
-      access.hideAdminOnly = hideAdminOnly;
-      archiveList.list.mockImplementation(async () => [archivedSession]);
-      render(<SettingsPageContent section="archive" />);
+    async (_label, nextRole) => {
+      role = nextRole;
+      archiveSessions = [archivedSession];
+      renderPage(<SettingsPageContent section="archive" />);
       await screen.findByText("Archived algebra");
       expect(
         screen.getByRole("searchbox", { name: "Search archived chats" }),

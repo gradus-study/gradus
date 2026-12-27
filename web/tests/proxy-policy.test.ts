@@ -1,10 +1,10 @@
 // Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { config as proxyConfig } from "../proxy";
+import { config as proxyConfig, proxy } from "../proxy";
 
 // Unit tests for the pure middleware routing policy (web/lib/proxy-policy.ts).
 // The policy is deliberately decoupled from `next/server`, so it can be
@@ -14,6 +14,7 @@ import { config as proxyConfig } from "../proxy";
 import {
   CODEX_CALLBACK_API_PATH,
   CODEX_CALLBACK_PATH,
+  COOKIE_NAME,
   classifyToken,
   isAuthExempt,
   isBackendPath,
@@ -89,26 +90,56 @@ test("retired pages cannot fall through to colliding dynamic routes", () => {
 });
 
 test("proxy rewrites the exact callback before backend routing and auth gating", () => {
-  const source = readFileSync(path.resolve(process.cwd(), "proxy.ts"), "utf8");
-  const callbackBranch = source.indexOf("if (isCodexCallbackPath(pathname))");
-  const backendBranch = source.indexOf("if (isBackendPath(pathname))");
-  const authGate = source.indexOf("if (isAuthExempt(pathname))");
-
-  assert.notEqual(callbackBranch, -1);
-  assert.notEqual(backendBranch, -1);
-  assert.notEqual(authGate, -1);
-  assert.ok(callbackBranch < backendBranch);
-  assert.ok(callbackBranch < authGate);
-  assert.match(
-    source,
-    /NextResponse\.rewrite\(\s*new URL\(\s*CODEX_CALLBACK_API_PATH \+ search,\s*API_BASE_URL,?\s*\),?\s*\)/,
+  const response = proxy(
+    new NextRequest("http://localhost/auth/callback?code=abc&state=xyz"),
   );
+  const rewrite = response.headers.get("x-middleware-rewrite");
+  assert.ok(rewrite, "expected callback request to be rewritten");
+  const rewritten = new URL(rewrite);
+  assert.equal(rewritten.pathname, CODEX_CALLBACK_API_PATH);
+  assert.equal(rewritten.search, "?code=abc&state=xyz");
+  assert.equal(response.headers.get("location"), null);
 });
 
 test("proxy login gate cannot be disabled by a deployment toggle", () => {
-  const source = readFileSync(path.resolve(process.cwd(), "proxy.ts"), "utf8");
-  assert.doesNotMatch(source, /AUTH_ENABLED|authEnabled/);
-  assert.match(source, /classifyToken\(token, Date\.now\(\)\) !== "valid"/);
+  const prevAuthEnabled = process.env.AUTH_ENABLED;
+  process.env.AUTH_ENABLED = "false";
+  try {
+    const unauthenticated = proxy(new NextRequest("http://localhost/chat?tab=1"));
+    assert.equal(unauthenticated.status, 307);
+    const redirectLocation = new URL(
+      unauthenticated.headers.get("location") ?? "",
+      "http://localhost",
+    );
+    assert.equal(redirectLocation.pathname, "/login");
+    assert.equal(redirectLocation.searchParams.get("next"), "/chat?tab=1");
+
+    const invalidCookie = proxy(
+      new NextRequest("http://localhost/chat", {
+        headers: { cookie: `${COOKIE_NAME}=not-a-jwt` },
+      }),
+    );
+    assert.equal(invalidCookie.status, 307);
+    assert.match(
+      invalidCookie.headers.get("set-cookie") ?? "",
+      new RegExp(`${COOKIE_NAME}=;`),
+    );
+
+    const validToken = makeToken({ exp: Math.floor(Date.now() / 1000) + 3600 });
+    const authenticated = proxy(
+      new NextRequest("http://localhost/chat", {
+        headers: { cookie: `${COOKIE_NAME}=${validToken}` },
+      }),
+    );
+    assert.equal(authenticated.headers.get("x-middleware-next"), "1");
+    assert.equal(authenticated.headers.get("location"), null);
+  } finally {
+    if (prevAuthEnabled === undefined) {
+      delete process.env.AUTH_ENABLED;
+    } else {
+      process.env.AUTH_ENABLED = prevAuthEnabled;
+    }
+  }
 });
 
 test("isAuthExempt allows public static assets through the auth gate (issue #599)", () => {

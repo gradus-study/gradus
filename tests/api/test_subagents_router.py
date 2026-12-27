@@ -3,7 +3,7 @@
 
 Built on a standalone app with a fake KB manager and a stubbed detector, so it
 exercises the HTTP contract without spawning a real CLI or touching the data
-tree (mirrors test_knowledge_router's isolation).
+tree (mirrors the isolation of tests/api/knowledge_router).
 """
 
 from __future__ import annotations

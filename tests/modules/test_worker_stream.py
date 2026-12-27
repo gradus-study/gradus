@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A real worker must yield before exit and be reaped when the turn stops."""
 
 import asyncio
@@ -91,7 +92,8 @@ time.sleep(60)
     )
     task = asyncio.create_task(client.request_async("run_capability", {}))
     async with asyncio.timeout(5):
-        while not ready.exists():
+        # The file is there a moment before the number is in it.
+        while not (ready.exists() and ready.read_text()):
             await asyncio.sleep(0.01)
     pid = int(ready.read_text())
     task.cancel()

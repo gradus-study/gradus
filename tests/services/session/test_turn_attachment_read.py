@@ -8,19 +8,19 @@ from typing import Any
 
 import pytest
 
-from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.i18n import t
 from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
-from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from tests.api.test_unified_ws_turn_runtime import (  # noqa: F401 - the autouse isolation fixture
-    _isolate_runtime_services,
-)
-from tests.services.session.test_turn_card_hooks import (  # noqa: F401 - runtime doubles
-    _first_turn,
-    recorded,
+from tests.services.session.runtime_test_helpers import (
+    first_turn,
+    new_store,
+    read_turn,
+    say_ok,
+    scripted_runtime,
 )
 from tests.uploads import as_sent, upload_id
+
+pytestmark = pytest.mark.usefixtures("turns_offline")
 
 _PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
@@ -29,58 +29,54 @@ async def _never_flush(_self: Any, _execution: Any) -> None:
     return None
 
 
-@pytest.mark.asyncio
-async def test_first_follow_up_and_regenerated_turns_can_read_the_photo(
-    monkeypatch,
-    tmp_path,
-    recorded,  # noqa: F811
-) -> None:
-    path = tmp_path / "chat_history.db"
-    seen: list[Any] = []
+class PhotoTalk:
+    """A conversation whose tutor looks the photo up as soon as its turn starts."""
 
-    class ReadingOrchestrator:
-        async def handle(self, context: Any):
-            turn_id = context.metadata["turn_id"]
-            seen.append(SQLiteSessionReader(path).get_turn_attachment(turn_id, upload_id("photo")))
-            yield StreamEvent(
-                type=StreamEventType.CONTENT,
-                source="chat",
-                stage="responding",
-                content="ok",
-                metadata={"call_kind": "llm_final_response"},
-            )
-            yield StreamEvent(type=StreamEventType.DONE, source="chat")
-
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", ReadingOrchestrator)
-    # Reading must not depend on the periodic event flush winning a race.
-    monkeypatch.setattr(TurnRuntimeManager, "_flush_live_prefix", _never_flush)
-    runtime = TurnRuntimeManager(SQLiteSessionStore(path))
     image = {"type": "image", "id": "photo", "filename": "p.png", "mime_type": "image/png"}
 
-    async def send(session_id, attachments, **extra):
-        session, turn = await runtime.start_turn(
+    def __init__(self, path) -> None:
+        self.path = path
+        self.seen: list[Any] = []
+        self.runtime = scripted_runtime(new_store(path), self._look)
+
+    async def _look(self, context: Any, stream: Any) -> None:
+        reader = SQLiteSessionReader(self.path)
+        turn_id = context.metadata["turn_id"]
+        self.seen.append(reader.get_turn_attachment(turn_id, upload_id("photo")))
+        await stream.content("ok", source="chat")
+
+    async def send(self, session_id: str | None, attachments: list[Any], **extra: Any) -> str:
+        session, turn = await self.runtime.start_turn(
             {
-                "type": "start_turn",
                 "content": "hello",
                 "session_id": session_id,
-                "capability": None,
-                "tools": [],
-                "knowledge_bases": [],
+                "capability": "chat",
                 "attachments": [as_sent(item) for item in attachments],
-                "language": "en",
-                "config": {},
                 **extra,
             }
         )
-        async for _ in runtime.subscribe_turn(turn["id"], after_seq=0):
-            pass
+        await read_turn(self.runtime, turn["id"])
         return session["id"]
 
-    session_id = await send(None, [{**image, "base64": _PNG}])
-    await send(session_id, [])
-    _session, again = await runtime.regenerate_last_turn(session_id)
-    async for _ in runtime.subscribe_turn(again["id"], after_seq=0):
-        pass
+
+@pytest.fixture
+def talk(tmp_path, monkeypatch) -> PhotoTalk:
+    # Reading must not depend on the periodic event flush winning a race.
+    monkeypatch.setattr(TurnRuntimeManager, "_flush_live_prefix", _never_flush)
+    return PhotoTalk(tmp_path / "chat_history.db")
+
+
+@pytest.mark.asyncio
+async def test_first_follow_up_edited_and_regenerated_turns_can_read_the_photo(
+    talk: PhotoTalk,
+) -> None:
+    session_id = await talk.send(None, [{**talk.image, "base64": _PNG}])
+    await talk.send(session_id, [])
+    _session, again = await talk.runtime.regenerate_last_turn(session_id)
+    await read_turn(talk.runtime, again["id"])
+    # The page resends an edited question's files by their IDs.
+    [record] = (await talk.runtime.store.get_messages(session_id))[0]["attachments"]
+    await talk.send(session_id, [{**talk.image, "id": record["id"]}], parent_message_id=None)
 
     expected = {
         "session_id": session_id,
@@ -88,23 +84,25 @@ async def test_first_follow_up_and_regenerated_turns_can_read_the_photo(
         "filename": "p.png",
         "mime_type": "image/png",
     }
-    assert seen == [expected] * 3
+    assert talk.seen == [expected] * 4
 
-    # The page resends an edited question's files by their IDs.
-    question = (await runtime.store.get_messages(session_id))[0]
+
+@pytest.mark.asyncio
+async def test_a_photo_is_deleted_only_with_the_last_version_that_shows_it(
+    talk: PhotoTalk,
+) -> None:
+    store = talk.runtime.store
+    session_id = await talk.send(None, [{**talk.image, "base64": _PNG}])
+    question = (await store.get_messages(session_id))[0]
     [record] = question["attachments"]
-    await send(session_id, [{**image, "id": record["id"]}], parent_message_id=None)
-    assert seen[3:] == [expected]
+    await talk.send(session_id, [{**talk.image, "id": record["id"]}], parent_message_id=None)
 
-    # Deleting the first question must not take the photo its edited version still shows.
-    deleted = await runtime.store.delete_turn_by_message(session_id, question["id"])
-    assert deleted["deleted"] and deleted["attachment_ids"] == []
-    [edited] = [
-        m
-        for m in await runtime.store.get_messages(session_id)
-        if m["role"] == "user" and m["attachments"]
-    ]
-    deleted = await runtime.store.delete_turn_by_message(session_id, edited["id"])
+    deleted = await store.delete_turn_by_message(session_id, question["id"])
+    assert deleted["deleted"] is True
+    assert deleted["attachment_ids"] == []
+
+    [edited] = [row for row in await store.get_messages(session_id) if row["role"] == "user"]
+    deleted = await store.delete_turn_by_message(session_id, edited["id"])
     assert deleted["attachment_ids"] == [upload_id("photo")]
 
 
@@ -113,12 +111,11 @@ async def test_first_follow_up_and_regenerated_turns_can_read_the_photo(
 async def test_regenerating_survives_one_short_write_lock(
     monkeypatch,
     tmp_path,
-    recorded,  # noqa: F811
     failures,
 ) -> None:
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session, _turn = await _first_turn(runtime)
+    store = new_store(tmp_path / "chat_history.db")
+    runtime = scripted_runtime(store, say_ok)
+    session, _turn = await first_turn(runtime)
     real, left = store.append_events, [failures]
 
     async def locked(*args, **kwargs):
@@ -131,8 +128,7 @@ async def test_regenerating_survives_one_short_write_lock(
     monkeypatch.setattr(TurnRuntimeManager, "_flush_live_prefix", _never_flush)
     if failures == 1:
         _session, again = await runtime.regenerate_last_turn(session["id"])
-        async for _ in runtime.subscribe_turn(again["id"], after_seq=0):
-            pass
+        await read_turn(runtime, again["id"])
         return
     with pytest.raises(RuntimeError) as refused:
         await runtime.regenerate_last_turn(session["id"])

@@ -1,40 +1,35 @@
 // Modified by the Gradus project, 2026.
 import React, { useEffect } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import i18next from 'i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { initI18n } from '@/i18n/init'
 import { SettingsProvider, useSettings } from '@/features/settings/store/SettingsStore'
 import { UiSettingsProvider } from '@/features/settings/store/UiSettingsProvider'
 import Appearance from '@/features/settings/sections/AppearanceSettingsSection'
 import { LEARNING_DISPLAY_APPLIED } from '@/lib/learning-display'
 import { THEME_STORAGE_KEY } from '@/lib/theme'
 import { recoveryPrincipal, updateRecoveryPrincipal } from '@/lib/recovery-principal'
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), t: (key: string) => key }))
-vi.mock('@/lib/api', () => ({
-  apiUrl: (s: string) => s,
-  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
-}))
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type FetchHandler,
+  type RecordedFetch,
+} from '@/tests/helpers/boundary'
+
+initI18n('en')
+
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: mocks.t }),
-}))
 vi.mock('next/dynamic', () => ({ default: () => () => null }))
-vi.mock('@/context/AppShellContext', () => ({
-  useAppShell: () => ({
-    codeBlockTheme: 'github',
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-  }),
-}))
-vi.mock('@/lib/llm-options', () => ({ invalidateLLMOptionsCache: vi.fn() }))
+
 let settings: ReturnType<typeof useSettings>
 let live: Record<string, unknown>
 let failLoad: boolean
 let failApply: boolean
-const response = (data: unknown, ok = true) => ({
-  ok,
-  status: ok ? 200 : 503,
-  json: async () => data,
-})
+let calls: RecordedFetch[] = []
+let customHandler: FetchHandler | null = null
+
 function Capture() {
   const value = useSettings()
   useEffect(() => {
@@ -42,26 +37,54 @@ function Capture() {
   }, [value])
   return null
 }
-async function mount() {
-  render(
-    <SettingsProvider>
-      <UiSettingsProvider>
-        <Capture />
-        <Appearance />
-      </UiSettingsProvider>
-    </SettingsProvider>
+
+function settingsTree() {
+  return (
+    <AppShellTestProvider
+      value={{
+        codeBlockTheme: 'github-dark',
+        codeBlockShowLineNumbers: false,
+        codeBlockWrapLongLines: false,
+      }}
+    >
+      <SettingsProvider>
+        <UiSettingsProvider>
+          <Capture />
+          <Appearance />
+        </UiSettingsProvider>
+      </SettingsProvider>
+    </AppShellTestProvider>
   )
+}
+
+async function mount() {
+  render(settingsTree())
   await waitFor(() => expect(settings.settingsLoading).toBe(false))
 }
+
 function uiWrites() {
-  return mocks.fetch.mock.calls.filter(
-    ([url, init]) => url === '/api/settings/ui' && init?.method === 'PUT'
-  )
+  return calls.filter(c => c.pathname === '/api/settings/ui' && c.method === 'PUT')
 }
-beforeEach(() => {
+
+function defaultFetchHandler(req: RecordedFetch): Response | undefined {
+  if (req.pathname === '/api/settings') {
+    return jsonResponse({ ui: live }, failLoad ? 503 : 200)
+  }
+  if (req.pathname === '/api/settings/display') {
+    return jsonResponse(live)
+  }
+  if (req.pathname === '/api/settings/ui' && req.method === 'PUT') {
+    if (failApply) return jsonResponse({ detail: 'Write failed' }, 503)
+    live = { ...live, ...(req.json() as Record<string, unknown>) }
+    return jsonResponse(live)
+  }
+  return undefined
+}
+
+beforeEach(async () => {
   localStorage.clear()
   localStorage.setItem(THEME_STORAGE_KEY, 'snow')
-  mocks.t = (key: string) => key
+  await i18next.changeLanguage('en')
   updateRecoveryPrincipal(null)
   live = {
     theme: 'system',
@@ -72,19 +95,14 @@ beforeEach(() => {
   }
   failLoad = false
   failApply = false
-  mocks.fetch.mockReset()
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    const method = init?.method ?? 'GET'
-    if (url === '/api/settings') return response({ ui: live }, !failLoad)
-    if (url === '/api/settings/display') return response(live)
-    if (url === '/api/settings/ui' && method === 'PUT') {
-      if (failApply) return response({ detail: 'Write failed' }, false)
-      live = { ...live, ...JSON.parse(String(init?.body)) }
-      return response(live)
-    }
-    return response({})
+  customHandler = null
+  const stub = stubFetch(req => {
+    if (customHandler) return customHandler(req)
+    return defaultFetchHandler(req)
   })
+  calls = stub.calls
 })
+
 it('persists learning text size, line spacing, and reset immediately', async () => {
   const applied = vi.fn()
   window.addEventListener(LEARNING_DISPLAY_APPLIED, applied)
@@ -122,6 +140,7 @@ it('persists learning text size, line spacing, and reset immediately', async () 
     window.removeEventListener(LEARNING_DISPLAY_APPLIED, applied)
   }
 })
+
 it('reverts optimistic learning display state when PUT /api/settings/ui fails', async () => {
   await mount()
   const applied = vi.fn()
@@ -141,17 +160,19 @@ it('reverts optimistic learning display state when PUT /api/settings/ui fails', 
     window.removeEventListener(LEARNING_DISPLAY_APPLIED, applied)
   }
 })
+
 it('omits unknown display values after a failed load', async () => {
   failLoad = true
   await mount()
   await act(async () => {
     await settings.updateLanguage('zh')
   })
-  const payload = JSON.parse(uiWrites()[0][1].body)
+  const payload = uiWrites()[0].json() as Record<string, unknown>
   expect(payload).not.toHaveProperty('content_font_scale')
   expect(payload).not.toHaveProperty('content_line_spacing')
   expect(live.content_font_scale).toBe(110)
 })
+
 it('inherits omitted server spacing when explicitly updating size after a failed load', async () => {
   failLoad = true
   await mount()
@@ -166,16 +187,6 @@ it('inherits omitted server spacing when explicitly updating size after a failed
 const switchAccount = (id: string) =>
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: id })
 
-function settingsTree() {
-  return (
-    <SettingsProvider>
-      <UiSettingsProvider>
-        <Capture />
-        <Appearance />
-      </UiSettingsProvider>
-    </SettingsProvider>
-  )
-}
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(finish => {
@@ -183,30 +194,31 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
+
 function fullReads() {
-  return mocks.fetch.mock.calls.filter(([url]) => url === '/api/settings').length
+  return calls.filter(c => c.pathname === '/api/settings').length
 }
 
 it.each(['single-user', 'user:alice'])(
   'restarts a cold full settings load when %s resolves',
   async owner => {
-    let finishInitial!: (value: unknown) => void
-    const initialResponse = new Promise(resolve => {
+    let finishInitial!: (value: Response) => void
+    const initialResponse = new Promise<Response>(resolve => {
       finishInitial = resolve
     })
     let fullReadsCount = 0
     const writeOwners: Array<string | null> = []
-    const fallback = mocks.fetch.getMockImplementation()!
     live = { ...live, theme: 'snow', content_font_scale: 125, content_line_spacing: 'compact' }
-    mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === '/api/settings') {
+    customHandler = req => {
+      if (req.pathname === '/api/settings') {
         fullReadsCount += 1
         if (fullReadsCount === 1) return initialResponse
       }
-      if (url === '/api/settings/ui' && init?.method === 'PUT')
+      if (req.pathname === '/api/settings/ui' && req.method === 'PUT') {
         writeOwners.push(recoveryPrincipal())
-      return fallback(url, init)
-    })
+      }
+      return defaultFetchHandler(req)
+    }
     render(settingsTree())
     await waitFor(() => expect(fullReadsCount).toBe(1))
     expect(settings.settingsLoading).toBe(true)
@@ -216,7 +228,7 @@ it.each(['single-user', 'user:alice'])(
     })
     await waitFor(() => expect(fullReadsCount).toBe(2))
     await act(async () => {
-      finishInitial(response({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
+      finishInitial(jsonResponse({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
     })
     await waitFor(() => expect(settings.settingsLoading).toBe(false))
     expect(settings.contentFontScale).toBe(125)
@@ -233,25 +245,26 @@ it.each(['single-user', 'user:alice'])(
 
 it('restarts the unsettled initial read during actual StrictMode effect replay', async () => {
   switchAccount('alice')
-  const abandoned = deferred<ReturnType<typeof response>>()
-  const replacement = deferred<ReturnType<typeof response>>()
-  const fallback = mocks.fetch.getMockImplementation()!
+  const abandoned = deferred<Response>()
+  const replacement = deferred<Response>()
   let reads = 0
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === '/api/settings') return ++reads === 1 ? abandoned.promise : replacement.promise
-    return fallback(url, init)
-  })
+  customHandler = req => {
+    if (req.pathname === '/api/settings') {
+      return ++reads === 1 ? abandoned.promise : replacement.promise
+    }
+    return defaultFetchHandler(req)
+  }
   render(<React.StrictMode>{settingsTree()}</React.StrictMode>)
   await waitFor(() => expect(reads).toBe(2))
   expect(settings.settingsLoading).toBe(true)
   await act(async () => {
-    replacement.resolve(response({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
+    replacement.resolve(jsonResponse({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
   })
   await waitFor(() => expect(settings.contentFontScale).toBe(125))
   expect(settings.settingsLoading).toBe(false)
   expect(settings.theme).toBe('snow')
   await act(async () => {
-    abandoned.resolve(response({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
+    abandoned.resolve(jsonResponse({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
   })
   expect(settings.contentFontScale).toBe(125)
   expect(reads).toBe(2)
@@ -259,39 +272,39 @@ it('restarts the unsettled initial read during actual StrictMode effect replay',
 
 it('replaces resolved Alice initial loading with Bob settings', async () => {
   switchAccount('alice')
-  const abandoned = deferred<ReturnType<typeof response>>()
-  const replacement = deferred<ReturnType<typeof response>>()
-  const fallback = mocks.fetch.getMockImplementation()!
+  const abandoned = deferred<Response>()
+  const replacement = deferred<Response>()
   let reads = 0
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === '/api/settings') return ++reads === 1 ? abandoned.promise : replacement.promise
-    return fallback(url, init)
-  })
+  customHandler = req => {
+    if (req.pathname === '/api/settings') {
+      return ++reads === 1 ? abandoned.promise : replacement.promise
+    }
+    return defaultFetchHandler(req)
+  }
   render(settingsTree())
   await waitFor(() => expect(reads).toBe(1))
   act(() => switchAccount('bob'))
   await waitFor(() => expect(reads).toBe(2))
   await act(async () => {
-    replacement.resolve(response({ ui: { ...live, theme: 'snow', content_font_scale: 90 } }))
+    replacement.resolve(jsonResponse({ ui: { ...live, theme: 'snow', content_font_scale: 90 } }))
   })
   await waitFor(() => expect(settings.contentFontScale).toBe(90))
   expect(settings.settingsLoading).toBe(false)
   expect(settings.theme).toBe('snow')
   await act(async () => {
-    abandoned.resolve(response({ ui: { ...live, theme: 'dark', content_font_scale: 150 } }))
+    abandoned.resolve(jsonResponse({ ui: { ...live, theme: 'dark', content_font_scale: 150 } }))
   })
   expect(settings.contentFontScale).toBe(90)
 })
 
 it('uses the ownership epoch for Alice → Bob → Alice while the initial gate is pending', async () => {
   switchAccount('alice')
-  const requests = Array.from({ length: 3 }, () => deferred<ReturnType<typeof response>>())
-  const fallback = mocks.fetch.getMockImplementation()!
+  const requests = Array.from({ length: 3 }, () => deferred<Response>())
   let reads = 0
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === '/api/settings') return requests[reads++].promise
-    return fallback(url, init)
-  })
+  customHandler = req => {
+    if (req.pathname === '/api/settings') return requests[reads++].promise
+    return defaultFetchHandler(req)
+  }
   render(settingsTree())
   await waitFor(() => expect(reads).toBe(1))
   act(() => switchAccount('bob'))
@@ -299,12 +312,12 @@ it('uses the ownership epoch for Alice → Bob → Alice while the initial gate 
   act(() => switchAccount('alice'))
   await waitFor(() => expect(reads).toBe(3))
   await act(async () => {
-    requests[2].resolve(response({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
+    requests[2].resolve(jsonResponse({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
   })
   await waitFor(() => expect(settings.contentFontScale).toBe(125))
   await act(async () => {
-    requests[1].resolve(response({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
-    requests[0].resolve(response({ ui: { ...live, theme: 'dark', content_font_scale: 150 } }))
+    requests[1].resolve(jsonResponse({ ui: { ...live, theme: 'dark', content_font_scale: 90 } }))
+    requests[0].resolve(jsonResponse({ ui: { ...live, theme: 'dark', content_font_scale: 150 } }))
   })
   expect(settings.settingsLoading).toBe(false)
   expect(settings.contentFontScale).toBe(125)
@@ -315,12 +328,10 @@ it.each(['pending', 'loaded'])(
   'does not reload or invalidate %s settings when the translation callback changes',
   async state => {
     switchAccount('alice')
-    const initial = deferred<ReturnType<typeof response>>()
-    const fallback = mocks.fetch.getMockImplementation()!
+    const initial = deferred<Response>()
     if (state === 'pending') {
-      mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
-        url === '/api/settings' ? initial.promise : fallback(url, init)
-      )
+      customHandler = req =>
+        req.pathname === '/api/settings' ? initial.promise : defaultFetchHandler(req)
     }
     const view = render(settingsTree())
     await waitFor(() => expect(fullReads()).toBe(1))
@@ -330,12 +341,14 @@ it.each(['pending', 'loaded'])(
         await settings.updateContentFontScale(150)
       })
     }
-    mocks.t = (key: string) => key
+    await act(async () => {
+      await i18next.changeLanguage('zh')
+    })
     view.rerender(settingsTree())
     expect(fullReads()).toBe(1)
     if (state === 'pending') {
       await act(async () => {
-        initial.resolve(response({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
+        initial.resolve(jsonResponse({ ui: { ...live, theme: 'snow', content_font_scale: 125 } }))
       })
       await waitFor(() => expect(settings.contentFontScale).toBe(125))
       expect(settings.theme).toBe('snow')

@@ -19,11 +19,8 @@ import re
 import shutil
 import traceback
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
-
-if TYPE_CHECKING:
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicySnapshot
 
 from fastapi import (
     APIRouter,
@@ -108,8 +105,6 @@ from deeptutor.services.rag.doc_weights import kb_config_entry
 from deeptutor.services.rag.factory import (
     CHEAP_FIRST_PROVIDER,
     DEFAULT_PROVIDER,
-    GRAPHRAG_PROVIDER,
-    LIGHTRAG_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
     TM_FTS_PROVIDER,
     normalize_provider_name,
@@ -309,20 +304,6 @@ class SupportedFileTypesInfo(BaseModel):
     allow_any_extension: bool = False
 
 
-from deeptutor.services.config.lightrag_roles import (
-    LightRagIndexingSelection,
-    LightRagRoleModels,
-)
-
-
-class IndexingLLMSelectionRequest(BaseModel):
-    """Secret-free catalog identity for an empty LightRAG knowledge base."""
-
-    profile_id: str = Field(min_length=1)
-    model_id: str = Field(min_length=1)
-    reasoning_effort: str | None = None
-
-
 IMAGE_ACCEPT_MIME_TYPES = {
     ".bmp": "image/bmp",
     ".gif": "image/gif",
@@ -386,32 +367,17 @@ def _mark_kb_queued_for_processing(
     ``stage`` must be a member of the frontend's ``LIVE_PROGRESS_STAGES`` set
     (web/lib/knowledge-helpers.ts).
     """
-    from contextlib import nullcontext
-
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicyError
-    from deeptutor.services.rag.pipelines.lightrag.write_lock import write_ownership
-
-    entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
-    ownership = (
-        write_ownership(Path(manager.base_dir) / kb_name)
-        if entry.get("rag_provider") == LIGHTRAG_PROVIDER
-        else nullcontext()
+    manager.update_kb_status(
+        name=kb_name,
+        status=status,
+        progress={
+            "stage": "starting",
+            "message": message,
+            "percent": 0,
+            "task_id": task_id,
+            "timestamp": datetime.now().isoformat(),
+        },
     )
-    try:
-        with ownership:
-            manager.update_kb_status(
-                name=kb_name,
-                status=status,
-                progress={
-                    "stage": "starting",
-                    "message": message,
-                    "percent": 0,
-                    "task_id": task_id,
-                    "timestamp": datetime.now().isoformat(),
-                },
-            )
-    except IndexingPolicyError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _save_zip_archive(
@@ -856,97 +822,9 @@ def _validate_registered_provider(raw_provider: str | None) -> str:
     a removed engine never selects a missing pipeline). Returning the real,
     canonical provider is what makes the per-KB lock meaningful: the upload route
     compares the requested provider against the KB's bound provider, so asking to
-    add to a ``graphrag`` KB with ``cheap_first`` (or vice versa) is rejected.
+    add to a ``tm_fts`` KB with ``cheap_first`` (or vice versa) is rejected.
     """
     return normalize_provider_name(raw_provider)
-
-
-def _freeze_append_indexing(
-    kb_name: str, base_dir: str | Path, provider: str, image_analysis: bool | None = None
-) -> "IndexingPolicySnapshot | None":
-    if provider != LIGHTRAG_PROVIDER:
-        return None
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import (
-        IndexingPolicyError,
-        bind_target,
-        resolve_write_snapshot,
-        with_image_analysis,
-    )
-
-    kb_dir = Path(base_dir) / kb_name
-    try:
-        return with_image_analysis(
-            bind_target(
-                resolve_write_snapshot(kb_dir, base_dir=str(base_dir), kb_name=kb_name), kb_dir
-            ),
-            image_analysis,
-        )
-    except (ValueError, PermissionError, IndexingPolicyError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-def _freeze_default_indexing_llm() -> "IndexingPolicySnapshot":
-    """Freeze the released LightRAG model default for one create or rebuild."""
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import (
-        IndexingPolicyError,
-        freeze_default_snapshot,
-        with_embedding,
-    )
-
-    try:
-        return with_embedding(freeze_default_snapshot())
-    except (ValueError, PermissionError, IndexingPolicyError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def _assert_provider_ready(provider: str) -> None:
-    """Block creating/using a KB whose engine isn't ready.
-
-    GraphRAG needs the optional package installed.
-    """
-    if provider == GRAPHRAG_PROVIDER:
-        from deeptutor.services.rag.pipelines.graphrag.config import is_graphrag_available
-
-        if not is_graphrag_available():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "GraphRAG is not installed. Run "
-                    "`pip install 'deeptutor[graphrag]'` on the server before "
-                    "creating a GraphRAG knowledge base."
-                ),
-            )
-
-        from deeptutor.services.rag.preflight import engine_preflight
-
-        report = engine_preflight(provider)
-        failed_checks = [
-            check
-            for check in report.get("checks", [])
-            if not check.get("optional") and not check.get("ok")
-        ]
-        if failed_checks:
-            failure_details = "; ".join(
-                str(check.get("detail") or check.get("label") or "Requirement not met")
-                for check in failed_checks
-            )
-            raise HTTPException(
-                status_code=409,
-                detail=f"GraphRAG preflight failed: {failure_details}",
-            )
-
-    if provider == LIGHTRAG_PROVIDER:
-        from deeptutor.services.rag.pipelines.lightrag.config import is_lightrag_available
-
-        if not is_lightrag_available():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "LightRAG is not installed. Run "
-                    "`pip install 'deeptutor[rag-lightrag]'` on the server before "
-                    "creating a LightRAG knowledge base."
-                ),
-            )
 
 
 def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
@@ -1163,19 +1041,6 @@ async def run_initialization_task(
                 return
             error_msg = str(e)
             trace = _tb.format_exc()
-            if getattr(initializer, "index_published", False):
-                _task_log(
-                    task_id,
-                    "LightRAG index was published; final status bookkeeping will be reconciled.",
-                    level="warning",
-                )
-                _server_task_trace(task_id, trace)
-                task_manager.update_task_status(task_id, "completed")
-                task_stream_manager.emit_complete(
-                    task_id,
-                    f"Knowledge base '{initializer.kb_name}' index published",
-                )
-                return
             failure_metadata = _exception_failure_metadata(e)
 
             _task_log(task_id, f"Initialization failed: {error_msg}", level="error")
@@ -1295,7 +1160,6 @@ async def run_upload_processing_task(
     folder_id: str = None,
     folder_root: str = None,
     owner=None,
-    accepted_indexing_snapshot=None,
     storage_workspace_id: str | None = None,
 ):
     """Background task for processing uploaded files.
@@ -1325,7 +1189,6 @@ async def run_upload_processing_task(
                 folder_id=folder_id,
                 folder_root=folder_root,
                 owner=owner,
-                accepted_indexing_snapshot=accepted_indexing_snapshot,
                 storage_workspace_id=storage_workspace_id,
             )
         finally:
@@ -1347,7 +1210,6 @@ async def run_upload_processing_task(
                     folder_id=folder_id,
                     folder_root=folder_root,
                     owner=owner,
-                    accepted_indexing_snapshot=accepted_indexing_snapshot,
                 )
             finally:
                 library_request.reset(token)
@@ -1355,7 +1217,6 @@ async def run_upload_processing_task(
     task_manager = TaskIDManager.get_instance()
     task_stream_manager = get_task_stream_manager()
     task_stream_manager.ensure_task(task_id)
-    index_published = False
 
     progress_tracker = ProgressTracker(kb_name, Path(base_dir))
     progress_tracker.task_id = task_id
@@ -1393,7 +1254,6 @@ async def run_upload_processing_task(
                 base_dir=base_dir,
                 progress_tracker=progress_tracker,
                 rag_provider=rag_provider,
-                accepted_indexing_snapshot=accepted_indexing_snapshot,
             )
             reads_slides = adder.rag_provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
             if reads_slides:
@@ -1537,10 +1397,6 @@ async def run_upload_processing_task(
                 )
                 return
 
-            index_published = rag_provider == LIGHTRAG_PROVIDER and bool(
-                index_result.processed_count
-            )
-
             progress_tracker.update(
                 ProgressStage.PROCESSING_DOCUMENTS,
                 message_key="Saving metadata...",
@@ -1598,19 +1454,6 @@ async def run_upload_processing_task(
 
             error_msg = f"Upload processing failed (KB '{kb_name}'): {e}"
             trace = _tb.format_exc()
-            if index_published:
-                _task_log(
-                    task_id,
-                    "LightRAG index changes were published; final upload bookkeeping "
-                    "will be reconciled.",
-                    level="warning",
-                )
-                _server_task_trace(task_id, trace)
-                task_manager.update_task_status(task_id, "completed")
-                task_stream_manager.emit_complete(
-                    task_id, f"LightRAG changes for '{kb_name}' published"
-                )
-                return
             failure_metadata = _exception_failure_metadata(e)
             _task_log(task_id, error_msg, level="error")
             _server_task_trace(task_id, trace)
@@ -1771,144 +1614,6 @@ async def update_ima_pipeline_config(payload: ImaConfigUpdate):
         return _ima_config_payload()
     except Exception as e:
         logger.exception(f"Error updating IMA config: {e}")
-        raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
-
-
-class GraphRagConfigUpdate(BaseModel):
-    """Partial update for GraphRAG query knobs (omitted fields kept)."""
-
-    response_type: str | None = None
-    community_level: int | None = None
-    dynamic_community_selection: bool | None = None
-
-
-@router.get("/knowledge-bases/rag-pipelines/graphrag/config")
-async def get_graphrag_pipeline_config():
-    """Read GraphRAG's query knobs (response style, community granularity)."""
-    try:
-        from deeptutor.services.config import get_runtime_settings_service
-
-        return get_runtime_settings_service().load_graphrag()
-    except Exception as e:
-        logger.exception(f"Error reading GraphRAG config: {e}")
-        raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
-
-
-@router.put("/knowledge-bases/rag-pipelines/graphrag/config", dependencies=[Depends(require_admin)])
-async def update_graphrag_pipeline_config(payload: GraphRagConfigUpdate):
-    """Persist GraphRAG's query knobs. Takes effect on the next query."""
-    try:
-        from deeptutor.services.config import get_runtime_settings_service
-
-        service = get_runtime_settings_service()
-        current = service.load_graphrag()
-        updates = payload.model_dump(exclude_none=True)
-        return service.save_graphrag({**current, **updates})
-    except Exception as e:
-        logger.exception(f"Error updating GraphRAG config: {e}")
-        raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
-
-
-class LightRagConfigUpdate(BaseModel):
-    """Partial update for LightRAG query + indexing knobs (omitted fields kept)."""
-
-    role_models: LightRagRoleModels | None = None
-    top_k: int | None = None
-    response_type: str | None = None
-    max_concurrent_files: int | None = None
-    llm_model_max_async: int | None = None
-    entity_extract_max_gleaning: int | None = None
-    llm_timeout: int | None = None
-    llm_profile_id: str | None = None
-    llm_model_id: str | None = None
-
-
-def _validate_lightrag_llm_selection(profile_id: str, model_id: str) -> None:
-    """Keep stored LightRAG references inside the configured model catalog."""
-    if bool(profile_id) != bool(model_id):
-        raise HTTPException(
-            status_code=422,
-            detail="LightRAG model selection requires both profile_id and model_id.",
-        )
-    if not profile_id:
-        return
-    try:
-        from deeptutor.services.config import get_model_catalog_service
-        from deeptutor.services.model_selection import (
-            LLMSelection,
-            apply_llm_selection_to_catalog,
-        )
-
-        selection = LLMSelection.from_payload({"profile_id": profile_id, "model_id": model_id})
-        apply_llm_selection_to_catalog(get_model_catalog_service().load(), selection)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-
-
-@router.get("/knowledge-bases/rag-pipelines/lightrag/config")
-async def get_lightrag_pipeline_config():
-    """Read LightRAG's query knobs plus its indexing concurrency/extraction knobs."""
-    try:
-        from deeptutor.services.config import get_runtime_settings_service
-
-        return get_runtime_settings_service().load_lightrag()
-    except Exception as e:
-        logger.exception(f"Error reading LightRAG config: {e}")
-        raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
-
-
-@router.get("/knowledge-bases/rag-pipelines/lightrag/model-options", response_model=None)
-async def get_lightrag_model_options() -> dict[str, Any]:
-    """Return accessible catalog models with supported role capabilities."""
-    from deeptutor.services.rag.pipelines.lightrag.roles import model_options
-
-    return await asyncio.to_thread(model_options)
-
-
-@router.put("/knowledge-bases/rag-pipelines/lightrag/config", dependencies=[Depends(require_admin)])
-async def update_lightrag_pipeline_config(payload: LightRagConfigUpdate):
-    """Persist LightRAG's knobs.
-
-    Query knobs (``top_k``, ``response_type``) take effect on the next query;
-    the indexing knobs shape how a KB is built, so they apply to the next
-    build or rebuild.
-    """
-    try:
-        from deeptutor.services.config import get_runtime_settings_service
-
-        service = get_runtime_settings_service()
-        current = service.load_lightrag()
-        updates = payload.model_dump(exclude_none=True)
-        candidate = {**current, **updates}
-        if "role_models" in payload.model_fields_set and payload.role_models is None:
-            raise HTTPException(status_code=422, detail="Role models cannot be cleared.")
-        if (
-            current.get("version") == 2
-            and {"llm_profile_id", "llm_model_id"} & payload.model_fields_set
-        ):
-            raise HTTPException(status_code=422, detail="Use role_models for this configuration.")
-        if candidate.get("role_models") is not None:
-            from deeptutor.services.rag.pipelines.lightrag.roles import validate_models
-
-            if {"llm_profile_id", "llm_model_id"} & payload.model_fields_set:
-                raise HTTPException(
-                    status_code=422, detail="Use role_models for this configuration."
-                )
-            await asyncio.to_thread(
-                validate_models, LightRagRoleModels.model_validate(candidate["role_models"])
-            )
-        else:
-            _validate_lightrag_llm_selection(
-                str(candidate.get("llm_profile_id") or ""),
-                str(candidate.get("llm_model_id") or ""),
-            )
-        return service.save_lightrag(candidate)
-    except (ValueError, PermissionError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (HTTPException, AccessError):
-        raise
-    except Exception as e:
-        logger.exception(f"Error updating LightRAG config: {e}")
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
 
@@ -2095,40 +1800,6 @@ async def get_embedding_usage():
             if selection := entry.get("embedding_selection"):
                 usage.append({"name": name, "workspace_name": workspace_name, **selection})
     return {"knowledge_bases": usage}
-
-
-class GraphRagModelCompatibilityRequest(BaseModel):
-    """Configured chat-model candidate to test without activating it."""
-
-    profile_id: str
-    model_id: str
-
-
-async def _probe_graphrag_model_compatibility(profile_id: str, model_id: str) -> dict:
-    """Resolve and probe a configured GraphRAG chat-model candidate."""
-    from deeptutor.services.rag.pipelines.graphrag.compatibility import (
-        probe_configured_completion_model,
-    )
-
-    return await probe_configured_completion_model(profile_id, model_id)
-
-
-@router.post(
-    "/knowledge-bases/rag-pipelines/graphrag/model-compatibility",
-    dependencies=[Depends(require_admin)],
-)
-async def test_graphrag_model_compatibility(payload: GraphRagModelCompatibilityRequest):
-    """Test GraphRAG structured output without changing the active chat model."""
-    try:
-        return await _probe_graphrag_model_compatibility(payload.profile_id, payload.model_id)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:
-        logger.exception("Unexpected error testing GraphRAG model compatibility")
-        raise HTTPException(
-            status_code=500,
-            detail="GraphRAG compatibility could not be tested because of an internal error.",
-        ) from e
 
 
 class ActiveModelUpdate(BaseModel):
@@ -2570,8 +2241,7 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
 
     Re-probes server-side (never trusts the client's verdict), then registers a
     pointer to the folder. Retrieval reads the index in place — no copy, no
-    re-index. Embedding-mismatch warnings do not block the link (the user may
-    switch embedding models later); a missing/invalid index does.
+    re-index. Probe warnings do not block the link; a missing/invalid index does.
     """
     name = (payload.name or "").strip()
     folder_path = (payload.folder_path or "").strip()
@@ -2588,10 +2258,7 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
             detail = KbRecordView.GENERIC_LINK_ERROR
         raise HTTPException(status_code=400, detail=detail)
 
-    stats = {
-        "embedding_model": result.embedding.index_model,
-        "doc_count": result.doc_count,
-    }
+    stats = {"doc_count": result.doc_count}
     try:
         manager = await asyncio.to_thread(get_kb_manager)
         entry = await asyncio.to_thread(
@@ -4196,6 +3863,10 @@ def _delete_kb(kb_name: str) -> dict[str, str]:
     """Delete ``kb_name``, whichever route addressed it."""
     try:
         manager, resolved_name, _ = _writable_kb(kb_name)
+        # Words such as "default" open the default library elsewhere. Deleting takes only the
+        # library's own name or id: a stale page must not remove another library.
+        if kb_name != resolved_name and not kb_name.endswith(f":kb:{resolved_name}"):
+            raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
         from deeptutor.access.library import deleting_library, require_library_owner
 
         try:
@@ -4280,7 +3951,7 @@ async def stream_task_logs(task_id: str):
 def _upload_submission(background_tasks: BackgroundTasks) -> UploadSubmission:
     from deeptutor.api.routers.ocr_queue import resolve_queue_scope
 
-    def dispatch(manager, name, paths, provider, snapshot):
+    def dispatch(manager, name, paths, provider):
         base_dir = Path(manager.base_dir)
         task_id = _build_unique_task_id("kb_upload", name)
         get_task_stream_manager().ensure_task(task_id)
@@ -4290,7 +3961,6 @@ def _upload_submission(background_tasks: BackgroundTasks) -> UploadSubmission:
         )
         background_tasks.add_task(
             run_upload_processing_task,
-            accepted_indexing_snapshot=snapshot,
             kb_name=name,
             base_dir=str(base_dir),
             uploaded_file_paths=paths,
@@ -4302,8 +3972,6 @@ def _upload_submission(background_tasks: BackgroundTasks) -> UploadSubmission:
         return task_id
 
     return UploadSubmission(
-        _assert_provider_ready,
-        _freeze_append_indexing,
         dispatch,
         lambda reference: resolve_queue_scope(reference, write=True),
     )
@@ -4317,10 +3985,6 @@ async def upload_files(
     rag_provider: str = Form(None),
     rel_paths: list[str] = Form(None),
     dest_subdir: str = Form(None),
-    image_analysis: bool | None = Form(
-        None,
-        description="Require image analysis with the pinned VLM; false skips images, omitted follows the pinned policy.",
-    ),
 ):
     """Upload files to a knowledge base and process them in background.
 
@@ -4344,13 +4008,13 @@ async def upload_files(
             requested_provider = _validate_registered_provider(rag_provider)
 
         kb_entry = _load_kb_entry_or_404(manager, kb_name)
+        kb_provider = _validate_registered_provider(
+            kb_entry.get("rag_provider") or DEFAULT_PROVIDER
+        )
         _assert_upload_allowed_or_409(manager, kb_name, kb_entry)
         kb_path = manager.get_knowledge_base_path(kb_name)
         raw_dir = kb_path / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
-        kb_provider = _validate_registered_provider(
-            kb_entry.get("rag_provider") or DEFAULT_PROVIDER
-        )
         if requested_provider and requested_provider != kb_provider:
             raise HTTPException(
                 status_code=400,
@@ -4361,9 +4025,7 @@ async def upload_files(
             )
         submission = _upload_submission(background_tasks)
         try:
-            accepted_snapshot = await asyncio.to_thread(
-                submission.prepare, manager, kb_name, kb_provider, image_analysis
-            )
+            await asyncio.to_thread(submission.prepare, manager, kb_name)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         allowed_extensions = submission.allowed_extensions()
@@ -4482,9 +4144,7 @@ async def upload_files(
                 )
         # Named before the page can ask, so that it shows them as being read from the start.
         await asyncio.to_thread(start_files, kb_path, uploaded_files)
-        task_id = submission.submit(
-            manager, kb_name, uploaded_file_paths, kb_provider, accepted_snapshot
-        )
+        task_id = submission.submit(manager, kb_name, uploaded_file_paths, kb_provider)
 
         response = {
             "message": f"Uploaded {len(uploaded_files)} files. Processing in background.",
@@ -4773,7 +4433,9 @@ def _pdf_queue_message(records: list[dict], *, skipped: int = 0) -> str:
     if done:
         parts.append(f"{done} PDF file(s) were already ingested (status: already_ingested).")
     if excluded:
-        parts.append(f"{excluded} not added: they translate or repeat a file whose original is kept.")
+        parts.append(
+            f"{excluded} not added: they translate or repeat a file whose original is kept."
+        )
     if skipped:
         parts.append(f"{skipped} duplicate PDF file(s) were not uploaded again.")
     return " ".join(parts)
@@ -4815,9 +4477,7 @@ def library_copy_ports():
             name=name,
             files=[],
             rag_provider=NEW_KB_DEFAULT_PROVIDER,
-            search_mode="",
             rel_paths=None,
-            indexing_llm="",
             embedding_model="",
             storage_workspace_id="",
         )
@@ -4831,17 +4491,13 @@ async def create_knowledge_base(
     name: str = Form(...),
     files: list[UploadFile] = File(default=[]),
     rag_provider: str = Form(NEW_KB_DEFAULT_PROVIDER),
-    search_mode: str = Form(""),
     rel_paths: list[str] = Form(None),
-    indexing_llm: str = Form(""),
     embedding_model: str = Form(""),
     storage_workspace_id: str | None = Form(None),
 ):
     await _require_library_creation()
     from contextlib import nullcontext
 
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicyError
-    from deeptutor.services.rag.pipelines.lightrag.write_lock import write_ownership
     from deeptutor.services.workspace.context import workspace_context
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,
@@ -4876,29 +4532,19 @@ async def create_knowledge_base(
                 resource_id = qualified_kb_id(valid_name, current_workspace_id())
                 if canonical_kb_id(resource_id) != resource_id:
                     raise WorkspaceError("This knowledge base ID is reserved by an earlier move.")
-                ownership = (
-                    write_ownership((await asyncio.to_thread(_current_kb_base_dir)) / valid_name)
-                    if rag_provider == LIGHTRAG_PROVIDER
-                    else nullcontext()
+                result = await _create_knowledge_base_owned(
+                    background_tasks,
+                    name,
+                    files,
+                    rag_provider,
+                    rel_paths,
+                    embedding_model,
                 )
-                with ownership:
-                    result = await _create_knowledge_base_owned(
-                        background_tasks,
-                        name,
-                        files,
-                        rag_provider,
-                        search_mode,
-                        rel_paths,
-                        indexing_llm,
-                        embedding_model,
-                    )
                 result["id"] = resource_id
                 return result
             finally:
                 if token is not None:
                     library_request.reset(token)
-    except IndexingPolicyError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WorkspaceError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -4908,9 +4554,7 @@ async def _create_knowledge_base_owned(
     name: str = Form(...),
     files: list[UploadFile] = File(default=[]),
     rag_provider: str = Form(NEW_KB_DEFAULT_PROVIDER),
-    search_mode: str = Form(""),
     rel_paths: list[str] = Form(None),
-    indexing_llm: str = Form(""),
     embedding_model: str = Form(""),
 ) -> dict[str, Any]:
     """Create a new knowledge base and initialize it with files."""
@@ -4930,40 +4574,6 @@ async def _create_knowledge_base_owned(
         embedding_selection, embedding_config = _resolve_embedding_form(
             embedding_model, rag_provider
         )
-        indexing_snapshot = None
-        if indexing_llm:
-            raise HTTPException(
-                status_code=400,
-                detail="Configure LightRAG models in Settings; per-knowledge-base overrides are no longer supported.",
-            )
-        if rag_provider == LIGHTRAG_PROVIDER:
-            from deeptutor.services.embedding.config import embedding_config_scope
-
-            with embedding_config_scope(embedding_config):
-                indexing_snapshot = await asyncio.to_thread(_freeze_default_indexing_llm)
-        from contextlib import nullcontext
-
-        from deeptutor.services.embedding.config import embedding_config_scope
-
-        with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
-            _assert_provider_ready(rag_provider)
-        search_mode = str(search_mode or "").strip().lower()
-        if search_mode:
-            from deeptutor.services.rag.service import RAGService
-
-            provider_entry = next(
-                (item for item in RAGService.list_providers() if item["id"] == rag_provider),
-                None,
-            )
-            supported_modes = (provider_entry or {}).get("modes") or []
-            if search_mode not in supported_modes:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"Invalid search mode '{search_mode}' for {rag_provider}. "
-                        f"Choose one of: {', '.join(supported_modes)}."
-                    ),
-                )
         allowed_extensions = (
             set()
             if FileTypeRouter.active_parser_accepts_any_format()
@@ -5016,12 +4626,6 @@ async def _create_knowledge_base_owned(
                 manager.config["knowledge_bases"][name].update(
                     binding_fields(embedding_selection, embedding_config)
                 )
-            if search_mode:
-                manager.config["knowledge_bases"][name]["search_mode"] = search_mode
-            if indexing_snapshot is not None and files:
-                pending_policy = indexing_snapshot.persisted_policy()
-                pending_policy["policy"] = "pending_pinned"
-                manager.config["knowledge_bases"][name]["pending_indexing_policy"] = pending_policy
             manager._save_config()
 
         progress_tracker = ProgressTracker(name, kb_base_dir)
@@ -5031,7 +4635,6 @@ async def _create_knowledge_base_owned(
             base_dir=str(kb_base_dir),
             progress_tracker=progress_tracker,
             rag_provider=rag_provider,
-            indexing_snapshot=indexing_snapshot,
             owner=get_current_user(),
         )
 
@@ -5044,12 +4647,6 @@ async def _create_knowledge_base_owned(
                 raise
             # The text names paths on the server.
             raise HTTPException(status_code=500, detail=_INTERNAL_ERROR) from exc
-        if indexing_snapshot is not None:
-            from deeptutor.services.rag.pipelines.lightrag.indexing_policy import bind_target
-
-            initializer.indexing_snapshot = bind_target(
-                indexing_snapshot, kb_base_dir / name, protect_contents=True
-            )
         progress_tracker.task_id = task_id
 
         manager = await asyncio.to_thread(get_kb_manager)
@@ -5134,7 +4731,6 @@ async def run_reindex_task(
     base_dir: str,
     task_id: str,
     signature_hash: str,
-    indexing_snapshot=None,
     owner=None,
     embedding_selection=None,
     embedding_config=None,
@@ -5142,9 +4738,8 @@ async def run_reindex_task(
 ) -> None:
     """Re-index a KB's raw documents with its selected embedding configuration.
 
-    The admitted model snapshot travels with the background job. A successful
-    build publishes the new binding; a failed build leaves the previous binding
-    and index versions intact.
+    A successful build publishes the new binding; a failed build leaves the
+    previous binding and index versions intact.
     """
     from deeptutor.access.account import resolve_user
 
@@ -5157,7 +4752,6 @@ async def run_reindex_task(
                 base_dir=base_dir,
                 task_id=task_id,
                 signature_hash=signature_hash,
-                indexing_snapshot=indexing_snapshot,
                 owner=owner,
                 embedding_selection=embedding_selection,
                 embedding_config=embedding_config,
@@ -5178,7 +4772,6 @@ async def run_reindex_task(
                     base_dir=base_dir,
                     task_id=task_id,
                     signature_hash=signature_hash,
-                    indexing_snapshot=indexing_snapshot,
                     owner=owner,
                     embedding_selection=embedding_selection,
                     embedding_config=embedding_config,
@@ -5189,7 +4782,6 @@ async def run_reindex_task(
     task_manager = TaskIDManager.get_instance()
     task_stream_manager = get_task_stream_manager()
     task_stream_manager.ensure_task(task_id)
-    index_published = False
 
     with capture_task_logs(task_id), working_on(Path(base_dir) / kb_name):
         try:
@@ -5241,8 +4833,8 @@ async def run_reindex_task(
             from deeptutor.services.rag.service import RAGService
 
             # provider=None → RAGService resolves the KB's DeepTutor-bound
-            # engine, so re-indexing a LightRAG/GraphRAG KB stays on
-            # that provider rather than forcing the default pipeline.
+            # engine, so re-indexing a tm_fts KB stays on that provider
+            # rather than forcing the default pipeline.
             rag_service = RAGService(kb_base_dir=str(base_path), provider=None)
 
             # Only files represented in the completed index may receive a
@@ -5274,41 +4866,40 @@ async def run_reindex_task(
             # rather than being swallowed into a generic wrapper. A False
             # return is reserved for "no documents to index" — surface that
             # specifically too.
-            def persist_terminal_state(candidate_root=None):
+            def persist_terminal_state():
                 completed_count = (
                     len(indexed_files) if indexed_files is not None else len(file_paths)
                 )
-                if candidate_root is None:
-                    completed_at = datetime.now().isoformat()
-                    metadata_file = kb_dir / "metadata.json"
-                    with shared_path_lock(metadata_file):
-                        metadata = {}
-                        if metadata_file.exists():
-                            with open(metadata_file, encoding="utf-8") as handle:
-                                loaded_metadata = json.load(handle)
-                            if isinstance(loaded_metadata, dict):
-                                metadata = loaded_metadata
-                        metadata["last_updated"] = completed_at
-                        metadata["last_indexed_at"] = completed_at
-                        metadata["last_indexed_count"] = completed_count
-                        metadata["last_indexed_action"] = "reindex"
-                        if reindexed_hashes is not None:
-                            # An upload that waited for this rebuild may be done already.
-                            held = (
-                                indexed_documents(kb_dir)
-                                if resolve_bound_provider(base_path, kb_name)
-                                in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
-                                else None
-                            )
-                            added = {
-                                name: digest
-                                for name, digest in (metadata.get("file_hashes") or {}).items()
-                                if hashes_before.get(name) != digest
-                                and (raw_dir / name).is_file()
-                                and (held is None or name in held)
-                            }
-                            metadata["file_hashes"] = {**added, **reindexed_hashes}
-                        atomic_write_json(metadata_file, metadata)
+                completed_at = datetime.now().isoformat()
+                metadata_file = kb_dir / "metadata.json"
+                with shared_path_lock(metadata_file):
+                    metadata = {}
+                    if metadata_file.exists():
+                        with open(metadata_file, encoding="utf-8") as handle:
+                            loaded_metadata = json.load(handle)
+                        if isinstance(loaded_metadata, dict):
+                            metadata = loaded_metadata
+                    metadata["last_updated"] = completed_at
+                    metadata["last_indexed_at"] = completed_at
+                    metadata["last_indexed_count"] = completed_count
+                    metadata["last_indexed_action"] = "reindex"
+                    if reindexed_hashes is not None:
+                        # An upload that waited for this rebuild may be done already.
+                        held = (
+                            indexed_documents(kb_dir)
+                            if resolve_bound_provider(base_path, kb_name)
+                            in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
+                            else None
+                        )
+                        added = {
+                            name: digest
+                            for name, digest in (metadata.get("file_hashes") or {}).items()
+                            if hashes_before.get(name) != digest
+                            and (raw_dir / name).is_file()
+                            and (held is None or name in held)
+                        }
+                        metadata["file_hashes"] = {**added, **reindexed_hashes}
+                    atomic_write_json(metadata_file, metadata)
 
                 progress_tracker.update(
                     ProgressStage.COMPLETED,
@@ -5318,7 +4909,6 @@ async def run_reindex_task(
                     indexed_count=completed_count,
                     index_changed=True,
                     index_action="reindex",
-                    publication_version=candidate_root.name if candidate_root else None,
                 )
                 try:
                     with open(progress_tracker.progress_file, encoding="utf-8") as handle:
@@ -5352,17 +4942,15 @@ async def run_reindex_task(
                 # Clear the legacy mismatch / needs_reindex flags now that an
                 # index version matching the active config exists on disk.
                 kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
-                if kb_entry.get("status") != ("processing" if candidate_root else "ready"):
+                if kb_entry.get("status") != "ready":
                     raise RuntimeError(
                         f"Re-index terminal state was not persisted for '{kb_name}'."
                     )
-                if candidate_root is not None:
-                    return
                 mutated = False
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("needs_reindex"):
+                if kb_entry.get("needs_reindex"):
                     kb_entry["needs_reindex"] = False
                     mutated = True
-                if signature_hash != LIGHTRAG_PROVIDER and kb_entry.get("embedding_mismatch"):
+                if kb_entry.get("embedding_mismatch"):
                     kb_entry.pop("embedding_mismatch", None)
                     mutated = True
                 if mutated:
@@ -5374,11 +4962,7 @@ async def run_reindex_task(
                 file_paths=file_paths,
                 list_files=list_files,
                 progress_callback=_on_progress,
-                indexing_snapshot=indexing_snapshot,
                 indexed_file_callback=remember_indexed_files,
-                before_publish=persist_terminal_state
-                if signature_hash == LIGHTRAG_PROVIDER
-                else None,
                 **(
                     {
                         "embedding_selection": embedding_selection,
@@ -5390,7 +4974,6 @@ async def run_reindex_task(
             )
             if not success:
                 raise RuntimeError(f"Re-index found no valid documents to index in '{kb_name}'.")
-            index_published = signature_hash == LIGHTRAG_PROVIDER
 
             if indexed_files is not None:
                 reindexed_hashes = await asyncio.to_thread(
@@ -5430,16 +5013,6 @@ async def run_reindex_task(
                 return
             error_msg = str(e)
             trace = _tb.format_exc()
-            if index_published:
-                _task_log(
-                    task_id,
-                    "LightRAG version was published; final status bookkeeping will be reconciled.",
-                    level="warning",
-                )
-                _server_task_trace(task_id, trace)
-                task_manager.update_task_status(task_id, "completed")
-                task_stream_manager.emit_complete(task_id, f"Re-index of '{kb_name}' published")
-                return
             failure_metadata = _exception_failure_metadata(e)
             _task_log(task_id, f"Re-index failed: {error_msg}", level="error")
             _server_task_trace(task_id, trace)
@@ -5464,30 +5037,10 @@ async def run_reindex_task(
             task_stream_manager.emit_failed(task_id, error_msg, **failure_metadata)
 
 
-@router.get("/knowledge-bases/{kb_name}/reindex-config")
-async def get_reindex_config(kb_name: str, embedding_model: str = "") -> dict[str, Any]:
-    """Read selected embedding and current role defaults for rebuild confirmation."""
-    manager, kb_name, _ = await asyncio.to_thread(_writable_kb, kb_name)
-    entry = _load_kb_entry_or_404(manager, kb_name)
-    _assert_not_connected_kb(kb_name, entry)
-    if _validate_registered_provider(entry.get("rag_provider")) != LIGHTRAG_PROVIDER:
-        raise HTTPException(status_code=400, detail="Rebuild configuration is only for LightRAG.")
-    from deeptutor.services.embedding.config import embedding_config_scope
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import public_rebuild_config
-
-    selection, config = _resolve_embedding_form(embedding_model, LIGHTRAG_PROVIDER, entry)
-    with embedding_config_scope(config):
-        return public_rebuild_config(
-            await asyncio.to_thread(_freeze_default_indexing_llm), selection
-        )
-
-
 @router.post("/knowledge-bases/{kb_name}/reindex")
 async def reindex_knowledge_base(
     kb_name: str,
     background_tasks: BackgroundTasks,
-    indexing_llm: str = Form(""),
-    config_fingerprint: Annotated[str, Form()] = "",
     embedding_model: Annotated[str, Form()] = "",
 ) -> dict[str, Any]:
     """Re-index ``kb_name`` through its bound RAG provider.
@@ -5522,45 +5075,7 @@ async def reindex_knowledge_base(
         )
         if isinstance(embedding_model, str) and embedding_model:
             force_reindex = True
-        from contextlib import nullcontext
-
-        from deeptutor.services.embedding.config import embedding_config_scope
-
-        with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
-            _assert_provider_ready(kb_provider)
-        indexing_snapshot = None
-        if indexing_llm:
-            raise HTTPException(
-                status_code=400,
-                detail="Configure LightRAG models in Settings; per-knowledge-base overrides are no longer supported.",
-            )
-        if kb_provider == LIGHTRAG_PROVIDER:
-            if not config_fingerprint:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Review the current rebuild configuration and confirm before rebuilding.",
-                )
-            with embedding_config_scope(embedding_config):
-                indexing_snapshot = await asyncio.to_thread(_freeze_default_indexing_llm)
-
-        if indexing_snapshot is not None:
-            from deeptutor.services.rag.pipelines.lightrag.indexing_policy import (
-                public_rebuild_config,
-            )
-
-            if (
-                public_rebuild_config(indexing_snapshot, embedding_selection)["fingerprint"]
-                != config_fingerprint
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail="Rebuild configuration changed. Review the updated configuration and confirm again.",
-                )
         kb_dir = kb_base_dir / kb_name
-        if indexing_snapshot is not None:
-            from deeptutor.services.rag.pipelines.lightrag.indexing_policy import bind_target
-
-            indexing_snapshot = bind_target(indexing_snapshot, kb_dir, protect_contents=True)
         signature_hash = kb_provider
         from deeptutor.services.rag.index_probe import has_ready_provider_index
 
@@ -5638,7 +5153,6 @@ async def reindex_knowledge_base(
             base_dir=str(kb_base_dir),
             task_id=task_id,
             signature_hash=signature_hash,
-            indexing_snapshot=indexing_snapshot,
             owner=get_current_user(),
             storage_workspace_id=workspace_id_for_kb_base_dir(kb_base_dir),
             **(
@@ -5661,20 +5175,6 @@ async def reindex_knowledge_base(
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
 
-@router.put("/knowledge-bases/{kb_name}/indexing-policy")
-async def update_pending_indexing_policy(
-    kb_name: str,
-    payload: LightRagIndexingSelection | IndexingLLMSelectionRequest,
-) -> dict[str, Any]:
-    """Reject obsolete model edits instead of saving a policy that will not apply."""
-    manager, kb_name, _ = await asyncio.to_thread(_writable_kb, kb_name)
-    _load_kb_entry_or_404(manager, kb_name)
-    raise HTTPException(
-        status_code=409,
-        detail="Empty LightRAG knowledge bases follow defaults. Configure models in Settings.",
-    )
-
-
 @router.post("/knowledge-bases/{kb_name}/retry")
 async def retry_knowledge_base(
     kb_name: str,
@@ -5695,14 +5195,7 @@ async def retry_knowledge_base(
                     "Use re-index when you want to rebuild a healthy knowledge base."
                 ),
             )
-        if normalize_provider_name(kb_entry.get("rag_provider")) == LIGHTRAG_PROVIDER:
-            raise HTTPException(
-                status_code=409,
-                detail="Review current defaults in Index versions and confirm the LightRAG rebuild.",
-            )
-        return await reindex_knowledge_base(
-            kb_name, background_tasks, indexing_llm="", config_fingerprint="", embedding_model=""
-        )
+        return await reindex_knowledge_base(kb_name, background_tasks, embedding_model="")
     except (HTTPException, AccessError):
         raise
     except Exception as e:
@@ -6302,12 +5795,8 @@ async def sync_folder(kb_name: str, folder_id: str, background_tasks: Background
         )
 
         # Add background task to process files
-        accepted_snapshot = await asyncio.to_thread(
-            _freeze_append_indexing, kb_name, kb_base_dir, kb_provider
-        )
         background_tasks.add_task(
             run_upload_processing_task,
-            accepted_indexing_snapshot=accepted_snapshot,
             kb_name=kb_name,
             base_dir=str(kb_base_dir),
             uploaded_file_paths=files_to_process,

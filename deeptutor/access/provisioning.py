@@ -439,8 +439,6 @@ class MigrationWriter:
 
     def set_members(self, kind, value, users, *, actor):
         """Replace the accounts a ``permission`` or ``role`` names; all else in it stays."""
-        if kind not in {"permission", "role"}:
-            raise ProvisioningError("invalid membership write")
         target = self._permission_target(value)
         identity = target["owner"] + "/" + target["name"]
         event = {

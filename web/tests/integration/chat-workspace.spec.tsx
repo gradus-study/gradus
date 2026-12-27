@@ -1,28 +1,42 @@
 // Modified by the Gradus project, 2026.
-import fs from "node:fs";
-import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { useEffect } from "react";
+import { describe, expect, it, vi } from "vitest";
 
-const source = (relative: string) =>
-  fs.readFileSync(path.resolve(process.cwd(), relative), "utf8");
+const state = vi.hoisted(() => ({ mounts: 0 }));
 
-describe("chat workspace composition", () => {
-  it("keeps the chat workspace mounted in the shared route layout", () => {
-    const layout = source("app/(workspace)/chat/layout.tsx");
-    const route = [
-      source("app/(workspace)/chat/page.tsx"),
-      source("app/(workspace)/chat/[sessionId]/page.tsx"),
-    ].join("\n");
-    expect(layout).toMatch(/<ChatWorkspace/);
-    expect(route).not.toMatch(
-      /apiFetch|localStorage|useState|useEffect|modal/i,
+vi.mock("@/features/chat/components/ChatWorkspace", () => ({
+  default: function WorkspaceMountProbe() {
+    useEffect(() => {
+      state.mounts += 1;
+    }, []);
+    return <div data-testid="chat-workspace-shell" />;
+  },
+}));
+
+import ChatLayout from "@/app/(workspace)/chat/layout";
+import ChatPage from "@/app/(workspace)/chat/page";
+import ChatSessionPage from "@/app/(workspace)/chat/[sessionId]/page";
+
+describe("chat workspace route layout", () => {
+  it("keeps one ChatWorkspace mounted across root and session routes", () => {
+    state.mounts = 0;
+    const { rerender, container } = render(
+      <ChatLayout>
+        <ChatPage />
+      </ChatLayout>,
     );
-    expect(route.split("\n").length).toBeLessThan(20);
-  });
+    const workspace = screen.getByTestId("chat-workspace-shell");
+    expect(state.mounts).toBe(1);
+    expect(container.children).toHaveLength(1);
 
-  it("moves session resolution behind its route controller", () => {
-    const workspace = source("features/chat/components/ChatWorkspace.tsx");
-    expect(workspace).toMatch(/useChatRouteSession/);
-    expect(workspace).not.toMatch(/useParams|useRouter/);
+    rerender(
+      <ChatLayout>
+        <ChatSessionPage />
+      </ChatLayout>,
+    );
+    expect(screen.getByTestId("chat-workspace-shell")).toBe(workspace);
+    expect(state.mounts).toBe(1);
+    expect(container.children).toHaveLength(1);
   });
 });

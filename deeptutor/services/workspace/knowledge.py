@@ -241,7 +241,7 @@ def resolve_selected(kb_ref: str, selected: list[str], *, require_write=False):
 
     selected = list(dict.fromkeys(canonical_kb_id(ref) for ref in selected))
     kb_ref = canonical_kb_id(kb_ref)
-    _, name = _strip_resource_prefix(kb_ref)
+    source, name = _strip_resource_prefix(kb_ref)
     if kb_ref in selected:
         return resolve_qualified(kb_ref, require_write=require_write)
     # Old conversations store bare names. Preserve these only if the selection
@@ -249,7 +249,14 @@ def resolve_selected(kb_ref: str, selected: list[str], *, require_write=False):
     matches = [
         rid for rid in selected if (parse_kb_id(rid) or _strip_resource_prefix(rid))[1] == name
     ]
-    if not matches and name.lower() in DEFAULT_KB_ALIASES:
+    # A library may itself be called "default". While it is not selected, its name must not
+    # open the first selected one.
+    if (
+        not matches
+        and source is None
+        and name.lower() in DEFAULT_KB_ALIASES
+        and name.lower() not in {row["name"].lower() for row in knowledge_catalog()}
+    ):
         matches = selected[:1]
     if len(matches) == 1 and parse_kb_id(kb_ref) is None and not kb_ref.startswith("admin:kb:"):
         return resolve_qualified(matches[0], require_write=require_write)

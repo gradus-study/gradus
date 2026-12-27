@@ -1,41 +1,44 @@
 # Modified by the Gradus project, 2026.
-"""Unit tests for the quiz-judge WebSocket router.
+"""The quiz-judge WebSocket: who may use it, what the model is asked, what the learner gets.
 
-``deeptutor/api/routers/quiz_judge.py`` previously had little line coverage:
-judge prompt assembly, image mime handling, and the WS
-judging loop (including disconnect cleanup) were essentially untested.
-
-The LLM is mocked at ``quiz_judge.llm_stream`` — no real provider call is
-ever made. The socket is exercised two ways:
-
-* through Starlette's ``TestClient`` for the protocol frames a real client
-  sees (started / text / done / error), and
-* through a fake WebSocket for deterministic ordering of the disconnect
-  and cleanup paths (``TestClient`` cannot control exactly when the send
-  side breaks mid-stream).
+Every request goes through the real sign-in, settings, model grants and attachment storage. Two
+things are scripted. The model answers from memory: mostly as the provider's server, and as
+``quiz_judge.llm_stream`` where a test needs exact chunks or a failure between them. The network
+end of the socket is a ``Visit``, because only that end can break at a chosen frame.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-from types import SimpleNamespace
+import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
-from fastapi import FastAPI, WebSocketDisconnect
-from fastapi.testclient import TestClient
+from fastapi import WebSocketDisconnect
 import pytest
 
-from deeptutor.api.routers import auth, quiz_judge
+from deeptutor.access.account import account_context
+from deeptutor.api.routers import quiz_judge
 from deeptutor.api.routers.quiz_judge import (
-    _JUDGE_SYSTEM_PROMPTS,
     SUPPORTED_JUDGE_LANGUAGES,
-    _build_judge_user_prompt,
-    _build_multimodal_user_content,
-    _guess_image_mime,
+    build_judge_user_prompt,
 )
+from deeptutor.services.auth import issue_session
+from deeptutor.services.settings.interface_settings import replace_ui_settings
+from deeptutor.services.storage.attachment_store import (
+    get_attachment_store,
+    reset_attachment_store,
+)
+from tests._support.judge_visit import Visit
+from tests._support.model_server import ModelServer, prompt_text, serve_models
+from tests.casdoor_fake import load_grant, save_grant
 
-_WS_TOKEN = object()
+#: The account whose context surrounds every test, see ``api_account_context``.
+CALLER = "test-admin"
+
+# Models come from the catalog that the ``judge_model`` fixture publishes.
+pytestmark = pytest.mark.real_llm_resolver
 
 
 # ---------------------------------------------------------------------------
@@ -86,104 +89,86 @@ class _ScriptedStream:
             raise self.exc
 
 
-class _FakeJudgeSocket:
-    """Minimal WebSocket stand-in with scriptable failure points."""
-
-    def __init__(self, payload: dict | None, *, ok_sends: int = 10, close_raises: bool = False):
-        self._payload = payload
-        self._ok_sends = ok_sends
-        self._close_raises = close_raises
-        self.sent: list[dict] = []
-        self.accepted = False
-        self.closed = False
-
-    async def accept(self) -> None:
-        self.accepted = True
-
-    async def receive_json(self) -> dict:
-        if self._payload is None:
-            raise WebSocketDisconnect(code=1000)
-        return self._payload
-
-    async def send_json(self, payload: dict) -> None:
-        if len(self.sent) >= self._ok_sends:
-            raise WebSocketDisconnect(code=1001)
-        self.sent.append(payload)
-
-    async def close(self) -> None:
-        if self._close_raises:
-            raise RuntimeError("socket already closed")
-        self.closed = True
+def _visit(request: dict | str | None, account: str = "alice", **failures) -> Visit:
+    """A whole connection of a signed-in account."""
+    return asyncio.run(Visit(request, issue_session(account), **failures).run())
 
 
-class _InvalidJsonSocket(_FakeJudgeSocket):
-    """receive_json fails the way a malformed text frame does."""
-
-    async def receive_json(self) -> dict:
-        raise ValueError("Expecting value")
+def _answer(text: str) -> list[dict]:
+    """The frames of an undisturbed judgment of one chunk."""
+    return [{"type": "started"}, {"type": "text", "content": text}, {"type": "done"}]
 
 
-def _raising_reset(monkeypatch) -> MagicMock:
-    from deeptutor.access import account as context
+def _script(monkeypatch, *args, **kwargs) -> _ScriptedStream:
+    stream = _ScriptedStream(*args, **kwargs)
+    monkeypatch.setattr(quiz_judge, "llm_stream", stream)
+    return stream
+
+
+def _save_image(account: str, data: bytes, *, session_id="s 1", filename="photo.jpg") -> str:
+    """Put a picture into a conversation of an account, and return its address."""
+    with account_context(account):
+        put = get_attachment_store().put(
+            session_id=session_id, attachment_id="att 2", filename=filename, data=data
+        )
+        return asyncio.run(put)
+
+
+def _image_urls(model: ModelServer) -> list[str]:
+    """The pictures of the only request, which comes with one text before them."""
+    [request] = model.requests
+    content = request["messages"][1]["content"]
+    assert [part["type"] for part in content] == ["text"] + ["image_url"] * (len(content) - 1)
+    return [part["image_url"]["url"] for part in content[1:]]
+
+
+@pytest.fixture
+def judge_model(make_user, casdoor_models, monkeypatch):
+    """The provider's server, for two learners who were each given one model.
+
+    What the site registered about a model contradicts what its name suggests: Alice's sees
+    pictures, Bob's does not.
+    """
+    from deeptutor.services.llm.config import clear_llm_config_cache
+
+    models = [
+        {"id": "seeing", "model": "gpt-3.5-turbo", "capabilities": {"vision": True}},
+        {"id": "blind", "model": "gpt-4o-mini", "capabilities": {"vision": False}},
+    ]
+    profile = {
+        "id": "site",
+        "name": "Site",
+        "binding": "openai",
+        "base_url": "https://api.openai.com/v1",
+        "api_key": "sk-test",
+        "models": [{"name": model["id"], **model} for model in models],
+    }
+    llm = {"active_profile_id": "site", "active_model_id": "seeing", "profiles": [profile]}
+    casdoor_models({"version": 1, "services": {"llm": llm}})
+    for account, model_id in {"alice": "seeing", "bob": "blind"}.items():
+        make_user(account)
+        grant = load_grant(account)
+        grant["models"]["llm"] = [{"profile_id": "site", "model_ids": [model_id]}]
+        save_grant(account, grant)
+    chat, model = serve_models(monkeypatch)
+    model.answer = "ok"
+    clear_llm_config_cache()
+    reset_attachment_store()
+    yield model
+    clear_llm_config_cache()
+    reset_attachment_store()
+    # The router hides a failed request from the learner, so it is looked for here.
+    assert chat.requests == [] and chat.unserved + model.unserved == []
+
+
+@pytest.fixture
+def raising_reset(monkeypatch) -> MagicMock:
+    """Make the last step of a connection fail, which no input can bring about."""
+    from deeptutor.access import account
 
     spy = MagicMock(side_effect=RuntimeError("reset boom"))
-    monkeypatch.setattr(context, "reset_current_user", spy)
+    monkeypatch.setattr(account, "reset_current_user", spy)
     return spy
-
-
-@pytest.fixture
-def reset_spy(monkeypatch) -> MagicMock:
-    """Spy on the user-context cleanup the handler must run on exit."""
-    from deeptutor.access import account as context
-
-    spy = MagicMock()
-    monkeypatch.setattr(context, "reset_current_user", spy)
-    return spy
-
-
-@pytest.fixture
-def ws_token(monkeypatch):
-    """Bypass WS auth with a non-None token so cleanup paths activate."""
-
-    async def allow(_websocket):
-        return _WS_TOKEN
-
-    monkeypatch.setattr(auth, "ws_require_auth", allow)
-    return _WS_TOKEN
-
-
-@pytest.fixture
-def fake_attachment_store(monkeypatch) -> MagicMock:
-    from deeptutor.services import storage
-
-    store = MagicMock()
-    store.resolve_path = MagicMock(return_value=None)
-    monkeypatch.setattr(storage, "get_attachment_store", lambda: store)
-    return store
-
-
-@pytest.fixture
-def llm_vision(monkeypatch):
-    """Pin the LLM binding/model and vision capability deterministically."""
-    from deeptutor.services.llm import capabilities
-    from deeptutor.services.llm import config as llm_config_mod
-
-    def _install(supports: bool) -> None:
-        monkeypatch.setattr(
-            llm_config_mod,
-            "get_llm_config",
-            lambda: SimpleNamespace(binding="openai", model="gpt-4o-mini"),
-        )
-        monkeypatch.setattr(capabilities, "supports_vision", lambda binding, model=None: supports)
-
-    return _install
-
-
-def _judge_client(monkeypatch, stream: _ScriptedStream) -> TestClient:
-    monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-    app = FastAPI()
-    app.include_router(quiz_judge.router, prefix="/ws")
-    return TestClient(app)
 
 
 # ---------------------------------------------------------------------------
@@ -191,30 +176,9 @@ def _judge_client(monkeypatch, stream: _ScriptedStream) -> TestClient:
 # ---------------------------------------------------------------------------
 
 
-class TestGuessImageMime:
-    @pytest.mark.parametrize(
-        "filename,expected",
-        [
-            (None, "image/png"),
-            ("", "image/png"),
-            ("photo.png", "image/png"),
-            ("photo.PNG", "image/png"),
-            ("photo.jpg", "image/jpeg"),
-            ("photo.JPEG", "image/jpeg"),
-            ("anim.gif", "image/gif"),
-            ("pic.webp", "image/webp"),
-            ("noext", "image/png"),
-            ("weird.tiff", "image/png"),
-            ("a.b.jpg", "image/jpeg"),
-        ],
-    )
-    def test_common_filenames(self, filename, expected):
-        assert _guess_image_mime(filename) == expected
-
-
 class TestBuildJudgeUserPrompt:
     def test_zh_prompt_carries_question_options_answer_explanation_and_image_note(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="地球绕太阳一圈需要多久？",
             question_type="single_choice",
@@ -237,7 +201,7 @@ class TestBuildJudgeUserPrompt:
         assert prompt.endswith("请针对该学习者的具体作答给出 AI 评判。")
 
     def test_zh_prompt_reports_multi_image_count(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="证明勾股定理",
             question_type="proof",
@@ -251,7 +215,7 @@ class TestBuildJudgeUserPrompt:
         assert "另附了 3 张图片" in prompt
 
     def test_zh_prompt_without_optional_fields_omits_them(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="1+1=?",
             question_type="",
@@ -269,7 +233,7 @@ class TestBuildJudgeUserPrompt:
         assert "图片" not in prompt
 
     def test_image_only_answer_gets_zh_placeholder(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="画出示意图",
             question_type="drawing",
@@ -283,7 +247,7 @@ class TestBuildJudgeUserPrompt:
         assert "（仅提交了图片，无文字作答）" in prompt
 
     def test_en_prompt_carries_question_answer_and_unknown_type(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="What is 2+2?",
             question_type="",
@@ -302,7 +266,7 @@ class TestBuildJudgeUserPrompt:
         assert "attached" not in prompt
 
     def test_en_prompt_renders_options_and_multi_image_note(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Pick the primes",
             question_type="multi_choice",
@@ -319,7 +283,7 @@ class TestBuildJudgeUserPrompt:
         assert "The learner attached 2 images" in prompt
 
     def test_image_only_answer_gets_en_placeholder(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Sketch the graph",
             question_type="drawing",
@@ -338,7 +302,7 @@ class TestBuildJudgeUserPrompt:
             def items(self):
                 raise TypeError("unrenderable")
 
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Q",
             question_type="t",
@@ -354,112 +318,89 @@ class TestBuildJudgeUserPrompt:
 
 
 # ---------------------------------------------------------------------------
-# Multimodal content builder
+# Who may use the judge
 # ---------------------------------------------------------------------------
 
 
-class TestBuildMultimodalUserContent:
-    def test_text_part_comes_first_and_base64_becomes_data_url(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="judge this",
-                image_records=[
-                    {"base64": "QUJD", "url": "", "filename": "a.jpg", "mime_type": "image/jpeg"},
-                ],
-            )
-        )
-        assert content[0] == {"type": "text", "text": "judge this"}
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "data:image/jpeg;base64,QUJD"},
-        }
+def _signed_out() -> str:
+    from deeptutor.multi_user.application_sessions import revoke_session
 
-    def test_url_only_record_is_passed_through(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {"base64": "", "url": "https://cdn.example.com/x.png", "filename": "x.png"},
-                ],
-            )
-        )
-        # mime missing → guessed from filename; url cannot be resolved → passed through
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "https://cdn.example.com/x.png"},
-        }
+    token = issue_session("alice")
+    revoke_session(token)
+    return token
 
-    def test_local_attachment_url_is_resolved_to_base64(self, fake_attachment_store, tmp_path):
-        blob = tmp_path / "photo.jpg"
-        blob.write_bytes(b"\xff\xd8jpeg-bytes")
-        fake_attachment_store.resolve_path.return_value = blob
 
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {
-                        "base64": "",
-                        "url": "/api/attachments/s%201/att%202/photo.jpg",
-                        "filename": "photo.jpg",
-                    },
-                ],
-            )
-        )
-        fake_attachment_store.resolve_path.assert_called_once_with(
-            session_id="s 1", attachment_id="att 2", filename="photo.jpg"
-        )
-        expected_b64 = base64.b64encode(b"\xff\xd8jpeg-bytes").decode("ascii")
-        assert content[1]["image_url"]["url"] == f"data:image/jpeg;base64,{expected_b64}"
+def _disabled() -> str:
+    from deeptutor.multi_user.identity import set_disabled
 
-    def test_unresolvable_attachment_url_falls_back_to_url(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {
-                        "base64": "",
-                        "url": "/api/attachments/s/a/missing.png",
-                        "filename": "missing.png",
-                    },
-                ],
-            )
-        )
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "/api/attachments/s/a/missing.png"},
-        }
+    token = issue_session("alice")
+    set_disabled("alice", True, sync_provider=False)
+    return token
 
-    def test_resolution_failure_is_swallowed_and_url_kept(self, fake_attachment_store):
-        fake_attachment_store.resolve_path.side_effect = OSError("disk on fire")
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {"base64": "", "url": "/api/attachments/s/a/x.png", "filename": "x.png"},
-                ],
-            )
-        )
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "/api/attachments/s/a/x.png"},
-        }
 
-    def test_record_without_payload_is_skipped(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[{"base64": "", "url": "", "filename": "empty.png"}],
-            )
+def _forged() -> str:
+    from jose import jwt
+
+    claims = jwt.get_unverified_claims(issue_session("alice"))
+    return jwt.encode(claims, "not the key of this site", algorithm="HS256")
+
+
+@pytest.mark.usefixtures("judge_model")
+class TestJudgeSignIn:
+    @pytest.mark.parametrize(
+        "token",
+        [
+            pytest.param(lambda: None, id="none"),
+            pytest.param(lambda: "not-a-token", id="garbage"),
+            pytest.param(_forged, id="forged"),
+            pytest.param(_signed_out, id="signed-out"),
+            pytest.param(_disabled, id="disabled-account"),
+        ],
+    )
+    def test_a_visitor_without_a_valid_session_gets_no_judgment(self, judge_model, token):
+        visit = asyncio.run(Visit(_judge_payload(), token()).run())
+
+        assert visit.accepted is False
+        assert visit.frames == []
+        # The refusal of the sign-in check itself; the judge adds nothing to it.
+        assert visit.closed == 4001
+        assert visit.account_afterwards == CALLER
+        assert judge_model.requests == []
+
+    def test_the_next_account_gets_nothing_of_the_one_before(self, judge_model):
+        for_alice = _save_image("alice", b"alice's page")
+        with account_context("alice"):
+            replace_ui_settings({"response_language": "zh"})
+        request = _judge_payload(
+            user_answer="see my page", user_answer_images=[{"url": for_alice}], language=""
         )
-        assert content == [{"type": "text", "text": "t"}]
+
+        async def both() -> list[Visit]:
+            # In one task, where an account that was not taken back would still be in effect.
+            return [
+                await Visit(request, issue_session(account)).run() for account in ("alice", "bob")
+            ]
+
+        alice, bob = asyncio.run(both())
+
+        assert alice.frames == bob.frames == _answer("ok")
+        assert alice.account_afterwards == bob.account_afterwards == CALLER
+        of_alice, of_bob = judge_model.requests
+        encoded = base64.b64encode(b"alice's page").decode("ascii")
+        assert of_alice["model"] == "gpt-3.5-turbo"
+        assert encoded in json.dumps(of_alice)
+        assert "全程使用中文。" in prompt_text(of_alice)
+        assert of_bob["model"] == "gpt-4o-mini"
+        assert encoded not in json.dumps(of_bob)
+        assert "Reply in English." in prompt_text(of_bob)
 
 
 # ---------------------------------------------------------------------------
-# WebSocket protocol (TestClient)
+# WebSocket protocol
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("judge_model")
 class TestJudgeVerdicts:
     """The three judgment outcomes a learner can receive, end to end."""
 
@@ -484,10 +425,9 @@ class TestJudgeVerdicts:
         ],
     )
     def test_verdict_chunks_are_streamed_then_done(
-        self, ws_token, reset_spy, monkeypatch, scenario, answer, verdict_chunks
+        self, monkeypatch, scenario, answer, verdict_chunks
     ):
-        stream = _ScriptedStream(verdict_chunks)
-        client = _judge_client(monkeypatch, stream)
+        stream = _script(monkeypatch, verdict_chunks)
         payload = _judge_payload(user_answer=answer)
         if scenario == "multi_answer":
             payload.update(
@@ -498,124 +438,181 @@ class TestJudgeVerdicts:
                 explanation="2 and 5 are prime.",
             )
 
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": verdict_chunks[0]}
-            assert ws.receive_json() == {"type": "text", "content": verdict_chunks[1]}
-            assert ws.receive_json() == {"type": "done"}
+        visit = _visit(payload)
 
+        assert visit.frames == [
+            {"type": "started"},
+            {"type": "text", "content": verdict_chunks[0]},
+            {"type": "text", "content": verdict_chunks[1]},
+            {"type": "done"},
+        ]
+        assert visit.closed == 1000
         assert len(stream.calls) == 1
         call = stream.calls[0]
-        assert call["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["en"]
+        assert "reference answer, and explanation" in call["system_prompt"]
+        assert "key reason" in call["system_prompt"]
+        assert "Reply in English." in call["system_prompt"]
         assert call["prompt"].startswith("Question type:")
         assert "Learner's answer:\n" + answer in call["prompt"]
         if scenario == "multi_answer":
             assert "Options:" in call["prompt"]
             assert "Reference answer:\nA and C" in call["prompt"]
-        reset_spy.assert_called_once_with(ws_token)
+        assert visit.account_afterwards == CALLER
 
-    def test_empty_llm_chunks_are_not_relayed(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["", "real text", ""])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload())
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "real text"}
-            assert ws.receive_json() == {"type": "done"}
+    def test_the_provider_is_asked_with_both_prompts_and_its_words_are_relayed(self, judge_model):
+        judge_model.answer = "✅ Correct — 4 is right."
+
+        assert _visit(_judge_payload()).frames == _answer("✅ Correct — 4 is right.")
+
+        [request] = judge_model.requests
+        system, user = request["messages"]
+        assert system["role"] == "system" and "Reply in English." in system["content"]
+        assert user["role"] == "user" and "Learner's answer:\n4" in user["content"]
+
+    def test_empty_llm_chunks_are_not_relayed(self, monkeypatch):
+        _script(monkeypatch, ["", "real text", ""])
+        assert _visit(_judge_payload()).frames == _answer("real text")
 
 
 class TestJudgeRequestValidation:
-    def test_missing_question_is_rejected_without_llm_call(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["never called"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(question="   "))
-            frame = ws.receive_json()
-        assert frame == {"type": "error", "content": "Question is required"}
-        assert stream.calls == []
-        reset_spy.assert_called_once_with(ws_token)
-
-    def test_invalid_json_request_is_reported(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["never called"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_text("{not json")
-            frame = ws.receive_json()
-        assert frame["type"] == "error"
-        assert frame["content"] == "Invalid request"
-        assert stream.calls == []
-        reset_spy.assert_called_once_with(ws_token)
-
-    def test_answerless_submission_is_rejected(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["never called"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(user_answer="   "))
-            frame = ws.receive_json()
-        assert frame == {
-            "type": "error",
-            "content": "No answer to judge — submit a typed answer or attach an image.",
-        }
-        assert stream.calls == []
-        reset_spy.assert_called_once_with(ws_token)
+    @pytest.mark.parametrize(
+        ("request_sent", "message"),
+        [
+            pytest.param(_judge_payload(question="   "), "Question is required", id="no-question"),
+            pytest.param("{not json", "Invalid request", id="invalid-json"),
+            pytest.param(
+                _judge_payload(user_answer="   "),
+                "No answer to judge — submit a typed answer or attach an image.",
+                id="no-answer",
+            ),
+        ],
+    )
+    def test_an_unusable_request_is_refused_without_llm_call(
+        self, judge_model, request_sent, message
+    ):
+        visit = _visit(request_sent)
+        assert visit.frames == [{"type": "error", "content": message}]
+        assert visit.closed == 1000
+        assert judge_model.requests == []
+        assert visit.account_afterwards == CALLER
 
 
 class TestJudgeLanguage:
-    def test_supported_language_is_used_directly(self, ws_token, reset_spy, monkeypatch):
-        def _unexpected(*_args, **_kwargs):
-            raise AssertionError(
-                "get_response_language must not be consulted for supported languages"
-            )
-
-        monkeypatch.setattr(quiz_judge, "get_response_language", _unexpected)
-        stream = _ScriptedStream(["正解"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(language="ja"))
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "正解"}
-            assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["ja"]
-
-    def test_unsupported_language_falls_back_to_interface_language(
-        self, ws_token, reset_spy, monkeypatch
+    @pytest.mark.parametrize(
+        ("requested", "saved", "phrases"),
+        [
+            pytest.param(
+                "ja",
+                "zh",
+                ["主な根拠を示してください", "日本語で回答してください。"],
+                id="requested",
+            ),
+            pytest.param("klingon", "zh", ["哪里做对了", "全程使用中文。"], id="account-setting"),
+            # French is a language of the settings that the judge has no prompt for.
+            pytest.param("", "fr", ["key reason", "Reply in English."], id="neither"),
+        ],
+    )
+    def test_the_judge_speaks_the_requested_language_or_that_of_the_account(
+        self, judge_model, requested, saved, phrases
     ):
-        monkeypatch.setattr(quiz_judge, "get_response_language", lambda *, default: "zh")
-        stream = _ScriptedStream(["正确"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(language="klingon"))
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "正确"}
-            assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["zh"]
+        with account_context("alice"):
+            replace_ui_settings({"response_language": saved})
+        judge_model.answer = "正解"
 
-    def test_unsupported_interface_language_falls_back_to_english(
-        self, ws_token, reset_spy, monkeypatch
-    ):
-        monkeypatch.setattr(quiz_judge, "get_response_language", lambda *, default: "klingon")
-        stream = _ScriptedStream(["ok"])
-        client = _judge_client(monkeypatch, stream)
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(language=""))
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "ok"}
-            assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["en"]
+        assert _visit(_judge_payload(language=requested)).frames == _answer("正解")
+
+        [request] = judge_model.requests
+        for phrase in phrases:
+            assert phrase in request["messages"][0]["content"]
 
     def test_supported_languages_mirror_available_prompts(self):
-        assert SUPPORTED_JUDGE_LANGUAGES == frozenset(_JUDGE_SYSTEM_PROMPTS)
         assert SUPPORTED_JUDGE_LANGUAGES == {"zh", "en", "ja"}
 
 
 class TestJudgeImages:
-    def test_vision_model_receives_multimodal_messages_with_image_mimes(
-        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision
+    @pytest.mark.parametrize(
+        ("filename", "mime"),
+        [
+            (None, "image/png"),
+            ("", "image/png"),
+            ("photo.png", "image/png"),
+            ("photo.PNG", "image/png"),
+            ("photo.jpg", "image/jpeg"),
+            ("photo.JPEG", "image/jpeg"),
+            ("anim.gif", "image/gif"),
+            ("pic.webp", "image/webp"),
+            ("noext", "image/png"),
+            ("weird.tiff", "image/png"),
+            ("a.b.jpg", "image/jpeg"),
+        ],
+    )
+    def test_ws_request_preserves_supported_image_mime_rules(self, judge_model, filename, mime):
+        image = {"base64": "QUJD"}
+        if filename is not None:
+            image["filename"] = filename
+
+        assert _visit(_judge_payload(user_answer_images=[image])).frames == _answer("ok")
+
+        assert _image_urls(judge_model) == [f"data:{mime};base64,QUJD"]
+
+    def test_ws_payloads_build_multimodal_content_and_retain_url_fallbacks(
+        self, judge_model, monkeypatch
     ):
-        llm_vision(supports=True)
-        stream = _ScriptedStream(["looking at your sketch"])
-        client = _judge_client(monkeypatch, stream)
+        saved = _save_image("alice", b"\xff\xd8jpeg-bytes")
+        broken = _save_image("alice", b"unreadable", filename="broken.jpg")
+        assert saved.startswith("/files/attachments/s%201/att%202/photo.jpg")
+        read_bytes = Path.read_bytes
+
+        def failing_disk(path: Path) -> bytes:
+            if path.name.endswith("broken.jpg"):
+                raise OSError("disk read failed")
+            return read_bytes(path)
+
+        # A failing disk; file permissions would not stop a test run by root.
+        monkeypatch.setattr(Path, "read_bytes", failing_disk)
+        records = [
+            # The type that the page states counts, not the one that the name suggests.
+            {"base64": "QUJD", "filename": "direct.png", "mime_type": "image/jpeg"},
+            {"url": saved, "filename": "photo.jpg"},
+            # Conversations saved before the address changed still carry the old one.
+            {"url": saved.replace("/files/", "/api/"), "filename": "photo.jpg"},
+            {"url": "/api/attachments/s/a/missing.png", "filename": "missing.png"},
+            {"url": broken, "filename": "broken.jpg"},
+            {"filename": "empty.png"},
+            {"base64": "REVG", "filename": "last.webp"},
+        ]
+
+        visit = _visit(_judge_payload(user_answer="typed first", user_answer_images=records))
+
+        assert visit.frames == _answer("ok")
+        assert "typed first" in judge_model.prompt
+        local = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8jpeg-bytes").decode("ascii")
+        assert _image_urls(judge_model) == [
+            "data:image/jpeg;base64,QUJD",
+            local,
+            local,
+            "/api/attachments/s/a/missing.png",
+            broken,
+            "data:image/webp;base64,REVG",
+        ]
+
+    def test_only_the_named_picture_of_the_own_account_is_read(self, judge_model):
+        own = _save_image("alice", b"her page")
+        addresses = [
+            _save_image("bob", b"his page", session_id="bob's chat"),
+            # Her picture named through another conversation, directly and by climbing out of it.
+            own.replace("s%201", "s%202"),
+            own.replace("s%201/att%202", "s%202/..%2Fs%201%2Fatt%202"),
+        ]
+        images = [{"url": url} for url in addresses]
+
+        assert _visit(_judge_payload(user_answer_images=images)).frames == _answer("ok")
+
+        # The addresses are handed on as they are; no picture was read for them.
+        assert _image_urls(judge_model) == addresses
+
+    def test_vision_model_receives_multimodal_messages_with_image_mimes(self, judge_model):
+        judge_model.answer = "looking at your sketch"
         payload = _judge_payload(
             user_answer="",
             user_answer_images=[
@@ -630,272 +627,193 @@ class TestJudgeImages:
             ],
         )
 
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "looking at your sketch"}
-            assert ws.receive_json() == {"type": "done"}
+        visit = _visit(payload)
 
-        call = stream.calls[0]
-        messages = call["messages"]
-        assert messages[0] == {"role": "system", "content": _JUDGE_SYSTEM_PROMPTS["en"]}
-        user_content = messages[1]["content"]
-        assert user_content[0]["type"] == "text"
-        assert "(only an image was submitted, no typed answer)" in user_content[0]["text"]
+        assert visit.frames == _answer("looking at your sketch")
+        system, user = judge_model.requests[0]["messages"]
+        assert system["role"] == "system"
+        assert "key reason" in system["content"]
+        assert "Reply in English." in system["content"]
+        assert user["content"][0]["type"] == "text"
+        text = user["content"][0]["text"]
+        assert "(only an image was submitted, no typed answer)" in text
+        assert "The learner attached 2 images" in text
         # data: prefix stripped, mime preserved from the record / guessed from filename
-        assert user_content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "data:image/jpeg;base64,QUJD"},
-        }
-        assert user_content[2] == {
-            "type": "image_url",
-            "image_url": {"url": "https://cdn.example.com/sketch.webp"},
-        }
-        assert len(user_content) == 3
-        assert "The learner attached 2 images" in call["prompt"]
-        reset_spy.assert_called_once_with(ws_token)
+        assert _image_urls(judge_model) == [
+            "data:image/jpeg;base64,QUJD",
+            "https://cdn.example.com/sketch.webp",
+        ]
+        assert visit.account_afterwards == CALLER
 
-    def test_non_vision_model_judges_the_typed_answer_text_only(
-        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision
-    ):
-        llm_vision(supports=False)
-        stream = _ScriptedStream(["text-only feedback"])
-        client = _judge_client(monkeypatch, stream)
-        payload = _judge_payload(
-            user_answer="my written reasoning",
-            user_answer_images=[
-                {"base64": "QUJD", "filename": "work.jpg", "mime_type": "image/jpeg"}
-            ],
-        )
+    def test_non_vision_model_judges_the_typed_answer_text_only(self, judge_model):
+        judge_model.answer = "text-only feedback"
+        image = {"base64": "QUJD", "filename": "work.jpg", "mime_type": "image/jpeg"}
+        payload = _judge_payload(user_answer="my written reasoning", user_answer_images=[image])
 
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "text-only feedback"}
-            assert ws.receive_json() == {"type": "done"}
+        visit = _visit(payload, account="bob")
 
-        call = stream.calls[0]
-        assert "messages" not in call
-        assert "my written reasoning" in call["prompt"]
-        assert "attached an image" in call["prompt"]
-        reset_spy.assert_called_once_with(ws_token)
+        assert visit.frames == _answer("text-only feedback")
+        [request] = judge_model.requests
+        assert request["model"] == "gpt-4o-mini"
+        content = request["messages"][1]["content"]
+        assert isinstance(content, str)
+        assert "my written reasoning" in content
+        assert "attached an image" in content
+        assert "QUJD" not in json.dumps(request)
+        assert visit.account_afterwards == CALLER
 
-    def test_legacy_single_image_form_is_normalized(
-        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision
-    ):
-        llm_vision(supports=True)
-        stream = _ScriptedStream(["ok"])
-        client = _judge_client(monkeypatch, stream)
+    def test_legacy_single_image_form_is_normalized(self, judge_model):
         payload = _judge_payload(
             user_answer_image="data:image/png;base64,QUJD", image_filename="scan.png"
         )
 
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "ok"}
-            assert ws.receive_json() == {"type": "done"}
+        assert _visit(payload).frames == _answer("ok")
 
-        user_content = stream.calls[0]["messages"][1]["content"]
-        assert user_content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "data:image/png;base64,QUJD"},
-        }
-        assert "attached an image" in stream.calls[0]["prompt"]
+        assert _image_urls(judge_model) == ["data:image/png;base64,QUJD"]
+        assert "attached an image" in judge_model.prompt
 
-    def test_malformed_data_url_entries_are_dropped(
-        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision
-    ):
-        llm_vision(supports=True)
-        stream = _ScriptedStream(["ok"])
-        client = _judge_client(monkeypatch, stream)
-        # "data:" with no comma — the payload split fails, the entry is dropped
-        payload = _judge_payload(
-            user_answer="typed answer",
-            user_answer_images=[{"base64": "data:image/png;base64-no-comma", "filename": "x.png"}],
-        )
+    def test_the_filename_of_a_legacy_image_decides_its_type(self, judge_model):
+        payload = _judge_payload(user_answer_image="QUJD", image_filename="scan.webp")
+        assert _visit(payload).frames == _answer("ok")
+        assert _image_urls(judge_model) == ["data:image/webp;base64,QUJD"]
 
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "ok"}
-            assert ws.receive_json() == {"type": "done"}
+    @pytest.mark.parametrize(
+        "images",
+        [
+            # "data:" with no comma — the payload split fails, the entry is dropped
+            pytest.param(
+                {
+                    "user_answer_images": [
+                        {"base64": "data:image/png;base64-no-comma", "filename": "x.png"}
+                    ]
+                },
+                id="no-comma",
+            ),
+            # "data:...," splits to an empty payload — falsy, treated as no image
+            pytest.param({"user_answer_image": "data:image/png;base64,"}, id="legacy-empty"),
+            pytest.param(
+                {"user_answer_image": "data:image/png;base64-no-comma"}, id="legacy-no-comma"
+            ),
+        ],
+    )
+    def test_malformed_data_urls_are_dropped(self, judge_model, images):
+        judge_model.answer = "fine"
 
-        assert "messages" not in stream.calls[0]
-        assert "attached an image" not in stream.calls[0]["prompt"]
+        visit = _visit(_judge_payload(user_answer="written answer", **images))
 
-    def test_legacy_data_url_without_payload_part_is_dropped(
-        self, ws_token, reset_spy, monkeypatch
-    ):
-        stream = _ScriptedStream(["fine"])
-        client = _judge_client(monkeypatch, stream)
-        payload = _judge_payload(
-            user_answer="written answer",
-            user_answer_image="data:image/png;base64,",  # empty payload after the comma
-        )
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "fine"}
-            assert ws.receive_json() == {"type": "done"}
-        # "data:...," splits to an empty payload — falsy, treated as no image
-        assert "messages" not in stream.calls[0]
-        assert "attached an image" not in stream.calls[0]["prompt"]
-
-    def test_legacy_malformed_data_url_is_dropped(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["fine"])
-        client = _judge_client(monkeypatch, stream)
-        payload = _judge_payload(
-            user_answer="written answer",
-            user_answer_image="data:image/png;base64-no-comma",  # split fails → dropped
-        )
-        with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(payload)
-            assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "fine"}
-            assert ws.receive_json() == {"type": "done"}
-        assert "messages" not in stream.calls[0]
-        assert "attached an image" not in stream.calls[0]["prompt"]
+        assert visit.frames == _answer("fine")
+        content = judge_model.requests[0]["messages"][1]["content"]
+        assert isinstance(content, str) and "written answer" in content
+        assert "attached an image" not in content
 
 
 # ---------------------------------------------------------------------------
-# Failure & cleanup paths (fake WebSocket — deterministic ordering)
+# Failure & cleanup paths
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("judge_model")
 class TestJudgeDisconnectAndCleanup:
+    @pytest.mark.parametrize(
+        ("failure", "closed"),
+        [
+            # The two ways a server reports that the page has left. A lost connection is known to
+            # be gone; after the other one the judge still closes its side.
+            pytest.param(OSError("connection lost"), None, id="lost"),
+            pytest.param(RuntimeError("socket already closing"), 1000, id="closing"),
+        ],
+    )
     def test_client_disconnect_mid_stream_stops_pulling_and_cleans_up(
-        self, ws_token, reset_spy, monkeypatch
+        self, monkeypatch, failure, closed
     ):
-        stream = _ScriptedStream(endless=True)
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload(), ok_sends=3)
+        stream = _script(monkeypatch, endless=True)
 
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
+        visit = _visit(_judge_payload(), breaks_at=4, breaks_with=failure)
 
         # started + 2 text frames delivered; the 3rd chunk's send fails → break
-        assert [frame["type"] for frame in socket.sent] == ["started", "text", "text"]
+        assert [frame["type"] for frame in visit.frames] == ["started", "text", "text"]
         assert stream.consumed == 3
-        assert socket.accepted is True
-        assert socket.closed is True
-        reset_spy.assert_called_once_with(ws_token)
+        assert visit.accepted is True
+        assert visit.closed == closed
+        assert visit.account_afterwards == CALLER
 
-    def test_stream_timeout_is_reported_as_error_and_socket_closed(
-        self, ws_token, reset_spy, monkeypatch
+    def test_client_disconnect_hangs_up_on_the_provider(self, judge_model):
+        judge_model.may_finish.clear()
+
+        visit = _visit(_judge_payload(), breaks_at=2, breaks_with=OSError("connection lost"))
+
+        assert visit.frames == [{"type": "started"}]
+        assert judge_model.hung_up is True
+
+    @pytest.mark.parametrize(
+        ("chunks", "failure", "message"),
+        [
+            (["partial"], TimeoutError(), "AI judge timed out. Please try again."),
+            ([], RuntimeError("judge backend exploded"), "AI judge failed. Please try again."),
+        ],
+        ids=["timeout", "failure"],
+    )
+    def test_a_broken_stream_is_reported_and_the_socket_closed(
+        self, monkeypatch, chunks, failure, message
     ):
-        stream = _ScriptedStream(["partial"], exc=TimeoutError())
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload())
+        _script(monkeypatch, chunks, exc=failure)
 
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
+        visit = _visit(_judge_payload())
 
-        assert socket.sent[-1] == {
-            "type": "error",
-            "content": "AI judge timed out. Please try again.",
-        }
-        assert socket.sent[0] == {"type": "started"}
-        assert socket.closed is True
-        reset_spy.assert_called_once_with(ws_token)
+        assert visit.frames == [
+            {"type": "started"},
+            *({"type": "text", "content": chunk} for chunk in chunks),
+            {"type": "error", "content": message},
+        ]
+        assert visit.closed == 1000
+        assert visit.account_afterwards == CALLER
 
-    def test_stream_failure_is_reported_as_error_frame(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream([], exc=RuntimeError("judge backend exploded"))
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload())
+    def test_stream_disconnect_error_ends_the_judge_quietly(self, monkeypatch):
+        _script(monkeypatch, ["partial"], exc=WebSocketDisconnect(code=1001))
 
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert socket.sent[0] == {"type": "started"}
-        assert socket.sent[-1] == {
-            "type": "error",
-            "content": "AI judge failed. Please try again.",
-        }
-        assert socket.closed is True
-        reset_spy.assert_called_once_with(ws_token)
-
-    def test_stream_disconnect_error_ends_the_judge_quietly(self, ws_token, reset_spy, monkeypatch):
-        stream = _ScriptedStream(["partial"], exc=WebSocketDisconnect(code=1001))
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload())
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
+        visit = _visit(_judge_payload())
 
         # the mid-stream disconnect is not an error for the learner — just ends
-        assert socket.sent == [
+        assert visit.frames == [
             {"type": "started"},
             {"type": "text", "content": "partial"},
         ]
-        assert socket.closed is True
-        reset_spy.assert_called_once_with(ws_token)
+        assert visit.closed == 1000
+        assert visit.account_afterwards == CALLER
 
-    def test_cleanup_failures_during_happy_path_are_swallowed(self, ws_token, monkeypatch):
-        raising_reset = _raising_reset(monkeypatch)
-        stream = _ScriptedStream(["fine"])
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload(), close_raises=True)
+    @pytest.mark.parametrize(
+        ("request_sent", "frames"),
+        [
+            pytest.param(_judge_payload(), _answer("ok"), id="judged"),
+            pytest.param(
+                _judge_payload(question="  "),
+                [{"type": "error", "content": "Question is required"}],
+                id="no-question",
+            ),
+            pytest.param(
+                "{not json", [{"type": "error", "content": "Invalid request"}], id="invalid-json"
+            ),
+            pytest.param(
+                _judge_payload(user_answer="   "),
+                [
+                    {
+                        "type": "error",
+                        "content": "No answer to judge — submit a typed answer or attach an image.",
+                    }
+                ],
+                id="no-answer",
+            ),
+        ],
+    )
+    def test_cleanup_failures_are_swallowed(self, raising_reset, request_sent, frames):
+        visit = _visit(request_sent, close_fails=True)
 
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
+        assert visit.frames == frames
+        raising_reset.assert_called_once()
 
-        assert socket.sent[-1] == {"type": "done"}
-        raising_reset.assert_called_once_with(ws_token)
+    def test_disconnect_before_request_returns_without_llm_call(self, judge_model):
+        visit = _visit(None)
 
-    def test_missing_question_cleanup_failures_are_swallowed(self, ws_token, monkeypatch):
-        raising_reset = _raising_reset(monkeypatch)
-        stream = _ScriptedStream(["never called"])
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload(question="  "), close_raises=True)
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert socket.sent == [{"type": "error", "content": "Question is required"}]
-        raising_reset.assert_called_once_with(ws_token)
-
-    def test_invalid_json_cleanup_failures_are_swallowed(self, ws_token, monkeypatch):
-        raising_reset = _raising_reset(monkeypatch)
-        stream = _ScriptedStream(["never called"])
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _InvalidJsonSocket(None, close_raises=True)
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert len(socket.sent) == 1
-        assert socket.sent[0]["type"] == "error"
-        assert socket.sent[0]["content"] == "Invalid request"
-        raising_reset.assert_called_once_with(ws_token)
-
-    def test_answerless_cleanup_failures_are_swallowed(self, ws_token, monkeypatch):
-        raising_reset = _raising_reset(monkeypatch)
-        stream = _ScriptedStream(["never called"])
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(_judge_payload(user_answer="   "), close_raises=True)
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert socket.sent[0]["type"] == "error"
-        assert socket.sent[0]["content"].startswith("No answer to judge")
-        raising_reset.assert_called_once_with(ws_token)
-
-    def test_failed_ws_auth_returns_without_accepting(self, monkeypatch, reset_spy):
-        async def deny(_websocket):
-            return auth.ws_auth_failed
-
-        monkeypatch.setattr(auth, "ws_require_auth", deny)
-        socket = _FakeJudgeSocket(_judge_payload())
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert socket.accepted is False
-        assert socket.sent == []
-        assert socket.closed is False
-        reset_spy.assert_not_called()
-
-    def test_disconnect_before_request_returns_without_llm_call(
-        self, ws_token, monkeypatch, reset_spy
-    ):
-        stream = _ScriptedStream(["never called"])
-        monkeypatch.setattr(quiz_judge, "llm_stream", stream)
-        socket = _FakeJudgeSocket(None)  # receive_json raises WebSocketDisconnect
-
-        asyncio.run(quiz_judge.websocket_quiz_judge(socket))
-
-        assert socket.sent == []
-        assert stream.calls == []
+        assert visit.accepted is True
+        assert visit.frames == []
+        assert judge_model.requests == []

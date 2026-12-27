@@ -191,7 +191,7 @@ class DeepSeekHarnessBackend(SubagentBackend):
 
         def on_notification(notification: Any) -> None:
             nonlocal emitted_final
-            for event in _sdk_notification_events(notification, state):
+            for event in sdk_notification_events(notification, state):
                 if event.kind == EVENT_TEXT:
                     emitted_final = True
                 pending.append(asyncio.run_coroutine_threadsafe(publish(event), loop))
@@ -251,7 +251,7 @@ def _dsh_home() -> str:
     return str(Path(configured).expanduser() if configured else Path.home() / ".dsh")
 
 
-def _sdk_notification_events(
+def sdk_notification_events(
     notification: Any, state: dict[str, dict[str, str]]
 ) -> list[SubagentEvent]:
     method = str(getattr(notification, "method", "") or "")

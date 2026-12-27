@@ -2,8 +2,7 @@
 // Modified by the Gradus project, 2026.
 
 import type { ReactNode } from "react";
-import Link from "next/link";
-import { AlertTriangle, Settings } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   resolveKnowledgeIndexFailure,
@@ -35,15 +34,6 @@ export default function KbIndexFailureBanner({
         </span>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {failure.requiresModelChange && (
-          <Link
-            href={failure.settingsHref || "/settings#models"}
-            className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive-surface px-2 py-1 text-[11.5px] font-medium text-destructive-surface-foreground transition-colors hover:bg-destructive/15"
-          >
-            <Settings className="h-3 w-3" />
-            {t("Open model settings")}
-          </Link>
-        )}
         {action}
       </div>
     </div>

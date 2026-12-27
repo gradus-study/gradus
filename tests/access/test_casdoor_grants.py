@@ -1,13 +1,16 @@
 """Casdoor grant projection and provisioning writes over an in-process fake."""
 
 import asyncio
+import base64
 from copy import deepcopy
 import json
+import logging
 
 import httpx
 import pytest
 
 from deeptutor.access import casdoor_adapters, casdoor_grants
+from deeptutor.access.account import account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.casdoor_translation import Permission, encode
@@ -15,56 +18,152 @@ from deeptutor.access.entry import Forbidden, Principal, ResourceType
 from deeptutor.access.provisioning import MigrationWriter, ProvisioningError
 from deeptutor.api.routers import multi_user as multi_user_router
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
+from tests.access.grant_casdoor import MODEL, SUBJECT, grant, permission
 
-MODEL = "gradus/model-gradus"
-SUBJECT = "gradus/alice"
+GROUPS = ["gradus/user", "gradus/all-users", "gradus/default-standard", "gradus/standard-users"]
 
 
 @pytest.fixture(autouse=True)
-def isolated_grant_locks(mu_isolated_root):
-    pass
+def isolated_grant_locks(mu_isolated_root, make_user):
+    make_user("alice-id", username="alice")
+    make_user("bob-id", username="bob")
+    make_user("operator-id", username="operator", role="admin")
+    from deeptutor.multi_user import paths
 
-
-def permission(name, resource, *, users=(), groups=(), actions=("use",), **extra):
-    return {
-        "owner": "gradus",
-        "name": name,
-        "model": MODEL,
-        "resources": [resource],
-        "actions": list(actions),
-        "users": list(users),
-        "groups": list(groups),
-        "effect": "Allow",
-        "isEnabled": True,
-        **extra,
+    root = paths.ADMIN_WORKSPACE_ROOT
+    catalog = root / "user" / "settings" / "model_catalog.json"
+    catalog.parent.mkdir(parents=True)
+    profile = {
+        "id": "profile",
+        "name": "Synthetic",
+        "models": [{"id": "model", "model": "synthetic"}],
     }
+    catalog.write_text(
+        json.dumps({"services": {"llm": {"profiles": [profile]}}}),
+        encoding="utf-8",
+    )
+    kb = root / "knowledge_bases"
+    kb.mkdir()
+    (kb / "kb_config.json").write_text(
+        json.dumps(
+            {
+                "knowledge_bases": {
+                    name: {"path": name} for name in ("default-kb", "base", "kb", "library")
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    for name in ("default-kb", "base", "kb", "library"):
+        (kb / name).mkdir()
+    for name in ("default-skill", "base", "extra"):
+        skill = root / "user" / "workspace" / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Synthetic skill\n---\nSynthetic instructions.",
+            encoding="utf-8",
+        )
 
 
-class GrantCasdoor:
-    def __init__(self, permissions=()):
-        self.user = {
-            "owner": "gradus",
-            "id": "alice-id",
-            "name": "alice",
-            "groups": ["gradus/all-users", "gradus/default-standard"],
-        }
-        self.permissions = [deepcopy(row) for row in permissions]
+@pytest.fixture
+def server(monkeypatch, isolated_grant_locks):
+    from tests.casdoor_fake import install
+
+    # Reuse the shared HTTP service without its legacy internal substitutions.
+    with pytest.MonkeyPatch.context() as setup:
+        client = install(setup)
+        transport = client._sync._transport
+    state = GrantServer(transport)
+    original_sync = httpx.Client.__init__
+    original_async = httpx.AsyncClient.__init__
+
+    def sync_init(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(state)
+        original_sync(self, *args, **kwargs)
+
+    def async_init(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(state)
+        original_async(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", sync_init)
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", async_init)
+    for key, value in {
+        "INTERNAL_URL": "http://casdoor.test",
+        "ORGANIZATION": "gradus",
+        "APPLICATION": "app",
+        "CLIENT_ID": "reader",
+        "CLIENT_SECRET": "synthetic-reader",
+        "MODEL_ID": MODEL,
+        "PROVISION_APPLICATION": "provisioning",
+        "PROVISION_CLIENT_ID": "writer",
+        "PROVISION_CLIENT_SECRET": "credential",
+    }.items():
+        monkeypatch.setenv("CASDOOR_" + key, value)
+    state.seed([])
+    yield state
+    client.close()
+
+
+class GrantServer:
+    """HTTP fault injection around the shared in-memory Casdoor service."""
+
+    def __init__(self, transport):
+        self.transport = transport
         self.calls = []
         self.fail_reads = False
+        self.failure = None
+        self.injected = False
+        self.snapshots = []
+        self.runtime_only = False
+        self.ignored_removal = None
+        self.roles = []
+
+    def read(self, operation, **params):
+        return self.transport.handle_request(
+            httpx.Request("GET", "http://casdoor.test/api/" + operation, params=params)
+        ).json()
+
+    @property
+    def permissions(self):
+        return self.read("get-permissions")["data"]
+
+    @property
+    def user(self):
+        return self.read("get-user", userId="alice-id")["data"]
+
+    def seed(self, rows):
+        for operation, values in (
+            ("delete-permission", self.permissions),
+            ("add-permission", rows),
+        ):
+            for row in values:
+                self.transport.handle_request(
+                    httpx.Request("POST", "http://casdoor.test/api/" + operation, json=row)
+                )
+        self.calls.clear()
+        self.snapshots.clear()
 
     def __call__(self, request):
         operation = request.url.path.removeprefix("/api/")
         self.calls.append((operation, dict(request.url.params)))
+        if self.runtime_only:
+            expected = "Basic " + base64.b64encode(b"reader:synthetic-reader").decode()
+            assert request.headers["authorization"] == expected
         if self.fail_reads:
+            if self.fail_reads == "timeout":
+                raise httpx.ReadTimeout("synthetic timeout", request=request)
             return httpx.Response(503, json={"status": "error"})
-        if operation == "get-user":
-            return httpx.Response(200, json={"status": "ok", "data": deepcopy(self.user)})
+        if operation == "get-roles":
+            return httpx.Response(200, json={"status": "ok", "data": deepcopy(self.roles)})
+        if operation == self.ignored_removal:
+            row = json.loads(request.content)
+            if operation != "delete-permission" or row["name"] == "allow":
+                return httpx.Response(200, json={"status": "ok", "data": "Affected"})
         if operation == "get-permissions":
             params = request.url.params
-            rows = self.permissions
-            if params.get("field") == "users":
-                value = params.get("value", "")
-                rows = [row for row in rows if any(value in user for user in row.get("users", []))]
+            rows = self.read(
+                operation, field=params.get("field", ""), value=params.get("value", "")
+            )["data"]
             page = int(params.get("p", "1"))
             page_size = int(params.get("pageSize", "100"))
             start = (page - 1) * page_size
@@ -76,53 +175,64 @@ class GrantCasdoor:
                     "data2": len(rows),
                 },
             )
-        if operation == "add-permission":
-            self.permissions.append(json.loads(request.content))
-            return httpx.Response(200, json={"status": "ok", "data": "Affected"})
-        if operation == "delete-permission":
-            target = json.loads(request.content)
-            self.permissions = [row for row in self.permissions if row["name"] != target["name"]]
-            return httpx.Response(200, json={"status": "ok", "data": "Affected"})
-        if operation == "update-user":
-            self.user["groups"] = json.loads(request.content)["groups"]
-            return httpx.Response(200, json={"status": "ok", "data": "Affected"})
-        raise AssertionError(operation)
+        if operation in {"add-permission", "delete-permission"}:
+            row = json.loads(request.content)
+            if operation == "delete-permission":
+                row = next(item for item in self.permissions if item["name"] == row["name"])
+            if self.failure and not self.injected and self.failure(operation, row):
+                self.injected = True
+                return httpx.Response(503, json={"status": "error"})
+        response = self.transport.handle_request(request)
+        if operation in {"add-permission", "delete-permission"}:
+            self.snapshots.append((self.injected, deepcopy(self.permissions)))
+        return response
+
+
+@pytest.mark.parametrize("operation", ["delete-permission", "update-permission", "update-role"])
+def test_account_deletion_keeps_denials_if_casdoor_lies_about_removal(server, caplog, operation):
+    allowed = permission(
+        "allow",
+        "tool:web_search",
+        users=[SUBJECT, "gradus/bob"] if operation == "update-permission" else [SUBJECT],
+    )
+    denied = permission("deny", "tool:web_search", users=[SUBJECT], effect="Deny")
+    server.seed([denied] if operation == "update-role" else [allowed, denied])
+    if operation == "update-role":
+        server.roles = [{"owner": "gradus", "name": "admin", "users": [SUBJECT, "gradus/operator"]}]
+    before = deepcopy(server.permissions)
+    roles_before = deepcopy(server.roles)
+    server.ignored_removal = operation
+
+    with pytest.raises(ProvisioningError, match="removal could not be verified") as caught:
+        casdoor_grants._clear_account("alice-id", actor="operator-id")
+
+    assert server.permissions == before
+    assert server.roles == roles_before
+    assert str(caught.value) == "Allow or role removal could not be verified"
+    assert "allow permissions or roles of a deleted account remain" in caplog.text
+    # A denial must really be deletable, or its survival would not prove the ordering.
+    current = writer(server)
+    try:
+        current.delete_permission(denied, actor="operator-id")
+    finally:
+        current.close()
+    assert all(row["name"] != "deny" for row in server.permissions)
 
 
 def writer(server):
     config = Config(
-        "http://casdoor.invalid",
-        "gradus",
-        "provisioning",
-        "writer-id",
-        "credential",
-        MODEL,
+        "http://casdoor.test", "gradus", "provisioning", "writer-id", "credential", MODEL
     )
     return MigrationWriter(config, transport=httpx.MockTransport(server))
 
 
-def grant(**overrides):
-    value = {
-        "version": 2,
-        "user_id": "alice-id",
-        "models": {"llm": []},
-        "knowledge_bases": [],
-        "skills": [],
-        "enabled_tools": [],
-        "mcp_tools": [],
-        "exec_enabled": None,
-    }
-    value.update(overrides)
-    return value
-
-
-def test_permission_read_filters_exact_subject_and_pages():
+def test_permission_read_filters_exact_subject_and_pages(server):
     rows = [
         permission("one", "tool:one", users=[SUBJECT]),
         permission("two", "tool:two", users=["gradus/alice-extra"]),
         permission("three", "tool:three", users=[SUBJECT]),
     ]
-    server = GrantCasdoor(rows)
+    server.seed(rows)
     current = writer(server)
     try:
         selected = current.permission_rows(subject=SUBJECT, page_size=1)
@@ -138,31 +248,12 @@ def test_permission_read_filters_exact_subject_and_pages():
     )
 
 
-def test_projection_ignores_invalid_rows_and_preserves_defaults_and_markers(monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
-    monkeypatch.setattr(
-        casdoor_grants,
-        "_available",
-        lambda _user, kind, value: (
-            (kind, value)
-            in {
-                ("model", "admin:model:profile/model"),
-                ("knowledge_base", "admin:kb:default-kb"),
-                ("skill", "admin:skill:default-skill"),
-            }
-        ),
-    )
-    rows = [
-        permission(
-            "default-model",
-            encode(ResourceType.model, "admin:model:profile/model"),
-            groups=["gradus/all-users"],
-        ),
-        permission(
-            "deleted-model",
-            encode(ResourceType.model, "admin:model:profile/deleted"),
-            groups=["gradus/all-users"],
-        ),
+def projection_rows():
+    everyone = ["gradus/all-users"]
+    defaults = ["gradus/default-standard"]
+    return [
+        permission("default-model", "model:admin%3Amodel%3Aprofile%2Fmodel", groups=everyone),
+        permission("deleted-model", "model:admin%3Amodel%3Aprofile%2Fdeleted", groups=everyone),
         permission(
             "default-kb",
             encode(ResourceType.knowledge_base, "admin:kb:default-kb"),
@@ -181,46 +272,18 @@ def test_projection_ignores_invalid_rows_and_preserves_defaults_and_markers(monk
             groups=["gradus/standard-users"],
             actions=("read", "use"),
         ),
-        permission(
-            "tools",
-            "system:tools-default",
-            groups=["gradus/default-standard"],
-        ),
-        permission(
-            "legacy-tool-wildcard",
-            encode(ResourceType.tool, "*", whole_type=True),
-            groups=["gradus/default-standard"],
-        ),
-        permission(
-            "mcp",
-            encode(ResourceType.mcp_tool, "_shared:read"),
-            groups=["gradus/default-standard"],
-        ),
-        permission(
-            "exec-off",
-            "system:exec-enabled",
-            users=[SUBJECT],
-            effect="Deny",
-        ),
-        permission(
-            "wrong-model",
-            "tool:ignored",
-            users=[SUBJECT],
-            model="other/model",
-        ),
-        permission(
-            "disabled",
-            "tool:ignored",
-            users=[SUBJECT],
-            isEnabled=False,
-        ),
-        permission(
-            "denied",
-            "tool:ignored",
-            users=[SUBJECT],
-            effect="Deny",
-        ),
+        permission("tools", "system:tools-default", groups=defaults),
+        permission("legacy-tool-wildcard", "tool:*", groups=defaults),
+        permission("mcp", "mcp_tool:_shared%3Aread", groups=defaults),
+        permission("exec-off", "system:exec-enabled", users=[SUBJECT], effect="Deny"),
+        permission("wrong-model", "tool:ignored", users=[SUBJECT], model="other/model"),
+        permission("disabled", "tool:ignored", users=[SUBJECT], isEnabled=False),
+        permission("denied", "tool:ignored", users=[SUBJECT], effect="Deny"),
     ]
+
+
+def test_projection_ignores_invalid_rows_and_preserves_defaults_and_markers(server):
+    rows = projection_rows()
     projected = casdoor_grants.project(rows, "alice-id")
     assert projected["models"]["llm"] == [
         {"profile_id": "admin:model:profile", "model_ids": ["model"]},
@@ -242,6 +305,12 @@ def test_projection_ignores_invalid_rows_and_preserves_defaults_and_markers(monk
     assert administrator["enabled_tools"] is None
     assert administrator["mcp_tools"] is None
     assert administrator["exec_enabled"] is None
+
+
+@pytest.mark.parametrize("invalid", [{"isEnabled": False}, {"model": "other/model"}])
+def test_invalid_permission_cannot_enable_known_tool(server, invalid):
+    row = permission("invalid", "tool:reason", users=[SUBJECT], **invalid)
+    assert casdoor_grants.project([row], "alice-id")["enabled_tools"] == []
 
 
 @pytest.mark.parametrize(
@@ -268,9 +337,7 @@ def test_projection_ignores_invalid_rows_and_preserves_defaults_and_markers(monk
         ("mcp_tool", "builtin:mcp_tool:search"),
     ],
 )
-def test_projection_and_serialization_preserve_resource_ownership(kind, canonical, monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_available", lambda *_args: True)
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def test_projection_and_serialization_preserve_resource_ownership(kind, canonical, server):
     row = permission("owned-resource", encode(ResourceType(kind), canonical), users=[SUBJECT])
     projected = casdoor_grants.project([row], "alice-id")
     serialized = casdoor_grants._permission_rows("alice-id", projected)
@@ -286,8 +353,7 @@ def test_projection_and_serialization_preserve_resource_ownership(kind, canonica
         (["system:tools-default"], []),
     ],
 )
-def test_tools_default_requires_exact_wildcard_and_marker(resources, expected, monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def test_tools_default_requires_exact_wildcard_and_marker(resources, expected, server):
     rows = [
         permission(f"marker-{index}", resource, users=[SUBJECT])
         for index, resource in enumerate(resources)
@@ -295,10 +361,7 @@ def test_tools_default_requires_exact_wildcard_and_marker(resources, expected, m
     assert casdoor_grants.project(rows, "alice-id")["enabled_tools"] == expected
 
 
-def test_project_matches_deny_override_enforce_for_tools_and_exec(monkeypatch):
-    from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
-
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def test_project_matches_deny_override_enforce_for_tools_and_exec(server):
     rows = [
         permission("default-tools", "tool:*", groups=["gradus/default-standard"]),
         permission(
@@ -315,11 +378,7 @@ def test_project_matches_deny_override_enforce_for_tools_and_exec(monkeypatch):
     assert all(
         (name in projected["enabled_tools"])
         == casdoor_grants.evaluate_rows(
-            rows,
-            SUBJECT,
-            "tool:" + name,
-            "use",
-            groups=("group:gradus/default-standard",),
+            rows, SUBJECT, "tool:" + name, "use", groups=("group:gradus/default-standard",)
         )
         for name in USER_TOGGLEABLE_TOOL_NAMES
     )
@@ -334,75 +393,37 @@ def test_project_matches_deny_override_enforce_for_tools_and_exec(monkeypatch):
     )
 
 
-def test_default_exec_allow_remains_inherited(monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
-    rows = [
-        permission(
-            "default-exec",
-            "system:exec-enabled",
-            groups=["gradus/default-standard"],
-        )
-    ]
+def test_default_exec_allow_remains_inherited(server):
+    rows = [permission("default-exec", "system:exec-enabled", groups=["gradus/default-standard"])]
     assert casdoor_grants.project(rows, "alice-id")["exec_enabled"] is None
 
 
-def test_project_matches_deny_override_for_other_resource_types(monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
-    monkeypatch.setattr(casdoor_grants, "_available", lambda *_args: True)
-    rows = [
+def override_rows():
+    everyone = {"groups": ["gradus/all-users"]}
+    defaults = {"groups": ["gradus/default-standard"]}
+    direct = {"users": [SUBJECT]}
+    deny = {"users": [SUBJECT], "effect": "Deny"}
+    return [
+        permission("default-model", "model:admin%3Amodel%3Aprofile%2Fmodel", **everyone),
+        permission("remove-model", "model:admin%3Amodel%3Aprofile%2Fmodel", **deny),
         permission(
-            "default-model",
-            encode(ResourceType.model, "admin:model:profile/model"),
-            groups=["gradus/all-users"],
+            "default-kb", "knowledge_base:admin%3Akb%3Abase", actions=("read", "use"), **everyone
         ),
         permission(
-            "remove-model",
-            encode(ResourceType.model, "admin:model:profile/model"),
-            users=[SUBJECT],
-            effect="Deny",
+            "remove-kb", "knowledge_base:admin%3Akb%3Abase", actions=("read", "use"), **deny
         ),
         permission(
-            "default-kb",
-            encode(ResourceType.knowledge_base, "admin:kb:base"),
-            groups=["gradus/all-users"],
-            actions=("read", "use"),
+            "default-skill", "skill:admin%3Askill%3Abase", actions=("read", "use"), **defaults
         ),
-        permission(
-            "remove-kb",
-            encode(ResourceType.knowledge_base, "admin:kb:base"),
-            users=[SUBJECT],
-            effect="Deny",
-            actions=("read", "use"),
-        ),
-        permission(
-            "default-skill",
-            encode(ResourceType.skill, "admin:skill:base"),
-            groups=["gradus/default-standard"],
-            actions=("read", "use"),
-        ),
-        permission(
-            "extra-skill",
-            encode(ResourceType.skill, "admin:skill:extra"),
-            users=[SUBJECT],
-            actions=("read", "use"),
-        ),
-        permission(
-            "default-mcp",
-            encode(ResourceType.mcp_tool, "_shared:search"),
-            groups=["gradus/default-standard"],
-        ),
-        permission(
-            "remove-mcp",
-            encode(ResourceType.mcp_tool, "_shared:search"),
-            users=[SUBJECT],
-            effect="Deny",
-        ),
-        permission(
-            "extra-mcp",
-            encode(ResourceType.mcp_tool, "_shared:direct"),
-            users=[SUBJECT],
-        ),
+        permission("extra-skill", "skill:admin%3Askill%3Aextra", actions=("read", "use"), **direct),
+        permission("default-mcp", "mcp_tool:_shared%3Asearch", **defaults),
+        permission("remove-mcp", "mcp_tool:_shared%3Asearch", **deny),
+        permission("extra-mcp", "mcp_tool:_shared%3Adirect", **direct),
     ]
+
+
+def test_project_matches_deny_override_for_other_resource_types(server):
+    rows = override_rows()
     projected = casdoor_grants.project(rows, "alice-id")
     groups = ("group:gradus/all-users", "group:gradus/default-standard")
     assert projected["models"]["llm"] == []
@@ -438,8 +459,7 @@ def test_project_matches_deny_override_for_other_resource_types(monkeypatch):
         assert projected_allowed is allowed
 
 
-def test_deny_validation_rejects_shared_wildcard_system_and_admin_rows(monkeypatch):
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def test_deny_validation_rejects_shared_wildcard_system_and_admin_rows(server):
     target = casdoor_grants._permission_rows(
         "alice-id", grant(enabled_tools=["brainstorm"]), effect="Deny"
     )
@@ -460,14 +480,10 @@ def test_deny_validation_rejects_shared_wildcard_system_and_admin_rows(monkeypat
         casdoor_grants._validate_deny_rows([row], {"role": "admin"}, "alice-id")
 
 
-def test_default_round_trip_only_adds_personal_marker_and_preserves_shared_library(monkeypatch):
-    server = GrantCasdoor(
+def test_default_round_trip_only_adds_personal_marker_and_preserves_shared_library(server):
+    server.seed(
         [
-            permission(
-                "default-tools",
-                "system:tools-default",
-                groups=["gradus/default-standard"],
-            ),
+            permission("default-tools", "system:tools-default", groups=["gradus/default-standard"]),
             permission(
                 "deleted-model",
                 encode(ResourceType.model, "admin:model:profile/deleted"),
@@ -480,13 +496,6 @@ def test_default_round_trip_only_adds_personal_marker_and_preserves_shared_libra
                 actions=("read", "use"),
             ),
         ]
-    )
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
-    monkeypatch.setattr(
-        casdoor_grants,
-        "_available",
-        lambda _user, kind, value: (kind, value) != ("model", "admin:model:profile/deleted"),
     )
     before = deepcopy(server.permissions)
     loaded = casdoor_grants.load_grant("alice-id")
@@ -503,23 +512,16 @@ def test_default_round_trip_only_adds_personal_marker_and_preserves_shared_libra
         Permission(SUBJECT, "system:grant-personal", ("use",)).object(),
     ]
     assert casdoor_grants.has_individual_grant("alice-id")
-    assert server.user["groups"] == ["gradus/all-users", "gradus/default-standard"]
+    assert server.user["groups"] == GROUPS
 
 
-def test_individual_round_trip_keeps_explicit_permissions(monkeypatch):
-    server = GrantCasdoor(
+def test_individual_round_trip_keeps_explicit_permissions(server):
+    server.seed(
         [
-            permission(
-                "explicit-tool",
-                "tool:brainstorm",
-                users=[SUBJECT],
-            ),
+            permission("explicit-tool", "tool:brainstorm", users=[SUBJECT]),
             Permission(SUBJECT, "system:grant-personal", ("use",)).object(),
         ]
     )
-    server.user["groups"] = ["gradus/all-users", "gradus/default-standard", "gradus/standard-users"]
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
     before = deepcopy(server.permissions)
 
     loaded = casdoor_grants.load_grant("alice-id")
@@ -532,10 +534,8 @@ def test_individual_round_trip_keeps_explicit_permissions(monkeypatch):
     )
 
 
-def test_write_emits_one_resource_per_permission_and_audit(monkeypatch):
-    server = GrantCasdoor()
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def test_write_emits_one_resource_per_permission_and_audit(server, caplog):
+    server.seed([])
     target = grant(
         models={"llm": [{"profile_id": "profile", "model_ids": ["model"]}]},
         knowledge_bases=[{"resource_id": "admin:kb:kb"}],
@@ -544,58 +544,45 @@ def test_write_emits_one_resource_per_permission_and_audit(monkeypatch):
         mcp_tools=[],
         exec_enabled=True,
     )
-    audits = []
-    created_writers = []
-    monkeypatch.setattr(
-        casdoor_grants,
-        "_writer",
-        lambda: created_writers.append(writer(server)) or created_writers[-1],
-    )
-    original = casdoor_grants.MigrationWriter.add_permission
-
-    def record(self, value, *, actor):
-        audits.append((value, actor))
-        return original(self, value, actor=actor)
-
-    monkeypatch.setattr(casdoor_grants.MigrationWriter, "add_permission", record)
-    casdoor_grants.save_grant("alice-id", target, actor="admin-id")
-    assert len(audits) == 7
-    assert audits[0][0]["resources"] == ["system:grant-personal"]
-    assert all(len(value["resources"]) == 1 for value, _actor in audits)
-    assert {actor for _value, actor in audits} == {"admin-id"}
-    assert server.user["groups"] == ["gradus/all-users", "gradus/default-standard"]
+    with caplog.at_level(logging.INFO, logger="deeptutor.access.provisioning"):
+        result = casdoor_grants.save_grant("alice-id", target, actor="admin-id")
+    rows = server.permissions
+    assert result == target
+    assert len(rows) == 7
+    assert rows[0]["resources"] == ["system:grant-personal"]
+    assert all(len(value["resources"]) == 1 for value in rows)
+    assert all(value["users"] == [SUBJECT] for value in rows)
+    assert {row["resources"][0] for row in rows} == {
+        "system:grant-personal",
+        "model:admin%3Amodel%3Aprofile%2Fmodel",
+        "knowledge_base:admin%3Akb%3Akb",
+        "skill:admin%3Askill%3Askill",
+        "tool:brainstorm",
+        "system:exec-enabled",
+        "system:exec-override",
+    }
+    assert server.user["groups"] == GROUPS
     operations = [operation for operation, _params in server.calls]
     assert "update-user" not in operations
-    assert created_writers
-    events = created_writers[0].audit
+    events = [record for record in caplog.records if record.name == "deeptutor.access.provisioning"]
     assert len(events) == 7
     assert all(
-        event["actor"] == "admin-id"
-        and event["time"]
-        and event["target"]
-        and "credential" not in json.dumps(event)
+        event.args[0] == "admin-id"
+        and event.args[3]
+        and event.args[2] in {"gradus/" + row["name"] for row in rows}
+        and "credential" not in event.getMessage()
         for event in events
     )
 
 
-def test_failed_permission_write_keeps_exec_denied_without_logout(monkeypatch):
-    server = GrantCasdoor(
-        [
-            permission(
-                "default-exec-off",
-                "system:exec-enabled",
-                groups=["gradus/default-standard"],
-            )
-        ]
+def test_failed_permission_write_keeps_exec_denied_without_logout(server):
+    server.seed(
+        [permission("default-exec-off", "system:exec-enabled", groups=["gradus/default-standard"])]
     )
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
 
-    def fail_write(_self, _permission, *, actor):
-        raise ProvisioningError("write failed")
-
-    monkeypatch.setattr(MigrationWriter, "add_permission", fail_write)
-    with pytest.raises(ProvisioningError, match="write failed"):
+    before_groups = server.user["groups"]
+    server.failure = lambda operation, row: operation == "add-permission"
+    with pytest.raises(ProvisioningError, match="HTTP failure"):
         casdoor_grants.save_grant(
             "alice-id",
             grant(enabled_tools=["brainstorm"], exec_enabled=False),
@@ -603,6 +590,12 @@ def test_failed_permission_write_keeps_exec_denied_without_logout(monkeypatch):
         )
     assert not any(
         operation in {"update-user", "delete-permission"} for operation, _ in server.calls
+    )
+    assert server.user["groups"] == before_groups
+    assert casdoor_grants.load_grant("alice-id")["exec_enabled"] is False
+    assert any(
+        row["resources"] == ["system:exec-enabled"] and row["effect"] == "Deny"
+        for row in server.permissions
     )
 
 
@@ -616,116 +609,78 @@ def test_failed_permission_write_keeps_exec_denied_without_logout(monkeypatch):
     ],
 )
 def test_failed_reconciliation_phases_follow_deny_override_safety_order(
-    monkeypatch, phase, method_name, effect
+    server, phase, method_name, effect
 ):
     defaults = [
+        permission("default-wildcard", "tool:*", groups=["gradus/default-standard"]),
         permission(
-            "default-wildcard",
-            "tool:*",
-            groups=["gradus/default-standard"],
-        ),
-        permission(
-            "default-tools-marker",
-            "system:tools-default",
-            groups=["gradus/default-standard"],
+            "default-tools-marker", "system:tools-default", groups=["gradus/default-standard"]
         ),
     ]
-    old_model = permission(
-        "old-model",
-        encode(ResourceType.model, "admin:model:profile/old"),
-        users=[SUBJECT],
-    )
-    old_deny = permission(
-        "old-tool-deny",
-        "tool:brainstorm",
-        users=[SUBJECT],
-        effect="Deny",
-    )
-    server = GrantCasdoor([*defaults, old_model, old_deny])
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+    old_model = permission("old-model", "model:admin%3Amodel%3Aprofile%2Fold", users=[SUBJECT])
+    old_deny = permission("old-tool-deny", "tool:brainstorm", users=[SUBJECT], effect="Deny")
+    server.seed([*defaults, old_model, old_deny])
     target = grant(
         models={"llm": [{"profile_id": "profile", "model_ids": ["new"]}]},
         enabled_tools=["brainstorm"],
     )
-    desired = casdoor_grants._grant_rows("alice-id", target, defaults)
     old_rows = deepcopy(server.permissions)
-    target_rows = [*defaults, *desired]
-    injected = False
-    snapshots = []
-
-    def observe(method):
-        def run(self, row, *, actor):
-            result = method(self, row, actor=actor)
-            snapshots.append((injected, deepcopy(server.permissions)))
-            return result
-
-        return run
-
-    monkeypatch.setattr(MigrationWriter, "add_permission", observe(MigrationWriter.add_permission))
-    monkeypatch.setattr(
-        MigrationWriter, "delete_permission", observe(MigrationWriter.delete_permission)
+    server.failure = lambda operation, row: (
+        operation == method_name.replace("_", "-")
+        and str(row.get("effect") or "").lower() == effect
+        and row["resources"] != ["system:grant-personal"]
     )
-    original = getattr(MigrationWriter, method_name)
-
-    def fail_at_phase(self, row, *, actor):
-        nonlocal injected
-        if (
-            not injected
-            and str(row.get("effect") or "").lower() == effect
-            and row["resources"] != ["system:grant-personal"]
-        ):
-            injected = True
-            raise ProvisioningError("injected phase failure")
-        return original(self, row, actor=actor)
-
-    monkeypatch.setattr(MigrationWriter, method_name, fail_at_phase)
-    with pytest.raises(ProvisioningError, match="injected phase failure"):
+    with pytest.raises(ProvisioningError, match="HTTP failure"):
         casdoor_grants.save_grant("alice-id", target, actor="admin-id")
-    assert injected, phase
+    assert server.injected, phase
+    assert_transition_safety(server, old_rows, phase)
 
-    groups = ("group:gradus/all-users", "group:gradus/default-standard")
+
+def assert_transition_safety(server, old_rows, phase):
     universe = [
         *(("tool:" + name, "use") for name in USER_TOGGLEABLE_TOOL_NAMES),
         ("model:admin%3Amodel%3Aprofile%2Fold", "use"),
         ("model:admin%3Amodel%3Aprofile%2Fnew", "use"),
     ]
     for resource, action in universe:
-        old_allowed = casdoor_grants.evaluate_rows(
-            old_rows, SUBJECT, resource, action, groups=groups
-        )
-        new_allowed = casdoor_grants.evaluate_rows(
-            target_rows, SUBJECT, resource, action, groups=groups
-        )
-        for repairing, snapshot in snapshots:
-            actual_allowed = casdoor_grants.evaluate_rows(
-                snapshot, SUBJECT, resource, action, groups=groups
-            )
+        old_allowed = resource not in {"tool:brainstorm", "model:admin%3Amodel%3Aprofile%2Fnew"}
+        new_allowed = resource in {"tool:brainstorm", "model:admin%3Amodel%3Aprofile%2Fnew"}
+        assert remote_allows(old_rows, resource, action) is old_allowed
+        for repairing, snapshot in server.snapshots:
+            actual_allowed = remote_allows(snapshot, resource, action)
             assert not actual_allowed or old_allowed or new_allowed, (phase, resource)
             if not repairing and phase in {"deny", "remove_allow"}:
                 assert not actual_allowed or old_allowed, (phase, resource)
             if repairing and phase in {"allow", "remove_deny"}:
                 assert not actual_allowed or new_allowed, (phase, resource)
-        assert (
-            casdoor_grants.evaluate_rows(
-                server.permissions, SUBJECT, resource, action, groups=groups
-            )
-            is new_allowed
-        ), (phase, resource)
+        assert remote_allows(server.permissions, resource, action) is new_allowed, (phase, resource)
+    final = casdoor_grants.load_grant("alice-id")
+    assert final["enabled_tools"] == ["brainstorm"]
+    assert final["models"]["llm"] == [
+        {
+            "profile_id": "admin:model:profile",
+            "model_ids": ["new"],
+            "available": False,
+        }
+    ]
 
 
-def test_shared_permission_is_rejected_before_mutation(monkeypatch):
-    server = GrantCasdoor(
-        [
-            permission(
-                "shared-tool",
-                "tool:brainstorm",
-                users=[SUBJECT, "gradus/bob"],
-            )
-        ]
-    )
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
+def remote_allows(rows, resource, action):
+    from tests.access.test_casdoor import FakeCasdoor
+
+    remote = FakeCasdoor.__new__(FakeCasdoor)
+    remote.policies = {
+        "permissions": rows,
+        "memberships": [
+            (SUBJECT, "group:gradus/all-users"),
+            (SUBJECT, "group:gradus/default-standard"),
+        ],
+    }
+    return remote.enforce([SUBJECT, resource, action])
+
+
+def test_shared_permission_is_rejected_before_mutation(server):
+    server.seed([permission("shared-tool", "tool:brainstorm", users=[SUBJECT, "gradus/bob"])])
     with pytest.raises(ProvisioningError, match="shared with another subject"):
         casdoor_grants.save_grant(
             "alice-id",
@@ -739,94 +694,109 @@ def test_shared_permission_is_rejected_before_mutation(monkeypatch):
     )
 
 
+async def editor_route(endpoint, user_id="alice-id"):
+    principal = Principal("operator-id", "Local Admin")
+    endpoints = multi_user_router.DefaultGrantEndpoints(multi_user_router.APIRouter())
+    if endpoint == "get":
+        return await multi_user_router.get_user_grants(user_id, principal)
+    if endpoint == "delete":
+        return await endpoints.reset_user_grant(user_id, principal)
+    if endpoint == "get-default":
+        return await endpoints.get_default_grant(principal)
+    payload = multi_user_router.GrantPayload(grant=grant(enabled_tools=["brainstorm"]))
+    if endpoint == "put-default":
+        return await endpoints.put_default_grant(payload, principal)
+    return await multi_user_router.put_user_grants(user_id, payload, principal)
+
+
 @pytest.mark.parametrize("endpoint", ["get", "put", "delete", "get-default", "put-default"])
-def test_grant_editor_checks_live_casdoor_management_before_provisioning(monkeypatch, endpoint):
-    calls = []
+@pytest.mark.parametrize("failure", [False, "http", "timeout"])
+def test_grant_editor_checks_live_casdoor_management_before_provisioning(server, endpoint, failure):
+    server.seed([permission("existing", "tool:reason", users=[SUBJECT])])
+    before = deepcopy(server.permissions)
+    server.fail_reads = failure
+    with pytest.raises(multi_user_router.HTTPException) as error:
+        asyncio.run(editor_route(endpoint))
+    assert error.value.status_code == 403
+    assert error.value.detail == "Casdoor management authorization denied"
+    assert server.permissions == before
+    assert server.user["groups"] == GROUPS
 
-    def respond(request):
-        operation = request.url.path.removeprefix("/api/")
-        calls.append(operation)
-        if operation == "get-user":
-            return httpx.Response(
-                200,
-                json={
-                    "status": "ok",
-                    "data": {
-                        "owner": "gradus",
-                        "id": "operator-id",
-                        "name": "operator",
-                        "isForbidden": False,
-                        "isDeleted": False,
-                    },
-                },
-            )
-        assert operation == "enforce"
-        assert json.loads(request.content) == ["gradus/operator", "system:*", "manage"]
-        return httpx.Response(200, json={"status": "ok", "data": [False]})
 
-    config = Config("http://casdoor.invalid", "gradus", "app", "client", "secret", MODEL)
-    client = CasdoorClient(
-        config,
-        transport=httpx.MockTransport(respond),
-        async_transport=httpx.MockTransport(respond),
+@pytest.mark.parametrize("endpoint", ["get", "put", "delete"])
+@pytest.mark.parametrize("user_id", ["no-such-id", "operator-id"])
+def test_refusal_does_not_tell_which_accounts_exist(server, endpoint, user_id):
+    with pytest.raises(multi_user_router.HTTPException) as error:
+        asyncio.run(editor_route(endpoint, user_id))
+    assert error.value.status_code == 403
+    assert error.value.detail == "Casdoor management authorization denied"
+
+
+@pytest.mark.parametrize("endpoint", ["get", "put", "delete", "get-default", "put-default"])
+def test_authorized_editor_receives_persisted_grant(server, endpoint):
+    management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
+    server.seed([management])
+    with account_context("operator-id"):
+        response = asyncio.run(editor_route(endpoint))
+    assert response["grant"]["user_id"] == (
+        "__default__" if endpoint.endswith("default") else "alice-id"
     )
-    backend = CasdoorBackend(client, account_reader=lambda _principal: "operator")
-
-    async def run_local_read(deadline, function, *args):
-        deadline.remaining()
-        return function(*args)
-
-    monkeypatch.setattr("deeptutor.access.casdoor_backend.LOCAL_READS.arun", run_local_read)
-    monkeypatch.setattr("deeptutor.access.entry._CASDOOR_BACKEND", backend)
-
-    def assignable(_user_id):
-        pytest.fail("provisioning must not be reached after Casdoor denial")
-
-    monkeypatch.setattr(multi_user_router, "_require_assignable_user", assignable)
-    editor_checks = []
-    original_editor_check = multi_user_router._require_casdoor_editor
-
-    async def record_editor_check(principal):
-        editor_checks.append(principal)
-        await original_editor_check(principal)
-
-    monkeypatch.setattr(multi_user_router, "_require_casdoor_editor", record_editor_check)
-    payload = Principal("operator-id", "Local Admin")
-
-    async def run_route():
-        try:
-            with pytest.raises(multi_user_router.HTTPException) as error:
-                if endpoint == "get":
-                    await multi_user_router.get_user_grants("alice-id", payload)
-                elif endpoint == "delete":
-                    await multi_user_router.DefaultGrantEndpoints(
-                        multi_user_router.APIRouter()
-                    ).reset_user_grant("alice-id", payload)
-                elif endpoint == "get-default":
-                    await multi_user_router.DefaultGrantEndpoints(
-                        multi_user_router.APIRouter()
-                    ).get_default_grant(payload)
-                elif endpoint == "put-default":
-                    await multi_user_router.DefaultGrantEndpoints(
-                        multi_user_router.APIRouter()
-                    ).put_default_grant(multi_user_router.GrantPayload(grant=grant()), payload)
-                else:
-                    await multi_user_router.put_user_grants(
-                        "alice-id",
-                        multi_user_router.GrantPayload(grant=grant()),
-                        payload,
-                    )
-            assert error.value.status_code == 403
-            assert calls == ["get-user", "enforce"]
-            assert editor_checks == [payload]
-        finally:
-            await client.aclose()
-            client.close()
-
-    asyncio.run(run_route())
+    assert response["grant"]["enabled_tools"] == (
+        ["brainstorm"] if endpoint in {"put", "put-default"} else []
+    )
+    assert management in server.permissions
+    if endpoint in {"put", "put-default"}:
+        assert any(row["resources"] == ["tool:brainstorm"] for row in server.permissions)
+    elif endpoint in {"get", "delete"}:
+        assert response["uses_default_grant"] is True
+        assert server.permissions == [management]
+    else:
+        assert response["configured"] is False
 
 
+def test_replacing_and_resetting_grants_preserves_other_accounts_and_libraries(server):
+    management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
+    other = permission(
+        "bob-library",
+        "knowledge_base:admin%3Akb%3Alibrary",
+        users=["gradus/bob"],
+        actions=("read", "use"),
+    )
+    server.seed([management, other])
+    principal = Principal("operator-id", "Operator")
+    with account_context("operator-id"):
+        for name in ("kb", "base"):
+            target = grant(knowledge_bases=[{"resource_id": "admin:kb:" + name}])
+            response = asyncio.run(
+                multi_user_router.put_user_grants(
+                    "alice-id", multi_user_router.GrantPayload(grant=target), principal
+                )
+            )
+            assert response == {"grant": target}
+            loaded = asyncio.run(editor_route("get"))
+            assert loaded["grant"]["knowledge_bases"] == target["knowledge_bases"]
+            assert loaded["uses_default_grant"] is False
+            assert other in server.permissions
+            assigned = [row for row in server.permissions if row.get("users") == [SUBJECT]]
+            assert {tuple(row["resources"]) for row in assigned} == {
+                ("system:grant-personal",),
+                ("knowledge_base:admin%3Akb%3A" + name,),
+            }
+        response = asyncio.run(editor_route("delete"))
+    assert response["uses_default_grant"] is True
+    assert response["grant"]["knowledge_bases"] == []
+    assert server.permissions == [management, other]
 
+
+def test_resetting_one_account_keeps_what_everyone_gets(server):
+    management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
+    default = permission("default-tool", "tool:reason", groups=["gradus/default-standard"])
+    server.seed([management, default])
+    with account_context("operator-id"):
+        asyncio.run(editor_route("put"))
+        assert len(server.permissions) > 2
+        asyncio.run(editor_route("delete"))
+    assert server.permissions == [management, default]
 
 
 @pytest.mark.parametrize(
@@ -839,78 +809,63 @@ def test_grant_editor_checks_live_casdoor_management_before_provisioning(monkeyp
     ],
 )
 def test_exec_override_uses_runtime_decision_client_not_provisioning(
-    monkeypatch, enabled, marker, expected
+    server, enabled, marker, expected
 ):
-    calls = []
-
-    def respond(request):
-        operation = request.url.path.removeprefix("/api/")
-        calls.append(operation)
-        if operation == "get-user":
-            return httpx.Response(
-                200,
-                json={
-                    "status": "ok",
-                    "data": {
-                        "owner": "gradus",
-                        "id": "alice-id",
-                        "name": "alice",
-                        "isForbidden": False,
-                        "isDeleted": False,
-                    },
-                },
-            )
-        if operation == "get-permissions":
-            assert request.url.params["value"] == SUBJECT
-            rows = [permission("marker", "system:exec-override", users=[SUBJECT])] if marker else []
-            return httpx.Response(200, json={"status": "ok", "data": rows, "data2": len(rows)})
-        assert operation == "batch-enforce"
-        resource = json.loads(request.content)[0][1]
-        assert resource in {"system:exec-enabled", "system:exec-default"}
-        return httpx.Response(
-            200,
-            json={
-                "status": "ok",
-                "data": [[enabled if resource == "system:exec-enabled" else False]],
-            },
-        )
-
-    client = CasdoorClient(
-        Config("http://casdoor.invalid", "gradus", "app", "client", "secret", MODEL),
-        transport=httpx.MockTransport(respond),
-    )
-    selected = CasdoorBackend(client, account_reader=lambda _principal: "alice")
-    principal = Principal("alice-id", "alice")
-    monkeypatch.setattr(casdoor_adapters, "current_principal", lambda: principal)
-    monkeypatch.setattr(
-        casdoor_grants,
-        "_writer",
-        lambda: pytest.fail("runtime exec decisions must not open provisioning"),
-    )
+    rows = []
+    if marker:
+        rows.append(permission("marker", "system:exec-override", users=[SUBJECT]))
+    if enabled:
+        rows.append(permission("exec", "system:exec-enabled", users=[SUBJECT]))
+    server.seed(rows)
+    server.runtime_only = True
+    client = CasdoorClient.from_env()
+    selected = CasdoorBackend(client)
     try:
-        assert casdoor_adapters.dispatch(
-            selected, "deeptutor.multi_user.tool_access", "exec_override", (), {}
-        ) == (True, expected)
-        assert calls == ["get-user", "get-permissions", "batch-enforce", "batch-enforce"]
+        with account_context("alice-id"):
+            assert casdoor_adapters.dispatch(
+                selected, "deeptutor.multi_user.tool_access", "exec_override", (), {}
+            ) == (True, expected)
+        assert server.permissions == rows
+        assert not any(
+            operation in {"add-permission", "delete-permission", "update-user"}
+            for operation, _ in server.calls
+        )
     finally:
         client.close()
 
 
-def test_read_error_denies_without_unrestricted_projection(monkeypatch):
-    server = GrantCasdoor()
-    server.fail_reads = True
-    monkeypatch.setattr(casdoor_grants, "_writer", lambda: writer(server))
-    monkeypatch.setattr(casdoor_grants, "_account", lambda _uid: ("alice", {"role": "user"}))
-    with pytest.raises(ProvisioningError):
+def test_an_account_without_its_own_setting_may_run_code_when_everyone_may(server):
+    everyone = ["gradus/default-standard"]
+    server.seed(
+        [
+            permission("default", "system:exec-default", groups=everyone),
+            permission("exec", "system:exec-enabled", groups=everyone),
+        ]
+    )
+    client = CasdoorClient.from_env()
+    try:
+        with account_context("alice-id"):
+            decision = casdoor_adapters.dispatch(
+                CasdoorBackend(client), "deeptutor.multi_user.tool_access", "exec_override", (), {}
+            )
+    finally:
+        client.close()
+    assert decision == (True, True)
+
+
+@pytest.mark.parametrize("failure", ["http", "timeout"])
+def test_read_error_denies_without_unrestricted_projection(server, failure):
+    server.seed([])
+    server.fail_reads = failure
+    with pytest.raises(ProvisioningError, match="Casdoor provisioning"):
         casdoor_grants.load_grant("alice-id")
+    assert server.permissions == []
 
 
-def test_facade_turns_permission_read_errors_into_forbidden(monkeypatch):
-    def fail(_user_id):
-        raise ProvisioningError("read failed")
-
-    monkeypatch.setattr(casdoor_grants, "load_grant", fail)
-    with pytest.raises(Forbidden):
+@pytest.mark.parametrize("failure", ["http", "timeout"])
+def test_facade_turns_permission_read_errors_into_forbidden(server, failure):
+    server.fail_reads = failure
+    with pytest.raises(Forbidden, match="Grant configuration unavailable"):
         casdoor_adapters.dispatch(
             object(),
             "deeptutor.multi_user.grants",

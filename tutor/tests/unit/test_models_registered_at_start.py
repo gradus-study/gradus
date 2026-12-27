@@ -40,6 +40,9 @@ def _experiment(**arm: Any) -> dict[str, Any]:
     ({}, {"default_writer": ""}, "default_writer=''"),
     ({}, {"tiers": {"planner": {"default": "gone"}}}, "tiers.planner.default='gone'"),
     ({}, {"tiers": {"writer": {"cs": {"standard": "gone"}}}}, "tiers.writer.cs.standard='gone'"),
+    ({}, {"tiers": {"writer": {"default": {"standard": REGISTERED, "complex": "gone"}}}},
+     "tiers.writer.default.complex='gone'"),
+    ({}, {"tiers": {"planner": {"standard": "gone"}}}, "tiers.planner.standard='gone'"),
     ({"writer_model": "homeless"}, {"models": [
         {"id": REGISTERED, "provider": "gomodel", "model": "m"},
         {"id": "homeless", "provider": "no-such-provider", "model": "m"}],
@@ -53,6 +56,34 @@ def test_an_unregistered_model_stops_the_start(tmp_path, valves, registry, setti
     assert str(tmp_path / "registry.json") in message and str(tmp_path / "valves.json") in message
     for private in ("synthetic-start-token", "synthetic-model-key", "private-account"):
         assert private not in message
+
+
+@pytest.mark.parametrize("broken, contents, error, message", [
+    ("valves.json", None, RuntimeError, "TM_VALVES_PATH is not a file"),
+    ("valves.json", "", json.JSONDecodeError, "Expecting value"),
+    ("valves.json", "{bad", json.JSONDecodeError, "Expecting property name"),
+    ("valves.json", "[]", RuntimeError, "must be a JSON object"),
+    ("registry.json", None, RuntimeError, "TM_MODEL_REGISTRY_PATH is not a file"),
+    ("registry.json", "", json.JSONDecodeError, "Expecting value"),
+    ("registry.json", "{bad", json.JSONDecodeError, "Expecting property name"),
+])
+def test_a_missing_or_unreadable_settings_file_stops_the_start(
+        tmp_path, broken, contents, error, message) -> None:
+    registry = (DEFAULT_RUNTIME_DIR / "model_registry.json").read_text(encoding="utf-8")
+    (tmp_path / "registry.json").write_text(registry, encoding="utf-8")
+    (tmp_path / "valves.json").write_text("{}", encoding="utf-8")
+    config = ServiceConfig.from_env({
+        "TM_SERVICE_TOKEN": "synthetic-start-token", "GOMODEL_API_KEY": "synthetic-model-key",
+        "TM_VALVES_PATH": str(tmp_path / "valves.json"),
+        "TM_MODEL_REGISTRY_PATH": str(tmp_path / "registry.json")})
+    create_app(config)
+    if contents is None:
+        (tmp_path / broken).unlink()
+    else:
+        (tmp_path / broken).write_text(contents, encoding="utf-8")
+
+    with pytest.raises(error, match=message):
+        create_app(config)
 
 
 def test_every_wrong_setting_is_named_at_once(tmp_path) -> None:

@@ -3,11 +3,7 @@ export type KnowledgeEngineGroup = "local" | "server" | "cloud";
 
 const CLOUD_ENGINE_IDS = new Set(["ima"]);
 const SERVER_ENGINE_IDS = new Set(["lightrag-server"]);
-const LOCAL_ENGINE_IDS = new Set([
-  "cheap_first",
-  "graphrag",
-  "lightrag",
-]);
+const LOCAL_ENGINE_IDS = new Set(["cheap_first"]);
 
 /**
  * Keep the Knowledge Center grouping stable for the built-in engines while
