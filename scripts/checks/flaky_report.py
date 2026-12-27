@@ -125,26 +125,41 @@ class Github:
         self.request_limit = request_limit
         self.request_count = 0
 
-    def api(self, path: str, *, output: bool = False) -> bytes | list[dict]:
+    def api(self, path: str, *, output: bool = False) -> bytes | dict:
         if self.request_count >= self.request_limit:
             raise RequestBudgetExceeded
         self.request_count += 1
         command = ["gh", "api", path]
-        if not output:
-            command += ["--paginate", "--slurp"]
         result = subprocess.run(command, check=True, capture_output=True)
         return result.stdout if output else json.loads(result.stdout)
 
     def runs(self, since: datetime) -> list[dict]:
         stamp = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        pages = self.api(
-            f"repos/{self.repository}/actions/workflows/ci.yml/runs?created=>={stamp}&per_page=100"
-        )
-        return [run for page in pages for run in page["workflow_runs"]]
+        runs = []
+        page = 1
+        while True:
+            response = self.api(
+                f"repos/{self.repository}/actions/workflows/ci.yml/runs?"
+                f"created=>={stamp}&page={page}&per_page=100"
+            )
+            page_runs = response["workflow_runs"]
+            runs.extend(page_runs)
+            if len(page_runs) < 100:
+                return runs
+            page += 1
 
-    def artifacts(self, run_id: int) -> list[dict]:
-        path = f"repos/{self.repository}/actions/runs/{run_id}/artifacts?per_page=100"
-        return [artifact for page in self.api(path) for artifact in page["artifacts"]]
+    def artifacts(self) -> list[dict]:
+        artifacts = []
+        page = 1
+        while True:
+            response = self.api(
+                f"repos/{self.repository}/actions/artifacts?page={page}&per_page=100"
+            )
+            page_artifacts = response["artifacts"]
+            artifacts.extend(page_artifacts)
+            if len(page_artifacts) < 100:
+                return artifacts
+            page += 1
 
     def artifact_zip(self, artifact_id: int) -> bytes | None:
         try:
@@ -157,7 +172,8 @@ class Github:
             raise
 
 
-def _eligible_runs(runs: list[dict]) -> list[dict]:
+def _eligible_runs(runs: list[dict], browser_run_ids: set[int] | None = None) -> list[dict]:
+    browser_run_ids = browser_run_ids or set()
     active = [
         run
         for run in runs
@@ -173,6 +189,7 @@ def _eligible_runs(runs: list[dict]) -> list[dict]:
         if commits[run["head_sha"]] > 1
         or int(run.get("run_attempt", 1)) > 1
         or run.get("conclusion") == "failure"
+        or int(run["id"]) in browser_run_ids
     ]
 
 
@@ -182,15 +199,39 @@ def collect(client: Github, since: datetime) -> Collection:
     expired_artifacts = 0
     incomplete = False
     try:
-        runs = _eligible_runs(client.runs(since))
+        all_runs = client.runs(since)
+        artifacts = client.artifacts()
     except RequestBudgetExceeded:
-        return Collection([], 0, 0, getattr(client, "request_count", 0), True)
+        return Collection([], 0, 0, client.request_count, True)
+
+    runs_by_id = {int(run["id"]): run for run in all_runs}
+    artifacts_by_run: dict[int, list[dict]] = defaultdict(list)
+    browser_run_ids = set()
+    for artifact in artifacts:
+        name = artifact.get("name", "")
+        workflow_run = artifact.get("workflow_run", {})
+        run_id = workflow_run.get("id")
+        if run_id is None or int(run_id) not in runs_by_id:
+            continue
+        run_id = int(run_id)
+        if workflow_run.get("head_sha") != runs_by_id[run_id]["head_sha"]:
+            continue
+        artifacts_by_run[run_id].append(artifact)
+        if name.startswith(f"{ARTIFACT_PREFIX}browser-"):
+            browser_run_ids.add(run_id)
+
+    diagnostic_run_ids = {int(run["id"]) for run in _eligible_runs(all_runs)}
+    runs = _eligible_runs(all_runs, browser_run_ids)
     try:
         for run in runs:
+            run_id = int(run["id"])
             found = False
-            for artifact in client.artifacts(int(run["id"])):
+            for artifact in artifacts_by_run[run_id]:
                 name = artifact.get("name", "")
                 if not name.startswith(ARTIFACT_PREFIX):
+                    continue
+                is_browser = name.startswith(f"{ARTIFACT_PREFIX}browser-")
+                if not is_browser and run_id not in diagnostic_run_ids:
                     continue
                 found = True
                 if artifact.get("expired"):
@@ -208,7 +249,7 @@ def collect(client: Github, since: datetime) -> Collection:
                             run["head_sha"],
                             test,
                             outcome,
-                            int(run["id"]),
+                            run_id,
                             attempt,
                             run.get("created_at", ""),
                             run["html_url"],
@@ -222,7 +263,7 @@ def collect(client: Github, since: datetime) -> Collection:
         sorted(observations, key=lambda item: (item.commit, item.created_at, item.attempt)),
         missing_runs,
         expired_artifacts,
-        getattr(client, "request_count", 0),
+        client.request_count,
         incomplete,
     )
 
@@ -263,7 +304,7 @@ def rank(observations: list[Observation]) -> list[FlakyRow]:
 
 def _previous_names(path: Path | None) -> set[str] | None:
     if path is None or not path.exists():
-        return set()
+        return None
     lines = path.read_text(encoding="utf-8").splitlines()
     if not any(line.startswith("| 测试 |") for line in lines):
         return None
@@ -285,6 +326,11 @@ def render(
     names = {row.test for row in rows}
     old_names = _previous_names(previous)
     comparable_names = old_names or set()
+    new_tests = (
+        "上周无可比数据"
+        if old_names is None
+        else ", ".join(sorted(names - comparable_names)) or "没有"
+    )
     comparison = (
         "**上周有、本周没有**：上周无可比数据"
         if old_names is None
@@ -295,7 +341,7 @@ def render(
         "",
         "来自最近 7 天 CI 结果；报告只供排查，不阻挡合入。",
         f"{missing_runs} 次运行没有结果产物，{expired_artifacts} 个产物已过期。",
-        f"本次用了 {api_requests} 次 API 请求。",
+        f"本次用了 {api_requests} 次 API 调用。",
         "请求数达到上限，结果不完整。" if incomplete else "",
         "跑过次数只统计已下载结果的运行。",
         "",
@@ -310,7 +356,7 @@ def render(
         )
     lines += [
         "",
-        f"**本周新出现**：{', '.join(sorted(names - comparable_names)) or '没有'}",
+        f"**本周新出现**：{new_tests}",
         comparison,
     ]
     return "\n".join(lines) + "\n"

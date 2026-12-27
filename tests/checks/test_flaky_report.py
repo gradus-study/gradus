@@ -73,7 +73,14 @@ def test_render_does_not_compare_with_a_failed_previous_report(tmp_path):
 
     report = render([FlakyRow("new test", 1, 1, 1, "url")], previous)
 
-    assert "**本周新出现**：new test" in report
+    assert "**本周新出现**：上周无可比数据" in report
+    assert "**上周有、本周没有**：上周无可比数据" in report
+
+
+def test_render_marks_new_tests_unavailable_without_a_previous_report():
+    report = render([FlakyRow("new test", 1, 1, 1, "url")])
+
+    assert "**本周新出现**：上周无可比数据" in report
     assert "**上周有、本周没有**：上周无可比数据" in report
 
 
@@ -82,6 +89,7 @@ def history(monkeypatch):
     class History:
         def __init__(self, repository):
             assert repository == "sample/project"
+            self.request_count = 0
 
         def runs(self, since):
             return [
@@ -100,18 +108,50 @@ def history(monkeypatch):
                 {"id": 3, "head_sha": "def", "html_url": "https://run/3"},
             ]
 
-        def artifacts(self, run_id):
-            if run_id == 3:
-                return []
-            if run_id == 2:
-                return [{"id": 3, "name": "test-results-backend", "expired": False}]
+        def artifacts(self):
             return [
-                {"id": 1, "name": "test-results-backend-attempt-1"},
-                {"id": 2, "name": "test-results-backend-attempt-2"},
-                {"id": 4, "name": "test-results-browser-attempt-1"},
-                {"id": 5, "name": "test-results-expired", "expired": True},
-                {"id": 6, "name": "test-results-deleted"},
-                {"id": 7, "name": "diff-coverage"},
+                {
+                    "id": 1,
+                    "name": "test-results-backend-attempt-1",
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 2,
+                    "name": "test-results-backend-attempt-2",
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 3,
+                    "name": "test-results-backend",
+                    "expired": False,
+                    "workflow_run": {"id": 2, "head_sha": "abc"},
+                },
+                {
+                    "id": 4,
+                    "name": "test-results-browser-attempt-1",
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 5,
+                    "name": "test-results-expired",
+                    "expired": True,
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 6,
+                    "name": "test-results-deleted",
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 7,
+                    "name": "diff-coverage",
+                    "workflow_run": {"id": 1, "head_sha": "abc"},
+                },
+                {
+                    "id": 8,
+                    "name": "test-results-browser-stale",
+                    "workflow_run": {"id": 1, "head_sha": "wrong"},
+                },
             ]
 
         def artifact_zip(self, artifact_id):
@@ -181,40 +221,80 @@ def test_collect_compares_attempts_and_separate_runs_and_preserves_browser_flaky
     assert rank(cross_run)[0].unstable == 1
 
 
-def test_collect_does_not_download_a_single_successful_run():
+def test_collect_includes_browser_flaky_in_a_single_successful_run():
     class SingleRun:
+        request_count = 0
+
         def runs(self, since):
             return [
                 {
                     "id": 1,
                     "head_sha": "only",
+                    "html_url": "https://run/1",
+                    "created_at": "2026-12-01",
                     "status": "completed",
                     "conclusion": "success",
                     "run_attempt": 1,
                 }
             ]
 
-        def artifacts(self, run_id):
-            raise AssertionError("a single successful run must not download artifacts")
+        def artifacts(self):
+            return [
+                {
+                    "id": 11,
+                    "name": "test-results-browser-0-1-attempt-1",
+                    "workflow_run": {"id": 1, "head_sha": "only"},
+                },
+                {
+                    "id": 12,
+                    "name": "test-results-backend-0-1-attempt-1",
+                    "workflow_run": {"id": 1, "head_sha": "only"},
+                },
+            ]
+
+        def artifact_zip(self, artifact_id):
+            assert artifact_id == 11, "single-run non-browser artifacts stay filtered"
+            payload = {
+                "suites": [
+                    {
+                        "specs": [
+                            {
+                                "file": "a.spec.ts",
+                                "title": "opens",
+                                "tests": [{"status": "flaky", "projectName": "chromium"}],
+                            }
+                        ]
+                    }
+                ]
+            }
+            return _zip("results.json", json.dumps(payload).encode())
 
     collection = flaky_report.collect(
         SingleRun(), datetime(2026, 12, 1, tzinfo=timezone.utc)
     )
 
-    assert collection.observations == []
+    [row] = rank(collection.observations)
+    assert (row.test, row.unstable, row.runs, row.failures) == (
+        "a.spec.ts › opens [chromium]",
+        1,
+        1,
+        1,
+    )
     assert collection.missing_runs == 0
 
 
 def test_collect_skips_cancelled_and_skipped_runs():
     class IgnoredRuns:
+        request_count = 0
+
         def runs(self, since):
             return [
                 {"id": 1, "head_sha": "cancelled", "conclusion": "cancelled"},
                 {"id": 2, "head_sha": "skipped", "conclusion": "skipped"},
             ]
 
-        def artifacts(self, run_id):
-            raise AssertionError("cancelled and skipped runs must be ignored")
+        def artifacts(self):
+            return []
 
     collection = flaky_report.collect(
         IgnoredRuns(), datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -227,7 +307,7 @@ def test_collect_skips_cancelled_and_skipped_runs():
 def test_render_explains_when_the_api_request_budget_is_exhausted():
     report = render([], api_requests=600, incomplete=True)
 
-    assert "本次用了 600 次 API 请求" in report
+    assert "本次用了 600 次 API 调用" in report
     assert "请求数达到上限，结果不完整" in report
 
 
@@ -235,27 +315,23 @@ def test_collect_stops_before_the_request_after_the_budget(monkeypatch):
     def api(command, **kwargs):
         path = command[2]
         if "/workflows/ci.yml/runs?" in path:
-            pages = [
-                {
-                    "workflow_runs": [
-                        {
-                            "id": 1,
-                            "head_sha": "same",
-                            "status": "completed",
-                            "conclusion": "success",
-                        },
-                        {
-                            "id": 2,
-                            "head_sha": "same",
-                            "status": "completed",
-                            "conclusion": "success",
-                        },
-                    ]
-                }
-            ]
+            response = {
+                "workflow_runs": [
+                    {"id": 1, "head_sha": "same", "conclusion": "success"},
+                    {"id": 2, "head_sha": "same", "conclusion": "success"},
+                ]
+            }
         else:
-            pages = [{"artifacts": [{"id": 10, "name": "test-results-backend"}]}]
-        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(pages).encode())
+            response = {
+                "artifacts": [
+                    {
+                        "id": 10,
+                        "name": "test-results-backend",
+                        "workflow_run": {"id": 1, "head_sha": "same"},
+                    }
+                ]
+            }
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(response).encode())
 
     monkeypatch.setattr(subprocess, "run", api)
     collection = flaky_report.collect(
@@ -265,6 +341,44 @@ def test_collect_stops_before_the_request_after_the_budget(monkeypatch):
 
     assert collection.incomplete is True
     assert collection.api_requests == 2
+
+
+def test_collect_counts_diagnostic_runs_without_matching_artifacts():
+    class MissingArtifacts:
+        request_count = 0
+
+        def runs(self, since):
+            return [
+                {"id": run_id, "head_sha": "same", "conclusion": "success"}
+                for run_id in (1, 2)
+            ]
+
+        def artifacts(self):
+            return []
+
+    collection = flaky_report.collect(
+        MissingArtifacts(), datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+
+    assert collection.missing_runs == 2
+
+
+def test_collect_stops_before_artifact_listing_when_budget_is_exhausted(monkeypatch):
+    def api(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout=json.dumps({"workflow_runs": []}).encode(),
+        )
+
+    monkeypatch.setattr(subprocess, "run", api)
+    collection = flaky_report.collect(
+        flaky_report.Github("sample/project", request_limit=1),
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+
+    assert collection.incomplete is True
+    assert collection.api_requests == 1
 
 
 def test_main_writes_report_and_appends_summary(history, tmp_path, capsys):
@@ -354,26 +468,46 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
             assert command == ["gh", "api", path]
             blob = _zip("junit.xml", b'<testsuite><testcase name="works" /></testsuite>')
             return subprocess.CompletedProcess(command, 0, stdout=blob)
-        assert command[-2:] == ["--paginate", "--slurp"]
+        assert command == ["gh", "api", path]
         if "/workflows/ci.yml/runs?" in path:
-            assert path == (
-                "repos/sample/project/actions/workflows/ci.yml/runs?"
-                "created=>=2026-12-01T00:00:00Z&per_page=100"
+            page_num = int(path.split("page=")[1].split("&")[0])
+            page_runs = (
+                [
+                    {
+                        "id": n,
+                        "head_sha": "abc" if n in {1, 2} else f"sha-{n}",
+                        "html_url": f"https://run/{n}",
+                    }
+                    for n in range(1, 101)
+                ]
+                if page_num == 1
+                else [{"id": 101, "head_sha": "sha-101", "html_url": "https://run/101"}]
             )
-            pages = [
-                {"workflow_runs": [{"id": n, "head_sha": "abc", "html_url": f"https://run/{n}"}]}
-                for n in (1, 2)
-            ]
+            response = {"workflow_runs": page_runs}
         else:
-            assert path in [
-                "repos/sample/project/actions/runs/1/artifacts?per_page=100",
-                "repos/sample/project/actions/runs/2/artifacts?per_page=100",
-            ]
-            pages = [
-                {"artifacts": []},
-                {"artifacts": [{"id": 10, "name": "test-results-backend-attempt-1"}]},
-            ]
-        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(pages).encode())
+            page_num = int(path.split("page=")[1].split("&")[0])
+            page_artifacts = (
+                [
+                    {
+                        "id": n,
+                        "name": "test-results-backend-attempt-1",
+                        "workflow_run": {"id": 1, "head_sha": "abc"},
+                    }
+                    if n == 10
+                    else {"id": n, "name": "irrelevant"}
+                    for n in range(1, 101)
+                ]
+                if page_num == 1
+                else [
+                    {
+                        "id": 101,
+                        "name": "test-results-backend-attempt-1",
+                        "workflow_run": {"id": 2, "head_sha": "abc"},
+                    }
+                ]
+            )
+            response = {"artifacts": page_artifacts}
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(response).encode())
 
     monkeypatch.setattr(subprocess, "run", api)
     collection = flaky_report.collect(
@@ -385,6 +519,7 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
         (1, "junit.xml › works", "passed"),
         (2, "junit.xml › works", "passed"),
     ]
+    assert collection.api_requests == 6
 
 
 @pytest.mark.parametrize("status", [404, 410, 403, 500])
@@ -430,8 +565,14 @@ def test_rank_does_not_compare_different_commits_or_pass_before_failure():
 
 def test_cli_exits_successfully_with_an_empty_history(monkeypatch, capsys):
     def empty_runs(command, **kwargs):
-        assert "/actions/workflows/ci.yml/runs?" in command[2]
-        return subprocess.CompletedProcess(command, 0, stdout=b"[]")
+        response = (
+            {"artifacts": []}
+            if "/actions/artifacts?" in command[2]
+            else {"workflow_runs": []}
+        )
+        return subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps(response).encode()
+        )
 
     monkeypatch.setattr(subprocess, "run", empty_runs)
     monkeypatch.setattr(sys, "argv", ["flaky_report.py", "--repo", "sample/project"])
@@ -440,4 +581,4 @@ def test_cli_exits_successfully_with_an_empty_history(monkeypatch, capsys):
     assert exit_status.value.code == 0
     report = capsys.readouterr().out
     assert "0 次运行没有结果产物，0 个产物已过期" in report
-    assert "**本周新出现**：没有" in report
+    assert "**本周新出现**：上周无可比数据" in report
