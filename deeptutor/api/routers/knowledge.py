@@ -3068,7 +3068,7 @@ async def get_knowledge_base_details(kb_name: str):
         raise
     except ValueError:
         raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
-    except Exception as e:
+    except Exception:
         logger.exception("Error reading KB '%s'", kb_name)
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
@@ -5267,7 +5267,7 @@ async def get_progress(kb_name: str):
         return KbRecordView.for_resource(resource).progress(progress)
     except (HTTPException, AccessError):
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Error reading progress for KB '%s'", kb_name)
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
@@ -5282,7 +5282,7 @@ async def clear_progress(kb_name: str):
         return {"status": "success", "message": f"Progress cleared for {kb_name}"}
     except (HTTPException, AccessError):
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Error clearing progress for KB '%s'", kb_name)
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 

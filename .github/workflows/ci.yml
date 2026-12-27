@@ -182,9 +182,10 @@ jobs:
           'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
           'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
+  # backend covers scripts/; tutor covers the tutor service, which the backend filter leaves out.
   lint:
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.backend == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.tutor == 'true')
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -193,7 +194,7 @@ jobs:
       - name: Ruff (config in pyproject.toml)
         run: |
           pip install ruff==0.17.3
-          ruff check deeptutor/
+          ruff check deeptutor tutor scripts
 
   backend:
     needs: changes
