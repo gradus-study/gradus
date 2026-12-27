@@ -624,7 +624,10 @@ def test_failed_search_does_not_prevent_plan(exception):
     assert dp.SEARCH_FAILED in str(gateway.calls[-1])
 
 
-def test_search_timeout_reserves_submission_budget():
+def test_search_timeout_reserves_submission_time_before_the_limit(monkeypatch):
+    # Without time for waiting on tools, the run's limit is its budget.
+    monkeypatch.setattr(dp, "TOOL_WAIT_SECONDS", 0.0)
+
     async def search(request):
         await asyncio.sleep(2)
 
@@ -961,7 +964,9 @@ def test_calls_made_together_bring_the_page_once(calls, given):
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, TimeoutError, "no_time", "unusable", "known"])
-def test_the_page_also_comes_with_a_search_that_brings_nothing(failure):
+def test_the_page_also_comes_with_a_search_that_brings_nothing(failure, monkeypatch):
+    monkeypatch.setattr(dp, "TOOL_WAIT_SECONDS", 0.0)
+
     async def search(request):
         if isinstance(failure, type):
             raise failure("synthetic")
@@ -995,3 +1000,119 @@ def test_the_fixed_part_of_a_planner_request_fits_its_reserve():
     fixed = (TokenEstimate.of(PROMPTS.get(dp.SYSTEM_ASSET)) + TokenEstimate.of(PROMPTS.get(dp.INDEX_ASSET))
              + TokenEstimate.of(json.dumps(tools)) + pages.pop("T6") + sum(sorted(pages.values())[-2:]))
     assert fixed <= ContextBudget.PROMPT_RESERVE_TOKENS
+
+
+# ── time: the budget is the models', tools wait beside it ─────────────────────────────
+
+
+def searched(name):
+    return {"sources": f'<sources><source id="1">[公共参考书，不是学生的课本] {name}</source></sources>'}
+
+
+def output_order(gateway):
+    """The call ids of the tool results in the last request, in the order they are given."""
+    return [row["call_id"] for row in gateway.calls[-1][1][3] if row.get("type") == "function_call_output"]
+
+
+def test_waiting_for_a_search_does_not_spend_the_planner_budget(monkeypatch):
+    monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.0)
+
+    async def search(request):
+        await asyncio.sleep(0.8)
+        return searched("slow fact")
+
+    gateway = FakeGateway([search_call(), responses_call(GOOD)])
+    result = run(gateway, search=search, budget_seconds=0.5)
+    assert isinstance(result, dp.PlannerResult) and result.completed_after == ""
+    assert "slow fact" in tool_results(gateway)["search_1"]["sources"]
+    assert result.latency_seconds >= 0.8 and 0.8 <= result.tool_wait_seconds < result.latency_seconds
+
+
+def test_the_searches_of_one_reply_wait_together():
+    started = []
+    both = asyncio.Event()
+
+    async def search(request):
+        started.append(request.content)
+        if len(started) == 2:
+            both.set()
+        # Run one after another, the first would wait here for the second until its time ran out.
+        await asyncio.wait_for(both.wait(), 2)
+        return searched(request.content)
+
+    other = {**SEARCH_REQUEST, "content": "another passage"}
+    gateway = FakeGateway([together(search_call(call_id="s1"), search_call(other, call_id="s2")),
+                           responses_call(GOOD)])
+    assert isinstance(run(gateway, search=search), dp.PlannerResult)
+    results = tool_results(gateway)
+    assert SEARCH_REQUEST["content"] in results["s1"]["sources"]
+    assert "another passage" in results["s2"]["sources"]
+
+
+def test_results_come_back_in_the_order_of_the_calls_whichever_ends_first():
+    async def search(request):
+        await asyncio.sleep(0.3 if request.content.startswith("slow") else 0.01)
+        return searched(request.content)
+
+    slow = {**SEARCH_REQUEST, "content": "slow passage"}
+    fast = {**SEARCH_REQUEST, "content": "fast passage"}
+    gateway = FakeGateway([together(search_call(slow, call_id="s1"), search_call(fast, call_id="s2")),
+                           responses_call(GOOD)])
+    run(gateway, search=search)
+    results = tool_results(gateway)
+    assert output_order(gateway) == ["s1", "s2"]
+    assert "slow passage" in results["s1"]["sources"] and "fast passage" in results["s2"]["sources"]
+    # The page goes with the first search called, not the first to end.
+    assert results["s1"]["wiki_page"]["id"] == "T6" and "wiki_page" not in results["s2"]
+
+
+def test_a_failed_search_leaves_the_other_of_its_reply_its_result():
+    async def search(request):
+        if request.content.startswith("broken"):
+            raise RuntimeError("synthetic")
+        await asyncio.sleep(0.05)
+        return searched(request.content)
+
+    broken = {**SEARCH_REQUEST, "content": "broken passage"}
+    gateway = FakeGateway([together(search_call(broken, call_id="s1"), search_call(call_id="s2")),
+                           responses_call(GOOD)])
+    assert isinstance(run(gateway, search=search), dp.PlannerResult)
+    results = tool_results(gateway)
+    assert results["s1"]["error"] == dp.SEARCH_FAILED
+    assert SEARCH_REQUEST["content"] in results["s2"]["sources"]
+
+
+def test_a_contract_mismatch_in_one_search_stops_the_other():
+    from tm.host.ports import BridgeFatalError
+
+    stopped = []
+
+    async def search(request):
+        if request.content.startswith("broken"):
+            raise BridgeFatalError("unsupported_schema_version")
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            stopped.append(request.content)
+            raise
+
+    broken = {**SEARCH_REQUEST, "content": "broken passage"}
+    gateway = FakeGateway([together(search_call(call_id="s1"), search_call(broken, call_id="s2"))])
+    with pytest.raises(BridgeFatalError, match="unsupported_schema_version"):
+        run(gateway, search=search)
+    assert stopped == [SEARCH_REQUEST["content"]]
+
+
+def test_tools_that_wait_past_their_allowance_still_end_the_run_on_time(monkeypatch):
+    monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.0)
+    monkeypatch.setattr(dp, "TOOL_WAIT_SECONDS", 0.2)
+
+    async def search(request):
+        await asyncio.sleep(5)
+
+    gateway = FakeGateway([search_call(), responses_call(GOOD)])
+    result = run(gateway, search=search, budget_seconds=0.3)
+    assert isinstance(result, dp.PlannerFailure)
+    assert (result.reason, result.detail) == ("timeout", "out_of_time")
+    assert result.latency_seconds < 1.0 and result.tool_wait_seconds == 0.2
+    assert len(gateway.calls) == 1
