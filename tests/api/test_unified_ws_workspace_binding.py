@@ -36,14 +36,14 @@ async def test_start_turn_preserves_workspace_and_parent_field_presence(monkeypa
             self.incoming = iter(
                 [
                     {
-                        "protocol_version": "8.0",
+                        "protocol_version": "9.0",
                         "type": "start_turn",
                         "content": "continue",
                         "session_id": "chat",
                         **binding,
                     },
                     {
-                        "protocol_version": "8.0",
+                        "protocol_version": "9.0",
                         "type": "start_turn",
                         "content": "edit root",
                         "session_id": "chat",

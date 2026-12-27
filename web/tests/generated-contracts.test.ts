@@ -6,7 +6,7 @@ import test from "node:test";
 
 const generatedRoot = path.resolve(process.cwd(), "contracts", "generated");
 
-test("generated turn protocol covers the complete v8 lifecycle", () => {
+test("generated turn protocol covers the complete v9 lifecycle", () => {
   const source = fs.readFileSync(
     path.join(generatedRoot, "turn-protocol.ts"),
     "utf8",

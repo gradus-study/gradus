@@ -1,5 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Canonical v8 wire models for the browser turn protocol."""
+"""Canonical v9 wire models for the browser turn protocol."""
 
 from __future__ import annotations
 
