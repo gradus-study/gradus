@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
-from deeptutor.capabilities.mastery import MASTERY_TOOL_NAMES
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
@@ -239,22 +238,15 @@ class _TrackingAskUserTool(BaseTool):
 
 @pytest.fixture(autouse=True)
 def registered_test_tools():
-    """Temporarily register offline tools without replacing tool selection."""
+    """The web search answers offline, and the real ``ask_user`` tool notes its calls."""
     registry = get_tool_registry()
-    names = ("web_search", *MASTERY_TOOL_NAMES)
-    previous = {name: registry.get(name) for name in names}
+    previous = {name: registry.get(name) for name in ("web_search", "ask_user")}
     registry.executed = []
-    for name in names:
-        registry.register(_LoopTestTool(name, registry=registry))
-    previous_ask_user = registry.get("ask_user")
+    registry.register(_LoopTestTool("web_search", registry=registry))
     registry.register(_TrackingAskUserTool(registry))
     try:
         yield registry
     finally:
-        if previous_ask_user is None:
-            registry.unregister("ask_user")
-        else:
-            registry.register(previous_ask_user)
         for name, tool in previous.items():
             if tool is None:
                 registry.unregister(name)

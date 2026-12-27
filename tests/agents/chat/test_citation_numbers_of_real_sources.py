@@ -325,7 +325,7 @@ async def test_a_later_library_keeps_the_footnotes_of_its_source_text(
 
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
+    raises=pytest.fail.Exception,
     reason="_emitted_row_markers takes a line of the passage that opens with the next number for the "
     "next row, so the learner's [4] leads to another book than the one the model quoted",
 )
@@ -341,8 +341,11 @@ async def test_a_page_of_references_does_not_take_the_number_of_the_next_row(
     rows = await ask(model, monkeypatch, "seed-a", "seed-b")
 
     assert [row["n"] for row in rows] == [1, 2, 3, 4]
-    assert "[2] Strang, Linear Algebra" in model.seed()
-    assert number_shown_for(model.seed(), "SEED-B2") == 4
+    seed = model.seed()
+    assert "Strang, Linear Algebra" in seed
+    number = number_shown_for(seed, "SEED-B2")
+    if number != 4 or "[2] Strang, Linear Algebra" not in seed:
+        pytest.fail(f"the model reads [{number}] for the row that the learner sees as 4")
 
 
 @pytest.mark.asyncio

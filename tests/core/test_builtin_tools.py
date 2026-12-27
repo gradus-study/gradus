@@ -254,7 +254,6 @@ async def test_brainstorm_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPa
 @pytest.mark.asyncio
 async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers) -> None:
     servers.lightrag("demo-kb", "grounded answer", "book.pdf", search_mode="naive")
-    servers.ima("ima-kb", ("Chapter 3", "tensors"), ("tensor", "rank"))
 
     result = await RAGTool().execute(
         query="what is a tensor",
@@ -262,14 +261,21 @@ async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers)
         mode="hybrid",
         only_need_context=True,
     )
-    first_only = await RAGTool().execute(query="what is a tensor", kb_name="ima-kb", top_k=1)
 
     assert result.content == "grounded answer"
     assert result.metadata["provider"] == "lightrag-server"
     assert servers.lightrag_requests == [
         {"query": "what is a tensor", "mode": "hybrid", "only_need_context": True}
     ]
-    assert [row["title"] for row in first_only.sources] == ["Chapter 3"]
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_forwards_the_number_of_passages(servers: OutsideServers) -> None:
+    servers.ima("ima-kb", ("Chapter 3", "tensors"), ("tensor", "rank"))
+
+    result = await RAGTool().execute(query="what is a tensor", kb_name="ima-kb", top_k=1)
+
+    assert [row["title"] for row in result.sources] == ["Chapter 3"]
 
 
 @pytest.mark.asyncio
@@ -283,7 +289,9 @@ async def test_rag_tool_cites_retrieved_sources(servers: OutsideServers) -> None
     assert [s["chunk_id"] for s in result.sources] == ["demo-kb-0", "demo-kb-1"]
     assert [s["title"] for s in result.sources] == ["Chapter 3", "tensor"]
     assert all(s["type"] == "rag" and s["kb_name"] == "demo-kb" for s in result.sources)
-    assert ["…tensors…" in result.sources[0]["content"], "…rank…" in result.content] == [True] * 2
+    assert "…tensors…" in result.sources[0]["content"]
+    assert "…rank…" in result.sources[1]["content"]
+    assert "…tensors…" in result.content and "…rank…" in result.content
 
 
 @pytest.mark.asyncio
@@ -344,9 +352,7 @@ async def test_rag_tool_preserves_ima_failure_message_without_claiming_a_source(
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_does_not_report_reindex_required_as_no_matches(
-    libraries, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_rag_tool_does_not_report_reindex_required_as_no_matches(libraries) -> None:
     libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
@@ -357,16 +363,24 @@ async def test_rag_tool_does_not_report_reindex_required_as_no_matches(
     assert result.success is False
     assert result.public_result["content"] == t("tool.library_needs_reindex")
 
+
+@pytest.mark.asyncio
+async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
+    libraries, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
+
     async def search(self, query: str, **_kwargs: Any) -> dict[str, Any]:
         return {"answer": "", "content": "", "sources": [], "needs_reindex": True}
 
     # Every engine of today says something itself, so an engine that does not is made up here.
     monkeypatch.setattr(CheapFirstPipeline, "search", search)
-    silent = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 
-    assert silent.content == "Knowledge base 'demo-kb' needs reindexing before it can be searched."
-    assert silent.sources == []
-    assert silent.success is False
+    result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
+
+    assert result.content == "Knowledge base 'demo-kb' needs reindexing before it can be searched."
+    assert result.sources == []
+    assert result.success is False
 
 
 @pytest.mark.asyncio
@@ -568,7 +582,7 @@ async def test_paper_search_tool_formats_papers(
     result = await PaperSearchToolWrapper().execute(query="graph learning", years_limit=None)
 
     [(server, asked)] = servers.asked
-    assert server == "arxiv" and "graph" in asked and "learning" in asked
+    assert (server, asked) == ("arxiv", "graph learning")
     assert result.content == (
         "**Graph Learning 101** (2024)\nAuthors: Ada, Grace\narXiv: 2401.05678\n"
         "URL: https://arxiv.org/abs/2401.05678v2\nAbstract: A compact abstract.\n"

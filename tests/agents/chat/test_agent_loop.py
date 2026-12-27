@@ -39,17 +39,6 @@ from tests._support.agent_loop import (  # noqa: F401 - fixtures, and helpers fo
 pytestmark = pytest.mark.real_llm_resolver
 
 
-def _usage_only_chunk(*, prompt: int, completion: int, total: int) -> SimpleNamespace:
-    return SimpleNamespace(
-        choices=[],
-        usage=SimpleNamespace(
-            prompt_tokens=prompt,
-            completion_tokens=completion,
-            total_tokens=total,
-        ),
-    )
-
-
 @pytest.mark.asyncio
 async def test_multi_chunk_usage_counts_as_one_call(
     monkeypatch: pytest.MonkeyPatch,
@@ -66,7 +55,7 @@ async def test_multi_chunk_usage_counts_as_one_call(
                 _llm_chunk(content="Hello", usage=usage_partial),
                 _llm_chunk(content=" world", usage=usage_partial),
                 _llm_chunk(content=".", finish_reason="stop", usage=usage_partial),
-                _usage_only_chunk(prompt=100, completion=5, total=105),
+                SimpleNamespace(choices=[], usage=usage_final),
             ]
         ]
     )
@@ -184,37 +173,22 @@ async def test_tool_batch_limit_preserves_all_call_results(
     assert _result(events).metadata["response"] == "Answer after tools."
 
 
-def _tool_round_scenario():
-    client = _ScriptedChatClient(
-        [
-            # Round 1: preamble (narration) text + a tool call.
-            [
-                _llm_chunk(content="Searching.", reasoning_content="round one private reasoning"),
-                _llm_chunk(
-                    tool_calls=[
-                        {
-                            "id": "call-1",
-                            "name": "web_search",
-                            "arguments": json.dumps({"query": "Fourier transform"}),
-                        }
-                    ]
-                ),
-            ],
-            # Round 2: the model sees the tool result in-protocol and finishes
-            # by replying without tool calls.
-            [_llm_chunk(content="Found what was needed.", reasoning_content="final reasoning")],
-        ]
-    )
-    pipeline = AgenticChatPipeline(language="en")
-    return client, pipeline
-
-
 @pytest.mark.asyncio
 async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
     """A tool round (narration text + a tool call) is followed by a tool-less
     finish round whose text is the answer — two LLM calls, no respond pass."""
     registry = get_tool_registry()
-    client, pipeline = _tool_round_scenario()
+    query = {"id": "call-1", "name": "web_search", "arguments": '{"query": "Fourier transform"}'}
+    client = _ScriptedChatClient(
+        [
+            [
+                _llm_chunk(content="Searching.", reasoning_content="round one private reasoning"),
+                _llm_chunk(tool_calls=[query]),
+            ],
+            [_llm_chunk(content="Found what was needed.", reasoning_content="final reasoning")],
+        ]
+    )
+    pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
