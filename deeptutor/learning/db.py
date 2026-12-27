@@ -245,11 +245,7 @@ class LearningDatabase:
                     """
                 )
                 self._converge_single_membership(conn)
-                from deeptutor.learning.course_schema import CourseSchema
-
                 CourseSchema.ensure(conn)
-                from deeptutor.learning.learning_data_schema import LearningDataSchema
-
                 # Teaching-data tables, the effective-event view and the turn-record counters.
                 LearningDataSchema.ensure(conn)
                 self._point_learning_schema(conn)
