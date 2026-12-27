@@ -283,6 +283,18 @@ def registered_test_tools():
 
 
 @pytest.fixture(autouse=True)
+def no_sandbox(monkeypatch: pytest.MonkeyPatch):
+    """The same tool list on every machine: running code needs a sandbox, and this one is down."""
+    from deeptutor.services.sandbox import reset_sandbox_service
+    from deeptutor.services.sandbox.config import RUNNER_URL_ENV
+
+    monkeypatch.setenv(RUNNER_URL_ENV, "http://127.0.0.1:9")
+    reset_sandbox_service()
+    yield
+    reset_sandbox_service()
+
+
+@pytest.fixture(autouse=True)
 def loop_libraries(casdoor_kbs):
     casdoor_kbs("kb-a", "kb-b")
 
