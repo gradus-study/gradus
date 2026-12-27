@@ -9,10 +9,9 @@
 # Runtime data (knowledge bases, partner workspaces, memory, etc.)
 data/
 /multi-user/
-# docs/ holds the current rules, the domain map, the developer site, the three guides and open task sheets; anything else there is a local note.
+# docs/ holds the current rules, the domain map, the developer site and the three guides; anything else there is a local note.
 /docs/*
 !/docs/rules/
-!/docs/tasks/
 !/docs/domain/
 !/docs/site/
 !/docs/architecture.md
@@ -41,8 +40,6 @@ data/
 *.out
 *.synctex.gz
 *.pdf
-!tests/fixtures/lightrag_bridge/original.pdf
-!tests/fixtures/lightrag_bridge/mineru-v2-current/*_origin.pdf
 
 # ============================================
 # Python Related
