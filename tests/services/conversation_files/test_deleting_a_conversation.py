@@ -61,12 +61,12 @@ def searched(conversation: Conversation) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_only_what_belongs_to_the_deleted_conversation_goes(pages, recognition):
+async def test_only_what_belongs_to_the_deleted_conversation_goes(pages, recognition, tmp_path):
     course = await Course.create(pages, "Signals", ["first", "second", "quizzed"])
     deleted, other = await study(course, "first"), await study(course, "second")
     quiz(deleted, course, "graded", "B")
     quiz(deleted, course, "unanswered")
-    mastery = course.mastery()
+    mastery, tables = course.mastery(), tables_naming(tmp_path, other.id)
     assert course.explained("first", "second") == {"first": "taught", "second": "taught"}
     assert searched(deleted) == searched(other) == {"doc"} and mastery["quizzed"] > 0
     assert recognitions(pages.account_id) == 2
@@ -94,6 +94,21 @@ async def test_only_what_belongs_to_the_deleted_conversation_goes(pages, recogni
     assert (await pages.ok("GET", f"/courses/sessions/{other.id}"))["course"][
         "course_id"
     ] == course.id
+    assert tables_naming(tmp_path, other.id) == tables
+
+
+@pytest.mark.asyncio
+async def test_a_question_of_another_conversation_still_waits_for_its_answer(pages):
+    course = await Course.create(pages, "Signals", ["first"])
+    deleted, other = await course.conversation(), await course.conversation()
+    course.pose(deleted, "turn", "graded", "first")
+    course.answer(deleted, "turn", "graded", "B")
+    course.pose(other, "turn", "waiting", "first")
+    before = course.questions()
+
+    await pages.ok("DELETE", f"/sessions/{deleted}")
+
+    assert before == course.questions() == {"graded": "graded", "waiting": "registered"}
 
 
 def tables_naming(folder: Path, text: str) -> set[str]:
@@ -143,6 +158,27 @@ async def test_a_deleted_conversation_is_named_only_by_results_and_marks(
     }
     assert tables_naming(tmp_path, conversation.id) == marks | results
     assert [path for path in tmp_path.rglob("*") if conversation.id in path.name] == []
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    strict=True,
+    reason="The events of the learning records keep the words of a deleted conversation.",
+)
+@pytest.mark.asyncio
+async def test_no_words_of_a_deleted_conversation_are_kept(pages, tmp_path):
+    course = await Course.create(pages, "Signals", ["first"])
+    session_id = await course.conversation()
+    course.explain(session_id, "turn", "first")
+    words = ("A question was asked", "A fact was explained")
+    if not all(tables_naming(tmp_path, text) for text in words):
+        raise RuntimeError("the words were never kept")
+
+    await pages.ok("DELETE", f"/sessions/{session_id}")
+
+    assert {text: tables_naming(tmp_path, text) for text in words} == {
+        text: set() for text in words
+    }
 
 
 @pytest.mark.asyncio
