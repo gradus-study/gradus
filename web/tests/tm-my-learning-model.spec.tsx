@@ -3,7 +3,7 @@
  * The learning model's course summaries, current sections, and conversation selection.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { ACADEMIC_METADATA } from "./fixtures/academic-metadata";
 
 import {

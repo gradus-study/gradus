@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { readFailedSubmissions } from "@/lib/failed-submissions";
-import * as notifications from "@/lib/notifications";
+import { recordToasts } from "@/tests/helpers/toasts";
 import { onPageRefused } from "@/lib/page-build";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
 import {
@@ -138,20 +138,19 @@ it("names the message an edit replaces, also when the edit is resent or reworded
 });
 
 it("asks for a refresh when the server speaks another version, and keeps the text", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   await click("Send");
   await refuse("unsupported_protocol_version", "whatever the server said");
 
-  expect(notify).toHaveBeenCalledWith(
+  expect(toasts.messages()).toContain(
     "This page has been updated. Please refresh.",
-    expect.anything(),
   );
   expect(readFailedSubmissions("s1").map((record) => record.content)).toEqual(["Next"]);
 });
 
 it("leaves a refused version to the page that handles it", async () => {
-  const notify = vi.spyOn(notifications, "notify").mockClear();
+  const toasts = recordToasts();
   const refused = vi.fn();
   const release = onPageRefused(refused);
   await open();
@@ -160,7 +159,7 @@ it("leaves a refused version to the page that handles it", async () => {
   release();
 
   expect(refused).toHaveBeenCalledTimes(1);
-  expect(notify).not.toHaveBeenCalled();
+  expect(toasts.messages()).toEqual([]);
   expect(readFailedSubmissions("s1").map((record) => record.content)).toEqual(["Next"]);
 });
 

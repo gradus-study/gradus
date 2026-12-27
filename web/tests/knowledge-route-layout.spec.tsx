@@ -3,15 +3,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { invalidateKnowledgeCaches } from "@/features/knowledge/api/client";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { TmKnowledgePage } from "@/features/ui-layout/tm/knowledge/TmKnowledgePage";
 import { rawBook, rawCatalog, rawLibrary, rawQueueFile } from "./knowledge-fixtures";
-import { nav, queue, response, resetRouteState } from "./helpers/knowledge-route";
+import { jsonResponse } from "./helpers/boundary";
+import { nav, queue, response, resetRouteState, serveRoute } from "./helpers/knowledge-route";
 
 vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
-vi.mock("@/hooks/useAuthStatus", async () => (await import("./helpers/knowledge-route")).authModule());
 vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-route")).deviceModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
 
@@ -81,27 +81,15 @@ describe("the knowledge page route", () => {
         ],
       }),
     );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((input: RequestInfo | URL) => {
-        const url =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
-        const body = url.includes("supported-file-types")
-          ? {
-              extensions: [".pdf"],
-              accept: ".pdf",
-              max_file_size_bytes: 10 * 1024 * 1024,
-              allow_any_extension: false,
-            }
-          : {};
-        return Promise.resolve(
-          new Response(JSON.stringify(body), { status: 200 }),
-        );
-      }),
+    serveRoute((request) =>
+      request.pathname.endsWith("supported-file-types")
+        ? jsonResponse({
+            extensions: [".pdf"],
+            accept: ".pdf",
+            max_file_size_bytes: 10 * 1024 * 1024,
+            allow_any_extension: false,
+          })
+        : undefined,
     );
     const { container } = render(<TmKnowledgePage />);
 
@@ -224,10 +212,6 @@ describe("the knowledge page route", () => {
     // Only the library on screen has its queue read on mount, so the failed
     // row is the Notes tab's.
     nav.search = "kb=user%3Akb%3Anotes";
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({}), { status: 200 }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
     queue.list.mockImplementation((kbRef: string) =>
       Promise.resolve({
         files:

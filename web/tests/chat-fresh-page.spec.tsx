@@ -1,15 +1,14 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // An open page moves to a newly deployed build by itself.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useFreshPage, type FreshPageOptions } from "@/features/chat/controllers/useFreshPage";
 import { newerBuild, reloadForBuild, reportPageRefused } from "@/lib/page-build";
 
-vi.mock("@/lib/page-build", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/page-build")>();
-  return { ...actual, newerBuild: vi.fn(() => actual.newerBuild("old")) };
-});
+// This page came from build "old"; the build sets the id before the code loads.
+vi.hoisted(() => vi.stubEnv("NEXT_PUBLIC_BUILD_ID", "old"));
+afterAll(() => vi.unstubAllEnvs());
 
 const reload = vi.fn();
 let served = "new";

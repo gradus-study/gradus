@@ -1,23 +1,17 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import KbSettingsSection from "@/components/knowledge/KbSettingsSection";
 import {
   getKbStudentVisibility,
   setKbStudentVisibility,
 } from "@/features/knowledge/api/client";
 import type { KnowledgeBase } from "@/lib/knowledge-helpers";
+import { authSettled, signedIn, stubFetchWithAuth } from "./helpers/auth-status";
 
 const fixtures = vi.hoisted(() => ({
-  auth: {
-    statusAvailable: true,
-    enabled: true,
-    isAdmin: true,
-    authenticated: true,
-    userId: "admin",
-    loading: false,
-  },
+  auth: { isAdmin: true },
   getVisibility: vi.fn(),
   setVisibility: vi.fn(),
   listWorkspaces: vi.fn(),
@@ -25,7 +19,6 @@ const fixtures = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: fixtures.t }) }));
-vi.mock("@/hooks/useAuthStatus", () => ({ useAuthStatus: () => fixtures.auth }));
 vi.mock("@/features/knowledge/api/client", () => ({
   getKbStudentVisibility: fixtures.getVisibility,
   setKbStudentVisibility: fixtures.setVisibility,
@@ -54,10 +47,15 @@ function renderSection(kb: KnowledgeBase = sharedKb) {
 
 beforeEach(() => {
   fixtures.auth.isAdmin = true;
+  stubFetchWithAuth(() =>
+    signedIn({ user_id: "admin", role: fixtures.auth.isAdmin ? "admin" : "user" }),
+  );
   fixtures.getVisibility.mockReset().mockResolvedValue(true);
   fixtures.setVisibility.mockReset().mockImplementation(async (_name, value) => value);
   fixtures.listWorkspaces.mockReset().mockResolvedValue([]);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("shows the switch on a shared library for an admin and saves immediately", async () => {
   renderSection();
@@ -89,6 +87,7 @@ it("hides the switch from non-admin accounts", async () => {
   fixtures.auth.isAdmin = false;
   renderSection();
   await screen.findByText("Danger zone");
+  await authSettled();
   expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
   expect(fixtures.getVisibility).not.toHaveBeenCalled();
 });
@@ -96,6 +95,7 @@ it("hides the switch from non-admin accounts", async () => {
 it("hides the switch on a student's own library", async () => {
   renderSection({ ...sharedKb, source: "user" } as KnowledgeBase);
   await screen.findByText("Danger zone");
+  await authSettled();
   expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
 });
 
@@ -108,6 +108,7 @@ it("hides the switch on connected/pointer and subagent libraries", async () => {
       metadata: { type },
     } as KnowledgeBase);
     await screen.findByText("Danger zone");
+    await authSettled();
     expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
     unmount();
   }

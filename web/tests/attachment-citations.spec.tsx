@@ -15,6 +15,7 @@ import { ReaderTabBody } from "@/features/ui-layout/tm/reader/ReaderTabBody";
 import { TmReader } from "@/features/ui-layout/tm/reader/TmReader";
 import { compactTracePreview } from "@/features/chat/trace/memory";
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
 import {
   CitationNavigation,
   CitationResolver,
@@ -23,6 +24,8 @@ import {
   type ReaderTabTarget,
 } from "@/lib/reader";
 import { AttachmentReaderDataSource } from "@/lib/reader/attachment-file";
+import { signedIn } from "./helpers/auth-status";
+import { jsonResponse } from "./helpers/boundary";
 import { readerTest } from "./helpers/reader";
 
 initI18n("zh");
@@ -44,10 +47,6 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ bookId: route.bookId }),
   useSearchParams: () => new URLSearchParams(route.search),
   useRouter: () => ({ replace: vi.fn(), back: vi.fn(), push: vi.fn() }),
-}));
-
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({ userId: "learner-1", loading: false }),
 }));
 
 // The file is fetched part by part before pdf.js sees it; `page-view/file-range-retries.spec.tsx` covers that.
@@ -144,8 +143,13 @@ beforeEach(() => {
   pdf.unpaintable = false;
   requests.length = 0;
   respond = () => new Response("x", { status: 206 });
+  invalidateAuthStatusCache();
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), window.location.origin);
+    // The reader route asks who is signed in; only file reads are recorded.
+    if (url.pathname === "/api/auth/status") {
+      return jsonResponse(signedIn({ user_id: "learner-1" }));
+    }
     requests.push({ url, range: new Headers(init?.headers).get("range") });
     return respond(url);
   });

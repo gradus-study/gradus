@@ -3,7 +3,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Socket, Upload, admit, asked, chat, cleanupTurnOrder, comeBack, done, giveUp, inlinePhoto, lastStarted, observeAnswering, open, pass, saved, send, setupTurnOrder, shown, step, uploaded } from "./helpers/turn-order";
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 let answering: boolean[] = [];
 beforeEach(() => {
   answering = [];
