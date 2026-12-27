@@ -16,7 +16,14 @@ from deeptutor.learning.turn_adapter import LearningTurnAdapter
 from deeptutor.learning.turn_hooks import CardAnswer
 from deeptutor.runtime.agentic.tool_dispatch import prepare_tool_args
 from deeptutor.services.path_service import get_path_service
-from tests.learning.grading_support import essay_response, learning_service, posing_turn, question
+from tests.learning.grading_support import (
+    essay_response,
+    group_of,
+    learning_service,
+    plain_question,
+    posing_turn,
+    question,
+)
 
 
 @pytest.mark.asyncio
@@ -595,3 +602,54 @@ async def test_chat_typed_numeric_answer_uses_the_routed_grader(judge):
     assert attempt.result == "correct"
     assert attempt.ai_graded is False
     assert judge.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent_from_card", [False, True], ids=["typed", "card"])
+async def test_grading_an_exercise_schedules_the_next_review(judge, sent_from_card):
+    pending = question(route="numeric", expected="5 km", qid="q-review")
+    service = learning_service()
+    service.register_question("path", pending)
+    # An answer sent from a card is graded before the tool is called.
+    graded = {"_grade_outcome": (await Grader().grade(pending, "5000 m")).to_dict()}
+
+    await MasteryGradeTool().execute(
+        _mastery_path_id="path",
+        _session_id="s1",
+        _turn_id="t1",
+        question_id="q-review",
+        answer="5000 m",
+        **(graded if sent_from_card else {}),
+    )
+
+    progress = service.store.load("path")
+    assert [attempt.result for attempt in progress.quiz_attempts] == ["correct"]
+    assert list(progress.repetition_states) == ["kp1"]
+    assert [task.knowledge_point_id for task in progress.review_queue] == ["kp1"]
+    assert judge.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True], ids=["single", "group"])
+async def test_a_judged_answer_schedules_the_next_review(judge, grouped):
+    first = plain_question("q1", "Name this.", "alpha")
+    second = plain_question("q2", "Name that.", "beta")
+    service = learning_service()
+    service.register_question("path", group_of("g", first, second) if grouped else first)
+    answers = {"q1": "alpha", "q2": "beta"} if grouped else {"q1": "alpha"}
+    right = {"result": "correct", "confidence": 0.99, "feedback": "Right."}
+    judge.answers.append(json.dumps({"verdicts": [{"question_id": q, **right} for q in answers]}))
+
+    await MasteryGradeTool().execute(
+        _mastery_path_id="path",
+        _session_id="s1",
+        _turn_id="t1",
+        question_id="g" if grouped else "q1",
+        **({"answers": answers} if grouped else {"answer": "alpha"}),
+    )
+
+    progress = service.store.load("path")
+    assert [attempt.result for attempt in progress.quiz_attempts] == ["correct"] * len(answers)
+    assert list(progress.repetition_states) == ["kp1"]
+    assert [task.knowledge_point_id for task in progress.review_queue] == ["kp1"]
+    assert len(judge.requests) == 1

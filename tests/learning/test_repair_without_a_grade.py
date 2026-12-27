@@ -122,6 +122,31 @@ async def test_routed_never_graded_repair_cannot_mint_a_grade(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answered", [False, True], ids=["open", "answered"])
+async def test_voiding_an_ungraded_exercise_stops_waiting_for_the_learner(judge, answered):
+    service = learning_service()
+    pending = question(route="numeric", expected="5 km", qid="q-open")
+    service.register_question("path", pending)
+    if answered:
+        service.record_question_answer("path", "5000 m", interaction_id="q-open")
+    assert service.store.load("path").pending_question.question_id == "q-open"
+    assert service.store.get_active_interaction("path").interaction_id == "q-open"
+
+    progress, receipt = await service.repair_question_semantic(
+        "path", "q-open", action="void", reason="The exercise is broken."
+    )
+
+    assert (receipt["action"], receipt["is_correct"]) == ("void", None)
+    assert progress.pending_question is None
+    assert service.store.load("path").pending_question is None
+    assert service.store.get_active_interaction("path") is None
+    stored = service.store.get_interaction("path", "q-open")
+    assert stored.status == InteractionStatus.ABANDONED
+    assert progress.quiz_attempts == []
+    assert judge.requests == []
+
+
+@pytest.mark.asyncio
 async def test_routed_leaf_inside_a_group_repairs_with_its_router(judge):
     service = learning_service()
     leaf_question = question(route="numeric", expected="5 km", qid="q-leaf")
