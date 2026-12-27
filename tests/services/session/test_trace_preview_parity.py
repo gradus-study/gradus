@@ -2,7 +2,7 @@
 
 The backend and the web reducer each trim and dedupe citation rows. The
 fixture holds synthetic event sequences plus the preview both must produce, so
-the Python test and ``web/tests/trace-memory.test.ts`` assert the same values.
+the Python test and ``web/tests/trace-memory/parity.test.ts`` assert the same values.
 
 The ``boolean n`` and ``sources + done`` cases are where the two sides
 are most likely to drift apart.
@@ -29,7 +29,7 @@ def _expand_events(generate: dict[str, Any]) -> list[dict[str, Any]]:
     """Rebuild a generated vector's events from its recipe.
 
     Keep this in step with ``expandGeneratedEvents`` in
-    ``web/tests/trace-memory.test.ts``: both sides must hand their own
+    ``web/tests/trace-memory/parity.test.ts``: both sides must hand their own
     implementation the same synthetic stream.
     """
     fill = generate["fill"]
