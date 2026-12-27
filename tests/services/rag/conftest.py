@@ -11,6 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 
+import pytest
+
 
 class SettingsFixture:
     """Supply a minimal settings tree when the developer config is absent."""
@@ -92,3 +94,17 @@ def pytest_addoption(parser):
         default="cheap_first",
         help="Pipeline to test (e.g. cheap_first, all)",
     )
+
+
+@pytest.fixture
+def no_catalog_scheduler():
+    """Start and end without the process-wide builder of tables of contents."""
+    from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
+    from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
+
+    previous = BookCatalogBuilds._process_default
+    BookCatalogPrebuild.reset()
+    BookCatalogBuilds._process_default = None
+    yield
+    BookCatalogPrebuild.reset()
+    BookCatalogBuilds._process_default = previous
