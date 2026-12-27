@@ -56,7 +56,7 @@
 在 `web/` 下运行：
 
 ```bash
-npm run check:fast   # 接口类型、依赖方向、类型、测试、lint、翻译
+npm run check:fast   # 接口类型、依赖方向、类型、测试、lint、翻译、没人用的文件和依赖（knip）
 npm run check        # 上面这些，再加构建和体积
 ```
 
