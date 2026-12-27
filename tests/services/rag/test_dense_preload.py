@@ -26,7 +26,7 @@ def started(base):
     """Run ``preload.start`` as the app does, inside a running loop, and wait for it."""
 
     async def run():
-        return await preload.start(base)
+        return await preload.start(base).task
 
     return asyncio.run(run())
 
@@ -84,7 +84,7 @@ def test_after_the_preload_a_search_finds_the_index_loaded(library, reads):
 def test_a_search_during_the_preload_waits_for_it_instead_of_reading_again(library, reads):
     base, directory = library
     searched = []
-    preloading = threading.Thread(target=preload.preload, args=(base,))
+    preloading = threading.Thread(target=preload.preload, args=(base, threading.Event()))
     preloading.start()
     deadline = time.monotonic() + 5
     while not reads and time.monotonic() < deadline:
@@ -111,12 +111,13 @@ def test_a_library_that_fails_to_load_does_not_stop_the_others(library, tmp_path
     )
     tried = []
 
-    def read_ahead(found):
+    def read_ahead(found, _stop):
         tried.append(found)
         if len(tried) == 1:
             raise OSError("synthetic unreadable disk")
+        return 0
 
-    loaded = preload.preload(base, read_ahead=read_ahead)
+    loaded = preload.preload(base, threading.Event(), read_ahead=read_ahead)
 
     assert len(tried) == 2
     assert loaded == tried[1:]
@@ -155,3 +156,86 @@ def test_libraries_without_an_index_or_a_folder_are_left_out(library, tmp_path, 
     monkeypatch.setattr(preload, "resolve_kb_dir", resolve)
 
     assert [found for found, _ in preload.indexes(base)] == [directory]
+
+
+def _two_libraries(monkeypatch, tmp_path):
+    """Two libraries to preload; only their order matters here."""
+    found = [(tmp_path / "first", 1), (tmp_path / "second", 1)]
+    monkeypatch.setattr(preload, "indexes", lambda _base: found)
+    return [directory for directory, _ in found]
+
+
+def test_stopping_waits_for_the_library_being_read_and_skips_the_rest(monkeypatch, tmp_path):
+    first, second = _two_libraries(monkeypatch, tmp_path)
+    tried, finished = [], []
+    reading = threading.Event()
+
+    def read_ahead(directory, stop):
+        tried.append(directory)
+        reading.set()
+        stop.wait(5)
+        time.sleep(0.1)  # the rest of the library, after the stop was asked for
+        finished.append(directory)
+        return 0
+
+    monkeypatch.setattr(preload, "_read_ahead", read_ahead)
+
+    async def run():
+        running = preload.start(tmp_path)
+        assert await asyncio.to_thread(reading.wait, 5)
+        began = time.monotonic()
+        await running.stop()
+        return time.monotonic() - began, list(finished), running.task.done()
+
+    waited, finished_at_stop, done = asyncio.run(run())
+
+    assert tried == [first]
+    assert finished_at_stop == [first]
+    assert done is True
+    assert waited < preload.STOP_SECONDS
+
+
+def test_a_preload_that_will_not_stop_is_given_up_after_the_limit(monkeypatch, tmp_path, caplog):
+    _two_libraries(monkeypatch, tmp_path)
+    reading, release = threading.Event(), threading.Event()
+
+    def read_ahead(_directory, _stop):
+        reading.set()
+        release.wait(5)
+        return 0
+
+    monkeypatch.setattr(preload, "_read_ahead", read_ahead)
+
+    async def run():
+        running = preload.start(tmp_path)
+        assert await asyncio.to_thread(reading.wait, 5)
+        began = time.monotonic()
+        await running.stop(timeout=0.2)
+        waited = time.monotonic() - began
+        release.set()
+        return waited
+
+    waited = asyncio.run(run())
+
+    assert waited < 2
+    assert "dense_preload_still_running" in caplog.text
+
+
+def test_the_reported_size_counts_only_the_vectors_read(library, reads, caplog):
+    base, directory = library
+    caplog.set_level("INFO", logger=preload.__name__)
+    codes = json.loads((directory / dense.NUMPY_MANIFEST).read_text())["codes"]
+
+    preload.preload(base, threading.Event(), read_ahead=lambda *_: 3 * 1024 * 1024)
+
+    assert "dense_preload_done indexes=1 mib=3" in caplog.text
+    assert (directory / codes).stat().st_size < 3 * 1024 * 1024
+
+
+def test_a_stop_ends_the_reading_of_the_vectors(library):
+    _, directory = library
+    stop = threading.Event()
+    stop.set()
+
+    assert preload._read_ahead(directory, stop) == 0
+    assert preload._read_ahead(directory, threading.Event()) > 0

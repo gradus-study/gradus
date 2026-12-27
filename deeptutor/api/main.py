@@ -371,7 +371,7 @@ async def _application_lifespan(app: FastAPI):
     if opening_indexes is not None:
         await opening_indexes.stop()
     if dense_preload is not None:
-        dense_preload.cancel()
+        await dense_preload.stop()
 
     if ocr_ticker_started:
         try:

@@ -34,7 +34,7 @@ def test_the_app_is_ready_while_the_indexes_are_still_loading(libraries, monkeyp
     release = threading.Event()
     asked = []
 
-    def slow(kb_base_dir):
+    def slow(kb_base_dir, _stop):
         begun.set()
         # Released only once the app is ready; a startup that waited would time out here.
         asked.append((kb_base_dir, release.wait(2)))
@@ -67,3 +67,31 @@ def test_a_preload_that_cannot_start_leaves_the_app_running(libraries, monkeypat
             return app.state.ready
 
     assert asyncio.run(run()) is True
+
+
+def test_closing_the_app_stops_the_preload_before_the_next_library(
+    libraries, monkeypatch, tmp_path
+):
+    found = [(tmp_path / "first", 1), (tmp_path / "second", 1)]
+    monkeypatch.setattr(preload, "indexes", lambda _base: found)
+    tried, finished = [], []
+    reading = threading.Event()
+
+    def read_ahead(directory, stop):
+        tried.append(directory)
+        reading.set()
+        stop.wait(5)
+        finished.append(directory)
+        return 0
+
+    monkeypatch.setattr(preload, "_read_ahead", read_ahead)
+
+    async def run() -> list:
+        app = FastAPI()
+        app.state.application_container = FakeContainer()
+        async with api_main.lifespan(app):
+            assert await asyncio.to_thread(reading.wait, 5)
+        return list(finished)
+
+    assert asyncio.run(run()) == [tmp_path / "first"]
+    assert tried == [tmp_path / "first"]
