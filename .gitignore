@@ -18,6 +18,7 @@ data/
 !/docs/development.md
 !/docs/deployment.md
 !/docs/design-guidelines.md
+!/docs/DEAD_CODE_REMEDIATION.md
 /docs-for-use/
 /docs-for-user/
 /design-qa.md
