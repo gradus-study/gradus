@@ -353,7 +353,6 @@ class FigureCandidateBuilder:
 
         universe: dict[str, FigureCandidate] = {}
         selected: dict[str, FigureCandidate] = {}
-        parser = FigureLabelParser()
         anchor_seen = False
         for source_rank, source in enumerate(sources, 1):
             if source.get("neighbor_of") is not None:
