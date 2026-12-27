@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import pytest
 
 from deeptutor.services.llm.capabilities import set_catalog_capability_overrides
