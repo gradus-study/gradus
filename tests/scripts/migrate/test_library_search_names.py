@@ -592,22 +592,30 @@ def test_the_renamed_index_is_flushed_to_its_directory(tmp_path: Path, monkeypat
 def test_a_failure_while_rewriting_leaves_the_file_as_it_was_and_a_rerun_finishes(
     data: Path, monkeypatch
 ) -> None:
-    config = data / "knowledge_bases/kb_config.json"
-    config.chmod(0o640)
-    original = config.read_bytes()
+    files = [
+        data / "knowledge_bases/kb_config.json",
+        data / "knowledge_bases/books/metadata.json",
+        data / "knowledge_bases/books/version-1/meta.json",
+    ]
+    for path in files:
+        path.chmod(0o640)
+    before = {path: path.read_bytes() for path in files}
     real_fchmod = os.fchmod
 
     def fchmod(handle: int, mode: int) -> None:
         raise OSError("synthetic chmod failure")
 
+    # The first JSON file the run rewrites fails, whichever of the three that is.
     monkeypatch.setattr(os, "fchmod", fchmod)
     assert migration.main([str(data)]) == 1
 
-    assert config.read_bytes() == original
-    assert stat.S_IMODE(config.stat().st_mode) == 0o640
-    assert not [p for p in config.parent.iterdir() if p.name.startswith(".kb_config.json.")]
+    for path in files:
+        assert path.read_bytes() == before[path], path
+        assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
+        assert not [p for p in path.parent.iterdir() if p.name.startswith(f".{path.name}.")]
 
     monkeypatch.setattr(os, "fchmod", real_fchmod)
     assert migration.main([str(data)]) == 0
-    assert _read_json(config) != json.loads(original)
-    assert stat.S_IMODE(config.stat().st_mode) == 0o640
+    for path in files:
+        assert path.read_bytes() != before[path], path
+        assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
