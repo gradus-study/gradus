@@ -674,6 +674,7 @@ def test_visual_source_cuts_the_region_out_of_the_page_of_a_figure(libraries, st
     )
 
     assert visual.region == region
+    assert visual.asset_id == ""
     assert visual.page_number == 4
     assert visual.source_document_id == _digest(content)
     assert "Synthetic figure text" in visual.text
