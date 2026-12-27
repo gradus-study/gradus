@@ -7,12 +7,15 @@ import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 import type { ReplyTurn } from "@/features/ui-layout/tm/chat/message-export";
 import { PrintedPage, ReplyPdfExporter, ReplyStage } from "@/features/ui-layout/tm/chat/reply-pdf";
 import { initI18n } from "@/i18n/init";
+import { AppShellTestProvider } from "@/tests/helpers/boundary";
 import { diagram } from "@/tests/helpers/tm-reply-support";
 
-vi.mock("@/components/Mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidMock);
-vi.mock("@/components/common/RichCodeBlock", async () => (await import("@/tests/helpers/tm-reply-support")).richCodeMock);
+vi.mock("mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidLibrary);
 
 initI18n("en");
+
+// Replies are always shown inside the app shell, whose code-block theme the highlighter reads.
+const renderInShell = (ui: React.ReactElement) => render(ui, { wrapper: AppShellTestProvider });
 
 describe("export as PDF", () => {
   /** Math, a table, a highlighted code block and a diagram: the whole pipeline. */
@@ -74,7 +77,7 @@ describe("export as PDF", () => {
     const user = userEvent.setup();
     const { dialog, printed } = watchDialog();
 
-    render(<ReplyActions turn={pdfTurn} />);
+    renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
 
     await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1), { timeout: 5000 });
@@ -119,7 +122,7 @@ describe("export as PDF", () => {
     const user = userEvent.setup();
     const { dialog, printed } = watchDialog();
 
-    render(<ReplyActions turn={pdfTurn} />);
+    renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
     await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1), { timeout: 5000 });
     const doc = printed[0];
@@ -144,7 +147,7 @@ describe("export as PDF", () => {
     const user = userEvent.setup();
     const { dialog, printed } = watchDialog();
 
-    render(
+    renderInShell(
       <ReplyActions
         turn={{ question: "Overshoot?", answer: "$$M_p = e^{-\\zeta\\pi/\\sqrt{1-\\zeta^2}}$$" }}
       />,
@@ -172,7 +175,7 @@ describe("export as PDF", () => {
     const { dialog, printed } = watchDialog();
     const hostile = '<img src=x onerror="window.__pwned = 1"><script>window.__pwned = 2</script>';
 
-    render(<ReplyActions turn={{ question: hostile, answer: "A plain answer." }} />);
+    renderInShell(<ReplyActions turn={{ question: hostile, answer: "A plain answer." }} />);
     await askForPdf(user);
     await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1), { timeout: 5000 });
 
@@ -188,7 +191,7 @@ describe("export as PDF", () => {
     const { dialog, printed } = watchDialog();
     diagram.delayMs = 250;
 
-    render(
+    renderInShell(
       <ReplyActions
         turn={{ question: "Root two?", answer: "$$\\sqrt{2}$$\n\n```mermaid\ngraph TD; A-->B;\n```" }}
       />,
@@ -212,7 +215,7 @@ describe("export as PDF", () => {
     const { dialog } = watchDialog();
     diagram.delayMs = 400;
 
-    render(<ReplyActions turn={pdfTurn} />);
+    renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
     await askForPdf(user);
 
@@ -228,7 +231,7 @@ describe("export as PDF", () => {
     const { dialog } = watchDialog();
     diagram.delayMs = 400;
 
-    const view = render(<ReplyActions turn={pdfTurn} />);
+    const view = renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
     view.unmount();
 
@@ -244,7 +247,7 @@ describe("export as PDF", () => {
       const { dialog, printed } = watchDialog();
       diagram.stuck = true;
 
-      render(<ReplyActions turn={pdfTurn} />);
+      renderInShell(<ReplyActions turn={pdfTurn} />);
       await askForPdf(user);
       expect(ReplyStage.timeoutMs).toBe(5000);
 

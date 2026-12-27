@@ -7,15 +7,12 @@ import { AdminModelsWorkspace } from "@/components/settings/admin/AdminModelsWor
 import ModelSelector from "@/components/chat/home/ModelSelector";
 import type { LLMOption } from "@/lib/llm-options";
 import {
-  adminTest, showSettings, resetAdminTest,
+  adminTest, renderAdmin, resetAdminTest,
 } from "@/tests/helpers/admin-model-settings";
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => adminTest.mocks.settings,
-}));
-vi.mock("@/lib/api", () => ({
-  apiFetch: vi.fn(),
-  apiUrl: (url: string) => url,
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -33,8 +30,7 @@ beforeEach(resetAdminTest);
 
 it("opens a row from its more menu and sets it as the default", async () => {
   adminTest.live.services.llm.active_model_id = null;
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   fireEvent.click(screen.getByRole("button", { name: /More · DS Flash/ }));
   fireEvent.click(
@@ -44,8 +40,8 @@ it("opens a row from its more menu and sets it as the default", async () => {
   await waitFor(() => expect(document.activeElement).toBe(context));
 
   fireEvent.click(screen.getByRole("button", { name: "Set as default" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  expect(adminTest.mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  expect(adminTest.registry).toHaveBeenCalledWith({
     kind: "default",
     service: "llm",
     profile_id: "llm-profile",
@@ -130,9 +126,8 @@ it("marks models by their own vendor and keeps the full display name", () => {
   ).toBe("true");
 });
 
-it("shows one table per model type, with no enable column", () => {
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+it("shows one table per model type, with no enable column", async () => {
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   const tabs = screen.getAllByRole("tab");
   expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -173,9 +168,8 @@ it("shows one table per model type, with no enable column", () => {
   ).toBeTruthy();
 });
 
-it("renders the row more menu outside the table's clipping container", () => {
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+it("renders the row more menu outside the table's clipping container", async () => {
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   fireEvent.click(screen.getByRole("button", { name: /More · DS Flash/ }));
   const menu = screen.getByRole("menu", { name: /More · DS Flash/ });

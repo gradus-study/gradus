@@ -1,19 +1,18 @@
 // Modified by the Gradus project, 2026.
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type {
-  Catalog,
-  SettingsContextValue,
-} from "@/features/settings/store/SettingsStore";
+import type { Catalog } from "@/features/settings/store/SettingsStore";
 import { TaskModelsWorkspace } from "@/components/settings/TaskModelsWorkspace";
+import type { RegistryEdit } from "@/lib/provider-registry";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 
-const mocks = vi.hoisted(() => ({
-  settings: {} as SettingsContextValue,
-  save: vi.fn(),
-}));
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => mocks.settings,
+/** The server's registry endpoint, called with each edit the page saves. */
+const registry = vi.fn<(edit: RegistryEdit) => void>();
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -79,32 +78,37 @@ function fixture(): Catalog {
 }
 
 let live: Catalog;
-function show(overrides: Record<string, unknown> = {}) {
-  mocks.settings = {
-    catalog: live,
-    catalogEditable: true,
-    modelTests: {},
-    testRunning: null,
-    taskKinds: [
-      { id: "session_title", group: "chat" },
-      { id: "session_summary", group: "chat" },
-      { id: "mastery_goal_name", group: "mastery" },
-    ],
-    connectionTargets: [],
-    saveRegistryWithStatus: mocks.save,
-    runDetailedTest: vi.fn(),
-    ...overrides,
-  } as unknown as SettingsContextValue;
-  return render(<TaskModelsWorkspace />);
+let calls: RecordedFetch[];
+/** Open the page as an administrator, or as a learner who may not edit the shared catalog. */
+function show({ catalogEditable = true } = {}) {
+  ({ calls } = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      return jsonResponse({
+        ui: { theme: "light", language: "en" },
+        ...(catalogEditable ? { catalog: live } : {}),
+        connection_targets: [],
+        task_kinds: [
+          { id: "session_title", group: "chat" },
+          { id: "session_summary", group: "chat" },
+          { id: "mastery_goal_name", group: "mastery" },
+        ],
+      });
+    }
+    if (request.pathname === "/api/settings/apply/registry" && request.method === "POST") {
+      registry(request.json() as RegistryEdit);
+      return jsonResponse({ catalog: live });
+    }
+    return undefined;
+  }));
+  return renderWithSettings(<TaskModelsWorkspace />, calls);
 }
 
 beforeEach(() => {
   live = fixture();
-  mocks.save.mockReset();
-  mocks.save.mockResolvedValue({ ok: true, message: null });
+  registry.mockReset();
 });
 
-it("names each task and shows what it is running on, pin or global", () => {
+it("names each task and shows what it is running on, pin or global", async () => {
   live.services.task.overrides = {
     session_title: {
       mode: "profiles",
@@ -112,7 +116,7 @@ it("names each task and shows what it is running on, pin or global", () => {
       active_model_id: "nano",
     },
   };
-  show();
+  await show();
 
   // The global choice and one pinned task read their own values; a task with no
   // record of its own says so rather than echoing the global model's name.
@@ -125,15 +129,15 @@ it("names each task and shows what it is running on, pin or global", () => {
 });
 
 it("offers the default as the leading option and saves a per-task pin immediately", async () => {
-  show();
+  await show();
   const select = screen.getByLabelText("Conversation titles");
   expect(
     within(select).getByRole("option", { name: "Follow default" }),
   ).toBeTruthy();
 
   fireEvent.change(select, { target: { value: "task:cheap:nano" } });
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
-  expect(mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(registry).toHaveBeenCalledTimes(1));
+  expect(registry).toHaveBeenCalledWith({
     kind: "task_choice",
     task: {
       mode: "profiles",
@@ -150,8 +154,8 @@ it("offers the default as the leading option and saves a per-task pin immediatel
   fireEvent.change(screen.getByLabelText("Conversation titles"), {
     target: { value: "global" },
   });
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
-  expect(mocks.save).toHaveBeenLastCalledWith({
+  await waitFor(() => expect(registry).toHaveBeenCalledTimes(2));
+  expect(registry).toHaveBeenLastCalledWith({
     kind: "task_choice",
     task: { mode: "global", task_kind: "session_title" },
   });
@@ -161,8 +165,8 @@ it("offers the default as the leading option and saves a per-task pin immediatel
   fireEvent.change(screen.getByLabelText("Conversation summaries"), {
     target: { value: "llm:chat:big" },
   });
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(3));
-  expect(mocks.save).toHaveBeenLastCalledWith({
+  await waitFor(() => expect(registry).toHaveBeenCalledTimes(3));
+  expect(registry).toHaveBeenLastCalledWith({
     kind: "task_choice",
     task: {
       mode: "reference",
@@ -173,18 +177,18 @@ it("offers the default as the leading option and saves a per-task pin immediatel
 });
 
 it("edits the global choice without naming a task, and can hand it back to the chat model", async () => {
-  show();
+  await show();
   fireEvent.change(screen.getByLabelText("Default"), {
     target: { value: "inherit" },
   });
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
-  expect(mocks.save).toHaveBeenCalledWith({
+  await waitFor(() => expect(registry).toHaveBeenCalledTimes(1));
+  expect(registry).toHaveBeenCalledWith({
     kind: "task_choice",
     task: { mode: "inherit" },
   });
 });
 
-it("parks a pointer at a deleted model on the default instead of showing a blank select", () => {
+it("parks a pointer at a deleted model on the default instead of showing a blank select", async () => {
   live.services.task.overrides = {
     session_summary: {
       mode: "profiles",
@@ -192,7 +196,7 @@ it("parks a pointer at a deleted model on the default instead of showing a blank
       active_model_id: "deleted",
     },
   };
-  show();
+  await show();
   const select = screen.getByLabelText("Conversation summaries");
   expect(select).toHaveValue("global");
   expect(
@@ -202,11 +206,11 @@ it("parks a pointer at a deleted model on the default instead of showing a blank
   ).toBeDisabled();
   // Nothing is written until the reader picks: a stale pin is reported, not
   // silently rewritten by opening the page.
-  expect(mocks.save).not.toHaveBeenCalled();
+  expect(registry).not.toHaveBeenCalled();
 });
 
-it("tells a non-admin the page is read-only instead of offering selects that cannot save", () => {
-  show({ catalogEditable: false });
+it("tells a non-admin the page is read-only instead of offering selects that cannot save", async () => {
+  await show({ catalogEditable: false });
   expect(
     screen.getByText("Only administrators can manage models."),
   ).toBeVisible();

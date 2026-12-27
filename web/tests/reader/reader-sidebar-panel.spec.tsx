@@ -16,8 +16,6 @@ const api = vi.hoisted(() => ({
   getSession: vi.fn(async () => ({ messages: [] as unknown[] })),
 }));
 
-vi.mock("@/components/tasks/TaskPanelSection", () => ({ default: () => null }));
-vi.mock("@/components/quiz/FollowupChatComposer", () => ({ default: () => null }));
 vi.mock("@/hooks/useAuthStatus", () => ({
   useAuthStatus: () => ({
     enabled: false,

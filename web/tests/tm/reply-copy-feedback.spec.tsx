@@ -7,8 +7,7 @@ import { initI18n } from "@/i18n/init";
 import { ChatMessageList } from "@/features/chat/messages";
 import { messages, setupReplyRow } from "@/tests/helpers/tm-reply-support";
 
-vi.mock("@/components/Mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidMock);
-vi.mock("@/components/common/RichCodeBlock", async () => (await import("@/tests/helpers/tm-reply-support")).richCodeMock);
+vi.mock("mermaid", async () => (await import("@/tests/helpers/tm-reply-support")).mermaidLibrary);
 
 initI18n("en");
 

@@ -169,7 +169,9 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
     );
   }
 
-  if (!stable && !svg) {
+  // Until the first drawing of a non-empty chart arrives it is still loading,
+  // even after the debounce: readers of the marker (the PDF export) wait on it.
+  if (!svg && chart.trim()) {
     return (
       <div
         ref={containerRef}
