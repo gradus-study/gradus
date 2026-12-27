@@ -1,0 +1,108 @@
+// MIT-licensed project file (not derived from DeepTutor sources).
+// The language chosen while the page starts, with a saved language on the server.
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initI18n } from "@/i18n/init";
+import { LANGUAGE_STORAGE_KEY } from "@/context/app-shell-storage";
+import { AppShellProvider } from "@/context/AppShellContext";
+import GeneralSettingsSection from "@/features/settings/sections/GeneralSettingsSection";
+import {
+  SettingsProvider, defaultCatalog, useSettings,
+} from "@/features/settings/store/SettingsStore";
+import { UiSettingsProvider } from "@/features/settings/store/UiSettingsProvider";
+
+initI18n("en");
+import {
+  deferred, jsonResponse, requestUrl, SettingsCapture, resetConcurrencyTest,
+  cleanupConcurrencyTest,
+} from "@/tests/helpers/settings-concurrency";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/settings/general",
+}));
+beforeEach(resetConcurrencyTest);
+afterEach(cleanupConcurrencyTest);
+  it("discards a late configured startup /api/settings/ui response when the user has already saved a language", async () => {
+    vi.useFakeTimers();
+    const slowStartupUi = deferred<Response>();
+    const uiPuts: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = requestUrl(input);
+        if (url === "/api/auth/status") {
+          return jsonResponse({ enabled: false, authenticated: true });
+        }
+        if (url === "/api/settings") {
+          return jsonResponse({
+            catalog: defaultCatalog(),
+            ui: {
+              theme: "snow",
+              language: "en",
+              response_language: "en",
+              authenticated: true,
+              language_configured: true,
+              chat_response_timeout: 120,
+            },
+          });
+        }
+        if (url === "/api/settings/ui") {
+          if (init?.method === "PUT") {
+            const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+            uiPuts.push(body);
+            return jsonResponse(body);
+          }
+          return slowStartupUi.promise;
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    const settingsRef: { current: ReturnType<typeof useSettings> | null } = {
+      current: null,
+    };
+    render(
+      <AppShellProvider>
+        <SettingsProvider>
+          <UiSettingsProvider>
+            <SettingsCapture
+              onValue={(s) => {
+                settingsRef.current = s;
+              }}
+            />
+            <GeneralSettingsSection />
+          </UiSettingsProvider>
+        </SettingsProvider>
+      </AppShellProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(settingsRef.current?.settingsLoading).toBe(false);
+
+    const langSelect = screen.getByLabelText("Interface language");
+    await act(async () => {
+      fireEvent.change(langSelect, { target: { value: "ja" } });
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      slowStartupUi.resolve(
+        jsonResponse({
+          authenticated: true,
+          language_configured: true,
+          language: "en",
+          response_language: "en",
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(langSelect).toHaveValue("ja");
+    expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("ja");
+    expect(uiPuts).toEqual([{ language: "ja" }]);
+  });
