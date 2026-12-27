@@ -1200,7 +1200,8 @@ def test_single_page_contents_at_a_glance_is_not_a_section(tmp_path: Path) -> No
     assert "Chapter 1 Breadth" in titles
 
 
-def test_table_shaped_toc_continuation_pages_are_skipped(tmp_path: Path) -> None:
+@pytest.fixture
+def table_shaped_toc_pages(tmp_path: Path):
     """TOC rows OCR'd into empty-text tables still continue the contents run.
 
     ``table_html`` carries the marker rows, the chapter title stays a heading
@@ -1340,8 +1341,18 @@ def test_table_shaped_toc_continuation_pages_are_skipped(tmp_path: Path) -> None
         ),
     ]
     _seed_cache(tmp_path, pages)
+    return tmp_path, pages
+
+
+def test_table_toc_rows_keep_all_four_continuation_pages(table_shaped_toc_pages) -> None:
+    tmp_path, pages = table_shaped_toc_pages
 
     assert TreeCatalogBuilder._toc_page_indexes(pages) == {0, 1, 2, 3}
+
+
+def test_table_toc_pages_are_excluded_from_body_chapter_sections(table_shaped_toc_pages) -> None:
+    tmp_path, _pages = table_shaped_toc_pages
+
     chapters = [
         (section["title"], section["start_page"])
         for section in TreeCatalogBuilder._pdf_sections(_document(max_page=6), tmp_path)
