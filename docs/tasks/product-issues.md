@@ -81,8 +81,8 @@
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
 | `PI-22` | 用户界面 / 阅读 | `web/components/workspaces/WorkspaceNavigation.tsx` 的 `ScopeCanonicalizer` | 阅读页选中一本书后，网址连改两次；第二次之前点「阅读」，地址里补写 `dt_workspace` 的 `router.replace` 取消了刚开始的跳转，点了没反应（本机间隔约 0.1 秒，网慢时可能更长） | 补写工作区不取消正在进行的跳转。组件测试：跳转开始后再触发补写，最终停在点击的目标页；浏览器里实际点一次。弄坏确认：恢复原写法，测试失败 | P1 | 待做 |
-| `PI-23` | 用户界面 / 对话 | `web/features/chat/components/ChatWorkspace.tsx`（约 950 行，`shell.chat.replyDone`） | 被后端重启打断的回答，读屏念 “Reply complete”，和页面上的中断提示矛盾 | 回答中断、失败或被停止时，读屏念对应的状态，不念完成；正常结束仍念完成。中英日文案检查通过。测试各状态一条。弄坏确认：改回只看流是否结束，测试失败 | P1 | 待做 |
-| `PI-24` | 用户界面 / 对话 | `web/core/turn/saved-visual.ts` 的 `readVisual`；`web/core/turn/message-content.ts` 的 `normalizeMessageContent` | 旧对话里的图只有 `render_type`、没有 `payload.data` 和 `code.content` 时，`JSON.stringify(undefined)` 返回空值，接着 `.trim()` 抛 TypeError，可能让旧对话打不开；`normalizeMessageContent([null])` 显示 “null” | 缺内容的图不显示、不抛错；空项不显示。单元测试各一条，再用一段含这种图的对话渲染整页。弄坏确认：撤掉修复，测试失败 | P1 | 待做 |
+| `PI-23` | 用户界面 / 对话 | `web/features/chat/components/ChatWorkspace.tsx`（约 950 行，`shell.chat.replyDone`） | 被后端重启打断的回答，读屏念 “Reply complete”，和页面上的中断提示矛盾 | 回答中断、失败或被停止时，读屏念对应的状态，不念完成；正常结束仍念完成。中英日文案检查通过。测试各状态一条。弄坏确认：改回只看流是否结束，测试失败 | P1 | 已完成 |
+| `PI-24` | 用户界面 / 对话 | `web/core/turn/saved-visual.ts` 的 `readVisual`；`web/core/turn/message-content.ts` 的 `normalizeMessageContent` | 旧对话里的图只有 `render_type`、没有 `payload.data` 和 `code.content` 时，`JSON.stringify(undefined)` 返回空值，接着 `.trim()` 抛 TypeError，可能让旧对话打不开；`normalizeMessageContent([null])` 显示 “null” | 缺内容的图不显示、不抛错；空项不显示。单元测试各一条，再用一段含这种图的对话渲染整页。弄坏确认：撤掉修复，测试失败 | P1 | 已完成 |
 | `PI-25` | 用户界面 / 标题栏 | 对话页标题栏 | 手机 390 宽：账号有课程时，标题栏多出「选择课程」，对话标题只剩一个字母。820 宽时标题栏 4 个按钮折成两行 | 390 宽时标题至少显示几个字，按钮不挤掉标题；820 宽一行放下。在 `web/tests/e2e/chat-header-overlap.audit.ts` 加“有课程的账号”这种情况，320、390、820、1440 四种宽度都过。弄坏确认：恢复原布局，测试失败 | P1 | 待做 |
 | `PI-26` | 用户界面 / 写作面板 | 写作面板的“展开” | 编辑器没加载完就点“展开”，会请求打开写作标签两次（看来只是把同一标签叫到前面，没在真实面板验证）。现有测试等编辑器加载好才点 | 先在真实面板复现；确有两次请求的，只请求一次。测试在编辑器加载完之前点“展开”。复现不出来的，在 PR 里写明，补上这个时刻的测试 | P2 | 待做 |
 
