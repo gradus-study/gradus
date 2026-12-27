@@ -1,21 +1,23 @@
 // Modified by the Gradus project, 2026.
 import { useRef, useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Database, MessageSquare } from "lucide-react";
 
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
+import { installDraftStore, leaveDraftStore } from "./helpers/draft-store";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock("@/lib/workspace-drafts", () => ({
-  currentWorkspaceDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
-  readWorkspaceDraft: vi.fn().mockResolvedValue(null),
-  saveWorkspaceDraft: vi.fn().mockResolvedValue(undefined),
-}));
+// Drafts go to the real store, over a stand-in browser database.
+beforeEach(() => void installDraftStore());
+afterEach(async () => {
+  await leaveDraftStore();
+  vi.unstubAllGlobals();
+});
 
 afterEach(() => {
   cleanup();

@@ -5,7 +5,6 @@ import { observeSequence } from "./helpers/turn-order";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { admit, asked, chat, cleanupTurnOrder, confirmStop, event, failedButNotOver, lastStarted, open, pass, retries, saved, send, server, setupTurnOrder, step } from "./helpers/turn-order";
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 let seq = 0;
 beforeEach(() => {
   observeSequence(() => seq, value => { seq = value; });

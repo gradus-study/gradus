@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import QuizViewer from "@/components/quiz/QuizViewer";
-import { UnreadablePhotoError } from "@/lib/photo-upload";
+import { UnreadablePhotoError } from "@/core/composer/photos";
 import type { QuizQuestion } from "@/lib/quiz-types";
 import type { QuizJudgeRequest } from "@/lib/quiz-judge";
 import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";

@@ -8,7 +8,7 @@ import KbSettingsSection from "@/components/knowledge/KbSettingsSection";
 import { invalidateKnowledgeCaches } from "@/features/knowledge/api/catalog";
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import type { KnowledgeBase } from "@/lib/knowledge-helpers";
 import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 

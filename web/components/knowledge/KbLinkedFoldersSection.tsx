@@ -22,7 +22,7 @@ import type {
   LinkedFolderInfo,
   SyncFolderResponse,
 } from "@/features/knowledge/model/types";
-import { listLinkedFolders } from "@/features/knowledge/api/folders";
+import { listLinkedFolders } from "@/features/knowledge/api/client";
 import ProcessLogs from "@/components/common/ProcessLogs";
 import LinkFolderModal from "./LinkFolderModal";
 

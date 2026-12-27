@@ -38,8 +38,6 @@ TRACE_ENV = "DEEPTUTOR_LIBRARY_SEARCH_TRACE"
 RETRIEVAL_SCORE_TRACE_ENV = "DEEPTUTOR_RETRIEVAL_SCORE_TRACE"
 RETRIEVAL_SCORE_TRACE_PATH_ENV = "DEEPTUTOR_RETRIEVAL_SCORE_TRACE_PATH"
 DEFAULT_RETRIEVAL_SCORE_TRACE_FILENAME = "retrieval_scores.jsonl"
-# Experimental type index, on only when the variable is exactly "1".
-TYPE_INDEX_ENV = "DEEPTUTOR_LIBRARY_SEARCH_TYPE_INDEX"
 # One unified candidate cap per question.
 DEFAULT_CANDIDATE_POOL = 72
 CANDIDATE_POOL_MAX = 500
@@ -104,12 +102,6 @@ def trace_enabled_from_env(environ: Mapping[str, str] | None = None) -> bool:
     """The retrieval trace is on only when the variable is exactly "1"."""
     source = os.environ if environ is None else environ
     return source.get(TRACE_ENV) == "1"
-
-
-def type_index_enabled_from_env(environ: Mapping[str, str] | None = None) -> bool:
-    """The type index is on only when the variable is exactly "1"."""
-    source = os.environ if environ is None else environ
-    return source.get(TYPE_INDEX_ENV) == "1"
 
 
 def legacy_bm25_neighbours_from_env(environ: Mapping[str, str] | None = None) -> bool:
@@ -205,8 +197,6 @@ class LibrarySearchConfig:
     # Per-turn J score / type-decision trace, off by default.
     retrieval_score_trace: bool = False
     retrieval_score_trace_path: str = ""
-    # Rerank FTS rows by a prebuilt chunk-type index (default off).
-    type_index: bool = False
     # Y of "qualified-type KB max J >= y -> kb_degraded before web".
     degraded_before_web_threshold: float = DEFAULT_DEGRADED_BEFORE_WEB_THRESHOLD
     # JEV floor of the returned (final) sources; 0 disables it.
@@ -504,7 +494,6 @@ class LibrarySearchConfig:
             retrieval_score_trace_path=str(
                 source.get(RETRIEVAL_SCORE_TRACE_PATH_ENV) or ""
             ).strip(),
-            type_index=type_index_enabled_from_env(source),
             degraded_before_web_threshold=_float_in_range_or_default(
                 source,
                 DEGRADED_BEFORE_WEB_ENV,
@@ -631,7 +620,6 @@ __all__ = [
     "RETRIEVAL_SCORE_TRACE_ENV",
     "RETRIEVAL_SCORE_TRACE_PATH_ENV",
     "DEFAULT_RETRIEVAL_SCORE_TRACE_FILENAME",
-    "TYPE_INDEX_ENV",
     "DEFAULT_CANDIDATE_POOL",
     "DEFAULT_DEGRADED_BEFORE_WEB_THRESHOLD",
     "DEFAULT_FINAL_JEV_FLOOR",
@@ -652,5 +640,4 @@ __all__ = [
     "WINDOW_SEED_MIN_J_ENV",
     "legacy_bm25_neighbours_from_env",
     "trace_enabled_from_env",
-    "type_index_enabled_from_env",
 ]

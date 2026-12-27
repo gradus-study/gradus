@@ -4,12 +4,12 @@
 import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import {
   KnowledgeCatalog, LibraryPermissions,
 } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeBookDetail } from "@/features/ui-layout/tm/knowledge/KnowledgeBookDetail";
-import { decodeReaderBookId, encodeReaderBookId } from "@/lib/reader/book-id";
+import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
 import { readerPageRoute } from "@/lib/learning-routes";
 import { rawBook, rawCatalog, rawLibrary } from "./knowledge-fixtures";
 import { device } from "./helpers/knowledge-detail";

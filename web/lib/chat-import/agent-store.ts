@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Client-side registry of imported "agents". An agent is a *named, scoped*
  * slice of one source folder (a `.claude` or `.codex` home): the user can carve
@@ -13,7 +14,7 @@
  */
 
 import { SOURCE_LABEL } from "./shared";
-import { randomUuid } from "../random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import type { AgentScope, ImportSource } from "./types";
 
 export interface ImportAgent {

@@ -1,14 +1,14 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from 'vitest'
-import { normalizePresentationProse } from '@/lib/presentation/normalize'
-import { parsePresentation } from '@/lib/presentation/parse'
-import { protectedSpans } from '@/lib/presentation/protected-spans'
-import { directiveRegistry, remarkPresentation } from '@/lib/presentation/registry'
+import { normalizePresentationProse } from '@/core/answer/presentation/normalize'
+import { parsePresentation } from '@/core/answer/presentation/parse'
+import { protectedSpans } from '@/core/answer/presentation/protected-spans'
+import { directiveRegistry, remarkPresentation } from '@/core/answer/presentation/registry'
 import {
   isPlainPresentationText,
   presentationMode,
   type PresentationNode,
-} from '@/lib/presentation/types'
+} from '@/core/answer/presentation/types'
 
 describe('presentation normalization', () => {
   it('uses collision-free private-use tokens even past a single index digit', () => {

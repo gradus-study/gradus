@@ -1,7 +1,8 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import Button from "@/components/ui/Button";
+import Button from "@/shared/ui/Button";
 
 describe("shared Button", () => {
   it("exposes its accessible name and keyboard focus contract", async () => {

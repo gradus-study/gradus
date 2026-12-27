@@ -4,7 +4,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import {
   KnowledgeBookRows, OcrQueueFile, OcrQueueIndex,
 } from "@/features/ui-layout/tm/knowledge/ocr-queue-model";

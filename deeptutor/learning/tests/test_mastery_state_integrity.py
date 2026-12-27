@@ -12,6 +12,13 @@ import json
 
 import pytest
 
+from deeptutor.capabilities.mastery.tools import (
+    MasteryBuildTool,
+    MasteryGradeTool,
+    MasteryReviseTool,
+    MasterySkipQuestionTool,
+    MasteryStatusTool,
+)
 from deeptutor.learning.models import (
     ErrorRecord,
     ErrorType,
@@ -32,13 +39,6 @@ from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.tests.quiz_registration import register_quiz
-from deeptutor.tools.mastery_tool import (
-    MasteryBuildTool,
-    MasteryGradeTool,
-    MasteryReviseTool,
-    MasterySkipQuestionTool,
-    MasteryStatusTool,
-)
 
 
 def tool_payload(result):

@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 export type { TraceDisplayItem, TraceItem, TraceMetadata } from "@/core/turn/trace-steps";
 
