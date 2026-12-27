@@ -53,6 +53,17 @@ async def test_derived_unit_conversion_detects_a_real_value_mismatch():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reference", "answer"), [("5 m", "5 s"), ("5 kg", "5 m"), ("5 m/s", "5 m"), ("5 J", "5 W")]
+)
+async def test_the_right_number_with_another_quantity_is_wrong(reference, answer):
+    outcome = await Grader().grade(question(route="numeric", expected=reference), answer)
+    assert outcome.result == "incorrect"
+    assert outcome.counted is True
+    assert outcome.ai_graded is False
+
+
+@pytest.mark.asyncio
 async def test_numeric_respects_reference_significant_figures():
     loose = await Grader().grade(question(route="numeric", expected="3.1"), "3.14")
     strict = await Grader().grade(question(route="numeric", expected="3.14"), "3.2")
