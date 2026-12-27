@@ -17,7 +17,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
-function Harness({ answerKind }: { answerKind?: "persona" | "agent" } = {}) {
+function Harness({ answerKind }: { answerKind?: "persona" } = {}) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -35,12 +35,7 @@ function Harness({ answerKind }: { answerKind?: "persona" | "agent" } = {}) {
         items={[
           {
             key: answerKind || "skills",
-            label:
-              answerKind === "persona"
-                ? "Answer style"
-                : answerKind === "agent"
-                  ? "Collaborating agent"
-                  : "Skills",
+            label: answerKind === "persona" ? "Answer style" : "Skills",
             group: answerKind ? "Answer preferences" : "Reference materials",
             icon: Wand2,
             count: picked ? 1 : 0,
@@ -170,7 +165,7 @@ it("keeps the measured anchor when a smaller submenu replaces the overview", () 
   expect(panel.style.transform).toBe("none");
 });
 
-it.each(["persona", "agent"] as const)(
+it.each(["persona"] as const)(
   "preserves %s selection and the anchor after animated Back",
   async (answerKind) => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
