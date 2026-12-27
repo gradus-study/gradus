@@ -34,8 +34,6 @@ export function synthTarget(citedPageId = "synth-p-3") {
   };
 }
 
-// Tests that render the reader leave its remaining pages in flight; settle
-// them while the tree is still mounted so they land inside act.
 export function readerPanel() {
   const ref = createRef<SessionViewerPanelHandle>();
   const props: SessionViewerPanelProps = {
