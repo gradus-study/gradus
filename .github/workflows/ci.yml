@@ -253,6 +253,7 @@ jobs:
         run: |
           bash scripts/check_contract_hashes.sh
           python scripts/export_contracts.py --check
+          python library_search_service/export_contracts.py --check
           # web/contracts/schema/openapi.json is committed; a backend route or
           # model change that is not re-exported must fail here.
           python scripts/export_frontend_contracts.py --check
@@ -290,7 +291,7 @@ jobs:
           append_args=()
           if [ "$DIFF_COVERAGE" = true ]; then
             export COVERAGE_CORE=sysmon
-            cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
+            cov_args=(-p pytest_cov --cov=deeptutor --cov=library_search_service --cov-report=)
             append_args=(--cov-append)
           fi
           bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"

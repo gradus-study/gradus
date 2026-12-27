@@ -95,7 +95,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 后端 | `python -m pytest <相关目录>`、`ruff check deeptutor tutor scripts`、`lint-imports`、`python scripts/check_architecture.py`；全量是 `python -m pytest tests deeptutor/learning/tests` |
 | 后端路由 | `python scripts/build_router_index.py`，提交生成的文件 |
 | 给界面用的接口 | `python scripts/export_frontend_contracts.py`，再 `npm --prefix web run contracts:generate`，提交生成的文件 |
-| `contracts/` 里的接口 | 在主人那边改代码，再运行 `python scripts/export_contracts.py`（讲解的在 `tutor/` 下运行） |
+| `contracts/` 里的接口 | 在主人那边改代码；后端运行 `python scripts/export_contracts.py`，讲解运行 `python tutor/scripts/export_contracts.py`，`lib.*` 运行 `python library_search_service/export_contracts.py`；各自的 `--check` 检查生成文件 |
 | 界面 | 在 `web/` 下 `npm run check:fast`；`npm run check` 另外构建并检查页面体积 |
 | 学生离不了的流程（登录、提问、停止、断线、读书） | `bash .github/scripts/browser-tests.sh <输出目录>`：在本机起整套程序和假模型，用浏览器跑。先装好 `requirements/tutor-dev.txt`，再在 `web/` 里运行 `npx playwright install chromium webkit`。不在 CI 里跑的浏览器测试和原因写在 `web/tests/not-in-ci.json` |
 | 讲解 | 见 [tutor/README.md](../tutor/README.md#测试)；另在仓库根目录跑 `ruff check deeptutor tutor scripts` |
@@ -110,6 +110,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。
 - `packages/chat-engine/` 有自己的 `npm test`；CI 只跑它自己的测试，不跑它和 Python 之间的。
 - 测试数据用编的，不用真实对话或课本。
+- `library_search_service/` 的契约测试随后端测试运行；CI 和本地改动行覆盖率把该目录计入后端，使用 `--cov=library_search_service`，同样要求 95%，不等待服务实现后才检查。
 
 ## 排查
 

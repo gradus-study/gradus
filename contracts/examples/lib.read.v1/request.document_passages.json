@@ -1,7 +1,6 @@
 {
-  "chunk_ids": [],
+  "direction": "forward",
   "document_key": "document-synthetic",
-  "include_adjacent": false,
   "kind": "document_passages",
   "library_id": "library-synthetic",
   "limit": 100,

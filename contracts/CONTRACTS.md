@@ -8,9 +8,10 @@
 
 | 位置 | 内容 |
 |---|---|
-| `contracts/*.json`，`tm.*` 除外 | 后端提供的接口，由 `scripts/export_contracts.py` 从 pydantic 模型生成 |
+| `contracts/*.json`，`tm.*`、`lib.*` 除外 | 后端提供的接口，由 `scripts/export_contracts.py` 从 pydantic 模型生成 |
 | `contracts/tm.*.json` | 讲解提供的接口，由 `tutor/scripts/export_contracts.py` 生成 |
-| `contracts/examples/<接口>/<角色>.<情形>.json` | 样例，由同样两个脚本生成，内容都是编的 |
+| `contracts/lib.*.json` | 资料库检索服务提供的接口，由 `library_search_service/export_contracts.py` 生成 |
+| `contracts/examples/<接口>/<角色>.<情形>.json` | 样例，由对应提供方的导出脚本生成，内容都是编的 |
 | `contracts/vendor/gradus-ocr/` | gradus-ocr 仓库接口的副本，以那边为准，不手改 |
 | `web/contracts/schema/` | 浏览器用的接口，由 `scripts/export_frontend_contracts.py` 生成；TypeScript 类型在 `web/` 里用 `npm run contracts:generate` 生成 |
 | [`browser-turn-protocol.md`](browser-turn-protocol.md) | 网页和后端之间一轮对话的协议，以及上传文件 |
@@ -87,6 +88,10 @@
 
 资料库检索服务是证据块内的独立程序。所有请求发到 `/internal/lib/<operation>`，使用 HTTP POST 和 `Authorization: Bearer <LIBRARY_SEARCH_TOKEN>`。服务只识别由后端提供的不透明 `library_id`；它不接收文件路径、不读取用户身份，也不代替后端判断权限。后端须在调用前完成授权。服务不对公网开放。
 
+`library_id` 只接受 `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`。它不是现有资料库的显示名：现有名称允许 Unicode、空格和点，后端须给它们分配标识并保存映射，不把名称拼成服务路径。`document_key`、`file_name` 是数据，服务不能据此打开后端文件。账号、库种类、查库的先后顺序、原文的权限与页数限制都留在后端；服务不提供账号权限错误。
+
+加书必带库级 `vector_enabled`，首次加书时持久化，后续加书必须一致，不一致返回 `operation_conflict`。这样不用另加建库接口，也不用让服务认识“我的资料”或对话。后端给这些库传 `false`：只用关键词加精排，状态为 `disabled`、原因 `none`，不报 `vector_index_missing`、不补算；`vector_backfill` 为 `not_applicable`。启用向量且有缺失向量的段时为 `queued`；没有缺失段时也为 `not_applicable`。对禁用向量的库重建返回 `operation_conflict`，不暗中改变策略。
+
 | 路径 | 接口 | 做什么 |
 |---|---|---|
 | `/internal/lib/search` | `lib.search.v1` | 对显式给出的库、文档和页范围做全文/向量召回、合并和精排；返回最终顺序、来源定位、匹配分和逐库降级 |
@@ -94,8 +99,8 @@
 | `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
 | `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除整个库及其全部段落和向量 |
 | `/internal/lib/rebuild` | `lib.rebuild.v1` | 接受管理员发起的整库向量重建；检索在重建时继续使用现有可用向量 |
-| `/internal/lib/status` | `lib.status.v1` | 返回每个 `lib.*` 操作的精确接口版本，以及每个库的向量状态、原因、更新时间和量化截断比例 |
-| `/internal/lib/read` | `lib.read.v1` | 按段号读取段及相邻段、按文档列段、读取完整解析文字、读取图表/定位块或列出库内文档 |
+| `/internal/lib/status` | `lib.status.v1` | 接口版本、载入状态；每库向量状态、原因、更新时间、截断比例，以及全文索引可用性、发布版本、表结构版本、书的数量 |
+| `/internal/lib/read` | `lib.read.v1` | 按 `kind` 区分的读取请求，字段不能跨种类混用，具体见下表 |
 
 正常检索中的向量或精排故障不返回 HTTP 错误，而在 `degradations` 明确说明应用了什么行为：向量缺失、损坏、模型不符、向量服务不可用或正在载入时，仍用关键词召回并尝试精排；精排单独失败时保留关键词顺序，`match_score` 为空。加书成功不等待向量补算。服务本身无法完成请求则返回非 2xx 的 `lib.error.v1`，后端把它当作“没查成”，不能转成“没有材料”，也不能触发网页补搜。
 
@@ -103,11 +108,38 @@
 |---|---|---|
 | 400 | `bad_request`、`unsupported_schema_version` | 字段无效或客户端/服务接口版本不匹配 |
 | 401 | `unauthorized` | Bearer 令牌缺失或无效 |
-| 403 | `permission_denied` | 后端调用身份无权执行该操作 |
 | 404 | `library_not_found`、`document_not_found` | 指定库或资料不存在 |
-| 409 | `service_loading`、`operation_conflict` | 请求要求的操作在载入中不可执行，或与当前写入/重建冲突 |
-| 503 | `vector_unavailable`、`reranker_unavailable`、`storage_unavailable` | 对应硬依赖不可用，且本次操作不能按契约降级完成 |
+| 409 | `operation_conflict` | 与当前写入/重建冲突，或库的向量策略不符 |
+| 503 | `service_loading`、`vector_unavailable`、`storage_unavailable` | 服务尚不能接请求、重建所需向量依赖不可用、存储不可用 |
 | 500 | `internal_error` | 未归类的服务内部故障 |
+
+所有操作都可能返回 `bad_request`、`unsupported_schema_version`、`unauthorized`、`service_loading`、`storage_unavailable`、`internal_error`；其余错误按操作列在这里，不把外部精排故障当成硬错误：
+
+| 操作 | 另外可能返回的错误 |
+|---|---|
+| search | `library_not_found`；文档过滤无命中是空结果 |
+| rerank | 无；精排不可用以 `rerank_service_unavailable` 降级、匹配分为空 |
+| add_document | `operation_conflict`；不存在的库由首次写入创建 |
+| remove_document | `operation_conflict`；重复删除成功，`removed=false` |
+| rebuild | `library_not_found`、`operation_conflict`、`vector_unavailable` |
+| status | `library_not_found`（显式指定未知库时）；载入中仍可返回状态 |
+| read | `library_not_found`、`document_not_found`（按书读取不存在的书或版本）；未知段号列在 `missing_chunk_ids` |
+
+向量仅未装入内存时，search 仍成功，以 `service_loading` 记录向量阶段降级；服务连关键词都无法提供时才返回 HTTP 503。补算中不是降级：旧段继续向量召回、新段靠关键词，结果照常精排。精排失败的诊断 `library_id=null`，表示共享精排阶段故障。
+
+读取的页范围为从 0 开始的物理页，两端包含；起页大于止页返回 `bad_request`，模型执行时校验（JSON Schema 不能比较两个字段的值）。`page` 保留原索引的印刷页整数，`page_label` 保留展示标签，均不能从 `page_index` 推算。每段明列 `source_digest`、`file_name`、`locator_kind`、`block_ids`、`page_source`、`alignment_score`、`alignment_method`、`reference_text`、`section`，不藏进 `metadata`。返回的 `row_id` 保留原位置算法需要的行号；公开引用仍用 `chunk_id`。
+
+| read.kind | 请求与返回约定 |
+|---|---|
+| passages | `chunk_ids` 按请求顺序查；`include_adjacent` 加同书同版本的紧邻段，去重后受 `limit` 限制；缺失编号单列。返回完整段落字段，足以取图表引用、标题、页码 |
+| document_passages | 必带 `document_key`，可限定 `source_digest`、物理页范围、包含式 `start_ordinal`；`direction=backward` 可向前取段。默认当前文档版本；顺序为原存储行顺序的 ordinal 正序或倒序，返回 `next_start_ordinal` 续读。可以逐页取图所在页的正文，也能扫描全书构建章节与语言缓存 |
+| document_text | 必带 `document_key`、`max_chars`，可限定页范围；返回 `full_text`、`source_digest`、`truncated`。按原段顺序拼接存储文字，不重解析；后端负责整份读取的 20 页限制、按节裁剪与页面图片，不在服务里渲染 |
+| visual_blocks | 可按 `document_keys`、物理页范围、`labels=[{kind,label_key}]` 查；默认 `exclude_front_matter=true`，在查标签前排除。返回图所在的页、书、版本以及原布局字段、全部标签和有类型的 `extras`；按书、版本、页、块序、asset_id 排序，用 `offset` / `next_offset` 翻页。后端据返回的页与版本再查 document_passages；不把不同版本的图和段拼在一起 |
+| documents | 返回去重、按 document_key 正序排列的 `document_keys`；`after_document_key` / `next_document_key` 翻页，供覆盖率和书目使用；原文件清单仍由后端比对 |
+
+列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。
+
+附录 A 的读取对应：1 用 passages 的 reference_text/block_ids；2 用 visual_blocks 按图号找页，再读同版本页段，语言由 document_passages 的全文段按原逻辑判断；3 用 document_passages 的页范围、双向 ordinal 和 row_id；4 用 passages.section、visual_blocks 和 document_passages；5 用 documents；6 按书遍历 document_passages；7 用 status 的 fulltext_available/fulltext_version/fulltext_schema_version/document_count；8 按书取段和 section；9 测量与评估按相同的读取/检索接口取数，建库写入与向量重建分别用 add_document/rebuild，具体脚本去留由任务单对应项决定。
 
 ### 找材料
 
@@ -422,7 +454,7 @@
 先把接口商量好，再写代码。接口、两边的代码和测试放在同一个 PR，接口单独一个提交，方便审。
 
 1. 改提供方的模型和说明，不手改生成的 JSON。
-2. 运行 `python scripts/export_contracts.py`；改讲解的接口时，运行 `python tutor/scripts/export_contracts.py`。
+2. 后端接口运行 `python scripts/export_contracts.py`；讲解接口运行 `python tutor/scripts/export_contracts.py`；`lib.*` 运行 `python library_search_service/export_contracts.py`。
 3. 改使用方的代码和两边的测试。
 4. 开 PR，[按规则合入](../docs/rules/working-together.md#pr-和审查)。
 
@@ -438,6 +470,6 @@
 
 | 检查 | 查什么 |
 |---|---|
-| 两个导出脚本的 `--check` | schema 和样例与模型一致 |
+| 三个提供方导出脚本的 `--check` | schema 和样例与模型一致 |
 | `tests/contracts/`、`tutor/tests/contract/` | 样例符合 schema，使用方的真实代码能读 |
 | `scripts/checks/contract_change.py` | 换了版本，或写了不换的原因 |

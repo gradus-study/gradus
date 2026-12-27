@@ -51,7 +51,16 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "chunk_id": "chunk-synthetic-001",
         "text": "Synthetic passage about a fictional theorem.",
         "page_index": 10,
-        "page": "11",
+        "page": 11,
+        "page_label": "11",
+        "source_digest": "digest-synthetic-v1",
+        "file_name": "synthetic.pdf",
+        "locator_kind": "page",
+        "block_ids": ["block-synthetic-001"],
+        "page_source": "parsed",
+        "alignment_score": 0.9,
+        "alignment_method": "synthetic",
+        "reference_text": "See synthetic figure 1.",
         "section": "Synthetic section",
         "ordinal": 0,
         "metadata": {"kind": "theorem"},
@@ -70,7 +79,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "reason_code": "vector_index_missing",
         "behavior": "keyword_and_rerank",
     }
-    return {
+    examples = {
         "lib.search.v1/request.basic.json": {
             "schema_version": "lib.search.v1",
             "library_ids": ["library-synthetic"],
@@ -95,7 +104,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "schema_version": "lib.rerank.v1",
             "results": [{**ranked, "match_score": None}],
             "degradation": {
-                "library_id": "library-synthetic",
+                "library_id": None,
                 "stage": "rerank",
                 "reason_code": "rerank_service_unavailable",
                 "behavior": "keyword_only",
@@ -104,6 +113,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "lib.add_document.v1/request.basic.json": {
             "schema_version": "lib.add_document.v1",
             "library_id": "library-synthetic",
+            "vector_enabled": True,
             "document_key": "document-synthetic",
             "passages": [passage],
             "figures": [
@@ -112,9 +122,38 @@ def build_examples() -> dict[str, dict[str, Any]]:
                     "chunk_id": "chunk-synthetic-001",
                     "caption": "Synthetic figure caption.",
                     "page_index": 10,
-                    "page": "11",
+                    "page": 11,
                     "block_id": "block-synthetic-001",
                     "block_text": "Synthetic diagram block.",
+                    "source_digest": "digest-synthetic-v1",
+                    "file_name": "synthetic.pdf",
+                    "parser_signature": "parser-synthetic",
+                    "block_order": 0,
+                    "kind": "image",
+                    "page_context": "Synthetic page context.",
+                    "bbox": [0.0, 0.0, 1.0, 1.0],
+                    "image_sha256": "0" * 64,
+                    "mime_type": "image/png",
+                    "size": 100,
+                    "figure_label_display": "Figure 1",
+                    "labels": [
+                        {
+                            "kind": "figure",
+                            "label_key": "1",
+                            "label_display": "Figure 1",
+                            "occurrence": 0,
+                        }
+                    ],
+                    "extras": {
+                        "bound_caption": "Synthetic figure caption.",
+                        "caption_source": "layout",
+                        "bind_side": "below",
+                        "bind_gap": None,
+                        "bind_panel": False,
+                        "bind_caption_block_id": "caption-1",
+                        "front_matter": False,
+                        "weak_candidate": False,
+                    },
                 }
             ],
         },
@@ -170,6 +209,10 @@ def build_examples() -> dict[str, dict[str, Any]]:
                     "last_updated_at": None,
                     "clipped_ratio": None,
                     "operation_id": None,
+                    "fulltext_available": True,
+                    "fulltext_version": "generation-synthetic-1",
+                    "fulltext_schema_version": 1,
+                    "document_count": 1,
                 }
             ],
         },
@@ -177,28 +220,31 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "schema_version": "lib.read.v1",
             "library_id": "library-synthetic",
             "kind": "document_passages",
-            "chunk_ids": [],
             "document_key": "document-synthetic",
             "start_ordinal": 0,
             "limit": 100,
-            "include_adjacent": False,
+            "direction": "forward",
         },
         "lib.read.v1/response.passages.json": {
             "schema_version": "lib.read.v1",
-            "passages": [{"document_key": "document-synthetic", "passage": passage}],
+            "passages": [{"document_key": "document-synthetic", "row_id": 1, "passage": passage}],
             "visual_blocks": [],
             "document_keys": [],
             "full_text": None,
+            "source_digest": "digest-synthetic-v1",
+            "missing_chunk_ids": [],
+            "next_start_ordinal": None,
+            "next_document_key": None,
+            "next_offset": None,
+            "truncated": False,
         },
         "lib.read.v1/request.document_text.json": {
             "schema_version": "lib.read.v1",
             "library_id": "library-synthetic",
             "kind": "document_text",
-            "chunk_ids": [],
             "document_key": "document-synthetic",
-            "start_ordinal": None,
             "limit": 1,
-            "include_adjacent": False,
+            "max_chars": 10000,
         },
         "lib.read.v1/response.document_text.json": {
             "schema_version": "lib.read.v1",
@@ -206,20 +252,117 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "visual_blocks": [],
             "document_keys": [],
             "full_text": "Synthetic complete parsed document text.",
+            "source_digest": "digest-synthetic-v1",
+            "missing_chunk_ids": [],
+            "next_start_ordinal": None,
+            "next_document_key": None,
+            "next_offset": None,
+            "truncated": False,
         },
         "lib.error.v1/envelope.library_not_found.json": {
-            "error": {"code": "library_not_found", "message": "The requested library does not exist."}
-        },
-        "lib.error.v1/envelope.permission_denied.json": {
-            "error": {"code": "permission_denied", "message": "The caller cannot access this library."}
+            "error": {
+                "code": "library_not_found",
+                "message": "The requested library does not exist.",
+            }
         },
         "lib.error.v1/envelope.service_loading.json": {
-            "error": {"code": "service_loading", "message": "The service has not finished loading its indexes."}
+            "error": {
+                "code": "service_loading",
+                "message": "The service has not finished loading its indexes.",
+            }
         },
         "lib.error.v1/envelope.vector_unavailable.json": {
-            "error": {"code": "vector_unavailable", "message": "The requested vector operation is unavailable."}
+            "error": {
+                "code": "vector_unavailable",
+                "message": "The requested vector operation is unavailable.",
+            }
         },
     }
+    for reason in (
+        "vector_index_corrupt",
+        "vector_model_mismatch",
+        "vector_service_unavailable",
+        "service_loading",
+    ):
+        examples[f"lib.search.v1/response.{reason}.json"] = {
+            "schema_version": "lib.search.v1",
+            "results": [{**ranked, "vector_rank": None}],
+            "degradations": [{**degradation, "reason_code": reason}],
+        }
+    examples["lib.search.v1/response.rerank_failed.json"] = {
+        "schema_version": "lib.search.v1",
+        "results": [{**ranked, "vector_rank": None, "match_score": None}],
+        "degradations": [examples["lib.rerank.v1/response.failed.json"]["degradation"]],
+    }
+    for state in ("ready", "backfilling", "disabled"):
+        examples[f"lib.search.v1/response.{state}.json"] = {
+            "schema_version": "lib.search.v1",
+            "results": [{**ranked, "vector_rank": None if state == "disabled" else 2}],
+            "degradations": [],
+        }
+    examples["lib.search.v1/response.backfilling.json"]["results"].append(
+        {
+            **ranked,
+            "passage": {**passage, "chunk_id": "chunk-synthetic-002", "ordinal": 1},
+            "keyword_rank": 2,
+            "vector_rank": None,
+            "match_score": 0.7,
+        }
+    )
+    examples["lib.status.v1/response.disabled.json"] = {
+        **examples["lib.status.v1/response.loading.json"],
+        "service_state": "ready",
+        "libraries": [
+            {
+                **examples["lib.status.v1/response.loading.json"]["libraries"][0],
+                "vector_state": "disabled",
+                "reason_code": "none",
+            }
+        ],
+    }
+    examples["lib.add_document.v1/request.keyword.json"] = {
+        **examples["lib.add_document.v1/request.basic.json"],
+        "vector_enabled": False,
+    }
+    examples["lib.add_document.v1/response.keyword.json"] = {
+        **examples["lib.add_document.v1/response.queued.json"],
+        "vector_backfill": "not_applicable",
+    }
+    for kind, fields in {
+        "passages": {"chunk_ids": ["chunk-synthetic-001"], "include_adjacent": True},
+        "documents": {"after_document_key": None},
+        "visual_blocks": {
+            "document_keys": ["document-synthetic"],
+            "labels": [{"kind": "figure", "label_key": "1"}],
+            "exclude_front_matter": True,
+        },
+    }.items():
+        examples[f"lib.read.v1/request.{kind}.json"] = {
+            "schema_version": "lib.read.v1",
+            "library_id": "library-synthetic",
+            "kind": kind,
+            "limit": 100,
+            **fields,
+        }
+    examples["lib.read.v1/response.visual_blocks.json"] = {
+        **examples["lib.read.v1/response.document_text.json"],
+        "full_text": None,
+        "source_digest": None,
+        "visual_blocks": [
+            {
+                "document_key": "document-synthetic",
+                "chunk_id": "chunk-synthetic-001",
+                "visual": examples["lib.add_document.v1/request.basic.json"]["figures"][0],
+            }
+        ],
+    }
+    examples["lib.read.v1/response.documents.json"] = {
+        **examples["lib.read.v1/response.document_text.json"],
+        "full_text": None,
+        "source_digest": None,
+        "document_keys": ["document-synthetic"],
+    }
+    return examples
 
 
 def render(value: Any) -> str:

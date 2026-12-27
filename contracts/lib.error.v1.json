@@ -12,10 +12,8 @@
             "unauthorized",
             "library_not_found",
             "document_not_found",
-            "permission_denied",
             "service_loading",
             "vector_unavailable",
-            "reranker_unavailable",
             "storage_unavailable",
             "operation_conflict",
             "internal_error"

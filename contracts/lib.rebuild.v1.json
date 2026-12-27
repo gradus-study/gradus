@@ -6,9 +6,9 @@
       "properties": {
         "library_id": {
           "description": "Opaque library identifier to rebuild.",
-          "maxLength": 256,
+          "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[^/\\\\]+$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
           "title": "Library Id",
           "type": "string"
         },
@@ -32,9 +32,9 @@
       "properties": {
         "library_id": {
           "description": "Library being rebuilt.",
-          "maxLength": 256,
+          "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[^/\\\\]+$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
           "title": "Library Id",
           "type": "string"
         },

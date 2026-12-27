@@ -1,0 +1,15 @@
+{
+  "document_keys": [
+    "document-synthetic"
+  ],
+  "full_text": null,
+  "missing_chunk_ids": [],
+  "next_document_key": null,
+  "next_offset": null,
+  "next_start_ordinal": null,
+  "passages": [],
+  "schema_version": "lib.read.v1",
+  "source_digest": null,
+  "truncated": false,
+  "visual_blocks": []
+}

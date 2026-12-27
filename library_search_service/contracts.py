@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StrictInt, StrictStr, model_validator
 
 SCHEMA_VERSION = "lib"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 OpaqueLibraryId = Annotated[
     StrictStr,
-    Field(min_length=1, max_length=256, pattern=r"^[^/\\]+$"),
+    Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"),
 ]
 
 
@@ -23,13 +23,42 @@ class ContractModel(BaseModel):
 class PassageInput(ContractModel):
     """A parsed passage and its stable location, supplied by the backend."""
 
-    chunk_id: StrictStr = Field(min_length=1, description="Stable passage identifier within this library.")
-    text: StrictStr = Field(description="Complete parsed passage text; parsing remains in the backend.")
+    chunk_id: StrictStr = Field(
+        min_length=1, description="Stable passage identifier within this library."
+    )
+    text: StrictStr = Field(
+        description="Complete parsed passage text; parsing remains in the backend."
+    )
     page_index: StrictInt | None = Field(
         description="Zero-based physical page index; null when the source has no page mapping."
     )
-    page: StrictStr | None = Field(description="Human-facing page label, independent of page_index.")
-    section: StrictStr | None = Field(description="Section heading or path associated with the passage.")
+    source_digest: StrictStr = Field(
+        min_length=1, description="Source document version fingerprint."
+    )
+    file_name: StrictStr = Field(
+        description="Original display filename; never opened as a path by the service."
+    )
+    page: StrictInt | None = Field(
+        description="Printed page number, independent of physical page_index."
+    )
+    page_label: StrictStr | None = Field(
+        description="Original display page label, including Roman numerals."
+    )
+    locator_kind: Literal["page", "section"] = Field(
+        description="Whether the source is located by page or section."
+    )
+    block_ids: list[StrictStr] = Field(description="Ordered source layout block identifiers.")
+    page_source: StrictStr | None = Field(
+        description="Provenance of the page mapping, preserved verbatim."
+    )
+    alignment_score: float | None = Field(
+        description="Original page alignment confidence, not a match score."
+    )
+    alignment_method: StrictStr | None = Field(description="Original page alignment method.")
+    reference_text: StrictStr = Field(description="Text used to resolve figure/table references.")
+    section: StrictStr | None = Field(
+        description="Section heading or path associated with the passage."
+    )
     ordinal: Annotated[StrictInt, Field(ge=0)] = Field(
         description="Passage order within its document, used for adjacent-passage reads."
     )
@@ -47,16 +76,86 @@ class FigureInput(ContractModel):
     )
     caption: StrictStr = Field(description="Extracted figure or table caption.")
     page_index: StrictInt | None = Field(description="Zero-based physical page index, when known.")
-    page: StrictStr | None = Field(description="Human-facing page label, when known.")
-    block_id: StrictStr | None = Field(description="Identifier of the source layout block, when known.")
-    block_text: StrictStr | None = Field(description="Text of the layout block associated with the visual.")
+    page: StrictInt | None = Field(description="Printed page number, when known.")
+    block_id: StrictStr | None = Field(
+        description="Identifier of the source layout block, when known."
+    )
+    block_text: StrictStr | None = Field(
+        description="Text of the layout block associated with the visual."
+    )
+    source_digest: StrictStr = Field(description="Source document version fingerprint.")
+    file_name: StrictStr = Field(
+        description="Original display filename; not a service filesystem path."
+    )
+    parser_signature: StrictStr = Field(description="Parser configuration fingerprint.")
+    block_order: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Source layout order within the document."
+    )
+    kind: Literal["image", "chart", "table"] = Field(description="Visual block type.")
+    page_context: StrictStr = Field(description="Surrounding page text, preserved verbatim.")
+    bbox: list[float] | None = Field(
+        description="Original bounding box coordinates; null when absent."
+    )
+    image_sha256: StrictStr = Field(description="Digest of the visual image bytes.")
+    mime_type: StrictStr = Field(description="Visual image media type.")
+    size: Annotated[StrictInt, Field(ge=0)] = Field(description="Image size in bytes.")
+    figure_label_display: StrictStr | None = Field(description="Original displayed figure label.")
+    labels: list[VisualLabel] = Field(description="All indexed figure/table labels for this block.")
+    extras: VisualExtras = Field(description="Typed caption binding and front-matter flags.")
 
 
-class SearchRequest(ContractModel):
+class VisualLabel(ContractModel):
+    """An indexed visual label, including repeated occurrences."""
+
+    kind: Literal["figure", "table"] = Field(
+        description="Label category, distinct from visual block kind."
+    )
+    label_key: StrictStr = Field(
+        description="Normalized figure/table number used for exact lookup."
+    )
+    label_display: StrictStr = Field(description="Original label text.")
+    occurrence: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Occurrence number of the label."
+    )
+
+
+class VisualExtras(ContractModel):
+    """Caption binding fields needed by the backend visual reader."""
+
+    bound_caption: StrictStr = Field(description="Caption selected by layout binding.")
+    caption_source: StrictStr = Field(description="Provenance of the bound caption.")
+    bind_side: StrictStr = Field(description="Caption position relative to the image.")
+    bind_gap: float | None = Field(description="Original gap between image and caption.")
+    bind_panel: bool = Field(description="Whether this is a bound panel.")
+    bind_caption_block_id: StrictStr = Field(description="Source block of the bound caption.")
+    front_matter: bool = Field(description="Whether the visual belongs to front matter.")
+    weak_candidate: bool = Field(description="Original weak visual candidate flag.")
+
+
+class PageRange(ContractModel):
+    """Optional inclusive physical page bounds, validated before executing a request."""
+
+    page_index_start: StrictInt | None = Field(
+        default=None, ge=0, description="Inclusive physical page lower bound."
+    )
+    page_index_end: StrictInt | None = Field(
+        default=None, ge=0, description="Inclusive physical page upper bound."
+    )
+
+    @model_validator(mode="after")
+    def ordered_pages(self) -> PageRange:
+        if self.page_index_start is not None and self.page_index_end is not None:
+            if self.page_index_start > self.page_index_end:
+                raise ValueError("page_index_start must not exceed page_index_end")
+        return self
+
+
+class SearchRequest(PageRange):
     """Search one or more explicitly named libraries and return ranked passages."""
 
     schema_version: Literal["lib.search.v1"] = Field(
-        default="lib.search.v1", description="Identifies the exact search request/response contract version."
+        default="lib.search.v1",
+        description="Identifies the exact search request/response contract version.",
     )
     library_ids: list[OpaqueLibraryId] = Field(
         min_length=1,
@@ -70,15 +169,13 @@ class SearchRequest(ContractModel):
         description="Optional allow-list of documents; empty means all documents in the named libraries.",
     )
     exclude_chunk_ids: list[StrictStr] = Field(
-        default_factory=list, max_length=500, description="Passage identifiers excluded from results."
+        default_factory=list,
+        max_length=500,
+        description="Passage identifiers excluded from results.",
     )
-    page_index_start: StrictInt | None = Field(
-        default=None, ge=0, description="Inclusive zero-based physical page lower bound."
+    limit: Annotated[StrictInt, Field(ge=1, le=100)] = Field(
+        description="Maximum number of ranked passages."
     )
-    page_index_end: StrictInt | None = Field(
-        default=None, ge=0, description="Inclusive zero-based physical page upper bound."
-    )
-    limit: Annotated[StrictInt, Field(ge=1, le=100)] = Field(description="Maximum number of ranked passages.")
 
 
 class RankedPassage(ContractModel):
@@ -103,7 +200,9 @@ class RankedPassage(ContractModel):
 class Degradation(ContractModel):
     """A per-library or per-stage degradation that did not make the service request fail."""
 
-    library_id: OpaqueLibraryId | None = Field(description="Affected library; null for a shared dependency.")
+    library_id: OpaqueLibraryId | None = Field(
+        description="Affected library; null for a shared dependency."
+    )
     stage: Literal["vector", "rerank"] = Field(description="Retrieval stage that degraded.")
     reason_code: Literal[
         "vector_index_missing",
@@ -116,7 +215,6 @@ class Degradation(ContractModel):
     behavior: Literal[
         "keyword_and_rerank",
         "keyword_only",
-        "existing_vectors_and_keyword",
     ] = Field(description="Behavior applied to this request while preserving successful stages.")
 
 
@@ -124,7 +222,8 @@ class SearchResponse(ContractModel):
     """Ranked passages and explicit fallback diagnostics for each requested library."""
 
     schema_version: Literal["lib.search.v1"] = Field(
-        default="lib.search.v1", description="Identifies the exact search request/response contract version."
+        default="lib.search.v1",
+        description="Identifies the exact search request/response contract version.",
     )
     results: list[RankedPassage] = Field(description="Results in final relevance order.")
     degradations: list[Degradation] = Field(
@@ -136,17 +235,23 @@ class RerankRequest(ContractModel):
     """Rerank supplied passages without performing retrieval."""
 
     schema_version: Literal["lib.rerank.v1"] = Field(
-        default="lib.rerank.v1", description="Identifies the exact rerank request/response contract version."
+        default="lib.rerank.v1",
+        description="Identifies the exact rerank request/response contract version.",
     )
-    query: StrictStr = Field(min_length=1, max_length=8000, description="Text against which passages are scored.")
-    passages: list[RankedPassage] = Field(min_length=1, max_length=200, description="Candidate passages.")
+    query: StrictStr = Field(
+        min_length=1, max_length=8000, description="Text against which passages are scored."
+    )
+    passages: list[RankedPassage] = Field(
+        min_length=1, max_length=200, description="Candidate passages."
+    )
 
 
 class RerankResponse(ContractModel):
     """Reranked passages or an explicit reranker degradation."""
 
     schema_version: Literal["lib.rerank.v1"] = Field(
-        default="lib.rerank.v1", description="Identifies the exact rerank request/response contract version."
+        default="lib.rerank.v1",
+        description="Identifies the exact rerank request/response contract version.",
     )
     results: list[RankedPassage] = Field(description="Candidates in reranked order.")
     degradation: Degradation | None = Field(
@@ -158,23 +263,38 @@ class AddDocumentRequest(ContractModel):
     """Atomically add or replace one document and its full-text passages."""
 
     schema_version: Literal["lib.add_document.v1"] = Field(
-        default="lib.add_document.v1", description="Identifies the exact add-document contract version."
+        default="lib.add_document.v1",
+        description="Identifies the exact add-document contract version.",
     )
-    library_id: OpaqueLibraryId = Field(description="Opaque library identifier; never a filesystem path.")
-    document_key: StrictStr = Field(min_length=1, description="Stable document identifier within the library.")
-    passages: list[PassageInput] = Field(description="Backend-parsed and chunked passages to store.")
-    figures: list[FigureInput] = Field(default_factory=list, description="Figure/table references for these passages.")
+    library_id: OpaqueLibraryId = Field(
+        description="Opaque library identifier; never a filesystem path."
+    )
+    vector_enabled: bool = Field(
+        description="Library-wide policy persisted on first add; later adds must agree. False means keyword recall plus rerank, with no vector backfill."
+    )
+    document_key: StrictStr = Field(
+        min_length=1, description="Stable document identifier within the library."
+    )
+    passages: list[PassageInput] = Field(
+        description="Backend-parsed and chunked passages to store."
+    )
+    figures: list[FigureInput] = Field(
+        default_factory=list, description="Figure/table references for these passages."
+    )
 
 
 class AddDocumentResponse(ContractModel):
     """Result of a committed document write; vector backfill may continue asynchronously."""
 
     schema_version: Literal["lib.add_document.v1"] = Field(
-        default="lib.add_document.v1", description="Identifies the exact add-document contract version."
+        default="lib.add_document.v1",
+        description="Identifies the exact add-document contract version.",
     )
     library_id: OpaqueLibraryId = Field(description="Library that was updated.")
     document_key: StrictStr = Field(description="Document that was added or replaced.")
-    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(description="Number of stored passages.")
+    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of stored passages."
+    )
     vector_backfill: Literal["queued", "not_applicable"] = Field(
         description="Whether newly added passages were queued for asynchronous vector calculation."
     )
@@ -184,9 +304,12 @@ class RemoveDocumentRequest(ContractModel):
     """Remove a document or every document in one library in a single storage transaction."""
 
     schema_version: Literal["lib.remove_document.v1"] = Field(
-        default="lib.remove_document.v1", description="Identifies the exact removal contract version."
+        default="lib.remove_document.v1",
+        description="Identifies the exact removal contract version.",
     )
-    library_id: OpaqueLibraryId = Field(description="Opaque library identifier; never a filesystem path.")
+    library_id: OpaqueLibraryId = Field(
+        description="Opaque library identifier; never a filesystem path."
+    )
     document_key: StrictStr | None = Field(
         description="Document to remove; null removes the library and all of its passages and vectors."
     )
@@ -196,10 +319,15 @@ class RemoveDocumentResponse(ContractModel):
     """Removal outcome; repeated removal is successful and reports removed=false."""
 
     schema_version: Literal["lib.remove_document.v1"] = Field(
-        default="lib.remove_document.v1", description="Identifies the exact removal contract version."
+        default="lib.remove_document.v1",
+        description="Identifies the exact removal contract version.",
     )
-    removed: bool = Field(description="Whether the named document or library existed and was removed.")
-    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(description="Number of passages removed.")
+    removed: bool = Field(
+        description="Whether the named document or library existed and was removed."
+    )
+    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of passages removed."
+    )
 
 
 class RebuildRequest(ContractModel):
@@ -218,7 +346,9 @@ class RebuildResponse(ContractModel):
         default="lib.rebuild.v1", description="Identifies the exact rebuild contract version."
     )
     library_id: OpaqueLibraryId = Field(description="Library being rebuilt.")
-    operation_id: StrictStr = Field(description="Identifier for observing this rebuild through status.")
+    operation_id: StrictStr = Field(
+        description="Identifier for observing this rebuild through status."
+    )
     state: Literal["queued", "running"] = Field(description="Current rebuild state.")
 
 
@@ -226,9 +356,16 @@ class LibraryStatus(ContractModel):
     """Vector availability and progress for one library."""
 
     library_id: OpaqueLibraryId = Field(description="Opaque library identifier.")
-    vector_state: Literal["ready", "missing", "backfilling", "corrupt", "model_mismatch", "error", "loading"] = (
-        Field(description="Availability of the stored and in-memory vector index.")
-    )
+    vector_state: Literal[
+        "disabled",
+        "ready",
+        "missing",
+        "backfilling",
+        "corrupt",
+        "model_mismatch",
+        "error",
+        "loading",
+    ] = Field(description="Availability of the stored and in-memory vector index.")
     reason_code: Literal[
         "none",
         "vector_index_missing",
@@ -243,9 +380,21 @@ class LibraryStatus(ContractModel):
     clipped_ratio: float | None = Field(
         ge=0,
         le=1,
-        description="Fraction of vectors in the latest incremental batch clipped by trained quantization bounds."
+        description="Fraction of vectors in the latest incremental batch clipped by trained quantization bounds.",
     )
     operation_id: StrictStr | None = Field(description="Active rebuild/backfill operation, if any.")
+    fulltext_available: bool = Field(
+        description="Whether the published full-text index can be queried."
+    )
+    fulltext_version: StrictStr | None = Field(
+        description="Published full-text generation identifier; null if absent."
+    )
+    fulltext_schema_version: StrictInt | None = Field(
+        description="Stored full-text table schema version; null if absent."
+    )
+    document_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of distinct indexed documents."
+    )
 
 
 class StatusRequest(ContractModel):
@@ -255,7 +404,9 @@ class StatusRequest(ContractModel):
         default="lib.status.v1", description="Identifies the exact status contract version."
     )
     library_ids: list[OpaqueLibraryId] = Field(
-        default_factory=list, max_length=500, description="Libraries to inspect; empty means every library."
+        default_factory=list,
+        max_length=500,
+        description="Libraries to inspect; empty means every library.",
     )
 
 
@@ -278,39 +429,124 @@ class StatusResponse(ContractModel):
         ],
         StrictStr,
     ] = Field(description="Exact lib.* version served for each operation, checked by the backend.")
-    service_state: Literal["ready", "loading"] = Field(description="Whether the service has completed index preload.")
-    libraries: list[LibraryStatus] = Field(description="Status records for requested or all known libraries.")
+    service_state: Literal["ready", "loading"] = Field(
+        description="Whether the service has completed index preload."
+    )
+    libraries: list[LibraryStatus] = Field(
+        description="Status records for requested or all known libraries."
+    )
 
 
-class ReadRequest(ContractModel):
-    """Read stored passages, document passages, figures, or the library document catalog."""
+class ReadBase(ContractModel):
+    """Common routing fields for a bounded, service-owned read."""
 
     schema_version: Literal["lib.read.v1"] = Field(
         default="lib.read.v1", description="Identifies the exact read contract version."
     )
-    library_id: OpaqueLibraryId = Field(description="Opaque library identifier; never a filesystem path.")
-    kind: Literal["passages", "document_passages", "document_text", "visual_blocks", "documents"] = Field(
-        description="Select a passage lookup, document listing, visual/layout lookup, or library document catalog."
-    )
-    chunk_ids: list[StrictStr] = Field(
-        default_factory=list, max_length=200, description="Passage ids for kind=passages, in requested order."
-    )
-    document_key: StrictStr | None = Field(
-        description="Document key for document_passages, document_text, visual_blocks, or a scoped passage lookup."
-    )
-    start_ordinal: Annotated[StrictInt, Field(ge=0)] | None = Field(
-        description="First passage order for document_passages, inclusive."
+    library_id: OpaqueLibraryId = Field(
+        description="Opaque library identifier; never a filesystem path."
     )
     limit: Annotated[StrictInt, Field(ge=1, le=500)] = Field(description="Maximum returned rows.")
-    include_adjacent: bool = Field(
-        default=False, description="For passages, include the immediate previous and next passage for each id."
+
+
+class PassagesRead(ReadBase):
+    """Resolve public passage identifiers and optionally their immediate neighbors."""
+
+    kind: Literal["passages"] = Field(description="Lookup by public passage identifiers.")
+    chunk_ids: list[StrictStr] = Field(
+        min_length=1,
+        max_length=200,
+        description="Passage ids in requested order; unknown ids are returned in missing_chunk_ids.",
     )
+    include_adjacent: bool = Field(
+        default=False, description="Include the previous and next passage for each id."
+    )
+
+
+class DocumentPassagesRead(ReadBase, PageRange):
+    """Read document passages in either direction by ordinal and physical page range."""
+
+    kind: Literal["document_passages"] = Field(description="Ordered document passage scan.")
+    document_key: StrictStr = Field(min_length=1, description="Document to scan.")
+    source_digest: StrictStr | None = Field(
+        default=None, description="Exact version to read; null selects current."
+    )
+    start_ordinal: Annotated[StrictInt, Field(ge=0)] | None = Field(
+        default=None,
+        description="Inclusive ordinal cursor; null starts at the first/last row in scan direction.",
+    )
+    direction: Literal["forward", "backward"] = Field(
+        default="forward", description="Ascending or descending ordinal order."
+    )
+
+
+class DocumentTextRead(ReadBase, PageRange):
+    """Read bounded parsed text; user-facing whole-document restrictions belong to the backend."""
+
+    kind: Literal["document_text"] = Field(description="Read stored parsed text.")
+    document_key: StrictStr = Field(min_length=1, description="Required document identifier.")
+    max_chars: Annotated[StrictInt, Field(ge=1, le=1000000)] = Field(
+        description="Hard output character cap; truncated says whether more text exists."
+    )
+
+
+class VisualBlocksRead(ReadBase, PageRange):
+    """Read layout blocks, optionally locating figures/tables by normalized label."""
+
+    kind: Literal["visual_blocks"] = Field(description="Read indexed visual blocks.")
+    document_keys: list[StrictStr] = Field(
+        default_factory=list, description="Document allow-list; empty means all."
+    )
+    labels: list[VisualLabelQuery] = Field(
+        default_factory=list,
+        description="Exact label lookups; empty means all labels and unlabelled blocks.",
+    )
+    exclude_front_matter: bool = Field(
+        default=True, description="Exclude front-matter blocks before label/page matching."
+    )
+    offset: Annotated[StrictInt, Field(ge=0)] = Field(
+        default=0, description="Offset in document, digest, page, block-order, asset-id order."
+    )
+
+
+class VisualLabelQuery(ContractModel):
+    """Exact figure/table number query."""
+
+    kind: Literal["figure", "table"] = Field(description="Label kind to match.")
+    label_key: StrictStr = Field(min_length=1, description="Normalized label number to match.")
+
+
+class DocumentsRead(ReadBase):
+    """Page through the indexed document inventory."""
+
+    kind: Literal["documents"] = Field(description="Read distinct indexed documents.")
+    after_document_key: StrictStr | None = Field(
+        default=None, description="Exclusive document-key cursor in ascending order."
+    )
+
+
+class ReadRequest(
+    RootModel[
+        Annotated[
+            PassagesRead
+            | DocumentPassagesRead
+            | DocumentTextRead
+            | VisualBlocksRead
+            | DocumentsRead,
+            Field(discriminator="kind"),
+        ]
+    ]
+):
+    """Read variant selected by kind; unrelated fields are rejected."""
 
 
 class ReadPassage(ContractModel):
     """Stored passage with its source location."""
 
     document_key: StrictStr = Field(description="Stable document identifier within the library.")
+    row_id: StrictInt = Field(
+        description="Original storage row identifier for position algorithms; not a public citation id."
+    )
     passage: PassageInput = Field(description="Stored passage content and location.")
 
 
@@ -318,6 +554,7 @@ class ReadVisualBlock(ContractModel):
     """Figure or table block linked to a document or passage."""
 
     chunk_id: StrictStr | None = Field(description="Related passage identifier, when available.")
+    document_key: StrictStr = Field(description="Document owning the visual block.")
     visual: FigureInput = Field(description="Figure/table caption and source layout location.")
 
 
@@ -327,12 +564,32 @@ class ReadResponse(ContractModel):
     schema_version: Literal["lib.read.v1"] = Field(
         default="lib.read.v1", description="Identifies the exact read contract version."
     )
-    passages: list[ReadPassage] = Field(description="Passages returned by passage or document_passages reads.")
-    visual_blocks: list[ReadVisualBlock] = Field(description="Figure/table and layout blocks for visual_blocks reads.")
+    passages: list[ReadPassage] = Field(
+        description="Passages returned by passage or document_passages reads."
+    )
+    visual_blocks: list[ReadVisualBlock] = Field(
+        description="Figure/table and layout blocks for visual_blocks reads."
+    )
     document_keys: list[StrictStr] = Field(description="Document keys for documents reads.")
     full_text: StrictStr | None = Field(
-        description="Complete stored parsed text for document_text reads; null for other read kinds."
+        description="Parsed text within requested page bounds and character cap; null for other read kinds."
     )
+    source_digest: StrictStr | None = Field(
+        description="Document version for document_text/document_passages; null for multi-document reads."
+    )
+    missing_chunk_ids: list[StrictStr] = Field(
+        description="Requested public passage ids absent from the index."
+    )
+    next_start_ordinal: StrictInt | None = Field(
+        description="Next inclusive scan cursor; null when exhausted."
+    )
+    next_document_key: StrictStr | None = Field(
+        description="Pass as after_document_key to continue the inventory; null when exhausted."
+    )
+    next_offset: StrictInt | None = Field(
+        description="Next visual-block offset; null when exhausted."
+    )
+    truncated: bool = Field(description="Whether more rows or text exist beyond the requested cap.")
 
 
 class ErrorBody(ContractModel):
@@ -344,14 +601,14 @@ class ErrorBody(ContractModel):
         "unauthorized",
         "library_not_found",
         "document_not_found",
-        "permission_denied",
         "service_loading",
         "vector_unavailable",
-        "reranker_unavailable",
         "storage_unavailable",
         "operation_conflict",
         "internal_error",
-    ] = Field(description="Stable error category; it does not include paths, tokens, or source text.")
+    ] = Field(
+        description="Stable error category; it does not include paths, tokens, or source text."
+    )
     message: StrictStr = Field(description="Safe explanation of the failure.")
 
 

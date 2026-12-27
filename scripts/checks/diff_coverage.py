@@ -85,7 +85,7 @@ def source_block(path: str) -> str | None:
         or ".config." in name
     ):
         return None
-    if path.startswith("deeptutor/") and path.endswith(".py"):
+    if path.startswith(("deeptutor/", "library_search_service/")) and path.endswith(".py"):
         return "backend"
     if path.startswith(("tutor/plugin/", "tutor/service/")) and path.endswith(".py"):
         return "tutor"

@@ -8,8 +8,7 @@
           "description": "Behavior applied to this request while preserving successful stages.",
           "enum": [
             "keyword_and_rerank",
-            "keyword_only",
-            "existing_vectors_and_keyword"
+            "keyword_only"
           ],
           "title": "Behavior",
           "type": "string"
@@ -17,9 +16,9 @@
         "library_id": {
           "anyOf": [
             {
-              "maxLength": 256,
+              "maxLength": 128,
               "minLength": 1,
-              "pattern": "^[^/\\\\]+$",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
               "type": "string"
             },
             {
@@ -65,10 +64,56 @@
       "additionalProperties": false,
       "description": "A parsed passage and its stable location, supplied by the backend.",
       "properties": {
+        "alignment_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment method.",
+          "title": "Alignment Method"
+        },
+        "alignment_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment confidence, not a match score.",
+          "title": "Alignment Score"
+        },
+        "block_ids": {
+          "description": "Ordered source layout block identifiers.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Block Ids",
+          "type": "array"
+        },
         "chunk_id": {
           "description": "Stable passage identifier within this library.",
           "minLength": 1,
           "title": "Chunk Id",
+          "type": "string"
+        },
+        "file_name": {
+          "description": "Original display filename; never opened as a path by the service.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "locator_kind": {
+          "description": "Whether the source is located by page or section.",
+          "enum": [
+            "page",
+            "section"
+          ],
+          "title": "Locator Kind",
           "type": "string"
         },
         "metadata": {
@@ -104,13 +149,13 @@
         "page": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "integer"
             },
             {
               "type": "null"
             }
           ],
-          "description": "Human-facing page label, independent of page_index.",
+          "description": "Printed page number, independent of physical page_index.",
           "title": "Page"
         },
         "page_index": {
@@ -125,6 +170,35 @@
           "description": "Zero-based physical page index; null when the source has no page mapping.",
           "title": "Page Index"
         },
+        "page_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original display page label, including Roman numerals.",
+          "title": "Page Label"
+        },
+        "page_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Provenance of the page mapping, preserved verbatim.",
+          "title": "Page Source"
+        },
+        "reference_text": {
+          "description": "Text used to resolve figure/table references.",
+          "title": "Reference Text",
+          "type": "string"
+        },
         "section": {
           "anyOf": [
             {
@@ -137,6 +211,12 @@
           "description": "Section heading or path associated with the passage.",
           "title": "Section"
         },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "minLength": 1,
+          "title": "Source Digest",
+          "type": "string"
+        },
         "text": {
           "description": "Complete parsed passage text; parsing remains in the backend.",
           "title": "Text",
@@ -147,7 +227,16 @@
         "chunk_id",
         "text",
         "page_index",
+        "source_digest",
+        "file_name",
         "page",
+        "page_label",
+        "locator_kind",
+        "block_ids",
+        "page_source",
+        "alignment_score",
+        "alignment_method",
+        "reference_text",
         "section",
         "ordinal",
         "metadata"
@@ -179,9 +268,9 @@
         },
         "library_id": {
           "description": "Opaque identifier of the source library.",
-          "maxLength": 256,
+          "maxLength": 128,
           "minLength": 1,
-          "pattern": "^[^/\\\\]+$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
           "title": "Library Id",
           "type": "string"
         },
@@ -253,9 +342,9 @@
         "library_ids": {
           "description": "Opaque library identifiers selected and authorized by the backend.",
           "items": {
-            "maxLength": 256,
+            "maxLength": 128,
             "minLength": 1,
-            "pattern": "^[^/\\\\]+$",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
             "type": "string"
           },
           "maxItems": 50,
@@ -281,7 +370,7 @@
             }
           ],
           "default": null,
-          "description": "Inclusive zero-based physical page upper bound.",
+          "description": "Inclusive physical page upper bound.",
           "title": "Page Index End"
         },
         "page_index_start": {
@@ -295,7 +384,7 @@
             }
           ],
           "default": null,
-          "description": "Inclusive zero-based physical page lower bound.",
+          "description": "Inclusive physical page lower bound.",
           "title": "Page Index Start"
         },
         "query": {
