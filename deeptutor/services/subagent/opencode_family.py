@@ -166,7 +166,7 @@ class OpencodeFamilyBackend(SubagentBackend):
                     with_abort = client.post(f"/session/{sid}/abort", timeout=5.0)
                     await asyncio.shield(_swallow(with_abort))
                     raise
-                result.final_text = _text_from_parts(_response_parts(response))
+                result.final_text = text_from_parts(_response_parts(response))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -421,7 +421,7 @@ def _response_parts(response: httpx.Response) -> list[dict[str, Any]]:
     return [p for p in parts if isinstance(p, dict)]
 
 
-def _text_from_parts(parts: list[dict[str, Any]]) -> str:
+def text_from_parts(parts: list[dict[str, Any]]) -> str:
     texts = [
         str(p.get("text") or "").strip()
         for p in parts
