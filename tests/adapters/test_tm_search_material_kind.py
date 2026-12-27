@@ -7,22 +7,26 @@ import asyncio
 from dataclasses import replace
 import json
 import re
+import shutil
 import time
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from deeptutor.access import knowledge as access
+from deeptutor.access.account import account_context
 from deeptutor.adapters.tm_service import retrieval_service, student_content_search
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
-from deeptutor.services.path_service import PathService
+from deeptutor.multi_user.paths import get_admin_path_service
+from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachments
 from deeptutor.services.rag.hybrid import search as hybrid
 from deeptutor.services.rag.hybrid.client import SiliconFlow
 from deeptutor.services.rag.hybrid.config import HybridConfig
 from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
 from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+from deeptutor.services.session import get_session_store
+from tests.adapters.test_tm_retrieval_endpoint import _ticket
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
 from tests.contracts.helpers import CONTRACTS, errors
 from tests.services.rag.long_attachment import CROSS_QUESTIONS, store_attachment
@@ -32,24 +36,42 @@ QUESTION = "什么是频谱泄漏"
 OFF_TOPIC = "光合作用是怎么进行的"
 
 
-def sent(*ids, session_id="session-1"):
-    return tuple({"session_id": session_id, "attachment_id": aid} for aid in ids)
-
-
-def new_conversation(monkeypatch, tmp_path):
-    paths = PathService(workspace_root=tmp_path / "chat")
-    monkeypatch.setattr(attachments, "get_path_service", lambda: paths)
-    reader = SimpleNamespace(
-        get_turn=AsyncMock(return_value={"session_id": "session-1"}),
-        list_turn_attachments=AsyncMock(return_value=sent("a1", "a2", "a3")),
+async def send(session_id, *names, turn_id=None, parent=None):
+    """One message with these files, and its finished turn."""
+    store = get_session_store()
+    turn = await store.begin_turn(session_id, "chat", turn_id=turn_id)
+    message = await store.add_message(
+        session_id,
+        "user",
+        "q",
+        attachments=[{"id": name, "type": "pdf", "filename": f"{name}.pdf"} for name in names],
+        metadata={"turn_id": turn["id"]},
+        parent_message_id=parent,
     )
-    monkeypatch.setattr("deeptutor.services.session.ports.session_reader", lambda: reader)
+    await store.update_turn_status(turn["id"], "completed")
+    return turn["id"], message
+
+
+def begin_conversation(*names, turn_id="turn-1"):
+    """The conversation of the current account, with one message."""
+
+    async def begin():
+        await get_session_store().create_session(session_id="session-1")
+        await send("session-1", *names, turn_id=turn_id)
+
+    asyncio.run(begin())
+
+
+def in_turn(turn_id, user_id="test-admin"):
+    """What the tutor service sends for another turn or student: the grant names it too."""
+    grant = _ticket(user_id=user_id, turn_id=turn_id)
+    return {"user_id": user_id, "turn_id": turn_id, "grant": grant}
 
 
 @pytest.fixture
-def conversation(harness, monkeypatch, tmp_path):
+def conversation(harness):
     """A conversation with one 30-page file: 15 Chinese pages, then 15 English ones."""
-    new_conversation(monkeypatch, tmp_path)
+    begin_conversation("a1", "a2", "a3")
     store_attachment()
     return harness
 
@@ -197,52 +219,72 @@ def test_pages_that_were_not_read_are_counted(nothing_else, monkeypatch, query, 
     ]
 
 
-@pytest.mark.parametrize("broken", ["session", "unknown_turn", "state", "search"])
-def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, broken):
-    def fail(*_args, **_kwargs):
-        raise OSError("private path")
+def damage_conversations():
+    get_path_service().get_chat_history_db().write_bytes(b"not a database" * 100)
 
-    if broken == "session":
-        monkeypatch.setattr("deeptutor.services.session.ports.session_reader", fail)
-    elif broken == "unknown_turn":
-        reader = SimpleNamespace(
-            get_turn=AsyncMock(return_value=None),
-            list_turn_attachments=AsyncMock(return_value=None),
-        )
-        monkeypatch.setattr("deeptutor.services.session.ports.session_reader", lambda: reader)
-    elif broken == "state":
-        monkeypatch.setattr("deeptutor.services.rag.student_files_state", fail)
-    else:
-        monkeypatch.setattr("deeptutor.services.rag.search_attachment_chunks", fail)
+
+def lose_file_records():
+    """Opening them now fails with a message that names the folder on the server."""
+    folder = get_path_service().get_parse_cache_root()
+    shutil.rmtree(folder)
+    folder.write_text("in the way")
+
+
+def damage_one_passage():
+    """The files are still counted; only reading their text fails."""
+    with attachments._database() as db:
+        db.execute("UPDATE attachment_chunks SET text=x'ff00' WHERE page_index=3")
+
+
+@pytest.mark.parametrize("damage", [damage_conversations, lose_file_records, damage_one_passage])
+def test_a_search_that_could_not_run_is_not_a_miss(nothing_else, monkeypatch, tmp_path, damage):
+    Reranker(monkeypatch)
+    assert outcome(ask(nothing_else)) == ("results", "retrieved")
+    damage()
     response = ask(nothing_else)
     assert outcome(response) == ("unavailable", "search_failed")
-    assert response["notes"] and "private" not in str(response["notes"])
+    assert response["notes"] == [
+        "Text search unavailable: search_failed; no automatic web supplement attempted."
+    ]
+    assert response["sources"] == [] and str(tmp_path) not in str(response)
 
 
-def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeypatch, tmp_path):
+@pytest.mark.parametrize("begun_by_another", [True, False])
+def test_a_turn_that_is_not_the_students_shows_no_files(
+    nothing_else, monkeypatch, make_user, begun_by_another
+):
+    """That is a failure, not "no files": the student's own files were not searched."""
+    reranker = Reranker(monkeypatch)
+    if begun_by_another:
+        with account_context(make_user("other").id):
+            begin_conversation("a1", turn_id="turn-2")
+            store_attachment(["频谱泄漏：别人的讲义。"])
+    response = ask(nothing_else, **in_turn("turn-2"))
+    assert outcome(response) == ("unavailable", "search_failed")
+    assert response["sources"] == [] and response["notes"]
+    assert reranker.requests == []
+
+
+def test_files_of_the_same_conversation_id_stay_with_their_account(
+    nothing_else, monkeypatch, make_user
+):
+    """Conversation, turn and file ids are unique only within one account."""
+    Reranker(monkeypatch)
+    student = make_user("other").id
+    with account_context(student):
+        begin_conversation("a1")
+        store_attachment(["频谱泄漏：别人的讲义。"])
+    mine = ask(nothing_else)
+    assert mine["sources"] and "别人的讲义" not in str(mine)
+    theirs = ask(nothing_else, **in_turn("turn-1", student))
+    assert [row["text"] for row in theirs["sources"]] == ["频谱泄漏：别人的讲义。"]
+
+
+def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeypatch):
     """A file of a reworded or deleted message stays indexed; the student no longer sees it."""
-    from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
-    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-
-    store = SQLiteSessionStore(tmp_path / "history.db")
-    reader = SQLiteSessionReader(tmp_path / "history.db")
-
-    async def send(session_id, *names, parent=None):
-        turn = await store.create_turn(session_id, "chat")
-        files = [{"id": name, "type": "pdf", "filename": f"{name}.pdf"} for name in names]
-        metadata = {"turn_id": turn["id"]}
-        message = await store.add_message(
-            session_id,
-            "user",
-            "q",
-            attachments=files,
-            metadata=metadata,
-            parent_message_id=parent,
-        )
-        await store.update_turn_status(turn["id"], "completed")
-        return turn["id"], message
 
     async def talk():
+        store = get_session_store()
         session = (await store.create_session(title="t"))["id"]
         await send(session, "replaced", "replaced-unread")
         _, first = await send(session, "new")
@@ -252,29 +294,20 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
         return session, turn, gone
 
     session, turn, gone = asyncio.run(talk())
-    monkeypatch.setattr(
-        "deeptutor.services.session.ports.session_reader",
-        lambda: SimpleNamespace(
-            get_turn=AsyncMock(return_value={"session_id": session}),
-            list_turn_attachments=AsyncMock(
-                side_effect=lambda _turn: reader.list_turn_attachments(asked)
-            ),
-        ),
-    )
     for name in ("replaced", "new", "deleted"):
         text = f"频谱泄漏来自{name}。"
         store_attachment([text], session_id=session, attachment_id=name, name=f"{name}.pdf")
     store_attachment(session_id=session, attachment_id="replaced-unread", state="pending")
     Reranker(monkeypatch)
 
-    asked = turn
-    response = ask(nothing_else)
+    response = ask(nothing_else, **in_turn(turn))
     assert [row["title"] for row in response["sources"]] == ["new.pdf"]
     assert response["notes"] == []
     given = [response["sources"][0]["chunk_id"]]
-    assert outcome(ask(nothing_else, exclude_chunk_ids=given)) == ("weak", "no_more_sources")
-    asked = gone  # A deleted turn has no branch: that is a failure, not "no files".
-    assert outcome(ask(nothing_else)) == ("unavailable", "search_failed")
+    again = ask(nothing_else, **in_turn(turn), exclude_chunk_ids=given)
+    assert outcome(again) == ("weak", "no_more_sources")
+    # A deleted turn has no branch: that is a failure, not "no files".
+    assert outcome(ask(nothing_else, **in_turn(gone))) == ("unavailable", "search_failed")
 
 
 @pytest.mark.parametrize("problem,code", [("error", "search_failed"), ("slow", "search_timeout")])
@@ -553,6 +586,7 @@ def ids(response):
 def test_references_never_include_or_read_what_the_student_sent(
     conversation, monkeypatch, scores, web
 ):
+    # Even a look at the files would fail; the answer alone would not show one.
     for name in ("student_files_state", "search_attachment_chunks"):
         monkeypatch.setattr(f"deeptutor.services.rag.{name}", None)
     reranker = Reranker(monkeypatch)
@@ -576,13 +610,26 @@ def test_a_failed_library_is_not_replaced_by_what_the_student_sent(conversation,
     assert conversation.search.await_count == 1
 
 
-def test_only_references_need_an_accessible_library(conversation, monkeypatch):
+def test_only_references_need_an_accessible_library(
+    conversation, monkeypatch, casdoor_kbs, make_user
+):
     Reranker(monkeypatch)
-    monkeypatch.setattr(retrieval_service, "resolve_for_rag", lambda _name: None)
+    monkeypatch.setattr(retrieval_service, "resolve_for_rag", access.resolve_for_rag)
+    casdoor_kbs("kb-a")  # The administrator may read it, and nobody published it.
+    catalog = get_admin_path_service().get_knowledge_bases_root() / "kb_config.json"
+    config = json.loads(catalog.read_text(encoding="utf-8"))
+    config["knowledge_bases"]["kb-a"] |= {"purpose": "textbook", "rag_provider": "cheap_first"}
+    catalog.write_text(json.dumps(config), encoding="utf-8")
+    student = make_user("student").id
+    with account_context(student):
+        begin_conversation("a1")
+        store_attachment()
+    assert outcome(ask(conversation, "reference")) == ("results", "retrieved")
     with pytest.raises(retrieval_service.RetrievalHttpError) as refused:
-        ask(conversation, "reference")
-    assert refused.value.status == 403
-    assert outcome(ask(conversation)) == ("results", "retrieved")
+        ask(conversation, "reference", **in_turn("turn-1", student))
+    assert (refused.value.status, refused.value.code) == (403, "kb_forbidden")
+    assert conversation.search.await_count == 1  # Only for the administrator.
+    assert outcome(ask(conversation, **in_turn("turn-1", student))) == ("results", "retrieved")
 
 
 @pytest.mark.parametrize(
