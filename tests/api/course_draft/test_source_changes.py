@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
 from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasterySourcesTool
-from deeptutor.learning import storage
 from deeptutor.learning.course_draft import (
     METADATA_VALUE_MAX_CHARS,
     SOURCE_ID_MAX_CHARS,
@@ -25,6 +25,7 @@ from tests.api.course_draft.conftest import (
     call_sources,
     candidates_of,
     create_course,
+    refusing,
     status_of,
     tool_kwargs,
 )
@@ -334,7 +335,7 @@ async def test_preview_next_step_is_conditional_on_consent(env: CourseEnv) -> No
 
 
 @pytest.mark.asyncio
-async def test_commit_is_atomic_and_rejects_add_plus_remove(env: CourseEnv, monkeypatch) -> None:
+async def test_commit_is_atomic_and_rejects_add_plus_remove(env: CourseEnv) -> None:
     path_id = await create_course(env)
     la = candidates_of(path_id)["la"]
     both, _ = await call_sources(
@@ -343,18 +344,12 @@ async def test_commit_is_atomic_and_rejects_add_plus_remove(env: CourseEnv, monk
     assert both.success is False and "both added and removed" in both.content
     _p, plan = await call_sources(path_id, action="preview", remove=[la["id"]])
 
-    original_emit = storage.LearningTransaction.emit
-
-    def failing_emit(self, *args, **kwargs):
-        raise RuntimeError("event write failed")
-
-    # The last write of the transaction fails.
-    monkeypatch.setattr(storage.LearningTransaction, "emit", failing_emit)
-    with pytest.raises(RuntimeError, match="event write failed"):
+    # The choice is written before the event.
+    refused = pytest.raises(sqlite3.IntegrityError, match="disk is full")
+    with refusing("mastery_events"), refused:
         CourseDraft.commit_source_changes(
             LearningStore(), path_id, plan["preview_id"], session_id="s1"
         )
-    monkeypatch.setattr(storage.LearningTransaction, "emit", original_emit)
     assert la["id"] not in CourseDraft.load_choices(LearningStore(), path_id), "choice rolled back"
 
 

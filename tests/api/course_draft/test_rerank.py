@@ -20,6 +20,7 @@ from tests.api.course_draft.conftest import (
     build,
     candidates_of,
     create_course,
+    refusing,
     shelve,
     status_of,
 )
@@ -202,16 +203,11 @@ async def test_no_jev_after_the_build_and_one_run_per_path(env: CourseEnv) -> No
 
 
 @pytest.mark.asyncio
-async def test_cache_write_error_falls_back_to_rules(env: CourseEnv, monkeypatch) -> None:
+async def test_cache_write_error_falls_back_to_rules(env: CourseEnv) -> None:
     env.jev.mode = "ok"
-
-    def broken(store, path_id, answers):
-        raise RuntimeError("disk full")
-
-    # A full disk.
-    monkeypatch.setattr(CourseDraft, "save_jev", staticmethod(broken))
     path_id = await create_course(env)
-    draft = await _draft_rerank(env, path_id)  # never a 500
+    with refusing("tm_course_draft_jev"):
+        draft = await _draft_rerank(env, path_id)  # never a 500
     assert draft["ranker"] == "rules" and env.jev.bodies
     assert (await _draft_get(env, path_id))["ranker"] == "rules"
 

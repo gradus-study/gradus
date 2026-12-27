@@ -162,7 +162,10 @@ async def test_abandon_removes_the_draft_course_and_keeps_the_conversation(
     path_id = await create_course(env)
     await build(path_id, modules=two_modules())
     session = await chat_store.create_session()
+    await chat_store.add_message(session["id"], "user", "我想学线性代数")
+    await chat_store.add_message(session["id"], "assistant", "先看看这份大纲。")
     before = await chat_store.get_messages(session["id"])
+    assert [message["content"] for message in before] == ["我想学线性代数", "先看看这份大纲。"]
 
     response = await env.api.post(
         f"/api/mastery-paths/topics/{path_id}/draft/abandon",

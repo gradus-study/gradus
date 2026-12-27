@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 from typing import Any
@@ -135,6 +136,22 @@ def chat_store(env: CourseEnv) -> Any:
     from deeptutor.services.session import get_session_store
 
     return get_session_store()
+
+
+@contextmanager
+def refusing(table: str) -> Iterator[None]:
+    """The learning database takes no new rows for ``table``, as when the disk is full."""
+    store = LearningStore()
+    with store._connect() as conn:
+        conn.execute(
+            f"CREATE TRIGGER refused BEFORE INSERT ON {table} "
+            "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+        )
+    try:
+        yield
+    finally:
+        with store._connect() as conn:
+            conn.execute("DROP TRIGGER refused")
 
 
 async def create_course(env: CourseEnv, **extra: Any) -> str:

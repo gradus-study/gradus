@@ -338,8 +338,9 @@ async def test_add_draft_source_allows_readonly_admin_kb_and_isolates_other_user
 @pytest.mark.asyncio
 @pytest.mark.xfail(
     strict=True,
-    raises=AssertionError,
-    reason="picking stores an own library as account:<id>:kb:<name>, its candidates as user:kb:<name>",
+    raises=pytest.fail.Exception,
+    reason="a book picked from an own library stays unticked among the materials, and ticking it "
+    "attaches it twice: it is stored as account:<id>:kb:<name>, its candidate as user:kb:<name>",
 )
 async def test_a_picked_book_of_an_own_library_is_its_candidate(env: CourseEnv) -> None:
     path_id = await create_course(env)
@@ -354,5 +355,7 @@ async def test_a_picked_book_of_an_own_library_is_its_candidate(env: CourseEnv) 
         json={"checked": True},
     )
 
+    assert toggled.status_code == 200, toggled.text
     copies = [s for s in toggled.json()["attached"] if s["source_id"] == "u1"]
-    assert (candidate["attached"], len(copies)) == (True, 1)
+    if (candidate["attached"], len(copies)) != (True, 1):
+        pytest.fail(f"attached={candidate['attached']} copies={len(copies)}")

@@ -21,11 +21,15 @@ from tests.api.course_draft.conftest import (
     candidates_of,
     chapter,
     create_course,
+    refusing,
     shelve,
     status_of,
     tool_kwargs,
 )
 from tests.casdoor_fake import lose_connection
+
+#: Where the materials of a course are stored.
+SOURCES = "mastery_topic_sources"
 
 
 @pytest.mark.asyncio
@@ -93,13 +97,7 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
     assert ("file", "u1") not in attached, "uploads stay unchecked unless the learner checks them"
     assert {book["document_key"] for book in course["books"]} >= {"bk-a", "la", "la2"}
 
-    again = await MasteryBuildTool().execute(
-        **tool_kwargs(
-            path_id,
-            modules=[chapter("M2", "行列式")],
-        )
-    )
-    assert again.success, again.content
+    await build(path_id, [chapter("M2", "行列式")])
     toggled = next(
         c
         for g in CourseDraft.build_draft(LearningStore(), path_id)["groups"]
@@ -111,6 +109,7 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
         json={"checked": False},
     )
     assert off.status_code == 200, off.text
+    await build(path_id, [chapter("M3", "矩阵的秩")])
     before_topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()["sources"]
     before_books = CourseDraft.build_draft(LearningStore(), path_id)["course"]["books"]
     assert "la2" not in {book["document_key"] for book in before_books}, (
@@ -226,32 +225,22 @@ async def test_status_shows_each_candidates_attached_state(env: CourseEnv) -> No
 
 
 @pytest.mark.asyncio
-async def test_a_failed_first_attach_is_retried(env: CourseEnv, monkeypatch) -> None:
+async def test_a_failed_first_attach_is_retried(env: CourseEnv) -> None:
     path_id = await create_course(env)
-    real = CourseDraft.materialize_checked
+    with refusing(SOURCES):
+        await build(path_id)
+    assert [s.kind.value for s in LearningStore().get_topic(path_id).sources] == ["goal"]
 
-    def broken(store, pid):
-        raise RuntimeError("library offline")
-
-    # Stands for any failure while the books are attached; an outage has its own test below.
-    monkeypatch.setattr(CourseDraft, "materialize_checked", staticmethod(broken))
-    await build(path_id)
-    assert not any(
-        (s.metadata or {}).get("course_draft_candidate")
-        for s in LearningStore().get_topic(path_id).sources
-    )
-    monkeypatch.setattr(CourseDraft, "materialize_checked", staticmethod(real))
     draft = CourseDraft.build_draft(
         LearningStore(), path_id
     )  # the draft GET retries while designing
+
     attached = {(a["kind"], a["source_id"]) for a in draft["attached"]}
     assert ("file", "la") in attached
 
 
 @pytest.mark.asyncio
-async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(
-    env: CourseEnv, monkeypatch
-) -> None:
+async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(env: CourseEnv) -> None:
     """Learner choices do not block the retry; they still decide what attaches."""
     path_id = await create_course(env)
     la2 = candidates_of(path_id)["la2"]
@@ -259,16 +248,11 @@ async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(
         f"/api/mastery-paths/topics/{path_id}/draft/candidates/{la2['id']}", json={"checked": False}
     )
     assert off.status_code == 200, off.text
-    real = CourseDraft.materialize_checked
+    with refusing(SOURCES):
+        await build(path_id)
 
-    def broken(store, pid):
-        raise RuntimeError("library offline")
-
-    # Stands for any failure while the books are attached; an outage has its own test below.
-    monkeypatch.setattr(CourseDraft, "materialize_checked", staticmethod(broken))
-    await build(path_id)
-    monkeypatch.setattr(CourseDraft, "materialize_checked", staticmethod(real))
     draft = CourseDraft.build_draft(LearningStore(), path_id)
+
     attached = {a["source_id"] for a in draft["attached"]}
     assert "la" in attached, "the remaining default attaches on retry"
     assert "la2" not in attached, "the learner's uncheck still applies"
@@ -276,20 +260,19 @@ async def test_retry_attaches_remaining_defaults_after_a_learner_toggle(
 
 
 @pytest.mark.asyncio
-async def test_retries_stop_after_three_attempts(env: CourseEnv, monkeypatch) -> None:
+@pytest.mark.parametrize("failures,attached", [(2, {"la", "la2"}), (3, set())])
+async def test_retries_stop_after_three_attempts(
+    env: CourseEnv, failures: int, attached: set[str]
+) -> None:
     path_id = await create_course(env)
-    calls = []
+    with refusing(SOURCES):
+        await build(path_id)  # the first attempt
+        for _ in range(failures - 1):
+            assert CourseDraft.build_draft(LearningStore(), path_id)["attached"] == []
 
-    def broken(store, pid):
-        calls.append(pid)
-        raise RuntimeError("library offline")
+    draft = CourseDraft.build_draft(LearningStore(), path_id)
 
-    # Stands for any failure while the books are attached; an outage has its own test below.
-    monkeypatch.setattr(CourseDraft, "materialize_checked", staticmethod(broken))
-    await build(path_id)
-    for _ in range(5):
-        CourseDraft.build_draft(LearningStore(), path_id)
-    assert len(calls) == 3
+    assert {s["source_id"] for s in draft["attached"]} == attached
     assert CourseDraft._attempts(LearningStore(), path_id) is None
 
 
@@ -307,9 +290,8 @@ async def test_build_draft_retry_pending_attach_handles_long_candidate_title(
     )
     path_id = await create_course(env)
     store = LearningStore()
-    # The first attachment, at the build, failed.
-    CourseStore(store).advance_on_build(path_id)
-    CourseDraft._set_attempts(store, path_id, 1)
+    with refusing(SOURCES):
+        await build(path_id)
 
     payload = CourseDraft.build_draft(store, path_id)
 
