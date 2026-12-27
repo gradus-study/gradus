@@ -115,10 +115,6 @@ class TurnFocusProjection:
         progress.current_module_id = ""
         progress.current_kp_index = 0
 
-    @staticmethod
-    def cursor_id(progress: LearningProgress) -> str:
-        return TurnFocusProjection.derive_cursor(progress)
-
     @classmethod
     def apply(
         cls,
