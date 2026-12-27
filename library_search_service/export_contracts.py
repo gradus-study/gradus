@@ -224,12 +224,16 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "start_ordinal": 0,
             "limit": 100,
             "direction": "forward",
+            "passage_kinds": ["exercise"],
+            "section_contains": ["Exercise"],
+            "text_prefix_contains": ["Exercise"],
         },
         "lib.read.v1/response.passages.json": {
             "schema_version": "lib.read.v1",
             "passages": [{"document_key": "document-synthetic", "row_id": 1, "passage": passage}],
             "visual_blocks": [],
             "document_keys": [],
+            "documents": [],
             "full_text": None,
             "source_digest": "digest-synthetic-v1",
             "missing_chunk_ids": [],
@@ -251,6 +255,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "passages": [],
             "visual_blocks": [],
             "document_keys": [],
+            "documents": [],
             "full_text": "Synthetic complete parsed document text.",
             "source_digest": "digest-synthetic-v1",
             "missing_chunk_ids": [],
@@ -361,6 +366,19 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "full_text": None,
         "source_digest": None,
         "document_keys": ["document-synthetic"],
+        "documents": [
+            {
+                "document_key": "document-synthetic",
+                "versions": [
+                    {
+                        "source_digest": "digest-synthetic-v1",
+                        "engine": "synthetic-ocr",
+                        "parser_signature": "parser-synthetic",
+                        "current": True,
+                    }
+                ],
+            }
+        ],
     }
     return examples
 

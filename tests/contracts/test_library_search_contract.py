@@ -96,6 +96,61 @@ def test_read_request_does_not_accept_a_filesystem_path() -> None:
     assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
 
 
+def test_document_inventory_keeps_all_source_versions_and_parse_identity() -> None:
+    body = example("lib.read.v1", "response.documents.json")
+    body["documents"][0]["versions"].append(
+        {
+            "source_digest": "digest-synthetic-v0",
+            "engine": "synthetic-ocr",
+            "parser_signature": "parser-synthetic-old",
+            "current": False,
+        }
+    )
+    assert errors(CONTRACTS / "lib.read.v1.json", "response", body) == []
+    assert {version["source_digest"] for version in body["documents"][0]["versions"]} == {
+        "digest-synthetic-v0",
+        "digest-synthetic-v1",
+    }
+
+
+def test_document_passages_expose_server_side_exercise_filters() -> None:
+    body = example("lib.read.v1", "request.document_passages.json")
+    assert body["passage_kinds"] == ["exercise"]
+    assert body["section_contains"] == ["Exercise"]
+    assert body["text_prefix_contains"] == ["Exercise"]
+    assert errors(CONTRACTS / "lib.read.v1.json", "request", body) == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "value"),
+    [
+        ("visual_blocks", "document_keys", ["document-synthetic"] * 101),
+        ("visual_blocks", "labels", [{"kind": "figure", "label_key": "1"}] * 101),
+        ("document_passages", "passage_kinds", ["exercise"] * 21),
+    ],
+)
+def test_read_filter_lists_have_bounded_lengths(
+    kind: str, field: str, value: list[object]
+) -> None:
+    body = example("lib.read.v1", f"request.{kind}.json")
+    body[field] = value
+    assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
+
+
+def test_add_document_rejects_more_than_the_passage_batch_limit() -> None:
+    body = example("lib.add_document.v1", "request.basic.json")
+    body["passages"] = body["passages"] * 10001
+    assert errors(CONTRACTS / "lib.add_document.v1.json", "request", body)
+
+
+def test_document_text_max_chars_has_a_hard_upper_bound() -> None:
+    body = example("lib.read.v1", "request.document_text.json")
+    body["max_chars"] = 1_000_001
+    assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
+    with pytest.raises(ValidationError, match="max_chars"):
+        ReadRequest.model_validate(body)
+
+
 def test_backend_exporter_leaves_other_providers_examples_alone() -> None:
     owned = example_files(CONTRACTS)
     assert "dt.error.v1/envelope.400_bad_request.json" in owned

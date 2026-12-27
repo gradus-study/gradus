@@ -31,6 +31,7 @@
           "items": {
             "$ref": "#/$defs/PassageInput"
           },
+          "maxItems": 10000,
           "title": "Passages",
           "type": "array"
         },

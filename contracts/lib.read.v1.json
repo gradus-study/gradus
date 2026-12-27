@@ -1,5 +1,31 @@
 {
   "$defs": {
+    "DocumentInventory": {
+      "additionalProperties": false,
+      "description": "A document and every source version retained in the index.",
+      "properties": {
+        "document_key": {
+          "description": "Stable document identifier within the library.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "versions": {
+          "description": "All retained source versions, including the current version.",
+          "items": {
+            "$ref": "#/$defs/DocumentVersion"
+          },
+          "minItems": 1,
+          "title": "Versions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "document_key",
+        "versions"
+      ],
+      "title": "DocumentInventory",
+      "type": "object"
+    },
     "DocumentPassagesRead": {
       "additionalProperties": false,
       "description": "Read document passages in either direction by ordinal and physical page range.",
@@ -69,12 +95,30 @@
           "description": "Inclusive physical page lower bound.",
           "title": "Page Index Start"
         },
+        "passage_kinds": {
+          "description": "Optional exact filters on passage metadata.kind; empty means every kind.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Passage Kinds",
+          "type": "array"
+        },
         "schema_version": {
           "const": "lib.read.v1",
           "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
+        },
+        "section_contains": {
+          "description": "Optional case-sensitive substrings matched against section; empty means every section.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Section Contains",
+          "type": "array"
         },
         "source_digest": {
           "anyOf": [
@@ -102,6 +146,15 @@
           "default": null,
           "description": "Inclusive ordinal cursor; null starts at the first/last row in scan direction.",
           "title": "Start Ordinal"
+        },
+        "text_prefix_contains": {
+          "description": "Optional substrings matched against the opening text window used by exercise lookup.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Text Prefix Contains",
+          "type": "array"
         }
       },
       "required": [
@@ -195,6 +248,40 @@
         "max_chars"
       ],
       "title": "DocumentTextRead",
+      "type": "object"
+    },
+    "DocumentVersion": {
+      "additionalProperties": false,
+      "description": "One indexed source version, including the parse identity used by exercise caches.",
+      "properties": {
+        "current": {
+          "description": "Whether this is the document version selected by default reads.",
+          "title": "Current",
+          "type": "boolean"
+        },
+        "engine": {
+          "description": "Parser or OCR engine used for this version.",
+          "title": "Engine",
+          "type": "string"
+        },
+        "parser_signature": {
+          "description": "Parser configuration fingerprint; paired with source_digest by exercise_index.",
+          "title": "Parser Signature",
+          "type": "string"
+        },
+        "source_digest": {
+          "description": "Content fingerprint of this source version.",
+          "title": "Source Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_digest",
+        "engine",
+        "parser_signature",
+        "current"
+      ],
+      "title": "DocumentVersion",
       "type": "object"
     },
     "DocumentsRead": {
@@ -755,6 +842,14 @@
           "title": "Document Keys",
           "type": "array"
         },
+        "documents": {
+          "description": "Document inventory rows for documents reads, including every source version.",
+          "items": {
+            "$ref": "#/$defs/DocumentInventory"
+          },
+          "title": "Documents",
+          "type": "array"
+        },
         "full_text": {
           "anyOf": [
             {
@@ -856,6 +951,7 @@
         "passages",
         "visual_blocks",
         "document_keys",
+        "documents",
         "full_text",
         "source_digest",
         "missing_chunk_ids",
@@ -910,6 +1006,7 @@
           "items": {
             "type": "string"
           },
+          "maxItems": 100,
           "title": "Document Keys",
           "type": "array"
         },
@@ -930,6 +1027,7 @@
           "items": {
             "$ref": "#/$defs/VisualLabelQuery"
           },
+          "maxItems": 100,
           "title": "Labels",
           "type": "array"
         },

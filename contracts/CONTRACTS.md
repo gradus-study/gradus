@@ -132,12 +132,12 @@
 | read.kind | 请求与返回约定 |
 |---|---|
 | passages | `chunk_ids` 按请求顺序查；`include_adjacent` 加同书同版本的紧邻段，去重后受 `limit` 限制；缺失编号单列。返回完整段落字段，足以取图表引用、标题、页码 |
-| document_passages | 必带 `document_key`，可限定 `source_digest`、物理页范围、包含式 `start_ordinal`；`direction=backward` 可向前取段。默认当前文档版本；顺序为原存储行顺序的 ordinal 正序或倒序，返回 `next_start_ordinal` 续读。可以逐页取图所在页的正文，也能扫描全书构建章节与语言缓存 |
+| document_passages | 必带 `document_key`，可限定 `source_digest`、物理页范围、包含式 `start_ordinal`；`direction=backward` 可向前取段。`passage_kinds` 按 `metadata.kind` 精确筛选，`section_contains` 按章节字段包含匹配，`text_prefix_contains` 按原段开头的检索窗口包含匹配；这些筛选在服务端完成，避免调用方拉取整本书。默认当前文档版本；顺序为原存储行顺序的 ordinal 正序或倒序，返回 `next_start_ordinal` 续读。可以逐页取图所在页的正文，也能扫描全书构建章节与语言缓存 |
 | document_text | 必带 `document_key`、`max_chars`，可限定页范围；返回 `full_text`、`source_digest`、`truncated`。按原段顺序拼接存储文字，不重解析；后端负责整份读取的 20 页限制、按节裁剪与页面图片，不在服务里渲染 |
 | visual_blocks | 可按 `document_keys`、物理页范围、`labels=[{kind,label_key}]` 查；默认 `exclude_front_matter=true`，在查标签前排除。返回图所在的页、书、版本以及原布局字段、全部标签和有类型的 `extras`；按书、版本、页、块序、asset_id 排序，用 `offset` / `next_offset` 翻页。后端据返回的页与版本再查 document_passages；不把不同版本的图和段拼在一起 |
-| documents | 返回去重、按 document_key 正序排列的 `document_keys`；`after_document_key` / `next_document_key` 翻页，供覆盖率和书目使用；原文件清单仍由后端比对 |
+| documents | 返回去重、按 document_key 正序排列的 `document_keys`，以及每本书的 `documents` 记录。每条记录列出索引保留的全部 `source_digest` 版本和 `engine`、`parser_signature`、`current`；`current=true` 是服务默认读取的版本，定义为当前已发布索引选中的版本，不按 digest 字符串排序或由调用方推断。`after_document_key` / `next_document_key` 翻页，供覆盖率、书目和 exercise index 使用；原文件清单仍由后端比对 |
 
-列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。
+列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。`row_id` 是全文索引里的原始存储行号，供位置算法按原顺序回查；`chunk_id` 是对外稳定的段落编号，供引用和 `passages` 读取，两者不是同一个编号。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。`figure_refs` 使用 `chunk_id` 关联段落；调用方可用 `passages` 按该编号取回段落及其 `block_ids`、`reference_text`，也可按同一书、版本和页读取 `document_passages`，不应把 `row_id` 当作公开引用。
 
 附录 A 的读取对应：1 用 passages 的 reference_text/block_ids；2 用 visual_blocks 按图号找页，再读同版本页段，语言由 document_passages 的全文段按原逻辑判断；3 用 document_passages 的页范围、双向 ordinal 和 row_id；4 用 passages.section、visual_blocks 和 document_passages；5 用 documents；6 按书遍历 document_passages；7 用 status 的 fulltext_available/fulltext_version/fulltext_schema_version/document_count；8 按书取段和 section；9 测量与评估按相同的读取/检索接口取数，建库写入与向量重建分别用 add_document/rebuild，具体脚本去留由任务单对应项决定。
 

@@ -2,6 +2,19 @@
   "document_keys": [
     "document-synthetic"
   ],
+  "documents": [
+    {
+      "document_key": "document-synthetic",
+      "versions": [
+        {
+          "current": true,
+          "engine": "synthetic-ocr",
+          "parser_signature": "parser-synthetic",
+          "source_digest": "digest-synthetic-v1"
+        }
+      ]
+    }
+  ],
   "full_text": null,
   "missing_chunk_ids": [],
   "next_document_key": null,

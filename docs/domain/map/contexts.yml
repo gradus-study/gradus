@@ -75,7 +75,7 @@ contexts:
     名称: 证据
     子域: 支撑
     at: [515, 116]
-    职责: 管课本、学生的资料和题库，记住每个账号读到哪一页。讲解或学务说要什么，它找出来，注明出处。不看学生学得怎么样，也不判断材料够不够用
+    职责: 管课本、学生的资料和题库，记住每个账号读到哪一页。资料库检索服务是证据内部的一部分，负责资料库的检索、写入和读取。讲解或学务说要什么，它找出来，注明出处。它不看学生学得怎么样，也不判断材料够不够用
     边界依据: evidence.md
     通用语言: 已定
     pack: app deeptutor/services/rag/AGENTS.md
@@ -290,14 +290,6 @@ relations:
     down: ACL
     what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。证据不看学生的情况，够不够用由讲解判断。找配图的接口已有，讲解还没调用
     contracts: [dt.retrieval_search.v5, dt.source_text.v2, dt.retrieval_figures.v4]
-    rules: evidence.md
-  - from: evidence
-    to: evidence
-    gives: 资料库检索、写入和读取
-    up: OHS/PL
-    down: ACL
-    what: 后端证据按库标识调用资料库检索服务；服务只认 Bearer 令牌，不接收任意路径，也不判断学生权限。服务负责检索、精排、索引写入、重建、状态和全文索引读取。
-    contracts: [lib.search.v1, lib.rerank.v1, lib.add_document.v1, lib.remove_document.v1, lib.rebuild.v1, lib.status.v1, lib.read.v1, lib.error.v1]
     rules: evidence.md
   - from: evidence
     to: academic
@@ -588,6 +580,14 @@ contracts_elsewhere:
   dt.error.v1: 出错时的统一格式，几个接口共用
   dt.retrieval.v3: 草稿，还没有启用
   dt.book_bibliography.v1: 草稿，还没有启用
+  lib.search.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.rerank.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.add_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.remove_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.rebuild.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.status.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.read.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.error.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   dt.session_source.v2: 草稿，现在用的是 v1
   tm.blueprint.v2: 讲解内部的计划格式，不给别的块用
   viz.error.v1: 出错时的统一格式，几个接口共用

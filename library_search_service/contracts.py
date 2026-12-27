@@ -276,7 +276,7 @@ class AddDocumentRequest(ContractModel):
         min_length=1, description="Stable document identifier within the library."
     )
     passages: list[PassageInput] = Field(
-        description="Backend-parsed and chunked passages to store."
+        max_length=10000, description="Backend-parsed and chunked passages to store."
     )
     figures: list[FigureInput] = Field(
         default_factory=list, description="Figure/table references for these passages."
@@ -478,6 +478,21 @@ class DocumentPassagesRead(ReadBase, PageRange):
     direction: Literal["forward", "backward"] = Field(
         default="forward", description="Ascending or descending ordinal order."
     )
+    passage_kinds: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Optional exact filters on passage metadata.kind; empty means every kind.",
+    )
+    section_contains: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Optional case-sensitive substrings matched against section; empty means every section.",
+    )
+    text_prefix_contains: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Optional substrings matched against the opening text window used by exercise lookup.",
+    )
 
 
 class DocumentTextRead(ReadBase, PageRange):
@@ -495,10 +510,11 @@ class VisualBlocksRead(ReadBase, PageRange):
 
     kind: Literal["visual_blocks"] = Field(description="Read indexed visual blocks.")
     document_keys: list[StrictStr] = Field(
-        default_factory=list, description="Document allow-list; empty means all."
+        default_factory=list, max_length=100, description="Document allow-list; empty means all."
     )
     labels: list[VisualLabelQuery] = Field(
         default_factory=list,
+        max_length=100,
         description="Exact label lookups; empty means all labels and unlabelled blocks.",
     )
     exclude_front_matter: bool = Field(
@@ -522,6 +538,26 @@ class DocumentsRead(ReadBase):
     kind: Literal["documents"] = Field(description="Read distinct indexed documents.")
     after_document_key: StrictStr | None = Field(
         default=None, description="Exclusive document-key cursor in ascending order."
+    )
+
+
+class DocumentVersion(ContractModel):
+    """One indexed source version, including the parse identity used by exercise caches."""
+
+    source_digest: StrictStr = Field(description="Content fingerprint of this source version.")
+    engine: StrictStr = Field(description="Parser or OCR engine used for this version.")
+    parser_signature: StrictStr = Field(
+        description="Parser configuration fingerprint; paired with source_digest by exercise_index."
+    )
+    current: bool = Field(description="Whether this is the document version selected by default reads.")
+
+
+class DocumentInventory(ContractModel):
+    """A document and every source version retained in the index."""
+
+    document_key: StrictStr = Field(description="Stable document identifier within the library.")
+    versions: list[DocumentVersion] = Field(
+        min_length=1, description="All retained source versions, including the current version."
     )
 
 
@@ -571,6 +607,9 @@ class ReadResponse(ContractModel):
         description="Figure/table and layout blocks for visual_blocks reads."
     )
     document_keys: list[StrictStr] = Field(description="Document keys for documents reads.")
+    documents: list[DocumentInventory] = Field(
+        description="Document inventory rows for documents reads, including every source version."
+    )
     full_text: StrictStr | None = Field(
         description="Parsed text within requested page bounds and character cap; null for other read kinds."
     )
