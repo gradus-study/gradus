@@ -655,19 +655,19 @@ def test_shared_permission_is_rejected_before_mutation(server):
     )
 
 
-async def editor_route(endpoint):
+async def editor_route(endpoint, user_id="alice-id"):
     principal = Principal("operator-id", "Local Admin")
     endpoints = multi_user_router.DefaultGrantEndpoints(multi_user_router.APIRouter())
     if endpoint == "get":
-        return await multi_user_router.get_user_grants("alice-id", principal)
+        return await multi_user_router.get_user_grants(user_id, principal)
     if endpoint == "delete":
-        return await endpoints.reset_user_grant("alice-id", principal)
+        return await endpoints.reset_user_grant(user_id, principal)
     if endpoint == "get-default":
         return await endpoints.get_default_grant(principal)
     payload = multi_user_router.GrantPayload(grant=grant(enabled_tools=["brainstorm"]))
     if endpoint == "put-default":
         return await endpoints.put_default_grant(payload, principal)
-    return await multi_user_router.put_user_grants("alice-id", payload, principal)
+    return await multi_user_router.put_user_grants(user_id, payload, principal)
 
 
 @pytest.mark.parametrize("endpoint", ["get", "put", "delete", "get-default", "put-default"])
@@ -682,6 +682,15 @@ def test_grant_editor_checks_live_casdoor_management_before_provisioning(server,
     assert error.value.detail == "Casdoor management authorization denied"
     assert server.permissions == before
     assert server.user["groups"] == GROUPS
+
+
+@pytest.mark.parametrize("endpoint", ["get", "put", "delete"])
+@pytest.mark.parametrize("user_id", ["no-such-id", "operator-id"])
+def test_refusal_does_not_tell_which_accounts_exist(server, endpoint, user_id):
+    with pytest.raises(multi_user_router.HTTPException) as error:
+        asyncio.run(editor_route(endpoint, user_id))
+    assert error.value.status_code == 403
+    assert error.value.detail == "Casdoor management authorization denied"
 
 
 @pytest.mark.parametrize("endpoint", ["get", "put", "delete", "get-default", "put-default"])
@@ -740,6 +749,17 @@ def test_replacing_and_resetting_grants_preserves_other_accounts_and_libraries(s
     assert server.permissions == [management, other]
 
 
+def test_resetting_one_account_keeps_what_everyone_gets(server):
+    management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
+    default = permission("default-tool", "tool:reason", groups=["gradus/default-standard"])
+    server.seed([management, default])
+    with account_context("operator-id"):
+        asyncio.run(editor_route("put"))
+        assert len(server.permissions) > 2
+        asyncio.run(editor_route("delete"))
+    assert server.permissions == [management, default]
+
+
 @pytest.mark.parametrize(
     ("enabled", "marker", "expected"),
     [
@@ -773,6 +793,25 @@ def test_exec_override_uses_runtime_decision_client_not_provisioning(
         )
     finally:
         client.close()
+
+
+def test_an_account_without_its_own_setting_may_run_code_when_everyone_may(server):
+    everyone = ["gradus/default-standard"]
+    server.seed(
+        [
+            permission("default", "system:exec-default", groups=everyone),
+            permission("exec", "system:exec-enabled", groups=everyone),
+        ]
+    )
+    client = CasdoorClient.from_env()
+    try:
+        with account_context("alice-id"):
+            decision = casdoor_adapters.dispatch(
+                CasdoorBackend(client), "deeptutor.multi_user.tool_access", "exec_override", (), {}
+            )
+    finally:
+        client.close()
+    assert decision == (True, True)
 
 
 @pytest.mark.parametrize("failure", ["http", "timeout"])
