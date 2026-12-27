@@ -163,3 +163,34 @@ async def test_a_database_changed_while_it_is_read_is_not_kept(corpus, settled, 
     dense.load_index(corpus)
 
     assert not (corpus / dense.FINGERPRINT_FILE).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_write_just_before_the_kept_fingerprint_is_read_is_seen(
+    corpus, reads, settled, monkeypatch
+):
+    await _built(corpus)
+    dense.load_index(corpus)
+    restart()
+    dense.load_index(corpus)
+    assert (corpus / dense.FINGERPRINT_FILE).exists()
+    restart()
+    real = dense._file_state
+    looks = []
+
+    def write_after_first_look(directory):
+        state = real(directory)
+        if not looks:
+            connection = storage.connect_database(storage.database_path(corpus))
+            connection.execute("UPDATE chunks SET content='synthetic vector 9' WHERE id=1")
+            connection.commit()
+            connection.close()
+        looks.append(state)
+        return state
+
+    monkeypatch.setattr(dense, "_file_state", write_after_first_look)
+    reads.clear()
+
+    with pytest.raises(HybridUnavailable, match="dense_index_stale"):
+        dense.load_index(corpus)
+    assert len(reads) == 1

@@ -93,7 +93,33 @@ def test_a_failed_full_text_search_stops_the_embedding_request(tmp_path, monkeyp
 
     pipeline._fts_queries = broken
 
-    result = asyncio.run(pipeline.search("eigenvalue", "books"))
+    async def run():
+        result = await pipeline.search("eigenvalue", "books")
+        # Checked while the loop runs: closing it would cancel a forgotten task as well.
+        return result, client.cancelled
+
+    result, cancelled = asyncio.run(run())
 
     assert result["error_type"] == "fts_query_failed"
-    assert client.cancelled is True
+    assert cancelled is True
+
+
+def test_a_failed_search_of_the_own_libraries_stops_the_embedding_request(tmp_path, monkeypatch):
+    client = EmbedSignal(hang=True)
+    pipeline, _ = _search_rig(tmp_path, monkeypatch, client)
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("synthetic own library failure")
+
+    monkeypatch.setattr(search_module.OwnLibraries, "search", broken)
+
+    async def run():
+        try:
+            await pipeline.search("eigenvalue", "books")
+        except RuntimeError:
+            pass
+        await asyncio.sleep(0)
+        # Checked while the loop runs: closing it would cancel a forgotten task as well.
+        return client.cancelled
+
+    assert asyncio.run(run()) is True

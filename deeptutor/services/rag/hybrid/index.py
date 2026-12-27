@@ -129,12 +129,21 @@ def _kept_fingerprint(directory: Path) -> str:
 
     Otherwise it is read from every passage and kept, unless a file changed shortly before or
     while it was read. A damaged or unreadable file counts as none.
+
+    A change is seen by the files' change time, which nobody can set back, and by looking at the
+    files again after the kept fingerprint was read. What this cannot see: a file system whose
+    times are coarser than ``SETTLED_NS``, and a clock set back by more than that.
     """
     path = directory / FINGERPRINT_FILE
     state = _file_state(directory)
     try:
         kept = json.loads(path.read_bytes())
-        if kept["files"] == state and isinstance(kept["fingerprint"], str):
+        if (
+            kept["files"] == state
+            and isinstance(kept["fingerprint"], str)
+            # A write between the first look and the read of the file must not pass.
+            and _file_state(directory) == state
+        ):
             return kept["fingerprint"]
     except FileNotFoundError:
         pass
