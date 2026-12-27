@@ -10,7 +10,7 @@ import pytest
 from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.casdoor_grants import RuntimeGrantWriter
 from scripts.ensure_create_library_default import main
-from tests.access.test_casdoor_grants import GrantCasdoor, permission
+from tests.access.grant_casdoor import GrantCasdoor, permission
 
 pytestmark = pytest.mark.usefixtures("http_log_levels")
 
