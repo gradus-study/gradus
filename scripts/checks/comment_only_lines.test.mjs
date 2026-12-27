@@ -58,6 +58,28 @@ test("slashes in a regular expression do not make its source line comment-only",
   assert.deepEqual(commentOnlyLines(source, "fixture.ts"), []);
 });
 
+test("a regular expression on its own line remains executable", () => {
+  const source = String.raw`const patterns = [
+  /\/*x/
+];`;
+
+  assert.deepEqual(commentOnlyLines(source, "fixture.ts"), []);
+});
+
+test("JSDoc types and examples remain comment-only", () => {
+  const source = [
+    "/**",
+    " * @param {string} value - Input text.",
+    " * @returns {number} The length.",
+    " * @example",
+    ' * length("text");',
+    " */",
+    "function length(value) { return value.length; }",
+  ].join("\n");
+
+  assert.deepEqual(commentOnlyLines(source, "fixture.js"), [1, 2, 3, 4, 5, 6]);
+});
+
 test("JSX text that looks like a line comment remains executable content", () => {
   const source = [
     "const view = (",

@@ -23,6 +23,8 @@ export function commentOnlyLines(source, filePath) {
   );
   const code = new Uint8Array(source.length);
   const visit = (node) => {
+    // JSDoc contains parsed type tokens, but none of them execute.
+    if (ts.isJSDoc(node)) return;
     // Empty JSX expressions wrap comments in braces that do not execute.
     if (ts.isJsxExpression(node) && !node.expression) {
       const text = source.slice(node.getStart(sourceFile), node.getEnd());

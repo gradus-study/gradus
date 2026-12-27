@@ -61,29 +61,61 @@ def test_changed_file_without_executable_lines_is_a_skip():
     assert result.passed
 
 
-def test_i18n_provider_comment_is_removed_before_vitest_statement_mapping(tmp_path):
+def test_run_removes_comment_lines_before_vitest_statement_mapping(tmp_path, capsys):
+    root = tmp_path / "repo"
+    source = root / "web" / "core.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("export function example() {\n  // explanation\n}\n", encoding="utf-8")
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "add", "."], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+    source.write_text(
+        "export function example() {\n  // updated explanation\n}\n", encoding="utf-8"
+    )
     report_dir = tmp_path / "reports"
     report_dir.mkdir()
-    (report_dir / "comment-only-lines-web.json").write_text(
-        json.dumps({"web/i18n/I18nProvider.tsx": [49]}), encoding="utf-8"
+    (report_dir / "web.0.json").write_text(
+        json.dumps(
+            {
+                "web/core.ts": {
+                    "path": "web/core.ts",
+                    "statementMap": {"0": {"start": {"line": 1}, "end": {"line": 3}}},
+                    "s": {"0": 0},
+                },
+                "web/other.ts": {
+                    "path": "web/other.ts",
+                    "statementMap": {"0": {"start": {"line": 1}, "end": {"line": 1}}},
+                    "s": {"0": 1},
+                },
+            }
+        ),
+        encoding="utf-8",
     )
-    coverage = FileCoverage(
-        executable=frozenset({40, 43}),
-        executed=frozenset(),
-        statement_map=((40, 40, 56), (43, 43, 52)),
+    (report_dir / "web-node.lcov").write_text(
+        "SF:web/core.ts\nDA:2,0\nend_of_record\nSF:web/other.ts\nDA:1,1\nend_of_record\n",
+        encoding="utf-8",
     )
-    changed = {"web/i18n/I18nProvider.tsx": {49}}
+    comment_report = report_dir / "comment-only-lines-web.json"
+    comment_report.write_text(json.dumps({"web/core.ts": [2]}), encoding="utf-8")
 
-    assert statement_changed_lines("web/i18n/I18nProvider.tsx", {49}, None, "web", coverage) == {43}
-    excluded = comment_only_lines(report_dir, "web", changed, tmp_path)
-    changed["web/i18n/I18nProvider.tsx"].difference_update(excluded["web/i18n/I18nProvider.tsx"])
-    assert evaluate_block(changed, {"web/i18n/I18nProvider.tsx": coverage}).total == 0
+    assert run("HEAD", report_dir, root=root) == 0
+    assert "改动行中没有可执行行" in capsys.readouterr().out
 
-    # Mislabeling an executable line must not hide its uncovered statement.
-    changed["web/i18n/I18nProvider.tsx"] = statement_changed_lines(
-        "web/i18n/I18nProvider.tsx", {52}, None, "web", coverage
+    comment_report.write_text(json.dumps({"web/core.ts": []}), encoding="utf-8")
+
+    assert run("HEAD", report_dir, root=root) == 1
+    assert "`web/core.ts` 未覆盖行：2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line", [1.5, 1.0, "2", True, None, 0, -1])
+def test_comment_line_report_rejects_non_positive_integer_line_numbers(tmp_path, line):
+    (tmp_path / "comment-only-lines-web.json").write_text(
+        json.dumps({"web/core.ts": [line]}), encoding="utf-8"
     )
-    assert not evaluate_block(changed, {"web/i18n/I18nProvider.tsx": coverage}).passed
+
+    with pytest.raises(ValueError, match="注释行必须是正整数"):
+        comment_only_lines(tmp_path, "web", {"web/core.ts": {2}}, tmp_path)
 
 
 def test_comment_line_report_is_required_and_must_list_each_changed_file(tmp_path):

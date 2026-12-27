@@ -3,6 +3,12 @@
 set -euo pipefail
 
 base="${1:-origin/main}"
+cd "$(git rev-parse --show-toplevel)"
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  echo "工作区不干净：请先提交或暂存到 stash，再运行改动行覆盖率检查。" >&2
+  exit 1
+fi
+merge_base="$(git merge-base "$base" HEAD)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}"
 mkdir -p "$cache"
 reports="$(mktemp -d "$cache/gradus-diff-coverage.XXXXXX")"
@@ -10,8 +16,8 @@ backend_data="$reports/.coverage.backend.local"
 tutor_data="$reports/.coverage.tutor"
 web_source="$reports/web-source"
 chat_source="$reports/chat-engine-source"
-git -C web diff --relative --name-only -z --diff-filter=ACMR "$base" -- . > "$reports/changed-web"
-git -C packages/chat-engine diff --relative --name-only -z --diff-filter=ACMR "$base" -- src > "$reports/changed-chat-engine"
+git -C web diff --relative --name-only -z --diff-filter=ACMR "$merge_base" HEAD -- . > "$reports/changed-web"
+git -C packages/chat-engine diff --relative --name-only -z --diff-filter=ACMR "$merge_base" HEAD -- src > "$reports/changed-chat-engine"
 # The web hygiene tests still need Git to inspect the tracked tree.
 git_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
 git_binary="$(readlink -f "$(command -v git)")"
