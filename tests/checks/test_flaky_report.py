@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import io
+import json
+import runpy
+import subprocess
+import sys
 import zipfile
 
+import pytest
+
+from scripts.checks import flaky_report
 from scripts.checks.flaky_report import FlakyRow, Observation, parse_artifact, rank, render
 
 
@@ -17,7 +25,7 @@ def test_junit_artifact_preserves_failed_and_passed_test_outcomes():
     xml = b"""<testsuite><testcase file="tests/a.py" name="test_one"><failure /></testcase>
     <testcase file="tests/a.py" name="test_two" /></testsuite>"""
 
-    assert parse_artifact(_zip("backend.xml", xml), "test-results-backend") == [
+    assert parse_artifact(_zip("backend.xml", xml)) == [
         ("tests/a.py › test_one", "failed"),
         ("tests/a.py › test_two", "passed"),
     ]
@@ -46,9 +54,292 @@ def test_browser_flaky_result_counts_as_unstable_without_a_second_artifact():
 
 def test_render_marks_new_and_missing_tests_from_previous_report(tmp_path):
     previous = tmp_path / "previous.md"
-    previous.write_text("| old test | 1 | 2 | 50.0% | [url](url) |\n", encoding="utf-8")
+    previous.write_text(
+        "| 测试 | 不稳定次数 | 跑过次数 | 失败率 | 最近失败 |\n"
+        "|---|---:|---:|---:|---|\n"
+        "| old test | 1 | 2 | 50.0% | [url](url) |\n",
+        encoding="utf-8",
+    )
 
     report = render([FlakyRow("new test", 1, 2, 1, "https://run/1")], previous)
 
     assert "**本周新出现**：new test" in report
     assert "**上周有、本周没有**：old test" in report
+
+
+@pytest.fixture
+def history(monkeypatch):
+    class History:
+        def __init__(self, repository):
+            assert repository == "sample/project"
+
+        def runs(self, since):
+            return [
+                {
+                    "id": 1,
+                    "head_sha": "abc",
+                    "created_at": "2026-12-01",
+                    "html_url": "https://run/1",
+                },
+                {
+                    "id": 2,
+                    "head_sha": "abc",
+                    "created_at": "2026-12-02",
+                    "html_url": "https://run/2",
+                },
+                {"id": 3, "head_sha": "def", "html_url": "https://run/3"},
+            ]
+
+        def artifacts(self, run_id):
+            if run_id == 3:
+                return []
+            if run_id == 2:
+                return [{"id": 3, "name": "test-results-backend", "expired": False}]
+            return [
+                {"id": 1, "name": "test-results-backend-attempt-1"},
+                {"id": 2, "name": "test-results-backend-attempt-2"},
+                {"id": 4, "name": "test-results-browser-attempt-1"},
+                {"id": 5, "name": "test-results-expired", "expired": True},
+                {"id": 6, "name": "test-results-deleted"},
+                {"id": 7, "name": "diff-coverage"},
+            ]
+
+        def artifact_zip(self, artifact_id):
+            if artifact_id == 6:
+                return None
+            if artifact_id == 4:
+                payload = {
+                    "suites": [
+                        {
+                            "suites": [
+                                {
+                                    "specs": [
+                                        {
+                                            "file": "a.spec.ts",
+                                            "title": "opens",
+                                            "tests": [
+                                                {"status": "flaky", "projectName": "chromium"},
+                                                {"status": "unexpected", "projectName": "firefox"},
+                                                {"status": "expected", "projectName": "webkit"},
+                                                {"status": "skipped"},
+                                                {},
+                                            ],
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+                return _zip("results.json", json.dumps(payload).encode())
+            failure = "<error />" if artifact_id == 1 else ""
+            return _zip(
+                "backend.xml",
+                (
+                    f'<testsuite><testcase classname="a" name="same">{failure}</testcase>'
+                    f'<testcase name="separate">{failure}</testcase>'
+                    '<testcase file="a" name="same"><skipped /></testcase></testsuite>'
+                ).encode(),
+            )
+
+    monkeypatch.setattr(flaky_report, "Github", History)
+    return History("sample/project")
+
+
+def test_collect_compares_attempts_and_separate_runs_and_preserves_browser_flaky(history):
+    observations, missing = flaky_report.collect(
+        history, datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+
+    assert missing == 3
+    same = [item for item in observations if item.test == "a › same" and item.outcome != "skipped"]
+    assert [(item.run_id, item.attempt, item.outcome) for item in same] == [
+        (1, 1, "failed"),
+        (1, 2, "passed"),
+        (2, 1, "passed"),
+    ]
+    [browser, backend, fallback] = rank(observations)
+    assert (browser.test, browser.unstable, browser.runs, browser.failures) == (
+        "a.spec.ts › opens [chromium]",
+        1,
+        1,
+        1,
+    )
+    assert (backend.test, backend.unstable, backend.runs, backend.failures) == ("a › same", 1, 3, 1)
+    assert (fallback.test, fallback.runs) == ("backend.xml › separate", 3)
+    cross_run = [item for item in same if item.attempt == 1]
+    assert rank(cross_run)[0].unstable == 1
+
+
+def test_main_writes_report_and_appends_summary(history, tmp_path, capsys):
+    output, summary = tmp_path / "report.md", tmp_path / "summary.md"
+    summary.write_text("Existing summary\n")
+    assert (
+        flaky_report.main(
+            [
+                "--repo",
+                "sample/project",
+                "--output",
+                str(output),
+                "--summary",
+                str(summary),
+                "--previous-report",
+                str(tmp_path / "missing.md"),
+            ]
+        )
+        == 0
+    )
+    report = output.read_text()
+    assert "3 个产物缺失或过期" in report
+    assert "| a › same | 1 | 3 | 33.3%" in report
+    assert summary.read_text() == "Existing summary\n" + report
+    assert capsys.readouterr().out == report
+
+
+def test_main_discovers_repository_when_not_supplied(history, monkeypatch, capsys):
+    def repo_view(command, **kwargs):
+        assert command == [
+            "gh",
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner",
+            "--jq",
+            ".nameWithOwner",
+        ]
+        return subprocess.CompletedProcess(command, 0, stdout="sample/project\n")
+
+    monkeypatch.setattr(subprocess, "run", repo_view)
+    assert flaky_report.main([]) == 0
+    assert "测试不稳定周报" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "stderr", [b"API rate limit exceeded (HTTP 403)", b"Bad gateway (HTTP 502)"]
+)
+def test_main_fails_visibly_on_api_errors(monkeypatch, tmp_path, capsys, stderr):
+    def failed_api(command, **kwargs):
+        raise subprocess.CalledProcessError(1, command, stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", failed_api)
+    output, summary = tmp_path / "report.md", tmp_path / "summary.md"
+    assert (
+        flaky_report.main(
+            [
+                "--repo",
+                "sample/project",
+                "--output",
+                str(output),
+                "--summary",
+                str(summary),
+            ]
+        )
+        == 1
+    )
+    assert stderr.decode() in capsys.readouterr().err
+    assert "生成失败，请查看步骤日志" in output.read_text()
+    assert output.read_text() == summary.read_text()
+
+
+def test_main_reports_repository_lookup_failure(monkeypatch, capsys):
+    def failed_lookup(command, **kwargs):
+        raise subprocess.CalledProcessError(1, command, stderr="authentication required")
+
+    monkeypatch.setattr(subprocess, "run", failed_lookup)
+    assert flaky_report.main([]) == 1
+    assert "authentication required" in capsys.readouterr().err
+
+
+def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
+    def api(command, **kwargs):
+        path = command[2]
+        if "/zip" in path:
+            assert command == ["gh", "api", path]
+            blob = _zip("junit.xml", b'<testsuite><testcase name="works" /></testsuite>')
+            return subprocess.CompletedProcess(command, 0, stdout=blob)
+        assert command[-2:] == ["--paginate", "--slurp"]
+        if "/workflows/ci.yml/runs?" in path:
+            assert path == (
+                "repos/sample/project/actions/workflows/ci.yml/runs?"
+                "created=>=2026-12-01T00:00:00Z&per_page=100"
+            )
+            pages = [
+                {"workflow_runs": [{"id": n, "head_sha": "abc", "html_url": f"https://run/{n}"}]}
+                for n in (1, 2)
+            ]
+        else:
+            assert path in [
+                "repos/sample/project/actions/runs/1/artifacts?per_page=100",
+                "repos/sample/project/actions/runs/2/artifacts?per_page=100",
+            ]
+            pages = [
+                {"artifacts": []},
+                {"artifacts": [{"id": 10, "name": "test-results-backend-attempt-1"}]},
+            ]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(pages).encode())
+
+    monkeypatch.setattr(subprocess, "run", api)
+    observations, missing = flaky_report.collect(
+        flaky_report.Github("sample/project"), datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+    assert missing == 0
+    assert [(item.run_id, item.test, item.outcome) for item in observations] == [
+        (1, "junit.xml › works", "passed"),
+        (2, "junit.xml › works", "passed"),
+    ]
+
+
+@pytest.mark.parametrize("status", [404, 410, 403, 500])
+def test_github_only_skips_missing_or_expired_downloads(monkeypatch, capsys, status):
+    stderr = f"gh: download failed (HTTP {status})".encode()
+
+    def download(command, **kwargs):
+        assert command == ["gh", "api", "repos/sample/project/actions/artifacts/42/zip"]
+        raise subprocess.CalledProcessError(1, command, stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", download)
+    client = flaky_report.Github("sample/project")
+    if status in (404, 410):
+        assert client.artifact_zip(42) is None
+    else:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            client.artifact_zip(42)
+        assert error.value.stderr == stderr
+    assert stderr.decode() in capsys.readouterr().err
+
+
+def test_render_round_trips_names_with_pipes_and_does_not_treat_header_as_test(tmp_path):
+    previous = tmp_path / "previous.md"
+    previous.write_text(render([FlakyRow("a | b", 1, 2, 1, "url")]))
+    report = render([FlakyRow("a | b", 1, 2, 1, "url")], previous)
+    assert "| a \\| b | 1 | 2 | 50.0%" in report
+    assert "**本周新出现**：没有\n" in report
+    assert "**上周有、本周没有**：没有\n" in report
+
+
+def test_rank_does_not_compare_different_commits_or_pass_before_failure():
+    assert (
+        rank(
+            [
+                Observation("abc", "test", "passed", 1, 1, "2026-12-01", "url"),
+                Observation("abc", "test", "failed", 2, 1, "2026-12-02", "url"),
+                Observation("def", "test", "passed", 3, 1, "2026-12-03", "url"),
+            ]
+        )
+        == []
+    )
+
+
+def test_cli_exits_successfully_with_an_empty_history(monkeypatch, capsys):
+    def empty_runs(command, **kwargs):
+        assert "/actions/workflows/ci.yml/runs?" in command[2]
+        return subprocess.CompletedProcess(command, 0, stdout=b"[]")
+
+    monkeypatch.setattr(subprocess, "run", empty_runs)
+    monkeypatch.setattr(sys, "argv", ["flaky_report.py", "--repo", "sample/project"])
+    with pytest.raises(SystemExit) as exit_status:
+        runpy.run_path(flaky_report.__file__, run_name="__main__")
+    assert exit_status.value.code == 0
+    report = capsys.readouterr().out
+    assert "0 个产物缺失或过期" in report
+    assert "**本周新出现**：没有" in report

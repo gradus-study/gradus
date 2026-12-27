@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ElementTree
 import zipfile
 
@@ -51,7 +52,11 @@ def _junit(data: bytes, source: str) -> list[tuple[str, str]]:
     results = []
     for case in root.iter("testcase"):
         name = f"{case.get('file') or case.get('classname') or source} › {case.get('name') or ''}"
-        outcome = "failed" if case.find("failure") is not None or case.find("error") is not None else "passed"
+        outcome = (
+            "failed"
+            if case.find("failure") is not None or case.find("error") is not None
+            else "passed"
+        )
         if case.find("skipped") is not None:
             outcome = "skipped"
         results.append((name, outcome))
@@ -66,12 +71,20 @@ def _playwright(data: bytes) -> list[tuple[str, str]]:
         for spec in suite.get("specs", []):
             for test in spec.get("tests", []):
                 status = test.get("status", "skipped")
-                outcome = "flaky" if status == "flaky" else "failed" if status == "unexpected" else "passed"
+                outcome = (
+                    "flaky"
+                    if status == "flaky"
+                    else "failed"
+                    if status == "unexpected"
+                    else "passed"
+                )
                 if status == "skipped":
                     outcome = "skipped"
                 project = test.get("projectName", "")
                 suffix = f" [{project}]" if project else ""
-                results.append((f"{spec.get('file', '')} › {spec.get('title', '')}{suffix}", outcome))
+                results.append(
+                    (f"{spec.get('file', '')} › {spec.get('title', '')}{suffix}", outcome)
+                )
         for child in suite.get("suites", []):
             visit(child)
 
@@ -80,7 +93,7 @@ def _playwright(data: bytes) -> list[tuple[str, str]]:
     return results
 
 
-def parse_artifact(blob: bytes, name: str) -> list[tuple[str, str]]:
+def parse_artifact(blob: bytes) -> list[tuple[str, str]]:
     """Read one uploaded result artifact and return test names with outcomes."""
     results = []
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
@@ -96,40 +109,59 @@ class Github:
     def __init__(self, repository: str):
         self.repository = repository
 
-    def api(self, path: str, *, output: bool = False) -> bytes:
-        result = subprocess.run(
-            ["gh", "api", path],
-            check=True,
-            capture_output=True,
-        )
+    def api(self, path: str, *, output: bool = False) -> bytes | list[dict]:
+        command = ["gh", "api", path]
+        if not output:
+            command += ["--paginate", "--slurp"]
+        try:
+            result = subprocess.run(command, check=True, capture_output=True)
+        except subprocess.CalledProcessError as error:
+            print(error.stderr.decode(errors="replace"), file=sys.stderr)
+            raise
         return result.stdout if output else json.loads(result.stdout)
 
     def runs(self, since: datetime) -> list[dict]:
         stamp = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return self.api(
-            f"repos/{self.repository}/actions/runs?created=>={stamp}&per_page=100"
-        )["workflow_runs"]
+        pages = self.api(
+            f"repos/{self.repository}/actions/workflows/ci.yml/runs?created=>={stamp}&per_page=100"
+        )
+        return [run for page in pages for run in page["workflow_runs"]]
 
     def artifacts(self, run_id: int) -> list[dict]:
         path = f"repos/{self.repository}/actions/runs/{run_id}/artifacts?per_page=100"
-        return self.api(path).get("artifacts", [])
+        return [artifact for page in self.api(path) for artifact in page["artifacts"]]
 
-    def artifact_zip(self, artifact_id: int) -> bytes:
-        return self.api(f"repos/{self.repository}/actions/artifacts/{artifact_id}/zip", output=True)
+    def artifact_zip(self, artifact_id: int) -> bytes | None:
+        try:
+            return self.api(
+                f"repos/{self.repository}/actions/artifacts/{artifact_id}/zip", output=True
+            )
+        except subprocess.CalledProcessError as error:
+            if re.search(rb"\bHTTP (404|410)\b", error.stderr):
+                return None
+            raise
 
 
-def collect(client: Github, since: datetime) -> list[Observation]:
+def collect(client: Github, since: datetime) -> tuple[list[Observation], int]:
     observations = []
+    missing = 0
     for run in client.runs(since):
-        if run.get("name") != "CI" and run.get("workflow_name") != "CI":
-            continue
+        found = False
         for artifact in client.artifacts(int(run["id"])):
             name = artifact.get("name", "")
             if not name.startswith(ARTIFACT_PREFIX):
                 continue
+            found = True
+            if artifact.get("expired"):
+                missing += 1
+                continue
+            blob = client.artifact_zip(int(artifact["id"]))
+            if blob is None:
+                missing += 1
+                continue
             match = re.search(r"-attempt-(\d+)$", name)
             attempt = int(match.group(1)) if match else int(run.get("run_attempt", 1))
-            for test, outcome in parse_artifact(client.artifact_zip(int(artifact["id"])), name):
+            for test, outcome in parse_artifact(blob):
                 observations.append(
                     Observation(
                         run["head_sha"],
@@ -141,12 +173,18 @@ def collect(client: Github, since: datetime) -> list[Observation]:
                         run["html_url"],
                     )
                 )
-    return sorted(observations, key=lambda item: (item.commit, item.created_at, item.attempt))
+        if not found:
+            missing += 1
+    return sorted(
+        observations, key=lambda item: (item.commit, item.created_at, item.attempt)
+    ), missing
 
 
 def rank(observations: list[Observation]) -> list[FlakyRow]:
     grouped: dict[str, list[Observation]] = defaultdict(list)
     for item in observations:
+        if item.outcome == "skipped":
+            continue
         grouped[item.test].append(item)
     rows = []
     for test, items in grouped.items():
@@ -180,27 +218,30 @@ def _previous_names(path: Path | None) -> set[str]:
     if path is None or not path.exists():
         return set()
     return {
-        line.split("|", 2)[1].strip()
+        re.split(r"(?<!\\)\|", line)[1].strip().replace(r"\|", "|")
         for line in path.read_text(encoding="utf-8").splitlines()
-        if line.startswith("| ") and " | " in line and not line.startswith("|---")
+        if line.startswith("| ") and " | " in line and not line.startswith("| 测试 |")
     }
 
 
-def render(rows: list[FlakyRow], previous: Path | None = None) -> str:
+def render(rows: list[FlakyRow], previous: Path | None = None, missing: int = 0) -> str:
     names = {row.test for row in rows}
     old_names = _previous_names(previous)
     lines = [
         "## 测试不稳定周报",
         "",
         "来自最近 7 天 CI 结果；报告只供排查，不阻挡合入。",
+        f"{missing} 个产物缺失或过期（无结果产物的运行按 1 个计，无法恢复已删除产物的确切数量）。",
         "",
         "| 测试 | 不稳定次数 | 跑过次数 | 失败率 | 最近失败 |",
         "|---|---:|---:|---:|---|",
     ]
-    lines += [
-        f"| {row.test} | {row.unstable} | {row.runs} | {row.failure_rate:.1%} | [{row.recent_failure}]({row.recent_failure}) |"
-        for row in rows
-    ]
+    for row in rows:
+        test_name = row.test.replace("|", r"\|")
+        lines.append(
+            f"| {test_name} | {row.unstable} | {row.runs} | {row.failure_rate:.1%} | "
+            f"[{row.recent_failure}]({row.recent_failure}) |"
+        )
     lines += [
         "",
         f"**本周新出现**：{', '.join(sorted(names - old_names)) or '没有'}",
@@ -216,24 +257,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--previous-report", type=Path)
     args = parser.parse_args(argv)
-    repository = args.repo or subprocess.run(
-        ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    client = Github(repository)
-    report = render(
-        rank(collect(client, datetime.now(timezone.utc) - timedelta(days=7))),
-        args.previous_report,
-    )
+    status = 0
+    try:
+        repository = (
+            args.repo
+            or subprocess.run(
+                ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        )
+        observations, missing = collect(
+            Github(repository), datetime.now(timezone.utc) - timedelta(days=7)
+        )
+        report = render(rank(observations), args.previous_report, missing)
+    except (
+        subprocess.CalledProcessError,
+        OSError,
+        ValueError,
+        ElementTree.ParseError,
+        zipfile.BadZipFile,
+    ) as error:
+        detail = error.stderr if isinstance(error, subprocess.CalledProcessError) else str(error)
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        print(detail, file=sys.stderr)
+        report = "## 测试不稳定周报\n\n生成失败，请查看步骤日志。\n"
+        status = 1
     if args.output:
         args.output.write_text(report, encoding="utf-8")
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as stream:
             stream.write(report)
     print(report, end="")
-    return 0
+    return status
 
 
 if __name__ == "__main__":

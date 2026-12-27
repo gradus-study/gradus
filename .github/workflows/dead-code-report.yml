@@ -14,6 +14,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   report:
@@ -42,19 +43,35 @@ jobs:
       - run: npm ci
         working-directory: web
       - name: Find the previous report
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           previous="$(gh run list --workflow dead-code-report.yml --limit 10 --json databaseId --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber)) | .databaseId' | head -n1)"
           if [ -n "$previous" ]; then
-            gh run download "$previous" --name dead-code-report --dir "$RUNNER_TEMP/previous-report" || true
+            gh run download "$previous" --name dead-code-report --dir "$RUNNER_TEMP/previous-report"
           fi
       - name: Write the report
         run: |
           python scripts/checks/dead_code_report.py --output dead-code-report.md --summary "$GITHUB_STEP_SUMMARY"
-          python scripts/checks/flaky_report.py \
-            --output flaky-report.md \
-            --summary "$GITHUB_STEP_SUMMARY" \
-            --previous-report "$RUNNER_TEMP/previous-report/flaky-report.md"
+      - name: Write the flaky-test report
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python scripts/checks/flaky_report.py \
+              --output flaky-report.md \
+              --summary "$GITHUB_STEP_SUMMARY" \
+              --previous-report "$RUNNER_TEMP/previous-report/flaky-report.md"; then
+            if [ ! -s flaky-report.md ]; then
+              printf '## 测试不稳定周报\n\n生成失败，请查看步骤日志。\n' > flaky-report.md
+              cat flaky-report.md >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
         with:
           name: dead-code-report
           path: |
