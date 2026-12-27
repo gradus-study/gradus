@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const { status } = vi.hoisted(() => ({ status: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ fetchAuthStatus: status }))
 
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import { currentWorkspaceDraftLocation, saveWorkspaceDraft } from '@/lib/workspace-drafts'
 
 beforeEach(() => status.mockReset())

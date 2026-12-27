@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fixture, recoverySessionApiMock, recoveryTurnClientMock, recoveryUploadsMock } from "./helpers/failed-submission-recovery-mocks";
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
-import { readFailedSubmission, readFailedSubmissions, storeFailedSubmission } from "@/lib/failed-submissions";
+import { readFailedSubmission, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { recordToasts } from "@/tests/helpers/toasts";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";

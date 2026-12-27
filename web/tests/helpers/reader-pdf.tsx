@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 
 import { ReaderScreen } from "@/features/ui-layout/tm/reader/ReaderScreen";
 import { initI18n } from "@/i18n/init";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 import {
   encodeReaderBookId,
   ExistingApiReaderDataSource,

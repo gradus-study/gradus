@@ -68,7 +68,7 @@ test("the mode reaches the wire", async () => {
   // switched out of the outline mode the learner could see highlighted —
   // because it had been told it was already studying.
   const { buildStartTurnInput } = await import(
-    "../features/chat/controllers/buildStartTurnInput"
+    "@/core/turn/start-turn-command"
   );
   const command = buildStartTurnInput({
     content: "hi",

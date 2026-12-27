@@ -16,7 +16,7 @@ import {
   inputClass,
 } from "@/components/settings/shared";
 import { useSerializedObjectCommit } from "@/hooks/useSerializedObjectCommit";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import {
   RuntimeHealthCard,
   TurnCoordinationSettings,

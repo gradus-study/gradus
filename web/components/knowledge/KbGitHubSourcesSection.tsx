@@ -5,14 +5,8 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Github, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
-import {
-  addGitHubSource,
-  listGitHubSources,
-  removeGitHubSource,
-  syncGitHubSources,
-  type GitHubSource,
-  type GitHubSyncResult,
-} from "@/features/knowledge/api/sources";
+import { addGitHubSource, listGitHubSources, removeGitHubSource, syncGitHubSources } from "@/features/knowledge/api/client";
+import { type GitHubSource, type GitHubSyncResult } from "@/features/knowledge/model/types";
 import { formatKnowledgeTimestamp } from "@/lib/knowledge-helpers";
 
 interface KbGitHubSourcesSectionProps {

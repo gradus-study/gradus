@@ -91,11 +91,11 @@ import {
   useOptionalQuizFollowupController,
 } from "@/context/QuizFollowupContext";
 import type { GeogebraTabPayload } from "@/context/GeogebraTabContext";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
-import { attachmentSourceUrl, currentUrl } from "@/features/chat/controllers/uploads";
+import { attachmentSourceUrl, currentUrl } from "@/core/composer/uploads";
 import { useMovedFiles } from "@/features/chat/controllers/use-uploads";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import Tooltip from "@/shared/ui/Tooltip";
 import { normalizeSelectedText } from "@/lib/selection-text";
 import {

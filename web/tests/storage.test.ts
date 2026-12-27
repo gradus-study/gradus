@@ -1,14 +1,15 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { defineStorageKey, physicalStorageKey } from "../shared/storage/keys";
+import { defineStorageKey, physicalStorageKey } from "@/core/storage/keys";
 import {
   StorageStore,
   type StorageEventLike,
   type StorageEventTargetLike,
   type StorageLike,
-} from "../shared/storage/store";
-import { encodeStorageValue } from "../shared/storage/schema";
+} from "@/core/storage/store";
+import { encodeStorageValue } from "@/core/storage/schema";
 
 class MemoryStorage implements StorageLike {
   readonly values = new Map<string, string>();

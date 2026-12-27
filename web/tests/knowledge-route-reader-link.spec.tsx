@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
-import { decodeReaderBookId, encodeReaderBookId } from "@/lib/reader/book-id";
+import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
 import { knowledgeBookRoute } from "@/lib/resource-routes";
 import { installViewport } from "./helpers/viewport";
 

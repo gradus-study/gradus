@@ -1,10 +1,11 @@
+// Modified by the Gradus project, 2026.
 import { beforeEach, expect, it, vi } from "vitest";
 import { deleteSession } from "@/lib/session-api";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
-import { moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/lib/failed-submissions";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
+import { moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 
 const fixture = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiUrl: (path: string) => path,
   apiFetch: (...args: unknown[]) => fixture.fetch(...args),
 }));

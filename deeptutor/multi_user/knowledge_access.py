@@ -324,7 +324,7 @@ class KbDocumentToc:
             resource = resolve_kb(str(kb_ref), require_write=False)
         except AccessError:
             return None
-        from deeptutor.services.rag.pipelines.library_search.tree_fallback import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 

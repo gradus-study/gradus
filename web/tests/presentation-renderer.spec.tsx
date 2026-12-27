@@ -6,7 +6,7 @@ import {
   type PresentationRendererProps,
 } from '@/components/common/presentation/PresentationRenderer'
 import { PRESENTATION_DEMO } from '@/lib/presentation/demo'
-import { presentationId } from '@/lib/presentation/types'
+import { presentationId } from '@/core/answer/presentation/types'
 import { initI18n } from '@/i18n/init'
 import {
   ESCAPED_BRACKET_CASES,

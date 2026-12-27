@@ -9,7 +9,7 @@ import { IconButton } from '@/shared/ui/IconButton'
 import { useMenuPopover } from '@/shared/ui/useMenuPopover'
 import { listNotes, createNote, noteRequest, type NoteSummary } from '@/lib/notes-api'
 import { notifyCoWriterChanged } from '@/lib/co-writer-events'
-import { presentationToMarkdown } from '@/lib/presentation/to-markdown'
+import { presentationToMarkdown } from '@/core/answer/presentation/to-markdown'
 
 const safeSourceLink = (url: string) => /^(https?:\/\/|\/(?!\/))/i.test(url)
 

@@ -22,7 +22,7 @@ import {
   type SessionSearchResult,
   type SessionSummary,
 } from "@/lib/session-api";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { normalizeMessageContent, truncateText } from "@/core/turn/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
 
 export interface SelectedHistorySession {

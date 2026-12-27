@@ -8,7 +8,7 @@
  * extracted text when conversion is unavailable.
  */
 
-import { langForFilename } from "@/lib/code-languages";
+import { langForFilename } from "@/core/reading/code-languages";
 import { extOf, officeKind } from "@/lib/doc-attachments";
 
 export type PreviewKind =

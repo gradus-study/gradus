@@ -2,7 +2,7 @@
 
 import React from "react";
 
-import { MarkdownHeadingAnchor } from "@/lib/markdown-heading-anchor";
+import { MarkdownHeadingAnchor } from "@/core/answer/markdown-heading-anchor";
 
 export function extractMarkdownText(children: React.ReactNode): string {
   return React.Children.toArray(children)

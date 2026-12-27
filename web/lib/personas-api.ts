@@ -1,8 +1,8 @@
 // Modified by the Gradus project, 2026.
 
-import { apiFetch, apiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import { asJsonOrThrow as asJson } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
+import { asJsonOrThrow as asJson } from "@/core/http/client";
 
 const PERSONAS_CACHE_PREFIX = "personas:";
 const PERSONA_DEFAULT_CACHE_KEY = "personas:default";

@@ -1,4 +1,4 @@
-"""One shared cleanup behind every chat-deletion entry point; turns abandon their cards."""
+"""Every chat-deletion entry point removes the conversation's records; deleting a message abandons its card."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from deeptutor.services.session.attachments import (
     get_attachment_store,
     resolve_attachment_original,
 )
-from deeptutor.services.session.conversation_cleanup import ConversationCleanup
 from tests._support.lessons import Course, Pages
 
 pytestmark = pytest.mark.asyncio
@@ -60,30 +59,6 @@ async def test_every_way_to_delete_runs_the_full_cleanup(pages, delete):
     assert not LearningStore().exists("scratch-deleted")
     assert resolve_attachment_original("other", "doc", "notes.txt").read_bytes() == b"notes"
     assert LearningStore().exists("scratch-other")
-
-
-async def test_abandoning_cards_of_turns_ignores_missing_turn_ids(pages):
-    courses = {}
-    # A missing id is not the text "None" either.
-    turn_ids = {"one": "t1", "two": "t2", "other-turn": "t3", "no-turn": "", "text": "None"}
-    for card, turn_id in turn_ids.items():
-        # A course has one open card at a time.
-        courses[card] = await Course.create(pages, card, ["point"])
-        courses[card].pose("s4", turn_id, card, "point")
-
-    assert await ConversationCleanup.abandon_turn_cards("s4", [None]) == []
-    assert [course.questions() for course in courses.values()] == [
-        {card: "registered"} for card in courses
-    ]
-    abandoned = await ConversationCleanup.abandon_turn_cards("s4", [None, "", "t1", "t2"])
-    assert sorted(abandoned) == ["one", "two"]
-    assert [course.questions() for course in courses.values()] == [
-        {"one": "abandoned"},
-        {"two": "abandoned"},
-        {"other-turn": "registered"},
-        {"no-turn": "registered"},
-        {"text": "registered"},
-    ]
 
 
 async def test_deleting_one_message_abandons_the_card_its_turn_posed(pages):

@@ -8,12 +8,12 @@ import {
   preferredLanguagesForLocale,
   preferredLanguagesFromLocales,
 } from '@/i18n/languages'
-import { apiFetch } from '@/lib/api'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { apiFetch } from '@/core/http/client'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 
 // This fixture exercises language adoption, independently of auth bootstrap.
 vi.mock('@/lib/auth', () => ({ fetchAuthStatus: vi.fn(async () => null) }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiFetch: vi.fn(),
   apiUrl: (path: string) => path,
 }))

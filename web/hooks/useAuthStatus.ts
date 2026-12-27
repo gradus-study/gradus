@@ -31,7 +31,7 @@ const INITIAL: AuthStatusState = {
 /**
  * Resolve auth state at runtime from the backend (`/api/auth/status`).
  *
- * The frontend bundle is URL- and auth-agnostic (see web/lib/api.ts): the auth
+ * The frontend bundle is URL- and auth-agnostic (see web/core/http/client.ts): the auth
  * toggle is a runtime setting read from `data/user/settings/auth.json`, never
  * baked into the build. Components that need to know whether auth is on — to
  * show the Sign-out / Admin affordances — use this hook instead of a build-time

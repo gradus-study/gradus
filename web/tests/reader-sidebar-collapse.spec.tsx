@@ -15,7 +15,7 @@ import { readerTest as it, settleReaderPages } from "./helpers/reader";
 vi.mock("@/lib/auth", () => ({
   fetchAuthStatus: vi.fn(async () => null),
 }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: vi.fn(async () => ({ ok: false, json: async () => ({}) })),
   apiUrl: (path: string) => path,
 }));

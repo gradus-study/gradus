@@ -1,10 +1,10 @@
 // Modified by the Gradus project, 2026.
 "use client";
 
-import { uploadInlineFiles } from "@/features/chat/api/file-uploads";
+import { uploadInlineFiles } from "@/core/turn/file-uploads";
 import { refusedFilesMessage } from "@/features/chat/controllers/pending-attachments";
-import { releaseSentFiles } from "@/features/chat/controllers/uploads";
-import type { MessageAttachment } from "@/features/chat/model/attachments";
+import { releaseSentFiles } from "@/core/composer/uploads";
+import type { MessageAttachment } from "@/core/turn/attachments";
 
 import { flushSync } from "react-dom";
 import React, {
@@ -24,7 +24,7 @@ import {
   resolveResponseLanguage,
   writeStoredActiveSessionId,
 } from "@/context/app-shell-storage";
-import type { LLMSelection } from "@/features/chat/model/protocol";
+import type { LLMSelection } from "@/core/turn/protocol";
 import { notifySessionsChanged } from "@/lib/session-events";
 import {
   getSession,

@@ -13,7 +13,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { SessionViewerPanelHandle } from "@/components/chat/home/SessionViewerPanel";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { composeEditor, composeTabButton, expand, Harness, renderHarness } from "@/tests/helpers/composer-panel";
 import {
   composerSelection,

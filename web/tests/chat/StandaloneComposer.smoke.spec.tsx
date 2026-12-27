@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 import { replaceComposerText, waitForComposerEditor } from "../helpers/composer-editor";
 import { cannotDecodePhotos, decoded, decodePhotos } from "../helpers/photo-decoder";

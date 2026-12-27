@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   reconcileTurnIds,
   type ReconcilableMessage,
-} from "../lib/turn-reconcile";
+} from "@/core/turn/turn-reconcile";
 
 interface Msg extends ReconcilableMessage {
   content: string;

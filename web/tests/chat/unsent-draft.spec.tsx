@@ -192,7 +192,7 @@ it("shows nobody the files of the account before", async () => {
   server.user = "u2";
   const { invalidateAuthStatusCache } = await import("@/lib/auth");
   await act(async () => invalidateAuthStatusCache());
-  const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
+  const { updateRecoveryPrincipal } = await import("@/core/account/recovery-principal");
   await act(async () =>
     updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u2" }));
   await pause(700);
@@ -273,7 +273,7 @@ it("sends nothing while another conversation is being opened", async () => {
 it("still sends when signing in again has emptied the conversation of the address", async () => {
   await open("a");
   // Signed out and in again: the page forgets the conversations it had.
-  const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
+  const { updateRecoveryPrincipal } = await import("@/core/account/recovery-principal");
   await act(async () => updateRecoveryPrincipal({ enabled: true, authenticated: false }));
   await act(async () =>
     updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: server.user }));

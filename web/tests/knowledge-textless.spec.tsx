@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
 
 import KbDocumentList from "@/components/knowledge/KbDocumentList";
-import { listKnowledgeBaseFiles } from "@/features/knowledge/api/files";
+import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { KnowledgeCatalog, LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-model";
@@ -22,8 +22,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
   useParams: () => ({}),
 }));
-vi.mock("@/features/knowledge/api/files", async (original) => ({
-  ...(await original<typeof import("@/features/knowledge/api/files")>()),
+vi.mock("@/features/knowledge/api/client", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/client")>()),
   listKnowledgeBaseFiles: vi.fn(),
 }));
 

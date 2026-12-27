@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { describe, expect, it } from 'vitest'
-import { mathSpanMatcher } from '@/lib/math-spans'
+import { mathSpanMatcher } from '@/core/answer/math-spans'
 
 const authorExpressions = [
   {

@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 
 // Every unauthorized response redirects unless the caller handles it inline.
 
-let apiModulePromise: Promise<typeof import("../lib/api")> | null = null;
+let apiModulePromise: Promise<typeof import("@/core/http/client")> | null = null;
 
-async function loadApiModule(): Promise<typeof import("../lib/api")> {
-  apiModulePromise ??= import("../lib/api");
+async function loadApiModule(): Promise<typeof import("@/core/http/client")> {
+  apiModulePromise ??= import("@/core/http/client");
   return apiModulePromise;
 }
 
