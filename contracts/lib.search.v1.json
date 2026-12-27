@@ -97,7 +97,7 @@
           "type": "array"
         },
         "chunk_id": {
-          "description": "Stable passage identifier within this library.",
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
           "minLength": 1,
           "title": "Chunk Id",
           "type": "string"
@@ -249,7 +249,7 @@
       "description": "A passage returned from retrieval with independent keyword and match scores.",
       "properties": {
         "document_key": {
-          "description": "Stable document identifier within the library.",
+          "description": "Globally unique stable document identifier.",
           "title": "Document Key",
           "type": "string"
         },

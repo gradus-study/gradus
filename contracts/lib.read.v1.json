@@ -5,7 +5,7 @@
       "description": "A document and every source version retained in the index.",
       "properties": {
         "document_key": {
-          "description": "Stable document identifier within the library.",
+          "description": "Globally unique stable document identifier.",
           "title": "Document Key",
           "type": "string"
         },
@@ -53,12 +53,20 @@
           "type": "string"
         },
         "library_id": {
-          "description": "Opaque library identifier; never a filesystem path.",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-          "title": "Library Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
         },
         "limit": {
           "description": "Maximum returned rows.",
@@ -158,7 +166,6 @@
         }
       },
       "required": [
-        "library_id",
         "limit",
         "kind",
         "document_key"
@@ -183,12 +190,20 @@
           "type": "string"
         },
         "library_id": {
-          "description": "Opaque library identifier; never a filesystem path.",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-          "title": "Library Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
         },
         "limit": {
           "description": "Maximum returned rows.",
@@ -241,7 +256,6 @@
         }
       },
       "required": [
-        "library_id",
         "limit",
         "kind",
         "document_key",
@@ -308,12 +322,20 @@
           "type": "string"
         },
         "library_id": {
-          "description": "Opaque library identifier; never a filesystem path.",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-          "title": "Library Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
         },
         "limit": {
           "description": "Maximum returned rows.",
@@ -331,7 +353,6 @@
         }
       },
       "required": [
-        "library_id",
         "limit",
         "kind"
       ],
@@ -567,7 +588,7 @@
           "type": "array"
         },
         "chunk_id": {
-          "description": "Stable passage identifier within this library.",
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
           "minLength": 1,
           "title": "Chunk Id",
           "type": "string"
@@ -741,12 +762,20 @@
           "type": "string"
         },
         "library_id": {
-          "description": "Opaque library identifier; never a filesystem path.",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-          "title": "Library Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
         },
         "limit": {
           "description": "Maximum returned rows.",
@@ -764,7 +793,6 @@
         }
       },
       "required": [
-        "library_id",
         "limit",
         "kind",
         "chunk_ids"
@@ -777,7 +805,7 @@
       "description": "Stored passage with its source location.",
       "properties": {
         "document_key": {
-          "description": "Stable document identifier within the library.",
+          "description": "Globally unique stable document identifier.",
           "title": "Document Key",
           "type": "string"
         },
@@ -786,7 +814,7 @@
           "description": "Stored passage content and location."
         },
         "row_id": {
-          "description": "Original storage row identifier for position algorithms; not a public citation id.",
+          "description": "Service-assigned globally unique row identifier used by position algorithms; not a public citation id.",
           "title": "Row Id",
           "type": "integer"
         }
@@ -1032,12 +1060,20 @@
           "type": "array"
         },
         "library_id": {
-          "description": "Opaque library identifier; never a filesystem path.",
-          "maxLength": 128,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
-          "title": "Library Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
         },
         "limit": {
           "description": "Maximum returned rows.",
@@ -1090,7 +1126,6 @@
         }
       },
       "required": [
-        "library_id",
         "limit",
         "kind"
       ],

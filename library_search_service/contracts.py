@@ -24,7 +24,8 @@ class PassageInput(ContractModel):
     """A parsed passage and its stable location, supplied by the backend."""
 
     chunk_id: StrictStr = Field(
-        min_length=1, description="Stable passage identifier within this library."
+        min_length=1,
+        description="Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
     )
     text: StrictStr = Field(
         description="Complete parsed passage text; parsing remains in the backend."
@@ -182,7 +183,7 @@ class RankedPassage(ContractModel):
     """A passage returned from retrieval with independent keyword and match scores."""
 
     library_id: OpaqueLibraryId = Field(description="Opaque identifier of the source library.")
-    document_key: StrictStr = Field(description="Stable document identifier within the library.")
+    document_key: StrictStr = Field(description="Globally unique stable document identifier.")
     passage: PassageInput = Field(description="Passage text and source location.")
     keyword_rank: Annotated[StrictInt, Field(ge=1)] | None = Field(
         description="One-based full-text rank; null when not recalled by keyword search."
@@ -270,10 +271,11 @@ class AddDocumentRequest(ContractModel):
         description="Opaque library identifier; never a filesystem path."
     )
     vector_enabled: bool = Field(
-        description="Library-wide policy persisted on first add; later adds must agree. False means keyword recall plus rerank, with no vector backfill."
+        description="Vector policy for this document only. False means keyword recall plus rerank and no vector backfill; this setting follows the document when moved."
     )
     document_key: StrictStr = Field(
-        min_length=1, description="Stable document identifier within the library."
+        min_length=1,
+        description="Globally unique stable document identifier supplied by the backend; unchanged by library moves.",
     )
     passages: list[PassageInput] = Field(
         max_length=10000, description="Backend-parsed and chunked passages to store."
@@ -311,27 +313,61 @@ class RemoveDocumentRequest(ContractModel):
         description="Opaque library identifier; never a filesystem path."
     )
     document_key: StrictStr | None = Field(
-        description="Document to remove; null removes the library and all of its passages and vectors."
+        description="Document to remove; null removes every document currently carrying this library label, plus their passages and vectors. The label itself remains a valid empty library."
     )
 
 
 class RemoveDocumentResponse(ContractModel):
-    """Removal outcome; repeated removal is successful and reports removed=false."""
+    """Removal outcome; an empty library label is retained after deleting its documents."""
 
     schema_version: Literal["lib.remove_document.v1"] = Field(
         default="lib.remove_document.v1",
         description="Identifies the exact removal contract version.",
     )
     removed: bool = Field(
-        description="Whether the named document or library existed and was removed."
+        description="Whether the named document existed, or at least one document carried the label and was deleted."
     )
     passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
         description="Number of passages removed."
     )
 
 
+class MoveDocumentRequest(ContractModel):
+    """Atomically move a document and its indexed data to another library label."""
+
+    schema_version: Literal["lib.move_document.v1"] = Field(
+        default="lib.move_document.v1",
+        description="Identifies the exact move-document contract version.",
+    )
+    document_key: StrictStr = Field(
+        min_length=1, description="Globally unique document identifier; it is unchanged by the move."
+    )
+    source_library_id: OpaqueLibraryId = Field(
+        description="Current library label that must own the document."
+    )
+    target_library_id: OpaqueLibraryId = Field(
+        description="Destination label; the service creates its empty physical store if needed."
+    )
+
+
+class MoveDocumentResponse(ContractModel):
+    """Result of an all-or-nothing document move."""
+
+    schema_version: Literal["lib.move_document.v1"] = Field(
+        default="lib.move_document.v1",
+        description="Identifies the exact move-document contract version.",
+    )
+    document_key: StrictStr = Field(description="Unchanged globally unique document identifier.")
+    source_library_id: OpaqueLibraryId = Field(description="Former library label.")
+    target_library_id: OpaqueLibraryId = Field(description="New library label.")
+    moved: bool = Field(description="True when the complete move committed.")
+    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of passages moved with the document."
+    )
+
+
 class RebuildRequest(ContractModel):
-    """Rebuild vector data for one library while search continues against existing vectors."""
+    """Rebuild the single vector index associated with a library label."""
 
     schema_version: Literal["lib.rebuild.v1"] = Field(
         default="lib.rebuild.v1", description="Identifies the exact rebuild contract version."
@@ -353,7 +389,7 @@ class RebuildResponse(ContractModel):
 
 
 class LibraryStatus(ContractModel):
-    """Vector availability and progress for one library."""
+    """Vector-index availability and document-level vector policy counts for one label."""
 
     library_id: OpaqueLibraryId = Field(description="Opaque library identifier.")
     vector_state: Literal[
@@ -365,7 +401,9 @@ class LibraryStatus(ContractModel):
         "model_mismatch",
         "error",
         "loading",
-    ] = Field(description="Availability of the stored and in-memory vector index.")
+    ] = Field(
+        description="Availability of the library label's single vector index for vector-enabled documents; disabled when there are no vector-enabled documents."
+    )
     reason_code: Literal[
         "none",
         "vector_index_missing",
@@ -395,6 +433,15 @@ class LibraryStatus(ContractModel):
     document_count: Annotated[StrictInt, Field(ge=0)] = Field(
         description="Number of distinct indexed documents."
     )
+    vector_documents_disabled: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of documents in this library label with vector_enabled=false."
+    )
+    vector_documents_complete: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of vector-enabled documents whose current passages all have usable vectors."
+    )
+    vector_documents_backfilling: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of vector-enabled documents with one or more passages queued or being calculated."
+    )
 
 
 class StatusRequest(ContractModel):
@@ -422,6 +469,7 @@ class StatusResponse(ContractModel):
             "rerank",
             "add_document",
             "remove_document",
+            "move_document",
             "rebuild",
             "status",
             "read",
@@ -443,8 +491,9 @@ class ReadBase(ContractModel):
     schema_version: Literal["lib.read.v1"] = Field(
         default="lib.read.v1", description="Identifies the exact read contract version."
     )
-    library_id: OpaqueLibraryId = Field(
-        description="Opaque library identifier; never a filesystem path."
+    library_id: OpaqueLibraryId | None = Field(
+        default=None,
+        description="Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
     )
     limit: Annotated[StrictInt, Field(ge=1, le=500)] = Field(description="Maximum returned rows.")
 
@@ -555,7 +604,7 @@ class DocumentVersion(ContractModel):
 class DocumentInventory(ContractModel):
     """A document and every source version retained in the index."""
 
-    document_key: StrictStr = Field(description="Stable document identifier within the library.")
+    document_key: StrictStr = Field(description="Globally unique stable document identifier.")
     versions: list[DocumentVersion] = Field(
         min_length=1, description="All retained source versions, including the current version."
     )
@@ -579,9 +628,9 @@ class ReadRequest(
 class ReadPassage(ContractModel):
     """Stored passage with its source location."""
 
-    document_key: StrictStr = Field(description="Stable document identifier within the library.")
+    document_key: StrictStr = Field(description="Globally unique stable document identifier.")
     row_id: StrictInt = Field(
-        description="Original storage row identifier for position algorithms; not a public citation id."
+        description="Service-assigned globally unique row identifier used by position algorithms; not a public citation id."
     )
     passage: PassageInput = Field(description="Stored passage content and location.")
 
@@ -662,6 +711,7 @@ SCHEMA_MODELS = {
     "lib.rerank.v1.json": (RerankRequest, RerankResponse),
     "lib.add_document.v1.json": (AddDocumentRequest, AddDocumentResponse),
     "lib.remove_document.v1.json": (RemoveDocumentRequest, RemoveDocumentResponse),
+    "lib.move_document.v1.json": (MoveDocumentRequest, MoveDocumentResponse),
     "lib.rebuild.v1.json": (RebuildRequest, RebuildResponse),
     "lib.status.v1.json": (StatusRequest, StatusResponse),
     "lib.read.v1.json": (ReadRequest, ReadResponse),

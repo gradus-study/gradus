@@ -72,12 +72,41 @@ def test_status_reports_each_operation_contract_version() -> None:
         "rerank": "lib.rerank.v1",
         "add_document": "lib.add_document.v1",
         "remove_document": "lib.remove_document.v1",
+        "move_document": "lib.move_document.v1",
         "rebuild": "lib.rebuild.v1",
         "status": "lib.status.v1",
         "read": "lib.read.v1",
         "error": "lib.error.v1",
     }
     assert errors(CONTRACTS / "lib.status.v1.json", "response", sample) == []
+
+
+def test_document_move_is_a_generated_contract_with_stable_global_ids() -> None:
+    request = example("lib.move_document.v1", "request.basic.json")
+    response = example("lib.move_document.v1", "response.moved.json")
+    assert response["document_key"] == request["document_key"]
+    assert response["source_library_id"] == request["source_library_id"]
+    assert response["target_library_id"] == request["target_library_id"]
+    assert response["moved"] is True
+    assert errors(CONTRACTS / "lib.move_document.v1.json", "request", request) == []
+    assert errors(CONTRACTS / "lib.move_document.v1.json", "response", response) == []
+
+
+def test_read_allows_global_document_lookup_without_library_label() -> None:
+    body = example("lib.read.v1", "request.document_text.json")
+    body.pop("library_id")
+    assert errors(CONTRACTS / "lib.read.v1.json", "request", body) == []
+    assert ReadRequest.model_validate(body).root.document_key == "document-synthetic"
+    body["library_id"] = "library-synthetic"
+    assert errors(CONTRACTS / "lib.read.v1.json", "request", body) == []
+
+
+def test_status_counts_vector_policy_per_document() -> None:
+    status = example("lib.status.v1", "response.disabled.json")["libraries"][0]
+    assert status["vector_documents_disabled"] == 1
+    assert status["vector_documents_complete"] == 0
+    assert status["vector_documents_backfilling"] == 0
+
 
 
 def test_read_request_does_not_accept_a_filesystem_path() -> None:

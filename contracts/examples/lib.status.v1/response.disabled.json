@@ -2,6 +2,7 @@
   "contract_versions": {
     "add_document": "lib.add_document.v1",
     "error": "lib.error.v1",
+    "move_document": "lib.move_document.v1",
     "read": "lib.read.v1",
     "rebuild": "lib.rebuild.v1",
     "remove_document": "lib.remove_document.v1",
@@ -20,6 +21,9 @@
       "library_id": "library-synthetic",
       "operation_id": null,
       "reason_code": "none",
+      "vector_documents_backfilling": 0,
+      "vector_documents_complete": 0,
+      "vector_documents_disabled": 1,
       "vector_state": "disabled"
     }
   ],

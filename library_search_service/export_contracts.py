@@ -174,6 +174,20 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "removed": True,
             "passage_count": 1,
         },
+        "lib.move_document.v1/request.basic.json": {
+            "schema_version": "lib.move_document.v1",
+            "document_key": "document-synthetic",
+            "source_library_id": "library-synthetic",
+            "target_library_id": "library-destination-synthetic",
+        },
+        "lib.move_document.v1/response.moved.json": {
+            "schema_version": "lib.move_document.v1",
+            "document_key": "document-synthetic",
+            "source_library_id": "library-synthetic",
+            "target_library_id": "library-destination-synthetic",
+            "moved": True,
+            "passage_count": 1,
+        },
         "lib.rebuild.v1/request.basic.json": {
             "schema_version": "lib.rebuild.v1",
             "library_id": "library-synthetic",
@@ -195,6 +209,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 "rerank": "lib.rerank.v1",
                 "add_document": "lib.add_document.v1",
                 "remove_document": "lib.remove_document.v1",
+                "move_document": "lib.move_document.v1",
                 "rebuild": "lib.rebuild.v1",
                 "status": "lib.status.v1",
                 "read": "lib.read.v1",
@@ -213,6 +228,9 @@ def build_examples() -> dict[str, dict[str, Any]]:
                     "fulltext_version": "generation-synthetic-1",
                     "fulltext_schema_version": 1,
                     "document_count": 1,
+                    "vector_documents_disabled": 0,
+                    "vector_documents_complete": 1,
+                    "vector_documents_backfilling": 0,
                 }
             ],
         },
@@ -322,6 +340,8 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 **examples["lib.status.v1/response.loading.json"]["libraries"][0],
                 "vector_state": "disabled",
                 "reason_code": "none",
+                "vector_documents_disabled": 1,
+                "vector_documents_complete": 0,
             }
         ],
     }

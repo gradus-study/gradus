@@ -2,7 +2,7 @@
   "$defs": {
     "LibraryStatus": {
       "additionalProperties": false,
-      "description": "Vector availability and progress for one library.",
+      "description": "Vector-index availability and document-level vector policy counts for one label.",
       "properties": {
         "clipped_ratio": {
           "anyOf": [
@@ -98,8 +98,26 @@
           "title": "Reason Code",
           "type": "string"
         },
+        "vector_documents_backfilling": {
+          "description": "Number of vector-enabled documents with one or more passages queued or being calculated.",
+          "minimum": 0,
+          "title": "Vector Documents Backfilling",
+          "type": "integer"
+        },
+        "vector_documents_complete": {
+          "description": "Number of vector-enabled documents whose current passages all have usable vectors.",
+          "minimum": 0,
+          "title": "Vector Documents Complete",
+          "type": "integer"
+        },
+        "vector_documents_disabled": {
+          "description": "Number of documents in this library label with vector_enabled=false.",
+          "minimum": 0,
+          "title": "Vector Documents Disabled",
+          "type": "integer"
+        },
         "vector_state": {
-          "description": "Availability of the stored and in-memory vector index.",
+          "description": "Availability of the library label's single vector index for vector-enabled documents; disabled when there are no vector-enabled documents.",
           "enum": [
             "disabled",
             "ready",
@@ -124,7 +142,10 @@
         "fulltext_available",
         "fulltext_version",
         "fulltext_schema_version",
-        "document_count"
+        "document_count",
+        "vector_documents_disabled",
+        "vector_documents_complete",
+        "vector_documents_backfilling"
       ],
       "title": "LibraryStatus",
       "type": "object"
@@ -171,6 +192,7 @@
               "rerank",
               "add_document",
               "remove_document",
+              "move_document",
               "rebuild",
               "status",
               "read",

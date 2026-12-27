@@ -2,7 +2,7 @@
   "$defs": {
     "RebuildRequest": {
       "additionalProperties": false,
-      "description": "Rebuild vector data for one library while search continues against existing vectors.",
+      "description": "Rebuild the single vector index associated with a library label.",
       "properties": {
         "library_id": {
           "description": "Opaque library identifier to rebuild.",

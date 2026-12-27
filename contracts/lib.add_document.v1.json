@@ -5,7 +5,7 @@
       "description": "Atomically add or replace one document and its full-text passages.",
       "properties": {
         "document_key": {
-          "description": "Stable document identifier within the library.",
+          "description": "Globally unique stable document identifier supplied by the backend; unchanged by library moves.",
           "minLength": 1,
           "title": "Document Key",
           "type": "string"
@@ -43,7 +43,7 @@
           "type": "string"
         },
         "vector_enabled": {
-          "description": "Library-wide policy persisted on first add; later adds must agree. False means keyword recall plus rerank, with no vector backfill.",
+          "description": "Vector policy for this document only. False means keyword recall plus rerank and no vector backfill; this setting follows the document when moved.",
           "title": "Vector Enabled",
           "type": "boolean"
         }
@@ -335,7 +335,7 @@
           "type": "array"
         },
         "chunk_id": {
-          "description": "Stable passage identifier within this library.",
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
           "minLength": 1,
           "title": "Chunk Id",
           "type": "string"

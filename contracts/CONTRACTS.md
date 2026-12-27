@@ -39,7 +39,8 @@
 | `lib.search.v1` | 按库标识检索并返回排好的段 | 资料库检索服务 | 后端 |
 | `lib.rerank.v1` | 给已召回的段落精排 | 资料库检索服务 | 后端 |
 | `lib.add_document.v1` | 原子写入一本书和它的段落 | 资料库检索服务 | 后端 |
-| `lib.remove_document.v1` | 删除一本书或整个资料库 | 资料库检索服务 | 后端 |
+| `lib.remove_document.v1` | 删除一本资料或某标签下的全部资料 | 资料库检索服务 | 后端 |
+| `lib.move_document.v1` | 在两个库标签间原子移动一份资料 | 资料库检索服务 | 后端 |
 | `lib.rebuild.v1` | 手动重建一个库的向量索引 | 资料库检索服务 | 后端 |
 | `lib.status.v1` | 查询服务版本和每个库的向量状态 | 资料库检索服务 | 后端 |
 | `lib.read.v1` | 按段、按书读取全文索引内容和定位信息 | 资料库检索服务 | 后端 |
@@ -90,14 +91,17 @@
 
 `library_id` 只接受 `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`。它不是现有资料库的显示名：现有名称允许 Unicode、空格和点，后端须给它们分配标识并保存映射，不把名称拼成服务路径。`document_key`、`file_name` 是数据，服务不能据此打开后端文件。账号、库种类、查库的先后顺序、原文的权限与页数限制都留在后端；服务不提供账号权限错误。
 
-加书必带库级 `vector_enabled`，首次加书时持久化，后续加书必须一致，不一致返回 `operation_conflict`。这样不用另加建库接口，也不用让服务认识“我的资料”或对话。后端给这些库传 `false`：只用关键词加精排，状态为 `disabled`、原因 `none`，不报 `vector_index_missing`、不补算；`vector_backfill` 为 `not_applicable`。启用向量且有缺失向量的段时为 `queued`；没有缺失段时也为 `not_applicable`。对禁用向量的库重建返回 `operation_conflict`，不暗中改变策略。
+`library_id` 是不透明的库标签，只用于分组和过滤，不表示文件、目录或存储位置。当前实现可以每个标签一份 SQLite 文件；服务可换存储而不改接口。`document_key` 和 `chunk_id` 由后端生成 UUID 字符串，服务范围内全局唯一，写入后不变；后端在生成时负责不复用，服务遇到冲突须拒绝写入。`row_id` 由服务生成全服务唯一的递增整数，仅供位置算法使用，不是公开引用。移动资料不改这三个编号。
+
+`vector_enabled` 是资料级设置，由后端在每次 `add_document` 明确给出并随资料保存。false 的资料只用关键词召回加精排，不补算向量；true 的资料参与向量索引。一个库标签对应一份向量索引及一组量化参数，索引只包含启用向量的资料；库标签只是对外分组。不同资料可以有不同设置，新增或移动资料不因库内其他资料设置不同而冲突。状态仍按库标签返回，列出 disabled、complete、backfilling 三种资料数量。重建按库标签发起并重建这份索引；重建期间继续用已有可用向量。
 
 | 路径 | 接口 | 做什么 |
 |---|---|---|
 | `/internal/lib/search` | `lib.search.v1` | 对显式给出的库、文档和页范围做全文/向量召回、合并和精排；返回最终顺序、来源定位、匹配分和逐库降级 |
 | `/internal/lib/rerank` | `lib.rerank.v1` | 只精排后端给出的候选段；不执行召回 |
 | `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
-| `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除整个库及其全部段落和向量 |
+| `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除带该标签的全部资料、段落和向量，空标签保留 |
+| `/internal/lib/documents/move` | `lib.move_document.v1` | 把资料及段、向量和资料级设置原样移到目标库标签；编号不变 |
 | `/internal/lib/rebuild` | `lib.rebuild.v1` | 接受管理员发起的整库向量重建；检索在重建时继续使用现有可用向量 |
 | `/internal/lib/status` | `lib.status.v1` | 接口版本、载入状态；每库向量状态、原因、更新时间、截断比例，以及全文索引可用性、发布版本、表结构版本、书的数量 |
 | `/internal/lib/read` | `lib.read.v1` | 按 `kind` 区分的读取请求，字段不能跨种类混用，具体见下表 |
@@ -108,8 +112,8 @@
 |---|---|---|
 | 400 | `bad_request`、`unsupported_schema_version` | 字段无效或客户端/服务接口版本不匹配 |
 | 401 | `unauthorized` | Bearer 令牌缺失或无效 |
-| 404 | `library_not_found`、`document_not_found` | 指定库或资料不存在 |
-| 409 | `operation_conflict` | 与当前写入/重建冲突，或库的向量策略不符 |
+| 404 | `library_not_found`、`document_not_found` | 指定库存储或资料不存在；已知资料但校验的标签不归属它时也按 `document_not_found` 处理 |
+| 409 | `operation_conflict` | 与当前写入或重建冲突 |
 | 503 | `service_loading`、`vector_unavailable`、`storage_unavailable` | 服务尚不能接请求、重建所需向量依赖不可用、存储不可用 |
 | 500 | `internal_error` | 未归类的服务内部故障 |
 
@@ -120,14 +124,19 @@
 | search | `library_not_found`；文档过滤无命中是空结果 |
 | rerank | 无；精排不可用以 `rerank_service_unavailable` 降级、匹配分为空 |
 | add_document | `operation_conflict`；不存在的库由首次写入创建 |
-| remove_document | `operation_conflict`；重复删除成功，`removed=false` |
+| remove_document | `operation_conflict`；重复删除成功，`removed=false`；按标签删除只删除资料，不删除标签 |
+| move_document | `document_not_found`（源标签不拥有该资料）；目标标签没有存储时由服务创建 |
 | rebuild | `library_not_found`、`operation_conflict`、`vector_unavailable` |
 | status | `library_not_found`（显式指定未知库时）；载入中仍可返回状态 |
 | read | `library_not_found`、`document_not_found`（按书读取不存在的书或版本）；未知段号列在 `missing_chunk_ids` |
 
 向量仅未装入内存时，search 仍成功，以 `service_loading` 记录向量阶段降级；服务连关键词都无法提供时才返回 HTTP 503。补算中不是降级：旧段继续向量召回、新段靠关键词，结果照常精排。精排失败的诊断 `library_id=null`，表示共享精排阶段故障。
 
-读取的页范围为从 0 开始的物理页，两端包含；起页大于止页返回 `bad_request`，模型执行时校验（JSON Schema 不能比较两个字段的值）。`page` 保留原索引的印刷页整数，`page_label` 保留展示标签，均不能从 `page_index` 推算。每段明列 `source_digest`、`file_name`、`locator_kind`、`block_ids`、`page_source`、`alignment_score`、`alignment_method`、`reference_text`、`section`，不藏进 `metadata`。返回的 `row_id` 保留原位置算法需要的行号；公开引用仍用 `chunk_id`。
+`move_document` 必须在一个事务中移动资料记录、全文段、图表定位、向量编码和该资料的向量设置；目标标签不存在时在同一事务中创建其存储。跨文件实现也必须提供同一事务语义（例如 SQLite `ATTACH` 配合支持跨库原子提交的事务模式）。成功响应代表全部数据已在目标标签且源标签已无该资料；任何错误或进程中断都必须让调用方看到完整旧状态或完整新状态，不能留下两边都有、两边都无或段向量不齐的部分状态。该约定是全成或全不成；实现和跨文件失败注入由 LSS-03 验证。
+
+已知全局唯一的 `document_key` 或 `chunk_id` 可不带 `library_id` 读取。带上标签时必须校验归属，错配不泄露是否存在，返回 `document_not_found`。`library_not_found` 只表示对应物理存储不存在；存在但没有资料的标签是空库，不是错误。标签在删除全部资料后仍保留为空库，移动到尚无存储的目标标签会创建它。
+
+读取的页范围为从 0 开始的物理页，两端包含；起页大于止页返回 `bad_request`，模型执行时校验（JSON Schema 不能比较两个字段的值）。`page` 保留原索引的印刷页整数，`page_label` 保留展示标签，均不能从 `page_index` 推算。每段明列 `source_digest`、`file_name`、`locator_kind`、`block_ids`、`page_source`、`alignment_score`、`alignment_method`、`reference_text`、`section`，不藏进 `metadata`。返回的 `row_id` 是服务生成的全局唯一行号；公开引用仍用由后端生成且全局唯一的 `chunk_id`。
 
 | read.kind | 请求与返回约定 |
 |---|---|
@@ -135,9 +144,9 @@
 | document_passages | 必带 `document_key`，可限定 `source_digest`、物理页范围、包含式 `start_ordinal`；`direction=backward` 可向前取段。`passage_kinds` 按 `metadata.kind` 精确筛选，`section_contains` 按章节字段包含匹配，`text_prefix_contains` 按原段开头的检索窗口包含匹配；这些筛选在服务端完成，避免调用方拉取整本书。默认当前文档版本；顺序为原存储行顺序的 ordinal 正序或倒序，返回 `next_start_ordinal` 续读。可以逐页取图所在页的正文，也能扫描全书构建章节与语言缓存 |
 | document_text | 必带 `document_key`、`max_chars`，可限定页范围；返回 `full_text`、`source_digest`、`truncated`。按原段顺序拼接存储文字，不重解析；后端负责整份读取的 20 页限制、按节裁剪与页面图片，不在服务里渲染 |
 | visual_blocks | 可按 `document_keys`、物理页范围、`labels=[{kind,label_key}]` 查；默认 `exclude_front_matter=true`，在查标签前排除。返回图所在的页、书、版本以及原布局字段、全部标签和有类型的 `extras`；按书、版本、页、块序、asset_id 排序，用 `offset` / `next_offset` 翻页。后端据返回的页与版本再查 document_passages；不把不同版本的图和段拼在一起 |
-| documents | 返回去重、按 document_key 正序排列的 `document_keys`，以及每本书的 `documents` 记录。每条记录列出索引保留的全部 `source_digest` 版本和 `engine`、`parser_signature`、`current`；`current=true` 是服务默认读取的版本，定义为当前已发布索引选中的版本，不按 digest 字符串排序或由调用方推断。`after_document_key` / `next_document_key` 翻页，供覆盖率、书目和 exercise index 使用；原文件清单仍由后端比对 |
+| documents | 返回去重、按 document_key 正序排列的 `document_keys`，以及每本书的 `documents` 记录。每条记录列出索引保留的全部 `source_digest` 版本和 `engine`、`parser_signature`、`current`；`current=true` 是服务默认读取的版本，定义为当前已发布索引选中的版本，不按 digest 字符串排序或由调用方推断。`after_document_key` / `next_document_key` 翻页，供覆盖率、书目和 exercise index 使用；原文件清单仍由后端比对。省略库标签时遍历全部标签 |
 
-列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。`row_id` 是全文索引里的原始存储行号，供位置算法按原顺序回查；`chunk_id` 是对外稳定的段落编号，供引用和 `passages` 读取，两者不是同一个编号。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。`figure_refs` 使用 `chunk_id` 关联段落；调用方可用 `passages` 按该编号取回段落及其 `block_ids`、`reference_text`，也可按同一书、版本和页读取 `document_passages`，不应把 `row_id` 当作公开引用。
+列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。`row_id` 是服务生成的全局唯一行号，供位置算法回查；`chunk_id` 是由后端生成的全局唯一段落编号，供引用和 `passages` 读取，两者不是同一个编号。`document_key` 也由后端生成并全局唯一。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。`figure_refs` 使用 `chunk_id` 关联段落；调用方可用 `passages` 按该编号取回段落及其 `block_ids`、`reference_text`，也可按同一书、版本和页读取 `document_passages`，不应把 `row_id` 当作公开引用。
 
 附录 A 的读取对应：1 用 passages 的 reference_text/block_ids；2 用 visual_blocks 按图号找页，再读同版本页段，语言由 document_passages 的全文段按原逻辑判断；3 用 document_passages 的页范围、双向 ordinal 和 row_id；4 用 passages.section、visual_blocks 和 document_passages；5 用 documents；6 按书遍历 document_passages；7 用 status 的 fulltext_available/fulltext_version/fulltext_schema_version/document_count；8 按书取段和 section；9 测量与评估按相同的读取/检索接口取数，建库写入与向量重建分别用 add_document/rebuild，具体脚本去留由任务单对应项决定。
 

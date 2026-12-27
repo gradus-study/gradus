@@ -1,0 +1,107 @@
+{
+  "$defs": {
+    "MoveDocumentRequest": {
+      "additionalProperties": false,
+      "description": "Atomically move a document and its indexed data to another library label.",
+      "properties": {
+        "document_key": {
+          "description": "Globally unique document identifier; it is unchanged by the move.",
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "lib.move_document.v1",
+          "default": "lib.move_document.v1",
+          "description": "Identifies the exact move-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source_library_id": {
+          "description": "Current library label that must own the document.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Source Library Id",
+          "type": "string"
+        },
+        "target_library_id": {
+          "description": "Destination label; the service creates its empty physical store if needed.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Target Library Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_key",
+        "source_library_id",
+        "target_library_id"
+      ],
+      "title": "MoveDocumentRequest",
+      "type": "object"
+    },
+    "MoveDocumentResponse": {
+      "additionalProperties": false,
+      "description": "Result of an all-or-nothing document move.",
+      "properties": {
+        "document_key": {
+          "description": "Unchanged globally unique document identifier.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "moved": {
+          "description": "True when the complete move committed.",
+          "title": "Moved",
+          "type": "boolean"
+        },
+        "passage_count": {
+          "description": "Number of passages moved with the document.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.move_document.v1",
+          "default": "lib.move_document.v1",
+          "description": "Identifies the exact move-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source_library_id": {
+          "description": "Former library label.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Source Library Id",
+          "type": "string"
+        },
+        "target_library_id": {
+          "description": "New library label.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Target Library Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_key",
+        "source_library_id",
+        "target_library_id",
+        "moved",
+        "passage_count"
+      ],
+      "title": "MoveDocumentResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.move_document.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.move_document.v1",
+  "x-roles": {
+    "request": "MoveDocumentRequest",
+    "response": "MoveDocumentResponse"
+  }
+}

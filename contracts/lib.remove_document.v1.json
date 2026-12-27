@@ -13,7 +13,7 @@
               "type": "null"
             }
           ],
-          "description": "Document to remove; null removes the library and all of its passages and vectors.",
+          "description": "Document to remove; null removes every document currently carrying this library label, plus their passages and vectors. The label itself remains a valid empty library.",
           "title": "Document Key"
         },
         "library_id": {
@@ -41,7 +41,7 @@
     },
     "RemoveDocumentResponse": {
       "additionalProperties": false,
-      "description": "Removal outcome; repeated removal is successful and reports removed=false.",
+      "description": "Removal outcome; an empty library label is retained after deleting its documents.",
       "properties": {
         "passage_count": {
           "description": "Number of passages removed.",
@@ -50,7 +50,7 @@
           "type": "integer"
         },
         "removed": {
-          "description": "Whether the named document or library existed and was removed.",
+          "description": "Whether the named document existed, or at least one document carried the label and was deleted.",
           "title": "Removed",
           "type": "boolean"
         },
