@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import hmac
 import json
 import logging
 import os
 import sys
 import sysconfig
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Dict, Mapping, Optional
 
@@ -27,19 +27,19 @@ from .schemas import StreamEvent, TurnRequest
 from .snapshot import SnapshotChecker
 from .turn_points import TurnPointsRelay, readable_earlier_turns
 
-
 # `plugin/` is the package root for `tm` (and `teaching_pipe`): the single sys.path entry the
 # service needs. Tests get the same entry from tests/conftest.py (or PYTHONPATH=plugin).
 PLUGIN_DIR = REPO_ROOT / "plugin"
 if str(PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(PLUGIN_DIR))
 
-from .bridge import DeepTutorBridgeFactory
-from .sources import CitationSourcesRelay
 from tm.host.ports import BridgeFatalError
 from tm.services.presentation import closing_delimiters
 from tm.services.required_prompts import RequiredPrompts, RequiredPromptsMissing
 from tm.services.turn_outcome import FAILURE_REPLIES
+
+from .bridge import DeepTutorBridgeFactory
+from .sources import CitationSourcesRelay
 
 log = logging.getLogger("tm_service")
 

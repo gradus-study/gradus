@@ -423,7 +423,8 @@ class RuntimeSettingsService:
         """Render non-model settings into process env names for subprocesses."""
         system = self.load_system()
         auth = self.load_auth()
-        integrations = self.load_integrations()
+        # Kept for its side effect: the first read creates the integrations settings file.
+        self.load_integrations()
         return {
             "BACKEND_PORT": str(system["backend_port"]),
             "BACKEND_WORKERS": str(system["backend_workers"]),

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import json
 import re
-from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .academic_contracts import CODE_PATTERN, MAX_PAYLOAD_BYTES, TurnFocusPoint

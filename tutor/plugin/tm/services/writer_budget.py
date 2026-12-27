@@ -6,9 +6,9 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from .conversation_context import TokenEstimate
 from .source_identity import model_label
 from .sp_messages import SourceEntries, XmlText
-from .conversation_context import TokenEstimate
 
 
 def fit_text(text: str, limit: int) -> str:

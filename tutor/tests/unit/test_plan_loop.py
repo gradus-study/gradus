@@ -2,18 +2,29 @@
 
 import asyncio
 import json
-import time
 from pathlib import Path
+import time
 
+from plans import (
+    assumption,
+    cells,
+    claim,
+    filling,
+    handed_over,
+    item,
+    line,
+    outline,
+    plan_calls,
+    teaching_plan,
+)
 import pytest
-from plans import assumption, cells, claim, filling, handed_over, item, line, outline, plan_calls, teaching_plan
 from test_dialogue_planner import FakeGateway, run
 
 from tm.services import dialogue_planner as dp
 from tm.services import plan_drafting as pd
 from tm.services.calculation.types import Evidence, Result
 from tm.services.plan_claims import ClaimRunner
-from tm.services.plan_drafting import FILL, SUBMIT, OUTLINE
+from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT
 from tm.services.teaching_plan import ENTRIES_FORM, Given
 
 WRONG, RIGHT = claim("x", "x+1", x="real"), claim("x", "x", x="real")

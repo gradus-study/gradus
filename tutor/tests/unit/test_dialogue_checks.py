@@ -1,8 +1,7 @@
 """Code checks C1–C10 on a dialogue writer reply (pure, no model calls)."""
 
-import pytest
-
 from plans import teaching_plan
+import pytest
 
 from tm.services import dialogue_checks as dc
 from tm.services.teaching_plan import read_plan

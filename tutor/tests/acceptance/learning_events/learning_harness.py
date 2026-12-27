@@ -7,8 +7,8 @@ pipe stands in for ``teaching_pipe.Pipe`` where a test needs exact emitter event
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
+import sys
 from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
 _HERE = Path(__file__).resolve().parent
@@ -18,9 +18,10 @@ for _p in (str(_COURSE_CONTEXT), str(ROOT / "tests" / "support"), str(ROOT / "pl
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import course_harness as H  # noqa: E402
-import teaching_pipe  # noqa: E402
 from contracts_helpers import CONTRACTS, errors  # noqa: E402
+import course_harness as H  # noqa: E402
+
+import teaching_pipe  # noqa: E402
 
 LEARNING_SCHEMA = CONTRACTS / "tm.learning_event.v3.json"
 STREAM_SCHEMA = CONTRACTS / "tm.stream_event.v7.json"

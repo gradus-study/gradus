@@ -1,11 +1,13 @@
 """Time-bounded one-shot engines, numerical cross-check, and tri-state merge."""
 
 import ast
+from collections.abc import Mapping
 import concurrent.futures
 import importlib.util
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
@@ -14,8 +16,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from . import maxima

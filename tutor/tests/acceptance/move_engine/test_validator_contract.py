@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 
-import learning_harness as L
 from contracts_helpers import CONTRACTS, load_schema
+import learning_harness as L
+
 from tm.services import moves as E
 
 EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v3" / "event.validator_result.json"

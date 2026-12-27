@@ -545,7 +545,7 @@ class Judge:
         return pieces
 
     def _series(self):
-        sp, x = self.sp, self.x
+        sp = self.sp
         first, last = self.end(self.call.args[2]), self.end(self.call.args[3])
         if last != sp.oo or not first.is_integer:
             raise Unknown("bound")
@@ -564,7 +564,7 @@ class Judge:
 
     def _terms(self, first):
         """Every term from ``first`` on is a real number."""
-        sp, x = self.sp, self.x
+        sp = self.sp
         step = sp.Dummy("step", integer=True, nonnegative=True)
         for g, positive in _critical(self._term(first + step), step, sp):
             sign = _fixed_sign(g, step, sp)

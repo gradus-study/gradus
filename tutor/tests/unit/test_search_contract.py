@@ -1,21 +1,22 @@
 """Search outcome policy through the consumer boundary."""
 
 import asyncio
-import json
-import time
-from copy import deepcopy
 from contextlib import contextmanager
+from copy import deepcopy
+import json
 from pathlib import Path
+import time
 from unittest.mock import patch
 
 import httpx
 import pytest
 
 from service.tm_service import bridge as http_bridge
-from tm.services.bridge import (
-    BridgeRetrievalFlow, TopKPolicy,
-)
 from tm.host.ports import BridgeError
+from tm.services.bridge import (
+    BridgeRetrievalFlow,
+    TopKPolicy,
+)
 from tm.services.search_contract import validate_search
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
 

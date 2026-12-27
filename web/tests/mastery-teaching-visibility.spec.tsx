@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AssistantMessage } from "@/features/chat/messages/ChatMessageList";
 import type { StreamEvent } from "@/features/chat/model/protocol";
@@ -9,13 +9,20 @@ import { initI18n } from "@/i18n/init";
 vi.mock("@/hooks/useVoiceAutoplay", () => ({
   useVoiceAutoplay: () => ({ autoplayEnabled: false }),
 }));
-// jsdom does not compute the CSS grid fold's zero-height clipping. Keep the real
-// disclosure state and contents, substituting only its animated wrapper.
-vi.mock("@/components/activity", async (original) => ({
-  ...(await original<typeof import("@/components/activity")>()),
-  ActivityFold: ({ open, children }: { open: boolean; children: React.ReactNode }) => <div hidden={!open}>{children}</div>,
-}));
 initI18n("en");
+
+// jsdom has no Tailwind stylesheet and does not lay out the grid fold's
+// zero-height clipping. Give it the one rule that hides a closed fold, so the
+// real fold's state shows up as visibility.
+beforeAll(() => {
+  const style = document.createElement("style");
+  style.dataset.testFold = "";
+  style.textContent = ".opacity-0 { opacity: 0; }";
+  document.head.appendChild(style);
+});
+afterAll(() => {
+  document.head.querySelector("style[data-test-fold]")?.remove();
+});
 
 const lesson = "A filter lets some particles through and retains others. Its selectivity depends on particle size.";
 const transition = "Apply that principle to a new example.";

@@ -29,6 +29,7 @@ OLD_ENGINE = "cheap_first"
 OLD_INDEX_NAME = "tm_fts"
 OLD_FILE = OLD_INDEX_NAME + ".sqlite3"
 NEW_FILE = "fulltext_index.sqlite3"
+NEW_ENGINE = "library_search"
 
 
 class Embedder:
@@ -104,14 +105,57 @@ def _old_library(
     _write_json(
         version / "meta.json", {**meta, "provider": OLD_INDEX_NAME, "signature": OLD_INDEX_NAME}
     )
-    _write_json(folder / "metadata.json", {"name": name, "rag_provider": OLD_ENGINE})
+    _write_json(
+        folder / "metadata.json",
+        {
+            "name": name,
+            "rag_provider": OLD_ENGINE,
+            "update_history": [
+                {
+                    "timestamp": "2026-12-01 10:00:00",
+                    "action": "initialize",
+                    "provider": OLD_ENGINE,
+                },
+                {"timestamp": "2026-12-02 10:00:00", "action": "incremental_add", "count": 1},
+            ],
+        },
+    )
+    _write_json(
+        folder / ".indexing-run.json",
+        {"schema": 1, "task_id": "index_1", "provider": OLD_ENGINE, "state": "completed"},
+    )
     config_path = root / "kb_config.json"
     config = _read_json(config_path) if config_path.exists() else {"knowledge_bases": {}}
     config["knowledge_bases"][name] = (
-        {"path": name, "rag_provider": OLD_ENGINE} if entry is None else entry
+        {
+            "path": name,
+            "rag_provider": OLD_ENGINE,
+            # The copy of the index versions the app keeps beside each library's settings.
+            "index_versions": [
+                {
+                    "version": 1,
+                    "provider": OLD_INDEX_NAME,
+                    "signature": OLD_INDEX_NAME,
+                    "ready": True,
+                },
+                {"version": 0, "provider": "other", "signature": "sha256:abc"},
+            ],
+        }
+        if entry is None
+        else entry
     )
     _write_json(config_path, config)
     return folder
+
+
+def _old_names_left(directory: Path) -> list[str]:
+    """Every JSON file under ``directory`` that still holds an old engine name."""
+    return sorted(
+        str(path.relative_to(directory))
+        for path in directory.rglob("*.json")
+        if OLD_ENGINE in path.read_text(encoding="utf-8")
+        or OLD_INDEX_NAME in path.read_text(encoding="utf-8")
+    )
 
 
 def _snapshot(directory: Path, *, sidecars: bool = True) -> dict[str, bytes]:
@@ -179,14 +223,19 @@ def test_forward_run_renames_every_library_so_the_current_code_finds_its_index(d
         (data / "user/u1/knowledge_bases", "notes"),
     ):
         library = root / name
-        assert (
-            _read_json(root / "kb_config.json")["knowledge_bases"][name]["rag_provider"]
-            == "library_search"
-        )
-        assert _read_json(library / "metadata.json") == {
-            "name": name,
-            "rag_provider": "library_search",
-        }
+        entry = _read_json(root / "kb_config.json")["knowledge_bases"][name]
+        assert entry["rag_provider"] == NEW_ENGINE
+        assert entry["index_versions"] == [
+            {"version": 1, "provider": NEW_ENGINE, "signature": NEW_ENGINE, "ready": True},
+            {"version": 0, "provider": "other", "signature": "sha256:abc"},
+        ]
+        metadata = _read_json(library / "metadata.json")
+        assert metadata["rag_provider"] == NEW_ENGINE
+        assert [record.get("provider") for record in metadata["update_history"]] == [
+            NEW_ENGINE,
+            None,
+        ]
+        assert _read_json(library / ".indexing-run.json")["provider"] == NEW_ENGINE
         meta = _read_json(library / "version-1" / "meta.json")
         assert (meta["provider"], meta["signature"]) == ("library_search", "library_search")
         assert sorted(path.name for path in (library / "version-1").glob("*.sqlite3")) == [NEW_FILE]
@@ -195,6 +244,27 @@ def test_forward_run_renames_every_library_so_the_current_code_finds_its_index(d
         manager = KnowledgeBaseManager(base_dir=str(root))
         assert manager.config["knowledge_bases"][name].get("needs_reindex", False) is False
     assert _read_json(data / "parse_cache" / "kb_config.json") == {"knowledge_bases": {}}
+    assert _old_names_left(data) == []
+
+
+def test_a_library_already_on_the_new_engine_name_loses_the_old_names_it_still_has(
+    tmp_path: Path, capsys
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    # What an earlier version of this migration left: the engine renamed, the rest not.
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["books"]["rag_provider"] = NEW_ENGINE
+    _write_json(root / "kb_config.json", config)
+    metadata = _read_json(library / "metadata.json")
+    _write_json(library / "metadata.json", {**metadata, "rag_provider": NEW_ENGINE})
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert _old_names_left(tmp_path / "data") == []
+    printed = capsys.readouterr().out
+    assert f"set provider names of books in {root / 'kb_config.json'}" in printed
+    assert f"set update_history in {library / 'metadata.json'}" in printed
 
 
 def test_the_dense_index_is_used_after_the_rename_without_embedding_again(data: Path) -> None:
@@ -230,10 +300,14 @@ def test_dry_run_lists_the_changes_and_leaves_every_file_alone(data: Path, capsy
     assert _snapshot(data) == before
     printed = capsys.readouterr().out
     old_index = data / "knowledge_bases/books/version-1" / OLD_FILE
-    assert f"write back the -wal of {old_index}" in printed
-    assert f"rename {old_index} -> {NEW_FILE}" in printed
-    assert "would set rag_provider of notes" in printed
-    assert "2 library roots checked" in printed
+    lines = printed.splitlines()
+    assert f"would write back the -wal of {old_index}" in lines
+    assert f"would rename {old_index} -> {NEW_FILE}" in lines
+    assert any(line.startswith("would set provider names of notes in ") for line in lines)
+    assert any(line.endswith(".indexing-run.json") for line in lines)
+    # Nothing is changed, so nothing reads as done.
+    assert lines[-1] == "2 library roots checked"
+    assert all(line.startswith("would ") for line in lines[:-1]), lines
 
 
 def test_reverse_run_restores_what_the_earlier_release_wrote(data: Path) -> None:
@@ -335,6 +409,7 @@ def test_other_engines_and_a_missing_directory_are_left_alone(tmp_path: Path, ca
     [
         ("index", "cannot write back the -wal"),
         ("meta", "cannot read"),
+        ("run", "cannot read"),
         ("config", "is not a JSON object"),
     ],
 )
@@ -347,6 +422,8 @@ def test_a_damaged_library_stops_the_run_with_the_file_named(
         (version / OLD_FILE).write_bytes(b"not a database" * 100)
     elif damage == "meta":
         (version / "meta.json").write_text("{", encoding="utf-8")
+    elif damage == "run":
+        (library / ".indexing-run.json").write_text("{", encoding="utf-8")
     else:
         (tmp_path / "data" / "kb_config.json").write_text("[]", encoding="utf-8")
 
@@ -427,6 +504,80 @@ def test_a_symbolic_link_leaves_its_library_alone_with_a_warning(
     assert libraries["plain"]["rag_provider"] == "library_search"
 
 
+def test_a_symbolic_link_for_the_indexing_run_leaves_its_library_alone(
+    tmp_path: Path, capsys
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    shared = tmp_path / "shared-run.json"
+    (library / ".indexing-run.json").rename(shared)
+    (library / ".indexing-run.json").symlink_to(shared)
+    shared_before = shared.read_bytes()
+    library_before = _snapshot(library)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert "is a symbolic link; books in" in capsys.readouterr().err
+    assert shared.read_bytes() == shared_before
+    assert _snapshot(library) == library_before
+    assert _read_json(root / "kb_config.json")["knowledge_bases"]["books"]["rag_provider"] == (
+        OLD_ENGINE
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_only_values_that_are_exactly_an_engine_name_are_renamed(
+    tmp_path: Path, reverse: bool
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    if reverse:
+        assert migration.main([str(tmp_path / "data")]) == 0
+    odd_versions = [
+        {"version": 2, "provider": "TM_FTS", "signature": " library_search "},
+        "not a record",
+        {"version": 3, "provider": ["tm_fts"], "signature": None},
+    ]
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["books"]["index_versions"] += odd_versions
+    _write_json(root / "kb_config.json", config)
+    metadata = _read_json(library / "metadata.json")
+    metadata["update_history"] += [{"provider": "Cheap_First"}, {"provider": 5}, "a note"]
+    _write_json(library / "metadata.json", metadata)
+    _write_json(library / ".indexing-run.json", {"schema": 1, "provider": " library_search "})
+
+    assert migration.main([str(tmp_path / "data"), *(["--reverse"] if reverse else [])]) == 0
+
+    versions = _read_json(root / "kb_config.json")["knowledge_bases"]["books"]["index_versions"]
+    assert versions[0]["provider"] == (OLD_INDEX_NAME if reverse else NEW_ENGINE)
+    assert versions[2:] == odd_versions
+    history = _read_json(library / "metadata.json")["update_history"]
+    assert history[0]["provider"] == (OLD_ENGINE if reverse else NEW_ENGINE)
+    assert history[2:] == [{"provider": "Cheap_First"}, {"provider": 5}, "a note"]
+    assert _read_json(library / ".indexing-run.json") == {
+        "schema": 1,
+        "provider": " library_search ",
+    }
+
+
+def test_a_metadata_history_that_is_not_a_list_is_left_as_it_is(tmp_path: Path) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books")
+    metadata = _read_json(library / "metadata.json")
+    _write_json(library / "metadata.json", {**metadata, "update_history": {"provider": OLD_ENGINE}})
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["books"]["index_versions"] = "unknown"
+    _write_json(root / "kb_config.json", config)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    metadata = _read_json(library / "metadata.json")
+    assert metadata["rag_provider"] == NEW_ENGINE
+    assert metadata["update_history"] == {"provider": OLD_ENGINE}
+    entry = _read_json(root / "kb_config.json")["knowledge_bases"]["books"]
+    assert (entry["rag_provider"], entry["index_versions"]) == (NEW_ENGINE, "unknown")
+
+
 def test_a_library_of_another_engine_keeps_every_byte(tmp_path: Path) -> None:
     root = tmp_path / "data" / "knowledge_bases"
     _old_library(root, "books")
@@ -465,7 +616,9 @@ def test_a_run_that_fails_half_way_has_printed_what_it_changed_and_reverses_byte
 
     captured = capsys.readouterr()
     assert f"renamed {notes / 'version-1' / OLD_FILE} -> {NEW_FILE}" in captured.out
-    assert f"set rag_provider of books in {data / 'knowledge_bases/kb_config.json'}" in captured.out
+    assert (
+        f"set provider names of books in {data / 'knowledge_bases/kb_config.json'}" in captured.out
+    )
     assert "No space left on device" in captured.err
     assert (notes / "version-1" / NEW_FILE).exists()
     monkeypatch.undo()
@@ -550,6 +703,7 @@ def test_a_rewritten_json_file_keeps_its_permissions_and_group(data: Path) -> No
         data / "knowledge_bases/kb_config.json",
         data / "knowledge_bases/books/metadata.json",
         data / "knowledge_bases/books/version-1/meta.json",
+        data / "knowledge_bases/books/.indexing-run.json",
     ]
     # A group of the user other than the one new files get, when the user has one.
     other_groups = [group for group in os.getgroups() if group != os.getegid()]
@@ -619,3 +773,153 @@ def test_a_failure_while_rewriting_leaves_the_file_as_it_was_and_a_rerun_finishe
     for path in files:
         assert path.read_bytes() != before[path], path
         assert stat.S_IMODE(path.stat().st_mode) == 0o640, path
+
+
+def _set_defaults(root: Path, defaults: object) -> Path:
+    config_path = root / "kb_config.json"
+    config = _read_json(config_path) if config_path.exists() else {"knowledge_bases": {}}
+    _write_json(config_path, {**config, "defaults": defaults})
+    return config_path
+
+
+def _defaults(config_path: Path) -> object:
+    return _read_json(config_path)["defaults"]
+
+
+@pytest.fixture
+def old_defaults(data: Path) -> tuple[Path, Path, Path]:
+    """Defaults as production holds them, plus a root whose default engine was never set."""
+    admin = _set_defaults(
+        data / "knowledge_bases",
+        {
+            "rag_provider": "llamaindex",
+            "search_mode": "hybrid",
+            "provider_modes": {"lightrag": "mix", "kiwix": "full", OLD_ENGINE: "hybrid"},
+        },
+    )
+    user = _set_defaults(data / "user/u1/knowledge_bases", {"rag_provider": OLD_ENGINE})
+    unset = _set_defaults(data / "user/u2/knowledge_bases", {"rag_provider": None})
+    return admin, user, unset
+
+
+def test_defaults_lose_the_old_and_the_unknown_engine_names(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    admin, user, unset = old_defaults
+
+    assert migration.main([str(data)]) == 0
+
+    assert _defaults(admin) == {
+        "rag_provider": NEW_ENGINE,
+        "search_mode": "hybrid",
+        "provider_modes": {"kiwix": "full", NEW_ENGINE: "hybrid"},
+    }
+    assert _defaults(user) == {"rag_provider": NEW_ENGINE}
+    assert _defaults(unset) == {"rag_provider": None}
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        f"replaced the unknown default engine llamaindex -> {NEW_ENGINE} in {admin}; "
+        "--reverse does not restore it"
+    ) in lines
+    assert (
+        f"removed the unknown engine lightrag (mode 'mix') from provider_modes in {admin}; "
+        "--reverse does not restore it"
+    ) in lines
+    assert f"set the provider_modes key {OLD_ENGINE} -> {NEW_ENGINE} in {admin}" in lines
+    assert f"set the default engine {OLD_ENGINE} -> {NEW_ENGINE} in {user}" in lines
+    assert lines[-1] == "3 library roots migrated"
+    assert _old_names_left(data) == []
+
+
+def test_defaults_are_left_alone_by_a_second_run_and_a_dry_run(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    before = _snapshot(data)
+    assert migration.main([str(data), "--dry-run"]) == 0
+    assert _snapshot(data) == before
+    lines = capsys.readouterr().out.splitlines()
+    assert any("would replace the unknown default engine llamaindex" in line for line in lines)
+    assert all(line.startswith("would ") for line in lines[:-1]), lines
+
+    assert migration.main([str(data)]) == 0
+    after_first = _snapshot(data)
+    capsys.readouterr()
+    assert migration.main([str(data)]) == 0
+
+    assert _snapshot(data) == after_first
+    assert capsys.readouterr().out == "3 library roots migrated\n"
+
+
+def test_reverse_restores_the_renamed_defaults_but_not_the_unknown_ones(
+    data: Path, old_defaults: tuple[Path, Path, Path], capsys
+) -> None:
+    admin, user, unset = old_defaults
+    assert migration.main([str(data)]) == 0
+    capsys.readouterr()
+    # An engine only the earlier release knew, written after the migration, is its to read.
+    config = _read_json(admin)
+    config["defaults"]["provider_modes"]["lightrag"] = "local"
+    _write_json(admin, config)
+
+    assert migration.main([str(data), "--reverse"]) == 0
+
+    # The earlier release reads cheap_first as its default; llamaindex stays gone.
+    assert _defaults(admin) == {
+        "rag_provider": OLD_ENGINE,
+        "search_mode": "hybrid",
+        "provider_modes": {"kiwix": "full", OLD_ENGINE: "hybrid", "lightrag": "local"},
+    }
+    assert _defaults(user) == {"rag_provider": OLD_ENGINE}
+    assert _defaults(unset) == {"rag_provider": None}
+    printed = capsys.readouterr().out
+    assert "unknown" not in printed
+    assert f"set the default engine {NEW_ENGINE} -> {OLD_ENGINE} in {user}" in printed
+
+
+@pytest.mark.parametrize(
+    "defaults",
+    [
+        "not an object",
+        {"rag_provider": 5, "provider_modes": ["lightrag"]},
+        {"rag_provider": "  ", "provider_modes": {}},
+        {"rag_provider": "lightrag-server", "provider_modes": {"weknora": "mix"}},
+    ],
+    ids=["not-an-object", "odd-values", "blank", "known-engines"],
+)
+def test_defaults_of_another_shape_or_a_known_engine_keep_every_byte(
+    tmp_path: Path, defaults: object
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    config_path = _set_defaults(root, defaults)
+    before = config_path.read_bytes()
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+    assert migration.main([str(tmp_path / "data"), "--reverse"]) == 0
+
+    assert config_path.read_bytes() == before
+
+
+def test_a_root_without_libraries_still_has_its_defaults_renamed(tmp_path: Path) -> None:
+    config_path = tmp_path / "data" / "kb_config.json"
+    _write_json(config_path, {"defaults": {"rag_provider": OLD_ENGINE}})
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert _read_json(config_path) == {"defaults": {"rag_provider": NEW_ENGINE}}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_modes_under_both_engine_names_stop_the_run_before_anything_is_changed(
+    data: Path, capsys, reverse: bool
+) -> None:
+    config_path = _set_defaults(
+        data / "knowledge_bases", {"provider_modes": {OLD_ENGINE: "hybrid", NEW_ENGINE: "mix"}}
+    )
+    before = _snapshot(data)
+
+    assert migration.main([str(data), *(["--reverse"] if reverse else [])]) == 1
+
+    assert _snapshot(data) == before
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{config_path} has provider_modes for both" in captured.err

@@ -8,6 +8,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+
 from tm.services import dialogue_turn as dt
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory, strip_archive_ids
 from tm.services.turn_boundary import oversized_exchange_id, split_session_summary
