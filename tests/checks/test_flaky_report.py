@@ -67,6 +67,16 @@ def test_render_marks_new_and_missing_tests_from_previous_report(tmp_path):
     assert "**上周有、本周没有**：old test" in report
 
 
+def test_render_does_not_compare_with_a_failed_previous_report(tmp_path):
+    previous = tmp_path / "previous.md"
+    previous.write_text("## 测试不稳定周报\n\n生成失败，请查看步骤日志。\n", encoding="utf-8")
+
+    report = render([FlakyRow("new test", 1, 1, 1, "url")], previous)
+
+    assert "**本周新出现**：new test" in report
+    assert "**上周有、本周没有**：上周无可比数据" in report
+
+
 @pytest.fixture
 def history(monkeypatch):
     class History:
@@ -147,11 +157,11 @@ def history(monkeypatch):
 
 
 def test_collect_compares_attempts_and_separate_runs_and_preserves_browser_flaky(history):
-    observations, missing = flaky_report.collect(
-        history, datetime(2026, 12, 1, tzinfo=timezone.utc)
-    )
+    collection = flaky_report.collect(history, datetime(2026, 12, 1, tzinfo=timezone.utc))
 
-    assert missing == 3
+    assert collection.missing_runs == 0
+    assert collection.expired_artifacts == 2
+    observations = collection.observations
     same = [item for item in observations if item.test == "a › same" and item.outcome != "skipped"]
     assert [(item.run_id, item.attempt, item.outcome) for item in same] == [
         (1, 1, "failed"),
@@ -169,6 +179,92 @@ def test_collect_compares_attempts_and_separate_runs_and_preserves_browser_flaky
     assert (fallback.test, fallback.runs) == ("backend.xml › separate", 3)
     cross_run = [item for item in same if item.attempt == 1]
     assert rank(cross_run)[0].unstable == 1
+
+
+def test_collect_does_not_download_a_single_successful_run():
+    class SingleRun:
+        def runs(self, since):
+            return [
+                {
+                    "id": 1,
+                    "head_sha": "only",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_attempt": 1,
+                }
+            ]
+
+        def artifacts(self, run_id):
+            raise AssertionError("a single successful run must not download artifacts")
+
+    collection = flaky_report.collect(
+        SingleRun(), datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+
+    assert collection.observations == []
+    assert collection.missing_runs == 0
+
+
+def test_collect_skips_cancelled_and_skipped_runs():
+    class IgnoredRuns:
+        def runs(self, since):
+            return [
+                {"id": 1, "head_sha": "cancelled", "conclusion": "cancelled"},
+                {"id": 2, "head_sha": "skipped", "conclusion": "skipped"},
+            ]
+
+        def artifacts(self, run_id):
+            raise AssertionError("cancelled and skipped runs must be ignored")
+
+    collection = flaky_report.collect(
+        IgnoredRuns(), datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )
+
+    assert collection.observations == []
+    assert collection.missing_runs == 0
+
+
+def test_render_explains_when_the_api_request_budget_is_exhausted():
+    report = render([], api_requests=600, incomplete=True)
+
+    assert "本次用了 600 次 API 请求" in report
+    assert "请求数达到上限，结果不完整" in report
+
+
+def test_collect_stops_before_the_request_after_the_budget(monkeypatch):
+    def api(command, **kwargs):
+        path = command[2]
+        if "/workflows/ci.yml/runs?" in path:
+            pages = [
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 1,
+                            "head_sha": "same",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                        {
+                            "id": 2,
+                            "head_sha": "same",
+                            "status": "completed",
+                            "conclusion": "success",
+                        },
+                    ]
+                }
+            ]
+        else:
+            pages = [{"artifacts": [{"id": 10, "name": "test-results-backend"}]}]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(pages).encode())
+
+    monkeypatch.setattr(subprocess, "run", api)
+    collection = flaky_report.collect(
+        flaky_report.Github("sample/project", request_limit=2),
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+
+    assert collection.incomplete is True
+    assert collection.api_requests == 2
 
 
 def test_main_writes_report_and_appends_summary(history, tmp_path, capsys):
@@ -190,7 +286,7 @@ def test_main_writes_report_and_appends_summary(history, tmp_path, capsys):
         == 0
     )
     report = output.read_text()
-    assert "3 个产物缺失或过期" in report
+    assert "0 次运行没有结果产物，2 个产物已过期" in report
     assert "| a › same | 1 | 3 | 33.3%" in report
     assert summary.read_text() == "Existing summary\n" + report
     assert capsys.readouterr().out == report
@@ -236,7 +332,8 @@ def test_main_fails_visibly_on_api_errors(monkeypatch, tmp_path, capsys, stderr)
         )
         == 1
     )
-    assert stderr.decode() in capsys.readouterr().err
+    error_output = capsys.readouterr().err
+    assert error_output == stderr.decode() + "\n"
     assert "生成失败，请查看步骤日志" in output.read_text()
     assert output.read_text() == summary.read_text()
 
@@ -279,10 +376,11 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(pages).encode())
 
     monkeypatch.setattr(subprocess, "run", api)
-    observations, missing = flaky_report.collect(
+    collection = flaky_report.collect(
         flaky_report.Github("sample/project"), datetime(2026, 12, 1, tzinfo=timezone.utc)
     )
-    assert missing == 0
+    assert collection.missing_runs == 0
+    observations = collection.observations
     assert [(item.run_id, item.test, item.outcome) for item in observations] == [
         (1, "junit.xml › works", "passed"),
         (2, "junit.xml › works", "passed"),
@@ -305,7 +403,7 @@ def test_github_only_skips_missing_or_expired_downloads(monkeypatch, capsys, sta
         with pytest.raises(subprocess.CalledProcessError) as error:
             client.artifact_zip(42)
         assert error.value.stderr == stderr
-    assert stderr.decode() in capsys.readouterr().err
+    assert capsys.readouterr().err == ""
 
 
 def test_render_round_trips_names_with_pipes_and_does_not_treat_header_as_test(tmp_path):
@@ -341,5 +439,5 @@ def test_cli_exits_successfully_with_an_empty_history(monkeypatch, capsys):
         runpy.run_path(flaky_report.__file__, run_name="__main__")
     assert exit_status.value.code == 0
     report = capsys.readouterr().out
-    assert "0 个产物缺失或过期" in report
+    assert "0 次运行没有结果产物，0 个产物已过期" in report
     assert "**本周新出现**：没有" in report

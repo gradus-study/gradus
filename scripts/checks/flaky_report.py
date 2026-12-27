@@ -21,6 +21,7 @@ import xml.etree.ElementTree as ElementTree
 import zipfile
 
 ARTIFACT_PREFIX = "test-results-"
+MAX_API_REQUESTS = 600
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,19 @@ class FlakyRow:
     @property
     def failure_rate(self) -> float:
         return self.failures / self.runs if self.runs else 0.0
+
+
+@dataclass(frozen=True)
+class Collection:
+    observations: list[Observation]
+    missing_runs: int
+    expired_artifacts: int
+    api_requests: int
+    incomplete: bool
+
+
+class RequestBudgetExceeded(RuntimeError):
+    """Raised before an API call would exceed the report's request budget."""
 
 
 def _junit(data: bytes, source: str) -> list[tuple[str, str]]:
@@ -106,18 +120,19 @@ def parse_artifact(blob: bytes) -> list[tuple[str, str]]:
 
 
 class Github:
-    def __init__(self, repository: str):
+    def __init__(self, repository: str, request_limit: int = MAX_API_REQUESTS):
         self.repository = repository
+        self.request_limit = request_limit
+        self.request_count = 0
 
     def api(self, path: str, *, output: bool = False) -> bytes | list[dict]:
+        if self.request_count >= self.request_limit:
+            raise RequestBudgetExceeded
+        self.request_count += 1
         command = ["gh", "api", path]
         if not output:
             command += ["--paginate", "--slurp"]
-        try:
-            result = subprocess.run(command, check=True, capture_output=True)
-        except subprocess.CalledProcessError as error:
-            print(error.stderr.decode(errors="replace"), file=sys.stderr)
-            raise
+        result = subprocess.run(command, check=True, capture_output=True)
         return result.stdout if output else json.loads(result.stdout)
 
     def runs(self, since: datetime) -> list[dict]:
@@ -142,42 +157,74 @@ class Github:
             raise
 
 
-def collect(client: Github, since: datetime) -> tuple[list[Observation], int]:
+def _eligible_runs(runs: list[dict]) -> list[dict]:
+    active = [
+        run
+        for run in runs
+        if run.get("conclusion") not in {"cancelled", "skipped"}
+        and run.get("status", "completed") == "completed"
+    ]
+    commits = defaultdict(int)
+    for run in active:
+        commits[run["head_sha"]] += 1
+    return [
+        run
+        for run in active
+        if commits[run["head_sha"]] > 1
+        or int(run.get("run_attempt", 1)) > 1
+        or run.get("conclusion") == "failure"
+    ]
+
+
+def collect(client: Github, since: datetime) -> Collection:
     observations = []
-    missing = 0
-    for run in client.runs(since):
-        found = False
-        for artifact in client.artifacts(int(run["id"])):
-            name = artifact.get("name", "")
-            if not name.startswith(ARTIFACT_PREFIX):
-                continue
-            found = True
-            if artifact.get("expired"):
-                missing += 1
-                continue
-            blob = client.artifact_zip(int(artifact["id"]))
-            if blob is None:
-                missing += 1
-                continue
-            match = re.search(r"-attempt-(\d+)$", name)
-            attempt = int(match.group(1)) if match else int(run.get("run_attempt", 1))
-            for test, outcome in parse_artifact(blob):
-                observations.append(
-                    Observation(
-                        run["head_sha"],
-                        test,
-                        outcome,
-                        int(run["id"]),
-                        attempt,
-                        run.get("created_at", ""),
-                        run["html_url"],
+    missing_runs = 0
+    expired_artifacts = 0
+    incomplete = False
+    try:
+        runs = _eligible_runs(client.runs(since))
+    except RequestBudgetExceeded:
+        return Collection([], 0, 0, getattr(client, "request_count", 0), True)
+    try:
+        for run in runs:
+            found = False
+            for artifact in client.artifacts(int(run["id"])):
+                name = artifact.get("name", "")
+                if not name.startswith(ARTIFACT_PREFIX):
+                    continue
+                found = True
+                if artifact.get("expired"):
+                    expired_artifacts += 1
+                    continue
+                blob = client.artifact_zip(int(artifact["id"]))
+                if blob is None:
+                    expired_artifacts += 1
+                    continue
+                match = re.search(r"-attempt-(\d+)$", name)
+                attempt = int(match.group(1)) if match else int(run.get("run_attempt", 1))
+                for test, outcome in parse_artifact(blob):
+                    observations.append(
+                        Observation(
+                            run["head_sha"],
+                            test,
+                            outcome,
+                            int(run["id"]),
+                            attempt,
+                            run.get("created_at", ""),
+                            run["html_url"],
+                        )
                     )
-                )
-        if not found:
-            missing += 1
-    return sorted(
-        observations, key=lambda item: (item.commit, item.created_at, item.attempt)
-    ), missing
+            if not found:
+                missing_runs += 1
+    except RequestBudgetExceeded:
+        incomplete = True
+    return Collection(
+        sorted(observations, key=lambda item: (item.commit, item.created_at, item.attempt)),
+        missing_runs,
+        expired_artifacts,
+        getattr(client, "request_count", 0),
+        incomplete,
+    )
 
 
 def rank(observations: list[Observation]) -> list[FlakyRow]:
@@ -214,24 +261,43 @@ def rank(observations: list[Observation]) -> list[FlakyRow]:
     return sorted(rows, key=lambda row: (-row.unstable, -row.failure_rate, row.test))
 
 
-def _previous_names(path: Path | None) -> set[str]:
+def _previous_names(path: Path | None) -> set[str] | None:
     if path is None or not path.exists():
         return set()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not any(line.startswith("| 测试 |") for line in lines):
+        return None
     return {
         re.split(r"(?<!\\)\|", line)[1].strip().replace(r"\|", "|")
-        for line in path.read_text(encoding="utf-8").splitlines()
+        for line in lines
         if line.startswith("| ") and " | " in line and not line.startswith("| 测试 |")
     }
 
 
-def render(rows: list[FlakyRow], previous: Path | None = None, missing: int = 0) -> str:
+def render(
+    rows: list[FlakyRow],
+    previous: Path | None = None,
+    missing_runs: int = 0,
+    expired_artifacts: int = 0,
+    api_requests: int = 0,
+    incomplete: bool = False,
+) -> str:
     names = {row.test for row in rows}
     old_names = _previous_names(previous)
+    comparable_names = old_names or set()
+    comparison = (
+        "**上周有、本周没有**：上周无可比数据"
+        if old_names is None
+        else f"**上周有、本周没有**：{', '.join(sorted(comparable_names - names)) or '没有'}"
+    )
     lines = [
         "## 测试不稳定周报",
         "",
         "来自最近 7 天 CI 结果；报告只供排查，不阻挡合入。",
-        f"{missing} 个产物缺失或过期（无结果产物的运行按 1 个计，无法恢复已删除产物的确切数量）。",
+        f"{missing_runs} 次运行没有结果产物，{expired_artifacts} 个产物已过期。",
+        f"本次用了 {api_requests} 次 API 请求。",
+        "请求数达到上限，结果不完整。" if incomplete else "",
+        "跑过次数只统计已下载结果的运行。",
         "",
         "| 测试 | 不稳定次数 | 跑过次数 | 失败率 | 最近失败 |",
         "|---|---:|---:|---:|---|",
@@ -244,8 +310,8 @@ def render(rows: list[FlakyRow], previous: Path | None = None, missing: int = 0)
         )
     lines += [
         "",
-        f"**本周新出现**：{', '.join(sorted(names - old_names)) or '没有'}",
-        f"**上周有、本周没有**：{', '.join(sorted(old_names - names)) or '没有'}",
+        f"**本周新出现**：{', '.join(sorted(names - comparable_names)) or '没有'}",
+        comparison,
     ]
     return "\n".join(lines) + "\n"
 
@@ -268,10 +334,17 @@ def main(argv: list[str] | None = None) -> int:
                 text=True,
             ).stdout.strip()
         )
-        observations, missing = collect(
+        collection = collect(
             Github(repository), datetime.now(timezone.utc) - timedelta(days=7)
         )
-        report = render(rank(observations), args.previous_report, missing)
+        report = render(
+            rank(collection.observations),
+            args.previous_report,
+            collection.missing_runs,
+            collection.expired_artifacts,
+            collection.api_requests,
+            collection.incomplete,
+        )
     except (
         subprocess.CalledProcessError,
         OSError,
