@@ -9,8 +9,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 import importlib
 import json
-import sys
 from pathlib import Path
+import sys
 from typing import Any, Iterator
 from unittest import mock
 
@@ -112,8 +112,8 @@ def run(coro: Any) -> Any:
 from test_tm_bridge import (  # noqa: F401,E402  (fixtures + helpers)
     _bridge_factory,
     _events,
-    _turn_body,
     _LoopbackRetrieval,
+    _turn_body,
     model_backend,
     service_files,
 )

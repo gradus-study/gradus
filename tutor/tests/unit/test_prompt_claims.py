@@ -6,8 +6,8 @@ The planner copies their form, so an example the calculation cannot read teaches
 import json
 import re
 
-import pytest
 from plans import claim
+import pytest
 
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.calculation import problem_from_claim, verify

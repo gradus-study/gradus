@@ -4,19 +4,19 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from pathlib import Path
 import re
 import threading
 import time
-from pathlib import Path
 
 import pytest
+from virtual_time import run_virtual
 
 from service.tm_service.schemas import ATTACHMENTS_MAX
 from tm.host.ports import BridgeError, BridgeFatalError
 from tm.services import dialogue_attachments as da
 from tm.services.attachment_notes import NOTES_EN, NOTES_ZH, note_text, shown_name, without_notes
 from tm.services.dialogue_attachments import AttachmentRef, AttachmentSet
-from virtual_time import run_virtual
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "contracts/examples/dt.source_text.v2"
 

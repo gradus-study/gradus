@@ -8,8 +8,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import pytest
 from plans import item, teaching_plan
+import pytest
 
 from tm.services import dialogue_turn as dt
 from tm.services.conversation_context import ContextBudget
@@ -387,10 +387,9 @@ def test_book_exercise_material_stays_on_the_dialogue_path(monkeypatch):
 
 @pytest.mark.parametrize("enabled", [True, False, None])
 def test_calculation_valve_survives_service_load_to_planner_context(tmp_path, enabled):
+    from service.tm_service.config import ServiceConfig
     import teaching_pipe
     from tm.infra.prompt_registry import PromptRegistry
-
-    from service.tm_service.config import ServiceConfig
 
     path = tmp_path / "valves.json"
     path.write_text(json.dumps({} if enabled is None else
@@ -410,9 +409,9 @@ def test_calculation_valve_survives_service_load_to_planner_context(tmp_path, en
 
 
 def test_searches_accumulate_deduplicate_and_preserve_citation_numbers():
-    from tm.services.bridge import BridgeSource
-    from tm.services.dialogue_writer import build_writer_messages, CourseNotation
     from tm.infra.prompt_registry import PromptRegistry
+    from tm.services.bridge import BridgeSource
+    from tm.services.dialogue_writer import CourseNotation, build_writer_messages
 
     first = BridgeSource(title="A", locator_kind="page", page=1, section=None,
                          chunk_type="定义", score=None, chunk_id="a", block_ids=(),

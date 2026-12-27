@@ -10,8 +10,6 @@ from __future__ import annotations
 import importlib
 import json
 
-import pytest
-
 from gate_support import (
     ERROR_SCHEMA,
     FIGURES_SCHEMA,
@@ -28,7 +26,7 @@ from gate_support import (
     run,
     scripted,
 )
-
+import pytest
 
 # ---- helpers ---------------------------------------------------------------------------------------------
 
@@ -187,11 +185,11 @@ def test_retrieve_does_not_degrade_on_a_fatal_bridge_error() -> None:
 
 
 def _turn_events(service_files, *, status: int, payload: dict) -> list[dict]:
-    from fastapi.testclient import TestClient
-
     from fake_retrieval import FakeRetrieval
-    from service.tm_service.app import create_app
+    from fastapi.testclient import TestClient
     from test_tm_service import TOKEN
+
+    from service.tm_service.app import create_app
 
     body = _turn_body_with_ingest()
     with _LoopbackRetrieval(payload, status=status) as endpoint:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 import sys
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import httpx
@@ -17,6 +17,7 @@ for _path in (ROOT, ROOT / "plugin", ROOT / "tests" / "support", ROOT / "tests" 
         sys.path.insert(0, str(_path))
 
 from contracts_helpers import CONTRACTS, errors, load_schema  # noqa: E402
+
 from service.tm_service import bridge as bridge_module  # noqa: E402
 from service.tm_service.bridge import (  # noqa: E402
     BridgeSettings,

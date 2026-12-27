@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from test_tm_bridge import _row
 
 from tm.services.bridge import (
     DEGRADED_NOTE,
@@ -13,9 +14,6 @@ from tm.services.bridge import (
     BridgeRetrievalFlow,
     TopKPolicy,
 )
-
-
-from test_tm_bridge import _row
 
 
 def _outcome(levels: Any, final: str = "kb_degraded"):

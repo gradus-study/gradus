@@ -9,7 +9,6 @@ from tm.infra.journal import Journal
 from tm.services.conversation_context import TokenEstimate
 from tm.services.writer_budget import evidence
 
-
 RUNTIME = Path(__file__).resolve().parents[2] / "plugin/runtime"
 
 

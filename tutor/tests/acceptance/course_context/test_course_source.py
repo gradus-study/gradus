@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
-
 import course_harness as H
+import pytest
 
 
 def _bound(**fields):

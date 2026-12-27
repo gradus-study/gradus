@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-import unittest
 from pathlib import Path
+import sys
 from types import SimpleNamespace
+import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugin"
@@ -15,10 +15,10 @@ for _path in (ROOT, PLUGIN):
         sys.path.insert(0, str(_path))
 
 import snapshot_v3 as V3
-from tm.services.practice import MasterySnapshotView, PracticeCardPlanner
 
 from service.tm_service.host import ServiceHost
 from service.tm_service.practice import PracticeEventRelay, PracticeRelayError
+from tm.services.practice import MasterySnapshotView, PracticeCardPlanner
 
 SNAPSHOT = V3.snapshot(
     V3.current("kp-b", "二次函数的定义", state="in_progress", level=0.25),

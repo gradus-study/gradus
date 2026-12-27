@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -13,6 +13,7 @@ for _p in (str(_ROOT), str(_ROOT / "plugin")):
         sys.path.insert(0, _p)
 
 import snapshot_v3 as V3
+
 from tm.services.contract import ContractBuilder  # noqa: E402
 from tm.services.practice import MasterySnapshotView  # noqa: E402
 

@@ -3,9 +3,8 @@
 import json
 from pathlib import Path
 
-import pytest
-
 import contracts_examples as examples
+import pytest
 import test_tm_service as svc
 
 

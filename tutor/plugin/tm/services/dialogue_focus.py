@@ -8,16 +8,16 @@ covers its points at most partially. A bad declaration costs the turn its event,
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import dataclasses
 import json
 import re
-from collections.abc import Mapping
 from typing import Any
 
 from .academic_contracts import MAX_FOCUS_POINTS
 from .dialogue_memory import strip_archive_ids
 from .sp_messages import XmlText
-from .turn_focus_reporting import focus_event, focus_candidates
+from .turn_focus_reporting import focus_candidates, focus_event
 
 FIELD = "turn_focus"
 ASSET = "dialogue/planner/runtime/course_points"

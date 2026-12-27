@@ -6,8 +6,15 @@ import re
 
 import pytest
 
-from tm.services.book_figures import (PlacedFigures, cite_figures, figure_ids, figures_as_words, figures_block,
-                                      place_figures, render_figures)
+from tm.services.book_figures import (
+    PlacedFigures,
+    cite_figures,
+    figure_ids,
+    figures_as_words,
+    figures_block,
+    place_figures,
+    render_figures,
+)
 from tm.services.bridge import BridgeFigure, BridgeSource
 from tm.services.dialogue_turn import handout_citations
 

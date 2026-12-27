@@ -15,11 +15,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 import json
 import logging
 import os
 import time
-from collections.abc import Callable, Iterable
 from typing import Any
 
 log = logging.getLogger("teaching_manifold")

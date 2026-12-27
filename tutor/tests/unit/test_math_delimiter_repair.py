@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 from tm.services.conversation_context import (
     attach_session_context,
     history_math,

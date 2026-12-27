@@ -6,8 +6,8 @@ hands the event to the learning-event relay at most once.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
+import logging
 from typing import Any
 
 from .practice import MasterySnapshotView

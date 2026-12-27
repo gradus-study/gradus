@@ -17,34 +17,74 @@ import pathlib
 import re
 import time
 import traceback
-from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, NoReturn, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    MutableMapping,
+    NoReturn,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from ..host.ports import BridgeFatalError
 from ..infra.registry import model_has_vision
+from . import book_figures, citation_sources, presentation, turn_outcome, turn_points
+from .bridge import (
+    ALL_GIVEN_WHOLE,
+    NO_FILE_SEARCHED,
+    BridgeFigure,
+    BridgeSource,
+    BridgeSourceFormatter,
+    search_limits,
+)
 from .citation_marks import citation_marks
 from .citation_sources import split_sources
-
-from . import book_figures, citation_sources, presentation, turn_outcome, turn_points
-from .bridge import (ALL_GIVEN_WHOLE, NO_FILE_SEARCHED, BridgeFigure, BridgeSource, BridgeSourceFormatter,
-                     search_limits)
 from .conversation_context import ContextBudget, TokenEstimate, history_math
 from .dialogue_arms import EffectiveArm, resolve_arm
 from .dialogue_attachments import NO_WORDS, AttachmentRef, AttachmentSet
 from .dialogue_checks import Finding, metrics, restore_entities, run_checks
 from .dialogue_focus import CoursePoints, FocusRejected
-from .dialogue_planner import (PLAN_GRACE_SECONDS, SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
-                               PlannerFailure, PlannerResult, run_planner)
-from .dialogue_writer import (EVIDENCE_TOKENS, CourseNotation, WriterContext, WriterFailure,
-                              WriterMessages, WriterResult, build_writer_messages,
-                              course_notation, failure_code, plan_source_ids, plan_text, write_turn)
-from .math_delimiters import (log_delimiter_stats, normalize_double_delimiters,
-                              repair_display_mismatches)
-from .notation_first_use import NotationPromptSections
 from .dialogue_memory import EarlierTurns, SessionMemory, strip_archive_ids
-from .turn_boundary import split_session_summary
+from .dialogue_planner import (
+    PLAN_GRACE_SECONDS,
+    SEARCH_FAILED,
+    CalculationChecker,
+    PlannerContext,
+    PlannerFailure,
+    PlannerResult,
+    WikiReader,
+    run_planner,
+)
+from .dialogue_writer import (
+    EVIDENCE_TOKENS,
+    CourseNotation,
+    WriterContext,
+    WriterFailure,
+    WriterMessages,
+    WriterResult,
+    build_writer_messages,
+    course_notation,
+    failure_code,
+    plan_source_ids,
+    plan_text,
+    write_turn,
+)
+from .math_delimiters import (
+    log_delimiter_stats,
+    normalize_double_delimiters,
+    repair_display_mismatches,
+)
+from .notation_first_use import NotationPromptSections
 from .teaching_plan import NONE_MARK, TurnPlan
-from .turn_points import POINTS_ROLE
+from .turn_boundary import split_session_summary
 from .turn_model import RetrievalRequest
+from .turn_points import POINTS_ROLE
 from .writer_budget import budget_sources, evidence, single_web_source_rows
 
 #: The query sent to the bridge is cut there anyway (``bridge.retrieve``).

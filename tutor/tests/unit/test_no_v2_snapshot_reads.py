@@ -3,8 +3,8 @@ are cut, not bridged). A grep over the shipped code, so a reintroduced read fail
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[2]
 SHIPPED = [p for d in ("plugin", "service") for p in sorted((ROOT / d).rglob("*.py"))]

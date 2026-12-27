@@ -1,7 +1,7 @@
 """Volume marker regex and zh edition punctuation in reference formatting."""
 
-import sys
 from pathlib import Path
+import sys
 
 import pytest
 

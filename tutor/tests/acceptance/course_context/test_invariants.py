@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import course_harness as H
 
 

@@ -2,8 +2,8 @@
 
 import asyncio
 
-import pytest
 from plans import assumption, claim, line, teaching_plan
+import pytest
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry

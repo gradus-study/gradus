@@ -4,9 +4,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from tm.services.conversation_context import attach_session_context, recent_pairs, summary_archive_ids
-from tm.services.conversation_context import ContextBudget, TokenEstimate
-
+from tm.services.conversation_context import (
+    ContextBudget,
+    TokenEstimate,
+    attach_session_context,
+    recent_pairs,
+    summary_archive_ids,
+)
 
 RUNTIME = str(Path(__file__).resolve().parents[2] / "plugin" / "runtime")
 

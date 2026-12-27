@@ -11,8 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..host.ports import BridgeError
-from .conversation_context import summary_archive_ids
-from .conversation_context import ContextBudget
+from .conversation_context import ContextBudget, summary_archive_ids
 from .turn_model import SessionSourceArguments, SessionSourceResponse
 
 MAX_READS = 3

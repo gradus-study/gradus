@@ -3,9 +3,9 @@ the schema are sorted on the way to it."""
 
 import json
 
-import pytest
 from jsonschema import Draft202012Validator
 from plans import as_written, assumption, claim, filling, item, outline, teaching_plan
+import pytest
 from test_dialogue_focus import course
 from test_plan_loop import loop, reply, told
 
