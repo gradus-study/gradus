@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenAI-compatible provider for all non-Anthropic LLM APIs.
 
 Uses the official ``openai.AsyncOpenAI`` SDK to talk to any OpenAI-compatible
