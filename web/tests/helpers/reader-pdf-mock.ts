@@ -51,7 +51,7 @@ export function getPdfMock(): PdfTestState {
 // Replace PDF.js at the loader boundary only. page-view/ stays
 // real, so the test exercises the same windowing, paint signal and page
 // rendering the reader uses.
-// The file is fetched part by part before pdf.js sees it; `page-view.spec.tsx` covers that.
+// The file is fetched part by part before pdf.js sees it; `page-view/file-range-retries.spec.tsx` covers that.
 export function openPdfFileMock() {
   return {
     openFile: async (_pdfjs: unknown, url: string) => ({
