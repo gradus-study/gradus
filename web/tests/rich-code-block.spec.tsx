@@ -70,8 +70,8 @@ describe("RichCodeBlock preferences", () => {
         (container.querySelector(".md-code-block") as HTMLElement | null)?.style
           .backgroundColor,
       ).toBe(colorProbe.style.backgroundColor);
+      expect(container.innerHTML).not.toMatch(/background:\s*#1f2937/);
     });
-    expect(container.innerHTML).not.toMatch(/background:\s*#1f2937/);
   });
 
   it("honors line-number and wrap preferences for highlighted blocks", async () => {
@@ -85,14 +85,12 @@ describe("RichCodeBlock preferences", () => {
       "python",
     );
 
-    await waitFor(() =>
+    await waitFor(() => {
+      expect(container.innerHTML).toMatch(/react-syntax-highlighter-line-number/);
       expect(container.innerHTML).toMatch(
-        /react-syntax-highlighter-line-number/,
-      ),
-    );
-    expect(container.innerHTML).toMatch(
-      /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
-    );
+        /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
+      );
+    });
   });
 
   it("honors line-number and wrap preferences for plain text", async () => {
@@ -106,15 +104,13 @@ describe("RichCodeBlock preferences", () => {
       "text",
     );
 
-    await waitFor(() =>
+    await waitFor(() => {
+      expect(container.innerHTML).toMatch(/react-syntax-highlighter-line-number/);
       expect(container.innerHTML).toMatch(
-        /react-syntax-highlighter-line-number/,
-      ),
-    );
-    expect(container.innerHTML).toMatch(
-      /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
-    );
-    expect(container.innerHTML).not.toMatch(/unknown language/i);
+        /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
+      );
+      expect(container.innerHTML).not.toMatch(/unknown language/i);
+    });
   });
 
   it("keeps long lines horizontally scrollable when wrapping is disabled", async () => {
@@ -132,10 +128,10 @@ describe("RichCodeBlock preferences", () => {
       expect(container.innerHTML).toMatch(
         /<pre[^>]*style="[^"]*overflow-x:\s*auto[^"]*"/,
       );
+      expect(container.innerHTML).not.toMatch(
+        /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
+      );
     });
-    expect(container.innerHTML).not.toMatch(
-      /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
-    );
   });
 
   it("breaks long unbroken tokens when wrapping is enabled", async () => {
@@ -146,14 +142,14 @@ describe("RichCodeBlock preferences", () => {
     });
     const { container } = renderCodeBlock("a".repeat(200), "javascript");
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(container.innerHTML).toMatch(
         /<pre[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
-      ),
-    );
-    expect(container.innerHTML).toMatch(
-      /<code[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
-    );
+      );
+      expect(container.innerHTML).toMatch(
+        /<code[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
+      );
+    });
   });
 
   it("does not let line-number flex wrappers defeat overflow wrapping", async () => {

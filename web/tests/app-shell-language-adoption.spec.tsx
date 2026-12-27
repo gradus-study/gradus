@@ -53,6 +53,7 @@ function mockUiSettings(
   writes: Array<Record<string, unknown>> = [],
 ) {
   vi.mocked(apiFetch).mockImplementation(async (_url, init) => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
     if (init?.method === 'PUT') {
       writes.push(JSON.parse(String(init.body)) as Record<string, unknown>)
     }
@@ -71,10 +72,10 @@ it('adopts Chinese UI and Japanese output preferences from the server on a new b
     </AppShellProvider>
   )
 
-  await waitFor(() => {
-    expect(screen.getByTestId('language')).toHaveTextContent('zh')
-  })
-  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
+  await waitFor(() =>
+    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true'),
+  )
+  expect(screen.getByTestId('language')).toHaveTextContent('zh')
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('zh')
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('ja')
 })
@@ -93,10 +94,10 @@ it("treats a configured account as authoritative over a stale browser choice", a
     </AppShellProvider>
   )
 
-  await waitFor(() => {
-    expect(screen.getByTestId('language')).toHaveTextContent('zh')
-  })
-  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
+  await waitFor(() =>
+    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true'),
+  )
+  expect(screen.getByTestId('language')).toHaveTextContent('zh')
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('zh')
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('zh')
 })
@@ -129,10 +130,10 @@ describe('an authenticated account with no language preference', () => {
         </AppShellProvider>
       )
 
-      await waitFor(() => {
-        expect(screen.getByTestId('language')).toHaveTextContent(language)
-      })
-      expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
+      await waitFor(() =>
+        expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true'),
+      )
+      expect(screen.getByTestId('language')).toHaveTextContent(language)
       await waitFor(() => expect(writes).toHaveLength(1))
       expect(writes[0]).toEqual({
         language,
@@ -190,10 +191,10 @@ it('shows the browser language on anonymous pages without writing account storag
     </AppShellProvider>
   )
 
-  await waitFor(() => {
-    expect(screen.getByTestId('language')).toHaveTextContent('zh')
-  })
-  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
+  await waitFor(() =>
+    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true'),
+  )
+  expect(screen.getByTestId('language')).toHaveTextContent('zh')
   expect(writes).toHaveLength(0)
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBeNull()
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBeNull()
@@ -218,10 +219,10 @@ it('does not rewrite a configured account choice', async () => {
     </AppShellProvider>
   )
 
-  await waitFor(() => {
-    expect(screen.getByTestId('language')).toHaveTextContent('en')
-  })
-  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
+  await waitFor(() =>
+    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true'),
+  )
+  expect(screen.getByTestId('language')).toHaveTextContent('en')
   expect(writes).toHaveLength(0)
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('ja')
 })

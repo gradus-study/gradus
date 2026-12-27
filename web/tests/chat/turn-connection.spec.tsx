@@ -64,7 +64,6 @@ let session: Json;
 /** Reading a conversation takes until this. */
 let read = Promise.resolve();
 let unmount: () => void;
-let mounted = false;
 
 function Page() {
   const current = useChatStateAdapter();
@@ -79,14 +78,12 @@ const answer = () => chat.state.messages.at(-1)!;
 const said = () => vi.mocked(notify).mock.calls;
 const error = (durationMs: number) => ({ tone: "error", durationMs });
 
-async function mountPage() {
-  if (mounted) return;
+async function renderPage() {
   ({ unmount } = render(
     <ChatStateAdapterProvider>
       <Page />
     </ChatStateAdapterProvider>,
   ));
-  mounted = true;
   await step(() => void chat.newSession());
 }
 
@@ -97,7 +94,6 @@ const event = (seq: number, type: string, metadata: Json = {}, content = "") => 
 const ids = { user_message_id: 1, assistant_message_id: 2, parent_message_id: null };
 
 async function ask() {
-  await mountPage();
   await step(() => void chat.sendMessage("Why?"));
   await pass(200);
 }
@@ -130,7 +126,6 @@ beforeEach(async () => {
     await read;
     return Response.json(session);
   });
-  mounted = false;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -139,6 +134,7 @@ afterEach(() => {
 });
 
 it("goes on with an answer where the connection was lost", async () => {
+  await renderPage();
   const first = await beginAnswer();
   await step(() => first.drop());
   await pass(1_000);
@@ -155,6 +151,7 @@ it("goes on with an answer where the connection was lost", async () => {
 });
 
 it("asks again when a running turn has been silent for as long as the settings allow", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await pass(170_000);
   const before = socket.sent("resume_from").length;
@@ -167,6 +164,7 @@ it("asks again when a running turn has been silent for as long as the settings a
 });
 
 it("does not ask again while the turn waits for the student", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "tool_result", {
     tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
@@ -178,6 +176,7 @@ it("does not ask again while the turn waits for the student", async () => {
 });
 
 it("keeps the connection of a finished turn a while, for the title that comes after it", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
   const token = chat.sidebarRefreshToken;
@@ -195,6 +194,7 @@ it("keeps the connection of a finished turn a while, for the title that comes af
 });
 
 it("reads the conversation when a finished turn does not say what it saved", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "done", { status: "completed" })));
   await pass(0);
@@ -202,6 +202,7 @@ it("reads the conversation when a finished turn does not say what it saved", asy
 });
 
 it("does not read it when the turn failed", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "done", { status: "failed" })));
   await pass(0);
@@ -209,6 +210,7 @@ it("does not read it when the turn failed", async () => {
 });
 
 it("says so when it gives up connecting", async () => {
+  await renderPage();
   await ask();
   Socket.network = "down";
   await step(() => last().drop());
@@ -222,6 +224,7 @@ it("says so when it gives up connecting", async () => {
 });
 
 it.each(["silent", "down"] as const)("marks a message as unsent when the network is %s", async (network) => {
+  await renderPage();
   Socket.network = network;
   await ask();
   await pass(11_000);
@@ -233,6 +236,7 @@ it.each(["silent", "down"] as const)("marks a message as unsent when the network
 });
 
 it("puts the reason into an answer that could not be asked for again", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
   Socket.network = "silent";
@@ -245,7 +249,7 @@ it("puts the reason into an answer that could not be asked for again", async () 
 });
 
 it("hands over the files of a message once the server has taken it", async () => {
-  await mountPage();
+  await renderPage();
   // The file as this page uploaded it, before any conversation holds it.
   const unsent = "/files/uploads/up-1/content";
   const file = { type: "file", filename: "a.pdf", id: "up-1", upload: true };
@@ -258,6 +262,7 @@ it("hands over the files of a message once the server has taken it", async () =>
 });
 
 it("says so when the copy of an unsent message cannot follow into its conversation", async () => {
+  await renderPage();
   await ask();
   localStorage.clear();
   sessionStorage.clear();
@@ -268,6 +273,7 @@ it("says so when the copy of an unsent message cannot follow into its conversati
 });
 
 it("keeps nothing of an account that is no longer signed in", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u2" }));
   expect(socket.readyState).toBe(3);
@@ -279,6 +285,7 @@ it("keeps nothing of an account that is no longer signed in", async () => {
 });
 
 it("closes its connections when the page goes", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(unmount);
   expect(socket.readyState).toBe(3);
@@ -296,11 +303,11 @@ const acknowledge = (accepted = true) =>
     });
   });
 const signIn = async (user: string) => {
-  await mountPage();
   await step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: user }));
 };
 
 it("offers a waiting message to the turn that runs, and takes it back when withdrawn", async () => {
+  await renderPage();
   await beginAnswer();
   await step(() => chat.queueMessage("Shorter", ["Shorter"], true));
   const { id } = chat.state.queuedMessages[0];
@@ -314,6 +321,7 @@ it("offers a waiting message to the turn that runs, and takes it back when withd
 });
 
 it("goes on with the turn when the server does not take the stop", async () => {
+  await renderPage();
   await beginAnswer();
   await step(() => void chat.cancelStreamingTurn());
   await acknowledge(false);
@@ -323,6 +331,7 @@ it("goes on with the turn when the server does not take the stop", async () => {
 });
 
 it("keeps a message as unsent when it is stopped before the server has taken it", async () => {
+  await renderPage();
   await ask();
   const socket = last();
   await step(() => void chat.cancelStreamingTurn());
@@ -333,6 +342,7 @@ it("keeps a message as unsent when it is stopped before the server has taken it"
 });
 
 it("repeats an unconfirmed reply to the tutor under the same id", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "tool_result", {
     tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
@@ -356,6 +366,7 @@ it("repeats an unconfirmed reply to the tutor under the same id", async () => {
 });
 
 it("does not reply when no turn waits for it", async () => {
+  await renderPage();
   const socket = await beginAnswer();
   await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
   await expect(chat.submitUserReply("A")).resolves.toBe(false);
@@ -363,7 +374,7 @@ it("does not reply when no turn waits for it", async () => {
 });
 
 it("sends nothing when a file of the message cannot be uploaded", async () => {
-  await mountPage();
+  await renderPage();
   const damaged = { type: "file", filename: "a.pdf", base64: "%" };
   let taken: unknown;
   await step(async () => void (taken = await chat.sendMessage("Why?", [damaged])));
@@ -388,6 +399,7 @@ async function failAnswer() {
 }
 
 it("says so when the server cannot be asked about a failed question", async () => {
+  await renderPage();
   await failAnswer();
   read = Promise.reject(new Error("offline"));
   await step(() => void chat.resendLastMessage());
@@ -398,6 +410,7 @@ it("says so when the server cannot be asked about a failed question", async () =
 });
 
 it("does not tell another account that a stop could not be confirmed", async () => {
+  await renderPage();
   await signIn("a");
   await step(() => void chat.newSession());
   await beginAnswer();
@@ -410,6 +423,7 @@ it("does not tell another account that a stop could not be confirmed", async () 
 it.each(["page is gone", "account has changed"])(
   "does not run a failed question again when the %s before the server has answered",
   async (what) => {
+    await renderPage();
     await signIn("a");
     await step(() => void chat.newSession());
     await failAnswer();
@@ -434,6 +448,7 @@ it.each(["page is gone", "account has changed"])(
 );
 
 it("closes the connection of a finished turn at once when the account changes", async () => {
+  await renderPage();
   await signIn("a");
   await step(() => void chat.newSession());
   const socket = await beginAnswer();
@@ -447,6 +462,7 @@ it("closes the connection of a finished turn at once when the account changes", 
 });
 
 it("does not leave an error unhandled when the page goes before an offer is confirmed", async () => {
+  await renderPage();
   const unhandled = vi.fn();
   process.on("unhandledRejection", unhandled);
   await beginAnswer();

@@ -13,8 +13,6 @@ initI18n("en");
 type Json = Record<string, unknown>;
 
 let chat: ReturnType<typeof useChatStateAdapter>;
-let mounted = false;
-
 function Page() {
   const current = useChatStateAdapter();
   useLayoutEffect(() => void (chat = current));
@@ -62,10 +60,6 @@ async function answerRequest(url: string, init?: RequestInit) {
 }
 
 const open = (id: string, messages: Json[], extra: Json = {}) => {
-  if (!mounted) {
-    render(<ChatStateAdapterProvider><Page /></ChatStateAdapterProvider>);
-    mounted = true;
-  }
   sessions[id] = {
     id, session_id: id, title: "", status: "completed", updated_at: 1, preferences: {}, messages,
     ...extra,
@@ -96,11 +90,15 @@ beforeEach(async () => {
   readSteps = () => page([did(1), did(2), did(3)]);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     answerRequest(String(input), init));
-  mounted = false;
 });
 afterEach(() => void vi.unstubAllGlobals());
 
+const renderPage = () => {
+  render(<ChatStateAdapterProvider><Page /></ChatStateAdapterProvider>);
+};
+
 it("reads the steps page by page, and shows the few there were again once closed", async () => {
+  renderPage();
   readSteps = (url) =>
     url.includes("after_seq=0") ? page([did(1), did(2)], 2) : page([did(3)]);
   await open("s1", turns(1));
@@ -126,6 +124,7 @@ it("reads the steps page by page, and shows the few there were again once closed
 });
 
 it("does not read steps that are all there, or that are still being added", async () => {
+  renderPage();
   await open("s1", [question(1, null), answer(2, 1, { total: 1, truncated: false })]);
   await step(() => chat.loadMessageTrace("s1", 2));
   await open("s2", [question(1, null), answer(2, 1, { turn_id: null })]);
@@ -135,6 +134,7 @@ it("does not read steps that are all there, or that are still being added", asyn
 });
 
 it("keeps the steps of five answers, and gives up those opened first", async () => {
+  renderPage();
   await open("s1", turns(6));
   for (const id of [2, 4, 6, 8, 10]) await step(() => chat.loadMessageTrace("s1", id));
   expect(shown()).toEqual([3, 3, 3, 3, 3, 1]);
@@ -143,6 +143,7 @@ it("keeps the steps of five answers, and gives up those opened first", async () 
 });
 
 it("gives up the steps of a conversation that is left", async () => {
+  renderPage();
   await open("s1", turns(1));
   await step(() => chat.loadMessageTrace("s1", 2));
   await open("s2", turns(1));
@@ -159,6 +160,7 @@ it.each([
   ["leaves the conversation", () => chat.newSession()],
   ["changes account", () => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "b" })],
 ])("stops reading steps when the student %s", async (_, leave) => {
+  renderPage();
   await open("s1", turns(1));
   const answerNow = slowServer();
   await step(() => void chat.loadMessageTrace("s1", 2));
@@ -173,6 +175,7 @@ it.each([
 });
 
 it("can read steps again after the server failed", async () => {
+  renderPage();
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   readSteps = () => { throw new Error("offline"); };
   await open("s1", turns(1));
@@ -187,6 +190,7 @@ it("can read steps again after the server failed", async () => {
 });
 
 it("reads the steps afresh after the conversation itself was read again", async () => {
+  renderPage();
   await open("s1", turns(1));
   await step(() => chat.loadMessageTrace("s1", 2));
   await step(() => chat.loadSession("s1"));

@@ -68,8 +68,6 @@ const refusal = (code: string, attachments?: unknown) => ({
   metadata: { reason: code, turn_terminal: true, status: 'failed', attachments },
 })
 const starts = () => fixture.sent.filter(item => item.type === 'start_turn')
-let mounted = false
-
 beforeEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
@@ -86,17 +84,16 @@ beforeEach(async () => {
     messages: [message(1, 'user', null), message(2, 'assistant', 1)],
     preferences: {},
   }
-  mounted = false
 })
+const renderPage = () => {
+  page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
+}
 const open = () => {
-  if (!mounted) {
-    page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
-    mounted = true
-  }
   return act(async () => void (await page.current.loadSession('s1')))
 }
 
 it('gives a refused message back with the files that can still be sent', async () => {
+  renderPage()
   await open()
   await act(async () => page.current.sendMessage('look', [upload('u1'), upload('u2')]))
   expect(starts()[0].attachments).toEqual([
@@ -122,6 +119,7 @@ it('gives a refused message back with the files that can still be sent', async (
 })
 
 it('remembers which message a refused edit was to replace', async () => {
+  renderPage()
   await open()
   await act(async () => void (await page.current.editMessage(1, 'better')))
   expect(starts()[0].edited_message_id).toBe(1)
@@ -134,6 +132,7 @@ it('remembers which message a refused edit was to replace', async () => {
 })
 
 it('names a file as sent once its message was admitted, and shows it from there', async () => {
+  renderPage()
   await open()
   await act(async () => page.current.sendMessage('look', [upload('u1')]))
   await act(async () =>
@@ -155,6 +154,7 @@ it('names a file as sent once its message was admitted, and shows it from there'
 })
 
 it('replaces a message stored by an older page instead of repeating its request', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',
@@ -177,6 +177,7 @@ it('replaces a message stored by an older page instead of repeating its request'
 })
 
 it('gives an unsent message back when its replacement is refused for its files', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',
@@ -192,6 +193,7 @@ it('gives an unsent message back when its replacement is refused for its files',
 })
 
 it('keeps a refused replacement unsent in its conversation when another one is open by then', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',

@@ -100,8 +100,8 @@ describe("CodeBuddyAuthCard", () => {
     });
 
     expect(
-        await screen.findByRole("button", { name: "Sign in with CodeBuddy" }),
-      ).toBeTruthy();
+      await screen.findByRole("button", { name: "Sign in with CodeBuddy" }),
+    ).toBeTruthy();
     expect(
       calls.some(
         (c) =>

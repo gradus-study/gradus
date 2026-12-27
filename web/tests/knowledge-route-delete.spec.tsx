@@ -74,8 +74,8 @@ describe("the knowledge page route", () => {
       expect(screen.queryByText("Recognition failed")).not.toBeInTheDocument(),
     );
     expect(
-        await screen.findByRole("tab", { name: /Mine, 0 books/ }),
-      ).toBeInTheDocument();
+      await screen.findByRole("tab", { name: /Mine, 0 books/ }),
+    ).toBeInTheDocument();
     await waitFor(() =>
       expect(
         vi.mocked(KnowledgeCatalogClient.list).mock.calls.length,
