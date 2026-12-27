@@ -1552,12 +1552,17 @@ async def get_ui_settings(
     it stays behind auth: read it from the ``ui`` key of GET /settings.
     """
     authenticated = payload is not None
-    settings = load_ui_settings(accept_language=accept_language)
     if not authenticated:
         # A visitor without an account has no saved preference to read. Login
         # and registration pages follow the browser instead of whoever last
         # used this deployment's admin workspace.
-        settings = {**settings, **language_defaults_from_request(accept_language)}
+        return {
+            "theme": "system",
+            **language_defaults_from_request(accept_language),
+            "authenticated": False,
+            "language_configured": False,
+        }
+    settings = load_ui_settings(accept_language=accept_language)
     return {
         **{field: settings.get(field) for field in PRESESSION_UI_FIELDS},
         "authenticated": authenticated,
