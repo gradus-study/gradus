@@ -19,7 +19,7 @@ import {
   wheel,
 } from '@/tests/helpers/reader-mode-switch'
 
-// The file is fetched part by part before pdf.js sees it; `page-view/file-range-retries.spec.ts` covers that.
+// The file is fetched part by part before pdf.js sees it; `page-view/file-range-retries.spec.tsx` covers that.
 vi.mock('@/page-view/pdf-file', async () => (await import('@/tests/helpers/reader-mode-switch-mocks')).pdfFileModule())
 
 vi.mock('@/page-view/pdfjs', async () => (await import('@/tests/helpers/reader-mode-switch-mocks')).pdfjsModule())
