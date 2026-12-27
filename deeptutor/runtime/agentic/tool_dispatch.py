@@ -169,7 +169,7 @@ async def dispatch_tool_calls(
             )
         tool_calls = tool_calls[:MAX_PARALLEL_TOOL_CALLS]
 
-    prepared, raw_args = _prepare_tool_args(
+    prepared, raw_args = prepare_tool_args(
         tool_calls,
         context,
         kwarg_augmenter,
@@ -529,7 +529,7 @@ async def _reject_if_args_missing(
     }
 
 
-def _prepare_tool_args(
+def prepare_tool_args(
     tool_calls: list[dict[str, Any]],
     context: UnifiedContext,
     kwarg_augmenter: KwargAugmenter | None,
