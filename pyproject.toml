@@ -398,7 +398,7 @@ source_modules = [
     "deeptutor.adapters.tm_service", "deeptutor.learning",
     "deeptutor.capabilities.mastery", "deeptutor.capabilities.academic", "deeptutor.services.practice",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
 ]
 forbidden_modules = ["deeptutor.multi_user.notes"]
@@ -479,7 +479,7 @@ excluded_sources = [
 ]
 forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
     "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint",
@@ -516,7 +516,7 @@ forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
     "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
@@ -550,7 +550,7 @@ source_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
     "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
@@ -601,7 +601,7 @@ source_modules = [
     "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
+    "deeptutor.knowledge", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
     "deeptutor.adapters.tm_service.retrieval_service", "deeptutor.adapters.tm_service.retrieval_endpoint",
     "deeptutor.adapters.tm_service.retrieval_grant", "deeptutor.adapters.tm_service.retrieval_scope",
     "deeptutor.adapters.tm_service.retrieval_settings", "deeptutor.adapters.tm_service.retrieval_purpose",
@@ -649,7 +649,6 @@ source_modules = [
     "deeptutor.services.rag",
     "deeptutor.services.kb_catalog",
     "deeptutor.knowledge",
-    "deeptutor.textbook_struct",
     "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental",
     "deeptutor.tools.rag_tool",

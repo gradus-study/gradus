@@ -145,19 +145,6 @@ class ConceptPlan:
     # The concept's sub-question from the reply (validated; may be absent).
     sub_questions: dict[str, str] = field(default_factory=dict)
 
-    def with_status(self, status: str) -> "ConceptPlan":
-        return ConceptPlan(
-            status,
-            self.concepts,
-            dict(self.queries),
-            self.llm_calls,
-            self.input_tokens,
-            self.output_tokens,
-            self.cost,
-            self.usage_recorded,
-            dict(self.sub_questions),
-        )
-
     def with_lane_queries(self, lane_queries: Sequence[str]) -> "ConceptPlan":
         """The plan with lane queries merged into the concept queries.
 
