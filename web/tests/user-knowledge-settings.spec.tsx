@@ -1,50 +1,53 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderInPage, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import KnowledgeSettingsSection from "@/features/settings/sections/KnowledgeSettingsSection";
 import { resetLibraryProbeCache } from "@/features/settings/sections/library-availability";
+import {
+  SettingsAccessProvider,
+  useSettingsAccess,
+} from "@/features/settings/navigation/SettingsAccessProvider";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
 
-const api = vi.hoisted(() => ({ fetch: vi.fn() }));
+/** The server's answers about the library, by URL; the account is answered from ``account``. */
+const api = { fetch: vi.fn<(url: string) => Promise<Response>>() };
 
-vi.mock("@/lib/api", () => ({
-  apiUrl: (path: string) => path,
-  apiFetch: (...args: unknown[]) => api.fetch(...args),
-}));
-
-const access = vi.hoisted(() => ({
-  resolved: true,
-  hideAdminOnly: true,
+/** Who is signed in, as the server's auth status reports it. */
+const account = {
+  isAdmin: false,
   userId: null as string | null,
-}));
+};
 
-vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
-  useSettingsAccess: () => access,
-}));
+/** Like the settings page, show a tab only once the account is known. */
+function OnceAccountKnown({ children }: { children: ReactElement }) {
+  return useSettingsAccess().resolved ? children : null;
+}
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => ({
-    settingsLoading: false,
-  }),
-}));
+/** The section as the settings page shows it, under the real access provider. */
+const render = (ui: ReactElement) =>
+  renderInPage(
+    <SettingsAccessProvider>
+      <OnceAccountKnown>{ui}</OnceAccountKnown>
+    </SettingsAccessProvider>,
+  );
 
-const ok = {
-  ok: true,
-  status: 200,
-  json: async () => ({
+const ok = () =>
+  jsonResponse({
     features: [
       { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
     ],
-  }),
-};
+  });
 
-const documentParsingOk = {
-  ok: true,
-  status: 200,
-  json: async () => ({
+const refused = (status: number) => async () => new Response("", { status });
+
+const documentParsingOk = () =>
+  jsonResponse({
     engine: "text_only",
     engines: { text_only: {} },
     available_engines: [
@@ -57,17 +60,27 @@ const documentParsingOk = {
       },
     ],
     readiness: { text_only: { ready: true, reason: "", message: "" } },
-  }),
-};
+  });
 
 beforeEach(() => {
-  access.resolved = true;
-  access.hideAdminOnly = true;
-  access.userId = null;
+  account.isAdmin = false;
+  account.userId = null;
+  invalidateAuthStatusCache();
   resetLibraryProbeCache();
   api.fetch.mockReset();
+  stubFetch((request) => {
+    if (request.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        is_admin: account.isAdmin,
+        ...(account.userId ? { user_id: account.userId } : {}),
+      });
+    }
+    return api.fetch(request.url);
+  });
   api.fetch.mockImplementation(async (url: string) =>
-    url.includes("/document-parsing") ? documentParsingOk : ok,
+    url.includes("/document-parsing") ? documentParsingOk() : ok(),
   );
 });
 
@@ -86,7 +99,7 @@ describe("library storage row (student)", () => {
         String(call[0]).includes("/data/discover"),
       ).length;
 
-    access.userId = "account-a";
+    account.userId = "account-a";
     const first = render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 1.0 GB")).toBeTruthy();
     expect(discoverCalls()).toBe(1);
@@ -99,19 +112,16 @@ describe("library storage row (student)", () => {
     second.unmount();
 
     // A different account must never inherit the previous account's probe.
-    access.userId = "account-b";
+    account.userId = "account-b";
+    invalidateAuthStatusCache();
     api.fetch.mockImplementation(async (url: string) =>
       url.includes("/document-parsing")
-        ? documentParsingOk
-        : {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              features: [
-                { feature: "knowledge_bases", bytes: 2147483648, files: 5 },
-              ],
-            }),
-          },
+        ? documentParsingOk()
+        : jsonResponse({
+            features: [
+              { feature: "knowledge_bases", bytes: 2147483648, files: 5 },
+            ],
+          }),
     );
     render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 2.0 GB")).toBeTruthy();
@@ -119,7 +129,7 @@ describe("library storage row (student)", () => {
   });
 
   it("omits the row and shows the empty state on 403 (managed accounts)", async () => {
-    api.fetch.mockImplementation(async () => ({ ok: false, status: 403 }));
+    api.fetch.mockImplementation(refused(403));
     render(<KnowledgeSettingsSection />);
     expect(
       await screen.findByText("No library settings available."),
@@ -131,9 +141,9 @@ describe("library storage row (student)", () => {
 
   it("offers Retry on a 5xx and recovers when the retry succeeds", async () => {
     api.fetch
-      .mockImplementationOnce(async () => ({ ok: false, status: 503 }))
+      .mockImplementationOnce(refused(503))
       .mockImplementation(async (url: string) =>
-        url.includes("/document-parsing") ? documentParsingOk : ok,
+        url.includes("/document-parsing") ? documentParsingOk() : ok(),
       );
     render(<KnowledgeSettingsSection />);
     expect(
@@ -151,7 +161,7 @@ describe("library storage row (student)", () => {
         throw new Error("network down");
       })
       .mockImplementation(async (url: string) =>
-        url.includes("/document-parsing") ? documentParsingOk : ok,
+        url.includes("/document-parsing") ? documentParsingOk() : ok(),
       );
     render(<KnowledgeSettingsSection />);
     expect(
@@ -167,7 +177,7 @@ describe("library storage row (student)", () => {
 // group now; the Library tab is the same page for every role.
 describe("the Library tab is identical for admins", () => {
   beforeEach(() => {
-    access.hideAdminOnly = false;
+    account.isAdmin = true;
   });
 
   it("shows the storage row and no image-model or engine rows", async () => {
@@ -186,7 +196,7 @@ describe("the Library tab is identical for admins", () => {
   });
 
   it("hides behind the same empty state when discovery is closed", async () => {
-    api.fetch.mockImplementation(async () => ({ ok: false, status: 403 }));
+    api.fetch.mockImplementation(refused(403));
     render(<KnowledgeSettingsSection />);
     expect(
       await screen.findByText("No library settings available."),

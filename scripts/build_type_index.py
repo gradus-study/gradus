@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Label every chunk of one KB version once and store a type index.
 
-The index lives next to the tm_fts database at
+The index lives next to the fulltext_index database at
 ``<storage_dir>/type_index/<version>.json``; ``version`` binds the judge model
 and every chunk identity, so a rebuilt KB never reuses stale labels. A partial
 file is written after each batch and reused on the next run, so an interrupted
@@ -27,23 +27,23 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from deeptutor.services.rag.pipelines.cheap_first.chunk_types import (  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.chunk_types import (  # noqa: E402
     ChunkIdentity,
 )
-from deeptutor.services.rag.pipelines.cheap_first.config import (  # noqa: E402
-    CheapFirstConfig,
+from deeptutor.services.rag.pipelines.library_search.config import (  # noqa: E402
+    LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.cheap_first.intent import (  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.intent import (  # noqa: E402
     ChunkType,
     RetrievalIntent,
 )
-from deeptutor.services.rag.pipelines.cheap_first.type_index import (  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.type_index import (  # noqa: E402
     SCHEMA,
     index_path,
     index_version,
     read_chunk_rows,
 )
-from deeptutor.services.rag.pipelines.tm_fts import storage  # noqa: E402
 
 DEFAULT_MAX_COST = 0.30
 # With no known cost the spend ceiling cannot be checked, so a run
@@ -59,8 +59,8 @@ LABEL_INTENT = RetrievalIntent(
 class JevTypeLabeller:
     """Production labeller: one ``JevJudge.score`` call with type questions per batch."""
 
-    def __init__(self, config: CheapFirstConfig) -> None:
-        from deeptutor.services.rag.pipelines.cheap_first.judge import JevJudge
+    def __init__(self, config: LibrarySearchConfig) -> None:
+        from deeptutor.services.rag.pipelines.library_search.judge import JevJudge
 
         self.config = config
         self.judge = JevJudge(config)
@@ -277,10 +277,10 @@ def build_type_index(
 
 
 def _resolve_storage_dir(kb: str, kb_base_dir: str) -> Path | None:
-    from deeptutor.services.rag.index_probe import latest_published_tm_fts_version
+    from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
-    version = latest_published_tm_fts_version(resolve_kb_dir(kb_base_dir, kb))
+    version = latest_published_fulltext_index_version(resolve_kb_dir(kb_base_dir, kb))
     if version is None:
         return None
     return Path(str(version["storage_path"]))
@@ -321,9 +321,9 @@ def main(argv: list[str]) -> int:
         else _resolve_storage_dir(args.kb, args.kb_base_dir)
     )
     if storage_dir is None or not storage.database_path(storage_dir).is_file():
-        print("no tm_fts index found for the knowledge base", file=sys.stderr)
+        print("no full-text index found for the knowledge base", file=sys.stderr)
         return 3
-    config = CheapFirstConfig.from_env()
+    config = LibrarySearchConfig.from_env()
     if not config.is_configured():
         print("JEV URL or key environment variable is not set", file=sys.stderr)
         return 3

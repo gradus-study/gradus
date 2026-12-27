@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
+import re
 
 import pytest
+
 from tm.services.typesetter import RULES, typeset
 
 
@@ -264,7 +265,10 @@ def test_mixed_corpus_is_idempotent_and_preserves_command_names(source):
     twice = typeset(once.text)
     assert twice.text == once.text
     assert not any(count for rule, count in twice.counts.items() if rule != "skipped_ambiguous")
-    commands = lambda text: Counter(re.findall(r"\\[A-Za-z]+", text))
+
+    def commands(text):
+        return Counter(re.findall(r"\\[A-Za-z]+", text))
+
     assert commands(source) <= commands(once.text)
 
 

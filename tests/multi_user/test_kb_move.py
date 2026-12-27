@@ -32,7 +32,7 @@ def _make_kb(name: str, marker: bytes) -> None:
     manager.config = manager._load_config()
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         "description": "an atlas",
     }
@@ -226,7 +226,7 @@ def test_moved_away_name_cannot_be_registered_by_connected_providers(as_user, tm
         attempts = [
             lambda: manager.register_connected_entry("atlas", {"type": "obsidian"}),
             lambda: manager.register_obsidian_vault("atlas", str(tmp_path)),
-            lambda: manager.register_linked_kb("atlas", str(tmp_path), "cheap_first"),
+            lambda: manager.register_linked_kb("atlas", str(tmp_path), "library_search"),
             lambda: manager.register_lightrag_server_kb("atlas", "http://localhost:9621"),
             lambda: manager.register_marginnote4_kb("atlas"),
             lambda: manager.register_ima_kb("atlas", "", "", "remote-id"),
@@ -288,7 +288,7 @@ async def test_create_destination_overrides_library_scope(as_user, monkeypatch):
                 BackgroundTasks(),
                 name="new",
                 files=[],
-                rag_provider="cheap_first",
+                rag_provider="library_search",
                 rel_paths=[],
                 embedding_model="",
                 storage_workspace_id=destination,
@@ -327,7 +327,7 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
                 background,
                 name="atlas",
                 files=[UploadFile(file=BytesIO(b"grounded text"), filename="source.txt")],
-                rag_provider="cheap_first",
+                rag_provider="library_search",
                 rel_paths=[],
                 embedding_model="",
                 storage_workspace_id=destination,
@@ -374,7 +374,7 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
         seen = []
 
         class FakeAdder:
-            rag_provider = "tm_fts"
+            rag_provider = "library_search"
 
             def __init__(self, **_kwargs):
                 pass

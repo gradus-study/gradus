@@ -20,12 +20,14 @@ from .infra.journal import Journal
 from .infra.judge import JevClient
 from .infra.model_gateway import ModelGateway
 from .infra.registry import ModelRegistry
+
+# 每轮状态容器（`Pipe` 侧同名 property 转发；见 `tm/pipeline/context.py`）。
+from .pipeline.context import TeachingContext
 from .services.contract import ContractBuilder
 from .services.discipline import DisciplineResolver
 from .services.practice import MasterySnapshotView, PracticeCardPlanner
 from .services.required_prompts import RequiredPrompts, RequiredPromptsMissing
-# 每轮状态容器（`Pipe` 侧同名 property 转发；见 `tm/pipeline/context.py`）。
-from .pipeline.context import TeachingContext
+
 VERSION = "1.13.0"
 
 __all__ = ["Journal", "JevClient", "ModelRegistry", "ModelGateway",

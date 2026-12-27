@@ -6,19 +6,19 @@ import re
 from types import SimpleNamespace
 
 import httpx2
-import pytest
 from plans import is_plan, item, teaching_plan
+import pytest
 
 from tm.infra.model_gateway import ModelGateway
+from tm.infra.model_json import parse_json_object
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
-from tm.infra.model_json import parse_json_object
 from tm.services import dialogue_planner as dp
 from tm.services.calculation import InvalidProblem
 from tm.services.calculation.syntax import BINDERS, FUNCTIONS
 from tm.services.calculation.types import Evidence, Result
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.plan_drafting import SUBMIT, OUTLINE
+from tm.services.plan_drafting import OUTLINE, SUBMIT
 from tm.services.turn_support import valid_retrieval_request
 
 PROMPTS = PromptRegistry()

@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.rag.hybrid import search as hybrid
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import ExpandedQueries
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
 from tests.services.rag.long_attachment import CROSS_QUESTIONS, EN_FILLER, EN_PAGES
-from tests.services.rag.test_cheap_first_pipeline import _config
+from tests.services.rag.test_library_search_pipeline import _config
 
 FIRST_EN_PAGE = 15
 #: Pages that use the words of a subject without explaining it, ten for each page that does.
@@ -46,7 +46,7 @@ def lecture(tmp_path) -> Path:
         path = raw / f"page{number}.md"
         path.write_text(EN_FILLER.format(text), encoding="utf-8")
         paths.append(str(path))
-    assert asyncio.run(TmFtsPipeline(str(base)).initialize("notes", paths))
+    assert asyncio.run(FulltextIndex(str(base)).initialize("notes", paths))
     return base
 
 
@@ -63,7 +63,7 @@ def reached(base: Path, monkeypatch, *, with_keywords: bool) -> list[str]:
     for question, (page, keywords) in CROSS_QUESTIONS.items():
         ranked.clear()
         writer = Writer(keywords if with_keywords else "")
-        pipeline = CheapFirstPipeline(str(base), config=_config(), expander=writer)
+        pipeline = LibrarySearchPipeline(str(base), config=_config(), expander=writer)
         asyncio.run(pipeline.search_own_libraries(question, {"own": base / "notes"}, intent=None))
         if ranked and f"page{page - FIRST_EN_PAGE}.md" in ranked[0]:
             hits.append(question)

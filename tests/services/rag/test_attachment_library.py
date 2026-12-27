@@ -139,7 +139,7 @@ def library():
     (kb_dir / "metadata.json").write_text("{}")
     manager.register_knowledge_base("personal")
     manager.set_default("personal")
-    configure_library(manager, rag_provider="tm_fts")
+    configure_library(manager, rag_provider="library_search")
     return manager, kb_dir
 
 
@@ -367,7 +367,7 @@ def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library, monkeypa
 
     manager, kb_dir = library
     path = kb_dir / "metadata.json"
-    adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="tm_fts")
+    adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="library_search")
 
     class DuringIndexUpdate:
         @staticmethod
@@ -630,7 +630,7 @@ async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypat
         result = await move_kb_file(PERSONAL, MoveFilePayload(source=first, dest_folder=""))
         assert result == {"status": "ok", "path": "guide.txt"}
     else:
-        adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="tm_fts")
+        adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="library_search")
 
         class DuringIndexUpdate:
             @staticmethod

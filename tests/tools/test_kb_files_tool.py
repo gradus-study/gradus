@@ -26,7 +26,7 @@ from deeptutor.knowledge.manifest import (
 )
 from deeptutor.tools.builtin import BUILTIN_TOOL_NAMES, KbFilesTool
 
-_READY = {"rag_provider": "cheap_first", "status": "ready"}
+_READY = {"rag_provider": "library_search", "status": "ready"}
 
 
 def _kb(tmp_path: Path, *files: str) -> Path:

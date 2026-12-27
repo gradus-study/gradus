@@ -32,7 +32,7 @@ function library(overrides: Library = {}): Library {
     is_default: false,
     status: 'ready',
     statistics: {
-      rag_provider: 'cheap_first',
+      rag_provider: 'library_search',
       raw_documents: 2,
       active_signature: 'sig-2',
       index_versions: [
@@ -59,7 +59,7 @@ function serve(kb: Library) {
     }
     if (req.pathname === '/api/knowledge-bases/rag-providers') {
       return jsonResponse({
-        providers: [{ id: 'cheap_first', name: 'Text search', modes: [] }],
+        providers: [{ id: 'library_search', name: 'Text search', modes: [] }],
       })
     }
     if (req.pathname.endsWith('/files')) {

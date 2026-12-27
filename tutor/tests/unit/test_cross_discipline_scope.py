@@ -4,9 +4,10 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+
 import teaching_pipe
-from tm.infra.prompt_registry import PromptRegistry
 import tm
+from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import (
     BridgeOutcome,
     BridgeRetrievalFlow,

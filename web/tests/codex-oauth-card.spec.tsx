@@ -1,25 +1,18 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { CodexOAuthCard } from "@/components/settings/CodexOAuthCard";
 import type { CodexOAuthStatus } from "@/lib/codex-oauth";
 import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 
 initI18n("en");
 
-const settingsMock = vi.hoisted(() => ({
-  catalogEditable: false,
-  reloadSettings: vi.fn(async () => {}),
-}));
-
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => settingsMock,
-}));
-
-vi.mock("@/lib/llm-options", () => ({
-  invalidateLLMOptionsCache: vi.fn(),
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
 function makeStatus(
@@ -62,11 +55,14 @@ function setHostname(hostname: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  settingsMock.catalogEditable = false;
   currentStatus = makeStatus();
   setHostname("localhost");
 
   ({ calls } = stubFetch((req) => {
+    // A learner's settings: the shared model catalog is not theirs to edit.
+    if (req.pathname === "/api/settings" && req.method === "GET") {
+      return jsonResponse({ ui: { theme: "light", language: "en" } });
+    }
     if (req.pathname.endsWith("/providers/openai-codex/oauth/status")) {
       return jsonResponse(currentStatus);
     }
@@ -149,7 +145,7 @@ describe("CodexOAuthCard", () => {
       .spyOn(window, "open")
       .mockReturnValue(popup as unknown as Window);
 
-    render(<CodexOAuthCard />);
+    await renderWithSettings(<CodexOAuthCard />, calls);
     const signIn = await screen.findByRole("button", {
       name: "Sign in with Codex",
     });
@@ -171,7 +167,7 @@ describe("CodexOAuthCard", () => {
     setHostname("codex.example.com");
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
 
-    render(<CodexOAuthCard />);
+    await renderWithSettings(<CodexOAuthCard />, calls);
     const signIn = await screen.findByRole("button", {
       name: "Sign in with Codex",
     });
@@ -220,7 +216,7 @@ describe("CodexOAuthCard", () => {
       ],
     });
 
-    render(<CodexOAuthCard />);
+    await renderWithSettings(<CodexOAuthCard />, calls);
     const select = (await screen.findByLabelText(
       "GPT-5.6 Sol",
     )) as HTMLSelectElement;

@@ -55,19 +55,19 @@ Interface contract (names and signatures):
        "Figs."                 -> matched before "Fig."
    Body references (figure_labels / figure_references) use the same parser.
 
-3. deeptutor/services/rag/pipelines/cheap_first/figures.py, FigureCandidate (existing):
+3. deeptutor/services/rag/pipelines/library_search/figures.py, FigureCandidate (existing):
        new field  weak_candidate: bool = False
        sort_key puts weak_candidate=True after every non-weak candidate (first key element).
 """
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Sequence
+import importlib
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidate
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidate
 from deeptutor.services.rag.source_visuals import figure_labels, figure_references
 from deeptutor.services.rag.tm_blocks.models import TmBlock, TmPage
 

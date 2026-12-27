@@ -10,8 +10,8 @@ import pytest
 from deeptutor.services.rag.hybrid import index as dense
 from deeptutor.services.rag.hybrid.client import HybridUnavailable, normalized
 from deeptutor.services.rag.hybrid.numpy_dense import NumpySQ8
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 
 
 class FakeEmbed:

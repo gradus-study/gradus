@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     FINE_PROMPT_LIMIT,
     MAIN_DISCIPLINES,
     TRACE_REASON_CHARS,
@@ -68,7 +68,7 @@ def test_load_book_labels_reads_doc_meta(tmp_path):
 
 
 def test_additional_pairs_scope_counts_prompts_and_fixed_course(tmp_path):
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     meta = {
         "intro.pdf": {
@@ -186,7 +186,7 @@ def test_catalog_selects_books_by_main_or_fine_label():
 
 
 def test_one_label_group_is_usable_when_given_decided():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     single = ScopeCatalog({"guide.pdf": BookLabels.of("guide.pdf", {"discipline": "engineering"})})
     assert not single.usable()
@@ -453,7 +453,7 @@ def test_without_a_hint_round_one_mains_are_frozen_for_later_rounds():
 
 
 def test_given_discipline_pins_the_course_through_later_rounds_and_legacy_hint_is_ignored():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     hint_board = ScopeBoard(_catalog(), {"course_discipline": "physics"})
     hint_board.begin_round(1, ["en"])
@@ -495,7 +495,7 @@ def _cross_catalog() -> ScopeCatalog:
 
 
 def test_given_main_with_zero_extra_mains_keeps_only_given():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "course"})
@@ -508,7 +508,7 @@ def test_given_main_with_zero_extra_mains_keeps_only_given():
 
 
 def test_given_main_with_one_valid_extra_main_and_reason_is_adopted():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "jev"})
@@ -531,7 +531,7 @@ def test_given_main_with_one_valid_extra_main_and_reason_is_adopted():
 
 
 def test_given_main_truncates_more_than_one_extra_main_to_first():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "keyword"})
@@ -552,7 +552,7 @@ def test_given_main_truncates_more_than_one_extra_main_to_first():
 
 
 def test_given_main_rejects_extra_main_when_reason_is_empty():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "course"})
@@ -565,7 +565,7 @@ def test_given_main_rejects_extra_main_when_reason_is_empty():
 
 
 def test_given_main_filters_fine_labels_outside_adopted_mains():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "course"})
@@ -583,7 +583,7 @@ def test_given_main_filters_fine_labels_outside_adopted_mains():
 
 
 def test_dual_lane_cross_discipline_union_caps_at_two_and_strips_dropped_fine():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "course"})
@@ -600,7 +600,7 @@ def test_dual_lane_cross_discipline_union_caps_at_two_and_strips_dropped_fine():
 
 
 def test_dual_lane_cross_discipline_union_is_order_independent():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     zh_scope = LaneScope(("math", "physics"), ("ode", "mechanics"), "needs physics")
     en_scope = LaneScope(("math", "cs"), ("ode", "algorithms"), "needs cs")
@@ -624,7 +624,7 @@ def test_dual_lane_cross_discipline_union_is_order_independent():
 
 
 def test_multi_round_switching_extra_main_updates_final_scope_and_course_mains():
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import GivenDiscipline
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import GivenDiscipline
 
     board = ScopeBoard(
         _cross_catalog(), given=GivenDiscipline.of({"main": "math", "source": "course"})

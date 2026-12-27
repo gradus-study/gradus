@@ -30,14 +30,14 @@ def records(tmp_path):
     source.write_text("invented notes")
     path = kb / "metadata.json"
     path.write_text('{"adders": {"notes.txt": "student"}}')
-    set_provider(tmp_path, "tm_fts")
+    set_provider(tmp_path, "library_search")
     return SimpleNamespace(
         kb=kb,
         path=path,
         source=source,
         manager=KnowledgeBaseManager(str(tmp_path)),
-        adder=documents.DocumentAdder("kb", str(tmp_path), rag_provider="tm_fts"),
-        initializer=KnowledgeBaseInitializer("kb", str(tmp_path), rag_provider="tm_fts"),
+        adder=documents.DocumentAdder("kb", str(tmp_path), rag_provider="library_search"),
+        initializer=KnowledgeBaseInitializer("kb", str(tmp_path), rag_provider="library_search"),
     )
 
 
@@ -73,11 +73,11 @@ def invoke(entry, records, monkeypatch):
     r = records
     calls = {
         "read": lambda: documents._read_metadata(r.path),
-        "write": lambda: documents._write_metadata(r.path, {"rag_provider": "tm_fts"}),
+        "write": lambda: documents._write_metadata(r.path, {"rag_provider": "library_search"}),
         "remove": lambda: documents.remove_raw_document(r.kb, r.source),
         "hash": lambda: r.adder._record_successful_hash(r.source),
         "update": lambda: r.adder.update_metadata(1),
-        "provider": lambda: r.initializer._update_metadata_with_provider("tm_fts"),
+        "provider": lambda: r.initializer._update_metadata_with_provider("library_search"),
         "attachment": lambda: attachment_library._metadata(r.kb),
         "link": lambda: r.manager.link_folder("kb", str(r.source.parent)),
         "unlink": lambda: r.manager.unlink_folder("kb", "folder"),
@@ -85,7 +85,7 @@ def invoke(entry, records, monkeypatch):
         "github_add": lambda: r.manager.add_github_source("kb", "owner/repo"),
         "github_remove": lambda: r.manager.remove_github_source("kb", "source"),
         "github_state": lambda: r.manager.update_github_source_state("kb", "source", enabled=False),
-        "ocr_absent": lambda: KbOps(SimpleNamespace(kb_dir=r.kb), "tm_fts").remove_raw(
+        "ocr_absent": lambda: KbOps(SimpleNamespace(kb_dir=r.kb), "library_search").remove_raw(
             "missing.txt"
         ),
     }
@@ -205,7 +205,7 @@ def test_github_source_listing_skips_unreadable_library(records, caplog):
     (healthy / "metadata.json").write_text(
         json.dumps({"github_sources": [{"repo": "healthy/repo"}]})
     )
-    set_provider(records.kb.parent, "tm_fts", "kb", "healthy")
+    set_provider(records.kb.parent, "library_search", "kb", "healthy")
 
     assert records.manager.get_all_github_sources() == [("healthy", {"repo": "healthy/repo"})]
     assert "kb" in caplog.text

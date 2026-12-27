@@ -14,9 +14,9 @@ verbatim through the outer close; fenced and indented code stays opaque.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import re
-from collections.abc import Callable
 
 #: List item markers at a line start (several when items nest on one line). The content
 #: column after them is the container indent that fences and indented code are measured

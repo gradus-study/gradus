@@ -237,7 +237,7 @@ async def test_read_note_with_date_frontmatter(tmp_path: Path) -> None:
 def test_exclusive_compose_drops_builtins_but_keeps_coexisting_rag() -> None:
     # Issue #650: an exclusive capability drops chat built-ins / composer
     # toggles, but the KB built-ins coexist when has_kb is set — co-selected
-    # CheapFirst KBs the capability does not own stay searchable, enumerable,
+    # LibrarySearch KBs the capability does not own stay searchable, enumerable,
     # and frontier-expandable. Other flags (code/memory) stay dropped.
     composed = compose_enabled_tools(
         registry=get_tool_registry(),
@@ -291,7 +291,7 @@ def test_registry_flags_obsidian_turn_as_exclusive(monkeypatch, tmp_path: Path) 
 
 
 def test_owned_kbs_reports_only_vault_refs(monkeypatch, tmp_path: Path) -> None:
-    # Issue #650: the capability owns only the vault; a co-selected CheapFirst KB
+    # Issue #650: the capability owns only the vault; a co-selected LibrarySearch KB
     # must NOT be reported as owned (so it keeps its rag surface).
     _bind(monkeypatch, str(tmp_path))  # only "myvault" resolves as obsidian
     cap = ObsidianCapability()

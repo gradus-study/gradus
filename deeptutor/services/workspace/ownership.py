@@ -486,6 +486,29 @@ def link_reaches_foreign(
     return foreign.link_overlaps(folder)
 
 
+def account_folders(account_root: Path, account_id: str) -> tuple[list[Path], list[Path]]:
+    """Where a deleted account's own content lies in shared folders, and folders it chose elsewhere.
+
+    Folders it chose are listed while they exist. Raises OSError if its registrations are unknown.
+    """
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    registry = _account_registry(account_root, account_id, fresh=True)
+    if registry is None:
+        raise OSError("The workspace registrations cannot be read")
+    deployment = get_content_workspace_service()._deployment_root()
+    shared = {folder.resolve() for folder in (*registry.shared, deployment) if folder is not None}
+    own = [shared_content_root(folder, account_id) for folder in sorted(shared)]
+    inside = [account_root.resolve(), *own]
+    chosen = {claim.path.resolve() for claim in registry.claims} - shared
+    elsewhere = [
+        path
+        for path in sorted(chosen)
+        if path.exists() and not any(_named_below(path, folder) for folder in inside)
+    ]
+    return own, elsewhere
+
+
 @contextmanager
 def registration_lock() -> Iterator[None]:
     """Let one ordinary account at a time check a folder and register it."""

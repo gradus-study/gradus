@@ -76,7 +76,7 @@ def test_kb_ops_hashes_keeps_records_the_read_side_leaves_out(tmp_path):
     (kb / "metadata.json").write_text(json.dumps({"file_hashes": {".ocr-replace/x/a.pdf": "c" * 64, "gone.pdf": "d" * 64}}))
     job = ingest.IngestJob(kb_id="kb1", kb_base=tmp_path / "kbs", raw_name="a.pdf", sha256=sha(a), source_pdf=a,
                            ocr_pages_path=tmp_path / "x.json", tags=[], discipline="", source_kind="upload", upload_refs=[], owner="test-admin")
-    got = steps_mod.KbOps(job, "tm_fts").hashes()
+    got = steps_mod.KbOps(job, "library_search").hashes()
     assert got == {".ocr-replace/x/a.pdf": "c" * 64, "gone.pdf": "d" * 64, "a.pdf": sha(a)}
 
 

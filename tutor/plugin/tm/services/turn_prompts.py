@@ -6,9 +6,9 @@ belongs to prompt assets so inventory and golden checks cover the call.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from copy import deepcopy
+import json
 from typing import Any
 
 from ..infra.prompt_registry import PromptRegistry

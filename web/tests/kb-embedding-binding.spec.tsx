@@ -85,7 +85,7 @@ it("lists affected knowledge bases and explains that deletion preserves their da
 it("sends model IDs on create and re-indexes without a body", async () => {
   await createKnowledgeBase({
     name: "notes",
-    provider: "cheap_first",
+    provider: "library_search",
     files: [],
     embeddingModel: a,
   });

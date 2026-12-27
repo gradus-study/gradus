@@ -14,14 +14,19 @@ chunk ids and a display title. The pipe hands the rows to the service through it
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import re
-from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from .citation_format import (_int_page, book_display_name, citation_style, format_reference,
-                              src_segment_name)
+from .citation_format import (
+    _int_page,
+    book_display_name,
+    citation_style,
+    format_reference,
+    src_segment_name,
+)
 from .presentation import answer_english, directive, localize_locator
 from .source_identity import reference_label
 

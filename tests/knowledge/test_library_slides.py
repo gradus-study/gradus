@@ -27,9 +27,9 @@ from deeptutor.knowledge.textless import textless_files
 from deeptutor.services import office_preview
 from deeptutor.services.kb_catalog.books import IndexPageLengths
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.cheap_first.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.tm_fts import pipeline
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline
 from deeptutor.services.rag.source_pages import page_catalog
 from deeptutor.utils.document_extractor import (
     DocumentReaderBusyError,
@@ -83,7 +83,7 @@ def slide_pdf(*slides: str) -> bytes:
 def hits(library: Library, query: str) -> list[tuple[str, int]]:
     with account_context("bob"):
         result = asyncio.run(
-            get_pipeline("cheap_first", kb_base_dir=str(library.base)).search(query, NAME)
+            get_pipeline("library_search", kb_base_dir=str(library.base)).search(query, NAME)
         )
     assert not result.get("needs_reindex"), result.get("error_type")
     return [(row["document_key"], row["page"]) for row in result["sources"]]

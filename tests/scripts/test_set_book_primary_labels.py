@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     BookLabels,
     LaneScope,
     ScopeCatalog,

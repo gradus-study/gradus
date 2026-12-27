@@ -15,7 +15,7 @@ from pathlib import Path
 import shutil
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 
 def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
@@ -27,7 +27,7 @@ def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
         "connected": {"type": "obsidian", "external_path": "/unused-fixture"},
     })
     manager._save_config()
-    seed_ready_cheap_first_version(tmp_path / "discovered")
+    seed_ready_library_search_version(tmp_path / "discovered")
     # Probing the ready FTS index opens SQLite, which may add its own -shm/-wal
     # sidecars; the check is that discovery writes no KB files of its own.
     def snapshot():

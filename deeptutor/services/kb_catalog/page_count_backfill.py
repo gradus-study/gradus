@@ -413,7 +413,7 @@ class PageCountBackfill:
         count = index_counts.for_document(document_key, source_digest)
         if count is not None:
             return count
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -472,22 +472,22 @@ class PageCountBackfill:
         """The ready index's storage directory and its ``document_key -> signature`` map."""
         try:
             from deeptutor.services.rag.index_probe import (
-                latest_published_tm_fts_version,
+                latest_published_fulltext_index_version,
                 latest_ready_provider_version,
             )
-            from deeptutor.services.rag.pipelines.tm_fts.storage import (
+            from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
                 read_parse_signatures,
             )
 
             ready = (
-                latest_ready_provider_version(kb_dir, "cheap_first", immutable=True)
+                latest_ready_provider_version(kb_dir, "library_search", immutable=True)
                 if immutable
-                else latest_ready_provider_version(kb_dir, "cheap_first")
+                else latest_ready_provider_version(kb_dir, "library_search")
             )
             version = ready or (
-                latest_published_tm_fts_version(kb_dir, immutable=True)
+                latest_published_fulltext_index_version(kb_dir, immutable=True)
                 if immutable
-                else latest_published_tm_fts_version(kb_dir)
+                else latest_published_fulltext_index_version(kb_dir)
             )
             if version is None:
                 return None, {}

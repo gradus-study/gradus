@@ -91,7 +91,7 @@ function sourceIndexPageNumber(value: unknown): number | null {
  *
  * A chunk id names the passage within its document and survives a re-read
  * whose score or content changed. Without one, the sorted block ids name a
- * `tm_fts` chunk, and the opening of the passage separates chunks that share
+ * `fulltext_index` chunk, and the opening of the passage separates chunks that share
  * a page. Web rows fall back to their URL; only a row with none of those uses
  * a projection of its stable fields. Two rows inside one event are not
  * deduplicated: that event listed them twice.
@@ -118,7 +118,7 @@ function sourceIdentity(row: unknown): string | null {
     if (blockIds.length > 0) {
       return `blocks:${scope}:${page}:${blockIds.join("\u0000")}`;
     }
-    // `tm_fts` rows carry `snippet` rather than `content`; either is the
+    // `fulltext_index` rows carry `snippet` rather than `content`; either is the
     // passage whose opening separates chunks that share a page.
     const passage =
       sourceText(source.content) ||

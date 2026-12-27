@@ -612,7 +612,7 @@ class TestTopicMetadata:
                 source_id="kb-1",
                 label="Course KB",
                 position=1,
-                metadata={"engine": "cheap_first"},
+                metadata={"engine": "library_search"},
             ),
         ]
 
@@ -626,7 +626,7 @@ class TestTopicMetadata:
             TopicSourceKind.BOOK,
             TopicSourceKind.KNOWLEDGE_BASE,
         ]
-        assert topic.sources[1].metadata == {"engine": "cheap_first"}
+        assert topic.sources[1].metadata == {"engine": "library_search"}
         assert store.list_events("path-1")[-1].event_type == "topic.updated"
 
     def test_existing_path_gets_stable_synthesized_topic_metadata(self, store):

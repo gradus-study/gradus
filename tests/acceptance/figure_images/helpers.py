@@ -19,7 +19,7 @@ from typing import Any
 
 from PIL import Image
 
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidate, FigureChoice
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidate, FigureChoice
 from tests.adapters.test_tm_retrieval_endpoint import (  # noqa: F401 - autouse fixture
     NOW,
     SECRET,

@@ -1,12 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
 import GeneralSettingsSection from "@/features/settings/sections/GeneralSettingsSection";
 import { RESPONSE_LANGUAGE_OPTIONS } from "@/features/settings/store";
-import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 
 initI18n("en");
 
@@ -19,62 +20,40 @@ vi.mock("next/dynamic", () => ({
   },
 }));
 
-const uiState = vi.hoisted(() => ({
-  language: "en" as const,
-  responseLanguage: "en" as const,
-  codeBlockTheme: "oneDark" as const,
-  codeBlockShowLineNumbers: false,
-  codeBlockWrapLongLines: false,
-  updateLanguage: vi.fn(async () => {}),
-  updateResponseLanguage: vi.fn(async () => {}),
-  updateCodeBlockTheme: vi.fn(async () => {}),
-  updateCodeBlockShowLineNumbers: vi.fn(async () => {}),
-  updateCodeBlockWrapLongLines: vi.fn(async () => {}),
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
-vi.mock("@/features/settings/store", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/features/settings/store")>();
-  return {
-    ...actual,
-    useUiSettings: () => ({
-      language: uiState.language,
-      responseLanguage: uiState.responseLanguage,
-      contentFontScale: 100,
-      contentLineSpacing: "normal" as const,
-      updateLanguage: uiState.updateLanguage,
-      updateResponseLanguage: uiState.updateResponseLanguage,
-      updateContentFontScale: vi.fn(async () => {}),
-      updateContentLineSpacing: vi.fn(async () => {}),
-      resetLearningText: vi.fn(async () => {}),
-      codeBlockTheme: uiState.codeBlockTheme,
-      codeBlockShowLineNumbers: uiState.codeBlockShowLineNumbers,
-      codeBlockWrapLongLines: uiState.codeBlockWrapLongLines,
-      updateCodeBlockTheme: uiState.updateCodeBlockTheme,
-      updateCodeBlockShowLineNumbers: uiState.updateCodeBlockShowLineNumbers,
-      updateCodeBlockWrapLongLines: uiState.updateCodeBlockWrapLongLines,
-    }),
-  };
-});
+let calls: RecordedFetch[];
+/** What the page saved to the account's UI settings, one patch per request. */
+const savedPatches = () =>
+  calls
+    .filter((call) => call.pathname === "/api/settings/ui" && call.method === "PUT")
+    .map((call) => call.json());
 
 beforeEach(() => {
-  vi.clearAllMocks();
   previewProps.raw = "";
-  uiState.codeBlockShowLineNumbers = false;
-  uiState.codeBlockWrapLongLines = false;
-  stubFetch(() => jsonResponse({ ui: { chat_response_timeout: 120 } }));
+  localStorage.clear();
+  ({ calls } = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      return jsonResponse({ ui: { theme: "light", language: "en", response_language: "en" } });
+    }
+    if (request.pathname === "/api/settings/ui" && request.method === "PUT") {
+      return jsonResponse(request.json());
+    }
+    return jsonResponse({ ui: { chat_response_timeout: 120 } });
+  }));
 });
 
 describe("Appearance and General settings sections", () => {
   it("keeps language controls on General with all response-language options, not on Appearance", async () => {
-    const { unmount } = render(<AppearanceSettingsSection />);
+    const { unmount } = await renderWithSettings(<AppearanceSettingsSection />, calls);
     expect(screen.queryByRole("heading", { name: "Language" })).toBeNull();
     expect(screen.queryByLabelText("Model output language")).toBeNull();
     unmount();
 
-    await act(async () => {
-      render(<GeneralSettingsSection />);
-    });
+    await renderWithSettings(<GeneralSettingsSection />, calls);
     expect(screen.getByRole("heading", { name: "Language" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Theme" })).toBeNull();
 
@@ -91,16 +70,18 @@ describe("Appearance and General settings sections", () => {
         target: { value: RESPONSE_LANGUAGE_OPTIONS[1].value },
       });
     });
-    expect(uiState.updateResponseLanguage).toHaveBeenCalledWith(
-      RESPONSE_LANGUAGE_OPTIONS[1].value,
+    await waitFor(() =>
+      expect(savedPatches()).toEqual([
+        { response_language: RESPONSE_LANGUAGE_OPTIONS[1].value },
+      ]),
     );
   });
 
   it("renders Code blocks after Theme, reflects context switches, and previews a 120+ char line", async () => {
-    uiState.codeBlockShowLineNumbers = true;
-    uiState.codeBlockWrapLongLines = false;
-
-    render(<AppearanceSettingsSection />);
+    await renderWithSettings(<AppearanceSettingsSection />, calls, {
+      codeBlockShowLineNumbers: true,
+      codeBlockWrapLongLines: false,
+    });
 
     const themeHeading = screen.getByRole("heading", { name: "Theme" });
     const codeBlocksHeading = screen.getByRole("heading", {
@@ -122,8 +103,14 @@ describe("Appearance and General settings sections", () => {
       fireEvent.click(switches[0]);
       fireEvent.click(switches[1]);
     });
-    expect(uiState.updateCodeBlockShowLineNumbers).toHaveBeenCalledWith(false);
-    expect(uiState.updateCodeBlockWrapLongLines).toHaveBeenCalledWith(true);
+    await waitFor(() =>
+      expect(savedPatches()).toEqual(
+        expect.arrayContaining([
+          { code_block_show_line_numbers: false },
+          { code_block_wrap_long_lines: true },
+        ]),
+      ),
+    );
 
     expect(
       previewProps.raw.split("\n").some((line) => line.length >= 120),

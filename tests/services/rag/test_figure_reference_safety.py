@@ -7,7 +7,7 @@ import re
 from types import SimpleNamespace
 
 from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
-from deeptutor.services.rag.pipelines.cheap_first.figure_vision import (
+from deeptutor.services.rag.pipelines.library_search.figure_vision import (
     FigureVisionAsset,
     FigureVisionRequestBuilder,
 )

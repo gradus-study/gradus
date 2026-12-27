@@ -29,8 +29,8 @@ from .learning_record import TmLearningRecordService
 from .retrieval_grant import RetrievalGrantVerifier
 from .retrieval_search_v5_contract import RetrievalSearchV5Request
 from .retrieval_service import (
-    CheapFirstKbSearcher,
     FigureRetrievalRequest,
+    LibrarySearchKbSearcher,
     RetrievalHttpError,
     TmRetrievalService,
     VisualAssetFigureImageSource,
@@ -294,7 +294,7 @@ class TmRetrievalMount:
         verifier = RetrievalGrantVerifier(settings.secret)
         service = TmRetrievalService(
             verifier,
-            CheapFirstKbSearcher(),
+            LibrarySearchKbSearcher(),
             time.time,
             figure_image_source=VisualAssetFigureImageSource(),
         )

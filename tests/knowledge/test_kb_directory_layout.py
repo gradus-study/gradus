@@ -16,7 +16,7 @@ def test_initializer_creates_raw_only_source_layout(tmp_path: Path) -> None:
 
     kb_dir = tmp_path / "demo"
     assert (kb_dir / "raw").exists()
-    assert not (kb_dir / "cheap_first_storage").exists()
+    assert not (kb_dir / "library_search_storage").exists()
     assert not (kb_dir / "index_versions").exists()
     assert not (kb_dir / "images").exists()
     assert not (kb_dir / "content_list").exists()
@@ -39,7 +39,7 @@ def test_document_adder_does_not_create_compatibility_dirs(tmp_path: Path) -> No
 
     assert (kb_dir / "raw").exists()
     assert (kb_dir / "version-1").exists()
-    assert not (kb_dir / "cheap_first_storage").exists()
+    assert not (kb_dir / "library_search_storage").exists()
     assert not (kb_dir / "index_versions").exists()
     assert not (kb_dir / "images").exists()
     assert not (kb_dir / "content_list").exists()

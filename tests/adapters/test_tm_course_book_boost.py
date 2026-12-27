@@ -28,7 +28,7 @@ from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
 from deeptutor.learning.course_store import BindingDraft, CourseStore
 from deeptutor.learning.storage import LearningStore
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.intent import RetrievalIntent
+from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 
 SECRET = "synthetic-course-book-secret-0123456789"
 TOKEN = "synthetic-course-book-token-0123456789"
@@ -40,7 +40,7 @@ OTHER_DOC = "outside-reading.md"
 
 @pytest.fixture(autouse=True)
 def purpose_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    config = {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+    config = {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
     (tmp_path / "kb_config.json").write_text(json.dumps(config), encoding="utf-8")
     resource = KnowledgeResource(
         id="admin:kb:kb-a",
@@ -58,7 +58,7 @@ def purpose_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 class StubSearcher(KbSearchPort):
     def __init__(self, sources: list[dict[str, Any]]) -> None:
         self.result = {
-            "provider": "cheap_first",
+            "provider": "library_search",
             "sources": sources,
             "retrieval": {"degraded": False, "warnings": [], "qgate": {"status": "passed"}},
         }
@@ -608,7 +608,7 @@ def test_a_web_final_is_never_reordered() -> None:
         classify_kb_search,
         finalize_search_response,
     )
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 
     sources = [
         {

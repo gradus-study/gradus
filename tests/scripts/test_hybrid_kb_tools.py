@@ -45,7 +45,7 @@ def test_cli_rejects_unsafe_targets_without_building(tmp_path, monkeypatch, over
     monkeypatch.setattr(cli, "resolve_kb_dir", lambda *args: tmp_path)
     monkeypatch.setattr(
         cli,
-        "latest_published_tm_fts_version",
+        "latest_published_fulltext_index_version",
         lambda *args: {
             "storage_path": str(tmp_path / "v1"),
             "ready": True,
@@ -64,7 +64,7 @@ def test_cli_explicit_version_and_local_key_env(tmp_path, monkeypatch, capsys):
     from deeptutor.services.rag import index_probe
 
     monkeypatch.setattr(cli, "resolve_kb_dir", lambda *args: tmp_path)
-    monkeypatch.setattr(cli, "latest_published_tm_fts_version", lambda *args: None)
+    monkeypatch.setattr(cli, "latest_published_fulltext_index_version", lambda *args: None)
     monkeypatch.setattr(
         index_probe, "inspect_provider_index", lambda *args: SimpleNamespace(ready=True)
     )

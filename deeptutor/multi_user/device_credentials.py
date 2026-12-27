@@ -332,11 +332,30 @@ def revoke_device_credentials_for_user(
     return changed
 
 
+def delete_device_credentials_for_user(user_id: str) -> None:
+    """Remove every device credential of an account, revoked ones included.
+
+    Raises when the store cannot be read, instead of taking it for empty like the other readers.
+    """
+    with _DEVICE_WRITE_LOCK:
+        try:
+            stored = json.loads(DEVICE_CREDENTIALS_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        if not isinstance(stored, list):
+            raise ValueError("The device credentials are damaged")
+        # What is not valid stays as it is, unless it belongs to the account.
+        kept = [r for r in stored if not (isinstance(r, dict) and r.get("user_id") == user_id)]
+        if len(kept) < len(stored):
+            _write_records(kept)
+
+
 __all__ = [
     "DEVICE_CREDENTIALS_FILE",
     "HEARTBEAT_TIMEOUT_SECONDS",
     "MAX_PIN_ATTEMPTS",
     "PIN_LOCKOUT_SECONDS",
+    "delete_device_credentials_for_user",
     "heartbeat_device_credential",
     "list_device_credentials",
     "revoke_device_credential",

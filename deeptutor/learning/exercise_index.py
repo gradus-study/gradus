@@ -2620,8 +2620,8 @@ class BookTextReader(Protocol):
     def fingerprint(self, kb_name: str, document_key: str) -> str | None: ...
 
 
-class TmFtsBookText:
-    """Production reader over a library's published ``tm_fts`` index and its chapter tree (read-only).
+class FulltextIndexBookText:
+    """Production reader over a library's published ``fulltext_index`` index and its chapter tree (read-only).
 
     The libraries are the administrator's (question sources bind administrator books). The fingerprint is the
     document's source digest plus the parser signature of the OCR run, so a re-OCR of the same file changes it.
@@ -2636,14 +2636,14 @@ class TmFtsBookText:
         return SimpleNamespace(name=kb_dir.name, base_dir=kb_dir.parent)
 
     def _database(self, resource: Any) -> tuple[Any, Any]:
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-        from deeptutor.services.rag.pipelines.tm_fts import storage
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         _root, storage_dir, _cache = TreeCatalogBuilder._paths(resource)
         return storage_dir, storage.database_path(storage_dir)
 
     def fingerprint(self, kb_name: str, document_key: str) -> str | None:
-        from deeptutor.services.rag.pipelines.tm_fts import storage
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         storage_dir, database = self._database(self._resource(kb_name))
         connection = storage.connect_database(database, read_only=True)
@@ -2671,8 +2671,8 @@ class TmFtsBookText:
         return f"{digest}:{signature}"
 
     def read(self, kb_name: str, document_key: str) -> BookText | None:
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-        from deeptutor.services.rag.pipelines.tm_fts import storage
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         fingerprint = self.fingerprint(kb_name, document_key)
         if fingerprint is None:
@@ -3118,7 +3118,7 @@ class ExerciseIndexJobs:
             jev = None
         return ExerciseIndexBuilder(
             store=QuestionBankStore(),
-            books=TmFtsBookText(),
+            books=FulltextIndexBookText(),
             writer=TaskModelRuleWriter(),
             jev=jev,
             jev_model=fill_blank_jev.model_name(),
@@ -3159,5 +3159,5 @@ __all__ = [
     "SafePattern",
     "SampleLocator",
     "TaskModelRuleWriter",
-    "TmFtsBookText",
+    "FulltextIndexBookText",
 ]

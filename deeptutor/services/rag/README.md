@@ -4,7 +4,7 @@
 
 | 位置 | 内容 |
 |---|---|
-| `pipelines/` | 各种检索实现；讲解用 `tm_fts` 建的索引，由 `cheap_first` 查 |
+| `pipelines/` | 各种检索实现；讲解用的是资料库检索 `library_search`，它按页建的全文索引在 `library_search/fulltext_index/` |
 | `hybrid/` | 关键词加语义的召回和精排，见 [README](hybrid/README.md) |
 | `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
 | `attachment*.py` | 对话附件 |

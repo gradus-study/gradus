@@ -12,7 +12,7 @@ import pytest
 
 from deeptutor.learning.prompts import LearningPrompts
 from deeptutor.services.prompt.manager import PromptManager, PromptPackError
-from deeptutor.services.rag.pipelines.cheap_first.prompt_pack import CheapFirstPrompts
+from deeptutor.services.rag.pipelines.library_search.prompt_pack import LibrarySearchPrompts
 
 
 def test_module_pack_always_loads_english_regardless_of_language(tmp_path: Path) -> None:
@@ -50,17 +50,17 @@ def test_learning_pack_missing_section_and_key_are_errors() -> None:
         LearningPrompts.text(("semantic_assessment_judge", "missing"))
 
 
-def test_cheap_first_missing_section_key_and_mapping_are_errors() -> None:
+def test_library_search_missing_section_key_and_mapping_are_errors() -> None:
     with pytest.raises(KeyError, match="not_a_call"):
-        CheapFirstPrompts.section("not_a_call")
+        LibrarySearchPrompts.section("not_a_call")
     with pytest.raises(KeyError, match="judge_type.missing"):
-        CheapFirstPrompts.text("judge_type", "missing")
+        LibrarySearchPrompts.text("judge_type", "missing")
     with pytest.raises(KeyError, match="judge_type.missing"):
-        CheapFirstPrompts.mapping("judge_type", "missing")
+        LibrarySearchPrompts.mapping("judge_type", "missing")
 
 
 def test_judge_type_missing_a_protocol_label_raises(monkeypatch) -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.judge import TypeQuestionBuilder
+    from deeptutor.services.rag.pipelines.library_search.judge import TypeQuestionBuilder
 
     incomplete = {
         "judge_type": {
@@ -68,7 +68,7 @@ def test_judge_type_missing_a_protocol_label_raises(monkeypatch) -> None:
             "descriptions": {"definition": "definition text"},
         }
     }
-    monkeypatch.setattr(CheapFirstPrompts, "pack", classmethod(lambda cls: incomplete))
+    monkeypatch.setattr(LibrarySearchPrompts, "pack", classmethod(lambda cls: incomplete))
 
     with pytest.raises(KeyError, match="judge_type.descriptions.theorem_statement"):
         TypeQuestionBuilder().build([1])
@@ -101,7 +101,7 @@ def test_gradus_modules_do_not_read_a_pack_while_importing() -> None:
             import deeptutor.learning.semantic_assessment
             import deeptutor.services.jev.client
             import deeptutor.services.jev.prompt_pack
-            import deeptutor.services.rag.pipelines.cheap_first.judge
+            import deeptutor.services.rag.pipelines.library_search.judge
 
         print("ok")
         """

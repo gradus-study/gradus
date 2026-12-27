@@ -10,14 +10,14 @@ resolve to the KB the record names.
   cache and the manifest is not touched (``job.foreign_cache``).  A page-retry re-index
   replaces only an entry this pipeline imported; a foreign entry is a conflict.
 - ``assemble``: the server-side gate against the cache entry (validate only).
-- ``add_documents``: the KB must be ``tm_fts`` / ``cheap_first`` with ``parse_policy``
+- ``add_documents``: the KB must be ``library_search`` with ``parse_policy``
   ``cache_only`` (a cache miss fails; never a live parse).  Any other policy is fine for a file
   that was in the library already: it was parsed live without finding text, and the parse cache
   is read first.  Raw files are hardlinked;
   a document already in the KB (same sha256) is not added again, only its refs are merged.
   A replacement indexes the new document first and removes the old one only after that
   succeeded (see :meth:`ProductionSteps._replace`); a re-index re-adds the document, which
-  the tm_fts index replaces under the same key (the old entries stay until the add succeeds).
+  the full-text index replaces under the same key (the old entries stay until the add succeeds).
 - ``write_doc_meta``: ``ingest.write_doc_meta`` (+ ``kb_plan.json`` when configured, for
   admin account-level KBs only).
 - ``write_manifest``: ``manifest.add_upstream`` on the cache entry (not on a foreign entry).
@@ -38,6 +38,8 @@ from pathlib import Path
 import threading
 from typing import Any, Callable, Iterator
 
+from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+
 from .engines import ChainResult
 from .ingest import IngestJob, JobCancelled, StepSet, place_raw_file, safe_raw_name, write_doc_meta
 from .manifest import add_upstream
@@ -47,7 +49,6 @@ from .split import page_count
 
 logger = logging.getLogger(__name__)
 
-CACHE_PROVIDERS = ("tm_fts", "cheap_first")
 PLACED_MARKER = ".ocr_incremental_placed.json"
 REPLACE_DIR = ".ocr-replace"
 
@@ -210,7 +211,7 @@ class KbOps:
         return out
 
     def index(self, path: Path, *, allow_duplicates: bool) -> None:
-        """Index (or, for an indexed key, re-index in place: tm_fts replaces by document key)."""
+        """Index (or, for an indexed key, re-index in place: fulltext_index replaces by document key)."""
         from deeptutor.knowledge.add_documents import DocumentAdder
 
         adder = DocumentAdder(kb_name=self.job.kb_id, base_dir=str(self.job.kb_base), rag_provider=self.provider)
@@ -389,8 +390,8 @@ class ProductionSteps:
     def _add_documents(self, job: IngestJob) -> None:
         entry = _kb_entry(job)
         provider = str(entry.get("rag_provider") or "")
-        if provider not in CACHE_PROVIDERS:
-            raise RuntimeError(f"KB {job.kb_id} uses {provider or 'no'} provider; incremental OCR needs tm_fts or cheap_first")
+        if provider != LIBRARY_SEARCH_PROVIDER:
+            raise RuntimeError(f"KB {job.kb_id} uses {provider or 'no'} provider; incremental OCR needs library_search")
         live = job.in_library or job.reindex
         if entry.get("parse_policy") != "cache_only" and not live:
             raise RuntimeError(f"KB {job.kb_id} must have parse_policy cache_only (no live parse of OCR'd PDFs)")
@@ -398,7 +399,7 @@ class ProductionSteps:
             raise RuntimeError(f"KB directory {job.kb_id} does not exist")
         ops = self.ops_factory(job, provider)
         if job.reindex:
-            # tm_fts replaces a document's entries under its key: no remove-then-add gap.
+            # fulltext_index replaces a document's entries under its key: no remove-then-add gap.
             ops.index(job.raw_path, allow_duplicates=True)
             return
         if job.replaces:

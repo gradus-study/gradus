@@ -246,7 +246,7 @@ def test_reflow_route_hides_internal_paths_and_preserves_access_guard(
         asyncio.run(knowledge.kb_reflow_pages("kb", source_path="../secret.pdf", first=1, count=1))
     assert invalid_path.value.status_code == 422
 
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     monkeypatch.setattr(
         TreeCatalogBuilder,
@@ -268,7 +268,7 @@ def test_reflow_route_reads_several_pages_and_leaves_out_an_unreadable_one(
 ) -> None:
     from deeptutor.api.routers import knowledge
     from deeptutor.services.rag import reflow_pages
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     raw = tmp_path / "raw"
     raw.mkdir()

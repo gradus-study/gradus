@@ -25,18 +25,18 @@ def fresh_service(tmp_path: Path) -> KnowledgeBaseConfigService:
 
 
 class TestProviderApi:
-    def test_get_rag_provider_defaults_to_cheap_first(self, fresh_service) -> None:
-        assert fresh_service.get_rag_provider("any-kb") == "cheap_first"
+    def test_get_rag_provider_defaults_to_library_search(self, fresh_service) -> None:
+        assert fresh_service.get_rag_provider("any-kb") == "library_search"
 
     def test_set_rag_provider_preserves_known_engine(self, fresh_service) -> None:
-        fresh_service.set_rag_provider("kb-1", "tm_fts")
+        fresh_service.set_rag_provider("kb-1", "library_search")
         cfg = fresh_service.get_kb_config("kb-1")
-        assert cfg["rag_provider"] == "tm_fts"
+        assert cfg["rag_provider"] == "library_search"
 
-    def test_set_rag_provider_coerces_unknown_to_cheap_first(self, fresh_service) -> None:
+    def test_set_rag_provider_coerces_unknown_to_library_search(self, fresh_service) -> None:
         fresh_service.set_rag_provider("kb-2", "totally-unknown")
         cfg = fresh_service.get_kb_config("kb-2")
-        assert cfg["rag_provider"] == "cheap_first"
+        assert cfg["rag_provider"] == "library_search"
 
     def test_get_kb_config_normalizes_retired_provider_field(self, fresh_service) -> None:
         _write_kb_config(
@@ -48,7 +48,7 @@ class TestProviderApi:
             },
         )
         cfg = fresh_service.get_kb_config("kb-3")
-        assert cfg["rag_provider"] == "cheap_first"
+        assert cfg["rag_provider"] == "library_search"
 
     def test_get_kb_config_coerces_removed_provider_field(self, fresh_service) -> None:
         _write_kb_config(
@@ -60,7 +60,7 @@ class TestProviderApi:
             },
         )
         cfg = fresh_service.get_kb_config("kb-4")
-        assert cfg["rag_provider"] == "cheap_first"
+        assert cfg["rag_provider"] == "library_search"
 
     def test_provider_mode_roundtrip(self, fresh_service) -> None:
         assert fresh_service.get_provider_mode("lightrag-server") == ""
@@ -87,27 +87,27 @@ class TestPayloadNormalizationOnLoad:
 
         service = KnowledgeBaseConfigService(config_path=config_path)
         kb = service.get_all_configs()["knowledge_bases"]["old-kb"]
-        assert kb["rag_provider"] == "cheap_first"
+        assert kb["rag_provider"] == "library_search"
         assert kb["needs_reindex"] is True
 
         defaults = service.get_all_configs()["defaults"]
-        assert defaults["rag_provider"] == "cheap_first"
+        assert defaults["rag_provider"] == "library_search"
 
-    def test_existing_cheap_first_kb_is_left_alone(self, tmp_path: Path) -> None:
+    def test_existing_library_search_kb_is_left_alone(self, tmp_path: Path) -> None:
         config_path = tmp_path / "kb_config.json"
         _write_kb_config(
             config_path,
             {
-                "defaults": {"rag_provider": "cheap_first"},
+                "defaults": {"rag_provider": "library_search"},
                 "knowledge_bases": {
-                    "fresh-kb": {"path": "fresh-kb", "rag_provider": "cheap_first"},
+                    "fresh-kb": {"path": "fresh-kb", "rag_provider": "library_search"},
                 },
             },
         )
 
         service = KnowledgeBaseConfigService(config_path=config_path)
         kb = service.get_all_configs()["knowledge_bases"]["fresh-kb"]
-        assert kb["rag_provider"] == "cheap_first"
+        assert kb["rag_provider"] == "library_search"
         assert kb.get("needs_reindex", False) is False
 
     def test_existing_known_nondefault_kb_is_left_alone(self, tmp_path: Path) -> None:
@@ -115,16 +115,16 @@ class TestPayloadNormalizationOnLoad:
         _write_kb_config(
             config_path,
             {
-                "defaults": {"rag_provider": "cheap_first"},
+                "defaults": {"rag_provider": "library_search"},
                 "knowledge_bases": {
-                    "fts-kb": {"path": "fts-kb", "rag_provider": "tm_fts"},
+                    "fts-kb": {"path": "fts-kb", "rag_provider": "library_search"},
                 },
             },
         )
 
         service = KnowledgeBaseConfigService(config_path=config_path)
         kb = service.get_all_configs()["knowledge_bases"]["fts-kb"]
-        assert kb["rag_provider"] == "tm_fts"
+        assert kb["rag_provider"] == "library_search"
         assert kb.get("needs_reindex", False) is False
 
     def test_modern_storage_dir_does_not_trigger_reindex(self, tmp_path: Path) -> None:
@@ -140,7 +140,7 @@ class TestPayloadNormalizationOnLoad:
             config_path,
             {
                 "knowledge_bases": {
-                    "modern-kb": {"path": "modern-kb", "rag_provider": "cheap_first"},
+                    "modern-kb": {"path": "modern-kb", "rag_provider": "library_search"},
                 },
             },
         )
@@ -157,7 +157,7 @@ class TestPersistence:
         service.set_kb_config("new-kb", {"rag_provider": "raganything", "description": "x"})
 
         on_disk = json.loads(config_path.read_text(encoding="utf-8"))
-        assert on_disk["knowledge_bases"]["new-kb"]["rag_provider"] == "cheap_first"
+        assert on_disk["knowledge_bases"]["new-kb"]["rag_provider"] == "library_search"
         assert on_disk["knowledge_bases"]["new-kb"]["description"] == "x"
 
     def test_set_kb_config_normalizes_retired_provider_on_save(self, tmp_path: Path) -> None:
@@ -166,7 +166,7 @@ class TestPersistence:
         service.set_kb_config("new-kb", {"rag_provider": "pageindex"})
 
         on_disk = json.loads(config_path.read_text(encoding="utf-8"))
-        assert on_disk["knowledge_bases"]["new-kb"]["rag_provider"] == "cheap_first"
+        assert on_disk["knowledge_bases"]["new-kb"]["rag_provider"] == "library_search"
 
     def test_set_kb_config_does_not_resurrect_externally_removed_kbs(self, tmp_path: Path) -> None:
         """Regression: the service used to cache ``self._config`` at construction
@@ -179,10 +179,10 @@ class TestPersistence:
         _write_kb_config(
             config_path,
             {
-                "defaults": {"rag_provider": "cheap_first"},
+                "defaults": {"rag_provider": "library_search"},
                 "knowledge_bases": {
-                    "orphan": {"path": "orphan", "rag_provider": "cheap_first"},
-                    "kept": {"path": "kept", "rag_provider": "cheap_first"},
+                    "orphan": {"path": "orphan", "rag_provider": "library_search"},
+                    "kept": {"path": "kept", "rag_provider": "library_search"},
                 },
             },
         )
@@ -212,10 +212,10 @@ class TestPersistence:
 
 
 @pytest.mark.parametrize("entry", [{"rag_provider": "retired_engine"}, {}])
-def test_unknown_or_unlabelled_kb_uses_cheap_first(tmp_path: Path, entry: dict) -> None:
+def test_unknown_or_unlabelled_kb_uses_library_search(tmp_path: Path, entry: dict) -> None:
     config_path = tmp_path / "kb_config.json"
     _write_kb_config(config_path, {"knowledge_bases": {"kb": {"path": "kb", **entry}}})
     service = KnowledgeBaseConfigService(config_path=config_path)
     config = service.get_kb_config("kb")
-    assert config["rag_provider"] == "cheap_first"
+    assert config["rag_provider"] == "library_search"
     assert bool(config.get("needs_reindex")) is bool(entry)

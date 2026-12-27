@@ -6,6 +6,8 @@ import { AppShellProvider, useAppShell } from "@/context/AppShellContext";
 import { initI18n } from "@/i18n/init";
 import ThemeScript from "@/components/ThemeScript";
 import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import { renderWithSettings } from "@/tests/helpers/settings-shell";
 import {
   THEME_STORAGE_KEY,
   initializeTheme,
@@ -27,21 +29,21 @@ vi.mock("next/dynamic", () => ({
   default: () => () => <div data-testid="code-preview" />,
 }));
 
-vi.mock("@/features/settings/store", () => ({
-  useUiSettings: () => ({
-    contentFontScale: 100,
-    contentLineSpacing: "normal",
-    updateContentFontScale: vi.fn(),
-    updateContentLineSpacing: vi.fn(),
-    resetLearningText: vi.fn(),
-    codeBlockTheme: "oneDark",
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-    updateCodeBlockTheme: vi.fn(),
-    updateCodeBlockShowLineNumbers: vi.fn(),
-    updateCodeBlockWrapLongLines: vi.fn(),
-  }),
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
+
+/** The Appearance tab under the real settings store; the account has no theme of its own. */
+function showAppearance() {
+  const { calls } = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      return jsonResponse({ ui: { language: "en" } });
+    }
+    return undefined;
+  });
+  return renderWithSettings(<AppearanceSettingsSection />, calls);
+}
 
 type SchemeListener = (event: { matches: boolean; media: string }) => void;
 
@@ -111,6 +113,7 @@ function runThemeScript() {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   localStorage.clear();
   document.documentElement.className = "";
   document.documentElement.removeAttribute("data-skin");
@@ -235,9 +238,7 @@ describe("appearance settings", () => {
     localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
     localStorage.setItem(THEME_STORAGE_KEY, "system");
 
-    await act(async () => {
-      render(<AppearanceSettingsSection />);
-    });
+    await showAppearance();
 
     const group = screen.getByRole("group", { name: "Theme" });
     expect(within(group).queryByRole("button", { name: "System" })).toBeNull();
@@ -431,10 +432,10 @@ describe("Radix skin", () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
   });
 
-  it("selects Radix light, dark and system from Appearance with exactly one selected tile", () => {
+  it("selects Radix light, dark and system from Appearance with exactly one selected tile", async () => {
     const media = installColorScheme(false);
     initializeTheme();
-    render(<AppearanceSettingsSection />);
+    await showAppearance();
     const group = screen.getByRole("group", { name: "Theme" });
     for (const [label, mode] of [
       ["Radix Slate + Blue light", "light"],
@@ -455,10 +456,10 @@ describe("Radix skin", () => {
     expect(html().className).toBe("dark");
   });
 
-  it("repaints the selected tile and document after another tab changes Radix appearance", () => {
+  it("repaints the selected tile and document after another tab changes Radix appearance", async () => {
     installColorScheme(false);
     setSkinPreference("radix");
-    render(<AppearanceSettingsSection />);
+    await showAppearance();
     act(() => {
       localStorage.setItem(RADIX_APPEARANCE_STORAGE_KEY, "dark");
       window.dispatchEvent(new StorageEvent("storage", { key: RADIX_APPEARANCE_STORAGE_KEY }));

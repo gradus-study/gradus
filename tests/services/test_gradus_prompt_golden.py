@@ -46,10 +46,10 @@ def test_multiline_yaml_blocks_keep_inner_newlines_and_no_trailing_newline() -> 
 
 def test_render_fills_only_known_identifiers_and_keeps_json_braces() -> None:
     """``{name}`` placeholders are filled; protocol braces such as ``{"queries":...}`` stay literal."""
-    from deeptutor.services.rag.pipelines.cheap_first.prompt_pack import CheapFirstPrompts
+    from deeptutor.services.rag.pipelines.library_search.prompt_pack import LibrarySearchPrompts
 
     assert (
-        CheapFirstPrompts.render('{"queries": ["{value}"]}', value="x")
+        LibrarySearchPrompts.render('{"queries": ["{value}"]}', value="x")
         == '{"queries": ["x"]}'
     )
-    assert CheapFirstPrompts.render("{unknown}", value="x") == "{unknown}"
+    assert LibrarySearchPrompts.render("{unknown}", value="x") == "{unknown}"

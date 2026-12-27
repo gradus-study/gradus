@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import inspect
 import json
+from pathlib import Path
 import sys
 import unittest
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
@@ -17,8 +17,9 @@ for _path in (ROOT, ROOT / "plugin", ROOT / "tests" / "support", ROOT / "tests" 
         sys.path.insert(0, str(_path))
 
 import contracts_examples as examples  # noqa: E402
-import test_tm_service as svc  # noqa: E402  the service harness (real pipe, local stub backend)
 from contracts_helpers import CONTRACTS, errors, load_schema  # noqa: E402
+import test_tm_service as svc  # noqa: E402  the service harness (real pipe, local stub backend)
+
 from service.tm_service import contracts  # noqa: E402
 from service.tm_service.app import create_app  # noqa: E402
 from service.tm_service.bridge import DeepTutorBridgeClient  # noqa: E402

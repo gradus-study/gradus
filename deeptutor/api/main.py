@@ -1,7 +1,9 @@
 # Modified by the Gradus project, 2026.
 import asyncio
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 import sys
 
 from fastapi import FastAPI, Request
@@ -81,6 +83,21 @@ def _build_cors_settings() -> dict[str, object]:
         "allow_origin_regex": None,
         "mode": "explicit",
     }
+
+
+def _forget_scheduled_jobs(user_id: str, _places: Sequence[Path]) -> int:
+    from deeptutor.services.cron import CronOwner, get_cron_service
+
+    # Not through the service: this runs in a thread, and it wakes the event loop. The scheduler
+    # notices the change before it runs the next job.
+    owner = CronOwner(kind="chat", user_id=user_id)
+    return get_cron_service().repository.delete_owner(owner.key)
+
+
+def _forget_recognition_records(_user_id: str, places: Sequence[Path]) -> int:
+    from deeptutor.services.ocr_incremental.service import forget_libraries_gone_from
+
+    return forget_libraries_gone_from(places)
 
 
 @asynccontextmanager
@@ -316,6 +333,14 @@ async def _application_lifespan(app: FastAPI):
     account_reconciliation = AccountReconciliation()
     start_callbacks.append(account_reconciliation.start)
     stop_callbacks.append(account_reconciliation.stop)
+    from deeptutor.multi_user.deleted_accounts import DeletedAccountCleanup
+
+    # Whether or not the module is on: it may have been when the data was made.
+    deleted_account_cleanup = DeletedAccountCleanup(
+        (_forget_scheduled_jobs, _forget_recognition_records)
+    )
+    start_callbacks.append(deleted_account_cleanup.start)
+    stop_callbacks.append(deleted_account_cleanup.stop)
     if catalog_prebuild is not None:
         start_callbacks.append(catalog_prebuild.start_leader_sweep)
         stop_callbacks.append(catalog_prebuild.stop_leader_sweep)

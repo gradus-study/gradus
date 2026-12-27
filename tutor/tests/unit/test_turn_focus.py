@@ -6,14 +6,13 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+from contracts_helpers import CONTRACTS, errors
 import pytest
+import snapshot_v3 as V3
 
 from plugin.tm.services.turn_focus import TurnFocus
 from plugin.tm.services.turn_focus_reporting import focus_event
 from service.tm_service.learning import LearningEventRelay
-
-import snapshot_v3 as V3
-from contracts_helpers import CONTRACTS, errors
 
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
 STREAM = CONTRACTS / "tm.stream_event.v7.json"

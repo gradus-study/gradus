@@ -4,9 +4,9 @@ import json
 from types import SimpleNamespace
 
 import pytest
-import teaching_pipe
-
 from test_search_contract import client, endpoint, example, flow_for
+
+import teaching_pipe
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services import dialogue_planner as dp
 from tm.services.bridge import BridgeSource

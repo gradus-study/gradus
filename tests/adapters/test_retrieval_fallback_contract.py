@@ -22,19 +22,19 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 from deeptutor.adapters.tm_service.retrieval_purpose import KbPurposeResolver
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
 from deeptutor.adapters.tm_service.retrieval_service import (
-    CheapFirstKbSearcher,
+    LibrarySearchKbSearcher,
     RetrievalHttpError,
     TmRetrievalService,
 )
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
 )
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.judge import (
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.judge import (
     JevJudge,
 )
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackJevClient,
     FallbackWebSearch,
     web_chunk_id,
@@ -50,7 +50,7 @@ from tests.adapters.retrieval_fallback_support import (
 from tests.adapters.retrieval_fallback_support import (
     write_headings as _write_headings,
 )
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 
 def _resource(root: Path, name: str) -> KnowledgeResource:
@@ -76,7 +76,7 @@ def _write_config(
     base.mkdir(parents=True, exist_ok=True)
     (base / "kb_config.json").write_text(json.dumps({"knowledge_bases": entries}), encoding="utf-8")
     for name in entries:
-        seed_ready_cheap_first_version(base / name)
+        seed_ready_library_search_version(base / name)
 
 
 @pytest.fixture(autouse=True)
@@ -115,7 +115,7 @@ def test_jev_usage_is_summed_from_fake_responses(
         return real_client(*args, **kwargs, transport=httpx.MockTransport(respond))
 
     monkeypatch.setattr(httpx, "AsyncClient", client)
-    config = CheapFirstConfig(
+    config = LibrarySearchConfig(
         jev_url="https://example.test/judge", jev_api_key_env="CONTRACT_USAGE_KEY"
     )
     scored = asyncio.run(JevJudge(config).score("derivative", ["candidate"], max_requests=1))
@@ -151,7 +151,7 @@ def test_purpose_resolution_uses_textbook_and_reports_invalid_values(
     _write_config(
         tmp_path,
         {
-            "first": {"purpose": "textbook", "rag_provider": "cheap_first"},
+            "first": {"purpose": "textbook", "rag_provider": "library_search"},
             "second": {"purpose": "unknown-purpose"},
         },
     )
@@ -283,7 +283,7 @@ def test_bad_catalog_cache_is_rebuilt(tmp_path: Path) -> None:
     cache.write_text(json.dumps(payload), encoding="utf-8")
     documents, storage_dir, database = TreeCatalogBuilder.build(resource)
     assert documents[0].sections[0].title == "1.1 Rebuilt from synthetic text"
-    assert (storage_dir, database) == (cache.parent, cache.parent / "tm_fts.sqlite3")
+    assert (storage_dir, database) == (cache.parent, cache.parent / "fulltext_index.sqlite3")
 
 
 @pytest.mark.parametrize(
@@ -306,7 +306,7 @@ def test_tree_catalog_paths_use_linked_kb_resolver(tmp_path: Path) -> None:
     base = tmp_path / "knowledge_bases"
     base.mkdir()
     external = tmp_path / "external"
-    storage_dir = seed_ready_cheap_first_version(external)
+    storage_dir = seed_ready_library_search_version(external)
     _write_config(base, {"linked": {"external_path": str(external), "type": "linked"}})
     resource = _resource(base, "linked")
     root, resolved_storage, cache = TreeCatalogBuilder._paths(resource)
@@ -523,7 +523,7 @@ def _qgate_result(
             "retrieval": {},
         }
     return {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": rows,
         "retrieval": {
             "qgate": {"status": status},
@@ -543,7 +543,7 @@ def _service_and_request(
 ) -> tuple[TmRetrievalService, RetrievalSearchV5Request]:
     name = "book"
     if write_purpose:
-        _write_config(tmp_path, {name: {"purpose": "textbook", "rag_provider": "cheap_first"}})
+        _write_config(tmp_path, {name: {"purpose": "textbook", "rag_provider": "library_search"}})
     else:
         _write_config(tmp_path, {name: {}})
     secret = "synthetic-contract-secret-0123456789"
@@ -607,7 +607,7 @@ def test_grant_textbook_routes_when_request_mentions_only_untagged_kb(
     _write_config(
         tmp_path,
         {
-            "route_textbook": {"purpose": "textbook", "rag_provider": "cheap_first"},
+            "route_textbook": {"purpose": "textbook", "rag_provider": "library_search"},
             "explicit_untagged": {},
         },
     )
@@ -653,7 +653,7 @@ def test_inaccessible_explicit_kb_does_not_use_textbook_from_grant(
     _write_config(
         tmp_path,
         {
-            "route_textbook": {"purpose": "textbook", "rag_provider": "cheap_first"},
+            "route_textbook": {"purpose": "textbook", "rag_provider": "library_search"},
             "inaccessible": {},
         },
     )
@@ -899,15 +899,15 @@ class _WebRetryHarness:
         fixed_scores: tuple[float, float] | None = None,
         kb_score: float | None = None,
     ) -> None:
-        config = CheapFirstConfig(
+        config = LibrarySearchConfig(
             jev_url="http://127.0.0.1:1/v1/judge",
             jev_api_key_env="CONTRACT_WEB_RETRY_KEY",
         )
         monkeypatch.setenv("CONTRACT_WEB_RETRY_KEY", "synthetic")
         monkeypatch.setenv("EXA_API_KEY", "synthetic-search-key")
         monkeypatch.setenv("TAVILY_API_KEY", "synthetic-search-key")
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", config.jev_url)
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
+        monkeypatch.setenv("DEEPTUTOR_JEV_URL", config.jev_url)
+        monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
         self.queries: list[str] = []
         self.judged_urls: list[str] = []
         self.search_timeouts: list[float] = []
@@ -1456,13 +1456,13 @@ def test_real_textbook_search_and_web_supplement(
     from deeptutor.access.knowledge import current_kb_base_dir
 
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER", "deepseek")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_FIGURE_RETRIEVAL", "0")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_DISCIPLINE_FILTER", "off")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_FIGURE_RETRIEVAL", "0")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_DISCIPLINE_FILTER", "off")
     monkeypatch.setenv("DEEPTUTOR_KB_EMBED_URL", "https://synthetic.example/embeddings")
     monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", "https://synthetic.example/rerank")
     monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
-    service, request = _service_and_request(monkeypatch, tmp_path, CheapFirstKbSearcher())
+    service, request = _service_and_request(monkeypatch, tmp_path, LibrarySearchKbSearcher())
     web = _WebRetryHarness(
         monkeypatch,
         [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],

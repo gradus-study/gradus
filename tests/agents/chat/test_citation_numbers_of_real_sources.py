@@ -150,7 +150,7 @@ async def ask(
     ]
 
 
-@pytest.mark.parametrize("provider", ["tm_fts", "cheap_first"])
+@pytest.mark.parametrize("provider", ["library_search"])
 @pytest.mark.asyncio
 async def test_indexed_pages_are_numbered_as_the_text_is_built(libraries, provider: str) -> None:
     pages = book(
@@ -192,7 +192,7 @@ async def test_agent_loop_numbers_seed_web_and_rag_from_one_counter(
     servers.ima("ima-kb", ("IMA one", "IMA-1"), ("IMA two", "IMA-2"))
     pages = book("sources TM-1", "sources TM-2\nand\nmore")
     await asyncio.to_thread(
-        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="tm_fts").index
+        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="library_search").index
     )
     model = ScriptedModel(
         [tool_call("c1", "web_search", '{"query": "web"}')],
@@ -277,7 +277,7 @@ async def test_agent_loop_parallel_completion_order_does_not_change_citation_num
     servers.ima("ima-kb", ("IMA one", "IMA-1"), ("IMA two", "IMA-2"))
     pages = book("sources TM-1", "sources TM-2\nand\nmore")
     await asyncio.to_thread(
-        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="tm_fts").index
+        libraries.site("tm-kb", {"book.pdf": pages}, rag_provider="library_search").index
     )
     model = ScriptedModel(
         [

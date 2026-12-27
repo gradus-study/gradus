@@ -15,8 +15,8 @@ from deeptutor.access import knowledge as knowledge_access
 from deeptutor.adapters.tm_service.retrieval_endpoint import TmRetrievalEndpoint
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantVerifier
 from deeptutor.adapters.tm_service.retrieval_service import KbSearchPort, TmRetrievalService
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import PageBounds, RowScope
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import FallbackWebSearch
+from deeptutor.services.rag.pipelines.library_search.row_scope import PageBounds, RowScope
+from deeptutor.services.rag.pipelines.library_search.web_fallback import FallbackWebSearch
 from tests.adapters.test_tm_retrieval_endpoint import (
     NOW,
     SECRET,
@@ -70,7 +70,7 @@ class RecordingSearcher(KbSearchPort):
             if options.get("row_scope") is not None:
                 rows = options["row_scope"].keep(rows)
         return {
-            "provider": "cheap_first",
+            "provider": "library_search",
             "sources": rows,
             "figures": [],
             "retrieval": {"degraded": False, "warnings": [], "qgate": {"status": "passed"}},

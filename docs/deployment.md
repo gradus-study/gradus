@@ -96,3 +96,24 @@ compose up -d
 - **配置：** `.env`、`TM_CONFIG_DIR`、`GOMODEL_CONFIG_DIR`、`GOMODEL_DATA_DIR`、`CASDOOR_CONFIG_DIR`。它们含密钥或个人信息，备份也要限制权限。
 - **回退：** 把 `GRADUS_APP_IMAGE` 和 `compose.yaml` 一起换回上一版，重复升级的命令。新版本改过数据格式时，还要恢复升级前的备份。
 - 不要用 `compose down -v`。
+
+### 恢复误删的账号
+
+删除后 30 天内，对话、学习记录和资料还在 `$GRADUS_DATA_DIR/users/<账号 ID>/`。Casdoor 里的用户也还在，只是停用了。第三方的登录凭据和权限已经清掉，要重新设。
+
+1. 在 `$GRADUS_DATA_DIR/system/auth/deleted_accounts.json` 里按删除时间找到账号 ID，再到 Casdoor 里查这个 ID 的用户名。用户名是 `u-` 加一串十六进制的，原来的登录名里有别的字符，第 2 步填原来的登录名。带 `"removing": true` 的已经开始清除，不能恢复。
+2. 用原来的 ID 和用户名重建本地账号，先是停用的。原用户名已被新账号占用时，这一步会报错，新账号不受影响：
+
+   ```bash
+   compose exec -T -u 1000:1000 app python - <用户名> <账号 ID> <<'EOF'
+   import sys
+   from deeptutor.multi_user.identity import save_user, set_disabled
+   save_user(sys.argv[1], "!", create_only=True, user_id=sys.argv[2])
+   set_disabled(sys.argv[2], True, sync_provider=False)
+   EOF
+   ```
+
+3. 在 Casdoor 里把 `all-users` 和 `default-standard` 两个分组加回给这个用户。原来是管理员的，恢复后是普通用户。
+4. 在 `/admin/users` 启用账号，再重设单独给过的权限。到期之后才恢复的，资料库的共享授权可能也已删除，要重新共享。
+
+从旧备份恢复整个数据目录时，里面到期的账号启动时只做标记，至少 20 小时后的检查才清除；备份里已带 `due_since` 或 `removing` 的，一启动就可能清除。要留的，先不启动 `app`，把第 2 步的 `exec -T` 换成 `run --rm -T --no-deps --entrypoint python`，并去掉 `app` 后面的 `python`。

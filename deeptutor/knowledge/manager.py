@@ -1921,7 +1921,7 @@ class KnowledgeBaseManager:
 
         Args:
             folder_path: Path to folder
-            provider: RAG provider to determine supported extensions (default: cheap_first)
+            provider: RAG provider to determine supported extensions (default: library_search)
 
         Returns:
             List of file paths (as strings)

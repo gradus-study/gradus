@@ -17,8 +17,8 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.pipelines.tm_fts import storage
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 
@@ -94,7 +94,7 @@ class FigureAssetProbe:
     ) -> dict[str, int]:
         raw = kb_dir / "raw"
         paths = [str(path) for path in sorted(raw.rglob("*")) if path.is_file()]
-        _catalog, _chunks, _accepted, visual_blocks = TmFtsPipeline(
+        _catalog, _chunks, _accepted, visual_blocks = FulltextIndex(
             str(kb_dir.parent),
             cache_root=cache_root,
         )._load_chunks(paths, kb_dir)

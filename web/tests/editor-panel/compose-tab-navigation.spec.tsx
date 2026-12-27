@@ -28,10 +28,6 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock("@/components/tasks/TaskPanelSection", () => ({
-  default: () => null,
-}));
-
 const device = vi.hoisted(() => ({ mobile: false }));
 
 vi.mock("@/hooks/useDevice", () => ({

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import os
 from urllib.parse import urlsplit
 
-from deeptutor.services.rag.pipelines.cheap_first.config import (
+from deeptutor.services.rag.pipelines.library_search.config import (
     _float_in_range_or_default,
     _int_in_range_or_default,
 )

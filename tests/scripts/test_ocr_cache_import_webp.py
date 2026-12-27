@@ -10,7 +10,7 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.tm_blocks import OcrAdapterRegistry, TmBlocksCache
 from deeptutor.services.rag.tm_blocks import ocr_adapters as oa
 from deeptutor.services.rag.tm_blocks.page_text import PageTextBuilder
@@ -216,7 +216,7 @@ def test_pipeline_reuses_imported_tm_blocks_and_names_visuals_after_the_kb_file(
         def active_engine(self):
             return ""
 
-    pages = TmFtsPipeline(str(kb), cache_root=root, parse_service=Stub())._load_mineru_pages(
+    pages = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())._load_mineru_pages(
         raw, kb, "ovisocr"
     )
     assert calls == []  # tm_blocks from the import are reused, nothing is converted

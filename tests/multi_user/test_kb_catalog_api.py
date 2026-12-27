@@ -21,7 +21,7 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_CALCULUS = "1" * 64
 SHA_ALGEBRA = "2" * 64
@@ -83,7 +83,7 @@ def make_kb(root: Path, name: str) -> Path:
 
     kb = root / name
     (kb / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_cheap_first_version(kb)
+    seed_ready_library_search_version(kb)
     manager = KnowledgeBaseManager(base_dir=root)
     manager.register_knowledge_base(name)
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
@@ -954,7 +954,7 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
 
     shared = catalog.root / "shared-bulk"
     (shared / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_cheap_first_version(shared)
+    seed_ready_library_search_version(shared)
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=catalog.root)

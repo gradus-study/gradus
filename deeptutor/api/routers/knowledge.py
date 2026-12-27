@@ -103,10 +103,9 @@ from deeptutor.services.kb_visibility import KbRecordView, KnowledgeTaskScope
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.doc_weights import kb_config_entry
 from deeptutor.services.rag.factory import (
-    CHEAP_FIRST_PROVIDER,
     DEFAULT_PROVIDER,
+    LIBRARY_SEARCH_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
-    TM_FTS_PROVIDER,
     normalize_provider_name,
     provider_uses_embedding_versions,
 )
@@ -125,10 +124,6 @@ from deeptutor.services.rag.linked_kb import (
 from deeptutor.services.rag.opening_index import OPENING_WAIT_SECONDS, OpeningIndexes
 from deeptutor.services.rag.opening_index import files_moved as move_opening_indexes
 from deeptutor.services.rag.opening_index import find as find_opening_index
-from deeptutor.services.rag.pipelines.cheap_first.coverage import (
-    failed_documents,
-    indexed_documents,
-)
 from deeptutor.services.rag.pipelines.ima.client import (
     MAX_PAGE_LIMIT,
     ImaAPIError,
@@ -141,7 +136,11 @@ from deeptutor.services.rag.pipelines.ima.config import (
     ImaCredentials,
     get_account_credentials,
 )
-from deeptutor.services.rag.pipelines.tm_fts.storage import NeedsReindexError
+from deeptutor.services.rag.pipelines.library_search.coverage import (
+    failed_documents,
+    indexed_documents,
+)
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import NeedsReindexError
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.upload_submission import (
     UploadSubmission,
@@ -822,7 +821,7 @@ def _validate_registered_provider(raw_provider: str | None) -> str:
     a removed engine never selects a missing pipeline). Returning the real,
     canonical provider is what makes the per-KB lock meaningful: the upload route
     compares the requested provider against the KB's bound provider, so asking to
-    add to a ``tm_fts`` KB with ``cheap_first`` (or vice versa) is rejected.
+    add to a ``library_search`` KB with ``weknora`` (or vice versa) is rejected.
     """
     return normalize_provider_name(raw_provider)
 
@@ -1255,7 +1254,7 @@ async def run_upload_processing_task(
                 progress_tracker=progress_tracker,
                 rag_provider=rag_provider,
             )
-            reads_slides = adder.rag_provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
+            reads_slides = adder.rag_provider == LIBRARY_SEARCH_PROVIDER
             if reads_slides:
                 old_slides = await asyncio.to_thread(slides_to_read_again, kb_dir)
                 left |= old_slides.difference(sent)
@@ -3539,7 +3538,7 @@ def _read_reflow_pages(
     kb_name: str, kb_dir: Path, source_path: str, numbers: range
 ) -> list[dict[str, Any]]:
     """The readable pages among ``numbers`` of one access-checked library."""
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
     from deeptutor.services.rag.reflow_pages import read_reflow_page
     from deeptutor.services.rag.source_visuals import source_file
 
@@ -3639,7 +3638,7 @@ async def kb_book_catalog(
     small bound, so a burst cannot spawn unbounded threads. A fresh persisted
     per-document TOC answers before any build worker starts.
     """
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import (
         TreeCatalogBuilder,
     )
 
@@ -3785,14 +3784,10 @@ async def delete_kb_file(kb_name: str, filename: str):
             read_library_metadata(metadata_path)
 
     await asyncio.to_thread(validate_metadata)
-    if provider in {"tm_fts", "cheap_first"}:
+    if provider == LIBRARY_SEARCH_PROVIDER:
         from deeptutor.services.rag.factory import get_pipeline
 
-        document_key = (
-            target.relative_to(raw_dir).as_posix()
-            if provider in {"tm_fts", "cheap_first"}
-            else target.name
-        )
+        document_key = target.relative_to(raw_dir).as_posix()
         try:
             await get_pipeline(provider, kb_base_dir=str(manager.base_dir)).remove_document(
                 resolved_name,
@@ -3806,7 +3801,7 @@ async def delete_kb_file(kb_name: str, filename: str):
         # The persisted reader TOC is per document; a deleted book must
         # not keep serving its chapter list from disk. Deleting the whole KB
         # removes the storage directory, but a single-file delete does not.
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -4833,12 +4828,12 @@ async def run_reindex_task(
             from deeptutor.services.rag.service import RAGService
 
             # provider=None → RAGService resolves the KB's DeepTutor-bound
-            # engine, so re-indexing a tm_fts KB stays on that provider
+            # engine, so re-indexing a KB stays on that provider
             # rather than forcing the default pipeline.
             rag_service = RAGService(kb_base_dir=str(base_path), provider=None)
 
             # Only files represented in the completed index may receive a
-            # duplicate-detection hash. cheap_first may skip one malformed file
+            # duplicate-detection hash. library_search may skip one malformed file
             # while successfully indexing its siblings (#1481).
             indexed_files: set[str] | None = None
             reindexed_hashes: dict[str, str] | None = None
@@ -4888,7 +4883,7 @@ async def run_reindex_task(
                         held = (
                             indexed_documents(kb_dir)
                             if resolve_bound_provider(base_path, kb_name)
-                            in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
+                            == LIBRARY_SEARCH_PROVIDER
                             else None
                         )
                         added = {

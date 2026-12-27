@@ -109,7 +109,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     (kb / "raw" / "book.pdf").write_bytes(RAW_BYTES)
     manager = admin_kb_manager()
     manager.register_knowledge_base("shared-x")
-    manager.config["knowledge_bases"]["shared-x"]["rag_provider"] = "cheap_first"
+    manager.config["knowledge_bases"]["shared-x"]["rag_provider"] = "library_search"
     # Casdoor shares a library with students only once publication marks it
     # visible; the retired default-shared set did that implicitly.
     manager.config["knowledge_bases"]["shared-x"]["visible_to_students"] = True
@@ -266,7 +266,9 @@ async def test_delete_refuses_a_running_row(env) -> None:
 
 @pytest.mark.asyncio
 async def test_reindex_refusal_keeps_the_failed_row_and_its_files(env) -> None:
-    from deeptutor.services.rag.pipelines.tm_fts.storage import NeedsReindexError
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+        NeedsReindexError,
+    )
 
     env.pipeline.error = NeedsReindexError("index needs a rebuild")
 

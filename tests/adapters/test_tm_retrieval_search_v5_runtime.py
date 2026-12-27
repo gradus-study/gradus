@@ -20,7 +20,10 @@ from deeptutor.adapters.tm_service.retrieval_search_v5_contract import (
     RetrievalSearchV5Response,
 )
 from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError, TmRetrievalService
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import FallbackWebSearch, WebResult
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
+    FallbackWebSearch,
+    WebResult,
+)
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET, _body, _ticket
 
 SOURCE = {"chunk_id": "synthetic-c", "text": "Synthetic theorem.", "score": 0.8}
@@ -36,7 +39,7 @@ def harness(monkeypatch, tmp_path):
     config = tmp_path / "kb_config.json"
     config.write_text(
         json.dumps(
-            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
         )
     )
     resource = SimpleNamespace(base_dir=tmp_path, name="kb-a")
@@ -124,7 +127,7 @@ def test_required_configuration_failure(harness, config):
     harness.web.assert_not_awaited()
 
 
-@pytest.mark.parametrize("provider", [123, ["cheap_first"], {}, False, 0])
+@pytest.mark.parametrize("provider", [123, ["library_search"], {}, False, 0])
 def test_asgi_non_string_provider_is_configuration_unavailable(harness, provider):
     from tests.contracts.helpers import CONTRACTS, errors
 
@@ -368,7 +371,7 @@ def test_required_binding_and_optional_metadata(harness, monkeypatch):
 def test_http_failures_remain_errors(harness, kind, status, code, monkeypatch):
     if kind == "provider":
         harness.config.write_text(
-            '{"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "tm_fts"}}}'
+            '{"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "kiwix"}}}'
         )
     elif kind == "ambiguity":
         monkeypatch.setattr(

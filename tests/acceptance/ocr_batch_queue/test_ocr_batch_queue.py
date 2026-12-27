@@ -400,12 +400,12 @@ def test_api_lists_and_reads_per_file_status_with_kb_scope(tmp_path, monkeypatch
     (kb1_dir / "raw").mkdir(parents=True, exist_ok=True)
     manager.config.setdefault("knowledge_bases", {})["kb1"] = {
         "path": "kb1",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
     (kb1_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}), encoding="utf-8"
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
     )
     monkeypatch.setattr(kb_router_mod, "get_kb_manager", lambda: manager)
     monkeypatch.setattr(router_mod, "get_incremental_queue", lambda: q)
@@ -446,7 +446,7 @@ def test_intake_rejects_non_pdf_before_enqueuing_anything(tmp_path):
     assert len(accepted) == 1 and accepted[0].kb_name == "kb1" and accepted[0].state == "queued"
 
 
-# --- regression guards on the existing tm_fts v1 path (expected PASS at HEAD) -------
+# --- regression guards on the existing fulltext_index v1 path (expected PASS at HEAD) -------
 
 
 class _Stub:
@@ -454,7 +454,7 @@ class _Stub:
 
 
 def test_queue_v1_entry_is_read_unchanged_and_digest_is_pinned(tmp_path):
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as tm
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
     from deeptutor.services.rag.tm_blocks.ocr_adapters import ocr_pages_digest
 
     entry = tmp_path / "entry"
@@ -462,14 +462,14 @@ def test_queue_v1_entry_is_read_unchanged_and_digest_is_pinned(tmp_path):
     raw = json.dumps(_v1_doc(), ensure_ascii=False, indent=1).encode("utf-8")
     (entry / "ocr_pages.json").write_bytes(raw)
     before = hashlib.sha256(raw).hexdigest()
-    got = tm.TmFtsPipeline._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    got = tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
     assert got == _v1_doc()
     assert ocr_pages_digest(got) == GOLDEN_V1_DIGEST
     assert hashlib.sha256((entry / "ocr_pages.json").read_bytes()).hexdigest() == before
 
 
-def test_queue_v2_entry_is_accepted_by_the_tm_fts_reader(tmp_path):
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as tm
+def test_queue_v2_entry_is_accepted_by_the_fulltext_index_reader(tmp_path):
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
 
     doc = _v1_doc()
     doc["version"] = 2
@@ -481,20 +481,20 @@ def test_queue_v2_entry_is_accepted_by_the_tm_fts_reader(tmp_path):
     entry = tmp_path / "entry"
     entry.mkdir()
     (entry / "ocr_pages.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    got = tm.TmFtsPipeline._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    got = tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
     assert got["version"] == 2
 
 
-def test_unknown_versions_are_still_refused_by_the_tm_fts_reader(tmp_path):
-    from deeptutor.services.rag.pipelines.tm_fts import pipeline as tm
+def test_unknown_versions_are_still_refused_by_the_fulltext_index_reader(tmp_path):
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline as tm
 
     doc = _v1_doc()
     doc["version"] = 3
     entry = tmp_path / "entry"
     entry.mkdir()
     (entry / "ocr_pages.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-    with pytest.raises(tm.TmFtsCacheMiss):
-        tm.TmFtsPipeline._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
+    with pytest.raises(tm.FulltextIndexCacheMiss):
+        tm.FulltextIndex._read_ocr_pages(_Stub(), entry, None, "ovisocr", tmp_path / "SYNTH.pdf")
 
 
 def test_cache_key_formula_is_unchanged(tmp_path):

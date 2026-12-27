@@ -220,7 +220,7 @@ describe("sources events", () => {
   });
 
   it("numbers two chunks on one page without collapsing them", () => {
-    // `tm_fts` emits one row per chunk, not per page: both rows below name
+    // `fulltext_index` emits one row per chunk, not per page: both rows below name
     // page 12 and have no chunk id, so they hold numbers one and two and the
     // web row lands on three.
     const chunk = (blockId: string) => ({

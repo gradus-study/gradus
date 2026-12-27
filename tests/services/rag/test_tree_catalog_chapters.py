@@ -12,12 +12,12 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
     TreeDocument,
     TreeSection,
 )
-from deeptutor.services.rag.pipelines.tm_fts.section_view import (
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.section_view import (
     SectionViewAnnotator,
     section_title_for_page,
 )

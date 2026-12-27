@@ -20,7 +20,7 @@ from deeptutor.multi_user import paths
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.services.i18n import t
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.sandbox.spec import ExecResult
 from deeptutor.services.setup import init_user_directories
 from deeptutor.tools.builtin import (
@@ -374,7 +374,7 @@ async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
         return {"answer": "", "content": "", "sources": [], "needs_reindex": True}
 
     # Every engine of today says something itself, so an engine that does not is made up here.
-    monkeypatch.setattr(CheapFirstPipeline, "search", search)
+    monkeypatch.setattr(LibrarySearchPipeline, "search", search)
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 

@@ -16,10 +16,10 @@ import pytest
 from deeptutor.services.jev import cooldown as cooldown_module
 from deeptutor.services.jev.client import JevClient, JevTransportError
 from deeptutor.services.jev.cooldown import COOLDOWN_SECONDS, JevCooldown, shared_cooldown
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.judge import JevJudge
-from deeptutor.services.rag.pipelines.cheap_first.lanes import JudgeLedger
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.judge import JevJudge
+from deeptutor.services.rag.pipelines.library_search.lanes import JudgeLedger
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackJevClient,
     FallbackWebSearch,
 )
@@ -91,10 +91,10 @@ class Clock:
 @pytest.fixture
 def jev(monkeypatch):
     fake = FakeJev()
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", fake.url)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "TEST_JEV_KEY")
+    monkeypatch.setenv("DEEPTUTOR_JEV_URL", fake.url)
+    monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "TEST_JEV_KEY")
     monkeypatch.setenv("TEST_JEV_KEY", "synthetic")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JUDGE_TIMEOUT_SECONDS", str(LIMIT))
+    monkeypatch.setenv("DEEPTUTOR_JEV_TIMEOUT_SECONDS", str(LIMIT))
     try:
         yield fake
     finally:
@@ -128,13 +128,13 @@ def search(harness, jev, monkeypatch):  # noqa: F811
 
 
 def figures():
-    ledger = JudgeLedger(JevJudge(CheapFirstConfig.from_env()), request_budget=4)
+    ledger = JudgeLedger(JevJudge(LibrarySearchConfig.from_env()), request_budget=4)
     figure = SimpleNamespace(caption="Pole-zero plot", page_context="", visual_kind="figure")
     return ledger, ledger.select_figures([figure], query="Where are the poles?")
 
 
 async def web_judgment():
-    client = FallbackJevClient(CheapFirstConfig.from_env())
+    client = FallbackJevClient(LibrarySearchConfig.from_env())
     item = {"title": "Page", "url": "https://example.edu/a", "summary": "Text"}
     try:
         await client.judge_web(query="q", intent=None, items=[item], timeout_seconds=20)
@@ -338,9 +338,9 @@ def test_a_slow_trickle_cannot_stretch_an_attempt_beyond_its_limit(monkeypatch):
         server = await asyncio.start_server(trickle, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         monkeypatch.setenv("TEST_JEV_KEY", "synthetic")
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "TEST_JEV_KEY")
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", f"http://127.0.0.1:{port}/")
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JUDGE_TIMEOUT_SECONDS", "0.5")
+        monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "TEST_JEV_KEY")
+        monkeypatch.setenv("DEEPTUTOR_JEV_URL", f"http://127.0.0.1:{port}/")
+        monkeypatch.setenv("DEEPTUTOR_JEV_TIMEOUT_SECONDS", "0.5")
         try:
             return await asyncio.wait_for(web_judgment(), 20)
         finally:

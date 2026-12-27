@@ -20,8 +20,8 @@ from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.api.routers import knowledge
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.unfinished import unfinished_files
-from deeptutor.services.rag.pipelines.cheap_first.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from tests.adapters.test_tm_library_copies import MINE, book
 from tests.adapters.test_tm_library_copies import chat as chat
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
@@ -37,13 +37,13 @@ create_task = knowledge.run_initialization_task
 
 @pytest.fixture(autouse=True)
 def slow_reading(monkeypatch):
-    load = TmFtsPipeline._load_chunks
+    load = FulltextIndex._load_chunks
 
     def slow(self, *args, **kwargs):
         time.sleep(0.8)
         return load(self, *args, **kwargs)
 
-    monkeypatch.setattr(TmFtsPipeline, "_load_chunks", slow)
+    monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
 
 
 def one_during_the_other(folder, first, second) -> None:
@@ -68,7 +68,7 @@ async def upload(library, name: str, data: bytes) -> None:
 
 def rebuild(library):
     return knowledge.run_reindex_task(
-        NAME, str(library.base), "rebuild", "cheap_first", owner=get_current_user()
+        NAME, str(library.base), "rebuild", "library_search", owner=get_current_user()
     )
 
 
@@ -77,7 +77,7 @@ def break_index(library) -> None:
         shutil.rmtree(version)
     broken = library.folder / "version-1"
     broken.mkdir()
-    meta = {"provider": "tm_fts", "signature": "tm_fts", "version": "version-1"}
+    meta = {"provider": "library_search", "signature": "library_search", "version": "version-1"}
     (broken / "meta.json").write_text(json.dumps(meta))
 
 
@@ -119,7 +119,7 @@ def test_a_file_uploaded_while_the_library_is_created(library, first):
     (library.folder / "raw" / "note.md").write_bytes(NOTE)
     with account_context("bob"):
         initializer = KnowledgeBaseInitializer(
-            kb_name=NAME, base_dir=str(library.base), rag_provider="cheap_first"
+            kb_name=NAME, base_dir=str(library.base), rag_provider="library_search"
         )
         initializer.owner = get_current_user()
         tasks = [create_task(initializer, "create"), upload(library, "text.pdf", PDF)]

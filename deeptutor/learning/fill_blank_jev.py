@@ -2,7 +2,7 @@
 
 Pure helpers: no ``Verdict`` here (``semantic_assessment`` maps scores to verdicts). A *client* is an async callable
 ``client(body: dict) -> dict`` returning the JEV response JSON. The default client uses shared JEV settings
-and transport (``DEEPTUTOR_CHEAP_FIRST_JEV_URL`` / ``_MODEL`` / ``_API_KEY_ENV``); the key is read
+and transport (``DEEPTUTOR_JEV_URL`` / ``_MODEL`` / ``_API_KEY_ENV``); the key is read
 from the environment only while a request is being sent and is never logged or stored.
 
 Request limits (decided by the coding subagent): each physical request has an 8 s HTTP timeout and at most 2 attempts

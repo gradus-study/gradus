@@ -19,7 +19,7 @@ from deeptutor.access.account import account_context
 from deeptutor.services.kb_visibility import KbRecordView
 from deeptutor.services.rag import book_catalog_builds
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block, page
 from tests._support.recognized_books import CatalogRoute, add_book, kept_catalogs, resource
 from tests._support.slow_disk import only_one_catalog_worker

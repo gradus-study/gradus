@@ -28,9 +28,9 @@ from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 
 JEV_ENV = (
-    "DEEPTUTOR_CHEAP_FIRST_JEV_URL",
-    "DEEPTUTOR_CHEAP_FIRST_JEV_MODEL",
-    "DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV",
+    "DEEPTUTOR_JEV_URL",
+    "DEEPTUTOR_JEV_MODEL",
+    "DEEPTUTOR_JEV_API_KEY_ENV",
 )
 
 
@@ -152,7 +152,6 @@ def test_group_batch_jev_verdicts_replace_judge(service, monkeypatch):
     service.register_question("p", group(first, second))
     calls = stub_jev(monkeypatch)
     seen = stub_judge(monkeypatch)
-    progress, _ = None, None
     asyncio.run(
         service.grade_interaction_semantic(
             "p", answer="", question_id="g", answers={"q1": "x", "q2": "x"}
@@ -263,10 +262,10 @@ def test_repair_path_vetoed_profile_is_dropped_when_the_key_changes(service, mon
     assert seen[0]["fallback_reason"] != "jev_vetoed"
 
 
-def test_route_and_grade_use_the_cheap_first_environment(monkeypatch):
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", "https://jev.example.invalid/v1")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", "stub/model")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
+def test_route_and_grade_use_the_library_search_environment(monkeypatch):
+    monkeypatch.setenv("DEEPTUTOR_JEV_URL", "https://jev.example.invalid/v1")
+    monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", "stub/model")
+    monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
     assert jev.default_client() is None  # key variable not set
     monkeypatch.setenv("SYNTH_TEST_KEY", "k")
     assert jev.default_client() is not None
@@ -276,8 +275,8 @@ def test_route_and_grade_use_the_cheap_first_environment(monkeypatch):
 def test_default_client_retries_once_and_hides_the_key(monkeypatch):
     import httpx
 
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", "https://jev.example.invalid/v1")
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
+    monkeypatch.setenv("DEEPTUTOR_JEV_URL", "https://jev.example.invalid/v1")
+    monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
     monkeypatch.setenv("SYNTH_TEST_KEY", "secret-key-value")
     seen = []
 

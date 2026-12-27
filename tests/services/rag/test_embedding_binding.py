@@ -67,7 +67,7 @@ def write_entry(root, name="kb", model="a", **overrides):
     config = get_embedding_config(selection(model))
     entry = {
         "path": name,
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         **binding.binding_fields(selection(model), config),
         **overrides,

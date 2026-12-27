@@ -29,7 +29,7 @@ Usage:
     embed = get_embedding_client()
     vectors = await embed.embed(["text1", "text2"])
 
-    # RAG (cheap_first backend)
+    # RAG (library_search backend)
     rag = RAGService()
     result = await rag.search("query", kb_name="my_kb")
 

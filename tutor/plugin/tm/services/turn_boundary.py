@@ -40,12 +40,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, replace
 import json
 import math
 import re
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, replace
 from typing import Any, Literal, Protocol
 
 from .academic_contracts import (
@@ -55,12 +55,11 @@ from .academic_contracts import (
     carries_practice_answer,
     learning_event_wire,
 )
+from .attachment_notes import without_notes
 from .discipline import DisciplineVerdict
 from .retrieval_types import FALLBACK_CONTENT_TYPES, VALID_TYPES
-from .attachment_notes import without_notes
 from .snapshot_validation import SnapshotChecker
 from .turn_model import (
-    SessionKey,
     MAX_RETRIEVAL_REQUESTS,
     PLANNER_FOLLOW_UP_INTENT_ID,
     RECENT_CONTEXT_MESSAGES,
@@ -85,19 +84,20 @@ from .turn_model import (
     RetrievalRequestsResult,
     RetrievalSearchWire,
     SearchBlocker,
+    SessionKey,
     TurnInputs,
     TurnJudgments,
     TurnMessage,
     TurnModel,
     WriterInputs,
 )
+from .turn_prompts import turn_judgment_questions
 from .turn_support import (
     await_budget,
     check_cancel,
     drop_unknown_book_restriction,
     valid_retrieval_request,
 )
-from .turn_prompts import turn_judgment_questions
 
 
 class JudgePort(Protocol):

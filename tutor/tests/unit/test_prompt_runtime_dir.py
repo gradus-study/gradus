@@ -13,16 +13,16 @@ import shutil
 from types import SimpleNamespace
 from typing import Any
 
+from prompt_layout import PromptLayout
 import pytest
 
 import teaching_pipe
-from prompt_layout import PromptLayout
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services import (
+    conversation_context,
     discipline,
     notation,
     practice,
-    conversation_context,
 )
 
 PLUGIN = pathlib.Path(teaching_pipe.__file__).resolve().parent
@@ -55,13 +55,6 @@ def _mark_json_values(value: Any) -> Any:
     if isinstance(value, list):
         return [_mark_json_values(item) for item in value]
     return value
-
-
-def _owner(runtime: pathlib.Path) -> SimpleNamespace:
-    return SimpleNamespace(
-        valves=_Valves(runtime_dir=str(runtime)),
-        _log=lambda *args, **kwargs: None,
-    )
 
 
 def _contains_marker(value: Any) -> bool:
@@ -105,7 +98,6 @@ def test_every_prompt_asset_is_read_from_the_custom_runtime(custom_runtime: path
 
 def test_each_service_output_carries_the_custom_runtime_marker(custom_runtime: pathlib.Path) -> None:
     runtime = str(custom_runtime)
-    owner = _owner(custom_runtime)
 
     outputs = {
         "conversation_context/context": conversation_context.ConversationContext.render(

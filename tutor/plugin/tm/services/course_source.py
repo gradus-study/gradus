@@ -19,8 +19,8 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Mapping
+import logging
 from typing import Any, ClassVar
 
 log = logging.getLogger("teaching_manifold")

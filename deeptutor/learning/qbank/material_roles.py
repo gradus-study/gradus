@@ -100,7 +100,7 @@ class MaterialRoles:
 
     @staticmethod
     def _pages(row: Mapping[str, Any]) -> set[int]:
-        from deeptutor.services.rag.pipelines.cheap_first.row_scope import _pages
+        from deeptutor.services.rag.pipelines.library_search.row_scope import _pages
 
         pages, _ = _pages(row)
         for member in row.get("members") or row.get("_window_members") or []:

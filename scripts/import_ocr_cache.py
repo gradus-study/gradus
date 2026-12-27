@@ -42,7 +42,10 @@ if __package__ in {None, ""}:
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import OCR_PAGES_STAMP, TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+    OCR_PAGES_STAMP,
+    FulltextIndex,
+)
 from deeptutor.services.rag.tm_blocks import AdapterSource, OcrAdapterRegistry, TmBlocksCache
 from deeptutor.services.rag.tm_blocks.consistency import ERROR as GATE_ERROR
 from deeptutor.services.rag.tm_blocks.consistency import ConsistencyGate
@@ -153,7 +156,7 @@ def _convert(
 ):
     """Convert ``payload`` once; crops land in ``crops_parent/tm_crops/<adapter>@<version>``.
 
-    Returns ``(document, crop_count)``. Mirrors ``TmFtsPipeline._load_mineru_pages``."""
+    Returns ``(document, crop_count)``. Mirrors ``FulltextIndex._load_mineru_pages``."""
     adapter = OcrAdapterRegistry.for_engine(engine)
     crops_dir = crops_parent / "tm_crops" / f"{adapter.name}@{adapter.version}"
     parsed = SimpleNamespace(
@@ -238,7 +241,7 @@ def _entry_is_converted(root: Path, target: Path, engine: str, sha256: str, sig:
     stamp = document.derivations.get(OCR_PAGES_STAMP)
     if stamp is None or stamp.version != digest:
         return None
-    if not TmFtsPipeline._crops_present(document, target / "tm_crops" / f"{name}@{version}"):
+    if not FulltextIndex._crops_present(document, target / "tm_crops" / f"{name}@{version}"):
         return None
     return document
 

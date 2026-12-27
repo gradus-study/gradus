@@ -184,13 +184,13 @@ export default function KnowledgeHome({
           <div className="flex min-w-0 items-center gap-2">
             <KnowledgeEngineIcon engine={provider.id} size={24} />
             <span className="truncate text-[13.5px] font-medium text-[var(--foreground)]">
-              {provider.name}
+              {t(provider.name)}
             </span>
           </div>
           <EngineStatusBadge status={status} />
         </div>
         <p className="line-clamp-2 text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-          {provider.description}
+          {t(provider.description)}
         </p>
         <div className="mt-auto flex items-center gap-2 pt-1 text-[11px] text-[var(--muted-foreground)]">
           {provider.modes &&

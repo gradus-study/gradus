@@ -12,12 +12,12 @@ import pytest
 
 import teaching_pipe
 from tm.infra.prompt_registry import PromptRegistry
-from tm.services.source_identity import MODEL_LABELS
 from tm.services.dialogue_arms import (
     EffectiveArm,
     parse_experiment,
     resolve_arm,
 )
+from tm.services.source_identity import MODEL_LABELS
 
 ARMS = {
     "a_base": {"planner_model": "p1", "jev": True,

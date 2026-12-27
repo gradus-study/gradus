@@ -23,8 +23,8 @@ from deeptutor.services.rag import attachments
 from deeptutor.services.rag.hybrid import search as hybrid
 from deeptutor.services.rag.hybrid.client import SiliconFlow
 from deeptutor.services.rag.hybrid.config import HybridConfig
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 from deeptutor.services.session import get_session_store
 from tests.adapters.test_tm_retrieval_endpoint import _ticket
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
@@ -109,7 +109,7 @@ def nothing_else(conversation, monkeypatch):
         raise AssertionError("only what the student sent may be searched")
 
     for name in ("search", "_lane_writer_map", "_judge_client", "_retrieve_figures"):
-        monkeypatch.setattr(CheapFirstPipeline, name, used)
+        monkeypatch.setattr(LibrarySearchPipeline, name, used)
     monkeypatch.setattr(hybrid, "search_kb", used)
     monkeypatch.setattr(conversation.service, "_resolve_route", used)
     conversation.search.side_effect = used
@@ -618,7 +618,7 @@ def test_only_references_need_an_accessible_library(
     casdoor_kbs("kb-a")  # The administrator may read it, and nobody published it.
     catalog = get_admin_path_service().get_knowledge_bases_root() / "kb_config.json"
     config = json.loads(catalog.read_text(encoding="utf-8"))
-    config["knowledge_bases"]["kb-a"] |= {"purpose": "textbook", "rag_provider": "cheap_first"}
+    config["knowledge_bases"]["kb-a"] |= {"purpose": "textbook", "rag_provider": "library_search"}
     catalog.write_text(json.dumps(config), encoding="utf-8")
     student = make_user("student").id
     with account_context(student):

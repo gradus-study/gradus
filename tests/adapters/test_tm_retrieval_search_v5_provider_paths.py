@@ -10,12 +10,12 @@ import pytest
 
 from deeptutor.services.rag.hybrid import index, search
 from deeptutor.services.rag.hybrid.client import HybridUnavailable
-from deeptutor.services.rag.pipelines.cheap_first.lanes import SourceLaneQueryWriter
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.lanes import SourceLaneQueryWriter
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
 from tests.adapters.test_tm_retrieval_search_v5_runtime import post_asgi
 from tests.contracts.helpers import CONTRACTS, errors
-from tests.services.rag.test_cheap_first_pipeline import _build
+from tests.services.rag.test_library_search_pipeline import _build
 
 
 @pytest.mark.parametrize(
@@ -131,7 +131,7 @@ def test_asgi_format1_only_directory_preserves_fts_facts(
 ):
     monkeypatch.setenv("HYBRID_DENSE_BACKEND", "faiss")
     pipeline, directory, _ = _build(tmp_path, ["complex.pdf"], kb_name="kb-a")
-    version = search.latest_ready_provider_version(directory, "cheap_first")
+    version = search.latest_ready_provider_version(directory, "library_search")
     (Path(version["storage_path"]) / "bge_m3.manifest.json").write_text("{}")
     pipeline._expander = None
     pipeline._lane_writers = {lang: SourceLaneQueryWriter(lang) for lang in ("en", "zh")}

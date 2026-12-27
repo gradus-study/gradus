@@ -32,8 +32,8 @@ def _write_ready_index(root: Path) -> None:
         json.dumps(
             {
                 "version": "version-1",
-                "signature": "cheap_first",
-                "provider": "cheap_first",
+                "signature": "library_search",
+                "provider": "library_search",
                 "layout": "flat",
             }
         ),
@@ -43,8 +43,8 @@ def _write_ready_index(root: Path) -> None:
 
 
 def test_provider_is_linkable_for_local_engines() -> None:
-    assert provider_is_linkable("cheap_first")
-    assert provider_is_linkable("pageindex")  # Unknown names resolve to cheap_first.
+    assert provider_is_linkable("library_search")
+    assert provider_is_linkable("pageindex")  # Unknown names resolve to library_search.
     assert not provider_is_linkable("lightrag-server")
 
 
@@ -71,7 +71,7 @@ def test_resolve_kb_dir_points_at_external_for_linked(tmp_path: Path) -> None:
 
 
 def test_probe_errors_when_no_index(tmp_path: Path) -> None:
-    result = probe_linked_folder(str(tmp_path), "cheap_first")
+    result = probe_linked_folder(str(tmp_path), "library_search")
     assert not result.ok
     assert result.error
 
@@ -79,7 +79,7 @@ def test_probe_errors_when_no_index(tmp_path: Path) -> None:
 def test_probe_finds_ready_index(tmp_path: Path) -> None:
     _write_ready_index(tmp_path)
 
-    result = probe_linked_folder(str(tmp_path), "cheap_first")
+    result = probe_linked_folder(str(tmp_path), "library_search")
     assert result.ok
     assert result.version == "version-1"
     assert result.doc_count == 1  # The seeded index holds one document.

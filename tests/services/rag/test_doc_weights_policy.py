@@ -11,8 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from deeptutor.services.rag.doc_weights import doc_multipliers
-from deeptutor.services.rag.pipelines.tm_fts import storage
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsCacheMiss, TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+    FulltextIndex,
+    FulltextIndexCacheMiss,
+)
 
 
 def _config(base: Path, entry: dict) -> None:
@@ -53,10 +56,10 @@ def test_weights_apply_before_the_top_k_cut(tmp_path):
     body = "SYNTH ranking probe about convergence of gradient descent.\n"
     (raw / "plain.md").write_text(body, encoding="utf-8")
     (raw / "noted.md").write_text(body, encoding="utf-8")
-    pipe = TmFtsPipeline(kb_base_dir=str(base), cache_root=tmp_path / "cache")
+    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache")
     assert asyncio.run(pipe.initialize("kb", [str(raw / "noted.md"), str(raw / "plain.md")]))
     kb_dir = base / "kb"
-    db = storage.database_path(pipe._tm_fts_version(kb_dir))
+    db = storage.database_path(pipe._fulltext_index_version(kb_dir))
     plain = storage.search_database(db, "gradient descent convergence", top_k=1)
     assert plain
     weights = {plain[0]["document_key"]: 0.1}
@@ -86,12 +89,12 @@ def _docx_pipeline(tmp_path: Path, policy: str | None):
     docx.write_bytes(b"not a real docx; parser is injected")
     _config(base, {} if policy is None else {"parse_policy": policy})
     parser = _Parser()
-    return TmFtsPipeline(kb_base_dir=str(base), parse_service=parser), docx, parser
+    return FulltextIndex(kb_base_dir=str(base), parse_service=parser), docx, parser
 
 
 def test_docx_refused_under_cache_only(tmp_path):
     pipe, docx, parser = _docx_pipeline(tmp_path, "cache_only")
-    with pytest.raises(TmFtsCacheMiss) as info:
+    with pytest.raises(FulltextIndexCacheMiss) as info:
         asyncio.run(pipe.initialize("kb", [str(docx)]))
     assert "lesson.docx" in str(info.value) and "cache_only" in str(info.value)
     assert parser.calls == []
@@ -123,8 +126,8 @@ def test_cache_only_reports_every_missing_document_with_its_reason(tmp_path):
     docx = raw / "lesson.docx"
     docx.write_bytes(b"x")
     _config(base, {"parse_policy": "cache_only"})
-    pipe = TmFtsPipeline(kb_base_dir=str(base), cache_root=tmp_path / "cache", parse_service=_Parser())
-    with pytest.raises(TmFtsCacheMiss) as info:
+    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache", parse_service=_Parser())
+    with pytest.raises(FulltextIndexCacheMiss) as info:
         asyncio.run(pipe.initialize("kb", [str(p) for p in (*paths, docx)]))
     message = str(info.value)
     from deeptutor.services.parsing import cache
@@ -159,7 +162,7 @@ def test_weighted_rows_carry_raw_score_and_weight(tmp_path):
     (raw / "a.md").write_text("SYNTH raw score probe about oscillators.\n", encoding="utf-8")
     (raw / "b.md").write_text("SYNTH raw score probe about oscillators.\n", encoding="utf-8")
     _config(base, {"tag_weights": {"笔记": 0.5}})
-    pipe = TmFtsPipeline(kb_base_dir=str(base), cache_root=tmp_path / "cache")
+    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache")
     assert asyncio.run(pipe.initialize("kb", [str(raw / "a.md"), str(raw / "b.md")]))
     plain = asyncio.run(pipe.search("oscillators", "kb", top_k=2))
     assert all("doc_weight" not in s and "bm25_raw" not in s for s in plain["sources"])

@@ -6,17 +6,17 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.rag.eval import EvalDataset, evaluate_dataset
-from deeptutor.services.rag.pipelines.cheap_first import pipeline as pipeline_module
+from deeptutor.services.rag.pipelines.library_search import pipeline as pipeline_module
 
 
 @pytest.mark.asyncio
 async def test_native_index_read_failure_is_excluded_from_quality_average(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
+    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 
-    pipeline = pipeline_module.CheapFirstPipeline(kb_base_dir=str(tmp_path))
-    monkeypatch.setattr(pipeline, "_configure", lambda: CheapFirstConfig())
+    pipeline = pipeline_module.LibrarySearchPipeline(kb_base_dir=str(tmp_path))
+    monkeypatch.setattr(pipeline, "_configure", lambda: LibrarySearchConfig())
 
     async def retrieve(*_, **__):
         raise pipeline_module.storage.FtsStorageError("missing-index.sqlite")

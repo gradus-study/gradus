@@ -21,8 +21,8 @@ import pytest
 
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
-from deeptutor.services.rag.pipelines.cheap_first import book_catalog
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search import book_catalog
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block, page
 from tests._support.recognized_books import (
     add_book,
@@ -186,11 +186,10 @@ def test_startup_sweep_rebuilds_a_catalog_made_stale_by_a_rule_bump(books, monke
 
 def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libraries) -> None:
     providers = {
-        "cheap": "cheap_first",
-        "tm": "tm_fts",
+        "cheap": "library_search",
         "server": "lightrag-server",
         # A library rebound to another provider can still own a stale
-        # legacy cheap_first version directory. The config wins.
+        # legacy library_search version directory. The config wins.
         "legacy-cheap": "lightrag-server",
     }
     made = {name: libraries.site(name, {"book.md": _guide(name)}) for name in providers}
@@ -199,7 +198,7 @@ def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libra
         library.configure(rag_provider=providers[name])
     [meta] = made["legacy-cheap"].folder.glob("version-*/meta.json")
     meta.write_text(
-        json.dumps({**json.loads(meta.read_text(encoding="utf-8")), "provider": "cheap_first"}),
+        json.dumps({**json.loads(meta.read_text(encoding="utf-8")), "provider": "library_search"}),
         encoding="utf-8",
     )
 
@@ -208,7 +207,7 @@ def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libra
     )
     asyncio.run(sweep)
 
-    assert [name for name, library in made.items() if kept_catalogs(library)] == ["cheap", "tm"]
+    assert [name for name, library in made.items() if kept_catalogs(library)] == ["cheap"]
 
 
 def test_the_sweep_walk_runs_on_a_worker_thread(books, monkeypatch) -> None:
