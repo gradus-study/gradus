@@ -333,11 +333,7 @@ class FileTypeRouter:
 
     @classmethod
     def decode_bytes(cls, data: bytes) -> str:
-        """Decode raw bytes using the same fallback chain as read_text_file.
-
-        Used by the chat-attachment extractor so path-based and bytes-based
-        callers share one source of truth for supported encodings.
-        """
+        """Decode raw bytes using the supported text encoding fallback chain."""
         for encoding in cls.TEXT_DECODING_CANDIDATES:
             try:
                 return data.decode(encoding)
@@ -346,46 +342,6 @@ class FileTypeRouter:
         return data.decode("utf-8", errors="replace")
 
     @classmethod
-    async def read_text_file(cls, file_path: str) -> str:
-        """Read a text file with automatic encoding detection."""
-        for encoding in cls.TEXT_DECODING_CANDIDATES:
-            try:
-                with open(file_path, "r", encoding=encoding) as f:
-                    text = f.read()
-                break
-            except UnicodeDecodeError:
-                continue
-
-        else:
-            with open(file_path, "rb") as f:
-                text = f.read().decode("utf-8", errors="replace")
-
-        if Path(file_path).suffix.lower() == ".bib":
-            from deeptutor.utils.bibtex_converter import bibtex_to_markdown
-
-            return bibtex_to_markdown(text, Path(file_path).stem)
-        return text
-
-    @classmethod
-    def needs_parser(cls, file_path: str) -> bool:
-        """Quick check if a single file needs parser processing."""
-        doc_type = cls.get_document_type(file_path)
-        return doc_type in (
-            DocumentType.PDF,
-            DocumentType.DOCX,
-            DocumentType.SPREADSHEET,
-            DocumentType.PRESENTATION,
-            DocumentType.EPUB,
-            DocumentType.IMAGE,
-            DocumentType.DOCUMENT,
-        )
-
-    @classmethod
-    def is_text_readable(cls, file_path: str) -> bool:
-        """Check if a file can be read directly as text."""
-        doc_type = cls.get_document_type(file_path)
-        return doc_type in (DocumentType.TEXT, DocumentType.MARKDOWN)
-
     @classmethod
     def get_supported_extensions(cls) -> set[str]:
         """Get the set of all supported file extensions."""
@@ -449,8 +405,3 @@ class FileTypeRouter:
             (path for path in paths if path.is_file() and cls.has_supported_extension(path)),
             key=lambda path: str(path).lower(),
         )
-
-    @classmethod
-    def get_glob_patterns(cls) -> list[str]:
-        """Get glob patterns for file searching."""
-        return [f"*{ext}" for ext in sorted(cls.get_supported_extensions())]

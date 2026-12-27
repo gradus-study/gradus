@@ -102,23 +102,6 @@ class TestPromptManager:
         prompts = pm.load_prompts("research", "pipeline", "zh")
         assert isinstance(prompts, dict)
 
-    def test_reload_prompts(self):
-        """Test force reload bypasses cache."""
-        pm = get_prompt_manager()
-
-        # Load and cache
-        prompts1 = pm.load_prompts("research", "pipeline", "en")
-
-        # Force reload
-        prompts2 = pm.reload_prompts("research", "pipeline", "en")
-
-        # They should be equal but not the same object
-        assert prompts1 == prompts2
-        # After reload, cache should have fresh entry
-        cache_key = "research_pipeline_en"
-        assert cache_key in pm._cache
-
-
 class TestPromptManagerLanguages:
     """Test language handling."""
 

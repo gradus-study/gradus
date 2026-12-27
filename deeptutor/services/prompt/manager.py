@@ -305,23 +305,6 @@ class PromptManager:
         else:
             self._cache.clear()
 
-    def reload_prompts(
-        self,
-        module_name: str,
-        agent_name: str,
-        language: str = "en",
-        subdirectory: str | None = None,
-    ) -> dict[str, Any]:
-        """Force reload prompts, bypassing cache."""
-        _ = language
-        cache_key = self._build_cache_key(module_name, agent_name, "en", subdirectory)
-
-        if cache_key in self._cache:
-            del self._cache[cache_key]
-
-        return self.load_prompts(module_name, agent_name, "en", subdirectory)
-
-
 # Global singleton instance
 _prompt_manager: PromptManager | None = None
 

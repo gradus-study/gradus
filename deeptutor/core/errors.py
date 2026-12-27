@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Base exception classes for consistent error handling across the application.
 Provides a standardized way to distinguish between bugs, recoverable errors,
@@ -41,18 +42,6 @@ class ServiceError(DeepTutorError):
 
 class LLMServiceError(ServiceError):
     """Base class for LLM service-related errors."""
-
-    pass
-
-
-class LLMContextError(LLMServiceError):
-    """Raised when prompt exceeds model context window."""
-
-    pass
-
-
-class EnvironmentConfigError(ConfigurationError):
-    """Raised when there's an environment-related configuration error."""
 
     pass
 
