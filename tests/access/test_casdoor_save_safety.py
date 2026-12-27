@@ -15,8 +15,8 @@ from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.provisioning import MigrationWriter, ProvisioningError
 from tests.access.casdoor_editor_fixtures import editor_for, make_catalog
 from tests.access.casdoor_fixtures import fixture_backend
+from tests.access.grant_casdoor import GrantCasdoor, grant, permission, writer
 from tests.access.test_casdoor import FakeCasdoor
-from tests.access.test_casdoor_grants import GrantCasdoor, grant, permission, writer
 from tests.access.test_casdoor_security import runtime_client
 
 
