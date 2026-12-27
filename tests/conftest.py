@@ -27,10 +27,11 @@ from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
 
-#: Operator overrides that runtime settings read from the process environment, and
-#: provider keys, whose presence turns on model calls such as library query writing.
+#: Operator overrides that runtime settings read from the process environment, the
+#: tm-service connection, and provider keys, whose presence turns on outside calls
+#: such as library query writing.
 _RUNTIME_OVERRIDES = re.compile(
-    r"DEEPTUTOR_(?!TEST_|CACHE_E2E$|PERF$).*|.*_API_KEY|AUTH_.*|CHAT_ATTACHMENT_.*"
+    r"DEEPTUTOR_(?!TEST_|CACHE_E2E$|PERF$).*|.*_API_KEY|TM_.*|AUTH_.*|CHAT_ATTACHMENT_.*"
     r"|CORS_ORIGINS?|IMA_CLIENT_ID|BACKEND_PORT|BACKEND_WORKERS|FRONTEND_PORT"
     r"|CHAT_PRIOR_IMAGE_REINJECT_MAX|DISABLE_SSL_VERIFY|PUBLIC_API_BASE"
     r"|NEXT_PUBLIC_API_BASE(_EXTERNAL)?"
