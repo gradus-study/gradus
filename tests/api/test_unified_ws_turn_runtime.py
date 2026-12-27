@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
+import httpx
+from openai import AsyncOpenAI
 import pytest
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
+from deeptutor.runtime.agentic import client as agentic_client
 from deeptutor.runtime.coordination.memory import MemoryCoordinator
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
@@ -15,6 +19,35 @@ from tests.uploads import upload
 
 async def _noop_async(*_args, **_kwargs):
     return None
+
+
+def _mock_model_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    chunks = [
+        {
+            "id": "chatcmpl-test",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}],
+        },
+        {
+            "id": "chatcmpl-test",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        },
+    ]
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    transport = httpx.MockTransport(
+        lambda _request: httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=body,
+        )
+    )
+
+    def openai_client(**kwargs):
+        kwargs["http_client"] = httpx.AsyncClient(transport=transport)
+        return AsyncOpenAI(**kwargs)
+
+    monkeypatch.setattr(agentic_client, "AsyncOpenAI", openai_client)
 
 
 def _fake_skill_service() -> SimpleNamespace:
@@ -27,7 +60,7 @@ def _fake_skill_service() -> SimpleNamespace:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_runtime_services(monkeypatch, tmp_path, casdoor_models):
+def _isolate_runtime_services(monkeypatch, tmp_path, casdoor_models, request):
     from deeptutor.services.path_service import PathService
     from deeptutor.services.task_board import TaskBoardStore
 
@@ -39,15 +72,15 @@ def _isolate_runtime_services(monkeypatch, tmp_path, casdoor_models):
     monkeypatch.setattr(
         "deeptutor.services.task_board.get_task_board_store", lambda **_kwargs: board
     )
-    # Runtime now resolves multiple skill libraries; these turn tests use an
-    # empty catalog and must not inspect the developer's real skill folders.
-    monkeypatch.setattr(
-        "deeptutor.services.skill.runtime.skill_sources",
-        lambda **kwargs: [(_fake_skill_service(), None, "account")],
-    )
-    # Title generation has its own tests. Fake turn providers must not start
-    # an unrelated online LLM call after emitting their final stream event.
-    monkeypatch.setattr(TurnRuntimeManager, "_maybe_generate_session_title", _noop_async)
+    if not request.node.name.startswith("test_ws_upload_stores_session_original"):
+        # Runtime now resolves multiple skill libraries; other turn tests use
+        # an empty catalog so they never inspect the developer's real folders.
+        monkeypatch.setattr(
+            "deeptutor.services.skill.runtime.skill_sources",
+            lambda **kwargs: [(_fake_skill_service(), None, "account")],
+        )
+        # Fake turn providers must not start an unrelated title request.
+        monkeypatch.setattr(TurnRuntimeManager, "_maybe_generate_session_title", _noop_async)
 
 
 def _fake_persona_service() -> SimpleNamespace:
@@ -1722,23 +1755,18 @@ async def test_side_chat_persists_its_structured_source_on_the_assistant_row(
     }
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("image", [False, True])
-async def test_ws_upload_stores_session_original_and_requests_evidence_parse(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-    image: bool,
-) -> None:
-    """The public turn route stores originals and queues documents only."""
+async def _upload_through_authenticated_websocket(monkeypatch, tmp_path, image):
     import sqlite3
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from deeptutor.api.routers import auth, unified_ws
+    from deeptutor.api.routers import unified_ws
     from deeptutor.services.path_service import PathService
     from deeptutor.services.storage import get_attachment_store
     from deeptutor.services.storage.attachment_store import reset_attachment_store
+    from deeptutor.services.auth import issue_session
+    from deeptutor.services.llm.config import clear_llm_config_cache
 
     paths = PathService(workspace_root=tmp_path / "data")
     monkeypatch.setattr("deeptutor.services.path_service.get_path_service", lambda: paths)
@@ -1746,49 +1774,18 @@ async def test_ws_upload_stores_session_original_and_requests_evidence_parse(
     reset_attachment_store()
     store = SQLiteSessionStore(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
-
-    class FakeContextBuilder:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def build(self, **_kwargs):
-            return SimpleNamespace(
-                conversation_history=[],
-                conversation_summary="",
-                context_text="",
-                token_count=0,
-                budget=0,
-            )
-
-    class FakeOrchestrator:
-        async def handle(self, _context):
-            yield StreamEvent(
-                type=StreamEventType.CONTENT,
-                source="chat",
-                stage="responding",
-                content="ok",
-                metadata={"call_kind": "llm_final_response"},
-            )
-            yield StreamEvent(type=StreamEventType.DONE, source="chat")
-
-    async def allow_websocket(_ws):
-        return None
-
-    monkeypatch.setattr(auth, "ws_require_auth", allow_websocket)
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", FakeContextBuilder
-    )
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", FakeOrchestrator)
-    monkeypatch.setattr("deeptutor.services.skill.get_skill_service", _fake_skill_service)
-    monkeypatch.setattr("deeptutor.services.persona.get_persona_service", _fake_persona_service)
+    _mock_model_reply(monkeypatch)
+    clear_llm_config_cache()
 
     app = FastAPI()
     app.state.application_container = SimpleNamespace(turns=runtime)
     app.include_router(unified_ws.router)
     payload = b"attachment body"
+    token = issue_session("test-admin")
     with TestClient(app) as client:
-        with client.websocket_connect("/ws") as socket:
+        with client.websocket_connect(
+            "/ws", headers={"Authorization": f"Bearer {token}"}
+        ) as socket:
             socket.send_json(
                 {
                     "type": "start_turn",
@@ -1819,17 +1816,38 @@ async def test_ws_upload_stores_session_original_and_requests_evidence_parse(
         attachment_id=attachment_id,
         filename="notes.txt",
     )
+    parse_db = paths.get_parse_cache_root() / "chat_attachments.sqlite"
+    reset_attachment_store()
+    clear_llm_config_cache()
+    return session_id, attachment_id, payload, attachment, original, parse_db
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("image", [False, True])
+async def test_ws_upload_stores_session_original_and_requests_evidence_parse(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    image: bool,
+) -> None:
+    """The public turn route stores originals and queues documents only."""
+    import sqlite3
+
+    (
+        session_id,
+        attachment_id,
+        payload,
+        attachment,
+        original,
+        parse_db,
+    ) = await _upload_through_authenticated_websocket(monkeypatch, tmp_path, image)
     assert original is not None and original.read_bytes() == payload
     if image:
         assert "parse_state" not in attachment
-        assert not (paths.get_parse_cache_root() / "chat_attachments.sqlite").exists()
-        reset_attachment_store()
+        assert not parse_db.exists()
         return
     # Native text is durably parsed by evidence without submitting an OCR job.
-    parse_db = paths.get_parse_cache_root() / "chat_attachments.sqlite"
     with sqlite3.connect(parse_db) as db:
         assert db.execute(
             "SELECT state FROM attachment_parses WHERE session_id=? AND attachment_id=?",
             (session_id, attachment_id),
         ).fetchone() == ("parsed",)
-    reset_attachment_store()
