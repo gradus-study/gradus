@@ -47,7 +47,7 @@ export function I18nProvider({
         await i18n.changeLanguage(nextLang);
       }
       if (cancelled) return;
-      // Keep <html lang="@/i18n/init"> in sync for accessibility & Intl defaults.
+      // Keep <html lang="..."> in sync for accessibility & Intl defaults.
       document.documentElement.lang = nextLang;
       setReadyLanguage(nextLang);
     });
