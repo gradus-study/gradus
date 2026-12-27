@@ -34,8 +34,8 @@ from deeptutor.learning.models import (
 from deeptutor.learning.pending import PublicPendingQuestion, public_pending_question
 
 # Quantitative gate for objective knowledge types: the learner must reach this
-# mastery (recency-weighted accuracy; see ``mastery.compute_mastery``) before
-# the objective unlocks. ~0.9 mirrors Alpha School's "90% before you advance".
+# mastery before the objective unlocks. ~0.9 mirrors Alpha School's "90% before
+# you advance".
 QUANTITATIVE_GATE: dict[KnowledgeType, float] = {
     KnowledgeType.MEMORY: 0.9,
     KnowledgeType.PROCEDURE: 0.9,

@@ -52,18 +52,31 @@ def _default_read_text(path: str) -> str:
         return ""
 
 
+def load_model_capabilities(capabilities_path: str) -> Dict[str, Any]:
+    """Load and validate the deployment's model capability table."""
+    path = Path(capabilities_path or Path(__file__).resolve().parents[2] / "runtime" / "model_capabilities.json")
+    try:
+        capabilities = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"model capabilities file {path} could not be read as JSON: {exc}"
+        ) from exc
+    if not isinstance(capabilities, dict):
+        raise RuntimeError(
+            f"model capabilities file {path} must be a JSON object, got "
+            f"{type(capabilities).__name__}"
+        )
+    return capabilities
+
+
 def model_has_vision(capabilities_path: str, model: str) -> bool:
     """Whether the capabilities file says the model accepts pictures; unlisted means no.
 
     ``model`` is the name sent to the gateway (a registry entry's ``model``), so a deployment whose
     gateway uses other names lists those in its own file. An empty path reads the bundled file.
     """
-    path = Path(capabilities_path or Path(__file__).resolve().parents[2] / "runtime" / "model_capabilities.json")
-    try:
-        capabilities = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    entry = capabilities.get(model) if isinstance(capabilities, dict) else None
+    capabilities = load_model_capabilities(capabilities_path)
+    entry = capabilities.get(model)
     return isinstance(entry, dict) and bool(entry.get("vision"))
 
 

@@ -663,15 +663,6 @@ class TeachingRepository:
             "UPDATE tm_turn_records SET course_id = ?, path_id = ? WHERE binding_id = ?", parameters
         )
 
-    def course_commit_turn_update_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                    UPDATE tm_turn_records SET status = 'superseded', superseded_by_turn_id = ?
-                    WHERE turn_id = ? AND session_id = ?
-                    """,
-            parameters,
-        )
-
     def course_books_for_turn_select_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT course_id FROM tm_turn_records WHERE turn_id = ?", parameters
@@ -1087,14 +1078,6 @@ class TeachingRepository:
     ) -> sqlite3.Cursor:
         return self._connection.execute("DELETE FROM tm_misconceptions WHERE id = ?", parameters)
 
-    def teaching_apply_supersession_select_turn_records(
-        self, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT turn_id, message_id FROM tm_turn_records WHERE session_id = ? AND turn_id != ?",
-            parameters,
-        )
-
     def teaching_exercise_history_select_attempt_meta(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             """
@@ -1145,22 +1128,6 @@ class TeachingRepository:
     ) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT COUNT(*) AS n FROM tm_misconception_evidence WHERE misconception_id = ?",
-            parameters,
-        )
-
-    def focus_revoke_select_events(self, placeholders: Any, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT path_id, session_id, turn_id, kp_id, payload_json FROM tm_events "  # nosec B608
-            f"WHERE producer = 'tm' AND event_type = 'turn_focus' AND path_id != '' "
-            f"AND turn_id IN ({placeholders})",
-            parameters,
-        )
-
-    def focus_reproject_select_events_effective(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT turn_id, kp_id, payload_json, ingested_at FROM tm_events_effective "
-            "WHERE path_id = ? AND event_type = 'turn_focus' AND kp_id IS NOT NULL "
-            "ORDER BY ingested_at, id",
             parameters,
         )
 

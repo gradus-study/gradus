@@ -1,7 +1,6 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -11,11 +10,24 @@ from deeptutor.agents.loop.agent_loop import AgentLoop
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEventType
 from deeptutor.runtime.stream_bus import StreamBus
+from tests._support.agent_loop import LoopPlugin, _install_plugin  # noqa: F401 - fixture
+
+
+class BufferedRepairPlugin(LoopPlugin):
+    buffers_visible_output = True
+
+    def finish_instruction(self, context, final_text):
+        state = context.extension(self.name)
+        if not state.get("repair_requested"):
+            state["repair_requested"] = True
+            return "Replace the private draft with the repaired answer."
+        return ""
 
 
 class ScriptedModel:
-    def __init__(self, rounds):
+    def __init__(self, rounds, *, finish_reasons=None):
         self.rounds = iter(rounds)
+        self.finish_reasons = iter(finish_reasons) if finish_reasons is not None else None
         self.requests = []
         self.chat = SimpleNamespace(completions=self)
 
@@ -30,7 +42,7 @@ class ScriptedModel:
                 choices=[
                     SimpleNamespace(
                         delta=SimpleNamespace(content=response, tool_calls=None),
-                        finish_reason="stop",
+                        finish_reason=next(self.finish_reasons) if self.finish_reasons else "stop",
                     )
                 ],
                 usage=None,
@@ -52,12 +64,6 @@ async def run_answer(context, model):
     bus = StreamBus()
     events = []
 
-    async def collect():
-        async for event in bus.subscribe():
-            events.append(event)
-
-    consumer = asyncio.create_task(collect())
-    await asyncio.sleep(0)
     try:
         result = await AgentLoop(
             pipeline=AgenticChatPipeline(language="en"),
@@ -69,9 +75,29 @@ async def run_answer(context, model):
         ).run()
     finally:
         await bus.close()
-        await consumer
+    async for event in bus.subscribe():
+        events.append(event)
     visible = "".join(event.content for event in events if event.type is StreamEventType.CONTENT)
     return result, visible, events
+
+
+@pytest.mark.asyncio
+async def test_deferred_repair_publishes_only_the_repaired_answer(install_plugin):
+    install_plugin(BufferedRepairPlugin)
+    model = ScriptedModel(["Private draft.", "Repaired answer."])
+
+    result, visible, events = await run_answer(
+        UnifiedContext(user_message="Prepare the answer."), model
+    )
+
+    assert visible == "Repaired answer."
+    assert result["response"] == "Repaired answer."
+    assert [event.content for event in events if event.type is StreamEventType.CONTENT] == [
+        "Repaired answer."
+    ]
+    assert result["rounds"] == 2
+    assert result["completed"] is True
+    assert len(model.requests) == 2
 
 
 @pytest.mark.asyncio
@@ -84,6 +110,13 @@ async def test_unsaved_profile_retries_once_and_keeps_each_visible_answer_once()
     model = ScriptedModel(["First explanation.", "More detail."])
     result, visible, _events = await run_answer(context, model)
 
+    expected = (
+        "First explanation.\n\nMore detail.\n\n"
+        "Storage status: the requested learner-profile update was not saved for future sessions. "
+        "It can still guide this conversation."
+    )
+    assert visible == expected
+    assert result["response"] == expected
     first, more, notice = (
         visible.find("First explanation."),
         visible.find("More detail."),
@@ -104,13 +137,29 @@ async def test_unsaved_profile_retries_once_and_keeps_each_visible_answer_once()
 
 
 @pytest.mark.asyncio
+async def test_token_limit_continuation_joins_without_a_paragraph():
+    model = ScriptedModel(["The answer is incom", "plete."], finish_reasons=["length", "stop"])
+
+    result, visible, _events = await run_answer(
+        UnifiedContext(user_message="Explain fully."), model
+    )
+
+    assert visible == "The answer is incomplete."
+    assert result["response"] == "The answer is incomplete."
+    assert result["rounds"] == 2
+    assert result["completed"] is True
+
+
+@pytest.mark.asyncio
 async def test_failed_outline_adds_storage_notice_without_repeating_the_explanation():
     context = UnifiedContext(
         user_message="Explain the first step.", metadata={"mastery_mode": True}
     )
     context.extension("mastery")["last_build_success"] = False
 
-    result, visible, _events = await run_answer(context, ScriptedModel(["Start with the definition."]))
+    result, visible, _events = await run_answer(
+        context, ScriptedModel(["Start with the definition."])
+    )
 
     expected = (
         "Start with the definition.\n\n"
