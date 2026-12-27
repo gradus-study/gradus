@@ -415,7 +415,7 @@ def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str]
     changes = [Change("set", "set", f"provider names of {', '.join(renamed)}")] if renamed else []
     defaults = config.get("defaults")
     if isinstance(defaults, dict):
-        changes += _rename_defaults(defaults, direction)
+        changes += _rename_defaults(defaults, direction, config_path)
     if changes:
         plan.renames.append(_config_step(config_path, config, changes))
 
@@ -435,7 +435,9 @@ class Change:
         return f"{text}; --reverse does not restore it" if self.one_way else text
 
 
-def _rename_defaults(defaults: dict[str, Any], direction: Direction) -> list[Change]:
+def _rename_defaults(
+    defaults: dict[str, Any], direction: Direction, config_path: Path
+) -> list[Change]:
     """Rename the engine names in a root's ``defaults`` in place."""
     changes: list[Change] = []
     value = defaults.get("rag_provider")
@@ -459,7 +461,12 @@ def _rename_defaults(defaults: dict[str, Any], direction: Direction) -> list[Cha
     if isinstance(modes, dict):
         for key in list(modes):
             replacement = direction.provider(key)
-            if replacement is not None and replacement not in modes:
+            if replacement is not None and replacement in modes:
+                raise MigrationError(
+                    f"{config_path} has provider_modes for both {key} and {replacement}; "
+                    "remove one first"
+                )
+            if replacement is not None:
                 modes[replacement] = modes.pop(key)
                 changes.append(
                     Change("set", "set", f"the provider_modes key {key} -> {replacement}")

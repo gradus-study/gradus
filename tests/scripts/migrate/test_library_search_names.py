@@ -906,3 +906,20 @@ def test_a_root_without_libraries_still_has_its_defaults_renamed(tmp_path: Path)
     assert migration.main([str(tmp_path / "data")]) == 0
 
     assert _read_json(config_path) == {"defaults": {"rag_provider": NEW_ENGINE}}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_modes_under_both_engine_names_stop_the_run_before_anything_is_changed(
+    data: Path, capsys, reverse: bool
+) -> None:
+    config_path = _set_defaults(
+        data / "knowledge_bases", {"provider_modes": {OLD_ENGINE: "hybrid", NEW_ENGINE: "mix"}}
+    )
+    before = _snapshot(data)
+
+    assert migration.main([str(data), *(["--reverse"] if reverse else [])]) == 1
+
+    assert _snapshot(data) == before
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{config_path} has provider_modes for both" in captured.err
