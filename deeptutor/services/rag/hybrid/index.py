@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
 from typing import Any
 import uuid
@@ -38,6 +39,10 @@ FINGERPRINT_FILE = "bge_m3.fingerprint.json"
 #: File times advance in clock ticks, so a file written this shortly before its fingerprint was
 #: read could change again without a new time; such a fingerprint is not kept.
 SETTLED_NS = 2_000_000_000
+#: Loaded indexes kept in this process. Each holds only its open files, not its vectors.
+LOADED_INDEXES = 16
+_loading = threading.Lock()
+_load_locks: dict[Path, threading.Lock] = {}
 _legacy_backend_warning_emitted = False
 
 
@@ -281,7 +286,7 @@ class DenseIndex:
         return []
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=LOADED_INDEXES)
 def _load_numpy(
     directory: Path,
     manifest_bytes: bytes,
@@ -354,6 +359,12 @@ def _load_numpy(
     return DenseIndex(NumpySQ8(codes, parameters, centroid, list_order), ids, directory)
 
 
+def _load_lock(directory: Path) -> threading.Lock:
+    """One load of an index at a time, so a search and the preload never both read it."""
+    with _loading:
+        return _load_locks.setdefault(directory, threading.Lock())
+
+
 def load_index(directory: Path) -> DenseIndex:
     global _legacy_backend_warning_emitted
     directory = directory.resolve()
@@ -382,9 +393,11 @@ def load_index(directory: Path) -> DenseIndex:
                 source_manifest_bytes = (directory / MANIFEST).read_bytes()
         except FileNotFoundError:
             raise HybridUnavailable("dense_index_missing") from None
-        stamp = database_stamp(directory)
-        model = HybridConfig.from_env().embed_model
-        return _load_numpy(directory, manifest_bytes, stamp, model, source_manifest_bytes)
+        with _load_lock(directory):
+            # Taken after the wait: whoever waited finds the index the other loaded.
+            stamp = database_stamp(directory)
+            model = HybridConfig.from_env().embed_model
+            return _load_numpy(directory, manifest_bytes, stamp, model, source_manifest_bytes)
     except HybridUnavailable:
         raise
     except FileNotFoundError:
