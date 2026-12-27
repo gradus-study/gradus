@@ -64,6 +64,7 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
         await chat.close()
     clear_llm_config_cache()
     reset_attachment_store()
+    assert model.unserved + titles.unserved == []
 
 
 @pytest.fixture

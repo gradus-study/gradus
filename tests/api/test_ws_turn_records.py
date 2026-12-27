@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import pytest
+import yaml
 
+from deeptutor.services.config import loader
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from tests._support.chat import RecordingTutor
+from deeptutor.services.setup.init import DEFAULT_AGENTS_SETTINGS
+from tests._support.chat import OTHER_MODEL, RecordingTutor, model_catalog
 from tests._support.model_server import prompt_text
 
 pytestmark = pytest.mark.asyncio
@@ -30,6 +33,51 @@ async def test_an_answer_is_shown_and_saved(open_chat) -> None:
     saved = await chat.store.get_turn(turn.id)
     assert saved is not None
     assert saved["status"] == "completed"
+
+
+@pytest.fixture
+def agent_settings(tmp_path, monkeypatch) -> None:
+    """The settings file that the server writes when it starts."""
+    folder = loader.get_runtime_settings_dir(tmp_path)
+    folder.mkdir(parents=True)
+    (folder / "agents.yaml").write_text(yaml.safe_dump(DEFAULT_AGENTS_SETTINGS))
+    # The installation's folder, fixed when the module was imported.
+    monkeypatch.setattr(loader, "PROJECT_ROOT", tmp_path)
+
+
+@pytest.mark.usefixtures("agent_settings")
+async def test_a_page_is_not_shown_how_a_long_conversation_is_shortened(
+    open_chat, casdoor_models
+) -> None:
+    chat = open_chat(tutor=RecordingTutor())
+    catalog = model_catalog()
+    catalog["services"]["llm"]["profiles"][1]["models"][0]["context_window"] = 1000
+    casdoor_models(catalog)
+    long_question = "word " * 300
+    first = await chat.ask(long_question, llm_selection=OTHER_MODEL)
+    await chat.ask(long_question, session_id=first.session_id)
+
+    last = await chat.ask("And now?", session_id=first.session_id)
+
+    assert (await chat.saved(first.session_id))["compressed_summary"] == chat.titles.answer
+    assert [frame["type"] for frame in last.frames] == ["session", "content", "done"]
+
+
+async def test_a_page_is_told_that_a_turn_failed_but_not_the_internal_reason(open_chat) -> None:
+    async def tutor(_context, _stream) -> None:
+        raise RuntimeError("cannot open /srv/private/chat.db")
+
+    chat = open_chat(tutor=tutor)
+    chat.page.send("start_turn", content="Why?", tools=[], language="en")
+    done = await chat.page.until_type("done")
+
+    [error] = [frame for frame in chat.page.frames if frame["type"] == "error"]
+    assert error["content"].startswith("Something went wrong")
+    assert done["metadata"]["status"] == "failed"
+    turn = await chat.store.get_turn(done["turn_id"])
+    assert turn is not None
+    assert (turn["status"], turn["error"]) == ("failed", error["content"])
+    assert "/srv/private" not in str(chat.page.frames)
 
 
 async def test_the_choices_of_a_message_are_saved_with_the_conversation(chat) -> None:

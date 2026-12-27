@@ -36,6 +36,7 @@ class ModelServer:
         #: Whether the caller hung up before the end of an answer.
         self.hung_up = False
         self.urls: list[str] = []
+        self.unserved: list[str] = []
         self.requests: list[dict[str, Any]] = []
 
     @property
@@ -44,6 +45,10 @@ class ModelServer:
         return prompt_text(self.requests[-1])
 
     def _respond(self, request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/chat/completions"):
+            # The caller may hide this failure, so ``open_chat`` checks the list as well.
+            self.unserved.append(str(request.url))
+            raise AssertionError(f"not served here: {request.url}")
         self.urls.append(str(request.url))
         self.requests.append(json.loads(request.content))
         headers = {"content-type": "text/event-stream"}
