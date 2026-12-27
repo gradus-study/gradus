@@ -7,6 +7,7 @@ import * as photoUpload from "@/core/composer/photos";
 import { type MessageItem } from "@/features/chat/ChatStateAdapter";
 import { jsonResponse } from "@/tests/helpers/boundary";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { waitForComposerEditor } from "../helpers/composer-editor";
 import { GRADUS_HEADER_ACTION_LABELS } from "../tm-header-actions";
 import { WorkspaceTree, applyState, attachmentNames, cleanupSmoke, pasteFiles, recorded, renderWorkspace, setupSmoke, writeToFixture } from "./helpers/chat-workspace-smoke";
 vi.mock('@/features/chat/ChatStateAdapter', () => chatAdapterMock(fixture));
@@ -255,6 +256,8 @@ describe('ChatWorkspace smoke', () => {
 
   it('wires the composer expand to the sidebar Compose tab', async () => {
     renderWorkspace()
+    // Expanding before the lazy editor has loaded asks for the Compose tab a second time.
+    await waitForComposerEditor()
     const expand = await screen.findByRole('button', { name: 'Expand editor' })
 
     await act(async () => {
@@ -265,6 +268,8 @@ describe('ChatWorkspace smoke', () => {
 
   it('routes the top-bar panel button through the shared close path', async () => {
     renderWorkspace()
+    // Expanding before the lazy editor has loaded asks for the Compose tab a second time.
+    await waitForComposerEditor()
     const expand = await screen.findByRole('button', { name: 'Expand editor' })
 
     await act(async () => {
