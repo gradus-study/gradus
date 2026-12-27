@@ -2,8 +2,8 @@
 import httpx
 
 from deeptutor.access import casdoor_grants
+from tests.access.grant_casdoor import GrantCasdoor, writer
 from tests.access.test_casdoor import FakeCasdoor
-from tests.access.test_casdoor_grants import GrantCasdoor, writer
 
 
 def make_catalog(default, personal, *, shared=False):
