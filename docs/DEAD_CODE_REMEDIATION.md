@@ -221,7 +221,7 @@
 - `deeptutor/response_languages.py`（6L，prod=1，test=0）
 - `deeptutor/services/rag/file_routing.py`（5L，prod=1，test=2）
 - `deeptutor/services/rag/pipelines/library_search/jev_client.py`（17L，prod=2，test=2）
-- `deeptutor/services/rag/pipelines/library_search/tree_fallback.py`（20L，prod=0：`multi_user/knowledge_access.py` 已改直连 `book_catalog`，待证据上下文清理垫片）
+- `deeptutor/services/rag/pipelines/library_search/tree_fallback.py`（已删除：`multi_user/knowledge_access.py` 与 `scripts/catalog_outline_eval.py` 均已改直连 `book_catalog`）
 - `deeptutor/tools/mastery_tool.py`（40L，prod=0，仅模块清单与 4 测试引用）
 
 ### 附录 D：未纳入 CI / 构建的一次性与离线脚本清单
