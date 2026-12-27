@@ -129,7 +129,7 @@ export const PERSONALIZATION_GROUPS: DashboardGroup[] = [
         key: "agents",
         href: "/agents",
         icon: Bot,
-        title: { zh: "子智能体", en: "My Agents" },
+        title: { zh: "我的智能体", en: "My Agents" },
         blurb: {
           zh: "导入的 Claude Code 与 Codex 对话，按智能体整理。",
           en: "Imported Claude Code and Codex conversations, grouped by agent.",

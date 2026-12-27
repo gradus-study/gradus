@@ -191,12 +191,6 @@ export function stripTrailingAtMention(value: string): string {
   return value.replace(/(^|\s)@[^\s]*$/, "$1").replace(/\s+$/, "");
 }
 
-/** The text typed after a trailing ``@`` (the agent-mention query), or "". */
-export function atMentionQuery(value: string, cursorPos: number): string {
-  const match = /(^|\s)@([^\s]*)$/.exec(value.slice(0, cursorPos));
-  return match ? match[2] : "";
-}
-
 type SlashCommand = "persona";
 
 /** Slash commands only match at the start of the composer. */
@@ -273,7 +267,6 @@ export const ComposerInput = memo(
     const [showSlashPopup, setShowSlashPopup] = useState(false);
     const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
     const [activeSlashIndex, setActiveSlashIndex] = useState(0);
-    const [atQuery, setAtQuery] = useState("");
     const [selection, setSelection] = useState<EditorSelection>({ anchor: 0, head: 0 });
     // The Compose tab editor's creation-time caret. State rather than a ref:
     // it is read as a prop during render, and CodeMirror only reads it once,
@@ -379,9 +372,7 @@ export const ComposerInput = memo(
     }, [availableSlashCommands]);
 
     const syncPopups = useCallback((value: string, cursorPos: number) => {
-      const atOpen = shouldOpenAtPopup(value, cursorPos);
-      setShowAtPopup(atOpen);
-      setAtQuery(atOpen ? atMentionQuery(value, cursorPos) : "");
+      setShowAtPopup(shouldOpenAtPopup(value, cursorPos));
       updateSlashPopup(value, cursorPos);
     }, [updateSlashPopup]);
 
@@ -539,7 +530,6 @@ export const ComposerInput = memo(
         if (composeOpenRef.current) return;
         if (nextSelection.anchor !== nextSelection.head) {
           closeAllPopups();
-          setAtQuery("");
           return;
         }
         syncPopups(inputRef.current, nextSelection.head);
@@ -646,7 +636,6 @@ export const ComposerInput = memo(
         // new tab back; the prop remains the source of truth.
         composeOpenRef.current = true;
         closeAllPopups();
-        setAtQuery("");
         onOpenComposeTab();
       });
     }, [closeAllPopups, onOpenComposeTab, runAfterComposition]);
@@ -734,7 +723,6 @@ export const ComposerInput = memo(
         if (event.key === "Escape") {
           if (showAtPopup || showSlashPopup) {
             closeAllPopups();
-            setAtQuery("");
             return true;
           }
         }
