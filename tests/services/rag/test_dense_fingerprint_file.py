@@ -7,7 +7,7 @@ import pytest
 
 from deeptutor.services.rag.hybrid import index as dense
 from deeptutor.services.rag.hybrid.client import HybridUnavailable
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests.services.rag.test_hybrid_kb import FakeEmbed, build, corpus, endpoint_settings
 
 __all__ = ["corpus", "endpoint_settings"]

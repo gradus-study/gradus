@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from deeptutor.services.rag.hybrid import search as search_module
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import ExpandedQueries
-from tests.services.rag.test_cheap_first_pipeline import _build
+from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
+from tests.services.rag.test_library_search_pipeline import _build
 
 #: Long enough for a step that has started; a step that waits for another never gets there.
 WAIT = 2.0

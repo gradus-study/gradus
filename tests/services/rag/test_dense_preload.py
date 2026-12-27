@@ -11,8 +11,8 @@ import pytest
 
 from deeptutor.services.rag.hybrid import index as dense
 from deeptutor.services.rag.hybrid import preload
-from tests.services.rag.test_cheap_first_pipeline import _build
 from tests.services.rag.test_hybrid_kb import endpoint_settings
+from tests.services.rag.test_library_search_pipeline import _build
 
 __all__ = ["endpoint_settings"]
 
