@@ -108,3 +108,13 @@ def no_catalog_scheduler():
     yield
     BookCatalogPrebuild.reset()
     BookCatalogBuilds._process_default = previous
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """A disk that holds back the files a test names, at the latest until the test ends."""
+    from tests._support.slow_disk import SlowDisk
+
+    disk = SlowDisk(monkeypatch)
+    yield disk
+    disk.answer_all()

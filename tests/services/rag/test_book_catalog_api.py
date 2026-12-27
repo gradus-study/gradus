@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.pipelines.cheap_first import book_catalog
 from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
 from deeptutor.services.rag.pipelines.tm_fts import storage
@@ -233,7 +234,10 @@ def test_an_untrustworthy_catalog_is_reported_as_no_catalog(books, read) -> None
     body = read()
 
     # Without the gate the book has a catalog: the rejection is what empties it.
-    assert len(TreeCatalogBuilder.build(resource(books))[0][0].sections) > 1
+    [sampled], _storage, _database = TreeCatalogBuilder.build(resource(books))
+    assert [section.title for section in sampled.sections if section.level == 1] == [
+        f"Chapter {number} Synthetic Topic" for number in range(1, 6)
+    ]
     assert body["source"] == "none"
     assert body["sections"] == []
     assert body["truncated"] is False
@@ -488,7 +492,7 @@ def test_unknown_document_key_is_a_generic_404_without_a_second_chunk_read(
 # The kept catalog
 
 
-def test_a_persisted_catalog_is_served_without_a_worker(books, route, read, monkeypatch) -> None:
+def test_a_persisted_catalog_is_served_without_a_worker(books, read, monkeypatch) -> None:
     """The second reader answers from the per-document file, not a build."""
     books.add({"guide.md": GUIDE})
     books.index()
@@ -497,10 +501,11 @@ def test_a_persisted_catalog_is_served_without_a_worker(books, route, read, monk
     [kept] = kept_catalogs(books).values()
     rename_kept_section(kept, "只在文件里")
     reads = _full_index_reads(monkeypatch)
+    # With no slot for a build, a request that asked for one would be refused.
+    monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_BUILDS", 0)
 
     assert [item["title"] for item in read("guide.md")["sections"]] == ["只在文件里", "配置"]
     assert reads == []
-    assert route.app.state.book_catalog_builds._running == {}
 
 
 def test_a_rule_version_bump_makes_the_persisted_catalog_a_miss(books, read, monkeypatch) -> None:

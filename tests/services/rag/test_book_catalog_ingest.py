@@ -119,19 +119,31 @@ def test_an_ingest_hook_failure_does_not_fail_the_ingest(library, tmp_path) -> N
     assert kept_catalogs(library) == {}
 
 
-def test_an_ingest_build_waits_for_a_slot_and_then_persists(library) -> None:
+def test_an_ingest_build_waits_for_a_slot_and_then_persists(
+    library, libraries, disk, monkeypatch
+) -> None:
     """A full cap delays a bulk-upload prebuild instead of dropping it."""
+    monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_BUILDS", 1)
+    busy = libraries.site("busy")
+    parsed = add_book(busy, "held.pdf", PAGES)
+    busy.index()
+    disk.hold(parsed)
 
     async def run() -> None:
         prebuild = _installed_scheduler()
-        prebuild.builds._active = BookCatalogBuilds.MAX_CONCURRENT_BUILDS
         prebuild.RETRY_SECONDS = 0.01
         prebuild.SLOT_WAIT_SECONDS = HANG_GUARD_S
+        reader = asyncio.ensure_future(
+            prebuild.builds.build(resource(busy), "held.pdf", timeout=HANG_GUARD_S)
+        )
+        await eventually(lambda: bool(disk.begun))
         prebuild.schedule(resource(library), "earlier.pdf")
         await asyncio.sleep(0.05)
         assert kept_catalogs(library) == {}
-        # A reader build finishes and frees a slot.
-        prebuild.builds._active = 0
+        assert prebuild._pending == {(str(library.base), "kb1", "earlier.pdf")}
+        # The reader's build finishes and frees the slot.
+        disk.answer_all()
+        await reader
         await eventually(lambda: list(kept_catalogs(library)) == ["earlier.pdf"])
         await prebuild.stop()
 

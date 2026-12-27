@@ -1,184 +1,139 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Page counts read beside a table of contents: few at once, and none that holds a slot for ever.
 
-``document_page_count`` is replaced where a read has to hang: a small file on the disk cannot do
-that on request.
+A read hangs because the disk does not give the page list of the index.
 """
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
-import threading
-from types import SimpleNamespace
+from hashlib import sha256
 
 import pytest
 
 from deeptutor.services.rag import book_catalog_builds
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+from tests._support.parsed_pages import block, page
+from tests._support.recognized_books import add_book, index_folder, resource
+from tests._support.slow_disk import only_one_catalog_worker
 from tests._support.timing import HANG_GUARD_S, ManualClock, eventually
 
-DIGEST = "b" * 64
-KB = "books"
+pytestmark = pytest.mark.usefixtures("explicit_account")
+
+#: The books, and how many pages each has.
+PAGES = {"first.pdf": 2, "second.pdf": 3, "third.pdf": 4}
 
 
-def test_page_count_reads_share_a_small_bound(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def count(libraries, disk):
+    """Ask for the page count of a book in an index whose page list the disk holds back."""
+    library = libraries.site("books")
+    for key, pages in PAGES.items():
+        add_book(library, key, [page(0, [block("text", "合成正文。")])], page_count=pages)
+    library.index()
+    disk.hold(index_folder(library) / "source_pages.json")
+
+    def ask(builds: BookCatalogBuilds, key: str, *, timeout: float = HANG_GUARD_S):
+        digest = sha256((library.raw / key).read_bytes()).hexdigest()
+        return builds.page_count(resource(library), key, digest, timeout=timeout)
+
+    return ask
+
+
+def test_page_count_reads_share_a_small_bound(count, disk, monkeypatch) -> None:
     """A page-count burst must not spawn one thread per request."""
-    started = threading.Event()
-    release = threading.Event()
-    calls: list[str] = []
-
-    def blocking(cls, _resource, document_key, _source_digest):
-        calls.append(document_key)
-        started.set()
-        release.wait(HANG_GUARD_S)
-        return 12
-
-    monkeypatch.setattr(TreeCatalogBuilder, "document_page_count", classmethod(blocking))
     monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_PAGE_COUNTS", 2)
-    resource = SimpleNamespace(name=KB, base_dir=tmp_path / "library")
 
     async def run() -> None:
         builds = BookCatalogBuilds()
-        with pytest.raises(TimeoutError):
-            await builds.page_count(resource, "first.pdf", DIGEST, timeout=0.01)
-        await eventually(started.is_set)
-        assert started.is_set()
-        with pytest.raises(TimeoutError):
-            await builds.page_count(resource, "second.pdf", DIGEST, timeout=0.01)
-        # Both slots are held by threads that have not returned; a third
-        # request is refused without starting another thread.
-        with pytest.raises(TimeoutError):
-            await builds.page_count(resource, "third.pdf", DIGEST, timeout=0.01)
-        assert sorted(calls) == ["first.pdf", "second.pdf"]
-        assert builds._page_counts == 2
+        for key in ("first.pdf", "second.pdf"):
+            with pytest.raises(TimeoutError):
+                await count(builds, key, timeout=0.01)
+        await eventually(lambda: len(disk.begun) == 2)
+        # Both slots are held by threads that have not returned, although nobody
+        # waits for them; a third request is refused without another thread.
+        with pytest.raises(TimeoutError, match="limit is reached"):
+            await count(builds, "third.pdf")
+        assert len(disk.begun) == 2
 
-        # The slot is held by the real thread, not by the waiter's timeout:
-        # it returns only after both workers finish.
-        release.set()
+        disk.answer_all()
         await eventually(lambda: builds._page_counts == 0)
-        assert builds._page_counts == 0
+        assert await count(builds, "third.pdf") == PAGES["third.pdf"]
 
-    try:
-        asyncio.run(run())
-    finally:
-        release.set()
+    asyncio.run(run())
 
 
 def test_a_wedged_page_count_is_abandoned_and_its_slot_is_reclaimed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
+    count, disk, monkeypatch, caplog
 ) -> None:
     """A page-count read past the hard deadline must not hold its slot forever."""
-    started = threading.Event()
-    release = threading.Event()
-
-    def blocking(cls, _resource, document_key, _source_digest):
-        if document_key == "stuck.pdf":
-            started.set()
-            release.wait(HANG_GUARD_S)
-            return 12
-        return 34
-
-    monkeypatch.setattr(TreeCatalogBuilder, "document_page_count", classmethod(blocking))
     monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_PAGE_COUNTS", 1)
     clock = ManualClock()
     clock.install(monkeypatch, book_catalog_builds)
-    resource = SimpleNamespace(name=KB, base_dir=tmp_path / "library")
-
-    async def run() -> None:
-        builds = BookCatalogBuilds()
-        with caplog.at_level("WARNING"):
-            with pytest.raises(TimeoutError):
-                await builds.page_count(resource, "stuck.pdf", DIGEST, timeout=0.01)
-            await eventually(started.is_set)
-            assert started.is_set()
-            # The waiter returned at its own timeout, but the thread may still
-            # be merely slow, so its slot is held.
-            assert builds._page_counts == 1
-            clock.advance(builds.PAGE_COUNT_HARD_DEADLINE_SECONDS)
-            # Past the hard deadline the slot is reclaimed even though the
-            # thread has not returned.
-            builds._expire_stale()
-            builds._expire_stale()
-            assert builds._page_counts == 0
-            assert builds._page_count_runs == {}
-            # The reclaimed slot is usable by the next reader immediately.
-            assert (
-                await builds.page_count(resource, "fresh.pdf", DIGEST, timeout=HANG_GUARD_S) == 34
-            )
-
-    try:
-        asyncio.run(run())
-    finally:
-        release.set()
-
-    abandoned = [record for record in caplog.records if "Abandoning" in record.message]
-    assert len(abandoned) == 1
-    assert "page count" in abandoned[0].message
-    assert "stuck.pdf" in abandoned[0].message
-
-
-def test_a_late_page_count_result_is_discarded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An abandoned read's late result must not touch the replacement slot."""
-    counts = {"first.pdf": 12, "second.pdf": 34}
-    started = {key: threading.Event() for key in counts}
-    release = {key: threading.Event() for key in counts}
-
-    def blocking(cls, _resource, document_key, _source_digest):
-        started[document_key].set()
-        release[document_key].wait(HANG_GUARD_S)
-        return counts[document_key]
-
-    monkeypatch.setattr(TreeCatalogBuilder, "document_page_count", classmethod(blocking))
-    monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_PAGE_COUNTS", 1)
-    clock = ManualClock()
-    clock.install(monkeypatch, book_catalog_builds)
-    resource = SimpleNamespace(name=KB, base_dir=tmp_path / "library")
 
     async def run() -> None:
         builds = BookCatalogBuilds()
         with pytest.raises(TimeoutError):
-            await builds.page_count(resource, "first.pdf", DIGEST, timeout=0.01)
-        await eventually(started["first.pdf"].is_set)
+            await count(builds, "first.pdf", timeout=0.01)
+        await eventually(lambda: len(disk.begun) == 1)
+        # The thread may still be merely slow, so its slot is held.
+        clock.advance(builds.PAGE_COUNT_HARD_DEADLINE_SECONDS - 1)
+        with pytest.raises(TimeoutError, match="limit is reached"):
+            await count(builds, "second.pdf")
+        clock.advance(1)
+        # Past the hard deadline the next reader has the slot, even though the
+        # thread has not returned.
+        fresh = asyncio.ensure_future(count(builds, "second.pdf"))
+        await eventually(lambda: len(disk.begun) == 2)
+        disk.answer(1)
+        assert await fresh == PAGES["second.pdf"]
+        builds._expire_stale()
+        assert builds._page_counts == 0
+        assert builds._page_count_runs == {}
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(run())
+
+    [abandoned] = [record for record in caplog.records if "Abandoning" in record.message]
+    assert "page count" in abandoned.message
+    assert "first.pdf" in abandoned.message
+
+
+def test_a_late_page_count_result_is_discarded(count, disk, monkeypatch) -> None:
+    """An abandoned read's late result must not touch the replacement slot."""
+    monkeypatch.setattr(BookCatalogBuilds, "MAX_CONCURRENT_PAGE_COUNTS", 1)
+    clock = ManualClock()
+    clock.install(monkeypatch, book_catalog_builds)
+
+    async def run() -> None:
+        builds = BookCatalogBuilds()
+        with pytest.raises(TimeoutError):
+            await count(builds, "first.pdf", timeout=0.01)
+        await eventually(lambda: len(disk.begun) == 1)
+        [wedged] = builds._page_count_runs.values()
         clock.advance(builds.PAGE_COUNT_HARD_DEADLINE_SECONDS)
 
-        wedged = next(iter(builds._page_count_runs.values()))
-        builds._expire_stale()
-        await eventually(lambda: wedged.task.cancelled())
-        assert wedged.abandoned is True
+        replacement = asyncio.ensure_future(count(builds, "second.pdf"))
+        await eventually(lambda: len(disk.begun) == 2)
         # The abandoned coroutine is cancelled, so the thread's late delivery
         # reaches a done future and is dropped.
+        assert wedged.abandoned is True
         assert wedged.task.cancelled() is True
-        assert builds._page_counts == 0
-
-        replacement = asyncio.ensure_future(
-            builds.page_count(resource, "second.pdf", DIGEST, timeout=HANG_GUARD_S)
-        )
-        await eventually(started["second.pdf"].is_set)
-        assert builds._page_counts == 1
 
         # The abandoned thread returns late; its completion must not free the
         # replacement's slot or drop its registry entry.
-        release["first.pdf"].set()
-        await asyncio.sleep(0.1)
+        disk.answer(0)
+        await only_one_catalog_worker()
+        assert not replacement.done()
         assert builds._page_counts == 1
         assert len(builds._page_count_runs) == 1
+        with pytest.raises(TimeoutError, match="limit is reached"):
+            await count(builds, "third.pdf")
 
-        release["second.pdf"].set()
-        assert await replacement == 34
+        disk.answer(1)
+        assert await replacement == PAGES["second.pdf"]
         await asyncio.sleep(0)
         assert builds._page_counts == 0
         assert builds._page_count_runs == {}
 
-    try:
-        asyncio.run(run())
-    finally:
-        release["first.pdf"].set()
-        release["second.pdf"].set()
+    asyncio.run(run())
