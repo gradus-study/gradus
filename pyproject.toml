@@ -236,6 +236,9 @@ split-on-trailing-comma = true
 # Ruff per-file-ignores
 # ============================================
 [tool.ruff.lint.per-file-ignores]
+# The diff-only test_determinism.py gate selects TID251 explicitly; normal Ruff leaves legacy
+# findings alone. The negated glob keeps the API policy inside the three backend test trees.
+"!{tests,tutor/tests,deeptutor/learning/tests}/**" = ["TID251"]
 # Allow longer lines in test files
 # F401: Allow unused imports for availability checks in tests
 "**/test_*.py" = ["E501", "PLR2004", "F401"]
@@ -243,6 +246,40 @@ split-on-trailing-comma = true
 # A test that takes a pytest fixture as an argument redefines the imported fixture.
 "tests/**" = ["F811"]
 "tutor/tests/**" = ["F811"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "Wait for a condition or event instead of real time."
+"asyncio.sleep".msg = "Wait for a condition or event; only sleep(0) may yield to the loop."
+"time.time".msg = "Use a fixed time or a fake clock."
+"time.monotonic".msg = "Use a fixed time or a fake clock."
+"datetime.datetime.now".msg = "Use a fixed time or a fake clock."
+"datetime.datetime.utcnow".msg = "Use a fixed time or a fake clock."
+"datetime.date.today".msg = "Use a fixed date or a fake clock."
+"uuid.uuid4".msg = "Use a fixed UUID or a seeded random.Random(n)."
+"random.seed".msg = "Use a local seeded random.Random(n)."
+"random.getstate".msg = "Use a local seeded random.Random(n)."
+"random.setstate".msg = "Use a local seeded random.Random(n)."
+"random.randbytes".msg = "Use a local seeded random.Random(n)."
+"random.randrange".msg = "Use a local seeded random.Random(n)."
+"random.randint".msg = "Use a local seeded random.Random(n)."
+"random.getrandbits".msg = "Use a local seeded random.Random(n)."
+"random.choice".msg = "Use a local seeded random.Random(n)."
+"random.choices".msg = "Use a local seeded random.Random(n)."
+"random.shuffle".msg = "Use a local seeded random.Random(n)."
+"random.sample".msg = "Use a local seeded random.Random(n)."
+"random.random".msg = "Use a local seeded random.Random(n)."
+"random.uniform".msg = "Use a local seeded random.Random(n)."
+"random.triangular".msg = "Use a local seeded random.Random(n)."
+"random.betavariate".msg = "Use a local seeded random.Random(n)."
+"random.binomialvariate".msg = "Use a local seeded random.Random(n)."
+"random.expovariate".msg = "Use a local seeded random.Random(n)."
+"random.gammavariate".msg = "Use a local seeded random.Random(n)."
+"random.gauss".msg = "Use a local seeded random.Random(n)."
+"random.lognormvariate".msg = "Use a local seeded random.Random(n)."
+"random.normalvariate".msg = "Use a local seeded random.Random(n)."
+"random.vonmisesvariate".msg = "Use a local seeded random.Random(n)."
+"random.paretovariate".msg = "Use a local seeded random.Random(n)."
+"random.weibullvariate".msg = "Use a local seeded random.Random(n)."
 
 # ============================================
 # Ruff mccabe complexity
