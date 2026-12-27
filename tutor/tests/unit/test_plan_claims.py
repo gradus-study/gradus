@@ -5,10 +5,11 @@ import concurrent.futures
 import json
 import pathlib
 import threading
-import time
+from unittest.mock import patch
 
 from plans import claim
 import pytest
+from virtual_time import ManualClock
 
 from tm.services import plan_claims as pc
 from tm.services.calculation.types import Evidence, Result
@@ -18,11 +19,12 @@ SAMPLE = pathlib.Path(__file__).parents[1] / "fixtures/teaching_plans/laplace-si
 
 
 class Engine:
-    """Stands in for ``verify``; ``seconds`` is how long each claim takes."""
+    """An engine whose first workers rendezvous when concurrency is under test."""
 
-    def __init__(self, seconds=0.0, verdicts=None):
-        self.seconds, self.verdicts = seconds, verdicts or {}
+    def __init__(self, together=False, verdicts=None):
+        self.together, self.verdicts = together, verdicts or {}
         self.seen, self.timeouts, self.most, self._now, self._lock = [], [], 0, 0, threading.Lock()
+        self.ready = threading.Event()
 
     def __call__(self, problem, *, timeout_seconds, symbolic_budget_seconds):
         left = json.dumps(problem)
@@ -31,7 +33,10 @@ class Engine:
             self.timeouts.append(timeout_seconds)
             self._now += 1
             self.most = max(self.most, self._now)
-        time.sleep(min(self.seconds, timeout_seconds))
+            if self._now == pc.CHECKS_AT_ONCE:
+                self.ready.set()
+        if self.together:
+            assert self.ready.wait(5), "the shared calculation slots did not fill"
         with self._lock:
             self._now -= 1
         verdict = next((v for part, v in self.verdicts.items() if part in left), "成立")
@@ -82,7 +87,7 @@ def test_a_plan_runs_no_more_than_its_share_of_claims():
 
 
 def test_plans_checked_at_the_same_time_share_the_slots():
-    engine = Engine(0.05)
+    engine = Engine(together=True)
 
     async def together():
         runners = [pc.ClaimRunner(verify_fn=engine) for _ in range(3)]
@@ -94,21 +99,24 @@ def test_plans_checked_at_the_same_time_share_the_slots():
 
 @pytest.mark.parametrize("through", ["limit", "deadline"])
 def test_what_does_not_run_in_time_is_not_run_and_can_run_later(monkeypatch, through):
-    engine = Engine(0.35)
+    clock = ManualClock().install(monkeypatch, pc)
+
+    def engine(*_args, **_kwargs):
+        clock.advance(0.35)
+        return Result("成立", [])
+
     runner = pc.ClaimRunner(verify_fn=engine)
-    if through == "limit":
-        monkeypatch.setattr(pc, "CLAIM_SECONDS", 0.7)
-    started = time.monotonic()
+    monkeypatch.setattr(pc, "CLAIM_SECONDS", 0.7 if through == "limit" else 8.0)
+    started = clock.monotonic()
     results = run(runner, sums(6), **({"deadline": started + 0.7} if through == "deadline" else {}))
-    assert time.monotonic() - started < 1.5
+    assert clock.monotonic() - started == pytest.approx(0.7)
     assert "not run" in verdicts(results) and "fails" not in verdicts(results)
-    monkeypatch.undo()
-    engine.seconds = 0
+    monkeypatch.setattr(pc, "CLAIM_SECONDS", 8.0)
     assert set(verdicts(run(runner, sums(6)))) <= {"holds", "cannot tell"}
 
 
 def test_a_check_the_planner_asked_for_waits_for_the_same_slots():
-    engine = Engine(0.05)
+    engine = Engine(together=True)
 
     async def together():
         checkers = [CalculationChecker(verify_fn=engine) for _ in range(3)]
@@ -120,23 +128,43 @@ def test_a_check_the_planner_asked_for_waits_for_the_same_slots():
     assert len(engine.seen) == 7 and engine.most == pc.CHECKS_AT_ONCE
 
 
-def test_a_check_that_gets_no_slot_in_time_never_starts():
-    engine = Engine(0.4)
+def test_a_check_that_gets_no_slot_in_time_never_starts(monkeypatch):
+    import tm.services.dialogue_planner as dp
+
+    clock = ManualClock().install(monkeypatch, pc, dp)
+    entered = threading.Barrier(pc.CHECKS_AT_ONCE + 1)
+    release = threading.Event()
+    seen = []
+
+    def engine(problem, **_limits):
+        seen.append(problem)
+        entered.wait(timeout=5)
+        assert release.wait(5)
+        return Result("成立", [])
 
     async def crowded():
-        claims = asyncio.create_task(pc.ClaimRunner(verify_fn=engine).run(sums(pc.CHECKS_AT_ONCE)))
-        await asyncio.sleep(0.05)
-        deadline = time.monotonic() + PLANNER_BUDGET_RESERVE_SECONDS + 0.1
-        result = await CalculationChecker(verify_fn=engine).invoke(json.dumps(claim("x", "x", x="real")), deadline=deadline)
-        await claims
-        return result
+        with patch.object(asyncio.get_running_loop(), "time", clock.monotonic):
+            claims = asyncio.create_task(pc.ClaimRunner(verify_fn=engine).run(sums(pc.CHECKS_AT_ONCE)))
+            await asyncio.to_thread(entered.wait, 5)
+            deadline = clock.monotonic() + PLANNER_BUDGET_RESERVE_SECONDS + 0.1
+            checker = asyncio.create_task(CalculationChecker(verify_fn=engine).invoke(
+                json.dumps(claim("x", "x", x="real")), deadline=deadline))
+            # Let the checker submit its work and register its timeout before moving the clock.
+            await asyncio.sleep(0)
+            clock.advance(0.2)
+            try:
+                return await checker
+            finally:
+                release.set()
+                await claims
 
     assert asyncio.run(crowded())["verdict"] == "cannot tell"
-    assert len(engine.seen) == pc.CHECKS_AT_ONCE
+    assert len(seen) == pc.CHECKS_AT_ONCE
 
 
 @pytest.mark.parametrize("seconds, runs", [(1.0, 2), (pc.CLAIM_SECONDS, 1)])
-def test_a_claim_cut_short_runs_again_and_one_that_had_its_full_time_does_not(seconds, runs):
+def test_a_claim_cut_short_runs_again_and_one_that_had_its_full_time_does_not(monkeypatch, seconds, runs):
+    clock = ManualClock().install(monkeypatch, pc)
     seen = []
 
     def slow(problem, **_limits):
@@ -145,43 +173,68 @@ def test_a_claim_cut_short_runs_again_and_one_that_had_its_full_time_does_not(se
 
     runner = pc.ClaimRunner(verify_fn=slow)
     for _ in range(2):
-        (result,) = run(runner, sums(1), deadline=time.monotonic() + seconds)
+        (result,) = run(runner, sums(1), deadline=clock.monotonic() + seconds)
         assert result.verdict == "cannot tell"
     assert len(seen) == runs
 
 
-def test_a_result_that_came_too_late_is_not_kept():
-    seconds = [0.6, 0]
+def test_a_result_that_came_too_late_is_not_kept(monkeypatch):
+    clock = ManualClock().install(monkeypatch, pc)
+    entered, release = threading.Event(), threading.Event()
 
     def late(_problem, **_limits):
-        time.sleep(seconds.pop(0))
+        entered.set()
+        assert release.wait(5)
         return Result("成立", [])
 
     runner = pc.ClaimRunner(verify_fn=late)
-    (result,) = run(runner, sums(1), deadline=time.monotonic() + 0.4)
+    async def expires():
+        with patch.object(asyncio.get_running_loop(), "time", clock.monotonic):
+            task = asyncio.create_task(runner.run(sums(1), deadline=clock.monotonic() + 0.4))
+            await asyncio.to_thread(entered.wait, 5)
+            clock.advance(0.6)
+            try:
+                return await task
+            finally:
+                release.set()
+
+    (result,) = asyncio.run(expires())
     assert str(result) == "cannot tell (it took too long)"
     assert verdicts(run(runner, sums(1))) == ["holds"]
 
 
-def test_no_time_left_starts_nothing():
+def test_no_time_left_starts_nothing(monkeypatch):
+    clock = ManualClock().install(monkeypatch, pc)
     engine = Engine()
-    results = run(pc.ClaimRunner(verify_fn=engine), sums(2), deadline=time.monotonic() - 1)
+    results = run(pc.ClaimRunner(verify_fn=engine), sums(2), deadline=clock.monotonic() - 1)
     assert verdicts(results) == ["not run"] * 2 and engine.seen == []
 
 
 def test_a_cancelled_turn_starts_no_further_claim():
-    engine = Engine(0.2)
+    entered = threading.Barrier(pc.CHECKS_AT_ONCE + 1)
+    release = threading.Event()
+    seen = []
+
+    def engine(problem, **_limits):
+        seen.append(problem)
+        entered.wait(timeout=5)
+        assert release.wait(5)
+        return Result("成立", [])
 
     async def cancelled():
         task = asyncio.create_task(pc.ClaimRunner(verify_fn=engine).run(sums(8)))
-        await asyncio.sleep(0.1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.4)
+        await asyncio.to_thread(entered.wait, 5)
+        try:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release.set()
+            # Joining a sentinel proves the pool has drained cancelled work.
+            await asyncio.wrap_future(pc.CHECK_POOL.submit(lambda: None))
 
     asyncio.run(cancelled())
-    assert len(engine.seen) <= pc.CHECKS_AT_ONCE
+    assert len(seen) == pc.CHECKS_AT_ONCE
 
 
 def test_an_engine_that_breaks_says_nothing_about_the_claim():

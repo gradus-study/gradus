@@ -378,7 +378,7 @@ class _NonStreamClient:
         async def create(**kwargs):
             outer.kwargs = kwargs
             if delay:
-                await asyncio.sleep(delay)
+                await asyncio.Event().wait()
             return _Dumped(data)
 
         self.responses = type("R", (), {"create": staticmethod(create)})()

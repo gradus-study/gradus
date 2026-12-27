@@ -7,11 +7,12 @@ import copy
 from dataclasses import FrozenInstanceError, asdict, replace
 import json
 from threading import Event
-import time
+from types import SimpleNamespace
 
 import pytest
 import snapshot_v3 as V3
 import test_tm_service as service_fixtures
+from virtual_time import run_virtual
 
 from tm.services import turn_boundary as boundary
 from tm.services.discipline import DisciplineVerdict
@@ -36,7 +37,16 @@ def inline_stub_worker(monkeypatch):
     async def inline(function, *args, **kwargs):
         return function(*args, **kwargs)
 
+    def now():
+        try:
+            return asyncio.get_running_loop().time()
+        except RuntimeError:
+            return 1000.0
+
     monkeypatch.setattr(boundary.asyncio, "to_thread", inline)
+    monkeypatch.setattr(boundary, "time", SimpleNamespace(
+        monotonic=now, time=lambda: NOW,
+    ))
 
 
 def request(text="请讲解数学中的二次函数并示范"):
@@ -71,7 +81,7 @@ class Generation:
     async def form_requests(self, inputs, *, budget):
         self.calls.append((inputs, budget))
         if self.delay:
-            await asyncio.sleep(self.delay)
+            await asyncio.Event().wait()
         if self.error:
             raise self.error
         return self.result
@@ -106,10 +116,10 @@ class Judge:
 
 
 def prepare(req=None, *, generator=None, judge=None, budget=None):
-    return asyncio.run(boundary.prepare_turn(
+    return run_virtual(boundary.prepare_turn(
         req or request(), judge=judge or Judge(),
         request_former=generator or Generation(),
-        budget=budget or DeadlineCancelSearchBudget(deadline=time.monotonic() + 10, cancel_event=Event()),
+        budget=budget or DeadlineCancelSearchBudget(deadline=1010.0, cancel_event=Event()),
     ))
 
 
@@ -123,7 +133,7 @@ def test_realistic_projection_drops_conclusions_and_routes_writer_style_only():
                                     {"type": "input_text", "text": "顶点式  "}]},
     ]
     judge, generator = Judge(), Generation()
-    budget = DeadlineCancelSearchBudget(deadline=time.monotonic() + 5, cancel_event=Event())
+    budget = DeadlineCancelSearchBudget(deadline=1005.0, cancel_event=Event())
     turn = prepare(req, judge=judge, generator=generator, budget=budget)
     point, = turn.inputs.knowledge_level.prerequisites
     assert (point.id, point.explanation_state, point.mastery.status, point.mastery.level) == (
@@ -485,13 +495,13 @@ def test_unknown_or_low_confidence_navigation_has_no_attachment():
 
 def test_deadline_cancel_and_read_only_budget(monkeypatch):
     event = Event()
-    budget = DeadlineCancelSearchBudget(deadline=time.monotonic() - 1, cancel_event=event)
+    budget = DeadlineCancelSearchBudget(deadline=-1.0, cancel_event=event)
     generator, judge = Generation(), Judge()
     turn = prepare(generator=generator, judge=judge, budget=budget)
     assert generator.calls == judge.calls == []
     assert turn.judgments.retrieval_requests.unavailable_reason == "deadline_exceeded"
     assert boundary.retrieval_request(turn, need(), origin="planner_follow_up").reason == "deadline_exceeded"
-    for field, value in (("deadline", time.monotonic() + 10), ("cancel_event", Event())):
+    for field, value in (("deadline", 1010.0), ("cancel_event", Event())):
         with pytest.raises(AttributeError):
             setattr(budget, field, value)
     for value in (float("inf"), float("nan")):
@@ -506,20 +516,20 @@ def test_deadline_cancel_and_read_only_budget(monkeypatch):
 
 def test_generation_timeout_and_inflight_cancellation_stop_new_work():
     generator, judge = Generation(delay=1), Judge()
-    budget = DeadlineCancelSearchBudget(deadline=time.monotonic() + .01, cancel_event=Event())
+    budget = DeadlineCancelSearchBudget(deadline=1000.01, cancel_event=Event())
     turn = prepare(generator=generator, judge=judge, budget=budget)
     assert judge.calls == [] and turn.judgments.retrieval_requests.unavailable_reason == "deadline_exceeded"
 
     async def cancelled():
         event = Event()
-        budget = DeadlineCancelSearchBudget(deadline=time.monotonic() + 1, cancel_event=event)
+        budget = DeadlineCancelSearchBudget(deadline=1001.0, cancel_event=event)
         asyncio.get_running_loop().call_later(.01, event.set)
         with pytest.raises(asyncio.CancelledError):
             await boundary.prepare_turn(
                 request(), judge=judge, request_former=Generation(delay=1),
                 budget=budget,
             )
-    asyncio.run(cancelled())
+    run_virtual(cancelled())
     assert judge.calls == []
 
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx2
 from plans import is_plan, item, teaching_plan
 import pytest
+from virtual_time import run_virtual
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.model_json import parse_json_object
@@ -65,10 +66,10 @@ class FakeGateway:
         self.calls.append((name, args, kwargs))
         self._pending = {"prompt_tokens": 10, "completion_tokens": 3}
         if self.delay:
-            await asyncio.sleep(self.delay)
+            await asyncio.sleep(self.delay)  # noqa: TID251 -- run_virtual drives the page-call budget test.
         reply = self.replies.pop(0)
         if reply == HANG:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         return reply
 
     async def responses_tools(self, *args, **kwargs):
@@ -126,28 +127,12 @@ HISTORY = [{"role": "user", "content": "为什么采样前要抗混叠滤波？"
 
 
 def run_async(awaitable):
-    """Keep worker completion observable on this build, then close its executor."""
-    async def wait():
-        task = asyncio.ensure_future(awaitable)
-        # This environment can miss the thread-completion wakeup. A bounded
-        # poll keeps the real to_thread path and its result/exception intact.
-        while not task.done():
-            await asyncio.sleep(0.01)
-        return await task
-
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(wait())
-    finally:
-        executor = getattr(loop, "_default_executor", None)
-        if executor is not None:
-            executor.shutdown(wait=False, cancel_futures=True)
-        loop.close()
+    return asyncio.run(awaitable)
 
 
-def run(gateway, model="resp", **context):
+def run(gateway, model="resp", *, runner=run_async, **context):
     ctx = dp.PlannerContext(gateway=gateway, prompts=PROMPTS, **context)
-    return run_async(dp.run_planner(arm(model), HISTORY, "经过了采样", ctx))
+    return runner(dp.run_planner(arm(model), HISTORY, "经过了采样", ctx))
 
 
 # ── schema ↔ prompt ───────────────────────────────────────────────────────────────
@@ -311,7 +296,7 @@ def test_unknown_model_never_calls_gateway():
 
 def test_total_budget_includes_page_calls():
     result = run(FakeGateway([page_call("A1"), responses_call(GOOD)], delay=0.02),
-                 budget_seconds=0.03)
+                 budget_seconds=0.03, runner=run_virtual)
     assert isinstance(result, dp.PlannerFailure) and result.reason == "timeout"
 
 
@@ -377,7 +362,7 @@ def test_calculation_checker_budget_maps_to_cannot_tell():
                                     (_ for _ in ()).throw(AssertionError("not called")))
     result = run_async(checker.invoke(
         '{"kind":"eq","lhs":"x","rhs":"x","vars":{"x":"real"}}',
-        deadline=dp.time.monotonic() - 1))
+        deadline=-1.0))
     assert result["verdict"] == "cannot tell"
     assert checker.calls == 1
 
@@ -629,10 +614,10 @@ def test_search_timeout_reserves_submission_time_before_the_limit(monkeypatch):
     monkeypatch.setattr(dp, "TOOL_WAIT_SECONDS", 0.0)
 
     async def search(request):
-        await asyncio.sleep(2)
+        await asyncio.Event().wait()
 
     gateway = FakeGateway([search_call(), responses_call(GOOD)])
-    result = run(gateway, search=search, budget_seconds=10.05)
+    result = run(gateway, search=search, budget_seconds=10.05, runner=run_virtual)
     assert isinstance(result, dp.PlannerResult)
     assert result.latency_seconds < 1
     assert dp.SEARCH_FAILED in str(gateway.calls[-1])
@@ -970,14 +955,14 @@ def test_the_page_also_comes_with_a_search_that_brings_nothing(failure, monkeypa
     async def search(request):
         if isinstance(failure, type):
             raise failure("synthetic")
-        await asyncio.sleep(2)
+        await asyncio.Event().wait()
 
     context = {"budget_seconds": 10.05} if failure == "no_time" else {}
     if failure == "known":
         context["known_answer"] = lambda request: ("nothing_sent", {"sources": "Not searched."})
     request = {"material": "library"} if failure == "unusable" else SEARCH_REQUEST
     gateway = FakeGateway([search_call(request), responses_call(GOOD)])
-    result = run(gateway, search=search, **context)
+    result = run(gateway, search=search, runner=run_virtual, **context)
     (answer,) = tool_results(gateway).values()
     assert answer["wiki_page"]["text"] == T6_TEXT and ("error" in answer or "sources" in answer)
     assert result.t6 == "attached"
@@ -1018,14 +1003,14 @@ def test_waiting_for_a_search_does_not_spend_the_planner_budget(monkeypatch):
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.0)
 
     async def search(request):
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(0.8)  # noqa: TID251 -- virtual elapsed time proves tool waits do not spend model budget.
         return searched("slow fact")
 
     gateway = FakeGateway([search_call(), responses_call(GOOD)])
-    result = run(gateway, search=search, budget_seconds=0.5)
+    result = run(gateway, search=search, budget_seconds=0.5, runner=run_virtual)
     assert isinstance(result, dp.PlannerResult) and result.completed_after == ""
     assert "slow fact" in tool_results(gateway)["search_1"]["sources"]
-    assert result.latency_seconds >= 0.8 and 0.8 <= result.tool_wait_seconds < result.latency_seconds
+    assert (result.latency_seconds, result.tool_wait_seconds) == (0.8, 0.8)
 
 
 def test_the_searches_of_one_reply_wait_together():
@@ -1050,8 +1035,13 @@ def test_the_searches_of_one_reply_wait_together():
 
 
 def test_results_come_back_in_the_order_of_the_calls_whichever_ends_first():
+    fast_finished = asyncio.Event()
+
     async def search(request):
-        await asyncio.sleep(0.3 if request.content.startswith("slow") else 0.01)
+        if request.content.startswith("slow"):
+            await asyncio.wait_for(fast_finished.wait(), 2)
+        else:
+            fast_finished.set()
         return searched(request.content)
 
     slow = {**SEARCH_REQUEST, "content": "slow passage"}
@@ -1070,7 +1060,7 @@ def test_a_failed_search_leaves_the_other_of_its_reply_its_result():
     async def search(request):
         if request.content.startswith("broken"):
             raise RuntimeError("synthetic")
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         return searched(request.content)
 
     broken = {**SEARCH_REQUEST, "content": "broken passage"}
@@ -1091,7 +1081,7 @@ def test_a_contract_mismatch_in_one_search_stops_the_other():
         if request.content.startswith("broken"):
             raise BridgeFatalError("unsupported_schema_version")
         try:
-            await asyncio.sleep(5)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             stopped.append(request.content)
             raise
@@ -1108,10 +1098,10 @@ def test_tools_that_wait_past_their_allowance_still_end_the_run_on_time(monkeypa
     monkeypatch.setattr(dp, "TOOL_WAIT_SECONDS", 0.2)
 
     async def search(request):
-        await asyncio.sleep(5)
+        await asyncio.Event().wait()
 
     gateway = FakeGateway([search_call(), responses_call(GOOD)])
-    result = run(gateway, search=search, budget_seconds=0.3)
+    result = run(gateway, search=search, budget_seconds=0.3, runner=run_virtual)
     assert isinstance(result, dp.PlannerFailure)
     assert (result.reason, result.detail) == ("timeout", "out_of_time")
     assert result.latency_seconds < 1.0 and result.tool_wait_seconds == 0.2
