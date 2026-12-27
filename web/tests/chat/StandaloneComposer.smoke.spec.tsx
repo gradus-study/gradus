@@ -6,6 +6,7 @@ import { initI18n } from "@/i18n/init";
 import { invalidateClientCache } from "@/core/client-cache";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 import { replaceComposerText, waitForComposerEditor } from "../helpers/composer-editor";
+import { cannotDecodePhotos, decoded, decodePhotos } from "../helpers/photo-decoder";
 
 initI18n("en");
 
@@ -82,47 +83,6 @@ const attachmentNames = () =>
     .queryAllByRole("button", { name: /^Remove / })
     .map((button) => button.getAttribute("aria-label")!.replace(/^Remove /, ""));
 
-// jsdom never loads pictures; behave like a browser without a decoder for them.
-class UndecodableImage {
-  onerror: (() => void) | null = null;
-  set src(_url: string) {
-    queueMicrotask(() => this.onerror?.());
-  }
-}
-
-/** A browser that can decode photos, and does so when a test says the work is done. */
-const decoder = { width: 800, height: 600, waiting: [] as Array<() => void> };
-class SlowImage {
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  naturalWidth = 0;
-  naturalHeight = 0;
-  set src(_url: string) {
-    decoder.waiting.push(() => {
-      this.naturalWidth = decoder.width;
-      this.naturalHeight = decoder.height;
-      this.onload?.();
-    });
-  }
-}
-/** The browser decodes what it was given, and redraws it into a canvas as a small JPEG. */
-function decodePhotos(width: number, height: number) {
-  Object.assign(decoder, { width, height, waiting: [] });
-  vi.stubGlobal("Image", SlowImage);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    fillRect: () => undefined,
-    drawImage: () => undefined,
-    getImageData: () => ({ data: new Uint8ClampedArray([0]) }),
-  } as never);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) =>
-    done(new Blob(["small"], { type: "image/jpeg" })),
-  );
-}
-const decoded = () =>
-  act(async () => {
-    for (const done of decoder.waiting.splice(0)) done();
-  });
-
 class StubUploadRequest {
   upload: { onprogress?: (event: { loaded: number }) => void } = {};
   onload?: () => void;
@@ -156,7 +116,7 @@ describe("StandaloneComposer smoke", () => {
   beforeEach(() => {
     submitted.mockClear();
     invalidateClientCache("");
-    vi.stubGlobal("Image", UndecodableImage);
+    cannotDecodePhotos();
     vi.stubGlobal("XMLHttpRequest", StubUploadRequest);
     URL.createObjectURL ??= () => "blob:test";
     URL.revokeObjectURL ??= () => undefined;

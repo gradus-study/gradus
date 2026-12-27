@@ -14,7 +14,6 @@ import { readerPageRoute } from "@/lib/learning-routes";
 import { rawBook, rawCatalog, rawLibrary } from "./knowledge-fixtures";
 import { device } from "./helpers/knowledge-detail";
 
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-detail")).deviceModule());
 
 describe("KnowledgeBookDetail", () => {
   beforeEach(() => {
