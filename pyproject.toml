@@ -54,7 +54,7 @@ edge-tts = ["edge-tts>=7.0,<8.0"]
 server = ["deeptutor-server=={version}"]
 rag-rerank = ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"]
 guard = ["fastapi-guard>=8.1.1,<9.0.0"]
-dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
+dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "pylint==4.2.1; python_version < '3.15'", "deptry==0.25.1; python_version < '3.15'", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
 all = ["deeptutor[full,dev]=={version}"]
 providers = ["deeptutor-providers=={version}"]
 questions = ["deeptutor-questions=={version}"]
@@ -270,6 +270,22 @@ ignore_decorators = [
     "@model_serializer",
     "@computed_field",
 ]
+
+# ============================================
+# deptry: unused and undeclared dependencies, for the weekly dead-code report
+# (scripts/checks/dead_code_report.py adds every module's requirements as dependencies)
+# ============================================
+[tool.deptry]
+known_first_party = ["deeptutor"]
+extend_exclude = [".*/tests/.*"]
+
+[tool.deptry.per_rule_ignores]
+# Used without an import: tzdata is read by zoneinfo; uvicorn picks up uvloop, httptools and
+# websockets; FastAPI needs python-multipart for forms; pywin32 is only installed on Windows.
+DEP002 = ["tzdata", "uvloop", "httptools", "websockets", "python-multipart", "pywin32"]
+
+[tool.deptry.package_module_name_map]
+fastapi-guard = ["guard", "guard_core"]
 
 # ============================================
 # Pytest configuration
