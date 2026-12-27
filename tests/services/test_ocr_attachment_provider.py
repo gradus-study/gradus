@@ -752,7 +752,7 @@ def attachment_product_texts(tmp_path):
     return [path.read_text(encoding="utf-8") for path in (tmp_path / "attachments").rglob("*.md")]
 
 
-def hold_late_old_result(service, request_id):
+def hold_late_old_result(service, store, request_id):
     from types import SimpleNamespace
 
     entered, release = asyncio.Event(), asyncio.Event()
@@ -763,8 +763,6 @@ def hold_late_old_result(service, request_id):
         nonlocal first
         if key == request_id and first:
             first = False
-            entered.set()
-            await release.wait()
             return SimpleNamespace(
                 request_id=key,
                 state="parsed",
@@ -779,7 +777,16 @@ def hold_late_old_result(service, request_id):
             )
         return await original_get(key, billing_context=billing_context)
 
+    original_put = store.put
+
+    async def paused_put(**kwargs):
+        if b"LATE_OLD_RESULT" in kwargs["data"]:
+            entered.set()
+            await release.wait()
+        return await original_put(**kwargs)
+
     service.get = delayed_answer
+    store.put = paused_put
     return entered, release
 
 
@@ -926,7 +933,7 @@ async def test_a_late_first_attempt_cannot_replace_the_completed_retry(tmp_path,
     service, store, app = attachment_retry_app(tmp_path, monkeypatch, transport)
     initial = await upload_for_recognition(service)
     assert await asyncio.to_thread(transport.started[0].wait, 10)
-    entered, release = hold_late_old_result(service, initial["request_id"])
+    entered, release = hold_late_old_result(service, store, initial["request_id"])
     old_refresh = asyncio.create_task(
         refresh_attachment_parse("session-a", "doc", ocr=service, attachment_store=store)
     )
