@@ -19,6 +19,7 @@ import {
   waitForComposerEditor,
   waitForEditor,
 } from "../helpers/composer-editor";
+import { installViewport } from "../helpers/viewport";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -26,15 +27,8 @@ vi.mock("react-i18next", () => ({
 
 const device = vi.hoisted(() => ({ mobile: false }));
 
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: device.mobile ? "mobile" : "desktop",
-    isMobile: device.mobile,
-    isTablet: false,
-    isDesktop: !device.mobile,
-    isCompact: device.mobile,
-  }),
-}));
+// The screen width, read through the real useDevice.
+installViewport(() => device.mobile);
 
 beforeEach(() => {
   updateRecoveryPrincipal({ enabled: false, authenticated: true });

@@ -185,18 +185,6 @@ export function serveRoute(rest: FetchHandler) {
   );
 }
 
-export function deviceModule() {
-  return {
-    useDevice: () => ({
-      device: "desktop",
-      isMobile: false,
-      isTablet: false,
-      isDesktop: true,
-      isCompact: false,
-    }),
-  };
-}
-
 export function queueModule() {
   return { OcrQueueClient: queue };
 }
