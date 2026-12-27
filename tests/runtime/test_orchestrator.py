@@ -22,9 +22,6 @@ def _patch_event_bus():
     mock_bus.publish = AsyncMock()
     with patch("deeptutor.runtime.orchestrator.get_event_bus", return_value=mock_bus):
         yield
-    from deeptutor.events.event_bus import EventBus
-
-    EventBus.reset()
 
 
 # ---------------------------------------------------------------------------

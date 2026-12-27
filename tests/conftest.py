@@ -94,6 +94,16 @@ def _fresh_jev_cooldowns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_event_bus(monkeypatch):
+    """The bus belongs to the event loop it first ran in, and every test has a loop of its own."""
+    from deeptutor.events import event_bus
+
+    monkeypatch.setattr(event_bus, "_event_bus", None)
+    monkeypatch.setattr(event_bus.EventBus, "_instance", None)
+    monkeypatch.setattr(event_bus.EventBus, "_initialized", False)
+
+
+@pytest.fixture(autouse=True)
 def service_account_context(request):
     """Service tests use a stored account; identity suites manage their own contexts."""
     relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
