@@ -28,6 +28,7 @@ from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm import LLMProviderTransportError, LLMReasoningBudgetExhausted
 from deeptutor.services.llm.provider_core.openai_responses import convert_messages
+from deeptutor.tools.builtin import RAGTool
 
 
 async def _collect_bus_events(bus: StreamBus) -> tuple[list[StreamEvent], asyncio.Task[Any]]:
@@ -122,6 +123,7 @@ class _ScriptedChatClient:
 
 
 class _Registry:
+    # Protocol scenarios need controlled pause, checkpoint, and source-image results.
     def __init__(self) -> None:
         self.executed: list[dict[str, Any]] = []
 
@@ -170,12 +172,6 @@ class _Registry:
             metadata={"tool": name},
             success=True,
         )
-
-    def __new__(cls, *args, **kwargs):
-        """Use the process registry; test tools are registered at its boundary."""
-        if cls is _Registry:
-            return get_tool_registry()
-        return super().__new__(cls)
 
 
 class _LoopTestTool(BaseTool):
@@ -329,18 +325,38 @@ async def _run(pipeline: AgenticChatPipeline, context: UnifiedContext):
     return events
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("evidence", ["available", "text_only", "missing", "inaccessible"])
-async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
-    monkeypatch, tmp_path, evidence
-):
-    """#1611: exercise the active Mastery loop, real RAG tool and verified store."""
-    import base64
+class _SourceEvidenceRegistry(_Registry):
+    def build_openai_schemas(self, _enabled):
+        schemas = super().build_openai_schemas(_enabled)
+        return [
+            *schemas,
+            {
+                "type": "function",
+                "function": {
+                    "name": "rag",
+                    "description": "Search selected sources",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "kb_name": {"type": "string"},
+                        },
+                        "required": ["query", "kb_name"],
+                    },
+                },
+            },
+        ]
 
+    async def execute(self, name, **kwargs):
+        if name == "rag":
+            return await RAGTool().execute(**kwargs)
+        return await super().execute(name, **kwargs)
+
+
+def _source_evidence_scenario(monkeypatch, tmp_path, evidence):
     from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
     from deeptutor.tools import rag_tool
-    from deeptutor.tools.builtin import RAGTool
     from tests.services.rag.test_visual_assets import _fixture
 
     kb_dir, source, image, parsed = _fixture(tmp_path)
@@ -365,33 +381,6 @@ async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
 
     monkeypatch.setattr(rag_tool, "rag_search", search)
 
-    class Registry(_Registry):
-        def build_openai_schemas(self, _enabled):
-            schemas = super().build_openai_schemas(_enabled)
-            return [
-                *schemas,
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "rag",
-                        "description": "Search selected sources",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "query": {"type": "string"},
-                                "kb_name": {"type": "string"},
-                            },
-                            "required": ["query", "kb_name"],
-                        },
-                    },
-                },
-            ]
-
-        async def execute(self, name, **kwargs):
-            if name == "rag":
-                return await RAGTool().execute(**kwargs)
-            return await super().execute(name, **kwargs)
-
     client = _ScriptedChatClient(
         [
             [
@@ -412,10 +401,24 @@ async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
     )
     pipeline = MasteryLoopPipeline(language="en")
     pipeline.model = "gpt-3.5-turbo" if evidence == "text_only" else "gpt-4o"
-    pipeline.registry = Registry()
+    pipeline.registry = _SourceEvidenceRegistry()
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_capability_finish_instruction", lambda *_: None)
     context = UnifiedContext(session_id="s", user_message="Explain the original figure.")
+    return candidate, pipeline, client, context
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", ["available", "text_only", "missing", "inaccessible"])
+async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
+    monkeypatch, tmp_path, evidence
+):
+    """#1611: exercise the active Mastery loop, real RAG tool and verified store."""
+    import base64
+
+    candidate, pipeline, client, context = _source_evidence_scenario(
+        monkeypatch, tmp_path, evidence
+    )
     events = await _run(pipeline, context)
 
     request = client.calls[1]["messages"]
@@ -596,12 +599,8 @@ async def test_context_guard_is_told_which_tool_schemas_each_request_carries(mon
     assert guarded_tools == sent_tools
 
 
-@pytest.mark.asyncio
-async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypatch, tmp_path):
-    """A new pipeline/database read must preserve seed, reasoning and tools."""
+def _persisted_turn_scenario(monkeypatch):
     from deeptutor.core.context import WorkspaceRuntimeContext
-    from deeptutor.services.session.context_builder import ContextBuilder
-    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
     client = _ScriptedChatClient(
         [
@@ -626,7 +625,7 @@ async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypat
 
     def pipeline():
         result = AgenticChatPipeline(language="en")
-        result.registry = _Registry()
+        result.registry = get_tool_registry()
         monkeypatch.setattr(result, "_build_openai_client", lambda: client)
         return result
 
@@ -637,15 +636,14 @@ async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypat
             workspace=WorkspaceRuntimeContext(logical_output_dir="outputs/turn-1"),
         ),
     )
-    await _run(pipeline(), first)
-    record = first.runtime.model_turn
-    assert record is not None
-    assert [m["role"] for m in record["messages"][-3:]] == [
-        "assistant",
-        "tool",
-        "assistant",
-    ]
-    assert record["messages"][-4] == {"role": "user", "content": "Question"}
+    return client, pipeline, first
+
+
+async def _restore_followup_context(tmp_path, record):
+    from deeptutor.core.context import WorkspaceRuntimeContext
+    from deeptutor.services.session.context_builder import ContextBuilder
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
     store = SQLiteSessionStore(db_path=tmp_path / "history.db")
     session = await store.create_session()
     sid = session["id"]
@@ -672,6 +670,23 @@ async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypat
             previous_model_turn=built.previous_model_turn,
         ),
     )
+    return second
+
+
+@pytest.mark.asyncio
+async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypatch, tmp_path):
+    """A new pipeline/database read must preserve seed, reasoning and tools."""
+    client, pipeline, first = _persisted_turn_scenario(monkeypatch)
+    await _run(pipeline(), first)
+    record = first.runtime.model_turn
+    assert record is not None
+    assert [m["role"] for m in record["messages"][-3:]] == [
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert record["messages"][-4] == {"role": "user", "content": "Question"}
+    second = await _restore_followup_context(tmp_path, record)
     await _run(pipeline(), second)
     previous, resumed = client.calls[1], client.calls[2]
     assert previous["tools"] == resumed["tools"]
@@ -806,7 +821,7 @@ async def test_inline_think_streams_to_trace_not_bubble(
 ) -> None:
     """Providers that inline <think> in the content channel: think text must
     stream as thinking events; only the post-think text is user content."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [
@@ -839,7 +854,7 @@ async def test_multi_chunk_usage_counts_as_one_call(
     token totals — not N× inflated ``total_calls`` / tokens."""
     usage_partial = SimpleNamespace(prompt_tokens=100, completion_tokens=2, total_tokens=102)
     usage_final = SimpleNamespace(prompt_tokens=100, completion_tokens=5, total_tokens=105)
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [
@@ -881,7 +896,7 @@ async def test_capability_can_intentionally_finish_with_empty_text(
 ) -> None:
     """Structured-artifact capabilities suppress prose after committing it."""
 
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [
@@ -924,7 +939,7 @@ async def test_empty_finish_gets_one_nudge_then_recovers(
 ) -> None:
     """A tool-less round that is ALL internal reasoning must not finalize as
     an empty answer: the loop nudges once and the model recovers."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             # Round 1: the model "finishes" with nothing but think text.
@@ -1055,7 +1070,7 @@ async def test_explore_context_pre_pass_seeds_loop_without_polluting_answer(
         ),
     )
 
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient([[_llm_chunk(content="Here is what that chat did.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
@@ -1093,7 +1108,7 @@ async def test_explore_context_pre_pass_seeds_loop_without_polluting_answer(
 async def test_finish_first_round_no_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     """A request that needs no exploration: the first round emits no tool
     calls, so it IS the finish — one LLM call, streamed straight to the user."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient([[_llm_chunk(content="A direct answer.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
@@ -1113,16 +1128,7 @@ async def test_finish_first_round_no_tools(monkeypatch: pytest.MonkeyPatch) -> N
     assert result.metadata["tool_steps"] == 0
 
 
-@pytest.mark.asyncio
-async def test_anthropic_gateway_request_carries_cache_control_breakpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The loop must apply the provider's prompt-caching treatment (#2078).
-
-    The loop builds its own request kwargs, so an ``anthropic/`` model on a
-    prompt-caching gateway used to send no ``cache_control`` breakpoint at all.
-    It now marks system, the last message, and the end of the durable history.
-    """
+def _anthropic_gateway_config(monkeypatch) -> None:
     monkeypatch.setattr(
         "deeptutor.agents.loop.pipeline.get_llm_config",
         lambda: SimpleNamespace(
@@ -1135,6 +1141,19 @@ async def test_anthropic_gateway_request_carries_cache_control_breakpoints(
             reasoning_effort=None,
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_anthropic_gateway_request_carries_cache_control_breakpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loop must apply the provider's prompt-caching treatment (#2078).
+
+    The loop builds its own request kwargs, so an ``anthropic/`` model on a
+    prompt-caching gateway used to send no ``cache_control`` breakpoint at all.
+    It now marks system, the last message, and the end of the durable history.
+    """
+    _anthropic_gateway_config(monkeypatch)
     client = _ScriptedChatClient([[_llm_chunk(content="Answer", finish_reason="stop")]])
     pipeline = AgenticChatPipeline(language="en")
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -1242,7 +1261,7 @@ async def test_native_anthropic_binding_leaves_markers_to_the_provider(
 async def test_finish_round_persists_provider_response_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    registry = _Registry()
+    registry = get_tool_registry()
     native_items = [{"type": "reasoning", "id": "rs_1", "summary": []}]
     client = _ScriptedChatClient(
         [
@@ -1276,7 +1295,7 @@ async def test_tool_batch_limit_preserves_all_call_results(
     monkeypatch: pytest.MonkeyPatch, call_count: int, forced_finish: bool, pipeline_type: type
 ) -> None:
     """Overflow calls must be answered before either continuation or hard finish."""
-    registry = _Registry()
+    registry = get_tool_registry()
     calls = [
         {"id": f"call-{i}", "name": "web_search", "arguments": json.dumps({"query": f"q{i}"})}
         for i in range(call_count)
@@ -1333,11 +1352,7 @@ async def test_tool_batch_limit_preserves_all_call_results(
     assert _result(events).metadata["response"] == "Answer after tools."
 
 
-@pytest.mark.asyncio
-async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A tool round (narration text + a tool call) is followed by a tool-less
-    finish round whose text is the answer — two LLM calls, no respond pass."""
-    registry = _Registry()
+def _tool_round_scenario():
     client = _ScriptedChatClient(
         [
             # Round 1: preamble (narration) text + a tool call.
@@ -1359,6 +1374,15 @@ async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
+    return client, pipeline
+
+
+@pytest.mark.asyncio
+async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tool round (narration text + a tool call) is followed by a tool-less
+    finish round whose text is the answer — two LLM calls, no respond pass."""
+    registry = get_tool_registry()
+    client, pipeline = _tool_round_scenario()
     pipeline.registry = registry
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
@@ -1398,12 +1422,91 @@ async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_parallel_results_keep_call_order_when_second_tool_finishes_first(monkeypatch):
+    second_finished = asyncio.Event()
+    completion_order = []
+
+    class OrderedSearchTool(_LoopTestTool):
+        async def execute(self, **kwargs):
+            query = kwargs["query"]
+            if query == "first":
+                await second_finished.wait()
+            completion_order.append(query)
+            if query == "second":
+                second_finished.set()
+            return ToolResult(content=f"result for {query}", success=True)
+
+    get_tool_registry().register(OrderedSearchTool("web_search"))
+    client = _ScriptedChatClient(
+        [
+            [
+                _llm_chunk(
+                    tool_calls=[
+                        {
+                            "id": query,
+                            "name": "web_search",
+                            "arguments": json.dumps({"query": query}),
+                        }
+                        for query in ("first", "second")
+                    ]
+                )
+            ],
+            [_llm_chunk(content="Compared both results.")],
+        ]
+    )
+    pipeline = AgenticChatPipeline(language="en")
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+    events = await asyncio.wait_for(
+        _run(pipeline, UnifiedContext(user_message="Compare", enabled_tools=["web_search"])),
+        timeout=3,
+    )
+
+    assert completion_order == ["second", "first"]
+    tool_messages = [m for m in client.calls[1]["messages"] if m.get("role") == "tool"]
+    assert [(m["tool_call_id"], m["content"]) for m in tool_messages] == [
+        ("first", "result for first"),
+        ("second", "result for second"),
+    ]
+    assert _result(events).metadata["response"] == "Compared both results."
+
+
+@pytest.mark.asyncio
+async def test_tool_failure_reaches_the_model_before_it_answers(monkeypatch):
+    error = "Search unavailable; retry later."
+    get_tool_registry().register(
+        _LoopTestTool("web_search", result=ToolResult(content=error, success=False))
+    )
+    client = _ScriptedChatClient(
+        [
+            [
+                _llm_chunk(
+                    tool_calls=[
+                        {"id": "search", "name": "web_search", "arguments": '{"query":"source"}'}
+                    ]
+                )
+            ],
+            [_llm_chunk(content="The search failed; please retry later.")],
+        ]
+    )
+    pipeline = AgenticChatPipeline(language="en")
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+
+    events = await _run(
+        pipeline, UnifiedContext(user_message="Search", enabled_tools=["web_search"])
+    )
+
+    tool_messages = [m for m in client.calls[1]["messages"] if m.get("role") == "tool"]
+    assert [(m["tool_call_id"], m["content"]) for m in tool_messages] == [("search", error)]
+    assert _result(events).metadata["response"] == "The search failed; please retry later."
+
+
+@pytest.mark.asyncio
 async def test_gemini_tool_round_replays_thought_signature(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The second request must echo Gemini's signature on the assistant
     function call, otherwise the compatibility endpoint returns HTTP 400."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [
@@ -1444,6 +1547,32 @@ async def test_gemini_tool_round_replays_thought_signature(
     }
 
 
+class _MasteryCardRegistry(_Registry):
+    def build_openai_schemas(self, enabled):
+        schemas = super().build_openai_schemas(enabled)
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": "mastery_quiz",
+                    "description": "Register a mastery quiz",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        )
+        return schemas
+
+    async def execute(self, name: str, **kwargs):
+        if name == "mastery_quiz":
+            self.executed.append({"name": name, "kwargs": kwargs})
+            return ToolResult(
+                content="[awaiting the learner's answer]",
+                success=True,
+                pause_for_user={"questions": [{"id": "q1", "prompt": "Which expression?"}]},
+            )
+        return await super().execute(name, **kwargs)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "plain_quiz",
@@ -1469,31 +1598,6 @@ async def test_mastery_choice_explanation_is_not_redirected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Choice-shaped prose remains visible without forcing a registered card."""
-
-    class _MasteryCardRegistry(_Registry):
-        def build_openai_schemas(self, enabled):
-            schemas = super().build_openai_schemas(enabled)
-            schemas.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "mastery_quiz",
-                        "description": "Register a mastery quiz",
-                        "parameters": {"type": "object", "properties": {}},
-                    },
-                }
-            )
-            return schemas
-
-        async def execute(self, name: str, **kwargs):
-            if name == "mastery_quiz":
-                self.executed.append({"name": name, "kwargs": kwargs})
-                return ToolResult(
-                    content="[awaiting the learner's answer]",
-                    success=True,
-                    pause_for_user={"questions": [{"id": "q1", "prompt": "Which expression?"}]},
-                )
-            return await super().execute(name, **kwargs)
 
     registry = _MasteryCardRegistry()
     client = _ScriptedChatClient(
@@ -1535,6 +1639,22 @@ async def test_mastery_choice_explanation_is_not_redirected(
     assert _answer_text(events) == plain_quiz
 
 
+class _MasteryGradeRegistry(_Registry):
+    def build_openai_schemas(self, enabled):
+        schemas = super().build_openai_schemas(enabled)
+        schemas.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": "mastery_grade",
+                    "description": "Grade the open question",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        )
+        return schemas
+
+
 @pytest.mark.asyncio
 async def test_graded_review_reaches_the_learner(
     monkeypatch: pytest.MonkeyPatch,
@@ -1546,21 +1666,6 @@ async def test_graded_review_reaches_the_learner(
     exactly. Guarding it there discarded the explanation twice and ended the
     turn silent behind a card that only said "correct".
     """
-
-    class _MasteryGradeRegistry(_Registry):
-        def build_openai_schemas(self, enabled):
-            schemas = super().build_openai_schemas(enabled)
-            schemas.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "mastery_grade",
-                        "description": "Grade the open question",
-                        "parameters": {"type": "object", "properties": {}},
-                    },
-                }
-            )
-            return schemas
 
     review = (
         "回答正确！你选择的 C 正是 Agentic RAG 的核心做法。\n\n"
@@ -1835,7 +1940,7 @@ async def test_stopping_while_a_round_ends_stops_the_answer(
         return _async_llm_stream([_llm_chunk(content="Answer after the stop.")])
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    registry = _Registry()
+    registry = get_tool_registry()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -1856,7 +1961,7 @@ async def test_forced_finish_reasoning_budget_exhaustion_is_not_empty_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The tool-less hard finish has the same dedicated failure boundary."""
-    registry = _Registry()
+    registry = get_tool_registry()
     tool_rounds = [
         [
             _llm_chunk(
@@ -2071,7 +2176,7 @@ async def test_mastery_labelled_teaching_examples_stay_direct(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A labelled teaching list is not itself an assessment prompt."""
-    registry = _Registry()
+    registry = get_tool_registry()
     teaching = (
         "Here are container spellings to remember:\n\n"
         "- A. lists use brackets.\n"
@@ -2097,6 +2202,16 @@ async def test_mastery_labelled_teaching_examples_stay_direct(
     assert _result(events).metadata["completed"] is True
 
 
+class _DsmlPausingRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        return ToolResult(
+            content="Asked the user.",
+            success=True,
+            pause_for_user={"questions": kwargs["questions"]},
+        )
+
+
 @pytest.mark.asyncio
 async def test_dsml_round_keeps_clean_prose_visible_and_decodes_container_args(
     monkeypatch: pytest.MonkeyPatch,
@@ -2108,16 +2223,7 @@ async def test_dsml_round_keeps_clean_prose_visible_and_decodes_container_args(
     narration demotion, and schema-declared arrays reach the tool as arrays.
     """
 
-    class _PausingRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            return ToolResult(
-                content="Asked the user.",
-                success=True,
-                pause_for_user={"questions": kwargs["questions"]},
-            )
-
-    registry = _PausingRegistry()
+    registry = _DsmlPausingRegistry()
     dsml = (
         "Feedback before. "
         '<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="ask_user">'
@@ -2166,38 +2272,40 @@ async def test_dsml_round_keeps_clean_prose_visible_and_decodes_container_args(
     assert result.metadata["response"] == ""
 
 
+class _DsmlFallbackClient:
+    def __init__(self, scripted: list[list[SimpleNamespace]]) -> None:
+        self.scripted = list(scripted)
+        self.calls: list[dict[str, Any]] = []
+
+        class _Completions:
+            def __init__(self, parent: _DsmlFallbackClient) -> None:
+                self.parent = parent
+
+            async def create(self, **kwargs):
+                self.parent.calls.append(kwargs)
+                if kwargs.get("tools"):
+                    raise RuntimeError("tool_choice is invalid")
+                return _async_llm_stream(self.parent.scripted.pop(0))
+
+        self.chat = SimpleNamespace(completions=_Completions(self))
+
+
+class _DsmlFallbackRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        if name == "ask_user":
+            return ToolResult(
+                content="Asked the user.",
+                success=True,
+                pause_for_user={"questions": kwargs["questions"]},
+            )
+        return ToolResult(content="search result", success=True)
+
+
 @pytest.mark.asyncio
 async def test_dsml_container_schema_survives_native_tool_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class _FallbackClient:
-        def __init__(self, scripted: list[list[SimpleNamespace]]) -> None:
-            self.scripted = list(scripted)
-            self.calls: list[dict[str, Any]] = []
-
-            class _Completions:
-                def __init__(self, parent: _FallbackClient) -> None:
-                    self.parent = parent
-
-                async def create(self, **kwargs):
-                    self.parent.calls.append(kwargs)
-                    if kwargs.get("tools"):
-                        raise RuntimeError("tool_choice is invalid")
-                    return _async_llm_stream(self.parent.scripted.pop(0))
-
-            self.chat = SimpleNamespace(completions=_Completions(self))
-
-    class _PausingRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            if name == "ask_user":
-                return ToolResult(
-                    content="Asked the user.",
-                    success=True,
-                    pause_for_user={"questions": kwargs["questions"]},
-                )
-            return ToolResult(content="search result", success=True)
-
     first = (
         '<｜DSML｜invoke name="web_search">'
         '<｜DSML｜parameter name="query" string="true">topic'
@@ -2209,8 +2317,8 @@ async def test_dsml_container_schema_survives_native_tool_fallback(
         '[{"id":"q1","prompt":"Continue?"}]'
         "</｜DSML｜parameter></｜DSML｜invoke>"
     )
-    client = _FallbackClient([[_llm_chunk(content=first)], [_llm_chunk(content=second)]])
-    registry = _PausingRegistry()
+    client = _DsmlFallbackClient([[_llm_chunk(content=first)], [_llm_chunk(content=second)]])
+    registry = _DsmlFallbackRegistry()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -2230,6 +2338,42 @@ async def test_dsml_container_schema_survives_native_tool_fallback(
     assert all("tools" not in call for call in client.calls[1:])
 
 
+class _FailingThenFinishClient:
+    def __init__(self) -> None:
+        self.call_count = 0
+        self.calls: list[dict[str, Any]] = []
+        parent = self
+
+        class _Completions:
+            async def create(self, **kwargs):
+                parent.call_count += 1
+                parent.calls.append({**kwargs, "messages": list(kwargs.get("messages") or [])})
+                if parent.call_count == 1:
+                    return _async_llm_stream(
+                        [
+                            _llm_chunk(content="Searching."),
+                            _llm_chunk(
+                                tool_calls=[
+                                    {
+                                        "id": "call-1",
+                                        "name": "web_search",
+                                        "arguments": json.dumps({"query": "q"}),
+                                    }
+                                ]
+                            ),
+                        ]
+                    )
+                if parent.call_count == 2:
+                    raise TimeoutError("Request timed out.")
+                return _async_llm_stream([_llm_chunk(content="Best-effort answer.")])
+
+        class _Chat:
+            def __init__(self) -> None:
+                self.completions = _Completions()
+
+        self.chat = _Chat()
+
+
 @pytest.mark.asyncio
 async def test_midloop_transport_failure_retries_current_round(
     monkeypatch: pytest.MonkeyPatch,
@@ -2237,42 +2381,7 @@ async def test_midloop_transport_failure_retries_current_round(
     """A transport failure before the next round emits output retries that
     round without discarding the useful tool work already in context."""
 
-    class _FailingThenFinishClient:
-        def __init__(self) -> None:
-            self.call_count = 0
-            self.calls: list[dict[str, Any]] = []
-            parent = self
-
-            class _Completions:
-                async def create(self, **kwargs):
-                    parent.call_count += 1
-                    parent.calls.append({**kwargs, "messages": list(kwargs.get("messages") or [])})
-                    if parent.call_count == 1:
-                        return _async_llm_stream(
-                            [
-                                _llm_chunk(content="Searching."),
-                                _llm_chunk(
-                                    tool_calls=[
-                                        {
-                                            "id": "call-1",
-                                            "name": "web_search",
-                                            "arguments": json.dumps({"query": "q"}),
-                                        }
-                                    ]
-                                ),
-                            ]
-                        )
-                    if parent.call_count == 2:
-                        raise TimeoutError("Request timed out.")
-                    return _async_llm_stream([_llm_chunk(content="Best-effort answer.")])
-
-            class _Chat:
-                def __init__(self) -> None:
-                    self.completions = _Completions()
-
-            self.chat = _Chat()
-
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _FailingThenFinishClient()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
@@ -2639,21 +2748,18 @@ async def test_a_failed_later_round_names_the_kind_of_failure(
     assert "Answer from what is known." in _contents(events)
 
 
-@pytest.mark.asyncio
-async def test_context_checkpoint_folds_completed_tool_rounds(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class _CheckpointRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            query = str(kwargs.get("query") or "")
-            return ToolResult(
-                content=f"noisy tool result for {query}",
-                success=True,
-                metadata={"_context_checkpoint": {"summary": f"checkpoint: {query}"}},
-            )
+class _CheckpointRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        query = str(kwargs.get("query") or "")
+        return ToolResult(
+            content=f"noisy tool result for {query}",
+            success=True,
+            metadata={"_context_checkpoint": {"summary": f"checkpoint: {query}"}},
+        )
 
-    registry = _CheckpointRegistry()
+
+def _checkpoint_client():
     client = _ScriptedChatClient(
         [
             [
@@ -2683,6 +2789,15 @@ async def test_context_checkpoint_folds_completed_tool_rounds(
             [_llm_chunk(content="Final from checkpoints.")],
         ]
     )
+    return client
+
+
+@pytest.mark.asyncio
+async def test_context_checkpoint_folds_completed_tool_rounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = _CheckpointRegistry()
+    client = _checkpoint_client()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -2778,7 +2893,7 @@ async def test_context_checkpoint_state_replaces_instead_of_stacking(
 async def test_ask_user_available_every_round(monkeypatch: pytest.MonkeyPatch) -> None:
     """The single loop offers the full tool belt — including ask_user — on
     every round; there is no respond stage that narrows tools to ask_user."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient([[_llm_chunk(content="Final answer.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
@@ -2865,41 +2980,43 @@ async def test_initial_tool_choice_preserves_preamble_and_only_forces_first_roun
     assert _contents(events) == ["Let me ask one thing first.", "Completed with the added context."]
 
 
+class _RejectedSchemaPausingRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        return ToolResult(
+            content="Asked the user.",
+            success=True,
+            pause_for_user={"questions": kwargs["questions"]},
+        )
+
+
+class _SchemaRejectingClient:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+        class _Completions:
+            def __init__(self, parent: _SchemaRejectingClient) -> None:
+                self.parent = parent
+
+            async def create(self, **kwargs):
+                self.parent.calls.append(kwargs)
+                if len(self.parent.calls) == 1:
+                    raise ValueError("unsupported parameter: tools")
+                content = (
+                    "Which outcome matters most?"
+                    if len(self.parent.calls) == 2
+                    else "Completed after clarification."
+                )
+                return _async_llm_stream([_llm_chunk(content=content)])
+
+        self.chat = SimpleNamespace(completions=_Completions(self))
+
+
 @pytest.mark.asyncio
 async def test_forced_ask_user_uses_a_card_when_provider_rejects_tool_schemas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class _PausingRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            return ToolResult(
-                content="Asked the user.",
-                success=True,
-                pause_for_user={"questions": kwargs["questions"]},
-            )
-
-    class _SchemaRejectingClient:
-        def __init__(self) -> None:
-            self.calls: list[dict[str, Any]] = []
-
-            class _Completions:
-                def __init__(self, parent: _SchemaRejectingClient) -> None:
-                    self.parent = parent
-
-                async def create(self, **kwargs):
-                    self.parent.calls.append(kwargs)
-                    if len(self.parent.calls) == 1:
-                        raise ValueError("unsupported parameter: tools")
-                    content = (
-                        "Which outcome matters most?"
-                        if len(self.parent.calls) == 2
-                        else "Completed after clarification."
-                    )
-                    return _async_llm_stream([_llm_chunk(content=content)])
-
-            self.chat = SimpleNamespace(completions=_Completions(self))
-
-    registry = _PausingRegistry()
+    registry = _RejectedSchemaPausingRegistry()
     client = _SchemaRejectingClient()
     pipeline = AgenticChatPipeline(language="en", initial_tool_choice="ask_user")
     pipeline.registry = registry
@@ -2931,22 +3048,23 @@ async def test_forced_ask_user_uses_a_card_when_provider_rejects_tool_schemas(
     assert any(event.metadata.get("tool_schema_fallback") for event in events)
 
 
+class _ReplyPausingRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        if name == "ask_user":
+            return ToolResult(
+                content="Asked the user.",
+                success=True,
+                pause_for_user={"questions": [{"id": "q1", "prompt": "Which topic?"}]},
+            )
+        return await super().execute(name, **kwargs)
+
+
 @pytest.mark.asyncio
 async def test_ask_user_pause_resumes_and_streams_interleaved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class _PausingRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            if name == "ask_user":
-                return ToolResult(
-                    content="Asked the user.",
-                    success=True,
-                    pause_for_user={"questions": [{"id": "q1", "prompt": "Which topic?"}]},
-                )
-            return await super().execute(name, **kwargs)
-
-    registry = _PausingRegistry()
+    registry = _ReplyPausingRegistry()
     client = _ScriptedChatClient(
         [
             # Round 1: a clarification (narration text + ask_user tool call).
@@ -2998,44 +3116,45 @@ async def test_ask_user_pause_resumes_and_streams_interleaved(
     assert result.metadata["completed"] is True
 
 
+class _EndLoopOnResume:
+    name = "end_loop_probe"
+    owned_tools: tuple[str, ...] = ()
+
+    def is_active(self, context: UnifiedContext) -> bool:
+        return True
+
+    def system_block(self, context, *, language, prompts):  # noqa: ANN001
+        return None
+
+    def augment_kwargs(self, tool_name, kwargs, context):  # noqa: ANN001
+        return kwargs
+
+    def pre_loop_seed(self, context: UnifiedContext) -> str:
+        return ""
+
+    async def on_user_resume(self, context, ask_user, *, reply_text, answers):  # noqa: ANN001
+        _ = ask_user, reply_text, answers
+        context.interaction.end_loop = True
+
+
+class _EndLoopPausingRegistry(_Registry):
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        if name == "ask_user":
+            return ToolResult(
+                content="Asked the user.",
+                success=True,
+                pause_for_user={"questions": [{"id": "q1", "prompt": "Which topic?"}]},
+            )
+        return await super().execute(name, **kwargs)
+
+
 @pytest.mark.asyncio
 async def test_ask_user_resume_end_loop_skips_further_llm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Neutral ``metadata['end_loop']`` after resume stops without another LLM round."""
-
-    class _EndLoopOnResume:
-        name = "end_loop_probe"
-        owned_tools: tuple[str, ...] = ()
-
-        def is_active(self, context: UnifiedContext) -> bool:
-            return True
-
-        def system_block(self, context, *, language, prompts):  # noqa: ANN001
-            return None
-
-        def augment_kwargs(self, tool_name, kwargs, context):  # noqa: ANN001
-            return kwargs
-
-        def pre_loop_seed(self, context: UnifiedContext) -> str:
-            return ""
-
-        async def on_user_resume(self, context, ask_user, *, reply_text, answers):  # noqa: ANN001
-            _ = ask_user, reply_text, answers
-            context.interaction.end_loop = True
-
-    class _PausingRegistry(_Registry):
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            if name == "ask_user":
-                return ToolResult(
-                    content="Asked the user.",
-                    success=True,
-                    pause_for_user={"questions": [{"id": "q1", "prompt": "Which topic?"}]},
-                )
-            return await super().execute(name, **kwargs)
-
-    registry = _PausingRegistry()
+    registry = _EndLoopPausingRegistry()
     client = _ScriptedChatClient(
         [
             [
@@ -3141,7 +3260,7 @@ async def test_unresolved_ask_user_halts_turn(monkeypatch: pytest.MonkeyPatch) -
 async def test_round_budget_enters_tool_enabled_settlement_then_finishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [
@@ -3180,50 +3299,44 @@ async def test_round_budget_enters_tool_enabled_settlement_then_finishes(
     assert result.metadata["settlement_rounds"] == 1
 
 
-@pytest.mark.asyncio
-async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A quiz registered on the final exploration round still gets shown,
-    answered, graded, and followed by deterministic learner feedback."""
-
-    class _MasteryRegistry(_Registry):
-        def build_openai_schemas(self, _enabled):
-            schemas = super().build_openai_schemas(_enabled)
-            schemas.extend(
-                [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": name,
-                            "description": name,
-                            "parameters": {
-                                "type": "object",
-                                "properties": {},
-                                "additionalProperties": True,
-                            },
+class _SettlementMasteryRegistry(_Registry):
+    def build_openai_schemas(self, _enabled):
+        schemas = super().build_openai_schemas(_enabled)
+        schemas.extend(
+            [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": name,
+                        "parameters": {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": True,
                         },
-                    }
-                    for name in ("mastery_quiz", "mastery_grade")
-                ]
+                    },
+                }
+                for name in ("mastery_quiz", "mastery_grade")
+            ]
+        )
+        return schemas
+
+    async def execute(self, name: str, **kwargs):
+        self.executed.append({"name": name, "kwargs": kwargs})
+        if name == "ask_user":
+            return ToolResult(
+                content="Asked the learner.",
+                success=True,
+                pause_for_user={"questions": kwargs["questions"]},
             )
-            return schemas
+        if name == "mastery_quiz":
+            return ToolResult(content="Quiz q1 registered.", success=True)
+        if name == "mastery_grade":
+            return ToolResult(content="Correct; objective mastered.", success=True)
+        raise AssertionError(f"unexpected tool: {name}")
 
-        async def execute(self, name: str, **kwargs):
-            self.executed.append({"name": name, "kwargs": kwargs})
-            if name == "ask_user":
-                return ToolResult(
-                    content="Asked the learner.",
-                    success=True,
-                    pause_for_user={"questions": kwargs["questions"]},
-                )
-            if name == "mastery_quiz":
-                return ToolResult(content="Quiz q1 registered.", success=True)
-            if name == "mastery_grade":
-                return ToolResult(content="Correct; objective mastered.", success=True)
-            raise AssertionError(f"unexpected tool: {name}")
 
-    registry = _MasteryRegistry()
+def _quiz_settlement_scenario():
     client = _ScriptedChatClient(
         [
             [
@@ -3267,6 +3380,18 @@ async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
+    return client, pipeline
+
+
+@pytest.mark.asyncio
+async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A quiz registered on the final exploration round still gets shown,
+    answered, graded, and followed by deterministic learner feedback."""
+
+    registry = _SettlementMasteryRegistry()
+    client, pipeline = _quiz_settlement_scenario()
     pipeline.registry = registry
     pipeline._max_rounds = 1
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
@@ -3310,7 +3435,7 @@ async def test_settlement_hard_limit_forces_one_tool_less_finish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A model that ignores settlement instructions cannot loop forever."""
-    registry = _Registry()
+    registry = get_tool_registry()
     repeated_tool_rounds = [
         [
             _llm_chunk(
@@ -3353,7 +3478,7 @@ async def test_length_finish_reason_continues_within_bounded_settlement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A token-truncated, tool-less round is incomplete, not a finish."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [_llm_chunk(content="Part one is incomplete. ", finish_reason="length")],
@@ -3401,7 +3526,7 @@ async def test_repeated_reasoning_only_finishes_are_bounded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A second reasoning-only miss gets a stronger directive and a hard finish."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [_llm_chunk(content="<think>first empty</think>")],
@@ -3432,7 +3557,7 @@ async def test_reasoning_only_hard_finish_has_distinct_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reasoning without an answer is not reported as an opaque model failure."""
-    registry = _Registry()
+    registry = get_tool_registry()
     client = _ScriptedChatClient(
         [
             [_llm_chunk(content="<think>first empty</think>")],
@@ -3473,6 +3598,31 @@ def test_compose_enabled_tools_injects_rag_when_kb_selected(
     )
     assert "rag" in pipeline._compose_enabled_tools(context)
     assert "web_search" in pipeline._compose_enabled_tools(context)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled_tools", [[], ["web_search"]])
+async def test_model_only_receives_requested_optional_tools(monkeypatch, enabled_tools):
+    client = _ScriptedChatClient([[_llm_chunk(content="Answer.")]])
+    pipeline = AgenticChatPipeline(language="en")
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+
+    await _run(pipeline, UnifiedContext(user_message="Hi", enabled_tools=enabled_tools))
+
+    names = {schema["function"]["name"] for schema in client.calls[0]["tools"]}
+    assert names == {
+        "workspace_list",
+        "workspace_read",
+        "workspace_search",
+        "workspace_present",
+        "workspace_export",
+        "web_fetch",
+        "github",
+        "ask_user",
+        "cron",
+        *enabled_tools,
+    }
+    assert not set(MASTERY_TOOL_NAMES).intersection(names)
 
 
 def test_compose_enabled_tools_mounts_mastery_plugin_only_in_mastery_mode(
