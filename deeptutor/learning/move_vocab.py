@@ -29,13 +29,6 @@ class MoveVocabulary:
     _vocab: ClassVar[dict[str, dict[str, Any]] | None] = None
 
     @classmethod
-    def reset_cache(cls) -> None:
-        """Forget what was loaded (and that an error was logged); the next lookup reads the file again."""
-        with cls._lock:
-            cls._loaded = False
-            cls._vocab = None
-
-    @classmethod
     def _read(cls) -> dict[str, dict[str, Any]] | None:
         try:
             schema = json.loads(cls.SCHEMA_PATH.read_text(encoding="utf-8"))
