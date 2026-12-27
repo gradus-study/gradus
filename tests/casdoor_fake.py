@@ -233,3 +233,18 @@ def install(monkeypatch):
     monkeypatch.setattr(provisioning, "forbid_account", lambda *a, **kw: None)
     monkeypatch.setattr(provisioning, "enable_account", lambda *a, **kw: None)
     return client
+
+
+def lose_connection(monkeypatch):
+    """Casdoor stops answering. The product's own backend tells that apart from a refusal."""
+    from deeptutor.access import entry
+    from deeptutor.access.casdoor_backend import CasdoorBackend
+    from deeptutor.access.casdoor_client import CasdoorClient, Config
+
+    def refuse(request):
+        raise httpx.ConnectError("synthetic outage", request=request)
+
+    dead = httpx.MockTransport(refuse)
+    client = CasdoorClient(Config.from_env(), transport=dead, async_transport=dead)
+    reader = entry._CASDOOR_BACKEND.account_reader
+    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", CasdoorBackend(client, account_reader=reader))
