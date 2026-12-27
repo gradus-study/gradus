@@ -11,6 +11,7 @@ import json
 import time
 from typing import Any
 
+from deeptutor.core.turn_request import TurnRequest
 from deeptutor.runtime.coordination import RuntimeCoordinator
 from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.protocol import ActiveTurnConflict, SessionStoreProtocol
@@ -18,8 +19,6 @@ from deeptutor.services.session.raw_logs import blank_raw_log
 from deeptutor.services.session.stored_failures import with_shown_failure
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace.activity import workspace_writer
-
-from .contracts import TurnRequest
 
 
 class TurnApplicationService:
