@@ -97,13 +97,19 @@ def remove_credentials(user_id: str) -> None:
         return
     if not _ID.fullmatch(user_id):
         raise _Refused("the id does not name one folder")
-    secrets = paths.SYSTEM_ROOT / paths.USER_SECRETS_DIRNAME / user_id
+    stores = [paths.SYSTEM_ROOT / name for name in (paths.USER_SECRETS_DIRNAME, USER_MCP_DIRNAME)]
+    for store in stores:
+        # Behind a link lie the credentials of another installation or program.
+        if store.resolve() != paths.SYSTEM_ROOT.resolve() / store.name:
+            logger.error("A folder of credentials is a link, nothing removed user_id=%s", user_id)
+            raise _Refused("a folder of credentials is a link")
+    secrets = stores[0] / user_id
     if secrets.is_symlink():
         secrets.unlink()
     elif secrets.exists():
         shutil.rmtree(secrets)
     for name in (f"{user_id}.json", f"{user_id}.json.tmp"):
-        (paths.SYSTEM_ROOT / USER_MCP_DIRNAME / name).unlink(missing_ok=True)
+        (stores[1] / name).unlink(missing_ok=True)
     _remove_library_keys(user_id)
 
 

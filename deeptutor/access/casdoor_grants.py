@@ -595,7 +595,8 @@ def remove_library_permissions(user_id, *, actor):
     Returns how many went. Raises unless Casdoor, asked again, names none of them any more; it can
     then be called again and goes on with what is left.
     """
-    prefix = f"{ResourceType.knowledge_base.value}:account:{user_id}:"
+    from .casdoor_resources import library_owner
+
     writer = _writer()
 
     def naming():
@@ -610,7 +611,10 @@ def remove_library_permissions(user_id, *, actor):
             resources = row.get("resources")
             if not isinstance(resources, list):
                 raise ProvisioningError("malformed permission row")
-            ours = [unquote(str(resource)).startswith(prefix) for resource in resources]
+            try:
+                ours = [library_owner(resource) == user_id for resource in resources]
+            except ValueError:
+                raise ProvisioningError("A permission names something unreadable") from None
             if any(ours):
                 if not all(ours):
                     raise ProvisioningError("A permission also names something of others")

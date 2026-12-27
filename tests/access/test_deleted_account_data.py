@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import closing
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -16,6 +17,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import time
+from urllib.parse import quote
 
 from fastapi import FastAPI
 import httpx
@@ -254,6 +256,29 @@ def test_a_link_among_the_secrets_is_removed_but_not_followed(ids):
     assert delete(ids)
     assert not link.is_symlink()
     assert other.read_text() == "token"
+
+
+@pytest.mark.parametrize("store", ["user-secrets", "user-mcp"])
+def test_credentials_behind_a_linked_folder_stay_and_stop_the_deletion(ids, tmp_path, store):
+    give_credentials(ids["alice"])
+    folder = paths.SYSTEM_ROOT / store
+    target = folder.rename(tmp_path / "elsewhere")
+    folder.symlink_to(target)
+    before = [tree(paths.SYSTEM_ROOT / name) for name in ("user-secrets", "user-mcp")]
+    assert all(before)
+
+    with pytest.raises(ProvisioningError, match="disabled but not deleted") as caught:
+        delete(ids)
+
+    assert caught.value.category == "retry_required"
+    assert [tree(paths.SYSTEM_ROOT / name) for name in ("user-secrets", "user-mcp")] == before
+    assert identity.get_user("alice")["disabled"] is True
+    assert not deleted_accounts._record_file().exists()
+
+    folder.unlink()
+    target.rename(folder)
+    assert delete(ids)
+    assert credentials(ids["alice"]) == []
 
 
 @pytest.mark.parametrize("part", ["", "knowledge_bases"])
@@ -644,7 +669,9 @@ def test_a_library_lent_through_its_access_list_goes_with_the_share(mu_isolated_
 def test_every_permission_for_the_libraries_goes_and_nothing_else(ids, casdoor, caplog):
     caplog.set_level(logging.INFO)
     share(casdoor, ids["near"])
+    share(casdoor, ids["alice"] + "%3Aother")
     casdoor.permissions += [
+        permission("all", "knowledge_base:*", groups=["gradus/teachers"]),
         permission("site", "knowledge_base:admin%3Akb%3Anotes", users=["gradus/bob"]),
         permission("tool", "tool:reason", users=["gradus/alice-b"]),
     ]
@@ -653,7 +680,6 @@ def test_every_permission_for_the_libraries_goes_and_nothing_else(ids, casdoor, 
     share(casdoor, ids["alice"], groups=["gradus/class"], effect="Deny")
     share(casdoor, ids["alice"], roles=["gradus/some"], isEnabled=False)
     share(casdoor, ids["alice"], "kb:gone")
-    share(casdoor, ids["alice"], "kb:*")
     share(casdoor, ids["alice"], "workspace:ws_1:kb:notes")
     for number, row in enumerate(casdoor.permissions[len(others) :]):
         row["name"] = f"hers-{number}"
@@ -663,7 +689,7 @@ def test_every_permission_for_the_libraries_goes_and_nothing_else(ids, casdoor, 
     assert casdoor.permissions == others
     assert not home(ids["alice"]).exists()
     assert (home(ids["near"]) / "knowledge_bases" / "notes" / "raw" / "book.txt").exists()
-    assert "records=0 permissions=6" in caplog.text
+    assert "records=0 permissions=5" in caplog.text
 
 
 @pytest.mark.parametrize("effect", ["Allow", "Deny"])
@@ -722,6 +748,55 @@ def test_a_permission_that_also_names_something_of_others_stops_the_removal(ids,
     assert [casdoor.permissions, tree(home(ids["alice"]))] == before
     assert list(record()) == [ids["alice"]]
     assert "reason=A permission also names something of others" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "deleted,other",
+    [("u%3Aother", "u:other"), ("u:other", "u%3Aother"), ("u", "u:other"), ("u:other", "u")],
+)
+def test_ids_that_look_alike_once_encoded_are_told_apart(casdoor, deleted, other):
+    for user_id in (deleted, other):
+        library_id = quote(f"account:{user_id}:kb:notes", safe="-._~")
+        casdoor.permissions.append(
+            permission("of " + user_id, "knowledge_base:" + library_id, users=["gradus/bob"])
+        )
+    assert casdoor_grants.remove_library_permissions(deleted, actor="test") == 1
+    assert [row["name"] for row in casdoor.permissions] == ["default", "of " + other]
+
+
+@pytest.mark.parametrize("alone", [True, False], ids=["alone", "beside a library"])
+@pytest.mark.parametrize(
+    "resource",
+    [
+        None,
+        7,
+        {"a": 1},
+        "",
+        "knowledge_base",
+        "knowledge_base:account:{id}:kb:notes",
+        "knowledge_base:account%3a{id}%3Akb%3Anotes",
+        "knowledge_base:account%3A{id}%3Akb%3A*",
+        "knowledge_base:account%3A{id}%3Akb%3A%FF",
+        "knowledge_base:account%3A{id}%3A%2A",
+        "knowledge_base:account%3A{id}%3Akb%3A",
+        "knowledge_base:account%3A%3Akb%3Anotes",
+    ],
+)
+def test_a_resource_that_cannot_be_read_stops_the_removal(ids, casdoor, resource, alone, caplog):
+    if isinstance(resource, str):
+        resource = resource.replace("{id}", ids["alice"])
+    share(casdoor, ids["alice"])
+    if alone:
+        casdoor.permissions.append(permission("odd", resource, users=["gradus/bob"]))
+    else:
+        casdoor.permissions[-1]["resources"].append(resource)
+    before = [deepcopy(casdoor.permissions), tree(home(ids["alice"]))]
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert [casdoor.permissions, tree(home(ids["alice"]))] == before
+    assert list(record()) == [ids["alice"]]
+    assert "reason=A permission names something unreadable" in caplog.text
 
 
 def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, monkeypatch):

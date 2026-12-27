@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from .casdoor_client import Denied
+from .casdoor_translation import encode
 from .entry import Action, Resource, ResourceType
 
 
@@ -116,6 +117,29 @@ def owner_paths(principal, administrative=False, account_only=False):
 def qualify(principal, kind, name, workspace=""):
     scope = f"workspace:{workspace}:" if workspace else ""
     return f"account:{principal.user_id}:{scope}{kind}:{name}"
+
+
+def library_owner(encoded):
+    """The account whose storage a permission's resource names a library of; None for any other.
+
+    The reverse of ``encode`` and ``qualify``. Raises ValueError unless it is written exactly as
+    they write it, for the owner would then be a guess.
+    """
+    if not isinstance(encoded, str) or ":" not in encoded:
+        raise ValueError("Unreadable permission resource")
+    kind, value = encoded.split(":", 1)
+    if kind != ResourceType.knowledge_base.value or value == "*":
+        return None
+    library_id = unquote(value)
+    if encode(ResourceType.knowledge_base, library_id) != encoded:
+        raise ValueError("Unreadable permission resource")
+    if not library_id.startswith("account:"):
+        return None
+    scope, separator, name = library_id.removeprefix("account:").partition(":kb:")
+    owner = scope.split(":workspace:", 1)[0]
+    if not (separator and name and owner):
+        raise ValueError("Unreadable permission resource")
+    return owner
 
 
 def administrative_scope():
