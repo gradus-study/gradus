@@ -66,7 +66,7 @@ async def test_guard_counts_tool_call_arguments_and_trims_oldest_results_first()
 
     assert _snipped(pipeline, messages) == [True, True, False]
     assert [msg["tool_calls"] for msg in messages if msg["role"] == "assistant"] == arguments_before
-    assert pipeline._estimate_messages_tokens(messages) <= BUDGET
+    assert sum(pipeline._request_message_tokens(msg) for msg in messages) <= BUDGET
 
 
 @pytest.mark.asyncio
@@ -109,18 +109,10 @@ async def test_guard_counts_the_tool_schemas_the_request_carries() -> None:
     await pipeline._guard_context_window(messages, StreamBus(), tool_schemas=schemas)
 
     assert _snipped(pipeline, messages) == [True, True]
-    fitted = pipeline._estimate_messages_tokens(messages) + _count_model_context_tokens(schemas)
+    fitted = sum(
+        pipeline._request_message_tokens(msg) for msg in messages
+    ) + _count_model_context_tokens(schemas)
     assert fitted <= BUDGET
-
-
-def test_estimate_counts_tool_call_arguments_like_history_planning() -> None:
-    messages = _exec_round(0, arguments_tokens=1500, result_tokens=20)
-    arguments = messages[0]["tool_calls"][0]["function"]["arguments"]
-
-    estimate = AgenticLoopPipeline._estimate_messages_tokens(messages)
-
-    assert estimate >= count_tokens(arguments)
-    assert estimate == sum(_count_model_context_tokens(msg) for msg in messages)
 
 
 @pytest.mark.asyncio
