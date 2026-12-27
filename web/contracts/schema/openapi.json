@@ -7613,8 +7613,8 @@
             "type": "integer"
           },
           "minimum_web_protocol_version": {
-            "const": "8.0",
-            "default": "8.0",
+            "const": "9.0",
+            "default": "9.0",
             "title": "Minimum Web Protocol Version",
             "type": "string"
           },
@@ -7625,8 +7625,8 @@
             "type": "integer"
           },
           "protocol_version": {
-            "const": "8.0",
-            "default": "8.0",
+            "const": "9.0",
+            "default": "9.0",
             "title": "Protocol Version",
             "type": "string"
           },
@@ -9514,19 +9514,6 @@
         "additionalProperties": false,
         "description": "Validated turn input; ``config`` contains capability options only.\n\nThe model keeps the historical keyword construction style. Runtime-only\nkeys nested in ``config`` are translated for one major version so older\nclients continue to work while receiving a deprecation warning.",
         "properties": {
-          "answer_by": {
-            "anyOf": [
-              {
-                "pattern": "^subagent:\\S.*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Answer By"
-          },
           "attachments": {
             "items": {
               "discriminator": {
@@ -9862,19 +9849,6 @@
             },
             "title": "Skills",
             "type": "array"
-          },
-          "subagent_consult_budget": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Subagent Consult Budget"
           },
           "superseded_turn_id": {
             "anyOf": [
@@ -44411,5 +44385,5 @@
       }
     }
   },
-  "x-deeptutor-web-protocol-version": "8.0"
+  "x-deeptutor-web-protocol-version": "9.0"
 }

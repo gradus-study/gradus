@@ -31,7 +31,7 @@ class FakeSocket implements TurnSocket {
 
   receive(seq: number, type: string, content = ""): void {
     this.emit("message", {
-      protocol_version: "8.0",
+      protocol_version: "9.0",
       type,
       turn_id: "turn-1",
       session_id: "session-1",

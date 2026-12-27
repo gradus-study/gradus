@@ -92,7 +92,6 @@ async def test_the_choices_of_a_message_are_saved_with_the_conversation(chat) ->
     # No learning mode: the tools read its absence as "enforce nothing".
     assert preferences == {
         "capability": "chat",
-        "answer_by": "",
         "tools": [],
         "knowledge_bases": [],
         "language": "en",

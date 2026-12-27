@@ -2,7 +2,7 @@
 
 网页通过 WebSocket 发起一轮对话、收事件，文件先用 HTTP 上传。这是后端和网页之间的协议，和后端交给讲解的 `tm.turn_request` 是两回事。
 
-- 协议版本和最低网页版本都是 `8.0`，写在 `deeptutor/api/contracts/turn_protocol.py`，附件的模型在同目录的 `attachments.py`。OpenAPI 里的 `x-deeptutor-web-protocol-version` 也是它。
+- 协议版本和最低网页版本都是 `9.0`，写在 `deeptutor/api/contracts/turn_protocol.py`，附件的模型在同目录的 `attachments.py`。OpenAPI 里的 `x-deeptutor-web-protocol-version` 也是它。
 - 版本不同的网页，命令都会被拒绝（`unsupported_protocol_version`），并提示学生刷新。所以后端和网页要一起发布。
 - 已删掉的字段不再接受。以前保存的消息照样能读；重新生成或重发时，先去掉保存下来的旧字段。
 

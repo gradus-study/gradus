@@ -73,7 +73,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function validProtocolVersion(value: unknown): boolean {
-  return value === "8.0";
+  return value === "9.0";
 }
 
 export function parseTurnEvent(raw: unknown): ParseResult<ServerEvent> {
@@ -213,7 +213,7 @@ export function parseTurnEvent(raw: unknown): ParseResult<ServerEvent> {
       ...event,
       content: event.content ?? "",
       metadata: event.metadata ?? {},
-      protocol_version: "8.0",
+      protocol_version: "9.0",
       seq: event.seq,
       session_id: event.session_id ?? "",
       source: event.source ?? "",

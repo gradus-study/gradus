@@ -65,7 +65,7 @@ const receive = (message: Json) =>
   });
 const streamed = (type: string, metadata: Json, content = "") =>
   receive({
-    protocol_version: "8.0", type, source: "chat", stage: "", content, metadata,
+    protocol_version: "9.0", type, source: "chat", stage: "", content, metadata,
     session_id: "s1", turn_id: "t1", seq: ++seq, timestamp: seq,
   });
 
@@ -120,12 +120,12 @@ afterEach(() => {
 });
 
 const confirmStop = () => receive({
-  protocol_version: "8.0", type: "command_ack", command_type: "cancel_turn",
+  protocol_version: "9.0", type: "command_ack", command_type: "cancel_turn",
   command_id: commands("cancel_turn")[0].command_id, accepted: true,
   session_id: "s1", turn_id: "t2", metadata: {},
 });
 const stopped = () => receive({
-  protocol_version: "8.0", type: "done", source: "chat", stage: "", content: "",
+  protocol_version: "9.0", type: "done", source: "chat", stage: "", content: "",
   metadata: { status: "cancelled", user_message_id: 3, assistant_message_id: 4 },
   session_id: "s1", turn_id: "t2", seq: 2, timestamp: 2,
 });
@@ -154,7 +154,7 @@ async function backInOldVersion() {
   fireEvent.keyDown(screen.getByDisplayValue("Why really?"), { key: "Enter" });
   await waitFor(() => expect(commands("start_turn")).toHaveLength(2));
   await receive({
-    protocol_version: "8.0", type: "session", source: "chat", stage: "", content: "",
+    protocol_version: "9.0", type: "session", source: "chat", stage: "", content: "",
     metadata: { session_id: "s1", turn_id: "t2" }, session_id: "s1", turn_id: "t2", seq: 1,
     timestamp: 1,
   });

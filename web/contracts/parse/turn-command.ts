@@ -14,7 +14,7 @@ import type {
   UserInputCommand,
 } from "@/contracts/generated/turn-protocol";
 
-export const PROTOCOL_VERSION = "8.0" as const;
+export const PROTOCOL_VERSION = "9.0" as const;
 
 function id(value: string, field: string): string {
   const normalized = value.trim();
@@ -105,7 +105,7 @@ export function buildResumeTurn(input: {
   type: "resume_from";
   turn_id: string;
   seq: number;
-  protocol_version: "8.0";
+  protocol_version: "9.0";
 } {
   return {
     type: "resume_from",

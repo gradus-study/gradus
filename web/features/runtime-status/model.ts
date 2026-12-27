@@ -126,9 +126,9 @@ export function parseRuntimeStatus(raw: unknown): RuntimeStatusModel {
       "recovery_interval_seconds",
       1,
     ),
-    protocolVersion: text(source.protocol_version ?? "8.0", "protocol_version"),
+    protocolVersion: text(source.protocol_version ?? "9.0", "protocol_version"),
     minimumWebProtocolVersion: text(
-      source.minimum_web_protocol_version ?? "8.0",
+      source.minimum_web_protocol_version ?? "9.0",
       "minimum_web_protocol_version",
     ),
   };

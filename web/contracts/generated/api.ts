@@ -10713,10 +10713,10 @@ export interface components {
       readonly lease_ttl_seconds: number;
       /**
        * Minimum Web Protocol Version
-       * @default 8.0
+       * @default 9.0
        * @constant
        */
-      readonly minimum_web_protocol_version: "8.0";
+      readonly minimum_web_protocol_version: "9.0";
       /**
        * Owner Turn Count
        * @default 0
@@ -10724,10 +10724,10 @@ export interface components {
       readonly owner_turn_count: number;
       /**
        * Protocol Version
-       * @default 8.0
+       * @default 9.0
        * @constant
        */
-      readonly protocol_version: "8.0";
+      readonly protocol_version: "9.0";
       /**
        * Recovery Backlog
        * @default 0
@@ -11516,11 +11516,6 @@ export interface components {
      *     clients continue to work while receiving a deprecation warning.
      */
     readonly TurnRequest: {
-      /**
-       * Answer By
-       * @default null
-       */
-      readonly answer_by: string | null;
       /** Attachments */
       readonly attachments?: readonly (
         | components["schemas"]["NewAttachment"]
@@ -11660,11 +11655,6 @@ export interface components {
       readonly session_id: string | null;
       /** Skills */
       readonly skills?: readonly string[];
-      /**
-       * Subagent Consult Budget
-       * @default null
-       */
-      readonly subagent_consult_budget: number | null;
       /**
        * Superseded Turn Id
        * @default null

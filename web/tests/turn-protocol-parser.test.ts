@@ -38,7 +38,7 @@ test("every v3 stream event kind crosses the validated boundary", () => {
         timestamp: 100 + index,
         content: "safe",
         metadata: { future_field: true },
-        protocol_version: "8.0",
+        protocol_version: "9.0",
       }),
     );
     assert.equal(parsed.ok, true, type);
@@ -52,7 +52,7 @@ test("active turn information is validated and heartbeats are quarantined", () =
     turn_id: "turn-1",
     status: "recovering",
     owner_id: "worker-2",
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.equal(active.ok, true);
 
@@ -60,7 +60,7 @@ test("active turn information is validated and heartbeats are quarantined", () =
     const parsed = parseTurnEvent(heartbeat);
     assert.deepEqual(parsed.ok ? null : parsed.reason, "heartbeat");
   }
-  const pong = parseTurnEvent('{"type":"pong","protocol_version":"8.0"}');
+  const pong = parseTurnEvent('{"type":"pong","protocol_version":"9.0"}');
   assert.equal(pong.ok, true);
 
   const acknowledgement = parseTurnEvent({
@@ -69,7 +69,7 @@ test("active turn information is validated and heartbeats are quarantined", () =
     command_type: "user_input",
     accepted: true,
     turn_id: "turn-1",
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.equal(acknowledgement.ok, true);
 });
@@ -79,7 +79,7 @@ test("invalid, incomplete, future, and version-mismatched frames are rejected", 
     type: "content",
     turn_id: "turn-1",
     timestamp: 1,
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.deepEqual(missing.ok ? null : missing.reason, "invalid");
 
@@ -88,7 +88,7 @@ test("invalid, incomplete, future, and version-mismatched frames are rejected", 
     turn_id: "turn-1",
     seq: -1,
     timestamp: 1,
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.deepEqual(badSeq.ok ? null : badSeq.reason, "invalid");
 
@@ -97,7 +97,7 @@ test("invalid, incomplete, future, and version-mismatched frames are rejected", 
     turn_id: "turn-1",
     seq: 1,
     timestamp: 1,
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.deepEqual(future.ok ? null : future.reason, "unsupported");
 
@@ -131,7 +131,7 @@ test("command builders enforce IDs, sequence bounds, replies, and v2 versioning"
     type: "subscribe_turn",
     turn_id: "turn-1",
     after_seq: 7,
-    protocol_version: "8.0",
+    protocol_version: "9.0",
   });
   assert.equal(buildResumeTurn({ turnId: "turn-1", afterSeq: 9 }).seq, 9);
   assert.equal(buildCancelTurn("turn-1", "cancel-1").command_id, "cancel-1");

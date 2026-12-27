@@ -10,8 +10,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -73,7 +73,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -101,7 +101,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -156,8 +156,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -318,7 +318,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -339,8 +339,8 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -372,8 +372,8 @@
           "type": "object"
         },
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -446,7 +446,7 @@
           "type": "object"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -475,7 +475,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -545,8 +545,8 @@
           "type": "integer"
         },
         "minimum_web_protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Minimum Web Protocol Version",
           "type": "string"
         },
@@ -557,8 +557,8 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -805,19 +805,6 @@
     "StartTurnCommand": {
       "additionalProperties": false,
       "properties": {
-        "answer_by": {
-          "anyOf": [
-            {
-              "pattern": "^subagent:\\S.*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Answer By"
-        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1096,7 +1083,7 @@
           "type": "boolean"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1158,19 +1145,6 @@
           },
           "title": "Skills",
           "type": "array"
-        },
-        "subagent_consult_budget": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Subagent Consult Budget"
         },
         "superseded_turn_id": {
           "anyOf": [
@@ -1254,8 +1228,8 @@
           "type": "object"
         },
         "protocol_version": {
-          "const": "8.0",
-          "default": "8.0",
+          "const": "9.0",
+          "default": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1345,7 +1319,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1391,7 +1365,7 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1424,7 +1398,7 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1585,7 +1559,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1660,7 +1634,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "8.0",
+          "const": "9.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1759,14 +1733,14 @@
       "$ref": "#/$defs/ErrorEnvelope"
     },
     "minimum_web_protocol_version": {
-      "const": "8.0",
-      "default": "8.0",
+      "const": "9.0",
+      "default": "9.0",
       "title": "Minimum Web Protocol Version",
       "type": "string"
     },
     "protocol_version": {
-      "const": "8.0",
-      "default": "8.0",
+      "const": "9.0",
+      "default": "9.0",
       "title": "Protocol Version",
       "type": "string"
     },

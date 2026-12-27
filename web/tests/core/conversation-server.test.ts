@@ -65,7 +65,7 @@ test("reads, renames and deletes in a conversation without being given a server"
 
 test("says why a message was not put in the place of an unsent one", async () => {
   const replace = () => conversationServer.replaceSubmission("old", {
-    type: "start_turn", protocol_version: "8.0", content: "Why?",
+    type: "start_turn", protocol_version: "9.0", content: "Why?",
   });
   for (const [code, kind] of [
     ["conversation_changed", ConversationChangedError],

@@ -48,7 +48,7 @@ export class Socket extends EventTarget {
   }
   receive(message: Json) {
     this.dispatchEvent(
-      new MessageEvent("message", { data: JSON.stringify({ protocol_version: "8.0", ...message }) }),
+      new MessageEvent("message", { data: JSON.stringify({ protocol_version: "9.0", ...message }) }),
     );
   }
 }
