@@ -5,17 +5,29 @@ Earlier releases wrote ``cheap_first`` (and, for a library made with the old
 stand-alone engine, ``tm_fts``) as a library's ``rag_provider`` in
 ``kb_config.json`` and ``metadata.json``, ``tm_fts`` as ``provider`` and
 ``signature`` in every index version's ``meta.json``, and named the index file
-``tm_fts.sqlite3``. The current code only knows ``library_search`` and
+``tm_fts.sqlite3``. A library with no ``rag_provider`` used the default engine,
+which was ``cheap_first``. The current code only knows ``library_search`` and
 ``fulltext_index.sqlite3``: without this migration it finds no index and marks
 every library for a rebuild. ``--reverse`` writes the old names back, so the
 previous release can run again after a rollback.
 
 Only names change; no index content is rewritten, so the dense index stays valid.
-Each step is skipped when it is already done, so a run can be repeated after a
-failure. Stop the app first: an index file whose ``-wal`` cannot be written back
-stops the run before anything is renamed.
 
-Command line::
+A run goes in three passes, so that a library in a state the migration will not
+guess about stops it before anything is changed:
+
+1. Check every library root, library and index version: each JSON file must
+   read as an object, no index may be under both names, and no index may still
+   be open (stop the app first). A library with a symbolic link among its
+   folders or the files the run would change is left as it is, with a warning.
+2. Write back the ``-wal`` an app that stopped left beside an index file.
+3. Rename. Every change is printed as soon as it is made; each one is skipped
+   when it is already done, so a run that failed half way can be repeated, or
+   undone with ``--reverse``.
+
+``--dry-run`` makes the same checks and lists the changes without making them.
+
+Command line (Linux; the open-index check reads file locks)::
 
     python -m scripts.migrate.library_search_names DATA_DIR [DATA_DIR ...] [--dry-run] [--reverse]
 
@@ -25,19 +37,23 @@ Every ``kb_config.json`` under the given directories is migrated.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass, field
+import fcntl
 import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import sys
 from typing import Any
 
-from deeptutor.knowledge.kb_types import external_root_of
+from deeptutor.knowledge.kb_types import external_root_of, is_connected_kb
 from deeptutor.services.file_io import atomic_write_json
 
 CONFIG_FILENAME = "kb_config.json"
 METADATA_FILENAME = "metadata.json"
+META_FILENAME = "meta.json"
 VERSION_PREFIX = "version-"
 
 NEW_PROVIDER = "library_search"
@@ -46,6 +62,9 @@ NEW_INDEX_FILENAME = "fulltext_index.sqlite3"
 OLD_PROVIDERS = ("cheap_first", "tm_fts")
 OLD_VERSION_PROVIDER = "tm_fts"
 OLD_INDEX_FILENAME = "tm_fts.sqlite3"
+
+# Linux's value; some Python builds do not export it.
+F_OFD_GETLK = getattr(fcntl, "F_OFD_GETLK", 36)
 
 SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal")
 # Directories that never hold a library root; skipping them keeps the walk fast.
@@ -56,14 +75,8 @@ class MigrationError(RuntimeError):
     """A library is in a state the migration will not guess about."""
 
 
-@dataclass
-class Report:
-    """What a run changed (or, with ``--dry-run``, would change)."""
-
-    changes: list[str] = field(default_factory=list)
-
-    def add(self, message: str) -> None:
-        self.changes.append(message)
+class SkipLibrary(Exception):
+    """A library the run leaves as it is; the message says why."""
 
 
 @dataclass(frozen=True)
@@ -72,7 +85,7 @@ class Direction:
 
     reverse: bool
 
-    def provider(self, value: Any) -> str | None:
+    def provider(self, value: str) -> str | None:
         """Return the library provider to write instead of ``value``, if any."""
         if self.reverse:
             return OLD_PROVIDERS[0] if value == NEW_PROVIDER else None
@@ -90,6 +103,23 @@ class Direction:
         if self.reverse:
             return NEW_INDEX_FILENAME, OLD_INDEX_FILENAME
         return OLD_INDEX_FILENAME, NEW_INDEX_FILENAME
+
+
+@dataclass
+class Step:
+    """One change: what it says before (``plan``) and after (``done``) it is made."""
+
+    plan: str
+    done: str
+    run: Callable[[], None]
+
+
+@dataclass
+class Plan:
+    """Every change of a run, in the order it makes them."""
+
+    write_backs: list[Step] = field(default_factory=list)
+    renames: list[Step] = field(default_factory=list)
 
 
 def find_library_roots(directories: list[Path]) -> list[Path]:
@@ -119,23 +149,30 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _library_dirs(root: Path, config: dict[str, Any]) -> list[tuple[str, dict[str, Any], Path]]:
-    libraries = config.get("knowledge_bases")
-    if not isinstance(libraries, dict):
-        return []
-    found = []
-    for name, entry in sorted(libraries.items()):
-        if not isinstance(entry, dict):
-            continue
-        external = external_root_of(entry)
-        folder = Path(external).expanduser() if external else root / name
-        found.append((name, entry, folder))
-    return found
+def _refuse_link(path: Path) -> None:
+    if path.is_symlink():
+        raise SkipLibrary(f"{path} is a symbolic link")
+
+
+def _sidecars(database: Path) -> list[Path]:
+    return [path for suffix in SIDECAR_SUFFIXES if (path := Path(f"{database}{suffix}")).exists()]
+
+
+def _locked(path: Path) -> bool:
+    """True when any program holds a lock on ``path``, as SQLite does on an open index."""
+    # Asks as an open file description, so locks of this very process count too.
+    request = struct.pack("hhqqi", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0).ljust(32, b"\0")
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        answer = fcntl.fcntl(handle, F_OFD_GETLK, request)
+    finally:
+        os.close(handle)
+    return struct.unpack_from("h", answer)[0] != fcntl.F_UNLCK
 
 
 def _write_back_wal(database: Path) -> None:
     """Fold the ``-wal`` into the database; raise if a sidecar is left over."""
-    if any(Path(f"{database}{suffix}").exists() for suffix in SIDECAR_SUFFIXES):
+    if _sidecars(database):
         # The last connection to close writes the -wal back and removes both sidecars;
         # one the app still holds keeps them, which the check below reports.
         connection = sqlite3.connect(database)
@@ -145,27 +182,54 @@ def _write_back_wal(database: Path) -> None:
             raise MigrationError(f"cannot write back the -wal of {database}: {exc}") from exc
         finally:
             connection.close()
-    left = [Path(f"{database}{suffix}") for suffix in SIDECAR_SUFFIXES]
-    left = [path for path in left if path.exists()]
+    left = _sidecars(database)
     if left:
         names = ", ".join(path.name for path in left)
         raise MigrationError(f"{database} still has {names}; stop the app first")
 
 
-def _migrate_version(version: Path, direction: Direction, report: Report, dry_run: bool) -> None:
+def _json_step(path: Path, payload: dict[str, Any], what: str) -> Step:
+    return Step(
+        plan=f"would set {what} in {path}",
+        done=f"set {what} in {path}",
+        run=lambda: atomic_write_json(path, payload, durable=True),
+    )
+
+
+def _rename_step(current: Path, target: Path) -> Step:
+    def run() -> None:
+        _write_back_wal(current)
+        current.rename(target)
+
+    return Step(
+        plan=f"rename {current} -> {target.name}",
+        done=f"renamed {current} -> {target.name}",
+        run=run,
+    )
+
+
+def _plan_version(version: Path, direction: Direction, plan: Plan) -> None:
     current_name, target_name = direction.index_names
     current, target = version / current_name, version / target_name
+    for path in (current, target, *(Path(f"{current}{suffix}") for suffix in SIDECAR_SUFFIXES)):
+        _refuse_link(path)
     if current.exists():
         if target.exists():
             raise MigrationError(f"{version} has both {current_name} and {target_name}")
-        if dry_run:
-            report.add(f"rename {current} -> {target_name}")
-        else:
-            _write_back_wal(current)
-            current.rename(target)
-            report.add(f"renamed {current} -> {target_name}")
+        if any(_locked(path) for path in (current, *_sidecars(current))):
+            raise MigrationError(f"{current} is open; stop the app first")
+        if _sidecars(current):
+            plan.write_backs.append(
+                Step(
+                    plan=f"write back the -wal of {current}",
+                    done=f"wrote back the -wal of {current}",
+                    run=lambda: _write_back_wal(current),
+                )
+            )
+        plan.renames.append(_rename_step(current, target))
 
-    meta_path = version / "meta.json"
+    meta_path = version / META_FILENAME
+    _refuse_link(meta_path)
     if not meta_path.is_file():
         return
     meta = _read_json(meta_path)
@@ -175,61 +239,93 @@ def _migrate_version(version: Path, direction: Direction, report: Report, dry_ru
         if replacement is not None:
             updated[key] = replacement
     if updated != meta:
-        if not dry_run:
-            atomic_write_json(meta_path, updated, durable=True)
-        report.add(f"{'set' if not dry_run else 'would set'} provider in {meta_path}")
+        plan.renames.append(_json_step(meta_path, updated, "provider"))
 
 
-def _migrate_library(folder: Path, direction: Direction, report: Report, dry_run: bool) -> None:
+def _plan_library(folder: Path, direction: Direction, plan: Plan) -> None:
+    _refuse_link(folder)
     if not folder.is_dir():
         return
     for version in sorted(folder.glob(f"{VERSION_PREFIX}*")):
+        _refuse_link(version)
         if version.is_dir():
-            _migrate_version(version, direction, report, dry_run)
+            _plan_version(version, direction, plan)
     metadata_path = folder / METADATA_FILENAME
+    _refuse_link(metadata_path)
     if metadata_path.is_file():
         metadata = _read_json(metadata_path)
-        replacement = direction.provider(metadata.get("rag_provider"))
+        replacement = direction.provider(_provider_text(metadata.get("rag_provider")))
         if replacement is not None:
-            if not dry_run:
-                atomic_write_json(metadata_path, {**metadata, "rag_provider": replacement}, durable=True)
-            report.add(f"{'set' if not dry_run else 'would set'} rag_provider in {metadata_path}")
+            plan.renames.append(
+                _json_step(metadata_path, {**metadata, "rag_provider": replacement}, "rag_provider")
+            )
 
 
-def migrate_root(root: Path, *, reverse: bool = False, dry_run: bool = False) -> Report:
-    """Migrate one library root: its libraries first, its ``kb_config.json`` last."""
-    direction = Direction(reverse)
-    report = Report()
+def _provider_text(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _uses_library_search(entry: dict[str, Any]) -> bool:
+    """True for a library of this engine, in either the old or the new names."""
+    provider = _provider_text(entry.get("rag_provider"))
+    if not provider:
+        # Both releases give an ordinary library with no provider the default engine.
+        return not is_connected_kb(entry)
+    return provider in (NEW_PROVIDER, *OLD_PROVIDERS)
+
+
+def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str], None]) -> None:
+    """Check one library root and add its changes to ``plan``: libraries first, ``kb_config.json`` last."""
     config_path = root / CONFIG_FILENAME
     config = _read_json(config_path)
-    changed = False
-    for name, entry, folder in _library_dirs(root, config):
-        replacement = direction.provider(entry.get("rag_provider"))
-        if replacement is None and entry.get("rag_provider") not in (NEW_PROVIDER, *OLD_PROVIDERS):
+    libraries = config.get("knowledge_bases")
+    if not isinstance(libraries, dict):
+        return
+    renamed: list[str] = []
+    for name, entry in sorted(libraries.items()):
+        if not isinstance(entry, dict) or not _uses_library_search(entry):
             continue
-        _migrate_library(folder, direction, report, dry_run)
+        external = external_root_of(entry)
+        folder = Path(external).expanduser() if external else root / name
+        library_plan = Plan()
+        try:
+            _plan_library(folder, direction, library_plan)
+        except SkipLibrary as exc:
+            warn(f"warning: {exc}; {name} in {config_path} is left as it is")
+            continue
+        plan.write_backs += library_plan.write_backs
+        plan.renames += library_plan.renames
+        replacement = direction.provider(_provider_text(entry.get("rag_provider")))
         if replacement is not None:
             entry["rag_provider"] = replacement
-            changed = True
-            report.add(f"{'set' if not dry_run else 'would set'} rag_provider of {name} in {config_path}")
-    if changed and not dry_run:
-        atomic_write_json(config_path, config, durable=True)
-    return report
+            renamed.append(name)
+    if renamed:
+        plan.renames.append(
+            _json_step(config_path, config, f"rag_provider of {', '.join(renamed)}")
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directories", nargs="+", type=Path, help="data directories to search")
-    parser.add_argument("--dry-run", action="store_true", help="list the changes without making them")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="check and list the changes without making them"
+    )
     parser.add_argument("--reverse", action="store_true", help="write the old names back")
     args = parser.parse_args(argv)
+    direction = Direction(args.reverse)
+    plan = Plan()
     try:
         roots = find_library_roots(args.directories)
         for root in roots:
-            report = migrate_root(root, reverse=args.reverse, dry_run=args.dry_run)
-            for line in report.changes:
-                print(line)
-    except MigrationError as exc:
+            plan_root(root, direction, plan, lambda message: print(message, file=sys.stderr))
+        for step in [*plan.write_backs, *plan.renames]:
+            if args.dry_run:
+                print(step.plan)
+            else:
+                step.run()
+                print(step.done, flush=True)
+    except (MigrationError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"{len(roots)} library roots {'checked' if args.dry_run else 'migrated'}")

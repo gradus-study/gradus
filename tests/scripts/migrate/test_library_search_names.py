@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -40,17 +44,26 @@ class Embedder:
 
 
 def _write_json(path: Path, payload: dict) -> None:
+    """Write as the app does, so a run and its reverse can be compared byte for byte."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _old_library(root: Path, name: str = "books", *, pages: int = 3) -> Path:
+def _old_library(
+    root: Path,
+    name: str = "books",
+    *,
+    pages: int = 3,
+    entry: dict | None = None,
+    folder: Path | None = None,
+) -> Path:
     """A library as the earlier release left it, with a dense index over its text."""
-    version = root / name / "version-1"
+    folder = folder or root / name
+    version = folder / "version-1"
     version.mkdir(parents=True)
     connection = storage.create_database(storage.database_path(version))
     storage.replace_document(
@@ -86,13 +99,17 @@ def _old_library(root: Path, name: str = "books", *, pages: int = 3) -> Path:
         if (version / f"{NEW_FILE}{suffix}").exists():
             (version / f"{NEW_FILE}{suffix}").rename(version / f"{OLD_FILE}{suffix}")
     meta = _read_json(version / "meta.json")
-    _write_json(version / "meta.json", {**meta, "provider": OLD_INDEX_NAME, "signature": OLD_INDEX_NAME})
-    _write_json(root / name / "metadata.json", {"name": name, "rag_provider": OLD_ENGINE})
+    _write_json(
+        version / "meta.json", {**meta, "provider": OLD_INDEX_NAME, "signature": OLD_INDEX_NAME}
+    )
+    _write_json(folder / "metadata.json", {"name": name, "rag_provider": OLD_ENGINE})
     config_path = root / "kb_config.json"
     config = _read_json(config_path) if config_path.exists() else {"knowledge_bases": {}}
-    config["knowledge_bases"][name] = {"path": name, "rag_provider": OLD_ENGINE}
+    config["knowledge_bases"][name] = (
+        {"path": name, "rag_provider": OLD_ENGINE} if entry is None else entry
+    )
     _write_json(config_path, config)
-    return root / name
+    return folder
 
 
 def _snapshot(directory: Path, *, sidecars: bool = True) -> dict[str, bytes]:
@@ -101,6 +118,35 @@ def _snapshot(directory: Path, *, sidecars: bool = True) -> dict[str, bytes]:
         for path in sorted(directory.rglob("*"))
         if path.is_file() and (sidecars or not path.name.endswith(("-wal", "-shm")))
     }
+
+
+# The app, as a program of its own: SQLite's file locks are per program.
+APP = """
+import sqlite3, sys
+app = sqlite3.connect(sys.argv[1], isolation_level=None)
+app.execute("SELECT count(*) FROM chunks").fetchone()
+if sys.argv[2] == "reading":
+    app.execute("BEGIN")
+    app.execute("SELECT count(*) FROM chunks").fetchone()
+print("open", flush=True)
+sys.stdin.readline()
+"""
+
+
+@contextmanager
+def _app_holding(database: Path, *, reading: bool = False) -> Iterator[None]:
+    app = subprocess.Popen(
+        [sys.executable, "-c", APP, str(database), "reading" if reading else "idle"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert app.stdout.readline() == "open\n"
+        yield
+    finally:
+        app.stdin.close()
+        app.wait(timeout=30)
 
 
 @pytest.fixture
@@ -126,10 +172,19 @@ def fresh_dense_caches():
 def test_forward_run_renames_every_library_so_the_current_code_finds_its_index(data: Path) -> None:
     assert migration.main([str(data)]) == 0
 
-    for root, name in ((data / "knowledge_bases", "books"), (data / "user/u1/knowledge_bases", "notes")):
+    for root, name in (
+        (data / "knowledge_bases", "books"),
+        (data / "user/u1/knowledge_bases", "notes"),
+    ):
         library = root / name
-        assert _read_json(root / "kb_config.json")["knowledge_bases"][name]["rag_provider"] == "library_search"
-        assert _read_json(library / "metadata.json") == {"name": name, "rag_provider": "library_search"}
+        assert (
+            _read_json(root / "kb_config.json")["knowledge_bases"][name]["rag_provider"]
+            == "library_search"
+        )
+        assert _read_json(library / "metadata.json") == {
+            "name": name,
+            "rag_provider": "library_search",
+        }
         meta = _read_json(library / "version-1" / "meta.json")
         assert (meta["provider"], meta["signature"]) == ("library_search", "library_search")
         assert sorted(path.name for path in (library / "version-1").glob("*.sqlite3")) == [NEW_FILE]
@@ -172,7 +227,9 @@ def test_dry_run_lists_the_changes_and_leaves_every_file_alone(data: Path, capsy
 
     assert _snapshot(data) == before
     printed = capsys.readouterr().out
-    assert f"rename {data / 'knowledge_bases/books/version-1' / OLD_FILE} -> {NEW_FILE}" in printed
+    old_index = data / "knowledge_bases/books/version-1" / OLD_FILE
+    assert f"write back the -wal of {old_index}" in printed
+    assert f"rename {old_index} -> {NEW_FILE}" in printed
     assert "would set rag_provider of notes" in printed
     assert "2 library roots checked" in printed
 
@@ -229,28 +286,21 @@ def test_a_wal_left_by_a_stopped_app_is_written_back_before_the_rename(tmp_path:
     assert row == ("Written to the wal",)
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["run", "dry-run"])
 @pytest.mark.parametrize("reading", [False, True], ids=["idle", "reading"])
 def test_an_index_still_open_stops_the_run_before_anything_is_renamed(
-    tmp_path: Path, capsys, reading: bool
+    tmp_path: Path, capsys, reading: bool, dry_run: bool
 ) -> None:
     library = _old_library(tmp_path / "data", "books")
     version = library / "version-1"
     before = _read_json(tmp_path / "data" / "kb_config.json")
-    app = sqlite3.connect(version / OLD_FILE, isolation_level=None)
-    try:
-        app.execute("SELECT count(*) FROM chunks").fetchone()
-        if reading:
-            app.execute("BEGIN")
-            app.execute("SELECT count(*) FROM chunks").fetchone()
-
-        assert migration.main([str(tmp_path / "data")]) == 1
+    with _app_holding(version / OLD_FILE, reading=reading):
+        assert migration.main([str(tmp_path / "data"), *(["--dry-run"] if dry_run else [])]) == 1
 
         assert (version / OLD_FILE).exists() and not (version / NEW_FILE).exists()
         assert _read_json(tmp_path / "data" / "kb_config.json") == before
         assert _read_json(version / "meta.json")["provider"] == OLD_INDEX_NAME
-        assert "stop the app first" in capsys.readouterr().err
-    finally:
-        app.close()
+        assert f"{version / OLD_FILE} is open; stop the app first" in capsys.readouterr().err
 
 
 def test_an_index_under_both_names_is_refused(tmp_path: Path, capsys) -> None:
@@ -303,3 +353,136 @@ def test_a_damaged_library_stops_the_run_with_the_file_named(
     error = capsys.readouterr().err
     assert message in error
     assert str(tmp_path / "data") in error
+
+
+def test_an_open_index_in_the_last_library_stops_the_run_before_any_library_is_changed(
+    tmp_path: Path, capsys
+) -> None:
+    data = tmp_path / "data"
+    _old_library(data / "knowledge_bases", "first")
+    _old_library(data / "knowledge_bases", "second")
+    third = _old_library(data / "user" / "u1" / "knowledge_bases", "third")
+    with _app_holding(third / "version-1" / OLD_FILE):
+        before = _snapshot(data)
+
+        assert migration.main([str(data)]) == 1
+
+        assert _snapshot(data) == before
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "third/version-1" in captured.err and "is open" in captured.err
+
+
+@pytest.mark.parametrize(
+    "entry", [{"path": "books"}, {"path": "books", "rag_provider": " "}], ids=["missing", "blank"]
+)
+def test_a_library_without_an_engine_is_migrated_as_the_old_default(
+    tmp_path: Path, entry: dict
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    library = _old_library(root, "books", entry=entry)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert _read_json(root / "kb_config.json")["knowledge_bases"]["books"] == entry
+    version = latest_ready_provider_version(library, "library_search")
+    assert version is not None and version["doc_count"] == 1
+    manager = KnowledgeBaseManager(base_dir=str(root))
+    assert manager.config["knowledge_bases"]["books"].get("needs_reindex", False) is False
+
+
+@pytest.mark.parametrize("linked", ["library", "version", "index"])
+def test_a_symbolic_link_leaves_its_library_alone_with_a_warning(
+    tmp_path: Path, capsys, linked: str
+) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    _old_library(root, "plain")
+    elsewhere = _old_library(tmp_path / "elsewhere", "linked")
+    library = root / "linked"
+    if linked == "library":
+        library.symlink_to(elsewhere)
+    else:
+        library.mkdir()
+        if linked == "version":
+            (library / "version-1").symlink_to(elsewhere / "version-1")
+        else:
+            (library / "version-1").mkdir()
+            (library / "version-1" / OLD_FILE).symlink_to(elsewhere / "version-1" / OLD_FILE)
+            shutil.copy2(elsewhere / "version-1" / "meta.json", library / "version-1" / "meta.json")
+    config = _read_json(root / "kb_config.json")
+    config["knowledge_bases"]["linked"] = {"path": "linked", "rag_provider": OLD_ENGINE}
+    _write_json(root / "kb_config.json", config)
+    library_before = _snapshot(library)
+    elsewhere_before = _snapshot(elsewhere)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert "is a symbolic link; linked in" in capsys.readouterr().err
+    assert _snapshot(elsewhere) == elsewhere_before
+    assert _snapshot(library) == library_before
+    libraries = _read_json(root / "kb_config.json")["knowledge_bases"]
+    assert libraries["linked"]["rag_provider"] == OLD_ENGINE
+    assert libraries["plain"]["rag_provider"] == "library_search"
+
+
+def test_a_library_of_another_engine_keeps_every_byte(tmp_path: Path) -> None:
+    root = tmp_path / "data" / "knowledge_bases"
+    _old_library(root, "books")
+    # Another engine's library that happens to hold files under the old names.
+    _old_library(root, "wiki", entry={"path": "wiki", "rag_provider": "kiwix"})
+    before = _snapshot(root / "wiki")
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert _snapshot(root / "wiki") == before
+    libraries = _read_json(root / "kb_config.json")["knowledge_bases"]
+    assert libraries["wiki"]["rag_provider"] == "kiwix"
+    assert libraries["books"]["rag_provider"] == "library_search"
+
+
+def _fail_on(monkeypatch, path: Path) -> None:
+    """Make the write of ``path`` fail, as a full disk would."""
+    real_write = migration.atomic_write_json
+
+    def write(target, payload, **kwargs):
+        if Path(target) == path:
+            raise OSError(28, "No space left on device", str(target))
+        real_write(target, payload, **kwargs)
+
+    monkeypatch.setattr(migration, "atomic_write_json", write)
+
+
+def test_a_run_that_fails_half_way_has_printed_what_it_changed_and_reverses_byte_for_byte(
+    data: Path, capsys, monkeypatch
+) -> None:
+    before = _snapshot(data, sidecars=False)
+    notes = data / "user/u1/knowledge_bases/notes"
+    _fail_on(monkeypatch, notes / "metadata.json")
+
+    assert migration.main([str(data)]) == 1
+
+    captured = capsys.readouterr()
+    assert f"renamed {notes / 'version-1' / OLD_FILE} -> {NEW_FILE}" in captured.out
+    assert f"set rag_provider of books in {data / 'knowledge_bases/kb_config.json'}" in captured.out
+    assert "No space left on device" in captured.err
+    assert (notes / "version-1" / NEW_FILE).exists()
+    monkeypatch.undo()
+
+    assert migration.main([str(data), "--reverse"]) == 0
+
+    assert _snapshot(data) == before
+
+
+def test_a_run_that_fails_half_way_finishes_when_repeated(
+    data: Path, tmp_path: Path, monkeypatch
+) -> None:
+    clean = tmp_path / "clean"
+    shutil.copytree(data, clean, symlinks=True)
+    assert migration.main([str(clean)]) == 0
+    _fail_on(monkeypatch, data / "user/u1/knowledge_bases/notes/metadata.json")
+    assert migration.main([str(data)]) == 1
+    monkeypatch.undo()
+
+    assert migration.main([str(data)]) == 0
+
+    assert _snapshot(data) == _snapshot(clean)
