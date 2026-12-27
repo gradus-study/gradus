@@ -161,20 +161,12 @@ def _get_embedding_fingerprint() -> tuple[str, int] | None:
 
 
 def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = None) -> bool:
-    """Reconcile per-KB embedding flags against the on-disk index versions.
-
-    For each KB we check the flat ``version-N`` directories (plus legacy
-    layouts) for a version matching the active embedding signature:
-
-    * Match found → clear ``needs_reindex`` and ``embedding_mismatch`` (the
-      user has switched back to a previously-indexed configuration).
-    * No match, but the KB has a stored ``embedding_model`` that differs
-      from the active fingerprint → set both flags so the UI surfaces a
-      "Re-index" CTA.
+    """Record index versions and clear mismatch flags for ready provider indexes.
 
     Returns ``True`` when any entry changed.
     """
     from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
+
     fp = _get_embedding_fingerprint()
     signature = signature_from_embedding_config()
     changed = False
@@ -215,7 +207,6 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
                     mutated_local = True
                 if mutated_local:
                     changed = True
-        continue
 
     return changed
 

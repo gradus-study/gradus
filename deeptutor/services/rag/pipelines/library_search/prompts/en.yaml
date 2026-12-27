@@ -98,24 +98,6 @@ concept_decomposer:
   intent: |-
     Intent: {intent}
 
-concept_rewriter:
-  intro: |-
-    A textbook search did not find enough material for some concepts of a question.
-  task: |-
-    For each concept below write up to 2 new short keyword search queries for a textbook full-text index that would find the missing material (use other wording than the queries already used; keep formulas and symbols as written).
-  json_only: |-
-    Return JSON only: {"concepts": [{"concept": "...", "queries": ["...", "..."]}]}.
-  question: |-
-    Question: {question}
-  concept: |-
-    Concept: {concept}
-  missing_types: |2-
-      Missing types: {types}
-  found: |2-
-      Found: {found}
-  queries_used: |2-
-      Queries used: {used}
-
 judge_type:
   choice_question: |-
     这条资料在教材中属于哪一类片段？只看这条资料本身承担的角色。
