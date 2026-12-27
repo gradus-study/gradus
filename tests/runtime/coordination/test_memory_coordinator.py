@@ -25,7 +25,7 @@ async def test_session_lease_is_exclusive_and_fenced() -> None:
 
 
 @pytest.mark.asyncio
-async def test_only_owner_with_current_fence_can_release() -> None:
+async def test_only_owner_with_current_fence_can_renew_or_release() -> None:
     coordinator = MemoryCoordinator(lease_ttl_seconds=30)
     lease = await coordinator.acquire_turn("turn-a", "session-1", "worker-a")
     assert lease is not None
@@ -37,6 +37,8 @@ async def test_only_owner_with_current_fence_can_release() -> None:
         expires_at=lease.expires_at,
     )
 
+    with coordinator.lease_renewal(stale) as renew:
+        assert renew() is None
     assert await coordinator.release_turn(stale) is False
     assert await coordinator.get_lease("turn-a") == lease
 
