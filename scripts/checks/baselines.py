@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINES = (
     # Written by `npx knip --production --include files,dependencies,unlisted,binaries --suppress-all`.
     "web/.knip-suppressions.production.json",
+    "scripts/checks/forwarding_modules.txt",
 )
 
 HELP = (
