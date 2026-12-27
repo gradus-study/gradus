@@ -108,7 +108,7 @@ def history(monkeypatch):
                 {"id": 3, "head_sha": "def", "html_url": "https://run/3"},
             ]
 
-        def artifacts(self):
+        def artifacts(self, since):
             return [
                 {
                     "id": 1,
@@ -238,7 +238,7 @@ def test_collect_includes_browser_flaky_in_a_single_successful_run():
                 }
             ]
 
-        def artifacts(self):
+        def artifacts(self, since):
             return [
                 {
                     "id": 11,
@@ -293,7 +293,7 @@ def test_collect_skips_cancelled_and_skipped_runs():
                 {"id": 2, "head_sha": "skipped", "conclusion": "skipped"},
             ]
 
-        def artifacts(self):
+        def artifacts(self, since):
             return []
 
     collection = flaky_report.collect(
@@ -327,6 +327,7 @@ def test_collect_stops_before_the_request_after_the_budget(monkeypatch):
                     {
                         "id": 10,
                         "name": "test-results-backend",
+                        "created_at": "2026-12-01T00:00:00Z",
                         "workflow_run": {"id": 1, "head_sha": "same"},
                     }
                 ]
@@ -353,7 +354,7 @@ def test_collect_counts_diagnostic_runs_without_matching_artifacts():
                 for run_id in (1, 2)
             ]
 
-        def artifacts(self):
+        def artifacts(self, since):
             return []
 
     collection = flaky_report.collect(
@@ -491,10 +492,15 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
                     {
                         "id": n,
                         "name": "test-results-backend-attempt-1",
+                        "created_at": "2026-12-02T00:00:00Z",
                         "workflow_run": {"id": 1, "head_sha": "abc"},
                     }
                     if n == 10
-                    else {"id": n, "name": "irrelevant"}
+                    else {
+                        "id": n,
+                        "name": "irrelevant",
+                        "created_at": "2026-12-02T00:00:00Z",
+                    }
                     for n in range(1, 101)
                 ]
                 if page_num == 1
@@ -502,6 +508,7 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
                     {
                         "id": 101,
                         "name": "test-results-backend-attempt-1",
+                        "created_at": "2026-12-02T00:00:00Z",
                         "workflow_run": {"id": 2, "head_sha": "abc"},
                     }
                 ]
@@ -520,6 +527,41 @@ def test_github_collect_fetches_all_ci_run_and_artifact_pages(monkeypatch):
         (2, "junit.xml › works", "passed"),
     ]
     assert collection.api_requests == 6
+
+
+def test_github_artifacts_filters_old_items_and_stops_after_old_page(monkeypatch):
+    since = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    requested_pages = []
+
+    def api(command, **kwargs):
+        path = command[2]
+        page = int(path.split("page=")[1].split("&")[0])
+        requested_pages.append(page)
+        if page == 1:
+            artifacts = [
+                {"id": 1, "created_at": "2026-12-21T00:00:00Z"},
+                *[
+                    {"id": item_id, "created_at": "2026-12-19T00:00:00Z"}
+                    for item_id in range(2, 101)
+                ],
+            ]
+        elif page == 2:
+            artifacts = [
+                {"id": item_id, "created_at": "2026-12-19T00:00:00Z"}
+                for item_id in range(101, 201)
+            ]
+        else:
+            artifacts = []
+        return subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps({"artifacts": artifacts}).encode()
+        )
+
+    monkeypatch.setattr(subprocess, "run", api)
+
+    artifacts = flaky_report.Github("sample/project").artifacts(since)
+
+    assert requested_pages == [1, 2]
+    assert [artifact["id"] for artifact in artifacts] == [1]
 
 
 @pytest.mark.parametrize("status", [404, 410, 403, 500])

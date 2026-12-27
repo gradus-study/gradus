@@ -148,7 +148,8 @@ class Github:
                 return runs
             page += 1
 
-    def artifacts(self) -> list[dict]:
+    def artifacts(self, since: datetime) -> list[dict]:
+        cutoff = since.astimezone(timezone.utc)
         artifacts = []
         page = 1
         while True:
@@ -156,8 +157,16 @@ class Github:
                 f"repos/{self.repository}/actions/artifacts?page={page}&per_page=100"
             )
             page_artifacts = response["artifacts"]
-            artifacts.extend(page_artifacts)
-            if len(page_artifacts) < 100:
+            created_at = [
+                datetime.fromisoformat(artifact["created_at"].replace("Z", "+00:00"))
+                for artifact in page_artifacts
+            ]
+            artifacts.extend(
+                artifact
+                for artifact, artifact_created_at in zip(page_artifacts, created_at, strict=True)
+                if artifact_created_at >= cutoff
+            )
+            if len(page_artifacts) < 100 or max(created_at) < cutoff:
                 return artifacts
             page += 1
 
@@ -200,7 +209,7 @@ def collect(client: Github, since: datetime) -> Collection:
     incomplete = False
     try:
         all_runs = client.runs(since)
-        artifacts = client.artifacts()
+        artifacts = client.artifacts(since)
     except RequestBudgetExceeded:
         return Collection([], 0, 0, client.request_count, True)
 
