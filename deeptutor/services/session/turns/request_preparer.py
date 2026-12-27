@@ -194,15 +194,29 @@ class TurnRequestPreparer:
             and await self.store.get_session(payload["session_id"]) is None
         ):
             raise RuntimeError("Conversation not found in this workspace.")
+        created_for_request = not bool(payload.get("session_id"))
         session = await self.store.ensure_session(payload.get("session_id"))
         payload["session_id"] = session["id"]
         lifecycle = compose_turn_changes(self.store)
-        async with lifecycle.exclusion(session["id"]):
-            return await self._start_turn(
-                payload,
-                replace_assistant_message_id=replace_assistant_message_id,
-                persist_llm_selection_only=persist_llm_selection_only,
-            )
+        try:
+            async with lifecycle.exclusion(session["id"]):
+                return await self._start_turn(
+                    payload,
+                    replace_assistant_message_id=replace_assistant_message_id,
+                    persist_llm_selection_only=persist_llm_selection_only,
+                )
+        except Exception:
+            if created_for_request:
+                try:
+                    messages = await self.store.get_messages(session["id"])
+                    if not messages and await self.store.get_active_turn(session["id"]) is None:
+                        await self.store.delete_session(session["id"])
+                except Exception:
+                    logger.warning(
+                        "could not remove the empty conversation created for a rejected send",
+                        exc_info=True,
+                    )
+            raise
 
     async def _edited_message_parent(self, session_id: str, payload: dict[str, Any]) -> int | None:
         """Return the parent of the user message an edit replaces, or refuse the edit."""
@@ -482,7 +496,14 @@ class TurnRequestPreparer:
 
         try:
             allowed_tools = await aallowed_optional_tools()
-        except Busy:
+        except Busy as exc:
+            from deeptutor.services.i18n import t
+
+            payload["_tool_permission_notice"] = t(
+                "turn.tools_unavailable",
+                language=str(payload.get("language") or "en"),
+            )
+            logger.warning("tool permissions unavailable for this turn: %s", exc)
             allowed_tools = set()  # Undecided: the turn runs without them.
         if allowed_tools is not None:
             payload = {

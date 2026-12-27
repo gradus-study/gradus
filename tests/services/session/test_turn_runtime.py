@@ -18,6 +18,7 @@ from deeptutor.services.session.turn_runtime import (
     repair_chinese_emphasis_for_persistence,
     resolve_selection_tutor_context,
 )
+from deeptutor.access import entry, tools as access_tools
 from tests.services.session.runtime_test_helpers import new_store, read_turn, scripted_runtime
 
 pytestmark = pytest.mark.usefixtures("turns_offline")
@@ -96,6 +97,70 @@ async def test_only_answer_text_is_stored_as_the_answer(
 
     assert [event["content"] for event in events if event["type"] == event_type] == [content]
     assert (saved["role"], saved["content"]) == ("assistant", stored)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "notice"),
+    [
+        ("zh", "本次暂时无法使用工具，请稍后重试。"),
+        ("en", "Tools are temporarily unavailable for this turn. Please try again later."),
+        ("ja", "今回はツールを利用できません。しばらくしてからもう一度お試しください。"),
+    ],
+)
+async def test_a_turn_answers_and_notifies_when_tool_permissions_are_busy(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, language: str, notice: str
+) -> None:
+    async def busy():
+        raise entry.Busy("synthetic permission outage")
+
+    monkeypatch.setattr(
+        access_tools,
+        "aallowed_optional_tools",
+        busy,
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_turn_response_language",
+        lambda: language,
+    )
+    store = new_store(tmp_path / f"busy-tools-{language}.db")
+
+    async def answer(_context, stream) -> None:
+        await stream.content("Answer.", source="chat")
+
+    runtime = scripted_runtime(store, answer)
+    _session, turn = await runtime.start_turn(
+        {"content": "Question?", "capability": "chat", "tools": ["web_search"]}
+    )
+    events = await read_turn(runtime, turn["id"])
+    content = [event["content"] for event in events if event["type"] == "content"]
+    assert content == [notice, "Answer."]
+    assert (await store.get_turn(turn["id"]))["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_does_not_notify_when_tool_permissions_are_available(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def available():
+        return None
+
+    monkeypatch.setattr(
+        access_tools,
+        "aallowed_optional_tools",
+        available,
+    )
+    store = new_store(tmp_path / "available-tools.db")
+
+    async def answer(_context, stream) -> None:
+        await stream.content("Answer.", source="chat")
+
+    runtime = scripted_runtime(store, answer)
+    _session, turn = await runtime.start_turn(
+        {"content": "Question?", "capability": "chat", "tools": ["web_search"]}
+    )
+    events = await read_turn(runtime, turn["id"])
+    assert [event["content"] for event in events if event["type"] == "content"] == ["Answer."]
 
 
 @pytest.mark.asyncio

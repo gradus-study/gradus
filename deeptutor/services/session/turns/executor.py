@@ -1124,6 +1124,16 @@ class TurnExecutor:
                 },
             )
             pending_done_event: StreamEvent | None = None
+            if notice := str(payload.get("_tool_permission_notice") or ""):
+                await self._publish_live_event(
+                    execution,
+                    StreamEvent(
+                        type=StreamEventType.CONTENT,
+                        source="system",
+                        content=notice,
+                        metadata={"local_notice": True},
+                    ),
+                )
             async for event in self.turn_engine.execute(context):
                 if event.type == StreamEventType.SESSION:
                     continue
