@@ -186,16 +186,11 @@ def test_malformed_events_do_not_stop_the_conversation_from_opening(
 @pytest.mark.parametrize(
     ("role", "shown"),
     [
-        pytest.param("user", ["not-a-dict", {"type": "tool_result"}], id="other message"),
+        pytest.param("user", [{"type": "tool_result"}], id="other message"),
         pytest.param(
             "assistant",
             [{"type": "tool_result"}],
             id="answer",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AttributeError,
-                reason="an answer with an event that is no object keeps its conversation from opening",
-            ),
         ),
     ],
 )
