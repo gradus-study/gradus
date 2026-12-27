@@ -52,9 +52,9 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
     reset_attachment_store()
     chats = []
 
-    def open_one(*, tutor=None, store=None, **options):
+    def open_one(*, tutor=None, store=None, account="test-admin", **options):
         store = store or new_store(tmp_path / "chat.db")
-        chats.append(Chat(store, issue_session("test-admin"), model, titles, tutor, **options))
+        chats.append(Chat(store, issue_session(account), model, titles, tutor, **options))
         return chats[-1]
 
     yield open_one
@@ -71,3 +71,17 @@ async def open_chat(monkeypatch, tmp_path, casdoor_models):
 def chat(open_chat):
     """A conversation with the product's own chat tutor."""
     return open_chat()
+
+
+@pytest.fixture
+def add_library():
+    """Creates an empty library that the signed-in account can choose."""
+
+    def add(name: str) -> None:
+        from deeptutor.access.knowledge import current_kb_manager
+
+        manager = current_kb_manager()
+        (manager.base_dir / name).mkdir(parents=True)
+        manager.register_knowledge_base(name)
+
+    return add
