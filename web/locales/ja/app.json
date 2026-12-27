@@ -611,6 +611,7 @@
   "SVG rendering error": "SVG のレンダリングエラー",
   "Invalid SVG: does not start with <svg": "無効な SVG：<svg で始まっていません",
   "Failed to render diagram": "図のレンダリングに失敗しました",
+  "Diagram took too long to render": "図のレンダリングがタイムアウトしました",
   "image": "画像",
   "calls": "回の呼び出し",
   "Quality": "品質",

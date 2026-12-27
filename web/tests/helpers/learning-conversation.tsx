@@ -8,6 +8,7 @@ import {
   ChatStateAdapterProvider,
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
+import type { SessionDetail } from "@/core/turn/session-message";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
 type Chat = ReturnType<typeof useChatStateAdapter>;
@@ -30,13 +31,21 @@ function ChatProbe() {
 export async function renderInLearningConversation(ui: ReactElement, sessionId: string) {
   stubFetch((request) => {
     if (request.pathname === `/api/sessions/${sessionId}`) {
+      // The shape GET /api/sessions/{id} answers with for an idle conversation.
       return jsonResponse({
         id: sessionId,
         session_id: sessionId,
         title: "",
+        created_at: 1_700_000_000,
+        updated_at: 1_700_000_000,
+        status: "idle",
+        active_turn_id: "",
+        compressed_summary: "",
+        summary_up_to_msg_id: 0,
         preferences: { workspace_mode: "mastery_path" },
         messages: [],
-      });
+        active_turns: [],
+      } satisfies SessionDetail);
     }
     return undefined;
   });

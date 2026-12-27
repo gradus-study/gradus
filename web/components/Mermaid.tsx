@@ -84,11 +84,25 @@ let mermaidIdCounter = 0;
 
 const DEBOUNCE_MS = 600;
 
+/**
+ * How long one drawing may take. An import or a render that never settles must
+ * not leave the reply spinning: past this the chart ends in its error card,
+ * which shows the source. Longer than the PDF export's own 5 s cap.
+ */
+export const MERMAID_RENDER_TIMEOUT_MS = 10_000;
+
+/** The last finished drawing, and which chart it was drawn from. */
+type Drawing =
+  | { chart: string; svg: string; error: null }
+  | { chart: string; svg: null; error: string };
+
+const sameDrawing = (a: Drawing, b: Drawing) =>
+  a.chart === b.chart && a.svg === b.svg && a.error === b.error;
+
 export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [svg, setSvg] = useState<string>("");
-  const [error, setError] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState<Drawing | null>(null);
   const [stable, setStable] = useState(false);
   const [id] = useState(() => `mermaid-${++mermaidIdCounter}`);
   const [themeToken, setThemeToken] = useState(0);
@@ -116,37 +130,59 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
     if (!stable) return;
 
     let cancelled = false;
+    let timer: number | undefined;
+    const source = chart.trim();
+    // The same drawing again changes nothing, so it must not cost a re-render.
+    const keep = (next: Drawing) =>
+      setDrawing((prev) => (prev && sameDrawing(prev, next) ? prev : next));
     const renderChart = async () => {
       // The error view has no SVG container. A corrected chart must still
       // reach the renderer so success can mount that container again.
-      if (!chart.trim()) return;
+      if (!source) return;
 
-      try {
+      const draw = async () => {
         const mermaid = await loadMermaid();
         applyMermaidTheme(mermaid, paletteScope(containerRef.current));
         cleanupMermaidOrphans(id);
-        const { svg: renderedSvg } = await mermaid.render(id, chart.trim());
-        if (!cancelled) {
-          setSvg(renderedSvg);
-          setError(null);
-        }
+        return mermaid.render(id, source);
+      };
+      const tooSlow = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error(t("Diagram took too long to render"))),
+          MERMAID_RENDER_TIMEOUT_MS,
+        );
+      });
+      try {
+        const { svg: renderedSvg } = await Promise.race([draw(), tooSlow]);
+        if (!cancelled) keep({ chart: source, svg: renderedSvg, error: null });
       } catch (err) {
         cleanupMermaidOrphans(id);
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : t("Failed to render diagram"),
-          );
+          keep({
+            chart: source,
+            svg: null,
+            error: err instanceof Error ? err.message : t("Failed to render diagram"),
+          });
         }
+      } finally {
+        window.clearTimeout(timer);
       }
     };
 
     void renderChart();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [stable, chart, id, t, themeToken]);
 
-  if (error) {
+  // Only a drawing of the chart as it is now counts: while a changed chart is
+  // still being drawn the old picture may stay on screen, but it is not ready,
+  // so the PDF export never prints a diagram the reply no longer contains.
+  const current = drawing?.chart === chart.trim() ? drawing : null;
+
+  const error = current?.error ?? null;
+  if (error !== null) {
     return (
       <div
         ref={containerRef}
@@ -169,9 +205,18 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
     );
   }
 
-  // Until the first drawing of a non-empty chart arrives it is still loading,
-  // even after the debounce: readers of the marker (the PDF export) wait on it.
-  if (!svg && chart.trim()) {
+  if (!current && chart.trim()) {
+    if (drawing?.svg) {
+      return (
+        <div
+          ref={containerRef}
+          data-mermaid-state="loading"
+          aria-busy="true"
+          className={`my-6 flex justify-center overflow-x-auto ${className}`}
+          dangerouslySetInnerHTML={{ __html: drawing.svg }}
+        />
+      );
+    }
     return (
       <div
         ref={containerRef}
@@ -188,7 +233,7 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
       ref={containerRef}
       data-mermaid-state="ready"
       className={`my-6 flex justify-center overflow-x-auto ${className}`}
-      dangerouslySetInnerHTML={{ __html: svg }}
+      dangerouslySetInnerHTML={{ __html: current?.svg ?? "" }}
     />
   );
 };

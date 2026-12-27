@@ -320,6 +320,18 @@ describe("export as PDF", () => {
     expect(copy.querySelector("[marker-end]")?.getAttribute("marker-end")).toBe("url(#mermaid-9_pointEnd)");
   });
 
+  it("keeps waiting while a changed diagram is redrawn over its old picture", async () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<div data-md-figure="mermaid"><div data-mermaid-state="loading"><svg id="mermaid-3"></svg></div></div>';
+    const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
+
+    const started = Date.now();
+    await stage.settled();
+
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+  });
+
   it("keeps waiting while a figure is still drawing, up to its cap", async () => {
     const root = document.createElement("div");
     root.innerHTML =
