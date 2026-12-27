@@ -79,3 +79,7 @@ async def granted_llm_scope() -> AsyncIterator[None]:
 
 
 __all__ = ["LLMNotGranted", "agranted_llm_selection", "granted_llm_scope"]
+
+
+def probe_only_tests_call_this() -> int:
+    return 1
