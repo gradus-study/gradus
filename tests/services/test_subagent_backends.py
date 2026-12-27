@@ -250,7 +250,7 @@ async def test_deepseek_headless_fallback_streams_reasoning(monkeypatch) -> None
 def test_deepseek_sdk_notification_mapping() -> None:
     from types import SimpleNamespace
 
-    from deeptutor.services.subagent.deepseek_harness import _sdk_notification_events
+    from deeptutor.services.subagent.deepseek_harness import sdk_notification_events
 
     state = {"text": {}, "reasoning": {}}
 
@@ -260,7 +260,7 @@ def test_deepseek_sdk_notification_mapping() -> None:
             payload={"sessionId": "s1", "event": event},
         )
 
-    text = _sdk_notification_events(
+    text = sdk_notification_events(
         notification(
             {
                 "type": "assistant/chunk",
@@ -269,7 +269,7 @@ def test_deepseek_sdk_notification_mapping() -> None:
         ),
         state,
     )
-    reasoning = _sdk_notification_events(
+    reasoning = sdk_notification_events(
         notification(
             {
                 "type": "assistant/chunk",
@@ -281,7 +281,7 @@ def test_deepseek_sdk_notification_mapping() -> None:
         ),
         state,
     )
-    tool = _sdk_notification_events(
+    tool = sdk_notification_events(
         notification(
             {
                 "type": "tool/call",
@@ -761,9 +761,9 @@ _CLAUDE_MODEL_SCREEN = """\
 
 
 def test_parse_claude_model_screen() -> None:
-    from deeptutor.services.subagent.claude_models import _parse_model_screen
+    from deeptutor.services.subagent.claude_models import parse_model_screen
 
-    models = _parse_model_screen(_CLAUDE_MODEL_SCREEN)
+    models = parse_model_screen(_CLAUDE_MODEL_SCREEN)
     # Default (recommended) → CLI default (skipped); Fable (disabled) → skipped.
     # Sonnet's 1M variant maps to the [1m] alias.
     assert models == [
