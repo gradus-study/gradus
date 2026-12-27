@@ -3,7 +3,7 @@
 import { observeSequence } from "./helpers/turn-order";
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Socket, admit, asked, chat, cleanupTurnOrder, comeBack, confirmStop, done, event, failed, giveUp, lastStarted, open, pass, saved, send, server, setupTurnOrder, step } from "./helpers/turn-order";
+import { Socket, admit, asked, chat, cleanupTurnOrder, comeBack, confirmStop, done, event, failedButNotOver, failed, giveUp, lastStarted, open, pass, retries, saved, send, server, setupTurnOrder, step } from "./helpers/turn-order";
 
 vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 let seq = 0;
@@ -289,29 +289,6 @@ it("keeps a message waiting while the reworded one before it is sent back unsent
   expect(chat.state.messages.at(-1)).toMatchObject({ content: "Two, reworded", failedSubmission: true });
   expect(asked()).toEqual([]);
 });
-
-/** A conversation whose last answer has failed, but whose turn the server has not ended yet. */
-async function failedButNotOver() {
-  await open();
-  await send("One");
-  const first = await admit("t1", "Answer one");
-  await step(() => chat.queueMessage("Later", ["Later"], false));
-  await step(() => first.receive(failed("t1")));
-  server.session = {
-    id: "s1", session_id: "s1", status: "failed", preferences: {},
-    messages: [{
-      ...saved(1, "user", "One", null),
-      metadata: { client_submission_id: lastStarted().command.client_submission_id },
-    }],
-  };
-  const over = event("t1", "done", {
-    status: "failed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
-  });
-  return { first, end: () => step(() => first.receive(over)) };
-}
-const retries = () =>
-  Socket.all.flatMap((socket) =>
-    socket.commands.filter(({ type }) => type === "regenerate").map(() => socket));
 
 it("keeps a failed answer out of the message the student sends before it is over", async () => {
   const { first, end } = await failedButNotOver();

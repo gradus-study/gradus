@@ -229,6 +229,30 @@ export async function open(session?: Json) {
   return step(() => chat.loadSession("s1"));
 }
 
+/** A conversation whose last answer has failed, but whose turn the server has not ended yet. */
+export async function failedButNotOver() {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Later", ["Later"], false));
+  await step(() => first.receive(failed("t1")));
+  server.session = {
+    id: "s1", session_id: "s1", status: "failed", preferences: {},
+    messages: [{
+      ...saved(1, "user", "One", null),
+      metadata: { client_submission_id: lastStarted().command.client_submission_id },
+    }],
+  };
+  const over = event("t1", "done", {
+    status: "failed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+  });
+  return { first, end: () => step(() => first.receive(over)) };
+}
+
+export const retries = () =>
+  Socket.all.flatMap((socket) =>
+    socket.commands.filter(({ type }) => type === "regenerate").map(() => socket));
+
 export function setupTurnOrder() {
   vi.useFakeTimers();
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
