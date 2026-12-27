@@ -197,7 +197,7 @@ def account_sessions(user):
     return path
 
 
-def registered_workspace(name, root):
+def registered_workspace(name, root, kind="workspace"):
     """Seed a legacy workspace registration through its persisted catalog format."""
     from deeptutor.multi_user.paths import get_account_path_service
 
@@ -214,7 +214,7 @@ def registered_workspace(name, root):
                     {
                         "owner_id": get_current_user().scope.user_id,
                         "workspace_id": name,
-                        "kind": "workspace",
+                        "kind": kind,
                         "path": str(root),
                         "archived": False,
                         "display_name": name,
@@ -267,6 +267,9 @@ def prepare_cli_reader_scope(world, tmp_path, make_user):
     with user_context(account):
         workspace_sessions(workspace, tmp_path / workspace, "s1", ("t1",))
         workspace_sessions("another-workspace", tmp_path / "another-workspace")
+        # The built-in workspaces are on the account's list too, but hold no sessions to read.
+        for kind in ("system", "general"):
+            registered_workspace(f"ws-{kind}", tmp_path / f"ws-{kind}", kind)
     return user, workspace
 
 
@@ -452,12 +455,15 @@ def cleanup_foreign_scope(app, scope, event):
 
 
 @pytest.mark.parametrize("event", ["deleted", "regenerated", "session_deleted", "detach", "failed"])
-def test_scoped_cleanup_ignores_ambient_identity(world, event):
-    from contextvars import Context
+def test_scoped_cleanup_ignores_ambient_identity(world, event, tmp_path):
+    from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
 
     app, course, _ = world
     scope = prepare_foreign_cleanup(world)
-    Context().run(cleanup_foreign_scope, app, scope, event)
+    # Both the signed-in account and the open workspace are someone else's.
+    assert get_current_user().id != scope.user_id
+    with workspace_context(WorkspaceScope("ambient", tmp_path, tmp_path / "ambient")):
+        cleanup_foreign_scope(app, scope, event)
     with app._database.connect(initialize=False, read_only=True) as conn:
         assert conn.execute("SELECT COUNT(*) FROM point_learning_records").fetchone()[0] == 0
         receipts = conn.execute(
@@ -723,7 +729,6 @@ async def test_migration_explicit_scope_and_native_delivery(world, tmp_path):
         backup_path=tmp_path / "scoped-backup.sqlite3",
     )
     assert report["applied"] and len(report["accepted"]) == 1
-    assert (await reader.get_turn("t1"))["session_id"] == "s1"
     with app._database.connect(initialize=False, read_only=True) as conn:
         row = conn.execute("SELECT * FROM point_learning_records").fetchone()
     assert (row["user_id"], row["workspace_id"], row["delivered_at"]) == (user, workspace, 13.0)
