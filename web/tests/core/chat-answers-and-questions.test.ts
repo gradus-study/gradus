@@ -1,58 +1,16 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What a student can do in the open conversation. Each of it is also tried in one that is not open
-// any more, and with a server that refuses it.
+// Answering what the tutor asks, by card and by typed words, and answers that come too late.
 import assert from "node:assert/strict";
-
 import { test } from "node:test";
-
-
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { ApiError } from "../../core/http/errors";
-
 import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
-import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
-import type { Taken } from "../../core/turn/conversation";
-
+import type { SessionDetail } from "../../core/turn/session-message";
+import { commands, detail, phase, talk } from "./chat-page";
+import { last, pass, Socket, type Json } from "./stand-ins";
 import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "./chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/chat-operations-support";
-const nothing = support.nothing;
-const all = support.all;
-const file = support.file;
-const open = support.open;
-const started = support.started;
-const named = support.named;
-const done = support.done;
-const refuse = support.refuse;
-const acknowledge = support.acknowledge;
-const down = support.down;
-const refusal = support.refusal;
-const asksBack = support.asksBack;
-const asksTutor = support.asksTutor;
-const keyOf = support.keyOf;
-const card = support.card;
-const withEvent = support.withEvent;
-const learning = support.learning;
-const outline = support.outline;
-const poles = support.poles;
-const waitingVersion = support.waitingVersion;
-const reworded = support.reworded;
-const waiting = support.waiting;
-const resolved = support.resolved;
-const other = support.other;
-const outcomes = support.outcomes;
-const answeredWith = support.answeredWith;
-
+  nothing, all, file, open, started, named, done, acknowledge, asksBack, asksTutor, card,
+  withEvent, waiting, resolved, other, outcomes, answeredWith,
+} from "../helpers/chat-operations-support";
 
 
 test("an answer is only taken when it is the one the server has", async () => {
@@ -83,7 +41,6 @@ test("an answer is only taken when it is the one the server has", async () => {
   }
 });
 
-
 test("a long answer that was changed after its first 200 characters is another one", async () => {
   const long = "a".repeat(200);
   // One of 200 characters is repeated whole.
@@ -108,7 +65,6 @@ test("a long answer that was changed after its first 200 characters is another o
   }
 });
 
-
 test("a question with the id of an answered one waits for its own answer", async () => {
   const { at, leave, rows } = await waiting();
   rows.s1 = answeredWith(other);
@@ -128,14 +84,12 @@ test("a question with the id of an answered one waits for its own answer", async
   leave();
 });
 
-
 test("the answer to a question of another turn does not count", () => {
   const [, , , { events = [] }] = answeredWith(resolved).messages!;
   const elsewhere = { ...events[1], turn_id: "t0", metadata: other };
   const rows = [{ events: [...events, elsewhere] }] as Parameters<typeof isAskUserAnswer>[1];
   assert.equal(isAskUserAnswer({ text: "The first" }, rows, "id:c", "t1"), true);
 });
-
 
 test("words that were too late for the question can go out as a message", async () => {
   const { at, leave, rows } = await waiting();
@@ -153,7 +107,6 @@ test("words that were too late for the question can go out as a message", async 
   leave();
 });
 
-
 test("an answer for another turn is not taken for one to this question", async () => {
   const { at, leave, problems, rows } = await waiting();
   rows.s1 = { ...rows.s1, active_turns: [{ id: "t1" }] } as SessionDetail;
@@ -162,7 +115,6 @@ test("an answer for another turn is not taken for one to this question", async (
   assert.deepEqual(problems, []);
   leave();
 });
-
 
 test("another account does not hear of an answer that came too late", async () => {
   let arrive = (_: SessionDetail) => {};
@@ -186,7 +138,6 @@ test("another account does not hear of an answer that came too late", async () =
   leave();
 });
 
-
 test("the conversation is not read again when no answer could be sent", async () => {
   let reads = 0;
   const row = detail("s1", [talk[0], withEvent(talk[1], "tool_result", asksBack)]);
@@ -200,7 +151,6 @@ test("the conversation is not read again when no answer could be sent", async ()
   leave();
 });
 
-
 test("a card and typed words do not both answer the tutor", async () => {
   const { at, leave } = await waiting();
   const answers = [{ questionId: "q", text: "A" }];
@@ -213,7 +163,6 @@ test("a card and typed words do not both answer the tutor", async () => {
   assert.deepEqual(await Promise.all(given), ["accepted", "accepted"]);
   leave();
 });
-
 
 test("files alone can be sent below a question that is long over", async () => {
   const { at, leave } = await open("s1", {},
@@ -231,7 +180,6 @@ test("files alone can be sent below a question that is long over", async () => {
   live.leave();
 });
 
-
 test("words that nobody confirmed stay in the composer, or come back with the student", async () => {
   for (const goesAway of [false, true]) {
     Socket.all = [];
@@ -246,7 +194,6 @@ test("words that nobody confirmed stay in the composer, or come back with the st
     leave();
   }
 });
-
 
 test("answers the card of the tutor", async () => {
   const { at: first, chat, leave, problems } = await waiting();

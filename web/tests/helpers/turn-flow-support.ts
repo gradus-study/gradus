@@ -2,38 +2,16 @@
 // A whole turn without any interface: the real connection and conversation parts over a stand-in
 // socket and server.
 import assert from "node:assert/strict";
-
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
 import { buildVisiblePath } from "../../core/turn/message-branches";
-
 import { createMessageList } from "../../core/turn/messages";
-
 import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
 import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
-import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
+import { type SessionDetail, type SessionMessage } from "../../core/turn/session-message";
 import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
 import type { ConversationServer } from "../../core/turn/conversation-server";
-
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "../core/stand-ins";
-
+import { last, pass, saved, Socket, standInBrowser } from "../core/stand-ins";
 
 standInBrowser();
 

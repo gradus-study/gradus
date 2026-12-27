@@ -1,58 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What a student can do in the open conversation. Each of it is also tried in one that is not open
-// any more, and with a server that refuses it.
+// Sending a question with its files, and what waits or comes back when that fails.
 import assert from "node:assert/strict";
-
 import { test } from "node:test";
-
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { ApiError } from "../../core/http/errors";
-
-import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
-import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
-import type { Taken } from "../../core/turn/conversation";
-
+import { commands, detail, phase, twoVersions } from "./chat-page";
+import { last, pass, Socket, type Json } from "./stand-ins";
 import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "./chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/chat-operations-support";
-const nothing = support.nothing;
-const all = support.all;
-const file = support.file;
-const open = support.open;
-const started = support.started;
-const named = support.named;
-const done = support.done;
-const refuse = support.refuse;
-const acknowledge = support.acknowledge;
-const down = support.down;
-const refusal = support.refusal;
-const asksBack = support.asksBack;
-const asksTutor = support.asksTutor;
-const keyOf = support.keyOf;
-const card = support.card;
-const withEvent = support.withEvent;
-const learning = support.learning;
-const outline = support.outline;
-const poles = support.poles;
-const waitingVersion = support.waitingVersion;
-const reworded = support.reworded;
-const waiting = support.waiting;
-const resolved = support.resolved;
-const other = support.other;
-const outcomes = support.outcomes;
-const answeredWith = support.answeredWith;
-
+  nothing, all, file, open, started, named, done, refuse, down, refusal, keyOf, learning, poles,
+  waiting, other,
+} from "../helpers/chat-operations-support";
 
 
 test("nothing done in an old conversation reaches the open one, or the server", async () => {
@@ -101,7 +56,6 @@ test("nothing done in an old conversation reaches the open one, or the server", 
   leave();
 });
 
-
 test("asks a question with its files, and has it unsent when the server refuses", async () => {
   const { at, leave, problems } = await open();
   assert.deepEqual(await at.ask({ text: "  " }), nothing);
@@ -116,7 +70,6 @@ test("asks a question with its files, and has it unsent when the server refuses"
   assert.deepEqual([unsent.text, unsent.state, phase(at)], ["And this?", "unsent", "idle"]);
   leave();
 });
-
 
 test("what comes while a question is on its way waits, and is not sent beside it", async () => {
   const { at, leave } = await open();
@@ -142,7 +95,6 @@ test("what comes while a question is on its way waits, and is not sent beside it
   leave();
 });
 
-
 test("a message goes back to the composer when its files are refused, and from there on", async () => {
   // One that was not an edit goes on below, and one that was takes the place of its question.
   for (const isEdit of [false, true]) {
@@ -167,7 +119,6 @@ test("a message goes back to the composer when its files are refused, and from t
   }
 });
 
-
 test("a message that waited comes back when its files do not arrive", async () => {
   const { at, leave, problems } = await open("s1", { server: { uploadInlineFiles: down } });
   await at.ask({ text: "One" });
@@ -182,7 +133,6 @@ test("a message that waited comes back when its files do not arrive", async () =
   assert.deepEqual([started(), at.status.get().waiting], [["One"], []]);
   leave();
 });
-
 
 test("messages that come back one after another are all there", async () => {
   const { at, leave } = await open("s1", { server: { uploadInlineFiles: down } });
@@ -217,7 +167,6 @@ test("messages that come back one after another are all there", async () => {
     { text: "First\nSecond\nThird", files: [], refused: ["notes.pdf"] });
   leaveOther();
 });
-
 
 test("what came back goes where it was to go only once, and not when that is dropped", async () => {
   for (const isDropped of [false, true]) {

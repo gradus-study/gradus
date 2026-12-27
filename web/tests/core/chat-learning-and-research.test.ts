@@ -1,58 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What a student can do in the open conversation. Each of it is also tried in one that is not open
-// any more, and with a server that refuses it.
+// Practice, the learning mode, research and the steps behind an answer.
 import assert from "node:assert/strict";
-
 import { test } from "node:test";
-
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
 import { ApiError } from "../../core/http/errors";
-
-import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
-import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
-import type { Taken } from "../../core/turn/conversation";
-
+import type { MessageTracePage, SessionMessage } from "../../core/turn/session-message";
+import { commands, detail, phase, talk } from "./chat-page";
+import { last, pass, type Json } from "./stand-ins";
 import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "./chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/chat-operations-support";
-const nothing = support.nothing;
-const all = support.all;
-const file = support.file;
-const open = support.open;
-const started = support.started;
-const named = support.named;
-const done = support.done;
-const refuse = support.refuse;
-const acknowledge = support.acknowledge;
-const down = support.down;
-const refusal = support.refusal;
-const asksBack = support.asksBack;
-const asksTutor = support.asksTutor;
-const keyOf = support.keyOf;
-const card = support.card;
-const withEvent = support.withEvent;
-const learning = support.learning;
-const outline = support.outline;
-const poles = support.poles;
-const waitingVersion = support.waitingVersion;
-const reworded = support.reworded;
-const waiting = support.waiting;
-const resolved = support.resolved;
-const other = support.other;
-const outcomes = support.outcomes;
-const answeredWith = support.answeredWith;
-
+  all, open, started, named, done, refuse, down, refusal, withEvent, learning, outline, poles,
+  waiting,
+} from "../helpers/chat-operations-support";
 
 
 test("answers and skips practice, one turn at a time", async () => {
@@ -74,7 +31,6 @@ test("answers and skips practice, one turn at a time", async () => {
   leave();
 });
 
-
 test("skips a practice question in the student's words", async () => {
   const { at, leave } = await open("s1", {}, { s1: detail("s1", talk, learning()) });
   assert.equal(await at.skipPractice("q", "Skip it"), true);
@@ -83,7 +39,6 @@ test("skips a practice question in the student's words", async () => {
   assert.deepEqual([command.content, command.mastery_skip], ["Skip it", { question_id: "q" }]);
   leave();
 });
-
 
 test("changes the learning mode with the newest course path, once the server agrees", async () => {
   const asked: string[][] = [];
@@ -117,7 +72,6 @@ test("changes the learning mode with the newest course path, once the server agr
   leave();
 });
 
-
 test("changes the learning mode only here while there is no course path", async () => {
   const { at, chat, leave } = await open();
   assert.equal(await at.switchLearningMode("study"), false);
@@ -129,7 +83,6 @@ test("changes the learning mode only here while there is no course path", async 
   assert.deepEqual([command.capability, command.mastery_session_mode], ["tm_mastery", "study"]);
   leave();
 });
-
 
 test("a question asked while the learning mode changes goes to the new one", async () => {
   let agree = (_: "review") => {};
@@ -156,7 +109,6 @@ test("a question asked while the learning mode changes goes to the new one", asy
   assert.equal(await again, true);
   leave();
 });
-
 
 test("begins a research from its outline, as it was asked for", async () => {
   const { at, leave, problems } = await open("s1", {}, outline());
@@ -194,7 +146,6 @@ test("begins a research from its outline, as it was asked for", async () => {
   leave();
 });
 
-
 test("reads all the steps behind an answer, and goes back to the few", async () => {
   const step = (seq: number) => ({ type: "thinking", source: "chat", stage: "thinking", content: `${seq}`,
     seq, timestamp: 1, session_id: "s1", turn_id: "t0", metadata: { call_id: `${seq}` } });
@@ -214,7 +165,6 @@ test("reads all the steps behind an answer, and goes back to the few", async () 
   assert.ok(count() < 2);
   leave();
 });
-
 
 test("a plain question below an old research goes to the tutor", async () => {
   const rows = outline();

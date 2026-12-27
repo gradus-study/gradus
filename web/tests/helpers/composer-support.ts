@@ -1,18 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Writing a message and sending it with one call. First where words or files could get lost.
 import assert from "node:assert/strict";
-
-import { afterEach, beforeEach, test } from "node:test";
-
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
+import { afterEach, beforeEach } from "node:test";
 import type { Composer } from "../../core/composer/composer";
-
-import { commands, detail, page as openPage, phase, talk, texts } from "../core/chat-page";
-
-import { last, pass, Socket, standInBrowser, standInLocks, type Json } from "../core/stand-ins";
-
+import { commands, detail, page as openPage, talk } from "../core/chat-page";
+import { last, pass, standInBrowser, standInLocks, type Json } from "../core/stand-ins";
 
 standInBrowser();
 

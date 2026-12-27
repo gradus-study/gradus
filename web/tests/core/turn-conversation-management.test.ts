@@ -1,64 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// New, renamed, deleted and changed conversations over a stand-in socket and server.
 import assert from "node:assert/strict";
-
 import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
-import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
+import { type SessionDetail } from "../../core/turn/session-message";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+import { last, pass, saved } from "./stand-ins";
+import {
+  page, anotherAccount, asked, pending, newConversation, whyAndSo, never,
+} from "../helpers/turn-flow-support";
 
 
 test("a new conversation can be told apart by one key from its start on", async () => {
@@ -78,7 +27,6 @@ test("a new conversation can be told apart by one key from its start on", async 
   at.stop();
 });
 
-
 test("deletes a question in its own conversation when the student has gone to another", async () => {
   const deleted = pending<{ detachedThreadIds: string[]; deletedMessageIds: number[] }>();
   const at = await page(whyAndSo(), { server: { deleteMessage: () => deleted.promise } });
@@ -94,7 +42,6 @@ test("deletes a question in its own conversation when the student has gone to an
   assert.deepEqual([at.notices, at.problems], [[{ code: "conversationsChanged" }], []]);
   at.stop();
 });
-
 
 for (const leaves of [false, true]) {
   test(`${leaves ? "says nothing to another account" : "says so"} when a question is not deleted`,
@@ -113,7 +60,6 @@ for (const leaves of [false, true]) {
       at.stop();
     });
 }
-
 
 test("deletes nothing while an answer is running, or when its saved id comes for another account", async () => {
   const deleted: number[] = [];
@@ -141,7 +87,6 @@ test("deletes nothing while an answer is running, or when its saved id comes for
   at.stop();
 });
 
-
 test("gives a new title to the conversation it was meant for", async () => {
   const renamed = pending<{ title: string }>();
   const asked: string[][] = [];
@@ -158,7 +103,6 @@ test("gives a new title to the conversation it was meant for", async () => {
   at.stop();
 });
 
-
 test("keeps the version the student chose, here and on the server", async () => {
   const chosen: unknown[] = [];
   const at = await page([
@@ -172,7 +116,6 @@ test("keeps the version the student chose, here and on the server", async () => 
   assert.deepEqual(chosen, [["s1", { null: 1 }]]);
   at.stop();
 });
-
 
 test("clears the page only when a known account is followed by another one", async () => {
   updateRecoveryPrincipal(null);
@@ -192,7 +135,6 @@ test("clears the page only when a known account is followed by another one", asy
   assert.equal(at.flow.conversations.get().selectedKey, selectedKey);
   at.stop();
 });
-
 
 test("clears the page when another account came before it was followed", async () => {
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "a" });
@@ -216,7 +158,6 @@ test("clears the page when another account came before it was followed", async (
   at.stop();
 });
 
-
 test("sets up the conversation it is told to, or else the open one", async () => {
   const at = await page(whyAndSo());
   const draft = newConversation(at);
@@ -229,7 +170,6 @@ test("sets up the conversation it is told to, or else the open one", async () =>
   assert.deepEqual([at.open.knowledgeBases, draft().knowledgeBases], [["book"], ["other"]]);
   at.stop();
 });
-
 
 test("takes a blank learning path or mode for none", async () => {
   const at = await page(whyAndSo());

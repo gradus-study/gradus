@@ -1,58 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What a student can do in the open conversation. Each of it is also tried in one that is not open
-// any more, and with a server that refuses it.
+// Rewording, stopping, asking again, deleting and renaming in an open conversation, also once it is
+// left and when the server refuses.
 import assert from "node:assert/strict";
-
 import { test } from "node:test";
-
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { ApiError } from "../../core/http/errors";
-
-import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
-import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
-import type { Taken } from "../../core/turn/conversation";
-
+import type { SessionDetail } from "../../core/turn/session-message";
+import { commands, detail, phase, talk, texts } from "./chat-page";
+import { last, pass, saved, Socket } from "./stand-ins";
 import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "./chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/chat-operations-support";
-const nothing = support.nothing;
-const all = support.all;
-const file = support.file;
-const open = support.open;
-const started = support.started;
-const named = support.named;
-const done = support.done;
-const refuse = support.refuse;
-const acknowledge = support.acknowledge;
-const down = support.down;
-const refusal = support.refusal;
-const asksBack = support.asksBack;
-const asksTutor = support.asksTutor;
-const keyOf = support.keyOf;
-const card = support.card;
-const withEvent = support.withEvent;
-const learning = support.learning;
-const outline = support.outline;
-const poles = support.poles;
-const waitingVersion = support.waitingVersion;
-const reworded = support.reworded;
-const waiting = support.waiting;
-const resolved = support.resolved;
-const other = support.other;
-const outcomes = support.outcomes;
-const answeredWith = support.answeredWith;
-
+  nothing, all, file, open, started, done, refuse, acknowledge, down, refusal, asksBack, keyOf,
+  withEvent, waitingVersion, waiting, other, outcomes,
+} from "../helpers/chat-operations-support";
 
 
 test("words written for a conversation that was left while they waited are there again", async () => {
@@ -72,7 +29,6 @@ test("words written for a conversation that was left while they waited are there
   leave();
 });
 
-
 test("a new wording is kept when the student goes away before it is sent", async () => {
   const { at, chat, leave, problems } = await waitingVersion();
   const key = keyOf(at, "Why?");
@@ -87,7 +43,6 @@ test("a new wording is kept when the student goes away before it is sent", async
   assert.equal(back.status.get().unsentEdit, null);
   leave();
 });
-
 
 test("rewords a question, and shows the version that is asked for", async () => {
   const { at, leave } = await open();
@@ -107,7 +62,6 @@ test("rewords a question, and shows the version that is asked for", async () => 
   assert.deepEqual(texts(other), ["Why?", "So."]);
 });
 
-
 test("a new wording that cannot go out is not taken because of what waited behind it", async () => {
   const { at, leave } = await waitingVersion();
   const edited = at.editQuestion(keyOf(at, "Why?"), "Why ever?");
@@ -118,7 +72,6 @@ test("a new wording that cannot go out is not taken because of what waited behin
   assert.deepEqual(at.status.get().waiting.map(({ text }) => text), ["Then this"]);
   leave();
 });
-
 
 test("sends an unsent question again, or drops it", async () => {
   const { at, leave } = await open();
@@ -137,7 +90,6 @@ test("sends an unsent question again, or drops it", async () => {
   assert.deepEqual(texts(at), ["Why?", "So."]);
   leave();
 });
-
 
 test("stops an answer, also one that is not on its way yet", async () => {
   const { at, leave, problems } = await open();
@@ -162,7 +114,6 @@ test("stops an answer, also one that is not on its way yet", async () => {
   again.leave();
 });
 
-
 test("a stop while files go up stops the question once it is there", async () => {
   let arrive = () => {};
   const { at, leave } = await open("s1", { server: {
@@ -179,14 +130,12 @@ test("a stop while files go up stops the question once it is there", async () =>
   leave();
 });
 
-
 test("stops only what is on screen", async () => {
   const { at, leave } = await waitingVersion();
   await at.stop();
   assert.deepEqual(commands("cancel_turn"), []);
   leave();
 });
-
 
 test("writes an answer again, and puts the old one back when the server refuses", async () => {
   const { at, leave, problems } = await open();
@@ -199,7 +148,6 @@ test("writes an answer again, and puts the old one back when the server refuses"
   assert.deepEqual([phase(at), texts(at), problems], ["idle", ["Why?", "So."], [refusal]]);
   leave();
 });
-
 
 test("of two questions with the same key each is found by its own", async () => {
   const deleted: number[] = [];
@@ -214,7 +162,6 @@ test("of two questions with the same key each is found by its own", async () => 
   leave();
 });
 
-
 test("deletes a question, and says when the server did not", async () => {
   let isDown = true;
   const { at, leave, problems } = await open("s1", { server: { deleteMessage: async () => {
@@ -228,7 +175,6 @@ test("deletes a question, and says when the server did not", async () => {
   assert.deepEqual(texts(at), []);
   leave();
 });
-
 
 test("renames, reads steps and changes settings, and stays as it was when that fails", async () => {
   const { at, leave } = await open("s1", {
@@ -253,7 +199,6 @@ test("renames, reads steps and changes settings, and stays as it was when that f
   leave();
 });
 
-
 test("takes typed words as the answer to what the tutor asks, and leaves the files", async () => {
   const { at, leave } = await waiting();
   assert.deepEqual(await at.ask({ text: " ", files: [file] }), nothing);
@@ -267,7 +212,6 @@ test("takes typed words as the answer to what the tutor asks, and leaves the fil
   assert.deepEqual(started(), ["And then?"]);
   leave();
 });
-
 
 test("words for a question that is over become a message, with their files", async () => {
   const { at, leave, notices } = await waiting();

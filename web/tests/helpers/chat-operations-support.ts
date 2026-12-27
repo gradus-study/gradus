@@ -2,29 +2,11 @@
 // What a student can do in the open conversation. Each of it is also tried in one that is not open
 // any more, and with a server that refuses it.
 import assert from "node:assert/strict";
-
-
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { ApiError } from "../../core/http/errors";
-
-import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
 import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
+import type { SessionDetail, SessionMessage } from "../../core/turn/session-message";
 import type { Taken } from "../../core/turn/conversation";
-
-import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "../core/chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "../core/stand-ins";
-
+import { commands, detail, page, talk, type Conversation } from "../core/chat-page";
+import { last, pass, saved, standInBrowser, type Json } from "../core/stand-ins";
 
 standInBrowser();
 

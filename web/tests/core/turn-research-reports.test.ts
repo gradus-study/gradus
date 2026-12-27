@@ -1,64 +1,12 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// Research reports that finish, fail or come late, and a message that waits for the network.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
+import { test } from "node:test";
+import { type SubmissionReplacementReceipt } from "../../core/turn/session-message";
+import { last, pass, Socket, type Json } from "./stand-ins";
 import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+  page, asked, reportText, researchPage, finishReport, pageGoingOffline, never,
+} from "../helpers/turn-flow-support";
 
 
 test("shows a report as done once it is written, before the conversation is read again", async () => {
@@ -73,7 +21,6 @@ test("shows a report as done once it is written, before the conversation is read
   assert.deepEqual(shown(), [2, "done", "done", reportText, "done"]);
   at.stop();
 });
-
 
 test("shows a report as done that came after the page had given it up", async () => {
   const { at, confirm, shown } = await researchPage();
@@ -93,7 +40,6 @@ test("shows a report as done that came after the page had given it up", async ()
   at.stop();
 });
 
-
 test("puts a report that is tried again from its outline in the place of the failed one", async () => {
   const { at, confirm, shown } = await researchPage();
   await confirm();
@@ -111,7 +57,6 @@ test("puts a report that is tried again from its outline in the place of the fai
   at.stop();
 });
 
-
 test("sends a waiting message once the network is back after a few seconds", async () => {
   const at = await pageGoingOffline();
   await pass(6_000);
@@ -122,7 +67,6 @@ test("sends a waiting message once the network is back after a few seconds", asy
   assert.deepEqual(at.problems, []);
   at.stop();
 });
-
 
 for (const does of ["rewords it", "tries it again", "asks something else"]) {
   test(`marks what never left as unsent, and goes on when the student ${does} later`, async () => {

@@ -1,64 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// Asking in one version of a conversation while another one is still running.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
+import { test } from "node:test";
 import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
 import { describeOpenConversation } from "../../core/turn/open-conversation";
-
-import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+import { last, pass, saved, Socket } from "./stand-ins";
+import {
+  page, anotherAccount, asked, newConversation, whyAndSo, cancels, confirmStop, stopped, askUser,
+  parents, backInOldVersion, started, never,
+} from "../helpers/turn-flow-support";
 
 
 test("stops the other version, waits for its end, and asks below the one on screen", async () => {
@@ -81,7 +32,6 @@ test("stops the other version, waits for its end, and asks below the one on scre
   at.stop();
 });
 
-
 test("stops another version that waits for an answer, and gives it none", async () => {
   const at = await backInOldVersion();
   askUser(3);
@@ -98,7 +48,6 @@ test("stops another version that waits for an answer, and gives it none", async 
   assert.deepEqual(asked(), ["Why really?", "The first"]);
   at.stop();
 });
-
 
 test("stops another version that already waited when the page was opened", async () => {
   const at = await page([]);
@@ -123,7 +72,6 @@ test("stops another version that already waited when the page was opened", async
   at.stop();
 });
 
-
 test("stops a version that has just been asked once the server has named its turn", async () => {
   const at = await backInOldVersion({ isNamed: false });
   const sent = at.flow.send("Go on");
@@ -140,7 +88,6 @@ test("stops a version that has just been asked once the server has named its tur
   at.stop();
 });
 
-
 test("goes on at once when the server has no such turn any more", async () => {
   const at = await backInOldVersion();
   const sent = at.flow.send("Go on");
@@ -152,7 +99,6 @@ test("goes on at once when the server has no such turn any more", async () => {
   assert.deepEqual(asked(), ["Why really?", "Go on"]);
   at.stop();
 });
-
 
 for (const confirms of [true, false]) {
   test(`sends nothing when the other version ${confirms ? "does not end" : "is not confirmed to stop"
@@ -172,7 +118,6 @@ for (const confirms of [true, false]) {
     at.stop();
   });
 }
-
 
 test("sends nothing for a student who has gone to another conversation or account", async () => {
   for (const leave of [newConversation, anotherAccount]) {
@@ -195,7 +140,6 @@ test("sends nothing for a student who has gone to another conversation or accoun
   }
 });
 
-
 test("asks below the version it was sent from, whatever is on screen by then", async () => {
   const at = await backInOldVersion();
   const sent = at.flow.send("Go on");
@@ -212,7 +156,6 @@ test("asks below the version it was sent from, whatever is on screen by then", a
   at.stop();
 });
 
-
 test("stops once and sends once for two clicks", async () => {
   const at = await backInOldVersion();
   const sent = [at.flow.send("Go on"), at.flow.send("Go on")];
@@ -226,7 +169,6 @@ test("stops once and sends once for two clicks", async () => {
   assert.deepEqual(asked(), ["Why really?", "Go on"]);
   at.stop();
 });
-
 
 test("writes an answer again, and rewords a question, after stopping the other version", async () => {
   for (const again of ["regenerate", "answerAgain", "edit"] as const) {
@@ -247,7 +189,6 @@ test("writes an answer again, and rewords a question, after stopping the other v
   }
 });
 
-
 test("tries a failed question again when there is no answer to write anew", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -259,7 +200,6 @@ test("tries a failed question again when there is no answer to write anew", asyn
   assert.deepEqual(asked(), ["Why?", "Why?"]);
   at.stop();
 });
-
 
 test("keeps a waiting message for the version it was written in", async () => {
   const at = await page(whyAndSo());
@@ -289,7 +229,6 @@ test("keeps a waiting message for the version it was written in", async () => {
   assert.deepEqual(waiting(), []);
   at.stop();
 });
-
 
 for (const [kind, answer] of [
   ["answer to a practice question", { masteryAnswer: { question_id: "q", text: "Four" } }],

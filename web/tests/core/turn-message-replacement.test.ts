@@ -1,64 +1,16 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// Asking or answering again over a stand-in socket and server: which message takes which place.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
+import { test } from "node:test";
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
 import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
+  ConversationChangedError, type SessionDetail, type SubmissionReplacementReceipt,
 } from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+import { last, pass, saved, Socket } from "./stand-ins";
+import {
+  page, anotherAccount, asked, inline, pending, refuse, newConversation, stopped, started,
+} from "../helpers/turn-flow-support";
 
 
 test("asks the server once about a failed question, and says nothing to another account", async () => {
@@ -78,7 +30,6 @@ test("asks the server once about a failed question, and says nothing to another 
   assert.deepEqual(at.problems, []);
   at.stop();
 });
-
 
 test("does not write an answer again for another account", async () => {
   const messages = [saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)];
@@ -102,7 +53,6 @@ test("does not write an answer again for another account", async () => {
   at.stop();
 });
 
-
 test("forgets a returned message and what was still to be said with the account", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -120,7 +70,6 @@ test("forgets a returned message and what was still to be said with the account"
   at.stop();
 });
 
-
 test("does not put the answer of a stopped retry in the place of a later message", async () => {
   const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
   await at.flow.regenerate();
@@ -132,7 +81,6 @@ test("does not put the answer of a stopped retry in the place of a later message
   assert.equal(at.open.messages.at(-1)!.failedSubmission, true);
   at.stop();
 });
-
 
 test("does not give the turn that waits a reply to a question of another turn", async () => {
   const at = await page([]);
@@ -157,7 +105,6 @@ test("does not give the turn that waits a reply to a question of another turn", 
   await lost;
 });
 
-
 test("opens no connection for a reply after the end", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -171,7 +118,6 @@ test("opens no connection for a reply after the end", async () => {
   assert.equal(await at.flow.reply("A"), false);
   assert.equal(Socket.all.length, 1);
 });
-
 
 test("puts a failed answer back when the question cannot be sent again", async () => {
   let isDown = false;
@@ -193,7 +139,6 @@ test("puts a failed answer back when the question cannot be sent again", async (
   assert.deepEqual(asked(), ["Why?"]);
   at.stop();
 });
-
 
 test("does not send a reworded unsent message in a conversation opened meanwhile", async () => {
   const supported = pending<boolean>();
@@ -218,7 +163,6 @@ test("does not send a reworded unsent message in a conversation opened meanwhile
   assert.deepEqual([message.content, message.failedSubmission], ["Old words", true]);
   at.stop();
 });
-
 
 for (const does of ["starts a conversation", "asks something else"]) {
   test(`does not send a reworded question when the student ${does} meanwhile`, async () => {
@@ -251,7 +195,6 @@ for (const does of ["starts a conversation", "asks something else"]) {
     at.stop();
   });
 }
-
 
 for (const leaves of ["conversation", "account"]) {
   test(`does not take a reworded message along to another ${leaves}`, async () => {
@@ -299,7 +242,6 @@ for (const leaves of ["conversation", "account"]) {
     at.stop();
   });
 }
-
 
 for (const does of ["retries it again", "had reworded it"]) {
   test(`sends an unsent message once when the student comes back and ${does}`, async () => {
@@ -352,7 +294,6 @@ for (const does of ["retries it again", "had reworded it"]) {
   });
 }
 
-
 test("does not miss the message that a reworded one has replaced", async () => {
   const at = await page([], {
     server: {
@@ -379,7 +320,6 @@ test("does not miss the message that a reworded one has replaced", async () => {
   );
   at.stop();
 });
-
 
 for (const taken of [true, false]) {
   test(`stays with the unsent message when its last wording ${taken ? "arrived" : "was refused"} late`,
@@ -419,7 +359,6 @@ for (const taken of [true, false]) {
       at.stop();
     });
 }
-
 
 for (const outcome of ["is taken", "is held back", "needs another file"]) {
   test(`forgets the earlier wordings once a later one ${outcome}`, async () => {

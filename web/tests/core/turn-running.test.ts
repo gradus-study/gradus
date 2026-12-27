@@ -1,64 +1,11 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// A whole turn over a stand-in socket and server: to its end, stopped, refused or cut off.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
+import { test } from "node:test";
+import { last, pass, saved, Socket } from "./stand-ins";
 import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+  page, anotherAccount, asked, stoppedHalfway, refuse, stopped,
+} from "../helpers/turn-flow-support";
 
 
 test("shows all that a stopped turn has written, and still as stopped", async () => {
@@ -99,7 +46,6 @@ test("shows all that a stopped turn has written, and still as stopped", async ()
   at.stop();
 });
 
-
 test("gives the rest of a stopped answer to that answer, not to the next one", async () => {
   const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
   await at.ask("And then?");
@@ -120,7 +66,6 @@ test("gives the rest of a stopped answer to that answer, not to the next one", a
   at.stop();
 });
 
-
 test("adds nothing to a stopped answer that was read again as saved", async () => {
   const { at, socket, question } = await stoppedHalfway();
   Object.assign(at.session, { status: "cancelled", messages: [
@@ -136,7 +81,6 @@ test("adds nothing to a stopped answer that was read again as saved", async () =
   assert.equal(at.open.messages.at(-1)!.content, "Then this");
   at.stop();
 });
-
 
 test("adds nothing to a stopped answer that another connection brings again", async () => {
   const { at, socket, question } = await stoppedHalfway();
@@ -157,7 +101,6 @@ test("adds nothing to a stopped answer that another connection brings again", as
   assert.equal(at.open.messages.at(-1)!.content, "Then this");
   at.stop();
 });
-
 
 test("runs a turn from the question to its end, through a lost connection", async () => {
   const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
@@ -214,7 +157,6 @@ test("runs a turn from the question to its end, through a lost connection", asyn
   stop();
 });
 
-
 test("says so when the server cannot be reached, and leaves the words to the interface", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -233,7 +175,6 @@ test("says so when the server cannot be reached, and leaves the words to the int
   at.stop();
 });
 
-
 test("does nothing more once it is stopped", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -247,7 +188,6 @@ test("does nothing more once it is stopped", async () => {
   assert.equal(at.open.messages.at(-1)!.content, "So");
   assert.equal(Socket.all.length, 1);
 });
-
 
 test("offers a first question that fails later in the new conversation that is open by then", async () => {
   for (const fail of [
@@ -271,7 +211,6 @@ test("offers a first question that fails later in the new conversation that is o
   }
 });
 
-
 test("does not wait for the end of a turn that was refused", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -285,7 +224,6 @@ test("does not wait for the end of a turn that was refused", async () => {
   assert.deepEqual(asked(), ["Why?", "Next"]);
   at.stop();
 });
-
 
 test("does not end the next turn when the connection of the last one comes back", async () => {
   const at = await page([]);
@@ -314,7 +252,6 @@ test("does not end the next turn when the connection of the last one comes back"
   assert.equal(at.open.messages.at(-1)!.content, "So.");
   at.stop();
 });
-
 
 test("ignores what comes late for an account that has left", async () => {
   const at = await page([]);

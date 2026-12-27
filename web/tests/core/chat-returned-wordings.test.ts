@@ -1,58 +1,14 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What a student can do in the open conversation. Each of it is also tried in one that is not open
-// any more, and with a server that refuses it.
+// A wording that the server sent back: which question it is for, and what may go ahead of it.
 import assert from "node:assert/strict";
-
 import { test } from "node:test";
-
-
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { ApiError } from "../../core/http/errors";
-
-import { isAskUserAnswer } from "../../core/turn/ask-user-state";
-
-import type { TutorQuestion } from "../../core/turn/messages";
-
-import type {
-  MessageTracePage, SessionDetail, SessionMessage,
-} from "../../core/turn/session-message";
-
-import type { Taken } from "../../core/turn/conversation";
-
+import { commands, detail, page, talk, texts, twoVersions } from "./chat-page";
+import { last, pass, saved, Socket } from "./stand-ins";
 import {
-  commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
-} from "./chat-page";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/chat-operations-support";
-const nothing = support.nothing;
-const all = support.all;
-const file = support.file;
-const open = support.open;
-const started = support.started;
-const named = support.named;
-const done = support.done;
-const refuse = support.refuse;
-const acknowledge = support.acknowledge;
-const down = support.down;
-const refusal = support.refusal;
-const asksBack = support.asksBack;
-const asksTutor = support.asksTutor;
-const keyOf = support.keyOf;
-const card = support.card;
-const withEvent = support.withEvent;
-const learning = support.learning;
-const outline = support.outline;
-const poles = support.poles;
-const waitingVersion = support.waitingVersion;
-const reworded = support.reworded;
-const waiting = support.waiting;
-const resolved = support.resolved;
-const other = support.other;
-const outcomes = support.outcomes;
-const answeredWith = support.answeredWith;
-
+  nothing, all, file, open, started, named, done, refuse, acknowledge, down, asksBack, keyOf,
+  withEvent, waitingVersion, reworded, waiting, other,
+} from "../helpers/chat-operations-support";
 
 
 test("a wording that came back is forgotten with the version or the question it was for", async () => {
@@ -73,7 +29,6 @@ test("a wording that came back is forgotten with the version or the question it 
     leave();
   }
 });
-
 
 test("a wording that came back knows a question the page has no saved id for", async () => {
   const { at, chat, leave, rows } = await open();
@@ -110,7 +65,6 @@ test("a wording that came back knows a question the page has no saved id for", a
   leave();
 });
 
-
 test("words for two questions in the composer take the place of none", async () => {
   const { at, leave } = await open("s1", {}, { s1: detail("s1",
     [...talk, saved(3, "user", "Why not?", 2), saved(4, "assistant", "Hm.", 3)]) });
@@ -130,7 +84,6 @@ test("words for two questions in the composer take the place of none", async () 
   leave();
 });
 
-
 test("tells which question the words in the composer are for", async () => {
   for (const leaves of ["forget", "version", "conversation"]) {
     Socket.all = [];
@@ -145,7 +98,6 @@ test("tells which question the words in the composer are for", async () => {
   }
 });
 
-
 test("a wording that came back does not wait behind something else", async () => {
   const { at, leave } = await reworded();
   const again = at.answerAgain();
@@ -159,7 +111,6 @@ test("a wording that came back does not wait behind something else", async () =>
   assert.equal(commands("start_turn").at(-1)!.edited_message_id, 3);
   leave();
 });
-
 
 test("what came back in one conversation stays when something does in another", async () => {
   const { at, chat, leave } = await open("s1", { server: { uploadInlineFiles: down } });
@@ -178,7 +129,6 @@ test("what came back in one conversation stays when something does in another", 
   leave();
 });
 
-
 test("no question is deleted while another is on its way", async () => {
   let arrive = () => {};
   const { at, leave } = await open("s1", { server: {
@@ -190,7 +140,6 @@ test("no question is deleted while another is on its way", async () => {
   assert.deepEqual([await taken, texts(at).slice(0, 2)], [all, ["Why?", "So."]]);
   leave();
 });
-
 
 test("a wording that came back and was left again still knows its question", async () => {
   let fail = () => {};
@@ -217,7 +166,6 @@ test("a wording that came back and was left again still knows its question", asy
   leave();
 });
 
-
 test("an old question of the tutor in another version is not answered by a new message", async () => {
   const { at, leave, notices } = await open("s1", {},
     { s1: detail("s1", [talk[0], withEvent(talk[1], "tool_result", asksBack)]) });
@@ -235,7 +183,6 @@ test("an old question of the tutor in another version is not answered by a new m
   assert.equal(notices.some(({ code }) => code === "sentAsMessage"), false);
   leave();
 });
-
 
 test("nothing that waited is there for another account", async () => {
   // Nobody has to hear about an answer of the last one either.

@@ -1,64 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// Which version and question a waiting or unsent message belongs to.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
+import { test } from "node:test";
 import { describeOpenConversation } from "../../core/turn/open-conversation";
-
+import { type SessionDetail } from "../../core/turn/session-message";
+import { last, pass, saved } from "./stand-ins";
 import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
+  page, asked, pending, newConversation, whyAndSo, confirmStop, stopped, backInOldVersion, never,
+} from "../helpers/turn-flow-support";
 
 
 test("tells its own answer from the same one given on another page in the first version", async () => {
@@ -88,7 +37,6 @@ test("tells its own answer from the same one given on another page in the first 
   at.stop();
 });
 
-
 test("says when the question a waiting message was written under is gone", async () => {
   const at = await page([
     ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
@@ -107,7 +55,6 @@ test("says when the question a waiting message was written under is gone", async
   assert.deepEqual(waiting(), [[false, true]]);
   at.stop();
 });
-
 
 for (const reports of [true, false]) {
   test(`waits for the end of a stopped version ${
@@ -134,7 +81,6 @@ for (const reports of [true, false]) {
   });
 }
 
-
 test("speaks of what was written only when something was", async () => {
   for (const [act, hasWords] of [
     [(flow) => flow.send("Go on"), true],
@@ -153,7 +99,6 @@ test("speaks of what was written only when something was", async () => {
   }
 });
 
-
 test("does not offer the running turn words that are for another version", async () => {
   const at = await backInOldVersion();
   at.flow.add({ content: "For the old one", send: ["For the old one"], steerable: true });
@@ -165,7 +110,6 @@ test("does not offer the running turn words that are for another version", async
   assert.deepEqual(last().commands.slice(1).map(({ content }) => content), ["For the new one"]);
   at.stop();
 });
-
 
 test("keeps another wording that was not sent because the student had left", async () => {
   const at = await backInOldVersion();
@@ -186,7 +130,6 @@ test("keeps another wording that was not sent because the student had left", asy
   at.stop();
 });
 
-
 test("forgets the wording that was not sent once the question is reworded again", async () => {
   const at = await page(whyAndSo());
   at.flow.conversations.dispatch({
@@ -198,7 +141,6 @@ test("forgets the wording that was not sent once the question is reworded again"
   assert.equal(at.open.unsentEdit, null);
   at.stop();
 });
-
 
 test("says so when the server does not answer in time, and asks again only when told to", async () => {
   let asks = 0;
@@ -225,7 +167,6 @@ test("says so when the server does not answer in time, and asks again only when 
   assert.ok(asks > 1);
   at.stop();
 });
-
 
 test("does not go back to a conversation to delete a question that has no saved id yet", async () => {
   const at = await page([]);

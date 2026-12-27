@@ -1,49 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// Writing a message and sending it with one call. First where words or files could get lost.
+// Files and quotes in the box: preparing, refusing, trying again and taking away.
 import assert from "node:assert/strict";
-
-import { afterEach, beforeEach, test } from "node:test";
-
-
+import { test } from "node:test";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import type { Composer } from "../../core/composer/composer";
-
-import { commands, detail, page as openPage, phase, talk, texts } from "./chat-page";
-
-import { last, pass, Socket, standInBrowser, standInLocks, type Json } from "./stand-ins";
-import * as support from "../helpers/composer-support";
-import { leaves, locks } from "../helpers/composer-support";
-const Upload = support.Upload;
-const leaveAll = support.leaveAll;
-const page = support.page;
-const reload = support.reload;
-const open = support.open;
-const prepared = support.prepared;
-const text = support.text;
-const items = support.items;
-const pdf = support.pdf;
-const started = support.started;
-const named = support.named;
-const refuse = support.refuse;
-const asksBack = support.asksBack;
-const versionRunning = support.versionRunning;
-const firstAsked = support.firstAsked;
-const unsent = support.unsent;
-const queued = support.queued;
-const waiting = support.waiting;
-const finished = support.finished;
-const read = support.read;
-const picture = support.picture;
-const quoted = support.quoted;
-const rewordable = support.rewordable;
-const tell = support.tell;
-const asked = support.asked;
-const realRequest = support.realRequest;
-const realFetch = support.realFetch;
-const why = support.why;
-const so = support.so;
-
+import { commands, phase } from "./chat-page";
+import { last, pass } from "./stand-ins";
+import {
+  Upload, page, open, prepared, text, items, pdf, named, refuse, asksBack, quoted, why,
+} from "../helpers/composer-support";
 
 
 test("a question of the tutor that comes while files are on their way does not get them", async () => {
@@ -70,7 +34,6 @@ test("a question of the tutor that comes while files are on their way does not g
   assert.deepEqual([text(box), items(box), box.state.get().canSend], ["", [["a.pdf", "ready"]], false]);
 });
 
-
 test("an answer to the tutor does not wait for files, which it does not take", async () => {
   const { at, box } = await open();
   await at.ask({ text: "One" });
@@ -91,7 +54,6 @@ test("an answer to the tutor does not wait for files, which it does not take", a
   assert.deepEqual([text(box), items(box)], ["", [["a.pdf", "ready"]]]);
 });
 
-
 test("a file that cannot be added says why until it is taken away", async () => {
   const { box, chat } = await open();
   box.addFiles([pdf("empty.pdf", 0), pdf("big.pdf", 300 * 1024 * 1024), new File(["x"], "a.exe"), pdf("ok.pdf")]);
@@ -108,7 +70,6 @@ test("a file that cannot be added says why until it is taken away", async () => 
   assert.equal(chat.open("s1").composer.state.get().items.length, 4);
 });
 
-
 test("all files of a message together have a limit too", async () => {
   const { box } = await open();
   const size = 150 * 1024 * 1024;
@@ -118,7 +79,6 @@ test("all files of a message together have a limit too", async () => {
   await prepared();
   assert.deepEqual(items(box), [["a.pdf", "uploading"], ["b.pdf", "message_too_large"]]);
 });
-
 
 test("a file that is prepared after the student has left is in its own conversation", async () => {
   const { box, chat } = await open();
@@ -133,7 +93,6 @@ test("a file that is prepared after the student has left is in its own conversat
   await prepared();
   assert.deepEqual([items(composer).length, Upload.all.length], [1, 1]);
 });
-
 
 test("an upload that broke off can be tried again; one of the page before cannot", async () => {
   const { box } = await open();
@@ -150,7 +109,6 @@ test("an upload that broke off can be tried again; one of the page before cannot
   assert.deepEqual([items(box), box.state.get().items[0].id], [[["a.pdf", "ready"]], id]);
 });
 
-
 test("a file that the server has let go is marked at that moment", async () => {
   const { box } = await open();
   box.addFiles([pdf()]);
@@ -163,7 +121,6 @@ test("a file that the server has let go is marked at that moment", async () => {
   assert.deepEqual([isTold, items(box)], [true, [["a.pdf", "expired"]]]);
 });
 
-
 test("taking a file away frees it on the server", async () => {
   const { box } = await open();
   box.addFiles([pdf("a.pdf"), pdf("b.pdf")]);
@@ -174,7 +131,6 @@ test("taking a file away frees it on the server", async () => {
   assert.deepEqual([Upload.deleted, items(box)], [["a"], [["b.pdf", "ready"]]]);
 });
 
-
 test("the same passage is quoted once", async () => {
   const { box } = await open();
   for (const passage of ["A line.", "A line. ", "Another."]) box.quote(passage);
@@ -182,7 +138,6 @@ test("the same passage is quoted once", async () => {
   assert.deepEqual(quotes.map(({ kind }) => kind), ["quote", "quote"]);
   assert.equal(new Set(quotes.map(({ id }) => id)).size, 2);
 });
-
 
 test("a wording that comes back still takes the place of its question", async () => {
   const { at, box } = await open();
@@ -197,7 +152,6 @@ test("a wording that comes back still takes the place of its question", async ()
   await pass(200);
   assert.deepEqual(commands("start_turn").map(({ edited_message_id: id }) => id), [1, 1]);
 });
-
 
 test("another account finds an empty box, and the old one does nothing", async () => {
   const signIn = (user_id: string) =>

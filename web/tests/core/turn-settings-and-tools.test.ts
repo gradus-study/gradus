@@ -1,65 +1,12 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// A whole turn without any interface: the real connection and conversation parts over a stand-in
-// socket and server.
+// What a question is sent with when the core works it out, and not the interface.
 import assert from "node:assert/strict";
-
-import { mock, test } from "node:test";
-
-
-import { AttachmentsRefusedError } from "../../core/turn/attachments";
-
-import { buildVisiblePath } from "../../core/turn/message-branches";
-
-import { createMessageList } from "../../core/turn/messages";
-
-import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
-
-import { readFailedSubmissions } from "../../core/turn/failed-submissions";
-
-import { describeOpenConversation } from "../../core/turn/open-conversation";
-
+import { test } from "node:test";
+import { type SessionDetail } from "../../core/turn/session-message";
+import { last, pass, saved, Socket } from "./stand-ins";
 import {
-  ConversationChangedError,
-  type SessionDetail,
-  type SessionMessage,
-  type SubmissionReplacementReceipt,
-} from "../../core/turn/session-message";
-
-import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
-
-import type { ConversationServer } from "../../core/turn/conversation-server";
-
-import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
-
-import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
-
-import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
-import * as support from "../helpers/turn-flow-support";
-const page = support.page;
-const anotherAccount = support.anotherAccount;
-const asked = support.asked;
-const stoppedHalfway = support.stoppedHalfway;
-const inline = support.inline;
-const pending = support.pending;
-const refuse = support.refuse;
-const newConversation = support.newConversation;
-const whyAndSo = support.whyAndSo;
-const cancels = support.cancels;
-const confirmStop = support.confirmStop;
-const stopped = support.stopped;
-const askUser = support.askUser;
-const parents = support.parents;
-const backInOldVersion = support.backInOldVersion;
-const reportText = support.reportText;
-const researchPage = support.researchPage;
-const finishReport = support.finishReport;
-const pageGoingOffline = support.pageGoingOffline;
-const ownSettings = support.ownSettings;
-const started = support.started;
-const never = support.never;
-const unsentCopies = support.unsentCopies;
-
-
+  page, anotherAccount, asked, stopped, ownSettings, started, never, unsentCopies,
+} from "../helpers/turn-flow-support";
 
 for (const [does, ms] of [["is asked about", 210_000], ["had a message withdrawn", 15_000]] as const) {
   test(`finishes an answer that ${does} while the network was away`, async () => {
@@ -107,7 +54,6 @@ test("does not send a message that was stopped before it left with the next one"
   at.stop();
 });
 
-
 test("a waiting question goes to the tutor of the mode it is sent in", async () => {
   const at = await page([], ownSettings());
   at.flow.conversations.dispatch({
@@ -135,7 +81,6 @@ test("a waiting question goes to the tutor of the mode it is sent in", async () 
   at.stop();
 });
 
-
 test("a reworded question leaves the course path to the server as well", async () => {
   const question = {
     ...saved(1, "user", "Why?", null), metadata: { request_snapshot: {
@@ -151,7 +96,6 @@ test("a reworded question leaves the course path to the server as well", async (
     ["Why not?", "tm_mastery", false]);
   at.stop();
 });
-
 
 test("an unsent question that left the tools to the student goes out again the same", async () => {
   const at = await page([], {
@@ -176,7 +120,6 @@ test("an unsent question that left the tools to the student goes out again the s
   at.stop();
 });
 
-
 test("a question shows and is kept at once, whether the student's tools are known or not", async () => {
   const at = await page([], never);
   void at.flow.send("Why?");
@@ -191,7 +134,6 @@ test("a question shows and is kept at once, whether the student's tools are know
   again.stop();
 });
 
-
 test("a question stopped before it could go is not sent, and stays as unsent", async () => {
   const at = await page([], never);
   void at.flow.send("Why?");
@@ -203,7 +145,6 @@ test("a question stopped before it could go is not sent, and stays as unsent", a
   assert.deepEqual(unsentCopies(), ["Why?"]);
   at.stop();
 });
-
 
 test("the student's tools are read when a conversation opens, and again with each question", async () => {
   let enabled = ["reason"];
@@ -223,7 +164,6 @@ test("the student's tools are read when a conversation opens, and again with eac
   at.stop();
 });
 
-
 test("the tools of one account are not sent for the next", async () => {
   let isDown = false;
   const at = await page([], {
@@ -241,7 +181,6 @@ test("the tools of one account are not sent for the next", async () => {
   assert.deepEqual(started().map(({ tools }) => tools), [null]);
   at.stop();
 });
-
 
 test("back from the settings, and for the next account, the first question has the new tools", async () => {
   let enabled = ["reason"];
@@ -262,7 +201,6 @@ test("back from the settings, and for the next account, the first question has t
     [["brainstorm"], ["paper_search", "web_search"]]);
   leave();
 });
-
 
 test("looking up a failed question does not bring its conversation back on screen", async () => {
   const at = await page([]);
