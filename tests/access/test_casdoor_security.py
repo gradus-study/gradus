@@ -12,8 +12,8 @@ from deeptutor.access.casdoor_client import CasdoorClient, Config
 from deeptutor.access.casdoor_translation import casdoor_name
 from deeptutor.access.provisioning import MigrationWriter, ProvisioningError
 from tests.access.casdoor_fixtures import fixture_backend, policy_set
+from tests.access.grant_casdoor import GrantCasdoor, grant, permission, writer
 from tests.access.test_casdoor import FakeCasdoor, synthetic_catalog
-from tests.access.test_casdoor_grants import GrantCasdoor, grant, permission, writer
 
 
 @pytest.fixture(autouse=True)

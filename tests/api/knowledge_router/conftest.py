@@ -1,11 +1,8 @@
 # Modified by the Gradus project, 2026.
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-import deeptutor.services.config as config_module
 from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 from tests._knowledge_router_import import import_knowledge_router
 
@@ -35,8 +32,8 @@ def _isolated_knowledge_account(explicit_account):
 
 
 @pytest.fixture
-def ima_account(tmp_path: Path, monkeypatch) -> RuntimeSettingsService:
-    """Account-level IMA settings backed by a throwaway directory."""
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(config_module, "get_runtime_settings_service", lambda: service)
-    return service
+def ima_account() -> RuntimeSettingsService:
+    """Use the real account scoped settings service in the isolated test home."""
+    from deeptutor.services.config import get_runtime_settings_service
+
+    return get_runtime_settings_service()
