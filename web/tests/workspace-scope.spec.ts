@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { beforeEach, expect, it, vi } from "vitest";
 import { activeWorkspaceId, navigateTask, rememberWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
-import { apiUrl, wsUrl } from "@/lib/api";
+import { apiUrl, wsUrl } from "@/core/http/client";
 
 beforeEach(() => {
   sessionStorage.clear();

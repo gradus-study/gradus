@@ -13,9 +13,9 @@ import {
 } from "lucide-react";
 
 import type { CapabilityDescriptor } from "./model";
-import { isMasteryCapability } from "@/lib/mastery-capability";
+import { isMasteryCapability } from "@/core/turn/mastery-capability";
 
-export { MASTERY_CAPABILITY_VALUE } from "@/lib/mastery-capability";
+export { MASTERY_CAPABILITY_VALUE } from "@/core/turn/mastery-capability";
 
 export type ToolName =
   | "brainstorm"

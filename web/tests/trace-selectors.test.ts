@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import {
   detectStreamingMode,
   groupTraceEvents,

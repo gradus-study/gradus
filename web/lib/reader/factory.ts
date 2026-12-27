@@ -4,10 +4,10 @@ import {
   AttachmentReaderDataSource,
   decodeLibrarySlidesId,
   decodeReaderAttachmentId,
-} from "./attachment-file";
-import { ExistingApiReaderDataSource } from "./existing-api";
+} from "@/core/reading/attachment-file";
+import { ExistingApiReaderDataSource } from "@/core/reading/library-book";
 import { SynthReaderDataSource } from "./synth";
-import type { ReaderDataSource } from "./types";
+import type { ReaderDataSource } from "@/core/reading/types";
 
 export const READER_SOURCE_PARAM = "source";
 export const READER_SYNTH_VALUE = "synth";

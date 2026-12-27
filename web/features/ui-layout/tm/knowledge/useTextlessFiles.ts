@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { listKnowledgeBaseFiles } from "@/features/knowledge/api/files";
+import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
 
 import type { KnowledgeCatalog } from "./catalog-model";
 

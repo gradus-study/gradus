@@ -7,9 +7,9 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
-import { currentUrl } from "@/features/chat/controllers/uploads";
+import { currentUrl } from "@/core/composer/uploads";
 import { initI18n } from "@/i18n/init";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { recordToasts } from "../helpers/toasts";
 
 initI18n("zh");

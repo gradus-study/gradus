@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { SearchUsagePanel } from '@/components/settings/SearchUsagePanel'
 
 const mock = vi.hoisted(() => ({ fetch: vi.fn() }))
-vi.mock('@/lib/api', () => ({ apiUrl: (s: string) => s, apiFetch: (...args: unknown[]) => mock.fetch(...args) }))
+vi.mock('@/core/http/client', () => ({ apiUrl: (s: string) => s, apiFetch: (...args: unknown[]) => mock.fetch(...args) }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (s: string, o?: { count: number }) => (o ? `${s}=${o.count}` : s) }),
 }))

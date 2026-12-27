@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TRY_AGAIN_LATER } from "@/core/turn/socket";
-import { apiUrl, wsUrl } from "@/lib/api";
+import { apiUrl, wsUrl } from "@/core/http/client";
 import {
   progressMessage,
   taskFailureMessage,

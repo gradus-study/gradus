@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import type { components } from '@/contracts/generated/api'
-import { apiFetch, apiUrl } from './api'
+import { apiFetch, apiUrl } from '@/core/http/client'
 
 export type AcademicMetadata = components['schemas']['AcademicMetadata']
 export type MasteryThresholds = components['schemas']['MasteryDisplayThresholds']

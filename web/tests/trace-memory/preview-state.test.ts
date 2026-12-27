@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { MAX_LEGACY_PAYLOAD_CHARS, TraceCache, compactTracePreview, settleMessageTrace } from "../../features/chat/trace/memory";
+import { MAX_LEGACY_PAYLOAD_CHARS, TraceCache, compactTracePreview, settleMessageTrace } from "@/core/turn/trace-memory";
 import { event } from "../helpers/trace-memory-support";
 
 test("trace previews keep semantic state and bound legacy payloads", () => {

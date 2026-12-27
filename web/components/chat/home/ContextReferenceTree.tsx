@@ -4,7 +4,7 @@
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, X, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { UploadState } from "@/features/chat/controllers/uploads";
+import type { UploadState } from "@/core/composer/uploads";
 
 /**
  * One row in the reference tree: an attachment, a Space reference, a

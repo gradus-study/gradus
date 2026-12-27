@@ -17,7 +17,7 @@ import { useTranslation } from "react-i18next";
 import {
   recoveryPrincipal,
   RECOVERY_PRINCIPAL_CHANGED,
-} from "@/lib/recovery-principal";
+} from "@/core/account/recovery-principal";
 import {
   DEFAULT_LEARNING_DISPLAY,
   normalizeLearningDisplay,
@@ -38,7 +38,7 @@ import {
 } from "@/context/app-shell-storage";
 import { useAppShell } from "@/context/AppShellContext";
 import { useStoredThemePreference } from "@/hooks/useSkin";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { invalidateLLMOptionsCache } from "@/lib/llm-options";
 import { createSerialQueue } from "@/lib/serial-queue";
 import {

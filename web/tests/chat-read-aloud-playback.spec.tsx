@@ -3,12 +3,12 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlayAudioButton } from "@/features/chat/messages/ChatMessageList";
-import { apiFetch } from "@/lib/api";
+import { apiFetch } from "@/core/http/client";
 import { initI18n } from "@/i18n/init";
 import { recordToasts } from "./helpers/toasts";
 
-vi.mock("@/lib/api", async (original) => ({
-  ...(await original<typeof import("@/lib/api")>()),
+vi.mock("@/core/http/client", async (original) => ({
+  ...(await original<typeof import("@/core/http/client")>()),
   apiFetch: vi.fn(),
 }));
 initI18n("en");

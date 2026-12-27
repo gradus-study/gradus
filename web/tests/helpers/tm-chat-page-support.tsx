@@ -3,10 +3,10 @@
 import { vi } from 'vitest'
 
 import { initI18n } from '@/i18n/init'
-import { invalidateClientCache } from '@/lib/client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import { type Course, type CourseSessionView } from '@/lib/course-api'
 import { invalidatePersonasCache } from '@/lib/personas-api'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import { jsonResponse, stubFetch, type RecordedFetch } from '@/tests/helpers/boundary'
 
 initI18n('en')

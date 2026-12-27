@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LearningNavigation } from '@/components/sidebar/LearningNavigation'
 import { initI18n } from '@/i18n/init'
-import { invalidateClientCache } from '@/lib/client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import { jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/learning', useSearchParams: () => new URLSearchParams() }))

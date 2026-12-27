@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { extractMessageSegments } from "../core/turn/message-segments";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import type { Proposal } from "../lib/course-api";
 import {
   bindingModeFor,

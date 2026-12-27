@@ -2,7 +2,7 @@
 // Modified by the Gradus project, 2026.
 
 import dynamic from "next/dynamic";
-import { hasMarkdownMath } from "@/lib/latex";
+import { hasMarkdownMath } from "@/core/answer/latex";
 import SimpleMarkdownRenderer from "./SimpleMarkdownRenderer";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import { ChatImageGalleryProvider } from "@/components/chat/ChatImageGallery";

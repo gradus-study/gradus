@@ -5,11 +5,11 @@ import {
   IncrementalPresentationPreparer,
   parsePresentation,
   preparePresentation,
-} from '@/lib/presentation/parse'
+} from '@/core/answer/presentation/parse'
 import { PRESENTATION_DEMO } from '@/lib/presentation/demo'
-import { nodeText, type PresentationNode } from '@/lib/presentation/types'
+import { nodeText, type PresentationNode } from '@/core/answer/presentation/types'
 import { INLINE_CODE_DIRECTIVE_CASE, TABLE_PIPE_CASES } from './presentation-review-cases'
-import { renderPresentationMath } from '@/lib/presentation/math'
+import { renderPresentationMath } from '@/core/answer/presentation/math'
 
 function nodes(tree: PresentationNode, type: string): PresentationNode[] {
   return [

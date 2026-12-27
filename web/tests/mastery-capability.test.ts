@@ -7,7 +7,7 @@ import {
   LEGACY_MASTERY_CAPABILITY_VALUE,
   MASTERY_CAPABILITY_VALUE,
   TM_MASTERY_CAPABILITY_VALUE,
-} from "../lib/mastery-capability";
+} from "@/core/turn/mastery-capability";
 
 test("the active mastery capability is tm_mastery while the legacy id remains", () => {
   assert.equal(TM_MASTERY_CAPABILITY_VALUE, "tm_mastery");
