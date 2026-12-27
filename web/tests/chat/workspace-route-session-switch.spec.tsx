@@ -42,6 +42,7 @@ const router = {
   push: vi.fn(),
   replace: vi.fn(),
   prefetch: vi.fn(),
+  bfcacheId: "test-page",
 };
 
 /** The chat layout at an address, inside the contexts Next's router gives it. */
