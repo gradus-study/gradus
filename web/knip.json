@@ -1,0 +1,34 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Run as `npm run knip`: production files only, so a file that only tests import counts as unused.
+  // Known problems that are still there are in .knip-suppressions.production.json; the check
+  // fails when a new one appears or when one listed there is gone.
+  "workspaces": {
+    ".": {
+      "entry": [
+        // Read by scripts/build-brand-icons.mts to generate lib/brand-icons.generated.ts.
+        "lib/brand-slugs.ts!",
+        // A development page for typesetting; in production it returns notFound().
+        "app/presentation-demo/page.tsx!"
+      ],
+      // Tests, the build and test scripts and the local ESLint plugin are not shipped.
+      "project": ["**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts}!", "!tests/**!", "!scripts/**!", "!eslint/**!"],
+      "ignoreDependencies": [
+        // The generated CSS in app/themes/fonts/ points at the font files of these packages by url().
+        "@fontsource-variable/noto-sans-sc",
+        "@fontsource-variable/noto-serif-sc"
+      ]
+    },
+    "probe": {
+      // Its vite.config.ts needs the probe's own packages, which CI does not install; index.html loads this.
+      "vite": false,
+      "entry": ["src/main.ts!"],
+      "project": ["src/**/*.{ts,vue}!"],
+      "ignoreDependencies": [
+        // core/ and page-view/ import these; the probe bundles them from its own packages (vite.config.ts).
+        "pdfjs-dist",
+        "remark-directive"
+      ]
+    }
+  }
+}
