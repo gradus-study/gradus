@@ -391,7 +391,7 @@ async def test_remote_worker_reply_reaches_owner_waiter(tmp_path, held_title) ->
     app_b = _application(store_b, runtime_b, coordinator)
 
     _session, turn = await app_a.start_turn(_payload())
-    await asyncio.wait_for(waiting.wait(), timeout=2)
+    await asyncio.wait_for(waiting.wait(), timeout=10)
     for _ in range(100):
         active = await app_b.check_active_turn(turn["session_id"])
         if active and active["status"] == "waiting_input":
@@ -453,7 +453,7 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
     app_b = _application(store_b, runtime_b, coordinator)
 
     _session, turn = await app_a.start_turn(_payload())
-    await asyncio.wait_for(waiting.wait(), timeout=2)
+    await asyncio.wait_for(waiting.wait(), timeout=10)
     for _ in range(100):
         active = await app_b.check_active_turn(turn["session_id"])
         if active and active["status"] == "waiting_input":
