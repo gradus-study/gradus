@@ -82,7 +82,7 @@ export default function KbDocumentsSection({
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider =
-    kb.statistics?.rag_provider || kb.metadata?.rag_provider || "cheap_first";
+    kb.statistics?.rag_provider || kb.metadata?.rag_provider || "library_search";
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
   const isUploadingHere =
     (task?.kind === "upload" || task?.kind === "sync") && task.executing;

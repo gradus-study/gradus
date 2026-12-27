@@ -27,9 +27,9 @@ from deeptutor.adapters.tm_service.retrieval_service import (
 )
 from deeptutor.multi_user.models import KnowledgeResource
 from deeptutor.services import path_service as path_service_module
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.intent import RetrievalIntent
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackWebSearch,
     WebResult,
 )
@@ -68,9 +68,9 @@ def synthetic_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> KnowledgeRe
     for key in (
         "EXA_API_KEY",
         "TAVILY_API_KEY",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_URL",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV",
-        "DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER",
+        "DEEPTUTOR_JEV_URL",
+        "DEEPTUTOR_JEV_API_KEY_ENV",
+        "DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER",
         "OPENROUTER_API_KEY",
         "DEEPSEEK_API_KEY",
         TRACE_ENV,
@@ -79,7 +79,7 @@ def synthetic_kb(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> KnowledgeRe
         monkeypatch.delenv(key, raising=False)
     (tmp_path / "kb_config.json").write_text(
         json.dumps(
-            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
         ),
         encoding="utf-8",
     )
@@ -130,7 +130,7 @@ class StubSearcher(KbSearchPort):
 
 def _kb_passed_result() -> dict[str, Any]:
     return {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {
                 "chunk_id": "chunk-a",
@@ -169,7 +169,7 @@ def _kb_passed_result() -> dict[str, Any]:
 
 def _kb_failed_result(score: float) -> dict[str, Any]:
     return {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {
                 "chunk_id": "chunk-low",
@@ -203,7 +203,7 @@ def _kb_failed_result(score: float) -> dict[str, Any]:
 
 def _kb_only_backfill_result() -> dict[str, Any]:
     return {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {
                 "chunk_id": "chunk-out",
@@ -303,7 +303,7 @@ def _reject_web(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_config_reads_score_trace_switch_and_path() -> None:
-    config = CheapFirstConfig.from_env(
+    config = LibrarySearchConfig.from_env(
         {
             TRACE_ENV: "1",
             TRACE_PATH_ENV: "/tmp/synthetic-retrieval-scores.jsonl",
@@ -311,7 +311,7 @@ def test_config_reads_score_trace_switch_and_path() -> None:
     )
     assert config.retrieval_score_trace is True
     assert config.retrieval_score_trace_path == "/tmp/synthetic-retrieval-scores.jsonl"
-    assert CheapFirstConfig.from_env({}).retrieval_score_trace is False
+    assert LibrarySearchConfig.from_env({}).retrieval_score_trace is False
 
 
 def test_switch_off_writes_no_file(

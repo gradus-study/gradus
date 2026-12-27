@@ -23,7 +23,7 @@ from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.github_source import sync
 from deeptutor.services.rag import factory
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.knowledge.test_textless_files import (

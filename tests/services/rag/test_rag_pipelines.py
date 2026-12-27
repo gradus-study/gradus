@@ -20,7 +20,7 @@ class _FakePipeline:
         self.search_result = search_result or {
             "answer": "fake answer",
             "sources": [{"id": 1}],
-            "provider": "tm_fts",  # deliberately wrong; service must overwrite
+            "provider": "kiwix",  # deliberately wrong; service must overwrite
         }
 
     async def initialize(self, kb_name: str, file_paths, **kwargs) -> bool:
@@ -50,15 +50,15 @@ def fake_service(tmp_path, monkeypatch) -> tuple[RAGService, _FakePipeline]:
     pipeline = _FakePipeline()
     service = RAGService(kb_base_dir=str(tmp_path))
     # No metadata.json under tmp_path → KBs resolve to the default provider.
-    service._pipelines["cheap_first"] = pipeline  # type: ignore[attr-defined]
+    service._pipelines["library_search"] = pipeline  # type: ignore[attr-defined]
     return service, pipeline
 
 
 def test_provider_argument_honored_for_known_provider(tmp_path) -> None:
     """An explicit known provider wins (used at create time); unknown/legacy
     strings collapse to the default engine."""
-    assert RAGService(kb_base_dir=str(tmp_path), provider="tm_fts").provider == "tm_fts"
-    assert RAGService(kb_base_dir=str(tmp_path), provider="raganything").provider == "cheap_first"
+    assert RAGService(kb_base_dir=str(tmp_path), provider="library_search").provider == "library_search"
+    assert RAGService(kb_base_dir=str(tmp_path), provider="raganything").provider == "library_search"
 
 
 @pytest.mark.asyncio
@@ -68,7 +68,7 @@ async def test_search_force_overwrites_provider_in_result(fake_service) -> None:
     pipeline.search_result = {"answer": "x", "provider": "raganything"}
 
     result = await service.search(query="hello", kb_name="kb")
-    assert result["provider"] == "cheap_first"
+    assert result["provider"] == "library_search"
 
 
 @pytest.mark.asyncio
@@ -87,27 +87,27 @@ def test_ragservice_routes_provider_from_kb_config_when_metadata_missing(tmp_pat
     kb = tmp_path / "kb"
     kb.mkdir()
     (tmp_path / "kb_config.json").write_text(
-        '{"knowledge_bases": {"kb": {"rag_provider": "tm_fts"}}}',
+        '{"knowledge_bases": {"kb": {"rag_provider": "library_search"}}}',
         encoding="utf-8",
     )
 
     service = RAGService(kb_base_dir=str(tmp_path))
 
-    assert service._resolve_provider("kb") == "tm_fts"
+    assert service._resolve_provider("kb") == "library_search"
 
 
 def test_ragservice_prefers_authoritative_config_over_stale_metadata(tmp_path) -> None:
     kb = tmp_path / "kb"
     kb.mkdir()
-    (kb / "metadata.json").write_text('{"rag_provider": "cheap_first"}', encoding="utf-8")
+    (kb / "metadata.json").write_text('{"rag_provider": "library_search"}', encoding="utf-8")
     (tmp_path / "kb_config.json").write_text(
-        '{"knowledge_bases": {"kb": {"rag_provider": "tm_fts"}}}',
+        '{"knowledge_bases": {"kb": {"rag_provider": "library_search"}}}',
         encoding="utf-8",
     )
 
     service = RAGService(kb_base_dir=str(tmp_path))
 
-    assert service._resolve_provider("kb") == "tm_fts"
+    assert service._resolve_provider("kb") == "library_search"
 
 
 @pytest.mark.asyncio
@@ -196,7 +196,7 @@ async def test_delete_removes_kb_directory_when_pipeline_lacks_delete(tmp_path) 
             return {}
 
     service = RAGService(kb_base_dir=str(tmp_path))
-    service._pipelines["cheap_first"] = _NoDeletePipeline()  # type: ignore[attr-defined]
+    service._pipelines["library_search"] = _NoDeletePipeline()  # type: ignore[attr-defined]
 
     assert await service.delete(kb_name="demo") is True
     assert not kb_dir.exists()

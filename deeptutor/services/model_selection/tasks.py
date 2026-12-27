@@ -73,7 +73,7 @@ class TaskKind(StrEnum):
     ACADEMIC_AFFAIRS = "mastery_outline"
     #: Writes the regex rules that cut a registered question source into exercises, once per book.
     EXERCISE_RULES = "exercise_rules"
-    #: Writes cheap-first retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
+    #: Writes library-search retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
     RETRIEVAL_QUERY_WRITER = "retrieval_query_writer"
 
 

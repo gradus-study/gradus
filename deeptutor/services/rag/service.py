@@ -141,12 +141,9 @@ class RAGService:
         # Only the tm-service adapter may see ``retrieval.trace``.
         keep_retrieval_trace = kwargs.pop("keep_retrieval_trace", False) is True
         provider = self._resolve_provider(kb_name)
-        from .factory import (
-            CHEAP_FIRST_PROVIDER,
-            TM_FTS_PROVIDER,
-        )
+        from .factory import LIBRARY_SEARCH_PROVIDER
 
-        if provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
+        if provider == LIBRARY_SEARCH_PROVIDER:
             rewrite = False
 
         # Query rewrite layer (fail-open). ``maybe_rewrite`` reads runtime
@@ -233,7 +230,7 @@ class RAGService:
 
     @staticmethod
     def _strip_retrieval_trace(result: Any) -> None:
-        """Drop the cheap_first diagnostic trace so it never reaches app callers."""
+        """Drop the library_search diagnostic trace so it never reaches app callers."""
         retrieval = result.get("retrieval") if isinstance(result, dict) else None
         if isinstance(retrieval, dict):
             retrieval.pop("trace", None)

@@ -16,9 +16,9 @@ from typing import Any
 import pytest
 
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
-from deeptutor.services.rag.pipelines.cheap_first import book_catalog
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search import book_catalog
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests._support.parsed_pages import block as _block
 from tests._support.parsed_pages import page as _page
 from tests._support.recognized_books import (

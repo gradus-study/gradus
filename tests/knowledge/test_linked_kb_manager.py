@@ -19,7 +19,7 @@ from tests.rag_fixtures import seed_ready_fts
 
 
 def _external_index(tmp_path: Path) -> Path:
-    """A self-contained external folder holding a ready CheapFirst version."""
+    """A self-contained external folder holding a ready LibrarySearch version."""
     ext = tmp_path / "external_kb"
     version = ext / "version-1"
     version.mkdir(parents=True)
@@ -37,10 +37,10 @@ def test_register_linked_kb_writes_pointer(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
 
-    entry = manager.register_linked_kb("Linked", str(ext), "cheap_first", stats={"doc_count": 5})
+    entry = manager.register_linked_kb("Linked", str(ext), "library_search", stats={"doc_count": 5})
 
     assert entry["type"] == "linked"
-    assert entry["rag_provider"] == "cheap_first"
+    assert entry["rag_provider"] == "library_search"
     assert Path(entry["external_path"]) == ext.resolve()
     assert entry["status"] == "ready"
     assert entry["last_indexed_count"] == 5
@@ -51,21 +51,21 @@ def test_register_linked_kb_writes_pointer(tmp_path: Path) -> None:
 def test_register_linked_kb_rejects_missing_folder(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     with pytest.raises(ValueError):
-        manager.register_linked_kb("X", str(tmp_path / "nope"), "cheap_first")
+        manager.register_linked_kb("X", str(tmp_path / "nope"), "library_search")
 
 
 def test_register_linked_kb_rejects_name_clash(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Dup", str(ext), "cheap_first")
+    manager.register_linked_kb("Dup", str(ext), "library_search")
     with pytest.raises(ValueError):
-        manager.register_linked_kb("Dup", str(ext), "tm_fts")
+        manager.register_linked_kb("Dup", str(ext), "library_search")
 
 
 def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "cheap_first")
+    manager.register_linked_kb("Linked", str(ext), "library_search")
 
     assert manager.delete_knowledge_base("Linked", confirm=True) is True
 
@@ -77,7 +77,7 @@ def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
 def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "tm_fts")
+    manager.register_linked_kb("Linked", str(ext), "library_search")
 
     # No ``kbs/Linked`` directory exists, yet the pointer must not be pruned.
     assert "Linked" in manager.list_knowledge_bases()
@@ -86,18 +86,18 @@ def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
 def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "tm_fts")
+    manager.register_linked_kb("Linked", str(ext), "library_search")
 
     meta = manager.get_metadata("Linked")
     assert meta["type"] == "linked"
     assert Path(meta["external_path"]) == ext.resolve()
-    assert meta["rag_provider"] == "tm_fts"
+    assert meta["rag_provider"] == "library_search"
 
 
 def test_reconcile_skips_linked_entry(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "cheap_first")
+    manager.register_linked_kb("Linked", str(ext), "library_search")
 
     # A fresh load runs the reconcile path; the linked pointer stays intact and
     # is never flagged for reindex.

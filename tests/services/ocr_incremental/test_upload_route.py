@@ -47,13 +47,13 @@ def env(monkeypatch, tmp_path):
     (kb_dir / "raw").mkdir(parents=True)
     manager.config.setdefault("knowledge_bases", {})["kb"] = {
         "path": "kb",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         "ocr_mode": "modal_batch",
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}), encoding="utf-8"
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
     )
     clock = SimClock(0)
     runner = Runner()
@@ -108,13 +108,13 @@ def _register_library(manager, name: str) -> Path:
     (kb_dir / "raw").mkdir(parents=True)
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         "ocr_mode": "modal_batch",
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}), encoding="utf-8"
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
     )
     return kb_dir
 

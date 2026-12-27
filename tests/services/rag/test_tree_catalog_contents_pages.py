@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block as _block
 from tests._support.parsed_pages import document as _document
 from tests._support.parsed_pages import page as _page

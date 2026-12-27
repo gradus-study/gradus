@@ -26,7 +26,7 @@ def shared(library_api, monkeypatch):  # noqa: F811
             return call(user, method, path, **kwargs)
 
         def create(self, user, name):
-            response = call(user, "POST", "", data={"name": name, "rag_provider": "cheap_first"})
+            response = call(user, "POST", "", data={"name": name, "rag_provider": "library_search"})
             assert response.status_code == 200, response.text
 
         def grant(self, subject, access="read", kind="user", ref=SHARED, by="owner"):
@@ -542,7 +542,7 @@ def test_a_linked_folder_names_its_syncer_on_new_files_only(shared, tmp_path, mo
             base_dir=str(shared.root.parent),
             uploaded_file_paths=[str(folder / "notes" / name) for name in ("old.md", "new.md")],
             task_id="folder-adders",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             folder_id="folder",
             folder_root=str(folder),
             owner=shared.users["bob"],

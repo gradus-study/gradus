@@ -16,10 +16,9 @@ Selects a KB's index/retrieve engine by provider name. Available pipelines:
 * ``kiwix``               — retrieval from one ZIM already served by
                             kiwix-serve. Only matched articles are fetched;
                             no local archive or index copy is made.
-* ``tm_fts``              — local page-located SQLite FTS5 retrieval. Uses no
-                            embedding, vector store, LLM, or external service.
-* ``cheap_first``         — rewritten FTS + optional bge-m3 recall and
-                            bge-reranker ranking; FTS-only without dense artifacts.
+* ``library_search``      — the library search over the KB's own page-located
+                            full-text index: rewritten keyword recall, optional
+                            bge-m3 recall and bge-reranker ranking, then the judge.
 
 A KB is bound to one provider at creation time; later adds and retrieval always
 go through that same pipeline (enforced upstream in the knowledge router).
@@ -30,28 +29,25 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-DEFAULT_PROVIDER = "cheap_first"
 LIGHTRAG_SERVER_PROVIDER = "lightrag-server"
 IMA_PROVIDER = "ima"
 WEKNORA_PROVIDER = "weknora"
 KIWIX_PROVIDER = "kiwix"
-TM_FTS_PROVIDER = "tm_fts"
-CHEAP_FIRST_PROVIDER = "cheap_first"
+LIBRARY_SEARCH_PROVIDER = "library_search"
+DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
 
 # Provider a newly created user KB gets when the caller names none.
-NEW_KB_DEFAULT_PROVIDER = CHEAP_FIRST_PROVIDER
+NEW_KB_DEFAULT_PROVIDER = LIBRARY_SEARCH_PROVIDER
 
 # Providers the factory can instantiate. Unknown / legacy strings fall back to
 # the default with a re-index hint upstream.
 KNOWN_PROVIDERS = frozenset(
     {
-        DEFAULT_PROVIDER,
         LIGHTRAG_SERVER_PROVIDER,
         IMA_PROVIDER,
         WEKNORA_PROVIDER,
         KIWIX_PROVIDER,
-        TM_FTS_PROVIDER,
-        CHEAP_FIRST_PROVIDER,
+        LIBRARY_SEARCH_PROVIDER,
     }
 )
 
@@ -83,13 +79,6 @@ def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> 
     resolved = normalize_provider_name(provider)
     entry_provider = str(entry.get("provider") or "").strip().lower()
     signature = str(entry.get("signature") or "").strip().lower()
-
-    if resolved == CHEAP_FIRST_PROVIDER:
-        # cheap_first is a query layer over the same physical tm_fts index.
-        return entry_provider in {CHEAP_FIRST_PROVIDER, TM_FTS_PROVIDER} or signature in {
-            CHEAP_FIRST_PROVIDER,
-            TM_FTS_PROVIDER,
-        }
 
     return entry_provider == resolved or signature == resolved
 
@@ -149,19 +138,12 @@ def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
             kwargs.setdefault("kb_base_dir", kb_base_dir)
         return KiwixPipeline(**kwargs)
 
-    if provider == TM_FTS_PROVIDER:
-        from .pipelines.tm_fts.pipeline import TmFtsPipeline
+    if provider == LIBRARY_SEARCH_PROVIDER:
+        from .pipelines.library_search.pipeline import LibrarySearchPipeline
 
         if kb_base_dir is not None:
             kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return TmFtsPipeline(**kwargs)
-
-    if provider == CHEAP_FIRST_PROVIDER:
-        from .pipelines.cheap_first.pipeline import CheapFirstPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return CheapFirstPipeline(**kwargs)
+        return LibrarySearchPipeline(**kwargs)
 
     raise ValueError(f"Unknown RAG provider: {provider}")
 
@@ -206,9 +188,6 @@ def list_pipelines() -> List[Dict[str, Any]]:
         lightrag_server_modes, lightrag_server_default_mode = [], ""
         lightrag_server_defaults_ready = False
 
-    # KB FTS-only retrieval needs no remote model credential.
-    cheap_first_ready = True
-
     return [
         {
             "id": LIGHTRAG_SERVER_PROVIDER,
@@ -251,23 +230,18 @@ def list_pipelines() -> List[Dict[str, Any]]:
             "requires_api_key": True,
         },
         {
-            "id": TM_FTS_PROVIDER,
-            "name": "全文检索（TM FTS）",
+            "id": LIBRARY_SEARCH_PROVIDER,
+            # English source text doubles as the web's i18n key.
+            "name": "Library search",
             "description": (
-                "本地 SQLite FTS5 全文检索，不需要 embedding。"
-                "PDF 使用真实物理页码；Markdown、DOCX、TXT 使用节标题定位。"
+                "Finds material in your books and documents: every page goes into a full-text "
+                "index, the search matches both the words and the meaning, ranks what it finds "
+                "and checks that it fits the question. Each source points to its page. "
+                "Needs no other service."
             ),
+            # Needs no remote model credential: without the judge or the dense
+            # index it still answers from keyword recall and marks itself degraded.
             "configured": True,
-            "requires_api_key": False,
-        },
-        {
-            "id": CHEAP_FIRST_PROVIDER,
-            "name": "全文检索（Cheap First）",
-            "description": (
-                "本地 FTS5 + 可选 bge-m3 混合召回与 bge-reranker 精排；"
-                "不可用时保留 FTS 排序并标记降级。"
-            ),
-            "configured": cheap_first_ready,
             "requires_api_key": False,
         },
     ]
@@ -278,8 +252,7 @@ __all__ = [
     "LIGHTRAG_SERVER_PROVIDER",
     "IMA_PROVIDER",
     "WEKNORA_PROVIDER",
-    "TM_FTS_PROVIDER",
-    "CHEAP_FIRST_PROVIDER",
+    "LIBRARY_SEARCH_PROVIDER",
     "KNOWN_PROVIDERS",
     "get_pipeline",
     "has_ready_provider_index",

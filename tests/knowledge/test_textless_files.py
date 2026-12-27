@@ -34,8 +34,8 @@ from deeptutor.services.ocr_incremental import service
 from deeptutor.services.ocr_incremental.steps import KbOps
 from deeptutor.services.rag import factory
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.cheap_first.coverage import audit_kb_coverage
-from deeptutor.services.rag.pipelines.tm_fts import pipeline
+from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.adapters.test_tm_source_attachment import scan
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
@@ -99,7 +99,7 @@ class Library:
         with account_context("bob"):
             asyncio.run(
                 knowledge.run_reindex_task(
-                    NAME, str(self.base), "rebuild", "cheap_first", owner=get_current_user()
+                    NAME, str(self.base), "rebuild", "library_search", owner=get_current_user()
                 )
             )
 
@@ -109,7 +109,7 @@ class Library:
     def found(self, query: str) -> set[str]:
         with account_context("bob"):
             result = asyncio.run(
-                get_pipeline("cheap_first", kb_base_dir=str(self.base)).search(query, NAME)
+                get_pipeline("library_search", kb_base_dir=str(self.base)).search(query, NAME)
             )
         assert not result.get("needs_reindex"), result.get("error_type")
         return {row["document_key"] for row in result["sources"]}
@@ -373,7 +373,7 @@ def test_a_library_that_a_scan_had_blocked_takes_new_files_again(library):
     with account_context("bob"):
         paths = [str(path) for path in raw.iterdir()]
         asyncio.run(
-            get_pipeline("cheap_first", kb_base_dir=str(library.base)).initialize(NAME, paths)
+            get_pipeline("library_search", kb_base_dir=str(library.base)).initialize(NAME, paths)
         )
     coverage = audit_kb_coverage(library.folder)
     assert (coverage["status"], coverage["covered_documents"]) == ("complete", 3)
@@ -441,7 +441,7 @@ def test_failing_to_index_a_recognized_scan_does_not_block_the_library(library, 
     path.write_bytes(data)
     job = SimpleNamespace(kb_id=NAME, kb_base=library.base, kb_dir=library.folder)
     with account_context("bob"), pytest.raises(RuntimeError, match=error):
-        KbOps(job, "cheap_first").index(path, allow_duplicates=True)
+        KbOps(job, "library_search").index(path, allow_duplicates=True)
     assert library.found("Nyquist frequency") == {"note.md"}
 
 
@@ -463,14 +463,14 @@ def test_a_replacement_cut_short_can_be_undone_by_sending_the_old_file(library, 
 
 def test_a_rebuild_that_cannot_read_an_indexed_file_keeps_its_text(library, monkeypatch):
     library.upload(scan_pdf=PDF, note_md=NOTE)
-    load = pipeline.TmFtsPipeline._load_source_documents
+    load = pipeline.FulltextIndex._load_source_documents
 
     def no_text(self, path, *args, **kwargs):
         if path.suffix == ".pdf":
-            raise pipeline.TmFtsNeedsMineruParse("No searchable text")
+            raise pipeline.FulltextIndexNeedsMineruParse("No searchable text")
         return load(self, path, *args, **kwargs)
 
-    monkeypatch.setattr(pipeline.TmFtsPipeline, "_load_source_documents", no_text)
+    monkeypatch.setattr(pipeline.FulltextIndex, "_load_source_documents", no_text)
     library.rebuild()
     assert library.entry()["status"] == "ready"
     assert textless_files(library.folder) == set()
@@ -579,7 +579,7 @@ def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
     library.upload(a_md=NOTE, b_md=NOTE, c_md=OTHER)
     with account_context("bob"):
         result = asyncio.run(
-            get_pipeline("cheap_first", kb_base_dir=str(library.base)).search(
+            get_pipeline("library_search", kb_base_dir=str(library.base)).search(
                 "Nyquist frequency", NAME, top_k=2
             )
         )
@@ -590,7 +590,7 @@ def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
     assert Path(opened.path).read_bytes() == NOTE
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])
+@pytest.mark.parametrize("provider", ["library_search"])
 def test_the_text_indexes_take_in_a_second_copy(tmp_path, provider):
     raw = tmp_path / NAME / "raw"
     raw.mkdir(parents=True)

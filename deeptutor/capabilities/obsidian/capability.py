@@ -34,7 +34,7 @@ class ObsidianCapability(KnowledgeCapability):
 
     def owned_kbs(self, context: UnifiedContext) -> set[str]:
         # The selected vault KB(s) are read/authored through the Obsidian tools,
-        # never through rag — exclude them so co-selected cheap_first KBs keep
+        # never through rag — exclude them so co-selected library_search KBs keep
         # their rag surface (issue #650).
         return obsidian_vault_refs(context)
 

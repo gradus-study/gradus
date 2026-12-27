@@ -20,7 +20,7 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from tests._support.answering_sources import number_shown_for
 
 _WEB_TEXT = (
@@ -215,14 +215,14 @@ def test_multi_line_and_truncated_web_results_keep_marker_row_alignment() -> Non
     assert [row["n"] for row in numbered] == [3, 4]
 
 
-def test_cheap_first_rag_rows_take_a_local_number_per_call() -> None:
+def test_library_search_rag_rows_take_a_local_number_per_call() -> None:
     sources = [
         {"title": "Book", "locator_kind": "page", "page": 3, "text": "PAGE-THREE"},
         {"title": "Book", "locator_kind": "page", "page": 4, "text": "PAGE-FOUR"},
     ]
     ledger = TurnCitationLedger()
 
-    content = CheapFirstPipeline._content_from_sources(
+    content = LibrarySearchPipeline._content_from_sources(
         sources,
         next_number=ledger.local_numberer(),
     )
@@ -230,21 +230,21 @@ def test_cheap_first_rag_rows_take_a_local_number_per_call() -> None:
     assert content == ("[1] [Book · page 3]\nPAGE-THREE\n\n[2] [Book · page 4]\nPAGE-FOUR")
     assert [source["n"] for source in sources] == [1, 2]
     # Every call starts at 1; the ledger rewrites this range at collect time.
-    second = CheapFirstPipeline._content_from_sources(
+    second = LibrarySearchPipeline._content_from_sources(
         [{"title": "Book", "locator_kind": "page", "page": 5, "text": "PAGE-FIVE"}],
         next_number=ledger.local_numberer(),
     )
     assert second == "[1] [Book · page 5]\nPAGE-FIVE"
     # Without a ledger the formatter is unchanged.
     assert (
-        CheapFirstPipeline._content_from_sources(
+        LibrarySearchPipeline._content_from_sources(
             [{"title": "Book", "locator_kind": "page", "page": 3, "text": "X"}]
         )
         == "[Book · page 3]\nX"
     )
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts", "weknora"])
+@pytest.mark.parametrize("provider", ["library_search", "weknora"])
 def test_construction_pipeline_rows_are_rewritten_at_collect_time(provider: str) -> None:
     ledger = TurnCitationLedger()
     # An earlier call owns [1,2], so the local [1,2] below must become [3,4].
@@ -284,7 +284,7 @@ def test_rag_row_rewrite_leaves_quoted_source_markers_untouched() -> None:
             {"title": "Book", "page": 3, "n": 1},
             {"title": "Book", "page": 4, "n": 2},
         ],
-        metadata={"provider": "cheap_first"},
+        metadata={"provider": "library_search"},
     )
 
     assert rewritten == (

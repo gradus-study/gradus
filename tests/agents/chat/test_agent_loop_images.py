@@ -19,7 +19,7 @@ from deeptutor.capabilities.mastery.pipeline import MasteryLoopPipeline
 from deeptutor.core.context import Attachment, TurnRuntimeContext, UnifiedContext
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.services.llm.config import clear_llm_config_cache
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 from deeptutor.tools.builtin import RAGTool
 from tests._support.agent_loop import (  # noqa: F401 - fixtures
@@ -527,7 +527,7 @@ async def test_a_found_picture_that_cannot_be_opened_is_named(monkeypatch, libra
         }
 
     # No engine of today names a picture in an ordinary search, so the result is made up.
-    monkeypatch.setattr(CheapFirstPipeline, "search", search)
+    monkeypatch.setattr(LibrarySearchPipeline, "search", search)
 
     result = await RAGTool().execute(query="curve", kb_name=library.ref, _vision_supported=True)
 

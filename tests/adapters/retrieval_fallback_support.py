@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 
 def write_headings(cache_root: Path, headings: list[tuple[int, str]]) -> None:
@@ -33,7 +33,7 @@ def write_headings(cache_root: Path, headings: list[tuple[int, str]]) -> None:
 def catalog_fixture(root: Path) -> tuple[KnowledgeResource, Path, dict[str, Any]]:
     """Build a current cache so corruption reaches validation, not version rejection."""
     base = root / "knowledge_bases"
-    version = seed_ready_cheap_first_version(base / "book")
+    version = seed_ready_library_search_version(base / "book")
     connection = storage.connect_database(storage.database_path(version))
     connection.execute("DELETE FROM chunks")
     for page in range(3):
@@ -58,7 +58,7 @@ def seed_library_text(base: Path, name: str) -> str:
     from deeptutor.services.rag.hybrid.index import build_index
 
     text = "A derivative measures the local rate of change. Synthetic cobalt example."
-    version = seed_ready_cheap_first_version(base / name)
+    version = seed_ready_library_search_version(base / name)
     meta = version / "meta.json"
     meta.write_text(
         json.dumps({**json.loads(meta.read_text()), "state": "published"}), encoding="utf-8"

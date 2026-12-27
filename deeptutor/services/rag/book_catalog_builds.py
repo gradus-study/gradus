@@ -229,7 +229,7 @@ class BookCatalogBuilds:
     @classmethod
     def _cached(cls, resource: Any, document_key: str) -> Any:
         """A fresh persisted TOC, read before any worker slot is taken."""
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -237,7 +237,7 @@ class BookCatalogBuilds:
 
     async def _run_build(self, resource: Any, document_key: str) -> Any:
         """Build one document's catalog in a worker thread."""
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -315,7 +315,7 @@ class BookCatalogBuilds:
         threads behind a slow disk; a worker past its hard deadline is
         abandoned with the build machinery, and its late result is dropped.
         """
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
@@ -439,7 +439,7 @@ class BookCatalogForget:
         from pathlib import Path
         from types import SimpleNamespace
 
-        from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 

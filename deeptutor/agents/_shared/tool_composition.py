@@ -188,7 +188,7 @@ def compose_enabled_tools(
     runs on ``capability_owned`` plus the ``ask_user`` floor — no other
     built-ins, no composer toggles. The one exception is ``rag`` when
     ``mount_flags.has_kb`` is set: it serves co-selected KBs the capability does
-    not own (e.g. cheap_first KBs alongside an Obsidian vault), so it coexists
+    not own (e.g. library_search KBs alongside an Obsidian vault), so it coexists
     with the owned surface instead of being dropped (issue #650). The capability
     otherwise owns the surface.
 
@@ -213,7 +213,7 @@ def compose_enabled_tools(
         owned = [str(name) for name in capability_owned if str(name).strip()]
         # The KB built-ins are the ones that coexist with an exclusive knowledge
         # capability: they serve co-selected KBs the capability's own tools don't
-        # touch (e.g. cheap_first KBs alongside an Obsidian vault). The caller
+        # touch (e.g. library_search KBs alongside an Obsidian vault). The caller
         # sets ``has_kb`` only for those coexisting KBs, so a pure-capability
         # turn still mounts nothing but ``owned`` + the ``ask_user`` floor (#650).
         extra = (

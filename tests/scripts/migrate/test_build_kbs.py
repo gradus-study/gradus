@@ -99,7 +99,7 @@ def test_build_sets_kb_config_raw_names_and_doc_meta(tmp_path):
     config = json.loads((_kb_base(tmp_path) / "kb_config.json").read_text(encoding="utf-8"))["knowledge_bases"]["kb_papers_a"]
     assert config["purpose"] == "literature" and config["parse_policy"] == "cache_only"
     assert config["tag_weights"] == {"笔记": 0.7} and config["display_name"] == "文献库"
-    assert config["rag_provider"] == "cheap_first"
+    assert config["rag_provider"] == "library_search"
     meta = json.loads((kb_dir / "doc_meta.json").read_text(encoding="utf-8"))
     assert meta["a.md"]["tags"] == ["笔记"] and meta["b.md"]["source_kind"] == "note"
     report = json.loads(Path(entry["report_path"]).read_text(encoding="utf-8"))

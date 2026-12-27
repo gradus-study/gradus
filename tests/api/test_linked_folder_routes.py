@@ -39,7 +39,7 @@ class _FolderManager:
             "knowledge_bases": {
                 "kb": {
                     "path": "kb",
-                    "rag_provider": "cheap_first",
+                    "rag_provider": "library_search",
                     "needs_reindex": False,
                     "status": "ready",
                 }
@@ -261,7 +261,7 @@ def test_completed_folder_task_records_source_paths(
     staged_path = tmp_path / "kb" / "raw" / "nested" / "note.md"
 
     class _SuccessfulAdder:
-        rag_provider = "cheap_first"
+        rag_provider = "library_search"
 
         def __init__(self, *_args, **_kwargs) -> None:
             pass
@@ -290,7 +290,7 @@ def test_completed_folder_task_records_source_paths(
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(source_path)],
             task_id="folder-success-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             folder_id="folder-1",
             folder_root=str(source_root),
         )
@@ -313,7 +313,7 @@ def test_empty_completed_folder_task_advances_sync_state(
     source_path.write_text("note", encoding="utf-8")
 
     class _EmptyAdder:
-        rag_provider = "cheap_first"
+        rag_provider = "library_search"
 
         def __init__(self, *_args, **_kwargs) -> None:
             pass
@@ -333,7 +333,7 @@ def test_empty_completed_folder_task_advances_sync_state(
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(source_path)],
             task_id="folder-empty-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             folder_id="folder-1",
             folder_root=str(tmp_path / "notes"),
         )
@@ -355,7 +355,7 @@ def test_failed_folder_task_does_not_advance_sync_state(
     staged_path = tmp_path / "kb" / "raw" / "note.md"
 
     class _FailingAdder:
-        rag_provider = "cheap_first"
+        rag_provider = "library_search"
 
         def __init__(self, *_args, **_kwargs) -> None:
             pass
@@ -386,7 +386,7 @@ def test_failed_folder_task_does_not_advance_sync_state(
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(tmp_path / "notes" / "note.md")],
             task_id="folder-failure-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             folder_id="folder-1",
             folder_root=str(tmp_path / "notes"),
         )

@@ -13,8 +13,8 @@ import sqlite3
 from PIL import Image
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidateBuilder
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidateBuilder
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.source_visuals import figure_references
 from deeptutor.services.rag.tm_blocks.caption_binding import (
     bind_page,
@@ -410,7 +410,7 @@ def test_labelled_visual_before_the_boundary_is_not_front_matter(tmp_path):
 
 
 def test_locator_and_reader_agree_on_front_matter(tmp_path):
-    from deeptutor.services.rag.pipelines.cheap_first.figure_locator import figure_locator_rows
+    from deeptutor.services.rag.pipelines.library_search.figure_locator import figure_locator_rows
 
     pages = [
         _page(0, _blk("lab", "image", TARGET, image=True, caption=["图1-1 合成"])),

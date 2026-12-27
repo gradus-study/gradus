@@ -11,7 +11,7 @@ import { Button } from "@/shared/ui";
 
 /**
  * Create one book library. Only the name is asked for: the library engine is
- * always cheap_first, so there is nothing here a learner should choose.
+ * always library_search, so there is nothing here a learner should choose.
  */
 export function TmNewLibraryDialog({
   initialName,
@@ -39,7 +39,7 @@ export function TmNewLibraryDialog({
     try {
       const result = await createKnowledgeBase({
         name: trimmed,
-        provider: "cheap_first",
+        provider: "library_search",
         files: [],
       });
       await onCreated({ id: result.id ?? null, name: trimmed });

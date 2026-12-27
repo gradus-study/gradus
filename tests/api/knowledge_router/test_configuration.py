@@ -36,13 +36,13 @@ from tests.api.knowledge_router.support import (
     _install_http_transport,
     _store_entry,
     _upload_payload,
-    _write_ready_cheap_first_version,
+    _write_ready_library_search_version,
 )
 
 
 @pytest.mark.parametrize("legacy", ["raganything", "pageindex"])
 def test_update_config_normalizes_retired_provider(monkeypatch, tmp_path: Path, legacy) -> None:
-    """Retired `rag_provider` values are accepted and stored as cheap_first."""
+    """Retired `rag_provider` values are accepted and stored as library_search."""
     catalog = _config_library(monkeypatch, tmp_path)
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.put(
@@ -52,13 +52,13 @@ def test_update_config_normalizes_retired_provider(monkeypatch, tmp_path: Path, 
 
     assert response.status_code == 200, response.text
     entry = json.loads(catalog.read_text())["knowledge_bases"]["demo"]
-    assert entry["rag_provider"] == "cheap_first"
+    assert entry["rag_provider"] == "library_search"
     assert entry["description"] == "changed"
 
 
 def test_update_config_rejects_provider_change_for_ready_index(monkeypatch, tmp_path: Path) -> None:
     catalog = _config_library(monkeypatch, tmp_path)
-    _write_ready_cheap_first_version(catalog.parent / "demo")
+    _write_ready_library_search_version(catalog.parent / "demo")
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.put(
             "/api/knowledge-bases/demo/config",
@@ -66,9 +66,9 @@ def test_update_config_rejects_provider_change_for_ready_index(monkeypatch, tmp_
         )
 
     assert response.status_code == 409
-    assert "ready cheap_first index" in response.json()["detail"]
+    assert "ready library_search index" in response.json()["detail"]
     entry = json.loads(catalog.read_text())["knowledge_bases"]["demo"]
-    assert entry["rag_provider"] == "cheap_first"
+    assert entry["rag_provider"] == "library_search"
 
 
 def test_rag_providers_marks_linkable() -> None:
@@ -77,7 +77,7 @@ def test_rag_providers_marks_linkable() -> None:
     by_id = {p["id"]: p for p in providers}
     # Self-contained local indexes can be linked in place; remote engines and
     # LightRAG Server (remote, no local folder) can't.
-    assert by_id["cheap_first"]["linkable"] is True
+    assert by_id["library_search"]["linkable"] is True
     assert by_id["lightrag-server"]["linkable"] is False
 
 
@@ -95,7 +95,7 @@ def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path) -> None:
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases/probe-folder",
-            json={"folder_path": str(tmp_path), "rag_provider": "cheap_first"},
+            json={"folder_path": str(tmp_path), "rag_provider": "library_search"},
         )
 
     assert response.status_code == 200
@@ -106,7 +106,7 @@ def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path) -> None:
 
 def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path) -> None:
     folder = tmp_path / "built-index"
-    _write_ready_cheap_first_version(folder)
+    _write_ready_library_search_version(folder)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -114,14 +114,14 @@ def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path) -> None:
             json={
                 "name": "linked-notes",
                 "folder_path": str(folder),
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
             },
         )
 
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "connected"
-    assert body["rag_provider"] == "cheap_first"
+    assert body["rag_provider"] == "library_search"
     assert body["external_path"] == str(folder.resolve())
     entry = knowledge_router_module.current_kb_manager().config["knowledge_bases"]["linked-notes"]
     assert entry["type"] == "linked"

@@ -37,7 +37,7 @@ from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
 from tests._knowledge_router_import import import_knowledge_router
 from tests.casdoor_fake import save_grant
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 kb_router = import_knowledge_router()
 
@@ -69,7 +69,7 @@ def make_kb(root: Path, name: str) -> Path:
     kb = root / name
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
-    seed_ready_cheap_first_version(kb)
+    seed_ready_library_search_version(kb)
     return kb
 
 

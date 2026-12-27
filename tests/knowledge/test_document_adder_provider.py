@@ -35,29 +35,29 @@ def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
 ) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "tm_fts")
+    _write_provider_version(kb_dir, "library_search")
     (tmp_path / "kb_config.json").write_text(
-        json.dumps({"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "tm_fts"}}}),
+        json.dumps({"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "library_search"}}}),
         encoding="utf-8",
     )
 
     adder = DocumentAdder(kb_name="fts-kb", base_dir=str(tmp_path))
 
-    assert adder.rag_provider == "tm_fts"
+    assert adder.rag_provider == "library_search"
 
 
 def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "tm_fts")
+    _write_provider_version(kb_dir, "library_search")
 
     adder = DocumentAdder(
         kb_name="fts-kb",
         base_dir=str(tmp_path),
-        rag_provider="tm_fts",
+        rag_provider="library_search",
     )
 
-    assert adder.rag_provider == "tm_fts"
+    assert adder.rag_provider == "library_search"
 
 
 @pytest.mark.asyncio
@@ -76,7 +76,7 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     with account_context(owner.id):
         workspace_id = get_content_workspace_service().create_workspace("Indexing")["workspace_id"]
         with workspace_context(workspace_id):
-            adder = DocumentAdder("owned-kb", str(tmp_path), rag_provider="tm_fts")
+            adder = DocumentAdder("owned-kb", str(tmp_path), rag_provider="library_search")
     seen = []
 
     async def index(files):
@@ -101,25 +101,25 @@ def test_adding_rejects_unready_existing_version(tmp_path: Path) -> None:
     version_dir.mkdir()
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "cheap_first", "signature": "sig", "version": "version-1"}),
+        json.dumps({"provider": "library_search", "signature": "sig", "version": "version-1"}),
         encoding="utf-8",
     )
 
     with pytest.raises(ValueError, match="reindex required"):
-        require_index_for_adding(kb_dir, "cheap_first")
+        require_index_for_adding(kb_dir, "library_search")
 
 
-def test_document_adder_allows_empty_cheap_first_kb_to_bootstrap(tmp_path: Path) -> None:
+def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Path) -> None:
     """Create-then-upload (no files at create time) must not look uninitialized."""
     (tmp_path / "Medicine").mkdir()
 
     adder = DocumentAdder(
         kb_name="Medicine",
         base_dir=str(tmp_path),
-        rag_provider="cheap_first",
+        rag_provider="library_search",
     )
 
-    assert adder.rag_provider == "cheap_first"
+    assert adder.rag_provider == "library_search"
     assert adder.raw_dir.is_dir()
 
 
@@ -129,12 +129,12 @@ def test_unready_index_reports_probe_summary(tmp_path: Path) -> None:
     version = kb_dir / "version-1"
     version.mkdir()
     (version / "meta.json").write_text(
-        '{"provider": "cheap_first", "signature": "sig", "version": "version-1"}',
+        '{"provider": "library_search", "signature": "sig", "version": "version-1"}',
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="no ready cheap_first index") as caught:
-        require_index_for_adding(kb_dir, "cheap_first")
+    with pytest.raises(ValueError, match="no ready library_search index") as caught:
+        require_index_for_adding(kb_dir, "library_search")
 
     assert "not initialized" not in str(caught.value)
     assert "Index version is not published and ready." in str(caught.value)
@@ -157,7 +157,7 @@ def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
     )
 
     with pytest.raises(PermissionError, match="not writable") as caught:
-        DocumentAdder(kb_name="Medicine", base_dir=str(tmp_path), rag_provider="cheap_first")
+        DocumentAdder(kb_name="Medicine", base_dir=str(tmp_path), rag_provider="library_search")
 
     assert "not initialized" not in str(caught.value)
 
@@ -168,7 +168,7 @@ def test_process_new_documents_returns_failures_without_marking_processed(
     kb_dir = tmp_path / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "cheap_first")
+    _write_provider_version(kb_dir, "library_search")
     doc = raw_dir / "bad.txt"
     doc.write_text("hello", encoding="utf-8")
 
@@ -258,24 +258,24 @@ def test_empty_bootstrap_does_not_replace_broken_existing_index(tmp_path, storag
     kb_dir = tmp_path / "kb"
     (kb_dir / storage).mkdir(parents=True)
     with pytest.raises(ValueError, match="reindex|not initialized"):
-        require_index_for_adding(kb_dir, "cheap_first")
+        require_index_for_adding(kb_dir, "library_search")
 
 
-def _cheap_first_adder(tmp_path: Path, names: list[str]) -> tuple[DocumentAdder, list[Path]]:
+def _library_search_adder(tmp_path: Path, names: list[str]) -> tuple[DocumentAdder, list[Path]]:
     kb_dir = tmp_path / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "cheap_first")
+    _write_provider_version(kb_dir, "library_search")
     files = []
     for name in names:
         path = raw_dir / name
         path.write_text(name, encoding="utf-8")
         files.append(path)
-    return DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider="cheap_first"), files
+    return DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider="library_search"), files
 
 
-def test_cheap_first_indexes_a_folder_batch_in_one_publish(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _cheap_first_adder(tmp_path, ["a.txt", "b.txt"])
+def test_library_search_indexes_a_folder_batch_in_one_publish(monkeypatch, tmp_path: Path) -> None:
+    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
     calls: list[list[str]] = []
 
     class _BatchService:
@@ -297,8 +297,8 @@ def test_cheap_first_indexes_a_folder_batch_in_one_publish(monkeypatch, tmp_path
     assert set(adder.get_ingested_hashes()) == {"a.txt", "b.txt"}
 
 
-def test_cheap_first_batch_reports_files_the_provider_skipped(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _cheap_first_adder(tmp_path, ["kept.txt", "skipped.txt"])
+def test_library_search_batch_reports_files_the_provider_skipped(monkeypatch, tmp_path: Path) -> None:
+    adder, files = _library_search_adder(tmp_path, ["kept.txt", "skipped.txt"])
 
     class _PartialService:
         def __init__(self, *_args, **_kwargs) -> None:
@@ -318,8 +318,8 @@ def test_cheap_first_batch_reports_files_the_provider_skipped(monkeypatch, tmp_p
     assert set(adder.get_ingested_hashes()) == {"kept.txt"}
 
 
-def test_cheap_first_batch_failure_retries_one_file_at_a_time(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _cheap_first_adder(tmp_path, ["a.txt", "b.txt"])
+def test_library_search_batch_failure_retries_one_file_at_a_time(monkeypatch, tmp_path: Path) -> None:
+    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
     calls: list[list[str]] = []
 
     class _FallbackService:
@@ -341,10 +341,10 @@ def test_cheap_first_batch_failure_retries_one_file_at_a_time(monkeypatch, tmp_p
     assert result.failures == []
 
 
-def test_cheap_first_batch_permission_error_is_not_retried(monkeypatch, tmp_path: Path) -> None:
+def test_library_search_batch_permission_error_is_not_retried(monkeypatch, tmp_path: Path) -> None:
     from deeptutor.services.setup.data_volume import DataVolumePermissionError
 
-    adder, files = _cheap_first_adder(tmp_path, ["a.txt", "b.txt"])
+    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
     calls: list[int] = []
 
     class _DeniedService:
@@ -362,9 +362,11 @@ def test_cheap_first_batch_permission_error_is_not_retried(monkeypatch, tmp_path
     assert calls == [1]
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])
+@pytest.mark.parametrize("provider", ["library_search"])
 def test_empty_fts_kb_bootstraps_version_1_and_is_searchable(tmp_path: Path, provider: str) -> None:
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
     kb_dir = tmp_path / "kb"
     kb_dir.mkdir(parents=True)
@@ -388,15 +390,15 @@ def test_empty_fts_kb_bootstraps_version_1_and_is_searchable(tmp_path: Path, pro
     assert not result.has_failures
     adder.update_metadata(result.processed_count)
 
-    assert (kb_dir / "version-1" / "tm_fts.sqlite3").is_file()
+    assert (kb_dir / "version-1" / "fulltext_index.sqlite3").is_file()
     assert (kb_dir / "version-1" / "meta.json").is_file()
 
-    search_result = asyncio.run(TmFtsPipeline(str(tmp_path)).search("Eigenvalues", "kb"))
+    search_result = asyncio.run(FulltextIndex(str(tmp_path)).search("Eigenvalues", "kb"))
     assert search_result["sources"]
     assert "Eigenvalues" in search_result["content"]
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])
+@pytest.mark.parametrize("provider", ["library_search"])
 def test_broken_fts_version_still_requires_reindex(tmp_path: Path, provider: str) -> None:
     kb_dir = tmp_path / "kb"
     (kb_dir / "raw").mkdir(parents=True)
@@ -413,11 +415,13 @@ def test_broken_fts_version_still_requires_reindex(tmp_path: Path, provider: str
     assert "not initialized" not in str(caught.value)
 
 
-@pytest.mark.parametrize("provider", ["cheap_first", "tm_fts"])
+@pytest.mark.parametrize("provider", ["library_search"])
 def test_empty_fts_kb_bootstraps_multiple_files_and_both_are_searchable(
     tmp_path: Path, provider: str
 ) -> None:
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
     kb_dir = tmp_path / "kb"
     kb_dir.mkdir(parents=True)
@@ -446,10 +450,10 @@ def test_empty_fts_kb_bootstraps_multiple_files_and_both_are_searchable(
     assert not result.has_failures
     adder.update_metadata(result.processed_count)
 
-    assert (kb_dir / "version-1" / "tm_fts.sqlite3").is_file()
+    assert (kb_dir / "version-1" / "fulltext_index.sqlite3").is_file()
     assert (kb_dir / "version-1" / "meta.json").is_file()
 
-    pipeline = TmFtsPipeline(str(tmp_path))
+    pipeline = FulltextIndex(str(tmp_path))
     first_hit = asyncio.run(pipeline.search("Eigenvalues", "kb"))
     second_hit = asyncio.run(pipeline.search("Hamiltonian", "kb"))
     assert first_hit["sources"]

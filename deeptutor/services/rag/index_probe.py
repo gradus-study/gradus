@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.services.rag.factory import (
-    CHEAP_FIRST_PROVIDER,
-    TM_FTS_PROVIDER,
+    LIBRARY_SEARCH_PROVIDER,
     normalize_provider_name,
     version_matches_provider,
 )
@@ -49,8 +48,8 @@ def inspect_provider_index(
     path = Path(storage_dir) if storage_dir is not None else None
     if path is None:
         return ProviderIndexProbe(resolved, None, False, "No storage path recorded.")
-    if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
-        return _inspect_tm_fts(path, provider=resolved, immutable=immutable)
+    if resolved == LIBRARY_SEARCH_PROVIDER:
+        return _inspect_fulltext_index(path, immutable=immutable)
     return ProviderIndexProbe(resolved, str(path), False, "No local index probe for this provider.")
 
 
@@ -73,7 +72,7 @@ def inspect_provider_version(
                 "provider_mismatch": True,
             },
         )
-    if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER} and entry.get("ready") is False:
+    if resolved == LIBRARY_SEARCH_PROVIDER and entry.get("ready") is False:
         return ProviderIndexProbe(
             resolved,
             str(storage_path),
@@ -115,20 +114,20 @@ def latest_ready_provider_version(
     return None
 
 
-def latest_published_tm_fts_version(
+def latest_published_fulltext_index_version(
     kb_dir: str | Path, *, immutable: bool = False
 ) -> dict[str, Any] | None:
-    """Return the newest published tm_fts layout, even if its schema is old.
+    """Return the newest published fulltext_index layout, even if its schema is old.
 
     Readiness probes correctly reject an outdated schema. Coverage and search
     still need that published candidate's identity so they can report an
     explicit ``needs_reindex`` instead of pretending the KB has no index.
     """
     from deeptutor.services.rag.index_versioning import list_kb_versions
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     for entry in list_kb_versions(Path(kb_dir)):
-        if not version_matches_provider(entry, CHEAP_FIRST_PROVIDER):
+        if not version_matches_provider(entry, LIBRARY_SEARCH_PROVIDER):
             continue
         storage_dir = Path(str(entry.get("storage_path") or ""))
         if (storage_dir / ".building.json").exists():
@@ -139,7 +138,7 @@ def latest_published_tm_fts_version(
         if not storage.database_path(storage_dir).is_file():
             continue
         adjusted = dict(entry)
-        probe = inspect_provider_index(CHEAP_FIRST_PROVIDER, storage_dir, immutable=immutable)
+        probe = inspect_provider_index(LIBRARY_SEARCH_PROVIDER, storage_dir, immutable=immutable)
         adjusted["ready"] = probe.ready
         if probe.failure_summary:
             adjusted["failure_summary"] = probe.failure_summary
@@ -193,20 +192,21 @@ def provider_failure_summary(
     return "; ".join(failures[:limit])
 
 
-def _inspect_tm_fts(
-    storage_dir: Path, *, provider: str = TM_FTS_PROVIDER, immutable: bool = False
+def _inspect_fulltext_index(
+    storage_dir: Path, *, immutable: bool = False
 ) -> ProviderIndexProbe:
     import sqlite3
 
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
-    target = Path(storage_dir) / "tm_fts.sqlite3"
+    provider = LIBRARY_SEARCH_PROVIDER
+    target = storage.database_path(Path(storage_dir))
     if (Path(storage_dir) / ".building.json").exists():
         return ProviderIndexProbe(
             provider,
             str(storage_dir),
             False,
-            "tm_fts candidate index is still building.",
+            "fulltext_index candidate index is still building.",
             diagnostics={"building": True},
         )
     meta = _read_json(Path(storage_dir) / "meta.json")
@@ -215,11 +215,11 @@ def _inspect_tm_fts(
             provider,
             str(storage_dir),
             False,
-            "tm_fts index metadata is not published.",
+            "full-text index metadata is not published.",
             diagnostics={"state": meta.get("state")},
         )
     if not target.is_file():
-        return ProviderIndexProbe(provider, str(storage_dir), False, "Missing tm_fts index.")
+        return ProviderIndexProbe(provider, str(storage_dir), False, "Missing full-text index.")
     try:
         with storage.connect_database(target, read_only=True, immutable=immutable) as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -229,7 +229,7 @@ def _inspect_tm_fts(
                     str(storage_dir),
                     False,
                     (
-                        f"tm_fts index schema {version} is outdated "
+                        f"full-text index schema {version} is outdated "
                         f"(expected {storage.SCHEMA_VERSION}); rebuild this knowledge base."
                     ),
                     diagnostics={"schema_version": version},
@@ -260,7 +260,7 @@ __all__ = [
     "inspect_provider_version",
     "inspect_kb_versions",
     "latest_ready_provider_version",
-    "latest_published_tm_fts_version",
+    "latest_published_fulltext_index_version",
     "has_ready_provider_index",
     "provider_failure_summary",
     "require_index_for_adding",

@@ -1,4 +1,4 @@
-"""Build derived dense artifacts for a published tm_fts KB version, without reparsing."""
+"""Build derived dense artifacts for a published fulltext_index KB version, without reparsing."""
 
 import argparse
 import asyncio
@@ -14,20 +14,20 @@ if str(ROOT) not in sys.path:
 from deeptutor.services.rag.hybrid.client import SiliconFlow  # noqa: E402
 from deeptutor.services.rag.hybrid.config import HybridConfig, endpoint_url  # noqa: E402
 from deeptutor.services.rag.hybrid.index import build_index  # noqa: E402
-from deeptutor.services.rag.index_probe import latest_published_tm_fts_version  # noqa: E402
+from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version  # noqa: E402
 from deeptutor.services.rag.kb_paths import resolve_kb_dir  # noqa: E402
 
 
 async def run(args: argparse.Namespace) -> None:
     kb_dir = resolve_kb_dir(str(args.kb_base_dir), args.kb)
-    version = latest_published_tm_fts_version(kb_dir)
+    version = latest_published_fulltext_index_version(kb_dir)
     if args.version is not None:
         from deeptutor.services.rag.index_probe import inspect_provider_index
 
         if Path(args.version).name != args.version or args.version in {".", ".."}:
             raise ValueError("kb_version_invalid")
         directory = kb_dir / args.version
-        probe = inspect_provider_index("cheap_first", directory)
+        probe = inspect_provider_index("library_search", directory)
         version = {"ready": probe.ready, "storage_path": str(directory)}
     if not version or not version.get("ready"):
         raise ValueError("published_version_missing")

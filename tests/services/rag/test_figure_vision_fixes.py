@@ -11,25 +11,25 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.config import (
-    CheapFirstConfig,
+from deeptutor.services.rag.pipelines.library_search.config import (
+    LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figure_vision import (
+from deeptutor.services.rag.pipelines.library_search.figure_vision import (
     FigureImageNormalizer,
     FigureVisionAsset,
     FigureVisionAssetLoader,
     FigureVisionRequestBuilder,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidate,
     FigureCandidateSet,
 )
-from deeptutor.services.rag.pipelines.cheap_first.judge import (
+from deeptutor.services.rag.pipelines.library_search.judge import (
     FigureJudgeResult,
 )
-from deeptutor.services.rag.pipelines.cheap_first.lanes import JudgeLedger
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import (
-    CheapFirstPipeline,
+from deeptutor.services.rag.pipelines.library_search.lanes import JudgeLedger
+from deeptutor.services.rag.pipelines.library_search.pipeline import (
+    LibrarySearchPipeline,
 )
 from deeptutor.services.rag.visual_assets import VisualAssetStore, _image_bytes
 
@@ -42,16 +42,16 @@ def test_figure_selection_defaults_to_image_uncaptioned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(
-        "DEEPTUTOR_CHEAP_FIRST_FIGURE_SELECTION_MODE",
+        "DEEPTUTOR_LIBRARY_SEARCH_FIGURE_SELECTION_MODE",
         raising=False,
     )
-    assert CheapFirstConfig().figure_selection_mode == "image_uncaptioned"
+    assert LibrarySearchConfig().figure_selection_mode == "image_uncaptioned"
     assert (
-        CheapFirstConfig.from_env().figure_selection_mode
+        LibrarySearchConfig.from_env().figure_selection_mode
         == "image_uncaptioned"
     )
     assert (
-        CheapFirstConfig(
+        LibrarySearchConfig(
             figure_selection_mode="text"
         ).figure_selection_mode
         == "text"
@@ -173,9 +173,9 @@ def test_missing_kb_name_counts_only_eligible_image_fallbacks(
                 complete=True,
             )
 
-    pipeline = CheapFirstPipeline(
+    pipeline = LibrarySearchPipeline(
         str(tmp_path / "knowledge_bases"),
-        config=CheapFirstConfig(figure_selection_mode="image_uncaptioned"),
+        config=LibrarySearchConfig(figure_selection_mode="image_uncaptioned"),
     )
     pipeline._figure_candidate_set = lambda *_args: FigureCandidateSet(
         candidates=tuple(candidates),
@@ -187,7 +187,7 @@ def test_missing_kb_name_counts_only_eligible_image_fallbacks(
             storage_dir=tmp_path,
             sources=[],
             ledger=JudgeLedger(AcceptingJudge(), request_budget=48),
-            config=CheapFirstConfig(
+            config=LibrarySearchConfig(
                 figure_selection_mode="image_uncaptioned"
             ),
         )

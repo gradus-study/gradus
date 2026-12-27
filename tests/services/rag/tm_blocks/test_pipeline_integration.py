@@ -10,8 +10,8 @@ import pytest
 
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
-from deeptutor.services.rag.pipelines.tm_fts.storage import (
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
     search_database,
 )
 from deeptutor.services.rag.tm_blocks import MinerUBlockAdapter
@@ -26,10 +26,10 @@ def test_schema_three_requires_reindex_without_returning_old_rows(
     raw.mkdir(parents=True)
     source = raw / "notes.md"
     source.write_text("# Section\n\nold searchable content", encoding="utf-8")
-    pipeline = TmFtsPipeline(str(base))
+    pipeline = FulltextIndex(str(base))
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
 
-    db_path = base / "books" / "version-1" / "tm_fts.sqlite3"
+    db_path = base / "books" / "version-1" / "fulltext_index.sqlite3"
     with sqlite3.connect(db_path) as connection:
         connection.execute("PRAGMA user_version=3")
         connection.commit()
@@ -54,10 +54,10 @@ def test_chunks_and_search_results_expose_block_ids(tmp_path: Path) -> None:
         "## Detail\n\nsecond searchable block",
         encoding="utf-8",
     )
-    pipeline = TmFtsPipeline(str(base))
+    pipeline = FulltextIndex(str(base))
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
 
-    db_path = base / "books" / "version-1" / "tm_fts.sqlite3"
+    db_path = base / "books" / "version-1" / "fulltext_index.sqlite3"
     with sqlite3.connect(db_path) as connection:
         rows = connection.execute(
             "SELECT section, block_ids FROM chunks ORDER BY id"
@@ -105,7 +105,7 @@ def test_mineru_page_load_reuses_tm_blocks_cache(
         },
     )
 
-    pipeline = TmFtsPipeline(
+    pipeline = FulltextIndex(
         str(tmp_path / "knowledge_bases"),
         cache_root=cache_root,
     )

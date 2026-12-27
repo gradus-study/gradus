@@ -457,7 +457,7 @@ class FakeRuntimeTests(unittest.TestCase):
             "deeptutor.adapters.tm_service.retrieval_search_v5_contract": {
                 "RetrievalSearchV5Request": SimpleNamespace,
             },
-            "deeptutor.services.rag.pipelines.cheap_first.writer_llm": {
+            "deeptutor.services.rag.pipelines.library_search.writer_llm": {
                 "DeepSeekResponsesClient": FakeWriter,
             },
         }.items():

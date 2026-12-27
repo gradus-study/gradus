@@ -41,13 +41,13 @@ def env(monkeypatch, tmp_path, explicit_account):
     (kb_dir / "raw").mkdir(parents=True)
     manager.config.setdefault("knowledge_bases", {})["kb"] = {
         "path": "kb",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         "ocr_mode": "modal_batch",
     }
     manager._save_config()
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}), encoding="utf-8"
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
     )
     queue = IncrementalQueue(tmp_path / "state", clock=SimClock(0), runner=Runner())
     store = ReviewStore(tmp_path / "review.json", clock=SimClock(0))
@@ -253,7 +253,7 @@ def test_deleted_and_recreated_kb_sees_no_old_queue_rows(env, monkeypatch):
     (manager.base_dir / "kb" / "raw").mkdir(parents=True, exist_ok=True)
     manager.config.setdefault("knowledge_bases", {})["kb"] = {
         "path": "kb",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
         "ocr_mode": "modal_batch",
     }

@@ -24,7 +24,7 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     TmRetrievalService,
 )
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidate, FigureChoice
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidate, FigureChoice
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET, _headers, _settings, _ticket
 
 KB = "kb_textbooks"
@@ -46,7 +46,7 @@ def home(tmp_path: Path) -> Path:
     (root / KB).mkdir(parents=True)
     (root / "kb_config.json").write_text(
         json.dumps(
-            {"knowledge_bases": {KB: {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+            {"knowledge_bases": {KB: {"purpose": "textbook", "rag_provider": "library_search"}}}
         ),
         encoding="utf-8",
     )
@@ -75,7 +75,7 @@ def bound_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 class _Searcher(KbSearchPort):
     async def search(self, *, kb_name: str, query: str, top_k: int, intent: Any) -> dict[str, Any]:
         return {
-            "provider": "cheap_first",
+            "provider": "library_search",
             "sources": [
                 {
                     "chunk_id": "c1",

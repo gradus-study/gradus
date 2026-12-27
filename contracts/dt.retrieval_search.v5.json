@@ -109,7 +109,7 @@
     },
     "RetrievalIntentWire": {
       "additionalProperties": true,
-      "description": "``intent`` of a search request: ``intent_id`` plus two defaulted fields; unknown keys are tolerated.\n\nSemantic validity (``intent_id`` pattern, ``required_types`` closed set) is decided by the pipeline's\n:class:`~deeptutor.services.rag.pipelines.cheap_first.intent.RetrievalIntent`, not here.",
+      "description": "``intent`` of a search request: ``intent_id`` plus two defaulted fields; unknown keys are tolerated.\n\nSemantic validity (``intent_id`` pattern, ``required_types`` closed set) is decided by the pipeline's\n:class:`~deeptutor.services.rag.pipelines.library_search.intent.RetrievalIntent`, not here.",
       "properties": {
         "intent_id": {
           "title": "Intent Id",

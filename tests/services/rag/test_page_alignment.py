@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.chunk_types import ChunkIdentity
-from deeptutor.services.rag.pipelines.tm_fts import storage
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
-from deeptutor.services.rag.pipelines.tm_fts.storage import SCHEMA_VERSION
+from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import SCHEMA_VERSION
 from deeptutor.services.rag.tm_blocks import (
     AdapterSource,
     AlignmentChunkKey,
@@ -345,13 +345,13 @@ class TestPageAlignmentPipeline:
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
         (raw / pdf.name).write_bytes(pdf.read_bytes())
-        pipeline = TmFtsPipeline(
+        pipeline = FulltextIndex(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "tm_fts.sqlite3"
+        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
         with sqlite3.connect(database) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             rows = connection.execute(
@@ -398,9 +398,9 @@ class TestPageAlignmentPipeline:
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = TmFtsPipeline(str(base), cache_root=tmp_path / "cache")
+        pipeline = FulltextIndex(str(base), cache_root=tmp_path / "cache")
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "tm_fts.sqlite3"
+        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
         with sqlite3.connect(database) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             locator = connection.execute("SELECT page_source FROM chunks LIMIT 1").fetchone()[0]
@@ -420,9 +420,9 @@ class TestPageAlignmentPipeline:
             (raw / pdf.name).write_bytes(pdf.read_bytes())
             if name == "own" and own_pairs:
                 (base / "books" / "page_alignment_pairs.json").write_bytes(manifest.read_bytes())
-            pipeline = TmFtsPipeline(str(base), cache_root=tmp_path / f"cache-{name}", **options)
+            pipeline = FulltextIndex(str(base), cache_root=tmp_path / f"cache-{name}", **options)
             assert asyncio.run(pipeline.initialize("books", [str(raw / md.name)]))
-            with sqlite3.connect(base / "books" / "version-1" / "tm_fts.sqlite3") as connection:
+            with sqlite3.connect(base / "books" / "version-1" / "fulltext_index.sqlite3") as connection:
                 return connection.execute(
                     "SELECT page, page_index, page_label, page_source, alignment_score "
                     "FROM chunks ORDER BY id"
@@ -442,14 +442,14 @@ class TestPageAlignmentPipeline:
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = TmFtsPipeline(
+        pipeline = FulltextIndex(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
             alignment_source_dir=tmp_path,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "tm_fts.sqlite3"
+        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
         with sqlite3.connect(database) as connection:
             aligned = connection.execute(
                 "SELECT count(*) FROM chunks WHERE page_source = 'aligned'"
@@ -469,13 +469,13 @@ class TestPageAlignmentPipeline:
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
         monkeypatch.setenv("TM_ALIGNMENT_SOURCE_DIR", str(tmp_path))
-        pipeline = TmFtsPipeline(
+        pipeline = FulltextIndex(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "tm_fts.sqlite3"
+        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
         with sqlite3.connect(database) as connection:
             aligned = connection.execute(
                 "SELECT count(*) FROM chunks WHERE page_source = 'aligned'"
@@ -493,7 +493,7 @@ class TestPageAlignmentPipeline:
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = TmFtsPipeline(
+        pipeline = FulltextIndex(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
@@ -548,7 +548,7 @@ class TestPageAlignmentPipeline:
         )
 
     def test_schema_5_requires_reindex(self, tmp_path: Path) -> None:
-        database = tmp_path / "tm_fts.sqlite3"
+        database = tmp_path / "fulltext_index.sqlite3"
         connection = sqlite3.connect(database)
         connection.executescript(
             """

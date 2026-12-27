@@ -27,7 +27,7 @@ test("knowledge upload extension matching supports compound Docling suffixes", (
 test("embedding metadata requires a provider", () => {
   assert.equal(providerUsesEmbeddingMetadata(), false);
   assert.equal(providerUsesEmbeddingMetadata(""), false);
-  assert.equal(providerUsesEmbeddingMetadata("cheap_first"), true);
+  assert.equal(providerUsesEmbeddingMetadata("library_search"), true);
 });
 
 test("supported providers preserve the parser upload policy", () => {
@@ -36,7 +36,7 @@ test("supported providers preserve the parser upload policy", () => {
     accept: ".pdf,.pptx,.txt",
     max_file_size_bytes: 100,
   };
-  assert.equal(uploadPolicyForProvider(base, "cheap_first"), base);
+  assert.equal(uploadPolicyForProvider(base, "library_search"), base);
 });
 
 test("unbounded parser policy delegates unknown extensions", () => {
@@ -102,7 +102,7 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     kbCanReindex(kb({ statistics: { raw_documents: 1, active_match: true } })),
     false,
   );
-  assert.equal(kbProvider(kb({})), "cheap_first");
+  assert.equal(kbProvider(kb({})), "library_search");
 });
 
 test("resolveKnowledgeIndexFailure keeps the backend code, message and retry flag", () => {
@@ -155,7 +155,7 @@ test("engine status follows the credential and install state", () => {
     "ready",
   );
   assert.equal(
-    providerConnectionStatus({ id: "cheap_first", configured: true }),
+    providerConnectionStatus({ id: "library_search", configured: true }),
     "ready",
   );
   assert.equal(
@@ -200,7 +200,7 @@ test("a MarginNote library shows devices instead of files and index versions", (
 test("an ordinary knowledge base has no devices section", () => {
   const indexed: KnowledgeBase = {
     name: "Papers",
-    statistics: { rag_provider: "cheap_first" },
+    statistics: { rag_provider: "library_search" },
   };
   assert.deepEqual(kbDetailSections(indexed), [
     "files",

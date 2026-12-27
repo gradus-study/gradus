@@ -47,8 +47,8 @@ import { useKnowledgeHistory } from "@/hooks/useKnowledgeHistory";
 
 const DEFAULT_PROVIDER_FALLBACK: RagProviderSummary[] = [
   {
-    id: "cheap_first",
-    name: "cheap_first",
+    id: "library_search",
+    name: "Library search",
     description: "",
   },
 ];

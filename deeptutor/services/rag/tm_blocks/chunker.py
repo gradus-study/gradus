@@ -33,7 +33,7 @@ class TmBlocksChunker:
         size: int | None = None,
         overlap: int | None = None,
     ) -> None:
-        from deeptutor.services.rag.pipelines.tm_fts import storage
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         self.size = storage.CHUNK_SIZE if size is None else size
         self.overlap = storage.CHUNK_OVERLAP if overlap is None else overlap
@@ -69,7 +69,7 @@ class TmBlocksChunker:
         citation/position heuristics) sees the same changed value the writer
         does, while FTS tokenisation stays on ``search_text``.
         """
-        from deeptutor.services.rag.pipelines.tm_fts import storage
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         values = storage.chunk_page(
             page.text,

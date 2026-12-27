@@ -1,6 +1,6 @@
 """Search ``intent`` wire object — shape only, never semantics.
 
-The pipeline authority is ``deeptutor.services.rag.pipelines.cheap_first.intent.RetrievalIntent``: it owns the
+The pipeline authority is ``deeptutor.services.rag.pipelines.library_search.intent.RetrievalIntent``: it owns the
 ``intent_id`` regex and length, the closed ``required_types`` table, de-duplication and stripping. This module
 owns the *shape* the wire accepts: three known keys, ``extra="allow"`` so an unknown key is accepted and then
 ignored, and ``to_pipeline_mapping()`` — the single place where the wire becomes the pipeline's input.
@@ -24,7 +24,7 @@ class RetrievalIntentWire(BaseModel):
     """``intent`` of a search request: ``intent_id`` plus two defaulted fields; unknown keys are tolerated.
 
     Semantic validity (``intent_id`` pattern, ``required_types`` closed set) is decided by the pipeline's
-    :class:`~deeptutor.services.rag.pipelines.cheap_first.intent.RetrievalIntent`, not here.
+    :class:`~deeptutor.services.rag.pipelines.library_search.intent.RetrievalIntent`, not here.
     """
 
     model_config = ConfigDict(extra="allow")

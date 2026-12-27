@@ -27,8 +27,8 @@ class TestNormalizeProviderName:
             None,
             "",
             "  ",
-            "cheap_first",
-            "CheapFirst",
+            "library_search",
+            "LibrarySearch",
             "raganything",
             "raganything_docling",
             "totally_unknown_xyz",
@@ -47,8 +47,6 @@ class TestPipelineFactory:
             "lightrag-server",
             "ima",
             "weknora",
-            "tm_fts",
-            "cheap_first",
         }
 
     def test_get_pipeline_returns_singleton(self) -> None:
@@ -56,17 +54,17 @@ class TestPipelineFactory:
             first = get_pipeline()
             second = get_pipeline()
         except (ValueError, ImportError) as exc:
-            pytest.skip(f"CheapFirst optional dependency missing: {exc}")
+            pytest.skip(f"LibrarySearch optional dependency missing: {exc}")
         assert first is second
 
     def test_get_pipeline_collapses_unknown_to_default_singleton(self) -> None:
         """Unknown / legacy provider names resolve to the default pipeline."""
         try:
-            a = get_pipeline("cheap_first")
+            a = get_pipeline("library_search")
             b = get_pipeline("raganything")  # legacy string → default
             c = get_pipeline("nonexistent_xyz")
         except (ValueError, ImportError) as exc:
-            pytest.skip(f"CheapFirst optional dependency missing: {exc}")
+            pytest.skip(f"LibrarySearch optional dependency missing: {exc}")
         assert a is b is c
 
     def test_get_pipeline_dispatches_known_provider(self) -> None:
@@ -83,8 +81,6 @@ class TestRAGServiceClassHelpers:
             "lightrag-server",
             "ima",
             "weknora",
-            "tm_fts",
-            "cheap_first",
         }
 
     def test_has_provider_default_true(self) -> None:

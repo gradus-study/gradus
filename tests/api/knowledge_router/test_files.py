@@ -480,7 +480,7 @@ def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, art
         version = kb / "version-1"
         version.mkdir()
         if artifact == "fts":
-            from deeptutor.services.rag.pipelines.tm_fts import storage
+            from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
             conn = storage.create_database(version / storage.DB_FILENAME)
             storage.replace_document(

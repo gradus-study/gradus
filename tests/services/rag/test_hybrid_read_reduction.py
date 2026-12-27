@@ -9,11 +9,11 @@ import numpy as np
 
 from deeptutor.services.rag.hybrid import index as dense_index
 from deeptutor.services.rag.hybrid import recall
-from deeptutor.services.rag.pipelines.cheap_first.document_language import (
+from deeptutor.services.rag.pipelines.library_search.document_language import (
     document_language,
 )
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 
 
 def _database(directory: Path, books: dict[str, list[str]]) -> None:

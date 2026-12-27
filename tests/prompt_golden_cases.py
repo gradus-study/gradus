@@ -12,15 +12,15 @@ import json
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from deeptutor.services.rag.pipelines.cheap_first.concept_rounds import (
+from deeptutor.services.rag.pipelines.library_search.concept_rounds import (
     ConceptRewriter,
     ConceptState,
 )
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import (
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
     build_classifier_prompt,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     BookLabel,
     GivenDiscipline,
     LaneScope,
@@ -28,29 +28,29 @@ from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
     ScopeBoard,
     ScopeCatalog,
 )
-from deeptutor.services.rag.pipelines.cheap_first.intent import (
+from deeptutor.services.rag.pipelines.library_search.intent import (
     ChunkType,
     RetrievalIntent,
 )
-from deeptutor.services.rag.pipelines.cheap_first.judge import (
+from deeptutor.services.rag.pipelines.library_search.judge import (
     FigureJudgeRequestBuilder,
     JevJudge,
     TypeQuestionBuilder,
 )
-from deeptutor.services.rag.pipelines.cheap_first.lanes import (
+from deeptutor.services.rag.pipelines.library_search.lanes import (
     LaneFeedback,
     LaneQuery,
     LLMLaneQueryWriter,
     QueryFeedback,
 )
-from deeptutor.services.rag.pipelines.cheap_first.language import QueryText
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import (
+from deeptutor.services.rag.pipelines.library_search.language import QueryText
+from deeptutor.services.rag.pipelines.library_search.query_expander import (
     ConceptDecomposer,
 )
 
 
-def _config() -> CheapFirstConfig:
-    return CheapFirstConfig(jev_model="jev-fixture")
+def _config() -> LibrarySearchConfig:
+    return LibrarySearchConfig(jev_model="jev-fixture")
 
 
 def _catalog() -> ScopeCatalog:
@@ -88,18 +88,18 @@ def _json_body(body: dict[str, Any]) -> str:
     return json.dumps(body, ensure_ascii=False, indent=2, sort_keys=False)
 
 
-def cheap_first_cases() -> dict[str, str]:
+def library_search_cases() -> dict[str, str]:
     cases: dict[str, str] = {}
     writer = LLMLaneQueryWriter("en", _config(), None)
 
-    cases["cheap_first_lane_query_plain"] = writer._prompt(
+    cases["library_search_lane_query_plain"] = writer._prompt(
         QueryText("Explain eigenvalues and eigenvectors with an example"),
         round_no=1,
         used=[],
         feedback=None,
         limit=3,
     )
-    cases["cheap_first_lane_query_scope_round2"] = writer._prompt(
+    cases["library_search_lane_query_scope_round2"] = writer._prompt(
         QueryText("特征值与特征向量的几何意义"),
         round_no=2,
         used=[LaneQuery("zh", "特征值 定义", frozenset({"llm"}), 1)],
@@ -113,28 +113,28 @@ def cheap_first_cases() -> dict[str, str]:
         intent=_intent(),
         scope_board=_scope_board(),
     )
-    cases["cheap_first_scope_catalog"] = "\n".join(_catalog().prompt_lines())
-    cases["cheap_first_scope_board_no_hint"] = "\n".join(ScopeBoard(_catalog()).prompt_lines(1))
-    cases["cheap_first_scope_board_hint_round2"] = "\n".join(_scope_board().prompt_lines(2))
+    cases["library_search_scope_catalog"] = "\n".join(_catalog().prompt_lines())
+    cases["library_search_scope_board_no_hint"] = "\n".join(ScopeBoard(_catalog()).prompt_lines(1))
+    cases["library_search_scope_board_hint_round2"] = "\n".join(_scope_board().prompt_lines(2))
     for source in ("course", "jev", "keyword"):
         # A decided discipline; the writer only picks fine labels under the given main.
-        cases[f"cheap_first_scope_board_given_{source}"] = "\n".join(
+        cases[f"library_search_scope_board_given_{source}"] = "\n".join(
             ScopeBoard(
                 _catalog(), given=GivenDiscipline.of({"main": "math", "source": source})
             ).prompt_lines(1)
         )
-    cases["cheap_first_discipline_classifier"] = build_classifier_prompt(
+    cases["library_search_discipline_classifier"] = build_classifier_prompt(
         "Solve the differential equation of an RLC circuit",
         {"math": [], "physics": [], "medicine": []},
     )
-    cases["cheap_first_concept_decomposer"] = ConceptDecomposer.prompt(
+    cases["library_search_concept_decomposer"] = ConceptDecomposer.prompt(
         "Compare compact and open sets, and explain their proofs",
         _intent(),
     )
     state = ConceptState("compact", "what is compact?")
     state.missing = [ChunkType.PROOF]
     state.queries[1] = ["compact set", "紧集"]
-    cases["cheap_first_concept_rewriter"] = ConceptRewriter.prompt(
+    cases["library_search_concept_rewriter"] = ConceptRewriter.prompt(
         "compare compact and open",
         [
             (
@@ -151,11 +151,11 @@ def cheap_first_cases() -> dict[str, str]:
         ],
     )
     builder = TypeQuestionBuilder()
-    cases["cheap_first_type_choice"] = _json_body(builder.build([1, 2]))
-    cases["cheap_first_type_noul"] = _json_body(builder.build([1], scheme="noul"))
-    cases["cheap_first_figure_questions"] = _json_body(FigureJudgeRequestBuilder.questions([1, 2]))
+    cases["library_search_type_choice"] = _json_body(builder.build([1, 2]))
+    cases["library_search_type_noul"] = _json_body(builder.build([1], scheme="noul"))
+    cases["library_search_figure_questions"] = _json_body(FigureJudgeRequestBuilder.questions([1, 2]))
     jev = JevJudge(_config())
-    cases["cheap_first_judge_candidates"] = _json_body(
+    cases["library_search_judge_candidates"] = _json_body(
         jev._candidate_body(
             "特征值与特征向量的几何意义",
             [
@@ -182,18 +182,18 @@ def cheap_first_cases() -> dict[str, str]:
         ],
         None,
     )
-    cases["cheap_first_figure_request"] = _json_body(
+    cases["library_search_figure_request"] = _json_body(
         {
             "state": figures[0][0],
             "questions": FigureJudgeRequestBuilder.questions(list(figures[0][1])),
         }
     )
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import (
         FallbackJevClient,
     )
 
     tree = FallbackJevClient(_config())
-    cases["cheap_first_tree_web"] = _json_body(
+    cases["library_search_tree_web"] = _json_body(
         tree._web_body(
             query="特征值",
             intent=None,
@@ -607,7 +607,7 @@ def learning_cases() -> dict[str, str]:
 
 
 CASES: dict[str, Callable[[], str]] = {
-    "cheap_first": cheap_first_cases,
+    "library_search": library_search_cases,
     "learning": learning_cases,
 }
 

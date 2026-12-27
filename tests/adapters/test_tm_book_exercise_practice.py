@@ -71,7 +71,7 @@ def _wire_production(monkeypatch, sources: FakeSources | None = None, index: Fak
     monkeypatch.setattr(QuestionBankExerciseSources, "read", lambda self, kb_names: sources.read(kb_names))
     monkeypatch.setattr(QuestionBankExerciseIndex, "index", lambda self, ids: index.index(ids))
     monkeypatch.setattr(QuestionBankExerciseIndex, "problems", lambda self, sid, key: index.problems(sid, key))
-    monkeypatch.setattr(exercise_index.TmFtsBookText, "fingerprint", lambda self, kb, doc: None)
+    monkeypatch.setattr(exercise_index.FulltextIndexBookText, "fingerprint", lambda self, kb, doc: None)
     monkeypatch.setattr(exercise_index.ExerciseIndexJobs, "process", classmethod(lambda cls: jobs))
     return sources, index, jobs
 

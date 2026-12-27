@@ -36,12 +36,12 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deeptutor.services.rag.pipelines.cheap_first import pipeline as pipeline_module  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.judge import JudgeResult  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.lanes import LLMLaneQueryWriter  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline  # noqa: E402
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search import pipeline as pipeline_module  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.lanes import LLMLaneQueryWriter  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline  # noqa: E402
 
 _HERE = Path(__file__).resolve().parent
 
@@ -145,7 +145,7 @@ class _TimeProxy:
 
 
 def install_clock(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
-    """Replace only the ``time`` name used inside cheap_first/pipeline.py (asyncio keeps the real clock)."""
+    """Replace only the ``time`` name used inside library_search/pipeline.py (asyncio keeps the real clock)."""
     monkeypatch.setattr(pipeline_module, "time", _TimeProxy(clock))
 
 
@@ -240,7 +240,7 @@ class RecordingLLM:
 
 @dataclasses.dataclass
 class Rig:
-    pipeline: CheapFirstPipeline
+    pipeline: LibrarySearchPipeline
     judge: ScriptedJudge
     concept: RecordingLLM | None
     writer: RecordingLLM
@@ -248,7 +248,7 @@ class Rig:
     question: str
 
 
-def make_config(**overrides: Any) -> CheapFirstConfig:
+def make_config(**overrides: Any) -> LibrarySearchConfig:
     return c1.make_config(candidate_pool=POOL_CAP, top_k=TOP_K, **overrides)
 
 
@@ -257,7 +257,7 @@ def build_rig(
     documents: dict[str, list[Any]],
     *,
     question: str,
-    config: CheapFirstConfig | None = None,
+    config: LibrarySearchConfig | None = None,
     concept_replies: list[str] | None = None,
     concept_client: bool = True,
     writer_replies: list[str] | None = None,
@@ -275,7 +275,7 @@ def build_rig(
         path = raw / name
         path.write_bytes(b"fake")
         paths.append(str(path))
-    fts = TmFtsPipeline(
+    fts = FulltextIndex(
         str(kb_base), document_loader=lambda path, _kb: list(documents.get(path.name, []))
     )
     cfg = config or make_config()
@@ -288,7 +288,7 @@ def build_rig(
         "zh": LLMLaneQueryWriter("zh", cfg, writer),
         "en": LLMLaneQueryWriter("en", cfg, writer),
     }
-    pipeline = CheapFirstPipeline(
+    pipeline = LibrarySearchPipeline(
         str(kb_base),
         config=cfg,
         lane_writers=lanes,
@@ -363,8 +363,8 @@ def pick(row: dict[str, Any], alias_group: str) -> str | None:
 
 
 def config_knob_cover() -> str:
-    """Name of the CheapFirstConfig field holding the coverage threshold T."""
-    fields = {f.name: f for f in dataclasses.fields(CheapFirstConfig)}
+    """Name of the LibrarySearchConfig field holding the coverage threshold T."""
+    fields = {f.name: f for f in dataclasses.fields(LibrarySearchConfig)}
     for name in (
         "concept_cover_min_jev",
         "concept_coverage_min_jev",
@@ -381,12 +381,12 @@ def config_knob_cover() -> str:
     ]
     if len(matches) == 1:
         return matches[0]
-    _fail(f"a coverage threshold field in CheapFirstConfig (found {matches})")
+    _fail(f"a coverage threshold field in LibrarySearchConfig (found {matches})")
     return ""
 
 
 def config_knob_cover_default() -> float:
-    field = {f.name: f for f in dataclasses.fields(CheapFirstConfig)}[config_knob_cover()]
+    field = {f.name: f for f in dataclasses.fields(LibrarySearchConfig)}[config_knob_cover()]
     if field.default is dataclasses.MISSING:
         _fail("a default value for the coverage threshold field")
     return float(field.default)
@@ -556,7 +556,7 @@ def test_definition_subquery_is_not_doubled() -> None:
     """A concept that already contains "definition" gets no second "definition".
 
     The English case "bounded sequence definition" must not produce "bounded sequence definition definition"."""
-    from deeptutor.services.rag.pipelines.cheap_first.query_expander import DefinitionSubquery
+    from deeptutor.services.rag.pipelines.library_search.query_expander import DefinitionSubquery
 
     queries = DefinitionSubquery.of("bounded sequence definition")
     text = " | ".join(queries)

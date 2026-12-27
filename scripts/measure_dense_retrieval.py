@@ -10,7 +10,7 @@
 DEEPTUTOR_KB_EMBED_URL (legacy alias INFINITY_URL) accepts an OpenAI-compatible
 root, /v1 root, or full /embeddings URL. DEEPTUTOR_KB_RERANK_URL is a full endpoint.
 Models and key env names use DEEPTUTOR_KB_* settings; URLs have no provider defaults.
-JEV uses the production CheapFirstConfig environment and unchanged scoring prompts.
+JEV uses the production LibrarySearchConfig environment and unchanged scoring prompts.
 All outputs must be outside the checkout. No source text or questions are exported.
 Embedding resumes from the last durable batch, in ascending SQLite chunk-id order.
 Use one process per output directory. No index, parse cache, or catalog is built.
@@ -215,16 +215,16 @@ def load_vectors(out: Path, identity: Mapping[str, Any], chunks: list[dict[str, 
 def published_snapshot(kb: str):
     """Pin a read transaction; never initialize, migrate, parse, or rebuild the KB."""
     from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.services.rag.index_probe import latest_published_tm_fts_version
+    from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     resource = resolve_for_rag(kb)
     if resource is None:
         raise MeasurementError("KB could not be resolved")
-    version = latest_published_tm_fts_version(resolve_kb_dir(resource.base_dir, resource.name))
+    version = latest_published_fulltext_index_version(resolve_kb_dir(resource.base_dir, resource.name))
     if not version or not version.get("ready"):
-        raise MeasurementError("KB has no ready published tm_fts version")
+        raise MeasurementError("KB has no ready published fulltext_index version")
     database = storage.database_path(Path(version["storage_path"]))
     connection = storage.connect_database(database, read_only=True)
     monitor = storage.connect_database(database, read_only=True)
@@ -755,10 +755,10 @@ async def run(args: argparse.Namespace) -> int:
                 store = VectorStore(out, identity, chunks)
                 await embed_corpus(connection, store, client, url, args.batch_size)
                 return 0
-            from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-            from deeptutor.services.rag.pipelines.cheap_first.judge import JevJudge
-            from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
-            from deeptutor.services.rag.pipelines.tm_fts import storage
+            from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+            from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+            from deeptutor.services.rag.pipelines.library_search.judge import JevJudge
+            from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 
             if out == args.vectors.resolve():
                 raise MeasurementError("measurement output must differ from the vector directory")
@@ -769,7 +769,7 @@ async def run(args: argparse.Namespace) -> int:
                 raise MeasurementError("measurement output must not overwrite its inputs")
             questions, baseline = load_dataset(args.questions, args.baseline, resource.name)
             vectors = load_vectors(args.vectors, identity, chunks)
-            config = CheapFirstConfig.from_env()
+            config = LibrarySearchConfig.from_env()
             if not config.is_configured():
                 raise MeasurementError("JEV environment is required")
             endpoint_url(os.environ.get("DEEPTUTOR_KB_RERANK_URL", "").strip())
@@ -781,9 +781,11 @@ async def run(args: argparse.Namespace) -> int:
             if getattr(args, "production_kb", False):
                 from dataclasses import replace
 
-                from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+                from deeptutor.services.rag.pipelines.library_search.pipeline import (
+                    LibrarySearchPipeline,
+                )
 
-                production = CheapFirstPipeline(
+                production = LibrarySearchPipeline(
                     str(resource.base_dir), config=replace(config, figure_retrieval=False)
                 )
 

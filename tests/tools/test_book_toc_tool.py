@@ -345,7 +345,7 @@ def test_resolver_reads_the_already_persisted_catalogue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The access check stays read-only and the catalogue is never rebuilt."""
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import (
         TreeCatalogBuilder,
     )
 

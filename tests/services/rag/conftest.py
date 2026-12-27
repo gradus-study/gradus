@@ -91,8 +91,8 @@ def pytest_addoption(parser):
     parser.addoption(
         "--pipeline",
         action="store",
-        default="cheap_first",
-        help="Pipeline to test (e.g. cheap_first, all)",
+        default="library_search",
+        help="Pipeline to test (e.g. library_search, all)",
     )
 
 

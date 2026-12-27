@@ -475,7 +475,7 @@ class RAGTool(_PromptHintsMixin, BaseTool):
             and key not in normalized_away
         }
 
-        from deeptutor.services.rag.pipelines.cheap_first.coverage import unread_note
+        from deeptutor.services.rag.pipelines.library_search.coverage import unread_note
 
         result = await rag_search(
             query=query,

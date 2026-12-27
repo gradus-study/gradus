@@ -219,10 +219,12 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     assert exc.value.status_code == 403
 
 
-def test_hundred_figure_tm_fts_index_delivers_late_pixels_through_access(tmp_path, monkeypatch):
+def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(tmp_path, monkeypatch):
     from deeptutor.access import knowledge as knowledge_access
-    from deeptutor.services.rag.pipelines.tm_fts import storage
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
     from deeptutor.services.rag.source_pages import source_digest
     from deeptutor.services.rag.tm_blocks.page_text import PageText
     from deeptutor.services.rag.tm_blocks.visuals import TmVisualBlock
@@ -268,7 +270,7 @@ def test_hundred_figure_tm_fts_index_delivers_late_pixels_through_access(tmp_pat
                 visual_blocks=(visual,),
             )
         )
-    pipeline = TmFtsPipeline(str(tmp_path), cache_root=tmp_path / "cache")
+    pipeline = FulltextIndex(str(tmp_path), cache_root=tmp_path / "cache")
     monkeypatch.setattr(pipeline, "_load_source_documents", lambda *_args, **_kwargs: pages)
     assert pipeline._initialize_sync("kb", [str(source)])
     version = next(kb_dir.glob("version-*"))

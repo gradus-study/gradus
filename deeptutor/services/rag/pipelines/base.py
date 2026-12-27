@@ -3,7 +3,7 @@
 
 The RAG service and factory have always relied on duck typing across pipelines
 (``initialize`` / ``add_documents`` / ``search`` / ``delete``). This Protocol
-makes that contract explicit so a new engine can be type-checked against the same shape the cheap_first pipeline
+makes that contract explicit so a new engine can be type-checked against the same shape the library_search pipeline
 already satisfies. It is intentionally minimal: ``RAGService`` still probes for
 optional methods with ``hasattr`` to stay tolerant of partial implementations.
 """

@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.services.rag.index_probe import (
-    latest_published_tm_fts_version,
+    latest_published_fulltext_index_version,
     latest_ready_provider_version,
 )
-from deeptutor.services.rag.pipelines.cheap_first.chunk_types import ChunkIdentity
-from deeptutor.services.rag.pipelines.cheap_first.coverage import indexed_and_unread_documents
-from deeptutor.services.rag.pipelines.cheap_first.final_sources import content_hash
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
+from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and_unread_documents
+from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
 from .other_language import other_language_test, with_other_language
 from .ranking import reciprocal_rank_fusion
@@ -86,8 +86,8 @@ class OwnSearchResult:
 def _open(ref: str, kb_dir: Path) -> tuple[_OpenLibrary | None, tuple[int, int]]:
     """The library if it can be searched, and its numbers of unread and of unsupported files."""
     version = latest_ready_provider_version(
-        kb_dir, "cheap_first"
-    ) or latest_published_tm_fts_version(kb_dir)
+        kb_dir, "library_search"
+    ) or latest_published_fulltext_index_version(kb_dir)
     directory = Path(str(version["storage_path"])) if version else None
     documents, unread, unsupported = indexed_and_unread_documents(kb_dir, directory)
     if directory is None or not documents:

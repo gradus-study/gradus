@@ -20,7 +20,7 @@ def test_validate_knowledge_base_name_rejects_path_and_url_separators(name: str)
     "register",
     [
         lambda m, name: m.register_obsidian_vault(name, "/tmp"),
-        lambda m, name: m.register_linked_kb(name, "/tmp", "cheap_first"),
+        lambda m, name: m.register_linked_kb(name, "/tmp", "library_search"),
         lambda m, name: m.register_subagent_connection(name, agent_kind="claude_code"),
         lambda m, name: m.register_lightrag_server_kb(name, "http://localhost:9621"),
         lambda m, name: m.register_marginnote4_kb(name),

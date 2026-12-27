@@ -27,7 +27,7 @@ from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.ocr_incremental import service as ocr_service
 from deeptutor.services.ocr_incremental.visibility import OcrRecordView
 from tests.casdoor_fake import load_grant
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_FAILED = "a" * 64
 SHA_EXCLUDED = "b" * 64
@@ -97,7 +97,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     kb = admin_root / "shared-x"
     (kb / "raw").mkdir(parents=True)
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
-    seed_ready_cheap_first_version(kb)
+    seed_ready_library_search_version(kb)
     manager = admin_kb_manager()
     manager.register_knowledge_base("shared-x")
     manager.config["knowledge_bases"]["shared-x"]["visible_to_students"] = True

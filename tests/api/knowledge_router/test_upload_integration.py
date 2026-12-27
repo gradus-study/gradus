@@ -15,7 +15,7 @@ def test_text_upload_finishes_indexing_and_appears_in_book_catalog():
     manager = current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         created = client.post(
-            "/api/knowledge-bases", data={"name": "notes", "rag_provider": "cheap_first"}
+            "/api/knowledge-bases", data={"name": "notes", "rag_provider": "library_search"}
         )
         assert created.status_code == 200, created.text
         uploaded = client.post(

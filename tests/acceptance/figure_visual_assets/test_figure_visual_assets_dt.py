@@ -15,7 +15,7 @@ Required behaviour:
 Interface used by these gates (existing names, unchanged):
   deeptutor.services.rag.visual_assets.VisualAssetStore(kb_dir).read(asset_id) -> (record, bytes) | None
   deeptutor.services.rag.visual_assets.VisualAssetStore(kb_dir).records()     -> dict (unchanged)
-  deeptutor.services.rag.pipelines.cheap_first.figure_vision.FigureVisionAssetLoader(kb_dir).load(asset_id)
+  deeptutor.services.rag.pipelines.library_search.figure_vision.FigureVisionAssetLoader(kb_dir).load(asset_id)
 The manifest parse is counted by wrapping json.loads for payloads longer than 100 000 characters.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
@@ -26,9 +26,9 @@ import hashlib
 import importlib
 import io
 import json
+from pathlib import Path
 import sys
 import threading
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -46,7 +46,7 @@ def _va() -> Any:
 
 
 def _loader_mod() -> Any:
-    return importlib.import_module("deeptutor.services.rag.pipelines.cheap_first.figure_vision")
+    return importlib.import_module("deeptutor.services.rag.pipelines.library_search.figure_vision")
 
 
 def _png(rgb: tuple[int, int, int]) -> bytes:

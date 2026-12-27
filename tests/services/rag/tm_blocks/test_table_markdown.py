@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.tm_blocks import (
     AdapterIdentity,
     AlignmentChunkKey,
@@ -341,7 +341,7 @@ def test_chunk_key_uses_plain_search_text_like_the_alignment_inventory() -> None
             }
 
     page = replace(view, chunk_locators={plain_key: _Locator()})
-    _catalog, chunks = TmFtsPipeline._chunk_documents([page])
+    _catalog, chunks = FulltextIndex._chunk_documents([page])
     assert chunks[0]["page_source"] == "aligned"
     assert chunks[0]["page_index"] == 7
 
@@ -399,7 +399,7 @@ def test_chunk_documents_sends_markdown_to_writer_and_plain_to_fts() -> None:
         _table(PLAIN_TABLE, caption=["表 1 参数"]),
     ))
     pages = PageTextBuilder().build(document)
-    _catalog, chunks = TmFtsPipeline._chunk_documents(pages)
+    _catalog, chunks = FulltextIndex._chunk_documents(pages)
 
     assert len(chunks) == 1
     assert "| --- | --- |" in chunks[0]["content"]

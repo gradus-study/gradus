@@ -2,7 +2,7 @@
 """Build the migrated knowledge bases from ``kb_plan.json``.
 
 Per KB: preflight (every PDF needs a ready parse-cache entry), then create the
-KB through ``initialize_knowledge_base`` with provider ``cheap_first``, ``parse_policy``
+KB through ``initialize_knowledge_base`` with provider ``library_search``, ``parse_policy``
 ``cache_only`` and the plan's purpose / tag weights, then write ``doc_meta.json`` and a build
 report. No LLM or embedding service is called. Parse-cache entries are never deleted or
 rewritten, but indexing writes derived tm_blocks files into the cache root.
@@ -48,7 +48,7 @@ REPORT_FILENAME = "mig13c3_build_report.json"
 DOC_META_FILENAME = "doc_meta.json"
 WORK_DIRNAME = ".mig13c3_work"
 QUARANTINE_DIRNAME = ".mig13c3_quarantine"
-PROVIDER = "cheap_first"
+PROVIDER = "library_search"
 PARSE_POLICY = "cache_only"
 _CACHE_LOGGER = "deeptutor.services.parsing.cache"
 
@@ -109,7 +109,9 @@ def _runtime(home: Path, cache_root: Path | None) -> Iterator[None]:
     """Point the process at ``home`` (and optionally a parse-cache root) for one build."""
     from deeptutor.runtime.home import DEEPTUTOR_HOME_ENV
     from deeptutor.services.path_service import PathService
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
     previous = os.environ.get(DEEPTUTOR_HOME_ENV)
     os.environ[DEEPTUTOR_HOME_ENV] = str(home)
@@ -118,7 +120,7 @@ def _runtime(home: Path, cache_root: Path | None) -> Iterator[None]:
         if cache_root is None:
             yield
         else:
-            with mock.patch.object(TmFtsPipeline, "_parse_cache_root", lambda self: Path(cache_root)):
+            with mock.patch.object(FulltextIndex, "_parse_cache_root", lambda self: Path(cache_root)):
                 yield
     finally:
         if previous is None:
@@ -134,7 +136,7 @@ def _active_engine() -> str | None:
         from deeptutor.services.parsing import get_parse_service
 
         configured = str(get_parse_service().active_engine() or "")
-    except Exception:  # noqa: BLE001 - same fallback as TmFtsPipeline._load_pdf_pages
+    except Exception:  # noqa: BLE001 - same fallback as FulltextIndex._load_pdf_pages
         return None
     return configured if configured in ("ovisocr", "paddlevl") else None
 
@@ -201,7 +203,7 @@ def _stage_workdir(work: Path, docs: list[dict[str, Any]], source_root: Path) ->
 
 def _index_stats(kb_dir: Path) -> dict[str, Any]:
     from deeptutor.services.rag.index_probe import latest_ready_provider_version
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     version = latest_ready_provider_version(kb_dir, PROVIDER)
     if version is None:

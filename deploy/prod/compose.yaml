@@ -44,7 +44,7 @@ services:
     volumes:
       # Everything persistent lives under one tree: data/user (settings, admin
       # workspace), data/users (per-user chat dbs), data/system (auth, secrets),
-      # knowledge_bases (raw PDFs, tm_fts.sqlite3), parse_cache.
+      # knowledge_bases (raw PDFs, fulltext_index.sqlite3), parse_cache.
       - ${GRADUS_DATA_DIR:?set GRADUS_DATA_DIR in .env}:/app/data
     environment:
       DEEPTUTOR_HOME: /app
@@ -69,12 +69,12 @@ services:
       PADDLE_OCR_TOKEN: ${PADDLE_OCR_TOKEN:-}
       GRADUS_OCR_URL: ${GRADUS_OCR_URL:-}
       GRADUS_OCR_TOKEN: ${GRADUS_OCR_TOKEN:-}
-      # Knowledge-base retrieval judge (cheap_first) and its DeepSeek writer
+      # Relevance judge (library search, fill-in-the-blank grading) and the DeepSeek writer
       # key. Read straight from os.environ, so DEEPTUTOR_IGNORE_PROCESS_ENV_
       # OVERRIDES does not hide them. Without the URL and key the judge
       # reports judge_not_configured.
-      DEEPTUTOR_CHEAP_FIRST_JEV_URL: ${DEEPTUTOR_CHEAP_FIRST_JEV_URL:-https://openrouter.ai/api/alpha/decisions}
-      DEEPTUTOR_CHEAP_FIRST_JEV_MODEL: ${DEEPTUTOR_CHEAP_FIRST_JEV_MODEL:-typesafe/jev-1.16}
+      DEEPTUTOR_JEV_URL: ${DEEPTUTOR_JEV_URL:-https://openrouter.ai/api/alpha/decisions}
+      DEEPTUTOR_JEV_MODEL: ${DEEPTUTOR_JEV_MODEL:-typesafe/jev-1.16}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       # Hybrid textbook retrieval: query embedding and rerank go through

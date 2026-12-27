@@ -1226,12 +1226,12 @@ def _r2_kb_manager(tmp_path: Path, monkeypatch, kb_router_mod):
     (kb1_dir / "raw").mkdir(parents=True, exist_ok=True)
     manager.config.setdefault("knowledge_bases", {})["kb1"] = {
         "path": "kb1",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
     (kb1_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}), encoding="utf-8"
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}), encoding="utf-8"
     )
     monkeypatch.setattr(kb_router_mod, "get_kb_manager", lambda: manager)
     return manager

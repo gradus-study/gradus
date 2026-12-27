@@ -22,7 +22,7 @@ from deeptutor.services.rag.hybrid.config import HybridConfig
 from deeptutor.services.rag.hybrid.numpy_dense import NumpySQ8
 from deeptutor.services.rag.hybrid.ranking import reciprocal_rank_fusion
 from deeptutor.services.rag.hybrid.search import rank_candidates
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
 API_ROOT = "https://provider.example/v1"
 
@@ -264,7 +264,7 @@ async def test_retry_wait_deadline_preserves_fts(corpus, monkeypatch):
 def test_a_copy_of_a_held_passage_does_not_come_back(tmp_path, monkeypatch):
     """The same text has another id in another book, section or page."""
     from deeptutor.services.rag.hybrid import search
-    from tests.services.rag.test_cheap_first_pipeline import _build
+    from tests.services.rag.test_library_search_pipeline import _build
 
     pipeline, kb, _ = _build(tmp_path, ["linear.pdf"])
     monkeypatch.setattr(search, "audit_kb_coverage", lambda *_a, **_k: {"status": "complete"})
@@ -536,7 +536,7 @@ async def test_fusion_uses_100_per_arm_but_only_reranks_50(corpus, monkeypatch):
 def test_real_pipeline_fts_without_any_judge_or_siliconflow_key(tmp_path, monkeypatch):
     from dataclasses import replace
 
-    from tests.services.rag.test_cheap_first_pipeline import _build
+    from tests.services.rag.test_library_search_pipeline import _build
 
     pipeline, _, _ = _build(tmp_path, ["linear.pdf"])
     monkeypatch.delenv("SILICONFLOW_API_KEY", raising=False)
@@ -553,8 +553,8 @@ def test_real_pipeline_dense_union_rerank_and_hard_scopes(tmp_path, monkeypatch)
     from dataclasses import replace
 
     from deeptutor.services.rag.hybrid import search
-    from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
-    from tests.services.rag.test_cheap_first_pipeline import _build
+    from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
+    from tests.services.rag.test_library_search_pipeline import _build
 
     pipeline, kb, _ = _build(tmp_path, ["complex.pdf", "linear.pdf", "guide.md"])
     pipeline._config = replace(pipeline._config, figure_retrieval=False)

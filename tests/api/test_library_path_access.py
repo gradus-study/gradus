@@ -64,7 +64,7 @@ def lab(make_user, monkeypatch, tmp_path):
         return client.request(method, base + path, headers=headers, **kwargs)
 
     for user, name in (("victim", "private"), ("mallory", "mine"), ("operator", "shared")):
-        created = call(user, "POST", "", data={"name": name, "rag_provider": "cheap_first"})
+        created = call(user, "POST", "", data={"name": name, "rag_provider": "library_search"})
         assert created.status_code == 200, created.text
     tasks.clear()
 

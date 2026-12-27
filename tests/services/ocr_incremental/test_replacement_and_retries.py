@@ -75,7 +75,7 @@ def kb(tmp_path, name="kb1"):
     base = tmp_path / "kbs"
     (base / name / "raw").mkdir(parents=True)
     (base / "kb_config.json").write_text(json.dumps(
-        {"knowledge_bases": {name: {"rag_provider": "tm_fts", "parse_policy": "cache_only", "created_at": "t1"}}}))
+        {"knowledge_bases": {name: {"rag_provider": "library_search", "parse_policy": "cache_only", "created_at": "t1"}}}))
     return base
 
 

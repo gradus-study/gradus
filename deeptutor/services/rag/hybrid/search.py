@@ -12,31 +12,32 @@ from typing import Any
 
 from deeptutor.services.rag.doc_weights import doc_multipliers
 from deeptutor.services.rag.index_probe import (
-    latest_published_tm_fts_version,
+    latest_published_fulltext_index_version,
     latest_ready_provider_version,
 )
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.pipelines.cheap_first.chunk_types import ChunkIdentity
-from deeptutor.services.rag.pipelines.cheap_first.coverage import (
+from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
+from deeptutor.services.rag.pipelines.library_search.coverage import (
     audit_kb_coverage,
     can_search,
     indexed_and_unread_documents,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import DisciplineFtsExecutor
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_filter import DisciplineFtsExecutor
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     GivenDiscipline,
     ScopeBoard,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figure_refs import ChunkRefReader
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search.figure_refs import ChunkRefReader
+from deeptutor.services.rag.pipelines.library_search.figures import (
     DISCIPLINE_FIGURE_ROUTES,
     resolve_discipline_route,
 )
-from deeptutor.services.rag.pipelines.cheap_first.final_sources import (
+from deeptutor.services.rag.pipelines.library_search.final_sources import (
     content_hash,
     dedup_by_content,
 )
-from deeptutor.services.rag.pipelines.cheap_first.lanes import (
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import FtsStorageError
+from deeptutor.services.rag.pipelines.library_search.lanes import (
     BookLanguageQueries,
     BookLanguageQueryWriter,
     FtsQueryExecutor,
@@ -44,14 +45,13 @@ from deeptutor.services.rag.pipelines.cheap_first.lanes import (
     LanguageLane,
     SourceLaneQueryWriter,
 )
-from deeptutor.services.rag.pipelines.cheap_first.language import (
+from deeptutor.services.rag.pipelines.library_search.language import (
     QueryText,
     SpanKind,
     SpanSplitter,
 )
-from deeptutor.services.rag.pipelines.cheap_first.position import parse_position
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import NEED_MORE_INTENTS
-from deeptutor.services.rag.pipelines.tm_fts.storage import FtsStorageError
+from deeptutor.services.rag.pipelines.library_search.position import parse_position
+from deeptutor.services.rag.pipelines.library_search.query_expander import NEED_MORE_INTENTS
 
 from .client import HybridUnavailable, shared_client
 from .config import HybridConfig
@@ -111,8 +111,8 @@ async def _all_held_contents(
 
 def _index_directory(kb_dir: Path) -> Path | None:
     version = latest_ready_provider_version(
-        kb_dir, "cheap_first"
-    ) or latest_published_tm_fts_version(kb_dir)
+        kb_dir, "library_search"
+    ) or latest_published_fulltext_index_version(kb_dir)
     return Path(str(version["storage_path"])) if version else None
 
 
@@ -421,7 +421,7 @@ async def search_kb(
     What they hold is returned apart under ``own``; ``sources`` are this library's.
     ``held_hashes`` are the texts of those ``exclude_chunk_ids`` that lie in no searched library.
     """
-    from deeptutor.services.rag.pipelines.cheap_first.pipeline import (
+    from deeptutor.services.rag.pipelines.library_search.pipeline import (
         _COVERAGE_ERRORS,
         _coverage_summary,
         _error_result,
@@ -431,9 +431,9 @@ async def search_kb(
     settings = HybridConfig.from_env()
     deadline = time.monotonic() + config.search_timeout_seconds
     kb_dir = resolve_kb_dir(pipeline.kb_base_dir, kb_name)
-    version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, "cheap_first")
+    version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, "library_search")
     if version is None:
-        version = await asyncio.to_thread(latest_published_tm_fts_version, kb_dir)
+        version = await asyncio.to_thread(latest_published_fulltext_index_version, kb_dir)
     directory = Path(str(version["storage_path"])) if version else None
     coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=directory)
     if directory is None or not can_search(coverage):
@@ -625,7 +625,7 @@ async def search_kb(
         record.n_secondary = sum(row.get("document_key") in secondary_keys for row in ranked)
     return {
         "query": query,
-        "provider": "cheap_first",
+        "provider": "library_search",
         "answer": content,
         "content": content,
         "sources": sources,

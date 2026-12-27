@@ -27,15 +27,15 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 )
 from deeptutor.adapters.tm_service.retrieval_search_v5_contract import RetrievalSearchV5Request
 from deeptutor.adapters.tm_service.retrieval_service import (
-    CheapFirstKbSearcher,
     KbProviderUnsupported,
     KbSearchPort,
+    LibrarySearchKbSearcher,
     TmRetrievalService,
 )
 from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.intent import RetrievalIntent
-from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
+from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackWebSearch,
     WebResult,
 )
@@ -55,16 +55,16 @@ def purpose_kb(
     for key in (
         "EXA_API_KEY",
         "TAVILY_API_KEY",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_URL",
-        "DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV",
-        "DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER",
+        "DEEPTUTOR_JEV_URL",
+        "DEEPTUTOR_JEV_API_KEY_ENV",
+        "DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER",
         "OPENROUTER_API_KEY",
         "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
     config = {
         "knowledge_bases": {
-            name: {"purpose": "textbook", "rag_provider": "cheap_first"}
+            name: {"purpose": "textbook", "rag_provider": "library_search"}
             for name in ("kb-a", "kb-b", "calculus")
         }
     }
@@ -88,7 +88,7 @@ def purpose_kb(
 class StubSearcher(KbSearchPort):
     def __init__(self, result: dict[str, Any] | None = None) -> None:
         self.result = result or {
-            "provider": "cheap_first",
+            "provider": "library_search",
             "sources": [{"chunk_id": "c1", "text": "Synthetic evidence.", "score": 0.8}],
             "retrieval": {
                 "degraded": False,
@@ -482,7 +482,7 @@ def test_empty_success_and_degraded_warnings_are_preserved(
         "warnings": ["judge_unavailable", "low_quality_evidence"],
         "qgate": {"status": "degraded"},
     }
-    searcher = StubSearcher({"provider": "cheap_first", "sources": [], "retrieval": retrieval})
+    searcher = StubSearcher({"provider": "library_search", "sources": [], "retrieval": retrieval})
 
     async def web_failed(*args, **kwargs):
         del args, kwargs
@@ -567,7 +567,7 @@ def test_retrieval_request_accepts_missing_intent() -> None:
 
 
 @pytest.mark.asyncio
-async def test_production_searcher_passes_intent_to_cheap_first(
+async def test_production_searcher_passes_intent_to_library_search(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -585,7 +585,7 @@ async def test_production_searcher_passes_intent_to_cheap_first(
 
         def _resolve_provider(self, kb_name: str) -> str:
             assert kb_name == "calculus"
-            return "cheap_first"
+            return "library_search"
 
         async def search(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
             calls.append({"query": query, "kb_name": kb_name, **kwargs})
@@ -595,7 +595,7 @@ async def test_production_searcher_passes_intent_to_cheap_first(
     monkeypatch.setattr(retrieval_service_module, "RAGService", FakeRagService)
     intent = RetrievalIntent(intent_id="proof", required_types=("证明",))
 
-    await CheapFirstKbSearcher().search(
+    await LibrarySearchKbSearcher().search(
         kb_name="calculus",
         query="show the proof",
         top_k=8,
@@ -615,7 +615,7 @@ async def test_production_searcher_passes_intent_to_cheap_first(
 
 
 @pytest.mark.asyncio
-async def test_production_searcher_rejects_non_cheap_first_provider(
+async def test_production_searcher_rejects_non_library_search_provider(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -632,12 +632,12 @@ async def test_production_searcher_rejects_non_cheap_first_provider(
 
         def _resolve_provider(self, kb_name: str) -> str:
             del kb_name
-            return "tm_fts"
+            return "kiwix"
 
     monkeypatch.setattr(retrieval_service_module, "resolve_for_rag", lambda name: resource)
     monkeypatch.setattr(retrieval_service_module, "RAGService", FakeRagService)
     with pytest.raises(KbProviderUnsupported):
-        await CheapFirstKbSearcher().search(
+        await LibrarySearchKbSearcher().search(
             kb_name="calculus",
             query="question",
             top_k=10,
@@ -645,7 +645,7 @@ async def test_production_searcher_rejects_non_cheap_first_provider(
         )
 
 
-def test_endpoint_maps_non_cheap_first_provider_to_conflict(
+def test_endpoint_maps_non_library_search_provider_to_conflict(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -662,12 +662,12 @@ def test_endpoint_maps_non_cheap_first_provider_to_conflict(
 
         def _resolve_provider(self, kb_name: str) -> str:
             del kb_name
-            return "tm_fts"
+            return "kiwix"
 
     monkeypatch.setattr(retrieval_service_module, "resolve_for_rag", lambda name: resource)
     monkeypatch.setattr(retrieval_service_module, "RAGService", FakeRagService)
 
-    response = _client(CheapFirstKbSearcher()).post(
+    response = _client(LibrarySearchKbSearcher()).post(
         ROUTE,
         headers=_headers(),
         json=_body(_ticket()),
@@ -690,7 +690,7 @@ def _failed_kb_result(trace: dict[str, Any] | None = None) -> dict[str, Any]:
     if trace is not None:
         retrieval["trace"] = trace
     return {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {"chunk_id": "low", "text": "Synthetic evidence.", "score": 0.1, "bm25_score": 9.0},
             {"chunk_id": "high", "text": "Synthetic evidence.", "score": 0.3, "bm25_score": 1.0},
@@ -713,9 +713,9 @@ def _reject_web(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_endpoint_strips_retrieval_trace_even_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_TRACE", "1")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_TRACE", "1")
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [{"chunk_id": "c1", "text": "Synthetic evidence.", "score": 0.8}],
         "retrieval": {
             "degraded": False,
@@ -733,7 +733,7 @@ def test_endpoint_strips_retrieval_trace_even_when_enabled(
 def test_service_trace_carries_degraded_level(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
 
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_TRACE", "1")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_TRACE", "1")
     _reject_web(monkeypatch)
     service = TmRetrievalService(
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW),
@@ -758,7 +758,7 @@ def test_service_trace_carries_degraded_level(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_degraded_payload_over_http_has_no_trace(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_TRACE", "1")
+    monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_TRACE", "1")
     _reject_web(monkeypatch)
     response = _client(StubSearcher(_failed_kb_result(trace={"lanes": []}))).post(
         ROUTE, headers=_headers(), json=_body(_ticket())
@@ -791,7 +791,7 @@ def test_web_judge_unavailable_still_degrades_to_kb(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize(("flag", "expected"), [("1", True), ("0", False), (None, False)])
-def test_cheap_first_searcher_opts_in_to_trace_only_with_flag(
+def test_library_search_searcher_opts_in_to_trace_only_with_flag(
     monkeypatch: pytest.MonkeyPatch,
     flag: str | None,
     expected: bool,
@@ -801,9 +801,9 @@ def test_cheap_first_searcher_opts_in_to_trace_only_with_flag(
     from deeptutor.services.rag import service as rag_service_module
 
     if flag is None:
-        monkeypatch.delenv("DEEPTUTOR_CHEAP_FIRST_TRACE", raising=False)
+        monkeypatch.delenv("DEEPTUTOR_LIBRARY_SEARCH_TRACE", raising=False)
     else:
-        monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_TRACE", flag)
+        monkeypatch.setenv("DEEPTUTOR_LIBRARY_SEARCH_TRACE", flag)
     seen: dict[str, Any] = {}
 
     async def fake_search(self: Any, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
@@ -813,9 +813,9 @@ def test_cheap_first_searcher_opts_in_to_trace_only_with_flag(
 
     monkeypatch.setattr(rag_service_module.RAGService, "search", fake_search)
     monkeypatch.setattr(
-        rag_service_module.RAGService, "_resolve_provider", lambda self, _name: "cheap_first"
+        rag_service_module.RAGService, "_resolve_provider", lambda self, _name: "library_search"
     )
-    asyncio.run(CheapFirstKbSearcher().search(kb_name="kb-a", query="q", top_k=3, intent=None))
+    asyncio.run(LibrarySearchKbSearcher().search(kb_name="kb-a", query="q", top_k=3, intent=None))
     assert seen["keep_retrieval_trace"] is expected
 
 
@@ -825,8 +825,8 @@ def test_cheap_first_searcher_opts_in_to_trace_only_with_flag(
 def _pipeline_result(tmp_path: Path, score: float) -> dict[str, Any]:
     import asyncio
 
-    from deeptutor.services.rag.pipelines.cheap_first.query_expander import ExpandedQueries
-    from tests.services.rag.test_cheap_first_pipeline import (
+    from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
+    from tests.services.rag.test_library_search_pipeline import (
         FakeExpander,
         FakeJudge,
         _build,
@@ -886,7 +886,7 @@ def test_an_all_fallback_pool_does_not_skip_web(monkeypatch: pytest.MonkeyPatch)
     import asyncio
 
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {
                 "chunk_id": "fb",
@@ -929,7 +929,7 @@ def test_a_fitting_row_still_skips_web_recall(monkeypatch: pytest.MonkeyPatch) -
     import asyncio
 
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {"chunk_id": "in", "text": "Synthetic evidence.", "score": 0.8, "bm25_score": 1.0}
         ],
@@ -955,7 +955,7 @@ def test_a_mixed_pool_counts_only_the_non_fallback_rows(monkeypatch: pytest.Monk
     import asyncio
 
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [
             {
                 "chunk_id": "fb",
@@ -1007,7 +1007,7 @@ def test_qgate_does_not_bypass_web_with_low_or_missing_score(monkeypatch, status
 
     monkeypatch.setattr(FallbackWebSearch, "search", rejected)
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [{"chunk_id": "c1", "text": "Synthetic evidence.", "score": score}],
         "retrieval": {"qgate": {"status": status}},
     }

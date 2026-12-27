@@ -18,9 +18,9 @@ import pytest
 
 from deeptutor.learning import fill_blank_jev
 from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
-from deeptutor.services.rag.pipelines.cheap_first import web_fallback
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.judge import JevJudge
+from deeptutor.services.rag.pipelines.library_search import web_fallback
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.judge import JevJudge
 
 GOLDEN_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "jev_golden"
 JEV_URL = "https://openrouter.ai/api/alpha/decisions"
@@ -30,8 +30,8 @@ ENV = {"OPENROUTER_API_KEY": JEV_KEY}
 CAPTURED: list[bytes] = []
 
 
-def _config() -> CheapFirstConfig:
-    return CheapFirstConfig(
+def _config() -> LibrarySearchConfig:
+    return LibrarySearchConfig(
         jev_url=JEV_URL,
         jev_model=JEV_MODEL,
         jev_api_key_env="OPENROUTER_API_KEY",
@@ -74,9 +74,9 @@ def _mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
         return real_client(*args, **kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", factory)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", JEV_URL)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", JEV_MODEL)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "OPENROUTER_API_KEY")
+    monkeypatch.setenv("DEEPTUTOR_JEV_URL", JEV_URL)
+    monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", JEV_MODEL)
+    monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "OPENROUTER_API_KEY")
     monkeypatch.setenv("OPENROUTER_API_KEY", JEV_KEY)
     CAPTURED.clear()
 

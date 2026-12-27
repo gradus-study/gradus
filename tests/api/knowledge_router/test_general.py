@@ -71,30 +71,28 @@ def test_rag_providers_lists_available_engines(monkeypatch) -> None:
     payload = response.json()
     by_id = {p["id"]: p for p in payload["providers"]}
     assert set(by_id) == {
-        "cheap_first",
+        "library_search",
         "lightrag-server",
         "ima",
         "weknora",
-        "tm_fts",
-        "cheap_first",
     }
-    # CheapFirst works out of the box.
-    assert by_id["cheap_first"]["requires_api_key"] is False
+    # LibrarySearch works out of the box.
+    assert by_id["library_search"]["requires_api_key"] is False
     # LightRAG Server is a thin HTTP client: always available, no API key gate
     # (the per-KB endpoint is configured at connect time).
     assert by_id["lightrag-server"]["requires_api_key"] is False
     assert by_id["lightrag-server"]["configured"] is True
     assert by_id["weknora"]["requires_api_key"] is True
     assert by_id["weknora"]["configured"] is True
-    assert by_id["cheap_first"]["requires_api_key"] is False
-    assert by_id["cheap_first"]["configured"] is True
+    assert by_id["library_search"]["requires_api_key"] is False
+    assert by_id["library_search"]["configured"] is True
     # IMA is a thin HTTPS client with no install, but it does need an account
     # credential pair — configured here by the patched account settings.
     assert by_id["ima"]["requires_api_key"] is True
     assert by_id["ima"]["configured"] is True
     # Mode-aware engines advertise their retrieval modes; vector engines don't.
     assert "mix" in by_id["lightrag-server"]["modes"]
-    assert not by_id["cheap_first"].get("modes")
+    assert not by_id["library_search"].get("modes")
     # IMA exposes a single retrieval call, so it advertises no modes.
     assert not by_id["ima"].get("modes")
 
@@ -120,7 +118,7 @@ def test_set_rag_provider_mode_persists_validates_and_reflects() -> None:
         )
         assert (
             client.put(
-                "/api/knowledge-bases/rag-providers/cheap_first/mode", json={"mode": "x"}
+                "/api/knowledge-bases/rag-providers/library_search/mode", json={"mode": "x"}
             ).status_code
             == 404
         )

@@ -1,4 +1,4 @@
-"""``retrieval.concept_coverage`` through the real cheap_first search path (offline).
+"""``retrieval.concept_coverage`` through the real library_search search path (offline).
 
 Reuses the frozen concept gate rig (loaded by path, read only).
 """
@@ -135,13 +135,13 @@ def test_inactive_plan_has_no_public_coverage(tmp_path: Path) -> None:
 
 def test_dense_material_aliases_and_multiple_concepts_are_counted_once():
     from deeptutor.services.rag.hybrid.recall import matched_concepts
-    from deeptutor.services.rag.pipelines.cheap_first.query_expander import ConceptPlan
+    from deeptutor.services.rag.pipelines.library_search.query_expander import ConceptPlan
 
     plan = ConceptPlan("used", ("线性相关", "维数"), {"线性相关": ("linear dependence",)})
     row = {"content": "LINEAR   dependence 与维数", "score": 0.8}
     row["_concepts"] = matched_concepts(plan, row)
     assert row["_concepts"] == ("线性相关", "维数")
-    assert C.CheapFirstPipeline._public_concept_coverage(plan, {}, [], [row]) == [
+    assert C.LibrarySearchPipeline._public_concept_coverage(plan, {}, [], [row]) == [
         {"concept": c, "qualified": 1, "returned": 1, "covered": True} for c in CONCEPTS
     ]
     assert matched_concepts(plan, {"content": "unrelated broad OR query hit"}) == ()
