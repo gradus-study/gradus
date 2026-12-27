@@ -16,9 +16,9 @@ from deeptutor.learning.course_matcher import CourseMatcher
 from deeptutor.learning.course_models import Course
 from deeptutor.learning.grader import Grader
 from deeptutor.learning.models import PendingQuestion
+from deeptutor.services.jev.client import JevClient
 from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
 from deeptutor.services.jev_thresholds import JevThresholds
-from deeptutor.services.rag.pipelines.library_search.jev_client import JevClient
 from deeptutor.services.rag.pipelines.library_search.prompt_pack import LibrarySearchPrompts
 from tests.learning.exercise_fakes import single_exercise_picker
 
