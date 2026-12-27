@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-
+// Reading position around PDF scroll and page boundaries.
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +12,8 @@ import type {
   ReaderViewMode,
 } from '@/lib/reader'
 
-import { ReaderScreen } from './ReaderScreen'
+import { ReaderScreen } from '../ReaderScreen'
+import { assertNoReaderWrites } from '@/tests/helpers/reader-mode-switch'
 
 // The file is fetched part by part before pdf.js sees it; `page-view.spec.tsx` covers that.
 vi.mock('@/page-view/pdf-file', () => ({
@@ -250,8 +251,7 @@ async function wheel(column: HTMLElement, by: number) {
   await settle()
 }
 function expectNothingWritten() {
-  expect(reported).toEqual([])
-  expect(saved).toEqual([])
+  assertNoReaderWrites(reported, saved)
 }
 
 beforeEach(() => {
@@ -319,170 +319,9 @@ afterEach(() => {
   resizers.clear()
 })
 
-describe('switching between the reflowed and the original view', () => {
-  it.each([
-    ['reflow', false],
-    ['reflow', true],
-    ['original', false],
-    ['original', true],
-  ] as const)('keeps the page when leaving %s (side panel: %s)', async (mode, compact) => {
-    await open({ page: 20, mode, compact })
-    await wheel(scroller(), heights.text * 0.4)
-    const before = reading()
-    expect(before.page).toBe('20')
-
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expect(reading().into).toBeCloseTo(before.into, 1)
-    expectNothingWritten()
-
-    // The pages before it turn out to have another shape than was reserved.
-    heights.image = page => (page < 20 ? 1300 : 1100)
-    heights.text = 820
-    await settle()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expectNothingWritten()
-
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expectNothingWritten()
-
-    // From here on the learner's own scrolling counts again.
-    await wheel(scroller(), 1500)
-    expect(Number(shownPage())).toBeGreaterThan(20)
-    expect(reported.at(-1)).toBe(shownPage())
-  })
-
-  it.each(['reflow', 'original'] as const)(
-    'keeps the last page, which cannot reach the top edge, when leaving %s',
-    async mode => {
-      heights.image = page => (page === PAGES ? 300 : 1000)
-      await open({ page: PAGES, mode })
-      heights.text = 300
-      await settle()
-      expect(shownPage()).toBe(String(PAGES))
-      await toggleMode()
-      await toggleMode()
-      expect(shownPage()).toBe(String(PAGES))
-      expectNothingWritten()
-    }
-  )
-
-  it('keeps the page when it is shown alone', async () => {
-    await open({ page: 20, layout: 'paged' })
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expectNothingWritten()
-  })
-
-  it('undoes the switch without leaving the page', async () => {
-    await open({ page: 20 })
-    await toggleMode()
-    await press(/^Undo$/)
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expectNothingWritten()
-  })
-
-  it('undoes the switch on the page the learner went on to', async () => {
-    await open({ page: 20 })
-    await toggleMode()
-    await wheel(scroller(), 3000)
-    const page = shownPage()
-    expect(Number(page)).toBeGreaterThan(21)
-    await press(/^Undo$/)
-    expect(shownPage()).toBe(page)
-    expect(reading().page).toBe(page)
-  })
-
-  it('keeps the page when the learner is still scrolling as the view changes', async () => {
-    await open({ page: 20 })
-    await wheel(scroller(), heights.text * 0.4)
-    // The wheel turns before the frame in which the new column is measured.
-    fireEvent.click(screen.getByRole('button', { name: /^Current: reflowed/ }))
-    fireEvent.wheel(scroller())
-    await settle()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expect(reading().into).toBeCloseTo(0.4, 1)
-    expectNothingWritten()
-  })
-})
+const PDF_BOOK = { page: 20, pdfUrl: '/book.pdf' }
 
 describe('switching the view of a PDF book', () => {
-  const PDF_BOOK = { page: 20, pdfUrl: '/book.pdf' }
-
-  it('keeps the page while the PDF is on its way and when it takes over', async () => {
-    let arrive = () => {}
-    pdf.opens = new Promise(resolve => (arrive = resolve))
-    await open(PDF_BOOK)
-    // Near the end of the page, the next one covers most of the view.
-    await wheel(scroller(), heights.text * 0.8)
-    expect(shownPage()).toBe('20')
-    reported.length = saved.length = 0
-
-    await toggleMode()
-    expect(scroller()).not.toBeNull()
-    expect(reading().page).toBe('20')
-    await act(async () => arrive())
-    await settle()
-    expect(scroller()).toBeNull()
-    expect(reading(surface()).page).toBe('20')
-    expect(shownPage()).toBe('20')
-    expectNothingWritten()
-
-    await toggleMode()
-    expect(reading().page).toBe('20')
-    expect(reading().into).toBeCloseTo(0.8, 1)
-    expect(shownPage()).toBe('20')
-    expectNothingWritten()
-  })
-
-  it.each(['opens', 'paints'] as const)('goes back to the text before the PDF %s', async step => {
-    pdf[step] = new Promise(() => {})
-    await open(PDF_BOOK)
-    await wheel(scroller(), heights.text * 0.3)
-    await toggleMode()
-    expect(scroller()).not.toBeNull()
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expect(reading().into).toBeCloseTo(0.3, 1)
-    expectNothingWritten()
-  })
-
-  it.each(['scroll', 'paged'] as const)(
-    'follows the learner in the PDF, and undoes the switch there (%s)',
-    async layout => {
-      await open({ ...PDF_BOOK, layout })
-      await toggleMode()
-      expect(scroller()).toBeNull()
-      expect(shownPage()).toBe('20')
-      expectNothingWritten()
-
-      await wheel(surface(), heights.pdf * 3)
-      expect(shownPage()).toBe('23')
-      expect(reported.at(-1)).toBe('23')
-      await press(/^Undo$/)
-      expect(shownPage()).toBe('23')
-      expect(reading().page).toBe('23')
-    }
-  )
-
-  it('counts a small move after the handoff', async () => {
-    await open(PDF_BOOK)
-    await wheel(scroller(), heights.text * 0.8)
-    await toggleMode()
-    expect(shownPage()).toBe('20')
-    await wheel(surface(), 10)
-    expect(shownPage()).toBe('21')
-  })
 
   it('goes back to the text at the top edge of the PDF, not at the page counted there', async () => {
     await open(PDF_BOOK)
@@ -573,51 +412,5 @@ describe('switching the view of a PDF book', () => {
     expect(shownPage()).toBe('20')
     expect(reading(surface()).page).toBe('20')
     expect(reading(surface()).into).toBeCloseTo(into, 1)
-  })
-
-  it('follows the page images of the next book after a PDF took over', async () => {
-    const show = await open({ ...PDF_BOOK, mode: 'original' })
-    expect(scroller()).toBeNull()
-
-    let arrive = () => {}
-    pdf.opens = new Promise(resolve => (arrive = resolve))
-    await show('next', 5)
-    expect(shownPage()).toBe('5')
-    await wheel(scroller(), 3000)
-    const page = shownPage()
-    expect(Number(page)).toBeGreaterThan(6)
-    await act(async () => arrive())
-    await settle()
-    expect(scroller()).toBeNull()
-    expect(reading(surface()).page).toBe(page)
-    expect(shownPage()).toBe(page)
-  })
-})
-
-describe('a PDF that is on screen from the start', () => {
-  it('follows the learner', async () => {
-    await open({ page: 5, pdfUrl: '/sent.pdf', file: true })
-    expect(shownPage()).toBe('5')
-    await wheel(surface(), heights.pdf * 3)
-    expect(shownPage()).toBe('8')
-    expect(reported.at(-1)).toBe('8')
-  })
-})
-
-describe('switching between scrolling and one page at a time', () => {
-  it.each(['reflow', 'original'] as const)('undoes it on the page being read (%s)', async mode => {
-    await open({ page: 20, mode, layout: 'paged' })
-    await toggleLayout()
-    expect(shownPage()).toBe('20')
-    expect(reading().page).toBe('20')
-    expectNothingWritten()
-    await wheel(scroller(), 2500)
-    const page = shownPage()
-    expect(Number(page)).toBeGreaterThan(21)
-    await press(/^Undo$/)
-    expect(shownPage()).toBe(page)
-    await toggleLayout()
-    expect(shownPage()).toBe(page)
-    expect(reading().page).toBe(page)
   })
 })
