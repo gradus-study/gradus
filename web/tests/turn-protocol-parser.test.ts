@@ -162,7 +162,7 @@ test("a version refusal is readable whatever version it carries", () => {
     message: "refresh",
     retryable: false,
   };
-  for (const protocol_version of ["7.0", "9.0"]) {
+  for (const protocol_version of ["8.0", "10.0"]) {
     assert.equal(parseTurnEvent({ ...refusal, protocol_version }).ok, true);
     const other = parseTurnEvent({
       ...refusal,

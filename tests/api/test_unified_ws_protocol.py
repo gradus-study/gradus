@@ -62,7 +62,7 @@ def test_ws_asks_an_outdated_page_to_refresh_in_a_frame_it_can_read(protocol_cli
     }
     with client.websocket_connect("/ws") as socket:
         # A page drops frames of any version but its own, so it gets its own back.
-        for version in ("6.0", "7.0"):
+        for version in ("7.0", "8.0"):
             socket.send_json({"type": "ping", "protocol_version": version})
             assert socket.receive_json() == {**refused, "protocol_version": version}
         # Nothing but a plain version number is repeated.
