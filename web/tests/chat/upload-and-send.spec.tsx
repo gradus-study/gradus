@@ -2,9 +2,10 @@
 // A file from the picker to the admitted message, and an answer that came too late: the real page,
 // composer, chat state and turn client over a stand-in for the network.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
+import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
 import { invalidateClientCache } from "@/lib/client-cache";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
@@ -115,10 +116,21 @@ const uploaded = (id: string) =>
     request.onloadend?.();
   });
 
+let chat: ReturnType<typeof useChatStateAdapter>;
+/** The page's own chat state, for what the page does without the composer. */
+function ChatState() {
+  const current = useChatStateAdapter();
+  useLayoutEffect(() => {
+    chat = current;
+  });
+  return null;
+}
+
 async function openPage() {
   const { container } = render(
     <AppShellTestProvider>
       <ChatStateAdapterProvider>
+        <ChatState />
         <ChatWorkspace />
       </ChatStateAdapterProvider>
     </AppShellTestProvider>,
@@ -268,6 +280,31 @@ it.each([
   expect(commands("start_turn")).toHaveLength(1);
 });
 
+it("puts a waiting message back without naming a size when its old-style file cannot be uploaded", async () => {
+  const { input, write } = await openPage();
+  await write("First");
+  await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+  await streamed("session", { session_id: "s1", turn_id: "t1" });
+  // A message kept by an older page holds its picture inline; it waits for the answer to end.
+  await act(async () => {
+    chat.queueMessage("Look", ["Look", [{
+      type: "file", filename: "old.png", mime_type: "image/png", base64: "AA==",
+    }]], false);
+  });
+  await streamed("done", {
+    status: "completed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+  });
+  await waitFor(() => expect(Request.all).toHaveLength(1));
+  await act(async () => {
+    const request = Request.all[0];
+    request.status = 500;
+    request.onload?.();
+    request.onloadend?.();
+  });
+  await waitFor(() => expect(composerText(input)).toBe("Look"));
+  expect(screen.queryByText(/the files of one message can be at most/)).toBeNull();
+});
+
 it.each([
   ["their size", "attachment_size_exceeded", [], /the files of one message can be at most/],
   ["a file that is gone", "attachment_unavailable", [{ upload_id: "u1" }], /no longer available.*photo\.png/],
@@ -279,7 +316,12 @@ it.each([
   await uploaded("u1");
   await write("Look");
   await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
-  await streamed("error", { turn_terminal: true, reason, status: "failed", attachments: refused });
+  // The server refuses the start as its protocol says, naming the files it could not take.
+  await receive({
+    protocol_version: "8.0", type: "protocol_error", error_code: reason,
+    message: "Files refused", retryable: false, session_id: "", turn_id: "",
+    metadata: { attachments: refused },
+  });
   await waitFor(() => expect(composerText(input)).toBe("Look"));
   expect(await screen.findByText(notice)).toBeInTheDocument();
   // Only the reason that applies is given.
