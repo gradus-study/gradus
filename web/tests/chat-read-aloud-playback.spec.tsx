@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";

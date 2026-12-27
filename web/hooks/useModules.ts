@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState, useCallback } from 'react'
 import { apiFetch, apiUrl } from '@/core/http/client'

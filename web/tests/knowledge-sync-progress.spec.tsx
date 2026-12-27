@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useKnowledgeBases } from "@/hooks/useKnowledgeBases";

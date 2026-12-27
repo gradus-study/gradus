@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rehypeDirAuto } from "@/core/answer/rehype-dir-auto";

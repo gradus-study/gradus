@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ChatMessageList } from '@/features/chat/messages'

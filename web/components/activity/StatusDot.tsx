@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import type { ActivityState } from "@/shared/ui/activity-state";
 

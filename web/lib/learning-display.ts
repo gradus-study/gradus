@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { recoveryPrincipal } from "@/core/account/recovery-principal";
 
 /** Server-authoritative learning typography. No browser persistence. */

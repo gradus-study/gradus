@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Turn-level timing for the chat status header.
  *

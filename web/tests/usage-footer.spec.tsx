@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from 'react'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { LLMOption, LLMOptionsResponse } from "@/lib/llm-options";
 import type { LLMSelection } from "@/core/turn/protocol";
 

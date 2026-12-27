@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /** Typed client for the /api/creations backend (create-mode drafts). */
 
 import { apiFetch, apiUrl } from "@/core/http/client";

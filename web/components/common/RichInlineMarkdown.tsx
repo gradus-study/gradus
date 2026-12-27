@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import "katex/dist/katex.min.css";
 import React, { useEffect, useState } from "react";

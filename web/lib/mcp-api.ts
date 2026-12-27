@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/core/http/client";
 
 export type McpTransport = "stdio" | "sse" | "streamableHttp";

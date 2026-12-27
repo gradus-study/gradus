@@ -77,11 +77,11 @@ def test_entrypoint_fail_fasts_on_unwritable_data_volume_without_root_app() -> N
 
 
 def test_frontend_api_is_url_agnostic_passthrough() -> None:
-    """web/lib/api.ts no longer carries a build-time API base or a placeholder
-    token; apiUrl/wsUrl are pass-throughs and the Next.js middleware
+    """web/core/http/client.ts no longer carries a build-time API base or a
+    placeholder token; apiUrl/wsUrl are pass-throughs and the Next.js middleware
     (web/proxy.ts) performs the forwarding at request time."""
     root = Path(__file__).resolve().parents[2]
-    api_ts = (root / "web" / "lib" / "api.ts").read_text(encoding="utf-8")
+    api_ts = (root / "web" / "core" / "http" / "client.ts").read_text(encoding="utf-8")
     assert "NEXT_PUBLIC_API_BASE_PLACEHOLDER" not in api_ts
     assert "process.env.NEXT_PUBLIC_API_BASE" not in api_ts
     proxy_ts = (root / "web" / "proxy.ts").read_text(encoding="utf-8")
