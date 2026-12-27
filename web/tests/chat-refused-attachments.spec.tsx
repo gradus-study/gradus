@@ -68,6 +68,7 @@ const refusal = (code: string, attachments?: unknown) => ({
   metadata: { reason: code, turn_terminal: true, status: 'failed', attachments },
 })
 const starts = () => fixture.sent.filter(item => item.type === 'start_turn')
+let mounted = false
 
 beforeEach(async () => {
   localStorage.clear()
@@ -85,9 +86,15 @@ beforeEach(async () => {
     messages: [message(1, 'user', null), message(2, 'assistant', 1)],
     preferences: {},
   }
-  page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
+  mounted = false
 })
-const open = () => act(async () => void (await page.current.loadSession('s1')))
+const open = () => {
+  if (!mounted) {
+    page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
+    mounted = true
+  }
+  return act(async () => void (await page.current.loadSession('s1')))
+}
 
 it('gives a refused message back with the files that can still be sent', async () => {
   await open()

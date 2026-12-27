@@ -98,7 +98,9 @@ it("keeps the complete stem and choices visible while hiding answer evidence", a
     </ul>
   );
   expect(screen.getByTestId("question-stem")).toHaveTextContent("What does node_2 read?");
-  expect(screen.getByText("The previous messages").closest("details")).toBeNull();
+  const previousMessages = screen.queryByText("The previous messages");
+  expect(previousMessages).not.toBeNull();
+  expect(previousMessages?.closest("details")).toBeNull();
   expect(screen.queryByText(/Your pick/)).not.toBeInTheDocument();
   expect(screen.getByText("Fields are merged.")).not.toBeVisible();
   expect(screen.getByRole("link", { name: "Original Session" })).toHaveAttribute(

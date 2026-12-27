@@ -53,9 +53,7 @@ describe("the Gradus reply row", () => {
 
       await user.click(copyBtn);
       expect(copy).toHaveBeenCalledWith("Answer one");
-      await waitFor(() =>
-        expect(reply.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
-      );
+      expect(await reply.findByRole("button", { name: "Copied" })).toBeInTheDocument();
       // Pointer click must not leave focus stranded on the button.
       expect(copyBtn).not.toHaveFocus();
       expect(document.body.querySelector('[role="tooltip"].fixed')).toBeNull();
@@ -127,9 +125,7 @@ describe("the Gradus reply row", () => {
       );
       const firstReply = within(first.container.querySelector('[data-chat-message-id="2"]') as HTMLElement);
       await user.click(firstReply.getByRole("button", { name: "Copy" }));
-      await waitFor(() =>
-        expect(firstReply.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
-      );
+      expect(await firstReply.findByRole("button", { name: "Copied" })).toBeInTheDocument();
       first.unmount();
 
       const second = render(

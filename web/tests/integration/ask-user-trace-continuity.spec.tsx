@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -143,9 +144,9 @@ describe("ask_user trace continuity", () => {
 
     // An explicitly collapsed trace must never hide the pending question.
     await user.click(toggle);
-    expect(
-      screen.getByText(`Which goal (q1)?`).closest(".opacity-0"),
-    ).toBeNull();
+    const pendingQuestion = screen.queryByText("Which goal (q1)?");
+    expect(pendingQuestion).not.toBeNull();
+    expect(pendingQuestion?.closest(".opacity-0")).toBeNull();
     await user.click(screen.getByRole("button", { name: /Continue learning/ }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(submit).toHaveBeenCalledWith(
@@ -160,7 +161,9 @@ describe("ask_user trace continuity", () => {
     expect(screen.getByText("Current topics").closest(".grid")).toBe(trace);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await user.click(toggle);
-    expect(screen.getByText(followup.trim()).closest(".opacity-0")).toBeNull();
+    const followupText = screen.queryByText(followup.trim());
+    expect(followupText).not.toBeNull();
+    expect(followupText?.closest(".opacity-0")).toBeNull();
     // Chat does not fold an answered exchange away, so the answer is on
     // screen without being asked for.
     expect(screen.getByText("Continue learning")).toBeVisible();
@@ -183,7 +186,9 @@ describe("ask_user trace continuity", () => {
       // Including after compaction: the asking is semantic, so a reloaded
       // turn still shows the step that produced the answers.
       expect(screen.getByText("Asking you").closest(".grid")).toBe(trace);
-      expect(screen.getByText(answer).closest(".grid")).toBeNull();
+      const answerText = screen.queryByText(answer);
+      expect(answerText).not.toBeNull();
+      expect(answerText?.closest(".grid")).toBeNull();
       expect(
         container.querySelectorAll('div.grid[class*="grid-template-rows"]'),
       ).toHaveLength(1);
@@ -220,7 +225,9 @@ describe("ask_user trace continuity", () => {
     const { rerender } = render(conversation(events, intro + followup, true));
     const trace = screen.getByText(intro.trim()).closest(".grid")!;
     expect(screen.getByTestId("ask-user-answers").closest(".grid")).toBe(trace);
-    expect(screen.getByText("Which goal (q2)?").closest(".grid")).toBeNull();
+    const pendingQuestion = screen.queryByText("Which goal (q2)?");
+    expect(pendingQuestion).not.toBeNull();
+    expect(pendingQuestion?.closest(".grid")).toBeNull();
 
     rerender(conversation([...events, resolved("q2")], intro + followup, true));
     const cards = screen.getAllByTestId("ask-user-answers");

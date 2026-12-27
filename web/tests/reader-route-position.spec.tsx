@@ -187,9 +187,7 @@ describe("the full-screen reader route", () => {
         userId="learner-1"
       />,
     );
-    await waitFor(() =>
-      expect(screen.getByTitle("Page 1 of 4")).toBeInTheDocument(),
-    );
+    expect(await screen.findByTitle("Page 1 of 4")).toBeInTheDocument();
 
     // New contents arrive with the page. The route page must still apply
     // instead of staying "already mirrored" against the incomplete TOC.

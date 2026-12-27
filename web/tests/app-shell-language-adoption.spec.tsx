@@ -73,8 +73,8 @@ it('adopts Chinese UI and Japanese output preferences from the server on a new b
 
   await waitFor(() => {
     expect(screen.getByTestId('language')).toHaveTextContent('zh')
-    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   })
+  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('zh')
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('ja')
 })
@@ -95,8 +95,8 @@ it("treats a configured account as authoritative over a stale browser choice", a
 
   await waitFor(() => {
     expect(screen.getByTestId('language')).toHaveTextContent('zh')
-    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   })
+  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('zh')
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('zh')
 })
@@ -131,8 +131,8 @@ describe('an authenticated account with no language preference', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('language')).toHaveTextContent(language)
-        expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
       })
+      expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
       await waitFor(() => expect(writes).toHaveLength(1))
       expect(writes[0]).toEqual({
         language,
@@ -192,8 +192,8 @@ it('shows the browser language on anonymous pages without writing account storag
 
   await waitFor(() => {
     expect(screen.getByTestId('language')).toHaveTextContent('zh')
-    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   })
+  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   expect(writes).toHaveLength(0)
   expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBeNull()
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBeNull()
@@ -220,8 +220,8 @@ it('does not rewrite a configured account choice', async () => {
 
   await waitFor(() => {
     expect(screen.getByTestId('language')).toHaveTextContent('en')
-    expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   })
+  expect(screen.getByTestId('language')).toHaveAttribute('data-ready', 'true')
   expect(writes).toHaveLength(0)
   expect(localStorage.getItem(RESPONSE_LANGUAGE_STORAGE_KEY)).toBe('ja')
 })

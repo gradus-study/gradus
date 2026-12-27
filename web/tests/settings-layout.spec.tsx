@@ -163,9 +163,9 @@ describe("desktop (>=1024px)", () => {
       "aria-selected",
       "true",
     );
-    expect(
-      screen.getByRole("tab", { name: "General" }).getAttribute("title"),
-    ).toBeNull();
+    const generalTab = screen.queryByRole("tab", { name: "General" });
+    expect(generalTab).not.toBeNull();
+    expect(generalTab?.getAttribute("title")).toBeNull();
     // Every tab shares the same column start; the Demo reading cap lives
     // inside the shared container so the title edge never moves.
     const pageContainer = container.querySelector("[data-page-container]");

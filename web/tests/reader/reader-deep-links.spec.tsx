@@ -69,9 +69,7 @@ describe("reader surface", () => {
       await within(nav).findByRole("button", { name: "铜锈与旧刻度" }),
     );
 
-    await waitFor(() =>
-      expect(screen.getByTitle("Page 4 of 5")).toBeInTheDocument(),
-    );
+    expect(await screen.findByTitle("Page 4 of 5")).toBeInTheDocument();
     expect(
       within(nav).getByRole("button", { name: "第二章　盐雾中的记录" }),
     ).toHaveAttribute("aria-current", "location");

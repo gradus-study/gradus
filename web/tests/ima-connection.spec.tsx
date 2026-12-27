@@ -62,7 +62,7 @@ function renderModal(onClose = vi.fn()) {
 
 it("clears IMA credentials when switching away from the IMA link source", async () => {
   renderModal();
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
+  expect(await screen.findByText("Client ID")).toBeInTheDocument();
 
   const { clientIdInput, apiKeyInput } = credentialInputs();
   fireEvent.change(clientIdInput, { target: { value: "demo-client" } });
@@ -74,7 +74,7 @@ it("clears IMA credentials when switching away from the IMA link source", async 
   expect(screen.queryByText("Client ID")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /IMA/i }));
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
+  expect(await screen.findByText("Client ID")).toBeInTheDocument();
   const refreshed = credentialInputs();
   expect(refreshed.clientIdInput).toHaveValue("");
   expect(refreshed.apiKeyInput).toHaveValue("");
@@ -83,7 +83,7 @@ it("clears IMA credentials when switching away from the IMA link source", async 
 it("clears IMA credentials when closing the modal", async () => {
   const onClose = vi.fn();
   renderModal(onClose);
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
+  expect(await screen.findByText("Client ID")).toBeInTheDocument();
 
   const { clientIdInput, apiKeyInput } = credentialInputs();
   fireEvent.change(clientIdInput, { target: { value: "demo-client" } });

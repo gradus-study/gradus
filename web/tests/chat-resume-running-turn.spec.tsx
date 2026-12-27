@@ -159,7 +159,7 @@ for (const capability of ["chat", "tm_mastery"] as const) {
     });
     expect(screen.getByTestId("streaming")).toHaveTextContent("true");
     // The reply is revealed progressively while it streams.
-    await waitFor(() => expect(screen.getByText(/A limit is a value\./)).toBeInTheDocument());
+    expect(await screen.findByText(/A limit is a value\./)).toBeInTheDocument();
     await act(async () => {
       fixture.emit?.({
         type: "done", source: "chat", stage: "responding", content: "", turn_id: "turn-live",
@@ -168,7 +168,7 @@ for (const capability of ["chat", "tm_mastery"] as const) {
       });
     });
     expect(screen.getByTestId("streaming")).toHaveTextContent("false");
-    await waitFor(() => expect(screen.getByText(/A limit is a value\./)).toBeInTheDocument());
+    expect(await screen.findByText(/A limit is a value\./)).toBeInTheDocument();
   });
 }
 

@@ -185,9 +185,7 @@ it("copies the chart source to the clipboard", async () => {
   try {
     render(<VisualizationViewer result={canvasResult()} />);
     fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
-    await waitFor(() =>
-      expect(screen.getByText("Copied")).toBeInTheDocument(),
-    );
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith("graph TD;A-->B");
   } finally {
     Reflect.deleteProperty(navigator, "clipboard");

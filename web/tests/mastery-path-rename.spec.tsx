@@ -102,9 +102,7 @@ describe('mastery topic page', () => {
     fireEvent.change(input, { target: { value: 'Linear Algebra' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Linear Algebra' })).toBeInTheDocument()
-    )
+    expect(await screen.findByRole('heading', { name: 'Linear Algebra' })).toBeInTheDocument()
     expect(fetcher.calls.some(call => call.method === 'PATCH')).toBe(true)
   })
 })

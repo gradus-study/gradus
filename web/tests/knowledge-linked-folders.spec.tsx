@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import KbLinkedFoldersSection from "@/components/knowledge/KbLinkedFoldersSection";
@@ -111,7 +112,7 @@ it("shows the no-change result after a manual sync", async () => {
     />,
   );
 
-  await waitFor(() => expect(screen.getByText("/notes")).toBeInTheDocument());
+  expect(await screen.findByText("/notes")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
 
   await waitFor(() =>
@@ -143,7 +144,7 @@ it("shows queued sync counts for new and modified files", async () => {
     />,
   );
 
-  await waitFor(() => expect(screen.getByText("/notes")).toBeInTheDocument());
+  expect(await screen.findByText("/notes")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
 
   expect(
@@ -191,7 +192,7 @@ it("validates the link modal and confirms unlinking", async () => {
     />,
   );
 
-  await waitFor(() => expect(screen.getByText("/notes")).toBeInTheDocument());
+  expect(await screen.findByText("/notes")).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "Link folder" })[0]);
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Link folder" }));
@@ -223,7 +224,7 @@ it("keeps linked-folder controls disabled for a read-only knowledge base", async
     />,
   );
 
-  await waitFor(() => expect(screen.getByText("/notes")).toBeInTheDocument());
+  expect(await screen.findByText("/notes")).toBeInTheDocument();
   expect(
     screen.getByText(
       "This knowledge base is read-only. Linked folders can be viewed but not changed.",

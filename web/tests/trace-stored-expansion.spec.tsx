@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -105,7 +106,7 @@ describe("opening a settled trace the preview dropped", () => {
     );
 
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByRole("status")).not.toBeNull();
+    expect(screen.getByRole("status")).not.toBeNull();
     expect(onTraceToggle).not.toHaveBeenCalled();
     expect(screen.queryByText(/Loading the full trace/)).not.toBeInTheDocument();
   });

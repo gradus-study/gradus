@@ -182,7 +182,7 @@ describe("reader original view fallbacks", () => {
           ).toBeNull(),
         );
         expect(container.querySelector("[data-reader-scroll]")).not.toBeNull();
-        expect(screen.queryByAltText("Page 1 of 20")).toBeInTheDocument();
+        expect(screen.getByAltText("Page 1 of 20")).toBeInTheDocument();
         expect(warn).toHaveBeenCalledWith(
           "[reader] The PDF was not ready after 30 s; keeping the page images",
         );

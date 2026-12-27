@@ -207,8 +207,6 @@ describe("course draft reference textbooks", () => {
     // Card summary also includes attached non-candidate file sources.
     api.fetchDraft.mockResolvedValueOnce(reloaded);
     render(<CourseDraftCard pathId="draft_books" revision={5} />);
-    await waitFor(() =>
-      expect(screen.getByText("1 sections · 3 textbooks · 1 knowledge bases")).toBeTruthy(),
-    );
+    expect(await screen.findByText("1 sections · 3 textbooks · 1 knowledge bases")).toBeTruthy();
   });
 });

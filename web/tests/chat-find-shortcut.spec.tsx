@@ -237,13 +237,13 @@ describe("chat find shortcut", () => {
       clientX: 10,
       clientY: 10,
     });
-    await waitFor(() => {
-      const keys = document.body.querySelector(
-        '[role="tooltip"].fixed kbd',
-      );
-      expect(keys).not.toBeNull();
-      expect(keys?.textContent).toMatch(/Ctrl|⌘/);
-      expect(keys?.textContent).toContain("F");
-    });
+    await waitFor(() =>
+      expect(
+        document.body.querySelector('[role="tooltip"].fixed kbd'),
+      ).not.toBeNull(),
+    );
+    const keys = document.body.querySelector('[role="tooltip"].fixed kbd');
+    expect(keys?.textContent).toMatch(/Ctrl|⌘/);
+    expect(keys?.textContent).toContain("F");
   });
 });

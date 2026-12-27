@@ -245,10 +245,8 @@ describe("CodexOAuthCard", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Sign in with Codex" }),
-      ).toBeTruthy(),
-    );
+    expect(
+        await screen.findByRole("button", { name: "Sign in with Codex" }),
+      ).toBeTruthy();
   });
 });

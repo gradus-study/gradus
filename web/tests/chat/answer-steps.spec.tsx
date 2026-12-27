@@ -13,6 +13,7 @@ initI18n("en");
 type Json = Record<string, unknown>;
 
 let chat: ReturnType<typeof useChatStateAdapter>;
+let mounted = false;
 
 function Page() {
   const current = useChatStateAdapter();
@@ -61,6 +62,10 @@ async function answerRequest(url: string, init?: RequestInit) {
 }
 
 const open = (id: string, messages: Json[], extra: Json = {}) => {
+  if (!mounted) {
+    render(<ChatStateAdapterProvider><Page /></ChatStateAdapterProvider>);
+    mounted = true;
+  }
   sessions[id] = {
     id, session_id: id, title: "", status: "completed", updated_at: 1, preferences: {}, messages,
     ...extra,
@@ -91,8 +96,7 @@ beforeEach(async () => {
   readSteps = () => page([did(1), did(2), did(3)]);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     answerRequest(String(input), init));
-  render(<ChatStateAdapterProvider><Page /></ChatStateAdapterProvider>);
-  await step(() => {});
+  mounted = false;
 });
 afterEach(() => void vi.unstubAllGlobals());
 

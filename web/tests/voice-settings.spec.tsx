@@ -277,13 +277,9 @@ it('switching model preserves an explicit voice without substituting a static vo
   })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   await waitFor(() => expect(capturedSettings!.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2'))
-  await waitFor(() =>
-    expect(
-      screen.getByText(
-        'This provider/model has no supported live voice lookup with this connection. You can enter a voice ID from your provider; no built-in voice list is used.'
-      )
+  expect(
+      await screen.findByText('This provider/model has no supported live voice lookup with this connection. You can enter a voice ID from your provider; no built-in voice list is used.')
     ).toBeTruthy()
-  )
   expect(screen.queryByRole('textbox', { name: 'Voice instructions' })).toBeNull()
   expect(capturedSettings!.catalog.services.tts.active_model_id).toBe('old')
 })
@@ -299,7 +295,7 @@ it('previews the unsaved model, exposes playback and discards the clip after edi
     target: { value: 'Hello there' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
-  await waitFor(() => expect(screen.getByLabelText('Generated voice preview')).toBeTruthy())
+  expect(await screen.findByLabelText('Generated voice preview')).toBeTruthy()
   const previewCall = fetchControl.calls.find(c => c.pathname === '/api/settings/voice/preview')!
   const body = previewCall.json() as {
     model_id: string

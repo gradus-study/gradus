@@ -85,14 +85,14 @@ describe("RichCodeBlock preferences", () => {
       "python",
     );
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(container.innerHTML).toMatch(
         /react-syntax-highlighter-line-number/,
-      );
-      expect(container.innerHTML).toMatch(
-        /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
-      );
-    });
+      ),
+    );
+    expect(container.innerHTML).toMatch(
+      /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
+    );
   });
 
   it("honors line-number and wrap preferences for plain text", async () => {
@@ -106,14 +106,14 @@ describe("RichCodeBlock preferences", () => {
       "text",
     );
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(container.innerHTML).toMatch(
         /react-syntax-highlighter-line-number/,
-      );
-      expect(container.innerHTML).toMatch(
-        /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
-      );
-    });
+      ),
+    );
+    expect(container.innerHTML).toMatch(
+      /<pre[^>]*style="[^"]*white-space:\s*pre-wrap[^"]*"/,
+    );
     expect(container.innerHTML).not.toMatch(/unknown language/i);
   });
 
@@ -146,14 +146,14 @@ describe("RichCodeBlock preferences", () => {
     });
     const { container } = renderCodeBlock("a".repeat(200), "javascript");
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(container.innerHTML).toMatch(
         /<pre[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
-      );
-      expect(container.innerHTML).toMatch(
-        /<code[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
-      );
-    });
+      ),
+    );
+    expect(container.innerHTML).toMatch(
+      /<code[^>]*style="[^"]*word-wrap:\s*break-word[^"]*"/,
+    );
   });
 
   it("does not let line-number flex wrappers defeat overflow wrapping", async () => {
@@ -362,12 +362,15 @@ describe("RichCodeBlock preferences", () => {
         const pre = container.querySelector(
           "pre.md-code-block__pre",
         ) as HTMLElement | null;
-        expect(pre).not.toBeNull();
         // 10 lines -> 2 digits -> minWidth 2.25em + paddingRight 1em = 3.25em beyond base 1rem padding.
-        expect(pre!.style.paddingLeft).toContain("3.25em");
-        expect(pre!.style.paddingLeft).toContain("1rem");
-        expect(pre!.style.paddingLeft).not.toContain("ch");
+        expect(pre?.style.paddingLeft).toContain("3.25em");
       });
+      const pre = container.querySelector(
+        "pre.md-code-block__pre",
+      ) as HTMLElement | null;
+      expect(pre).not.toBeNull();
+      expect(pre!.style.paddingLeft).not.toContain("ch");
+      expect(pre!.style.paddingLeft).toContain("1rem");
 
       act(() => {
         observerCallback?.(

@@ -64,6 +64,7 @@ let session: Json;
 /** Reading a conversation takes until this. */
 let read = Promise.resolve();
 let unmount: () => void;
+let mounted = false;
 
 function Page() {
   const current = useChatStateAdapter();
@@ -78,6 +79,17 @@ const answer = () => chat.state.messages.at(-1)!;
 const said = () => vi.mocked(notify).mock.calls;
 const error = (durationMs: number) => ({ tone: "error", durationMs });
 
+async function mountPage() {
+  if (mounted) return;
+  ({ unmount } = render(
+    <ChatStateAdapterProvider>
+      <Page />
+    </ChatStateAdapterProvider>,
+  ));
+  mounted = true;
+  await step(() => void chat.newSession());
+}
+
 const event = (seq: number, type: string, metadata: Json = {}, content = "") => ({
   type, source: "chat", stage: "", content, metadata,
   session_id: "s1", turn_id: "t1", seq, timestamp: seq,
@@ -85,6 +97,7 @@ const event = (seq: number, type: string, metadata: Json = {}, content = "") => 
 const ids = { user_message_id: 1, assistant_message_id: 2, parent_message_id: null };
 
 async function ask() {
+  await mountPage();
   await step(() => void chat.sendMessage("Why?"));
   await pass(200);
 }
@@ -117,12 +130,7 @@ beforeEach(async () => {
     await read;
     return Response.json(session);
   });
-  ({ unmount } = render(
-    <ChatStateAdapterProvider>
-      <Page />
-    </ChatStateAdapterProvider>,
-  ));
-  await step(() => void chat.newSession());
+  mounted = false;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -237,6 +245,7 @@ it("puts the reason into an answer that could not be asked for again", async () 
 });
 
 it("hands over the files of a message once the server has taken it", async () => {
+  await mountPage();
   // The file as this page uploaded it, before any conversation holds it.
   const unsent = "/files/uploads/up-1/content";
   const file = { type: "file", filename: "a.pdf", id: "up-1", upload: true };
@@ -286,8 +295,10 @@ const acknowledge = (accepted = true) =>
       turn_id: "t1", accepted,
     });
   });
-const signIn = (user: string) =>
-  step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: user }));
+const signIn = async (user: string) => {
+  await mountPage();
+  await step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: user }));
+};
 
 it("offers a waiting message to the turn that runs, and takes it back when withdrawn", async () => {
   await beginAnswer();
@@ -352,6 +363,7 @@ it("does not reply when no turn waits for it", async () => {
 });
 
 it("sends nothing when a file of the message cannot be uploaded", async () => {
+  await mountPage();
   const damaged = { type: "file", filename: "a.pdf", base64: "%" };
   let taken: unknown;
   await step(async () => void (taken = await chat.sendMessage("Why?", [damaged])));

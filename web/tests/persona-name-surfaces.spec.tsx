@@ -70,9 +70,7 @@ it("names the current voice in the composer tray, not its id", async () => {
   const onChange = vi.fn();
   render(<AnswerModeMenu placement="down" persona={{ value: mine.name, onChange }} />);
 
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: /错题陪练/ })).toBeInTheDocument(),
-  );
+  expect(await screen.findByRole("button", { name: /错题陪练/ })).toBeInTheDocument();
   expect(screen.queryByText("persona-1a2b3c4d5e")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /Preferences/ }));

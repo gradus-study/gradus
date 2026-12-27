@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -45,8 +46,8 @@ describe("AppShellProvider code-block hydration", () => {
     const preferences = screen.getByLabelText("code block preferences");
     await waitFor(() => {
       expect(preferences).toHaveAttribute("data-theme", "dracula");
-      expect(preferences).toHaveAttribute("data-show-line-numbers", "true");
-      expect(preferences).toHaveAttribute("data-wrap-long-lines", "true");
     });
+    expect(preferences).toHaveAttribute("data-wrap-long-lines", "true");
+    expect(preferences).toHaveAttribute("data-show-line-numbers", "true");
   });
 });

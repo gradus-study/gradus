@@ -212,9 +212,7 @@ describe("reader surface", () => {
 
     // The contents landed naming page one, and the learner turned the page in
     // that same tick. The stale route must not pull the reader back.
-    await waitFor(() =>
-      expect(screen.getByTitle("Page 2 of 5")).toBeInTheDocument(),
-    );
+    expect(await screen.findByTitle("Page 2 of 5")).toBeInTheDocument();
     expect(
       await screen.findByRole("heading", { name: "夜航记录" }),
     ).toBeInTheDocument();

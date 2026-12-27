@@ -128,7 +128,7 @@ it('preserves typing during a save and sends it with the acknowledged revision',
     content: 'Later **Markdown**',
     expected_revision: 2,
   })
-  await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy())
+  expect(await screen.findByText('Saved')).toBeTruthy()
   expect(composerText(editor)).toBe('Later **Markdown**')
   expect(browserStorage.readRaw('local', draftKey)).toBeNull()
 })

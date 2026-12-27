@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ChatMessageList } from '@/features/chat/messages'
@@ -114,6 +115,8 @@ describe('mastery teaching beside a question', () => {
     })
     render(conversation([...events, event('done', { status: 'completed' })], false))
     expect(screen.getByText(teaching).closest('.opacity-0')).not.toBeNull()
-    expect(screen.getByText('Which chapter should I check?').closest('.opacity-0')).toBeNull()
+    const pendingQuestion = screen.queryByText('Which chapter should I check?')
+    expect(pendingQuestion).not.toBeNull()
+    expect(pendingQuestion?.closest('.opacity-0')).toBeNull()
   })
 })

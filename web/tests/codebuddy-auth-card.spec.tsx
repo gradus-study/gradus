@@ -99,11 +99,9 @@ describe("CodeBuddyAuthCard", () => {
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     });
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Sign in with CodeBuddy" }),
-      ).toBeTruthy(),
-    );
+    expect(
+        await screen.findByRole("button", { name: "Sign in with CodeBuddy" }),
+      ).toBeTruthy();
     expect(
       calls.some(
         (c) =>

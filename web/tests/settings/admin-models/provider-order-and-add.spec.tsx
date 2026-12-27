@@ -150,9 +150,7 @@ it("keeps the advanced panel collapsed and saves service overrides immediately i
 
   fireEvent.click(screen.getByRole("button", { name: "Restore auto" }));
   await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(2));
-  await waitFor(() =>
-    expect(screen.getByText("Detected from built-in adapters")).toBeTruthy(),
-  );
+  expect(await screen.findByText("Detected from built-in adapters")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Restore auto" })).toBeNull();
   expect(
     within(services).getByRole("button", { name: "Text-to-Speech" }),
