@@ -134,7 +134,6 @@ class FigureAssetProbe:
             self._kb_base(kb_home),
             str(self.args.kb_name),
         )
-        raw = kb_dir / "raw"
         counts = self._source_counts(
             kb_dir=kb_dir,
             cache_root=self._cache_root(kb_home, self.args.cache_root),

@@ -55,18 +55,6 @@ vi.mock("next/dynamic", async () => {
   };
 });
 
-vi.mock("@/components/Geogebra", async () => {
-  const React = await import("react");
-  return {
-    default: (props: { title?: string }) =>
-      React.createElement(
-        "div",
-        { "data-testid": "geogebra-stub" },
-        props.title ?? "",
-      ),
-  };
-});
-
 // The Mermaid child debounces renders by 600ms; fake timers let tests step
 // past it deterministically.
 const MERMAID_DEBOUNCE_MS = 700;
@@ -543,28 +531,53 @@ it("shows a fallback when the plugin renderer entry url is missing", () => {
 });
 
 it("delegates the geogebra renderer to the geogebra component", async () => {
-  render(
-    <VisualizationViewer
-      result={canvasResult({
-        render_type: "geogebra",
-        renderer: {
-          id: "geogebra",
-          version: "1.0.0",
-          target: "native",
-          native_renderer: "geogebra",
-          entry_url: "",
+  // GeoGebra's own script is the boundary: a stand-in applet records the
+  // commands the real component feeds it, then reports itself loaded.
+  const evaluated: string[] = [];
+  let injectedInto: HTMLElement | null = null;
+  class Applet {
+    constructor(private readonly params: { appletOnLoad: (api: unknown) => void }) {}
+    inject(containerId: string) {
+      injectedInto = document.getElementById(containerId);
+      this.params.appletOnLoad({
+        evalCommand: (command: string) => {
+          evaluated.push(command);
+          return true;
         },
-        presentation: {
-          title: "Parabola",
-          description: "",
-          alt_text: "",
-          aspect_ratio: "",
-        },
-      })}
-    />,
-  );
-  expect(await screen.findByTestId("geogebra-stub")).toBeInTheDocument();
-  expect(screen.getByText("Parabola")).toBeInTheDocument();
+      });
+    }
+  }
+  vi.stubGlobal("GGBApplet", Applet);
+  try {
+    render(
+      <VisualizationViewer
+        result={canvasResult({
+          render_type: "geogebra",
+          renderer: {
+            id: "geogebra",
+            version: "1.0.0",
+            target: "native",
+            native_renderer: "geogebra",
+            entry_url: "",
+          },
+          code: { language: "geogebra", content: "A=(1,2)\n# the second point\nB=(3,4)" },
+          presentation: {
+            title: "Parabola",
+            description: "",
+            alt_text: "",
+            aspect_ratio: "",
+          },
+        })}
+      />,
+    );
+    expect(await screen.findByText("Parabola")).toBeInTheDocument();
+    await waitFor(() => expect(evaluated).toEqual(["A=(1,2)", "B=(3,4)"]));
+    expect(injectedInto).not.toBeNull();
+    expect(injectedInto!.isConnected).toBe(true);
+    expect(screen.queryByText("Loading GeoGebra...")).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("renders an unknown native renderer as an explicit error", () => {

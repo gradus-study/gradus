@@ -4,8 +4,8 @@
 test_tm_bridge, reused by the contract and review-fix tests) are importable by module name.
 """
 
-import sys
 from pathlib import Path
+import sys
 
 _TESTS = Path(__file__).resolve().parent
 for _p in (str(_TESTS.parent), str(_TESTS.parent / "plugin"), str(_TESTS / "support"), str(_TESTS / "integration")):

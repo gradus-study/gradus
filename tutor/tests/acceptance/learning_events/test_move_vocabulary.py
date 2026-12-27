@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 
-import learning_harness as L
 from contracts_helpers import CONTRACTS, load_schema
+import learning_harness as L
+
 from tm.services.move_engine import PRODUCTION_MOVES
-from tm.services.moves import (MOVE_SUBTYPES, MOVE_VOCAB_VERSIONS, MOVE_VOCAB_VERSION, MOVES,
-                               MOVES_D44_V1)
+from tm.services.moves import (
+    MOVE_SUBTYPES,
+    MOVE_VOCAB_VERSION,
+    MOVE_VOCAB_VERSIONS,
+    MOVES,
+    MOVES_D44_V1,
+)
 
 EXAMPLE = CONTRACTS / "examples" / "tm.learning_event.v3" / "event.move_executed.json"
 

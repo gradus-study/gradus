@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Convert BibTeX source into readable Markdown for retrieval."""
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _NAME_SEPARATOR_RE = re.compile(r"\s+and\s+", re.IGNORECASE)
 _NAME_PART_SEPARATOR_RE = re.compile(r",")
 
-_DELIMITERS = {"{": "}", "(": ")"}
 _METADATA_ENTRY_TYPES = {"comment", "string", "preamble"}
 _DISPLAY_FIELDS = (
     "author",
@@ -224,7 +224,6 @@ def _read_fields(body: str) -> dict[str, str]:
 def _scan_entry(text: str, match: re.Match[str]) -> tuple[_Entry | None, int] | None:
     entry_type = match.group(1).lower()
     opener = match.group(2)
-    closer = _DELIMITERS[opener]
     index = match.end()
     brace_depth = 1 if opener == "{" else 0
     paren_depth = 1 if opener == "(" else 0

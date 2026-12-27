@@ -6,9 +6,9 @@ This directory is outside ``tests/`` because each gate has its own conftest; CI 
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 import socket
 import sys
-from pathlib import Path
 
 import pytest
 

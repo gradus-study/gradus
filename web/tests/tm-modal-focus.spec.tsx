@@ -33,25 +33,6 @@ beforeEach(async () => {
 });
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock("@/components/space/learning/useCourseCreation", () => ({
-  COURSE_NAME_LIMIT: 80,
-  useCourseCreation: () => ({
-    name: "",
-    setName: vi.fn(),
-    discipline: "",
-    setDiscipline: vi.fn(),
-    disciplineSub: "",
-    setDisciplineSub: vi.fn(),
-    goal: "",
-    setGoal: vi.fn(),
-    busy: false,
-    error: null,
-    existingCourse: null,
-    ready: false,
-    submit: vi.fn(),
-  }),
-  useCoursePlanningHandoff: () => vi.fn(),
-}));
 
 initI18n("en");
 

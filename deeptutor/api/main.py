@@ -312,6 +312,17 @@ async def _application_lifespan(app: FastAPI):
         opening_indexes = OpeningIndexes.of(app)
         opening_indexes.listen()
 
+    # The first search of a library need not wait for its dense index; nothing waits for this.
+    dense_preload = None
+    if module_enabled("knowledge"):
+        try:
+            from deeptutor.access.knowledge import admin_kb_base_dir
+            from deeptutor.services.rag.hybrid import preload
+
+            dense_preload = preload.start(admin_kb_base_dir())
+        except Exception as e:
+            logger.warning(f"Dense index preload failed to start: {e}")
+
     from deeptutor.modules.services import module_service_callbacks
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
@@ -384,6 +395,8 @@ async def _application_lifespan(app: FastAPI):
             logger.warning(f"Book catalog prebuild failed to stop: {e}")
     if opening_indexes is not None:
         await opening_indexes.stop()
+    if dense_preload is not None:
+        await dense_preload.stop()
 
     if ocr_ticker_started:
         try:

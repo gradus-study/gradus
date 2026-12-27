@@ -10,7 +10,7 @@
 
 - **按上下文分块推进**：每个清理 PR 只改一个上下文（遵守 `scripts/checks/context_scope.py`）；清理完一项后在同一 PR 中将对应 `状态` 改为 `已完成`（或删掉已清理条目），并同步删除伴随死测试、文档链接与 `pyproject.toml` 中的失效 `ignore_imports` 条目。
 - **区分“静态死代码”与“待退场上游子系统”**：表 1–3 为静态扫描确认不可达或纯转发垫片，可直接按表删除或内联；表 4 为未接入 CI/构建的迁移与离线脚本，须先确认历史迁移或阶段评估已结束；表 5 为仍挂在路由或模块清单中的上游 DeepTutor 子系统，涉及产品边界或存量数据清理（见[怎么协作、怎么做决定](rules/working-together.md)），动手前须经对应上下文维护者或项目负责人确认。
-- **动态加载排除保护**：附录 E 列出经核实通过子进程、`importlib`、包 `__init__.py` 懒导出或 `web/probe/` 引用的模块，清理时切勿误删。
+- **动态加载排除保护**：子进程、`importlib`、包 `__init__.py` 懒导出等静态引用查不到的入口登记在[入口清单](../scripts/checks/entrypoints.toml)，清理时切勿误删。
 
 ## 全仓死代码基线概览
 
@@ -237,18 +237,6 @@
   - 一次性默认配置与本地辅助：`scripts/ensure_create_library_default.py`（69L）、`scripts/checks/local_diff_coverage.sh`（71L）、`scripts/checks/session_storage.py`（263L）
 - **前端与讲解离线脚本（`SCR-04`，3 文件）**：`web/scripts/bench-presentation.mjs`（50L）、`web/scripts/contrast_report.mjs`（92L）、`tutor/scripts/survey/quote_check.py`（194L）
 
-### 附录 E：已核实存在动态加载 / 构建依赖的排除清单（切勿误删）
+### 附录 E：静态引用查不到、但业务在用的入口
 
-1. **子进程与沙箱入口**：
-   - `deeptutor/learning/fill_blank_worker.py`（90L）：由 `deeptutor/learning/fill_blank.py` 以子进程启动。
-   - `tutor/plugin/tm/services/calculation/{worker,sandbox,divergence,evaluate,sampling}.py`（共 1,970L）：由 `tutor/plugin/tm/services/calculation/runner.py` 通过子进程及 Linux 沙箱拉起，不经静态 `import` 链。
-2. **自定义动态模块加载与包 `__init__.py` 懒导出**：
-   - `tutor/plugin/tm/services/blueprint.py`（393L）：由 `tutor/plugin/tm/services/academic_contracts.py` 通过 `PluginModules.load("blueprint.py", ...)` 动态加载并供 `tutor/service/tm_service/contracts.py` 生成与校验 `tm.blueprint.v2.json`。
-   - `deeptutor/capabilities/registry.py`（222L）、`deeptutor/learning/mastery.py`（40L）、`deeptutor/runtime/agentic/{loop,labeled_step,labels}.py`（1,326L）、`deeptutor/services/config/{test_runner,context_window_detection}.py`（771L）：经各自所在包 `__init__.py` 的 `__getattr__` 懒导出并由运行时实际调用。
-3. **跨路由鉴权/存储复用与契约导出依赖**：
-   - `deeptutor/api/routers/ocr_admin.py`（53L）与 `deeptutor/api/routers/render_storage.py`（150L）：未在 `manifests/*.json` 直接注册路由，但被 `ocr_credentials.py`、`ocr_engines.py` 与 `workspace.py` 导入用作共享鉴权与存储辅助。
-   - `deeptutor/api/contracts/export.py`（121L）与 `deeptutor/adapters/tm_service/session_source_v2_contract.py`（71L）：由 `scripts/export_frontend_contracts.py` 与 `scripts/export_contracts.py` 在契约导出与一致性检查中调用。
-4. **前端战略共享核心、原型与构建期依赖**：
-   - `web/core/*` 与 `web/probe/*`：`web/core/` 为新旧界面共享逻辑核心，其中部分模块（如 `web/core/account/account.ts`、`web/core/conversations/list.ts`、`web/core/turn/chat.ts`、`web/core/turn/conversation.ts` 等）当前主要服务 `web/probe/` Vue 原型或正处于架构迁移期，不可作为死代码清理。
-   - `web/lib/brand-slugs.ts`（53L）：在构建期由 `web/scripts/build-brand-icons.mts` 读取以生成 `web/lib/brand-icons.generated.ts`。
-   - `web/app/presentation-demo/page.tsx`（8L）：开发态排版演示页面，生产态返回 `notFound()`。
+已搬到机器能读的[入口清单](../scripts/checks/entrypoints.toml)，每条写明类别和真实调用方，清理前先查它。原来列在这里的 `deeptutor/learning/mastery.py` 没有搬：业务代码不调它，只有测试在调，按死代码处理。

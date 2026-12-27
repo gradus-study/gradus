@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import OfficePdfPreview from "@/components/chat/preview/previewers/OfficePdfPreview";
@@ -7,13 +8,6 @@ const fixture = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: fixture.apiFetch }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
-}));
-vi.mock("@/components/chat/preview/previewers/PdfPreview", () => ({
-  default: ({ url, filename }: { url: string; filename: string }) => (
-    <div data-testid="pdf-preview" data-url={url}>
-      {filename}
-    </div>
-  ),
 }));
 
 const originalCreateObjectURL = Object.getOwnPropertyDescriptor(
@@ -81,8 +75,9 @@ it("requests a served Office file by local URL in its source workspace and shows
     />,
   );
 
-  expect(await screen.findByTestId("pdf-preview")).toHaveAttribute(
-    "data-url",
+  // The browser's own PDF viewer shows the converted file.
+  expect(await screen.findByTitle("report.docx")).toHaveAttribute(
+    "src",
     "blob:http://localhost/converted.pdf",
   );
   expect(screen.queryByText("Original preview")).not.toBeInTheDocument();
@@ -124,7 +119,10 @@ it.each([
     />,
   );
 
-  expect(await screen.findByTestId("pdf-preview")).toHaveTextContent("slides.pptx");
+  expect(await screen.findByTitle("slides.pptx")).toHaveAttribute(
+    "src",
+    "blob:http://localhost/converted.pdf",
+  );
   expect(fixture.apiFetch).toHaveBeenCalledWith(source, {
     signal: expect.any(AbortSignal),
   });
@@ -153,6 +151,6 @@ it("keeps the original renderer when PDF conversion fails", async () => {
   );
 
   expect(await screen.findByText("Original preview")).toBeInTheDocument();
-  expect(screen.queryByTestId("pdf-preview")).not.toBeInTheDocument();
+  expect(screen.queryByTitle("slides.pptx")).not.toBeInTheDocument();
   expect(createObjectURL).not.toHaveBeenCalled();
 });

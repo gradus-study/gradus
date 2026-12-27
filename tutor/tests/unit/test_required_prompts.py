@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 import shutil
 import sys
-from pathlib import Path
-
-import pytest
 
 from prompt_layout import PromptLayout
-
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugin"

@@ -16,12 +16,12 @@ No model calls, network access or valve reads happen here.
 
 from __future__ import annotations
 
-import os
-import re
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
+import os
+import re
 from typing import Any, ClassVar, Dict, List, Optional
+import unicodedata
 
 from ..infra.prompt_registry import PromptRegistry
 

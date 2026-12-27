@@ -7,9 +7,9 @@ checked in one place. The logs carry only counts and sizes, because points repea
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 import logging
-from collections.abc import Mapping
 from typing import Any, List, Optional
 
 from pydantic import ValidationError

@@ -3,12 +3,24 @@
 import json
 import pathlib
 
-import pytest
 from plans import assumption, claim, filling, handed_over, item, line, outline, teaching_plan
+import pytest
 
-from tm.services.teaching_plan import (FILL_SCHEMA, OUTLINE_SCHEMA, Given, NoteLine, TurnPlan,
-                                       citation_problems, citations, cited_materials, fill_plan, format_problems,
-                                       plan_listing, read_plan, salvage)
+from tm.services.teaching_plan import (
+    FILL_SCHEMA,
+    OUTLINE_SCHEMA,
+    Given,
+    NoteLine,
+    TurnPlan,
+    citation_problems,
+    citations,
+    cited_materials,
+    fill_plan,
+    format_problems,
+    plan_listing,
+    read_plan,
+    salvage,
+)
 
 SAMPLE = json.loads((pathlib.Path(__file__).parents[1] / "fixtures/teaching_plans/laplace-sigma.json")
                     .read_text(encoding="utf-8"))

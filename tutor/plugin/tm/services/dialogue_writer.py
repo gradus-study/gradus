@@ -24,17 +24,34 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from html import escape
 import re
 import time
-from html import escape
-from typing import Any, Callable, Dict, FrozenSet, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
+from tm.services import turn_outcome, writer_truncation
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.dialogue_attachments import NO_WORDS, AttachmentSet, refuses_pictures, without_pictures
-from tm.services import turn_outcome, writer_truncation
+from tm.services.dialogue_attachments import (
+    NO_WORDS,
+    AttachmentSet,
+    refuses_pictures,
+    without_pictures,
+)
 from tm.services.notation import NotationConvention
 from tm.services.teaching_plan import NONE_MARK, PlanItem, TurnPlan, cited_materials
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient

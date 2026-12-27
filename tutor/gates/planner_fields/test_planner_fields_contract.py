@@ -9,9 +9,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -106,9 +106,9 @@ def v6_body(case: Any, *, deeptutor: Any = None, style_card: Any = None) -> dict
 
 
 def post(case: Any, body: dict) -> Any:
-    from service.tm_service.app import create_app
-
     import test_tm_service as svc
+
+    from service.tm_service.app import create_app
 
     app = create_app(case._config(), retrieval=case._retrieval())
     with TestClient(app) as client:
