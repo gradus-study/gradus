@@ -1,4 +1,3 @@
-// Modified by the Gradus project, 2026.
 // Citation clicks record whether panel handling permits the browser's default navigation.
 import { fireEvent } from "@testing-library/react";
 import { useEffect } from "react";
