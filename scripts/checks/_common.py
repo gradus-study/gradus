@@ -78,3 +78,36 @@ def body_from_event(event_path: str | None) -> str:
     if not isinstance(body, str):
         raise ValueError(f"{event_path}：body 格式错误；请提供 GitHub PR 事件文件。")
     return body.replace("\r\n", "\n")
+
+
+def without_script_comments(source: str) -> str:
+    """JavaScript or TypeScript with its comments left out and its strings kept.
+
+    Regular expression literals are not recognised; a `//` inside one ends the line early.
+    """
+    out: list[str] = []
+    index, quote = 0, ""
+    while index < len(source):
+        char = source[index]
+        if quote:
+            out.append(char)
+            if char == "\\" and index + 1 < len(source):
+                out.append(source[index + 1])
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+            out.append(char)
+        elif source.startswith("//", index):
+            end = source.find("\n", index)
+            index = len(source) if end == -1 else end
+            continue
+        elif source.startswith("/*", index):
+            end = source.find("*/", index + 2)
+            index = len(source) if end == -1 else end + 2
+            continue
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
