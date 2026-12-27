@@ -234,8 +234,9 @@ describe("grouped mastery assessment", () => {
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />;
     const { rerender } = render(conversation([partial]));
-    expect(screen.getByRole("textbox")).toBeEnabled();
-    await user.type(screen.getByRole("textbox"), "Keep this after rejection");
+    const textbox = await screen.findByRole("textbox");
+    expect(textbox).toBeEnabled();
+    await user.type(textbox, "Keep this after rejection");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     const rejection = { ...event({ mastery_answer_rejected: { question_id: "group-1" } }),
       turn_id: "retry-turn", seq: 2 };

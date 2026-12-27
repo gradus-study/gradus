@@ -2,6 +2,7 @@
 import { createRef, useRef, useState, type RefObject } from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -37,6 +38,10 @@ import { installBrowserDatabase } from "@/tests/helpers/browser-database";
 import { leaveDraftStore } from "@/tests/helpers/draft-store";
 
 initI18n("en");
+
+vi.mock("@/components/activity/ActivityOrb", () => ({
+  ActivityOrb: () => null,
+}));
 
 // Controllable matchMedia so real `useDevice()` switches between mobile and desktop.
 const viewport = { isMobile: false };
@@ -266,6 +271,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  cleanup();
   await leaveDraftStore();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

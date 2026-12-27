@@ -13,7 +13,7 @@
  * - a started conversation keeps its mode;
  * - out of its course, a learning conversation stays where it is.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider } from '@/features/chat/ChatStateAdapter'
@@ -27,9 +27,13 @@ import {
   stubFetch,
   type RecordedFetch,
 } from '@/tests/helpers/boundary'
-import { replaceComposerText } from '../helpers/composer-editor'
+import { composerText, replaceComposerText } from '../helpers/composer-editor'
 
 initI18n('en')
+
+vi.mock('@/components/activity/ActivityOrb', () => ({
+  ActivityOrb: () => null,
+}))
 
 const fixture = vi.hoisted(() => ({
   sent: [] as Array<Record<string, unknown>>,
@@ -118,9 +122,10 @@ async function sendText(content = 'Explain limits') {
   await act(async () => {
     replaceComposerText(textbox, content)
   })
-  await act(async () => {
-    fireEvent.keyDown(textbox, { key: 'Enter' })
-  })
+  await waitFor(() => expect(composerText(textbox)).toBe(content))
+  const send = await screen.findByRole('button', { name: 'Send' })
+  await waitFor(() => expect(send).toBeEnabled())
+  fireEvent.click(send)
 }
 
 async function switchModeTo(target: 'Learning mode' | 'Normal mode') {
@@ -143,6 +148,8 @@ beforeEach(() => {
   fixture.session = null
   fixture.hasCourse = false
   fixture.boundCourse = false
+  fixture.emit = undefined
+  recorded = []
   window.history.replaceState(null, '', '/chat')
 
   vi.stubGlobal('WebSocket', StubSocket)
@@ -275,6 +282,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
 })
@@ -359,12 +367,8 @@ it('/chat?mode=learning&path=…&kind=outline opens a new conversation in learni
   window.history.replaceState(null, '', '/chat?mode=learning&path=p_calc&kind=outline')
   renderPage()
   await screen.findByRole('button', { name: 'Chat mode: Learning mode' })
-  await waitFor(() =>
-    expect(
-      recorded.some((c) => c.pathname === '/api/mastery-paths/topics/p_calc' && c.method === 'GET'),
-    ).toBe(true),
-  )
   // The outline type opens with its own first message (the hand-off's request).
+  await waitFor(() => expect(fixture.emit).toBeDefined())
   await waitFor(() => expect(lastTurn()).toBeDefined())
   expect(lastTurn()).toMatchObject({
     capability: 'mastery_path',

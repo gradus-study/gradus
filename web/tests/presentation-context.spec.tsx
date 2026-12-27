@@ -41,15 +41,17 @@ describe('TM presentation boundary', () => {
       }
     )
 
-    it('strips generated artifact annotations from presentation messages', () => {
+    it('strips generated artifact annotations from presentation messages', async () => {
       const content = '<think>内部推理</think>\n正文\n[Generated artifacts: result.png]'
       const { container } = render(
         <TutorPresentationProvider capability="tm_mastery" turnContent={content}>
           <AssistantResponse content={content} />
         </TutorPresentationProvider>
       )
-      expect(container.querySelector('details')).toHaveTextContent('内部推理')
-      expect(container.querySelector(bodySelector)?.textContent).toBe('正文')
+      await waitFor(() => {
+        expect(container.querySelector('details')).toHaveTextContent('内部推理')
+        expect(container.querySelector(bodySelector)?.textContent).toBe('正文')
+      })
       expect(container).not.toHaveTextContent('Generated artifacts')
     })
 
