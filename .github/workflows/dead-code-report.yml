@@ -41,10 +41,23 @@ jobs:
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
         working-directory: web
+      - name: Find the previous report
+        run: |
+          previous="$(gh run list --workflow dead-code-report.yml --limit 10 --json databaseId --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber)) | .databaseId' | head -n1)"
+          if [ -n "$previous" ]; then
+            gh run download "$previous" --name dead-code-report --dir "$RUNNER_TEMP/previous-report" || true
+          fi
       - name: Write the report
-        run: python scripts/checks/dead_code_report.py --output dead-code-report.md --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          python scripts/checks/dead_code_report.py --output dead-code-report.md --summary "$GITHUB_STEP_SUMMARY"
+          python scripts/checks/flaky_report.py \
+            --output flaky-report.md \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --previous-report "$RUNNER_TEMP/previous-report/flaky-report.md"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dead-code-report
-          path: dead-code-report.md
+          path: |
+            dead-code-report.md
+            flaky-report.md
           retention-days: 90

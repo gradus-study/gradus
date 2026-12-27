@@ -298,6 +298,14 @@ jobs:
       - name: Skipped tests
         if: always()
         run: python scripts/checks/run_summary.py "Backend tests, part ${{ matrix.shard }}" "$RUNNER_TEMP"/backend*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-backend-${{ strategy.job-index }}-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save Python coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -365,6 +373,14 @@ jobs:
         if: always()
         working-directory: .
         run: python scripts/checks/run_summary.py "Tutor tests" "$RUNNER_TEMP"/tutor*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-tutor-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tutor*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save tutor coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -425,6 +441,14 @@ jobs:
         if: always()
         working-directory: .
         run: python3 scripts/checks/run_summary.py "Node tests" "$RUNNER_TEMP/node.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-web-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/node.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save web Node coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -472,6 +496,14 @@ jobs:
         if: always()
         working-directory: .
         run: python3 scripts/checks/run_summary.py "Unit tests (vitest), part ${{ matrix.shard }}" "$RUNNER_TEMP/vitest.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-web-unit-${{ strategy.job-index }}-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vitest.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save web coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -499,12 +531,21 @@ jobs:
       - name: Tests and coverage
         env:
           COVERAGE_DIR: ${{ runner.temp }}
+          JUNIT_OUTPUT: ${{ runner.temp }}/chat-engine.xml
         run: |
           if [ "$DIFF_COVERAGE" = true ]; then
             npm run test:coverage
           else
-            npm test
+            npm run test:junit
           fi
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-chat-engine-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chat-engine.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save chat-engine coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -592,6 +633,14 @@ jobs:
         run: >-
           python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-engine.xml"
           "$RUNNER_TEMP/runtime-redis.xml" "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-runtime-integration-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runtime-*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save Python coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -637,6 +686,14 @@ jobs:
         run: >-
           python3 scripts/checks/run_summary.py "Security guard tests" "$RUNNER_TEMP/guard.xml"
           --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-security-guard-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guard.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save Python coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -692,6 +749,14 @@ jobs:
       - name: What did not run, and what needed a retry
         if: always()
         run: python scripts/checks/run_summary.py "Browser tests" "$RUNNER_TEMP/browser/results.json" --browser-tests web/tests >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f436fa02 # v4.6.2
+        with:
+          name: test-results-browser-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/browser/results.json
+          if-no-files-found: warn
+          retention-days: 14
       # Sessions and the password are taken out by tests/e2e/clean_artifacts.py. The program logs stay here.
       - name: Screenshots and traces of failures
         if: always()
