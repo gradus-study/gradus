@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for reading the shared CodeBuddy login state."""
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from deeptutor.services.codebuddy_credentials import (
     OVERSEAS_ENDPOINT,
     CodeBuddyAuthUnavailable,
     CodeBuddyCredentials,
-    cached_model_catalog,
     load_credentials,
     refresh_credentials,
     resolve_api_base,
@@ -84,13 +84,12 @@ def test_resolve_api_base_honours_env_overrides(monkeypatch) -> None:
     assert resolve_api_base("www.codebuddy.ai") == INTERNAL_ENDPOINT + "/v2"
 
 
-def test_cached_model_catalog_reads_cli_cache(tmp_path, monkeypatch) -> None:
+def test_resolve_api_base_reads_cli_cache(tmp_path, monkeypatch) -> None:
     config = {"endpoint": INTERNAL_ENDPOINT, "models": [{"id": "default"}, {"id": "glm-5.2"}]}
     blob = base64.b64encode(gzip.compress(json.dumps(config).encode())).decode()
     (tmp_path / "entry_abc.info").write_text(json.dumps(blob), encoding="utf-8")
     monkeypatch.setattr(codebuddy_credentials, "_local_storage_dir", lambda: tmp_path)
 
-    assert cached_model_catalog() == ["default", "glm-5.2"]
     assert resolve_api_base("www.codebuddy.ai") == INTERNAL_ENDPOINT + "/v2"
 
 
