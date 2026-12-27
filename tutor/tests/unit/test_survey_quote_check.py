@@ -1,8 +1,8 @@
 """Unit tests for scripts/survey/quote_check.py."""
 import json
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "survey" / "quote_check.py"
 

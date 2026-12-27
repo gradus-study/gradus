@@ -7,8 +7,8 @@ import pathlib
 import threading
 import time
 
-import pytest
 from plans import claim
+import pytest
 
 from tm.services import plan_claims as pc
 from tm.services.calculation.types import Evidence, Result

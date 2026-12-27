@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
-import math
-import os
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
+import json
+import math
+import os
+from pathlib import Path
+import re
 from typing import Any
 from urllib.parse import urlsplit
-from functools import lru_cache
-from pathlib import Path
 
 import httpx
-import json
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+
 from tm.host.ports import BridgeError, BridgeFatalError, BridgeRetrievalPort
 from tm.services.discipline import DisciplineVerdict
+from tm.services.search_contract import SEARCH_SCHEMA_VERSION, validate_search
 from tm.services.source_identity import MaterialKind
 from tm.services.turn_model import (
     AboutMeResponse,
@@ -26,7 +28,6 @@ from tm.services.turn_model import (
     SessionSourceRequest,
     SessionSourceResponse,
 )
-from tm.services.search_contract import SEARCH_SCHEMA_VERSION, validate_search
 
 from .schemas import TurnRequest
 

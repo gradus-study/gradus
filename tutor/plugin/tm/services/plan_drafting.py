@@ -13,16 +13,28 @@ student is waiting for an answer.
 
 from __future__ import annotations
 
+from collections import Counter
 import re
 import time
-from collections import Counter
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from .dialogue_focus import FIELD as FOCUS_FIELD
 from .note_language import is_english
 from .plan_claims import ClaimRunner
-from .teaching_plan import (NONE_MARK, SUBMIT_FIELD, Given, PlanItem, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
-                            plan_listing, read_plan, salvage)
+from .teaching_plan import (
+    NONE_MARK,
+    SUBMIT_FIELD,
+    Given,
+    PlanItem,
+    Problem,
+    TurnPlan,
+    citation_problems,
+    fill_plan,
+    format_problems,
+    plan_listing,
+    read_plan,
+    salvage,
+)
 
 OUTLINE = "write_outline"
 FILL = "fill_plan"

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import re
 import json
 from pathlib import Path
+import re
+
+from prompt_layout import PromptLayout
 
 from plugin.tm.services.move_engine import PRODUCTION_MOVES
 from plugin.tm.services.moves import MOVE_VOCAB_VERSIONS, MOVES, MOVES_D44_V1
-from prompt_layout import PromptLayout
 from service.tm_service.contracts import LearningEvent
 
 ROOT = Path(__file__).resolve().parents[2]

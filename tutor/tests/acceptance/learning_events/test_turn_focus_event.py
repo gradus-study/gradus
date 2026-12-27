@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-
 import course_harness as H
 import dialogue_tool_protocol
 import learning_harness as L
 import pytest
+
 import teaching_pipe
 from tm.services.moves import MOVE_VOCAB_VERSION
 

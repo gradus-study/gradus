@@ -15,9 +15,9 @@ only when the test calls ``advance``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import selectors
 import time
-from collections.abc import Coroutine
 from types import ModuleType
 from typing import Any, TypeVar
 from unittest import mock

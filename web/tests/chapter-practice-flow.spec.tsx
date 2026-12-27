@@ -11,11 +11,15 @@ import { ChapterPractice } from "@/components/learning/practice/ChapterPractice"
 import { initI18n } from "@/i18n/init";
 import type { MapModule } from "@/lib/learning-api";
 import { listNotebookEntries, type NotebookEntryListResponse } from "@/lib/notebook-api";
+import { getPracticeQuestion, type PracticeQuestion } from "@/lib/practice-api";
 import { readPracticeCount } from "@/lib/practice-count";
 
+// Only the two HTTP clients are stand-ins; the practice session is real and
+// opens the card the chapter picked.
 vi.mock("@/lib/notebook-api", () => ({ listNotebookEntries: vi.fn() }));
-vi.mock("@/components/learning/practice/PracticeSession", () => ({
-  PracticeSession: ({ ids }: { ids: number[] }) => <div>Session {ids.join(",")}</div>,
+vi.mock("@/lib/practice-api", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/practice-api")>()),
+  getPracticeQuestion: vi.fn(),
 }));
 
 initI18n("en");
@@ -39,9 +43,29 @@ function page(items: [number, number][]) {
   } as unknown as NotebookEntryListResponse;
 }
 
+function question(id: number): PracticeQuestion {
+  return {
+    entry: {
+      id,
+      question: `Question ${id}`,
+      question_type: "short_answer",
+      options: {},
+      correct_answer: "",
+      explanation: "",
+    },
+    state: { version: 1, review_count: 0, is_mistake: false, due_at: null },
+  } as unknown as PracticeQuestion;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getPracticeQuestion).mockImplementation(async id => question(id));
 });
+
+async function expectSessionOn(id: number) {
+  expect(await screen.findByText(`Question ${id}`)).toBeVisible();
+  expect(screen.getByText("1 remaining")).toBeVisible();
+}
 
 it("runs chapter → count → practice with the remembered default of five", async () => {
   vi.mocked(listNotebookEntries).mockResolvedValue(page([[7, 10]]));
@@ -50,7 +74,7 @@ it("runs chapter → count → practice with the remembered default of five", as
   const dialog = await screen.findByRole("dialog", { name: "Algebra" });
   expect(within(dialog).getByRole("radio", { name: "5" })).toHaveAttribute("aria-checked", "true");
   fireEvent.click(within(dialog).getByRole("button", { name: "Start practice" }));
-  expect(await screen.findByText("Session 7")).toBeVisible();
+  await expectSessionOn(7);
   expect(readPracticeCount("chapter")).toBe(5);
   expect(readPracticeCount("free")).toBe(5);
 });
@@ -81,7 +105,7 @@ it("practises the surviving knowledge point when another read fails", async () =
   render(<ChapterPractice pathId="path-1" modules={[chapter("m1", "Algebra", ["kp-a", "kp-b"])]} />);
   fireEvent.click(screen.getByRole("button", { name: /Algebra/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Start practice" }));
-  expect(await screen.findByText("Session 9")).toBeVisible();
+  await expectSessionOn(9);
 });
 
 it("shows a translated error, never the raw transport message, when every read fails", async () => {
@@ -122,5 +146,5 @@ it("marks the loading row busy with screen-reader text and starts only once", as
   await act(async () => {
     finish(page([[7, 10]]));
   });
-  expect(await screen.findByText("Session 7")).toBeVisible();
+  await expectSessionOn(7);
 });

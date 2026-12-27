@@ -7,9 +7,9 @@ never sees them.
 from __future__ import annotations
 
 import dataclasses
+from html import escape
 import logging
 import re
-from html import escape
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .citation_marks import number_brackets

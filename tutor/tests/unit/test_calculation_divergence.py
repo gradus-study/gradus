@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 
+import pytest
+
 from plugin.tm.services.calculation import (
     InvalidProblem,
     maxima,
@@ -16,7 +18,6 @@ from plugin.tm.services.calculation.sampling import MAX_END_CASES, end_cases, nu
 from plugin.tm.services.calculation.syntax import bounds, engine_order, validate
 from plugin.tm.services.calculation.types import Evidence
 from plugin.tm.services.calculation.worker import symbolic
-import pytest
 
 MAXIMA = os.environ.get("CALC_TEST_MAXIMA", shutil.which("maxima") or "/nonexistent/maxima")
 HOLDS, FAILS, OPEN = "成立", "不成立", "无法判断"

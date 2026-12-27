@@ -6,12 +6,12 @@ Fakes only (no network, no model). The rows are built from the real renderer's n
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import sys
-import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
+import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 for p in (ROOT, ROOT / "plugin"):

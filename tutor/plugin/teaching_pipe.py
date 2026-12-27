@@ -18,24 +18,23 @@ description: >
 
 """
 
+import asyncio
+import contextvars
+import json
+import logging
 import os
 import re
-import json
 import time
-import contextvars
-import asyncio
-import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, AsyncGenerator
+from typing import Any, AsyncGenerator, Dict, List, Mapping, Optional, Tuple
 
 from pydantic import BaseModel, Field
-from tm.services.discipline import retrieval_scope
 
+from tm.services.discipline import retrieval_scope
 
 log = logging.getLogger("teaching_manifold")
 # `tm` 是普通包：`plugin/` 在 sys.path 上（service 的 app.py 与测试的 conftest 各加一次），
 #   只有这一条 import 路径，包内同名类只有一份（`BridgeError` 等可直接按类型匹配）。
 import tm  # noqa: E402
-
 from tm.host.ports import BridgeFatalError  # noqa: E402
 from tm.infra.prompt_registry import PromptRegistry  # noqa: E402
 

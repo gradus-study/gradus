@@ -13,6 +13,7 @@ import { TopicCourseStep } from "@/components/space/learning/TopicCourseStep";
 import { ChatMessageList } from "@/features/chat/messages";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { initI18n } from "@/i18n/init";
+import { writeStoredUiLayout } from "@/lib/ui-layout";
 
 const api = vi.hoisted(() => ({
   listCourses: vi.fn(),
@@ -29,9 +30,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
 }));
 vi.mock("@/lib/course-api", () => api);
-// These cover the classic and modern header entry; the Gradus course chip has
-// its own tests (tests/tm-chat-course-chip.spec.tsx).
-vi.mock("@/hooks/useUiLayout", () => ({ useUiLayout: () => "classic" }));
 
 initI18n("zh");
 
@@ -46,6 +44,9 @@ const BINDING = {
 };
 
 beforeEach(() => {
+  // These cover the classic and modern header entry; the Gradus course chip has
+  // its own tests (tests/tm-chat-course-chip.spec.tsx).
+  writeStoredUiLayout("classic");
   api.listCourses.mockResolvedValue({ courses: [COURSE] });
 });
 

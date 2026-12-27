@@ -1,6 +1,8 @@
 """Learning-event payload whitelist regressions."""
 from types import SimpleNamespace
+
 from service.tm_service.learning import LearningEventRelay
+
 
 def _relay() -> LearningEventRelay:
     turn = SimpleNamespace(session_id="s", turn_id="t",

@@ -13,6 +13,15 @@
 `p._select_discipline = ...`），实例属性会遮蔽桩，抓成局部变量就拿不到补丁。
 """
 
+from . import (
+    citation_sources,
+    dialogue_attachments,
+    dialogue_turn,
+    moves,
+    presentation,
+    turn_outcome,
+    turn_points,
+)
 from .bridge import (
     BridgeOutcome,
     BridgeRetrievalFlow,
@@ -23,15 +32,18 @@ from .bridge import (
 from .contract import ContractBuilder
 from .course_source import DeepTutorCourse, ServiceCourseSource
 from .discipline import DisciplineResolver, DisciplineVerdict
+from .learning_moves import LearningMoveEmitter
+from .notation import (
+    NotationConvention,
+    NotationEntry,
+    NotationSelector,
+    NotationTable,
+    NotationVariant,
+)
 from .practice import MasterySnapshotView, PracticeCardPlanner
 from .required_prompts import RequiredPrompts, RequiredPromptsMissing
-from . import turn_outcome
-from .learning_moves import LearningMoveEmitter
-from .turn_focus import TurnFocus
-from .notation import NotationConvention, NotationEntry, NotationSelector, NotationTable, NotationVariant
-from . import citation_sources, moves
-from . import dialogue_attachments, dialogue_turn, presentation, turn_points
 from .retrieval_types import IntentSpec
+from .turn_focus import TurnFocus
 
 __all__ = ["DisciplineResolver", "DisciplineVerdict",
            "ContractBuilder",

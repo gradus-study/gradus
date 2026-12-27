@@ -6,9 +6,9 @@ before assembly for table parsing, and after assembly for the emitted body.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import html
 import re
-from collections.abc import Callable
 
 from .math_delimiters import normalize_double_delimiters, open_math_delimiters
 
@@ -280,8 +280,10 @@ def normalize(text: str, *, headings: bool = True) -> str:
             line = re.sub(_INLINE_MATH, lambda m: re.sub(
                 r"(?<!\\)\|", lambda p: r"\vert " if p.end() < len(m[0]) and m[0][p.end()].isalpha() else r"\vert", m[0]), line)
         lines[i] = line.rstrip(" \t")
+    def cells(line):
+        return re.split(r"(?<!\\)\|", line.strip().strip("|"))
+
     for i in range(1, len(lines)):
-        cells = lambda line: re.split(r"(?<!\\)\|", line.strip().strip("|"))
         specs = cells(lines[i])
         if "|" not in lines[i] or not all(re.fullmatch(r"\s*:?-+:?\s*", cell) for cell in specs):
             continue
