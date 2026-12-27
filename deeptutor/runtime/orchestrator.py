@@ -22,7 +22,7 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.events.event_bus import Event, EventType, get_event_bus
 from deeptutor.runtime.registry.capability_registry import get_capability_registry
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
-from deeptutor.runtime.stream_bus import StreamBus, register_bus, unregister_bus
+from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.prompt.lookup import prompt_text
 from deeptutor.services.prompt.manager import get_prompt_manager
 from deeptutor.services.public_errors import error_text
@@ -146,8 +146,6 @@ class ChatOrchestrator:
 
         bus = StreamBus()
         _turn_id = str(context.metadata.get("turn_id") or "")
-        if _turn_id:
-            register_bus(_turn_id, bus)
 
         async def _run() -> None:
             from deeptutor.services.llm.metrics import TurnUsage, current_usage
@@ -247,8 +245,6 @@ class ChatOrchestrator:
                 if usage_token is not None:
                     current_usage.reset(usage_token)
                 await bus.close()
-                if _turn_id:
-                    unregister_bus(_turn_id)
 
         stream = bus.subscribe()
         task = asyncio.create_task(_run())
@@ -291,9 +287,3 @@ class ChatOrchestrator:
 
     def list_capabilities(self) -> list[str]:
         return self._cap_registry.list_capabilities()
-
-    def get_capability_manifests(self) -> list[dict[str, Any]]:
-        return self._cap_registry.get_manifests()
-
-    def get_tool_schemas(self, names: list[str] | None = None) -> list[dict[str, Any]]:
-        return self._tool_registry.build_openai_schemas(names)

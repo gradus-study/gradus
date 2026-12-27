@@ -2,10 +2,11 @@
 // PDF document fidelity, rendering readiness and print-dialog lifecycle.
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
 import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 import type { ReplyTurn } from "@/features/ui-layout/tm/chat/message-export";
-import { PrintedPage, ReplyPdfExporter, ReplyStage } from "@/features/ui-layout/tm/chat/reply-pdf";
+import { PrintedPage, ReplyStage } from "@/features/ui-layout/tm/chat/reply-pdf";
 import { initI18n } from "@/i18n/init";
 import { AppShellTestProvider } from "@/tests/helpers/boundary";
 import { diagram } from "@/tests/helpers/tm-reply-support";
@@ -53,17 +54,25 @@ describe("export as PDF", () => {
   });
 
   /**
-   * jsdom gives an iframe its own Window, so the dialog is intercepted at the
-   * exporter's single print call rather than on the parent's window.print. The
-   * document is captured at that moment: what it holds then is what prints.
+   * jsdom gives an iframe its own Window, so the dialog is caught on the print
+   * frame's window as the frame is added. The document is captured at the
+   * moment of printing: what it holds then is what prints.
    */
   const watchDialog = () => {
     const printed: Document[] = [];
-    const dialog = vi
-      .spyOn(ReplyPdfExporter.prototype as unknown as { openPrintDialog(win: Window): void }, "openPrintDialog")
-      .mockImplementation((win: Window) => {
-        printed.push(win.document);
-      });
+    const dialog = vi.fn((win: Window) => {
+      printed.push(win.document);
+    });
+    const watcher = new MutationObserver((changes) => {
+      for (const change of changes) {
+        change.addedNodes.forEach((node) => {
+          const win = node instanceof HTMLIFrameElement ? node.contentWindow : null;
+          if (win) win.print = () => dialog(win);
+        });
+      }
+    });
+    watcher.observe(document.body, { childList: true });
+    onTestFinished(() => watcher.disconnect());
     vi.spyOn(window, "print").mockImplementation(() => undefined);
     return { dialog, printed };
   };
@@ -342,5 +351,27 @@ describe("export as PDF", () => {
     await stage.settled();
 
     expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+  });
+
+  it("keeps waiting while a code block's highlighter has not loaded yet", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<div data-md-figure="code"></div>';
+    const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
+
+    const started = Date.now();
+    await stage.settled();
+
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+  });
+
+  it("marks a one-line code block as a figure before its highlighter arrives", async () => {
+    // A slow highlighter chunk used to print a one-line block as nothing:
+    // without the mark, the wait above never knew it was coming.
+    const { container } = renderInShell(
+      <RichMarkdownRenderer content={"```ts\nconst x = 1;\n```"} enableCode />,
+    );
+    const figure = container.querySelector('[data-md-figure="code"]');
+    expect(figure).not.toBeNull();
+    await waitFor(() => expect(figure!.querySelector(".md-code-block pre code")).toHaveTextContent("const x = 1;"));
   });
 });

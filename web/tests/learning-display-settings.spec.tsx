@@ -9,7 +9,7 @@ import { UiSettingsProvider } from '@/features/settings/store/UiSettingsProvider
 import Appearance from '@/features/settings/sections/AppearanceSettingsSection'
 import { LEARNING_DISPLAY_APPLIED } from '@/lib/learning-display'
 import { THEME_STORAGE_KEY } from '@/lib/theme'
-import { recoveryPrincipal, updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { recoveryPrincipal, updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import {
   AppShellTestProvider,
   jsonResponse,

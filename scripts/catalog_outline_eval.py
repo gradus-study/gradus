@@ -34,8 +34,10 @@ from typing import Any
 import unicodedata
 
 from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version
-from deeptutor.services.rag.pipelines.library_search import tree_fallback
-from deeptutor.services.rag.pipelines.library_search.tree_fallback import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
+    _CATALOG_RULE_VERSION,
+    TreeCatalogBuilder,
+)
 from deeptutor.utils import pdf_backend
 
 
@@ -415,7 +417,7 @@ class CatalogOutlineEval:
             "label": self.label,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "kb_raw": str(self.kb_raw),
-            "rule_version": tree_fallback._CATALOG_RULE_VERSION,
+            "rule_version": _CATALOG_RULE_VERSION,
             "pdfs_scanned": scanned,
             "documents_with_plausible_outline": len(scores),
             "seconds": round(time.monotonic() - started, 2),

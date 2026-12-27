@@ -1,4 +1,5 @@
-import { requestJson } from "@/shared/api/client";
+// Modified by the Gradus project, 2026.
+import { requestJson } from "@/core/http/client";
 import { parseRuntimeStatus, type RuntimeStatusModel } from "./model";
 
 export const RUNTIME_STATUS_PATH = "/api/system/runtime";

@@ -4,7 +4,6 @@ course_binding.py
 course_config.py
 course_matcher.py
 course_models.py
-course_schema.py
 course_store.py
 course_topic.py
 course_upgrade.py
@@ -15,7 +14,6 @@ fill_blank_worker.py
 grading.py
 identity.py
 lesson_evidence.py
-mastery.py
 migration.py
 models.py
 navigation.py

@@ -1,12 +1,8 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  linkFolder,
-  listLinkedFolders,
-  syncLinkedFolder,
-  unlinkFolder,
-} from "../features/knowledge/api/folders";
+import { linkFolder, listLinkedFolders, syncLinkedFolder, unlinkFolder } from "@/features/knowledge/api/client";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

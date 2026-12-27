@@ -1,28 +1,23 @@
 // Modified by the Gradus project, 2026.
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   ChatStateAdapterProvider,
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
+import { subscribeSessionChanges } from "@/lib/session-events";
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   deleteMessage: vi.fn(),
-  notifySessionsChanged: vi.fn(),
 }));
 
 vi.mock("@/lib/session-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/session-api")>()),
   getSession: mocks.getSession,
   deleteMessage: mocks.deleteMessage,
-}));
-
-vi.mock("@/lib/session-events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-events")>()),
-  notifySessionsChanged: mocks.notifySessionsChanged,
 }));
 
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
@@ -90,10 +85,11 @@ beforeEach(() => {
     detachedThreadIds: ["thread-1", "thread-2"],
     deletedMessageIds: [1, 2],
   });
-  mocks.notifySessionsChanged.mockReset();
 });
 
 it("returns detached thread ids and notifies every session-list subscriber", async () => {
+  const sessionListChanges = vi.fn();
+  onTestFinished(subscribeSessionChanges(sessionListChanges));
   render(
     <ChatStateAdapterProvider>
       <Harness />
@@ -111,5 +107,5 @@ it("returns detached thread ids and notifies every session-list subscriber", asy
   expect(screen.getByTestId("deleted-ids")).toHaveTextContent("1,2");
   expect(mocks.deleteMessage).toHaveBeenCalledWith("session-1", 1);
   // useSessionThreads and the open side-chat panel both listen to this bus.
-  expect(mocks.notifySessionsChanged).toHaveBeenCalledTimes(1);
+  expect(sessionListChanges).toHaveBeenCalledTimes(1);
 });

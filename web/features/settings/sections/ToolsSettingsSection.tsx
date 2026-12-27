@@ -14,7 +14,7 @@ import {
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
 import { fetchList } from "@/core/http/try-again";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { invalidateEnabledOptionalToolsCache } from "@/lib/tools-settings";
 import {

@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, apiUrl } from "@/shared/api/client";
-import { knowledgeBaseFilePath } from "@/features/knowledge/api/files";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { knowledgeBaseFilePath } from "@/features/knowledge/api/client";
 
 interface Coverage {
   documents: { source_path: string; retained_count: number; page_fallback: boolean; issues: { status: string; reason: string; page?: number; asset?: string }[] }[];

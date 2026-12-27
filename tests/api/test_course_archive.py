@@ -153,7 +153,7 @@ async def test_archived_course_data_is_kept_and_still_feeds_the_profile(
 
 
 def store_event_type() -> str:
-    from deeptutor.learning.learning_data_schema import LearningDataVocabulary
+    from deeptutor.learning.learning_data_vocabulary import LearningDataVocabulary
 
     return LearningDataVocabulary.DT_EVENT_TYPES[0]
 

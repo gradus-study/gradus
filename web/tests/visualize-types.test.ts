@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractVisualizeResult } from "@/lib/visualize-types";
+import { readVisual as extractVisualizeResult } from "@/core/turn/saved-visual";
 
 test("extracts a versioned plugin canvas envelope", () => {
   const result = extractVisualizeResult({

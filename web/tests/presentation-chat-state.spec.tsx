@@ -5,8 +5,8 @@ import AssistantResponse from '@/components/common/AssistantResponse'
 import { TutorPresentationProvider } from '@/components/common/presentation/PresentationContext'
 import { RESPONSE_LANGUAGE_STORAGE_KEY } from '@/context/app-shell-storage'
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
-import { parsePresentation, preparePresentation } from '@/lib/presentation/parse'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import { parsePresentation, preparePresentation } from '@/core/answer/presentation/parse'
+import type { StreamEvent } from '@/core/turn/protocol'
 import { initI18n } from '@/i18n/init'
 
 initI18n('zh')
@@ -191,7 +191,7 @@ describe('strict presentation chat pipeline', () => {
       expect(screen.getByTestId('streaming')).toHaveTextContent(String(phase === 'streaming'))
       const repaired = preparePresentation(raw, 'zh')
       const tree = parsePresentation(repaired)
-      const strong = (node: import('@/lib/presentation/types').PresentationNode): string[] => [
+      const strong = (node: import('@/core/answer/presentation/types').PresentationNode): string[] => [
         ...(node.type === 'strong'
           ? [node.children?.map(child => child.value ?? '').join('') ?? '']
           : []),

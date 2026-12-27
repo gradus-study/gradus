@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, Loader2, PlugZap } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { inputClass, selectClass } from "./shared";
 
 export type ProviderProbeInput = {

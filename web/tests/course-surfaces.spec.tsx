@@ -6,12 +6,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { CourseHeaderEntry } from "@/components/chat/home/CourseHeaderEntry";
-import { TopicCourseStep } from "@/components/space/learning/TopicCourseStep";
 import { ChatMessageList } from "@/features/chat/messages";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { initI18n } from "@/i18n/init";
 import { writeStoredUiLayout } from "@/lib/ui-layout";
 
@@ -126,25 +125,5 @@ describe("course cards in the message list", () => {
     render(list({ prop_shift: { status: "dismissed" } }));
     await screen.findByText("答案二");
     expect(screen.queryByText("这个问题似乎属于《线性代数》，切换？")).not.toBeInTheDocument();
-  });
-});
-
-describe("topic wizard: an existing course", () => {
-  const NOTICE = "该课程已有学习路径，将打开现有路径；本次填写的目标与材料不会合并。";
-
-  it("warns before confirming that the entered goal and materials are not merged", async () => {
-    const { rerender } = render(
-      <TopicCourseStep choice={{ kind: "existing", course: COURSE }} hasInput onChange={vi.fn()} />,
-    );
-    await screen.findByRole("button", { name: /线性代数/ });
-    expect(screen.getByRole("status")).toHaveTextContent(NOTICE);
-    rerender(<TopicCourseStep choice={{ kind: "existing", course: COURSE }} hasInput={false} onChange={vi.fn()} />);
-    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
-  });
-
-  it("says nothing until a course is picked", async () => {
-    render(<TopicCourseStep choice={{ kind: "existing", course: null }} hasInput onChange={vi.fn()} />);
-    await screen.findByRole("button", { name: /线性代数/ });
-    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });

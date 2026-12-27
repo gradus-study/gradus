@@ -8,7 +8,7 @@ import ProviderIcon from "@/components/common/ProviderIcon";
 import { RegistryModelIdField } from "@/components/settings/RegistryControls";
 import { inputClass, selectClass } from "@/components/settings/shared";
 import { formatConfiguredProviderName } from "@/lib/provider-branding";
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import type {
   CatalogModel,
   ProviderOption,

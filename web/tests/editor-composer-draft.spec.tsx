@@ -10,7 +10,7 @@ import {
   composerDraftStorageKey as accountStorageKey,
 } from "@/lib/editor/composerDraft";
 import { useComposerDraft } from "@/lib/editor/useComposerDraft";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   composerText,
   replaceComposerText,

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Service
 ===========
@@ -7,7 +8,7 @@ Unified LLM service for all DeepTutor modules.
 Architecture:
     Agents (ChatAgent, SolveAgent, etc.)
               ↓
-         BaseAgent.call_llm() / stream_llm()
+         BaseAgent.stream_llm()
               ↓
          LLM Factory (complete / stream)
               ↓
@@ -22,8 +23,8 @@ Features:
 - Automatic retry with exponential backoff
 - Provider capability detection, overridable per model in Settings
 
-``cloud_provider`` and ``local_provider`` remain only for listing models and
-as deprecated shims for out-of-tree callers of their old ``complete``/``stream``.
+``cloud_provider`` provides shared HTTP probe helpers. Both it and ``local_provider``
+retain deprecated shims for out-of-tree callers of their old ``complete``/``stream``.
 
 Usage:
     # Simple completion (with automatic retry)
@@ -93,7 +94,6 @@ from .factory import (
     DEFAULT_RETRY_DELAY,
     LOCAL_PROVIDER_PRESETS,
     complete,
-    fetch_models,
     get_provider_presets,
     stream,
 )
@@ -153,7 +153,6 @@ __all__ = [
     # Factory (main API)
     "complete",
     "stream",
-    "fetch_models",
     "get_provider_presets",
     "API_PROVIDER_PRESETS",
     "LOCAL_PROVIDER_PRESETS",

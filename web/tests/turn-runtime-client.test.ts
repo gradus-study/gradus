@@ -10,12 +10,12 @@ import {
 import {
   TurnRuntimeClient,
   type RuntimeScheduler,
-} from "../features/chat/transport/TurnRuntimeClient";
+} from "@/core/turn/TurnRuntimeClient";
 import {
   SOCKET_CONNECTING,
   SOCKET_OPEN,
   type TurnSocket,
-} from "../features/chat/transport/socket";
+} from "@/core/turn/socket";
 
 class FakeSocket implements TurnSocket {
   readyState = SOCKET_CONNECTING;

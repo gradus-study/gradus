@@ -18,14 +18,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { invalidateClientCache } from "@/lib/client-cache";
-import {
-  createKbFolder,
-  deleteKbFile,
-  listKnowledgeBaseFiles,
-  moveKbFile,
-  type KnowledgeBaseFile,
-} from "@/features/knowledge/api/files";
+import { invalidateClientCache } from "@/core/client-cache";
+import { createKbFolder, deleteKbFile, listKnowledgeBaseFiles, moveKbFile } from "@/features/knowledge/api/client";
+import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { docIconFor } from "@/components/common/doc-icon";
 import { formatBytes } from "@/lib/doc-attachments";

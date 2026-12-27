@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import SettingsPageContent from "@/components/settings/SettingsPageContent";
 import ShortcutHelpDialog from "@/components/common/ShortcutHelpDialog";
 import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";

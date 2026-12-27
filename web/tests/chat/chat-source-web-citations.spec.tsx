@@ -6,7 +6,7 @@ import { ReaderTabProvider, type ReaderTabController } from "@/context/ReaderTab
 import { readerPageRoute } from "@/lib/learning-routes";
 import { encodeReaderBookId } from "@/lib/reader";
 import { act, render } from "@testing-library/react";
-import { ReaderTabBridge, ReaderTabControllerProbe } from "./helpers/chat-workspace-smoke";
+import { ReaderTabBridge, ReaderTabControllerProbe } from "./helpers/chat-source-citations";
 
 describe('ReaderTabBridge web citations', () => {
   it('declines the URL while the viewer panel has not mounted', () => {

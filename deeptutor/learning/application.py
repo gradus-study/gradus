@@ -2095,12 +2095,6 @@ class _PathOperations:
                 workspace_id=self.scope.workspace_id,
             )
 
-    def path_requires_replan(self, book_id: str) -> bool:
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        with self._read() as conn:
-            return PathRepository(conn).path_requires_replan(path_id)
-
     def list_learning_evidence(
         self, book_id: str, knowledge_point_id: str | None = None, *, limit: int | None = None
     ) -> list[LearningEvidence]:
@@ -4044,13 +4038,6 @@ class LearningApplication(
                 publish_topic_signal(path_id, revision, reason, scope=self.event_scope)
             except Exception:
                 logger.exception("Post-commit topic notification failed for %s", path_id)
-
-    @contextmanager
-    def path_transaction(
-        self, path_id: str, *, create: bool = False
-    ) -> Iterator[LearningTransaction]:
-        with self.transaction(path_id, create=create) as tx:
-            yield tx
 
     def abandon_session_interactions(
         self, session_id: str, turn_ids: Iterable[str] | None = None, *, deleting: bool = False

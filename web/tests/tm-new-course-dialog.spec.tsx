@@ -7,14 +7,14 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { COURSE_SESSION_CHANGED_EVENT, type Course } from "@/lib/course-api";
 import type { CourseMap } from "@/lib/course-map-api";
 import type { MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import { initI18n } from "@/i18n/init";
 import {

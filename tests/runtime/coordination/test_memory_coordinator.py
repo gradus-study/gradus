@@ -37,7 +37,8 @@ async def test_only_owner_with_current_fence_can_renew_or_release() -> None:
         expires_at=lease.expires_at,
     )
 
-    assert await coordinator.renew_turn(stale) is None
+    with coordinator.lease_renewal(stale) as renew:
+        assert renew() is None
     assert await coordinator.release_turn(stale) is False
     assert await coordinator.get_lease("turn-a") == lease
 
@@ -139,7 +140,7 @@ async def test_background_leader_is_singleton_and_transferable() -> None:
 
 @pytest.mark.asyncio
 async def test_a_released_turn_tail_is_dropped_after_its_retention(monkeypatch) -> None:
-    """The durable journal holds a finished turn; the live tail is a bridge
+    """The durable event store holds a finished turn; the live tail is a bridge
     and must not outlive the process's interest in it."""
     coordinator = MemoryCoordinator()
     coordinator.retention_seconds = 0.0

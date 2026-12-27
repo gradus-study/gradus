@@ -347,24 +347,6 @@ class RedisCoordinator:
             int(result[1]) / 1000,
         )
 
-    async def renew_turn(self, lease: TurnLease) -> TurnLease | None:
-        try:
-            expires = await self.client.eval(
-                _RENEW_TURN_LUA,
-                3,
-                self._key("lease", "turn", lease.turn_id),
-                self._key("lease", "session", lease.session_id),
-                self._key("leases", "turns"),
-                lease.turn_id,
-                lease.session_id,
-                lease.owner_id,
-                lease.fencing_token,
-                self._ttl_ms,
-            )
-        except Exception as exc:
-            raise CoordinationUnavailableError("Redis turn lease renewal failed") from exc
-        return replace_lease_expiry(lease, expires) if expires else None
-
     async def release_turn(self, lease: TurnLease) -> bool:
         try:
             released = await self.client.eval(
@@ -635,24 +617,6 @@ class RedisCoordinator:
             return None
         return LeaderLease(owner_id, int(result[0]), int(result[1]) / 1000)
 
-    async def renew_leader(self, lease: LeaderLease) -> LeaderLease | None:
-        try:
-            expires = await self.client.eval(
-                _RENEW_LEADER_LUA,
-                1,
-                self._key("lease", "leader"),
-                lease.owner_id,
-                lease.fencing_token,
-                self._ttl_ms,
-            )
-        except Exception as exc:
-            raise CoordinationUnavailableError("Redis leader renewal failed") from exc
-        return (
-            LeaderLease(lease.owner_id, lease.fencing_token, int(expires) / 1000)
-            if expires
-            else None
-        )
-
     async def release_leader(self, lease: LeaderLease) -> bool:
         try:
             result = await self.client.eval(
@@ -682,16 +646,6 @@ class RedisCoordinator:
     async def close(self) -> None:
         if self._owns_client:
             await self.client.aclose()
-
-
-def replace_lease_expiry(lease: TurnLease, expires_ms: Any) -> TurnLease:
-    return TurnLease(
-        lease.turn_id,
-        lease.session_id,
-        lease.owner_id,
-        lease.fencing_token,
-        int(expires_ms) / 1000,
-    )
 
 
 __all__ = [

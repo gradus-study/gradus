@@ -14,7 +14,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: fixture.t }),
 }))
 
-vi.mock('@/features/knowledge/api/folders', () => ({
+vi.mock('@/features/knowledge/api/client', () => ({
   listLinkedFolders: fixture.list,
 }))
 

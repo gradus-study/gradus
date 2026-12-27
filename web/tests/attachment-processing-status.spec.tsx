@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import AttachmentProcessingStatus from '@/components/chat/home/AttachmentProcessingStatus'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import type { StreamEvent } from '@/core/turn/protocol'
 import {
   selectAttachmentProcessing,
   type AttachmentProcessingItem,

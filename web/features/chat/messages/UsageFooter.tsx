@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Coins, DatabaseZap, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { UsageSummary } from './usage-summary'
+import type { UsageSummary } from '@/core/turn/usage-summary'
 
 export function UsageFooter({ turn, session }: { turn: UsageSummary; session: UsageSummary }) {
   const { t, i18n } = useTranslation()

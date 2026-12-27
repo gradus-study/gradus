@@ -1,11 +1,11 @@
 // Modified by the Gradus project, 2026.
 import { beforeEach, expect, it, vi } from "vitest";
 import { fetchAuthStatus, invalidateAuthStatusCache } from "@/lib/auth";
-import { RECOVERY_PRINCIPAL_CHANGED, recoveryPrincipal, updateRecoveryPrincipal } from "@/lib/recovery-principal";
-import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/lib/failed-submissions";
+import { RECOVERY_PRINCIPAL_CHANGED, recoveryPrincipal, updateRecoveryPrincipal } from "@/core/account/recovery-principal";
+import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 
 const fixture = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({ apiFetch: fixture.fetch, apiUrl: (path: string) => path }));
+vi.mock("@/core/http/client", () => ({ apiFetch: fixture.fetch, apiUrl: (path: string) => path }));
 
 beforeEach(() => {
   localStorage.clear();
@@ -140,8 +140,8 @@ it("isolates two tab runtimes sharing local storage with different resolved prin
   await principal("account-a");
   save();
   vi.resetModules();
-  const otherPrincipal = await import("@/lib/recovery-principal");
-  const otherRecovery = await import("@/lib/failed-submissions");
+  const otherPrincipal = await import("@/core/account/recovery-principal");
+  const otherRecovery = await import("@/core/turn/failed-submissions");
   otherPrincipal.updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "account-b" });
   expect(otherRecovery.readFailedSubmissions("draft:general")).toEqual([]);
   otherRecovery.storeFailedSubmission("draft:general", { submissionId: "same-id", content: "B only",

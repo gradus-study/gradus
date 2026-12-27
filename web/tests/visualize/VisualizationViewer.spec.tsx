@@ -4,7 +4,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import VisualizationViewer from '@/components/visualize/VisualizationViewer'
 import { initI18n } from '@/i18n/init'
-import type { VisualizeCanvasResult, VisualizeResult } from '@/lib/visualize-types'
+import type {
+  SavedVisual as VisualizeCanvasResult,
+  SavedVisual as VisualizeResult,
+} from '@/core/turn/saved-visual'
 
 initI18n('en')
 

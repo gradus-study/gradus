@@ -14,7 +14,7 @@ import {
   SettingSection,
   SettingsPageHeader,
 } from "@/components/settings/shared";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { ImageDescriptionModelSetting } from "./ImageDescriptionModelSetting";
 

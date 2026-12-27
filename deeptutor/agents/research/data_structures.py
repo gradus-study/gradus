@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 DR-in-KG 2.0 Core Data Structures
 Includes: TopicBlock, ToolTrace, DynamicTopicQueue
@@ -137,11 +138,6 @@ class ToolTrace:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ToolTrace":
-        """Create from dictionary"""
-        return cls(**data)
-
-    @classmethod
     def create_with_size_limit(
         cls,
         tool_id: str,
@@ -206,35 +202,12 @@ class TopicBlock:
         self.tool_traces.append(trace)
         self.updated_at = datetime.now().isoformat()
 
-    def get_latest_trace(self) -> ToolTrace | None:
-        """Get latest tool trace"""
-        return self.tool_traces[-1] if self.tool_traces else None
-
-    def get_all_summaries(self) -> str:
-        """Get concatenated summaries of all tool traces"""
-        if not self.tool_traces:
-            return ""
-        return "\n".join([f"[{trace.tool_type}] {trace.summary}" for trace in self.tool_traces])
-
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary"""
         data = asdict(self)
         data["status"] = self.status.value
         data["tool_traces"] = [trace.to_dict() for trace in self.tool_traces]
         return data
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "TopicBlock":
-        """Create from dictionary"""
-        data_copy = data.copy()
-        if isinstance(data_copy.get("status"), str):
-            data_copy["status"] = TopicStatus(data_copy["status"])
-        if "tool_traces" in data_copy:
-            data_copy["tool_traces"] = [
-                ToolTrace.from_dict(t) if isinstance(t, dict) else t
-                for t in data_copy["tool_traces"]
-            ]
-        return cls(**data_copy)
 
 
 class DynamicTopicQueue:
@@ -259,11 +232,6 @@ class DynamicTopicQueue:
         self.created_at = datetime.now().isoformat()
         self.max_length = max_length if isinstance(max_length, int) and max_length > 0 else None
         self.state_file = state_file
-
-    def set_state_file(self, filepath: str | None) -> None:
-        """Set queue auto-persistence file"""
-        self.state_file = filepath
-        self._auto_save()
 
     @staticmethod
     def _normalize_topic(text: str) -> str:
@@ -329,13 +297,6 @@ class DynamicTopicQueue:
         self.blocks.append(block)
         self._auto_save()
         return block
-
-    def has_topic(self, sub_topic: str) -> bool:
-        """Check if topic already exists (case-insensitive, ignoring leading/trailing spaces)"""
-        target = self._normalize_topic(sub_topic)
-        if not target:
-            return False
-        return any(self._normalize_topic(b.sub_topic) == target for b in self.blocks)
 
     def is_full(self) -> bool:
         """Return ``True`` when the queue has reached its configured cap."""
@@ -406,18 +367,6 @@ class DynamicTopicQueue:
     def list_topics(self) -> list[str]:
         """List all current topic titles"""
         return [b.sub_topic for b in self.blocks]
-
-    def get_pending_block(self) -> TopicBlock | None:
-        """
-        Get first pending topic block
-
-        Returns:
-            First TopicBlock with PENDING status, or None if not found
-        """
-        for block in self.blocks:
-            if block.status == TopicStatus.PENDING:
-                return block
-        return None
 
     def get_block_by_id(self, block_id: str) -> TopicBlock | None:
         """
@@ -496,12 +445,6 @@ class DynamicTopicQueue:
         """Get all pending topic blocks"""
         return [b for b in self.blocks if b.status == TopicStatus.PENDING]
 
-    def is_all_completed(self) -> bool:
-        """Check if all topic blocks are completed"""
-        if not self.blocks:
-            return False
-        return all(b.status == TopicStatus.COMPLETED for b in self.blocks)
-
     def get_statistics(self) -> dict[str, Any]:
         """Get queue statistics"""
         return {
@@ -522,23 +465,6 @@ class DynamicTopicQueue:
             "statistics": self.get_statistics(),
         }
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "DynamicTopicQueue":
-        """Create from dictionary"""
-        queue = cls(data["research_id"])
-        queue.created_at = data.get("created_at", queue.created_at)
-        for block_data in data.get("blocks", []):
-            block = TopicBlock.from_dict(block_data)
-            queue.blocks.append(block)
-            # Update counter
-            if block.block_id.startswith("block_"):
-                try:
-                    block_num = int(block.block_id.split("_")[1])
-                    queue.block_counter = max(queue.block_counter, block_num)
-                except (ValueError, IndexError):
-                    pass
-        return queue
-
     def save_to_json(self, filepath: str) -> None:
         """Save queue to JSON file"""
         Path(filepath).parent.mkdir(parents=True, exist_ok=True)
@@ -552,13 +478,6 @@ class DynamicTopicQueue:
                 self.save_to_json(self.state_file)
             except Exception as exc:
                 print(f"⚠️ Failed to save queue progress: {exc}")
-
-    @classmethod
-    def load_from_json(cls, filepath: str) -> "DynamicTopicQueue":
-        """Load queue from JSON file"""
-        with open(filepath, encoding="utf-8") as f:
-            data = json.load(f)
-        return cls.from_dict(data)
 
 
 __all__ = [

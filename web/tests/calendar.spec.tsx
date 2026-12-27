@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from '@/features/calendar/components/CalendarPage'
 import CalendarRuntime from '@/features/calendar/components/CalendarRuntime'
 import TaskBoardRuntime from '@/components/tasks/TaskBoardRuntime'
+import { invalidateAuthStatusCache } from '@/lib/auth'
+import { signedIn } from './helpers/auth-status'
 import { DEFAULT_TASK_COLORS } from '@/lib/task-board-api'
 import { dateKey, addDays, addMonths, monthWeeks } from '@/features/calendar/model/dates'
 import { buildRule, parseRule } from '@/features/calendar/model/recurrence'
@@ -19,13 +21,6 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: translate, i18n: l
 vi.mock('next/navigation', async original => ({
   ...(await original<typeof import('next/navigation')>()),
   useSearchParams: () => new URLSearchParams(window.location.search),
-}))
-vi.mock('@/hooks/useAuthStatus', () => ({
-  useAuthStatus: () => ({
-    loading: false,
-    enabled: false,
-    authenticated: true,
-  }),
 }))
 
 let events: Occurrence[]
@@ -47,11 +42,13 @@ beforeEach(() => {
   revision = 0
   failSave = false
   window.history.replaceState({}, '', '/calendar?dt_workspace=')
+  invalidateAuthStatusCache()
   vi.stubGlobal('EventSource', undefined)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(url, 'http://localhost').pathname
+      if (path === '/api/auth/status') return Response.json(signedIn())
       if (path === '/api/task-board')
         return Response.json({
           cards: [],
