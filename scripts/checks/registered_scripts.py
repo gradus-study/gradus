@@ -13,14 +13,16 @@ that were there before this check are handled by the remediation list.
 from __future__ import annotations
 
 import argparse
+import io
 from pathlib import Path, PurePosixPath
 import re
 import sys
+import tokenize
 
 if __package__:
-    from ._common import changed_files, default_base_ref, merge_base
+    from ._common import changed_files, default_base_ref, merge_base, without_script_comments
 else:
-    from _common import changed_files, default_base_ref, merge_base
+    from _common import changed_files, default_base_ref, merge_base, without_script_comments
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_DIRS = ("scripts/", "web/scripts/", "tutor/scripts/")
@@ -41,16 +43,31 @@ HELP = (
 END = r"(?![\w-]|\.\w)"
 
 
-HASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#(?!!).*$")
-SLASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))//.*$|/\*.*?\*/", re.S)
+# `#` starts a comment in shell, YAML and TOML at the start of a line or after a space; a
+# shebang on the first line is not one.
+HASH_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+
+
+def _python_code(text: str) -> str:
+    """Python with comments left out; the text as it is when it does not tokenize."""
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return HASH_COMMENT.sub("", text)
+    return tokenize.untokenize(
+        (token.type, token.string) for token in tokens if token.type != tokenize.COMMENT
+    )
 
 
 def without_comments(path: str, text: str) -> str:
     """The text that runs: a comment that names a script does not run it."""
-    if path.endswith((".py", ".sh", ".bash", ".yml", ".yaml", ".toml", ".ps1")):
-        return HASH_COMMENT.sub("", text)
+    if path.endswith(".py"):
+        return _python_code(text)
+    if path.endswith((".sh", ".bash", ".yml", ".yaml", ".toml", ".ps1")):
+        shebang, rest = (text.split("\n", 1) + [""])[:2] if text.startswith("#!") else ("", text)
+        return shebang + "\n" + HASH_COMMENT.sub("", rest)
     if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")):
-        return SLASH_COMMENT.sub("", text)
+        return without_script_comments(text)
     return text
 
 
