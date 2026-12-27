@@ -252,18 +252,12 @@ async def fetch_github_copilot_models(access: CopilotAccess) -> list[CopilotMode
     return list(models.values())
 
 
-async def list_github_copilot_models() -> list[str]:
-    access = await exchange_copilot_token()
-    return [f"github-copilot/{model.id}" for model in await fetch_github_copilot_models(access)]
-
-
 __all__ = [
     "CopilotAccess",
     "CopilotModel",
     "exchange_copilot_token",
     "fetch_github_copilot_models",
     "get_github_copilot_storage",
-    "list_github_copilot_models",
     "load_github_token",
     "login_github_copilot",
 ]
