@@ -132,8 +132,14 @@ export default function NoteWorkspace({
 
   const changed = useCallback(
     (patch: Partial<Pick<NotePage, 'title' | 'content'>>) => {
-      if (!latest.current) return
-      latest.current = { ...latest.current, ...patch }
+      const current = latest.current
+      if (!current) return
+      // The editor also reports a page the workspace itself loaded (after
+      // Reload). That is not an edit: saving or drafting it would overwrite
+      // the reader's unsaved draft with the server's copy.
+      const fields = Object.keys(patch) as (keyof typeof patch)[]
+      if (fields.every(field => patch[field] === current[field])) return
+      latest.current = { ...current, ...patch }
       setPage(current => (current ? { ...current, ...patch } : current))
       version.current += 1
       persistDraft()
