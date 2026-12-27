@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the shared once-per-stream usage recorder.
 
 ``record_streamed_usage`` is the single seam used by ``run_labeled_step``,

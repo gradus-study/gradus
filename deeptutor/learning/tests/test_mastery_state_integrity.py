@@ -165,7 +165,6 @@ async def test_replace_unrelated_objective_does_not_inherit_positional_state(pat
     )
     old_id = first["map"]["modules"][0]["knowledge_points"][0]["id"]
     store = LearningStore()
-    service = LearningService(store)
     store.mutate(
         path_id, lambda tx: _seed_objective_evidence(tx, old_id, first["map"]["modules"][0]["id"])
     )

@@ -705,7 +705,8 @@ class TurnExecutor:
             # privileged workflow, so no grant gate applies).
             from deeptutor.access.account import get_current_user
 
-            current_user = get_current_user()
+            # Kept for its effect: a turn without a signed-in user stops here with Unauthenticated.
+            get_current_user()
             # An empty request means "the user's default voice": the persona
             # page's 设为默认 stores one per user. A stale slug (deleted
             # persona) resolves to no context below and the turn proceeds.

@@ -9,8 +9,8 @@ Layout: ``<schema name>/<role>.<case>.json`` where ``role`` is a key of the sche
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
+import sys
 from typing import Any
 from unittest.mock import patch
 
@@ -20,8 +20,9 @@ for _path in (ROOT, ROOT / "plugin", ROOT / "tests" / "support", ROOT / "tests" 
         sys.path.insert(0, str(_path))
 
 import dialogue_tool_protocol  # noqa: E402
-import test_tm_service as svc  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+import test_tm_service as svc  # noqa: E402
+
 from service.tm_service.app import create_app  # noqa: E402
 from service.tm_service.contracts import HandoffData  # noqa: E402
 from service.tm_service.practice import PracticeEventRelay  # noqa: E402

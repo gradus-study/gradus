@@ -8,8 +8,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import pytest
 from plans import item, teaching_plan
+import pytest
 
 from tm.services import dialogue_turn as dt
 from tm.services.conversation_context import ContextBudget
@@ -387,10 +387,9 @@ def test_book_exercise_material_stays_on_the_dialogue_path(monkeypatch):
 
 @pytest.mark.parametrize("enabled", [True, False, None])
 def test_calculation_valve_survives_service_load_to_planner_context(tmp_path, enabled):
+    from service.tm_service.config import ServiceConfig
     import teaching_pipe
     from tm.infra.prompt_registry import PromptRegistry
-
-    from service.tm_service.config import ServiceConfig
 
     path = tmp_path / "valves.json"
     path.write_text(json.dumps({} if enabled is None else
@@ -410,9 +409,9 @@ def test_calculation_valve_survives_service_load_to_planner_context(tmp_path, en
 
 
 def test_searches_accumulate_deduplicate_and_preserve_citation_numbers():
-    from tm.services.bridge import BridgeSource
-    from tm.services.dialogue_writer import build_writer_messages, CourseNotation
     from tm.infra.prompt_registry import PromptRegistry
+    from tm.services.bridge import BridgeSource
+    from tm.services.dialogue_writer import CourseNotation, build_writer_messages
 
     first = BridgeSource(title="A", locator_kind="page", page=1, section=None,
                          chunk_type="定义", score=None, chunk_id="a", block_ids=(),
@@ -448,6 +447,176 @@ def test_searches_accumulate_deduplicate_and_preserve_citation_numbers():
     assert '<source id="1"' in writer.sources and '<source id="2"' in writer.sources
     for label in ("[学生课程用的·答案]", "[学生这次发来的·题目及答案]"):
         assert label in writer.sources
+
+
+def test_searches_that_run_together_keep_what_each_found_apart():
+    """The second search ends while the first still reports it; each answer keeps its own notes."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def emit(*args, **kwargs):
+        await asyncio.sleep(0.05)
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        first = requests[0].content == "甲"
+        await asyncio.sleep(0.01 if first else 0.02)
+        # As the bridge leaves it: notes and whether more can come, set or taken away.
+        if first:
+            contract["_retrieval_limits"] = ["notes of the first"]
+            contract.pop("_no_more_sources", None)
+        else:
+            contract.pop("_retrieval_limits", None)
+            contract["_no_more_sources"] = "for_the_turn"
+        contract["_retrieval_figures"] = ()
+        return ([BridgeSourceFormatter.format(source)] if first else []), "ok"
+
+    turn.owner._emit = emit
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    one, two = asyncio.run(searches())
+    assert one["notes"] == ["notes of the first"] and source.text in one["sources"]
+    assert two == {"sources": dt.NO_MORE["reference"]}
+    assert [row.get("no_more") for row in turn.record_searches] == [None, "for_the_turn"]
+    assert not {"_retrieval_limits", "_no_more_sources", "_retrieval_figures"} & set(turn.inputs.contract)
+
+
+def test_a_passage_two_searches_find_goes_with_the_one_called_first_even_when_it_ends_last():
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        await asyncio.sleep(0.05 if requests[0].content == "甲" else 0.01)
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    first, second = asyncio.run(searches())
+    assert source.text in first["sources"] and "already_shown" not in first
+    assert second == {"sources": dt.ALL_SHOWN, "omitted": 0, "already_shown": [1]}
+    assert [row["source_ids"] for row in turn.record_searches] == [[1], [1]]
+
+
+def test_a_web_page_found_beside_a_book_called_for_first_is_kept_as_one_after_the_other():
+    """A mastery-path turn: the book search is called first and ends last, the web page alone ends first."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    book = _long_source(1, 400)
+    page = dataclasses.replace(_long_source(2, 400), source_identity="web", document_key=None,
+                               url="https://example.test/a", chunk_id="w1")
+    rows = {BridgeSourceFormatter.format(item): item for item in (book, page)}
+    turn = _turn_for_retrieval()
+    turn.inputs.contract["workspace_mode"] = "mastery_path"
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        first = requests[0].content == "甲"
+        await asyncio.sleep(0.05 if first else 0.01)
+        return [BridgeSourceFormatter.format(book if first else page)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = rows.get
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    first, second = asyncio.run(searches())
+    assert book.text in first["sources"] and page.text in second["sources"]
+    assert turn.items == [book, page]
+    assert "single_web_dropped" not in turn.record["retrieval"]
+    assert all(row[0] != "info" or row[1] != "single_web_source_dropped"
+               for row, _kwargs in turn.owner._log.call_args_list)
+
+
+@pytest.mark.parametrize("ending", ["fails", "is_stopped"])
+def test_a_search_between_that_ends_early_does_not_let_a_later_one_go_before_the_first(ending):
+    """A (slow) and C (fast) find the same passage; B, called between them, ends first without material."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        content = requests[0].content
+        if content == "乙":
+            if ending == "fails":
+                raise RuntimeError("synthetic")
+            await asyncio.sleep(5)
+        await asyncio.sleep(0.1 if content == "甲" else 0.01)
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        tasks = [asyncio.create_task(turn._search_material(dataclasses.replace(SEARCH, content=content)))
+                 for content in ("甲", "乙", "丙")]
+        if ending == "is_stopped":
+            await asyncio.sleep(0.03)
+            tasks[1].cancel()
+        return await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
+
+    first, middle, last = asyncio.run(searches())
+    assert source.text in first["sources"] and "already_shown" not in first
+    assert last == {"sources": dt.ALL_SHOWN, "omitted": 0, "already_shown": [1]}
+    if ending == "fails":
+        assert middle["error"] == dt.SEARCH_FAILED
+    else:
+        assert isinstance(middle, asyncio.CancelledError)
+
+
+def test_a_search_that_fails_lets_the_next_one_take_its_material():
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        if requests[0].content == "甲":
+            await asyncio.sleep(0.05)
+            raise RuntimeError("synthetic")
+        from tm.services.bridge import BridgeSourceFormatter
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        # Left waiting for the failed one, the second would never end.
+        return await asyncio.wait_for(asyncio.gather(
+            turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+            turn._search_material(dataclasses.replace(SEARCH, content="乙"))), 2)
+
+    failed, found = asyncio.run(searches())
+    assert failed["error"] == dt.SEARCH_FAILED and source.text in found["sources"]
+
+
+def test_the_turn_keeps_the_failure_of_the_search_that_ended_last():
+    turn = _turn_for_retrieval()
+    codes = iter(["bridge_timeout", None])
+
+    async def bridge(text, emitter, contract, **kwargs):
+        if code := next(codes):
+            contract["_retrieval_error"] = code
+        return [], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    failed = asyncio.run(turn._search_material(SEARCH))
+    assert failed["error"] == dt.SEARCH_FAILED
+    assert turn.inputs.contract["_retrieval_error"] == "bridge_timeout"
+    assert "error" not in asyncio.run(turn._search_material(SEARCH))
+    assert "_retrieval_error" not in turn.inputs.contract
 
 
 def _long_source(number, length=2000):

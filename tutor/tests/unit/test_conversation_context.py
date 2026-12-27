@@ -1,6 +1,12 @@
 """Conversation history and the shared 60% context guard."""
 
-from tm.services.conversation_context import ContextBudget, ConversationContext, TokenEstimate, context_window
+from tm.services.conversation_context import (
+    ContextBudget,
+    ConversationContext,
+    TokenEstimate,
+    context_window,
+)
+
 
 def test_I8_last_four_turns_before_the_current_message():
     msgs = []

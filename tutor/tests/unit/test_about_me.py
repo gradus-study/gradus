@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+import pytest
 
 from tm.host.ports import BridgeError, BridgeFatalError
 from tm.services.about_me import read_about_me, student_information
@@ -106,6 +106,7 @@ def test_live_wire_model_matches_all_published_about_me_examples():
 def test_dialogue_planner_and_writer_receive_quoted_material_not_evidence(history):
     from test_dialogue_planner import PROMPTS, _registry
     from test_dialogue_writer import build
+
     from tm.services.dialogue_planner import PlannerContext, _user_message
 
     material = student_information({"_about_me": PAGE})

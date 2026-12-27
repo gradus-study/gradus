@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 _CJK_RE = re.compile(r"[　-鿿가-힯＀-￯]")

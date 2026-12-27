@@ -3,8 +3,8 @@ and the style card fields. Fakes only, no network."""
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+import sys
 
 from pydantic import ValidationError
 import pytest
@@ -15,8 +15,9 @@ for _p in (str(_ROOT), str(_ROOT / "plugin")):
         sys.path.insert(0, _p)
 
 import snapshot_v3 as V3
-from service.tm_service.snapshot import SnapshotChecker  # noqa: E402
+
 from service.tm_service.schemas import StyleCard  # noqa: E402
+from service.tm_service.snapshot import SnapshotChecker  # noqa: E402
 from tm.services.contract import ContractBuilder  # noqa: E402
 
 
@@ -75,6 +76,7 @@ class TestSnapshotChecker:
 
     def test_the_published_schema_agrees(self):
         import json
+
         from jsonschema import Draft202012Validator
 
         path = _ROOT.parent / "contracts" / "deeptutor.mastery_snapshot.v3.json"
@@ -108,6 +110,7 @@ class TestRequestFields:
 
     def test_exported_schema_agrees_on_padding_and_separators(self):
         import json
+
         from jsonschema import Draft202012Validator
 
         doc = json.loads((_ROOT.parent / "contracts" / "tm.turn_request.v6.json").read_text(encoding="utf-8"))

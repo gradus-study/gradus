@@ -6,8 +6,8 @@ import asyncio
 import importlib
 import json
 import logging
-import sys
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 from virtual_time import run_virtual

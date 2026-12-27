@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 import teaching_pipe
 
 RUNTIME = Path(__file__).resolve().parents[2] / "plugin" / "runtime"

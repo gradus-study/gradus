@@ -9,17 +9,17 @@ Neither is given them as something the student said this turn or as a source to 
 from __future__ import annotations
 
 import dataclasses
+from html import escape
 import json
 import re
 import time
-from html import escape
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from tm.infra.model_json import read_arguments
 
+from .attachment_notes import without_notes
 from .conversation_context import history_math, summary_archive_ids
 from .session_source import SessionSourceReader
-from .attachment_notes import without_notes
 from .turn_boundary import oversized_exchange_id, split_session_summary
 from .turn_model import SessionSourceArguments
 

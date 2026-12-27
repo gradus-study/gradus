@@ -14,17 +14,29 @@ it never fails the turn. The turn's ``turn_focus`` is the last buffered event, f
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 import time
-from collections.abc import Mapping
 from typing import Any, Dict, List
 
 from pydantic import ValidationError
 
 from .contracts import (
-    LEARNING_EVENT_SCHEMA, MAX_EVENTS_PER_TURN, learning_event_wire,
-    PAYLOAD_KEYS_BY_TYPE as PAYLOAD_KEYS_BY_TYPE, PIPE_KEYS as PIPE_KEYS,
-    MOVE_VOCAB_VERSION as MOVE_VOCAB_VERSION, LearningEvent as LearningEvent,
+    LEARNING_EVENT_SCHEMA,
+    MAX_EVENTS_PER_TURN,
+    learning_event_wire,
+)
+from .contracts import (
+    MOVE_VOCAB_VERSION as MOVE_VOCAB_VERSION,
+)
+from .contracts import (
+    PAYLOAD_KEYS_BY_TYPE as PAYLOAD_KEYS_BY_TYPE,
+)
+from .contracts import (
+    PIPE_KEYS as PIPE_KEYS,
+)
+from .contracts import (
+    LearningEvent as LearningEvent,
 )
 from .schemas import StreamEvent, TurnRequest
 

@@ -152,7 +152,6 @@ def test_group_batch_jev_verdicts_replace_judge(service, monkeypatch):
     service.register_question("p", group(first, second))
     calls = stub_jev(monkeypatch)
     seen = stub_judge(monkeypatch)
-    progress, _ = None, None
     asyncio.run(
         service.grade_interaction_semantic(
             "p", answer="", question_id="g", answers={"q1": "x", "q2": "x"}

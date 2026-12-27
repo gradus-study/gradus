@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -20,8 +20,9 @@ sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(ROOT / "tests" / "stubs"))
 sys.path.insert(0, str(ROOT / "plugin"))
 
-from service.tm_service.contracts import build_schema_documents, canonical_schema, render_schema  # noqa: E402
 from contracts_examples import build_examples, example_files, render_example  # noqa: E402
+
+from service.tm_service.contracts import build_schema_documents, canonical_schema, render_schema  # noqa: E402
 
 
 def _same(path: Path, text: str, *, canonical: bool) -> bool:

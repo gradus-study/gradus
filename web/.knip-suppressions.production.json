@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "suppressions": {
+    "components/chat/home/ChatViewerBridges.tsx": {
+      "files": {
+        "components/chat/home/ChatViewerBridges.tsx": {}
+      }
+    },
+    "components/knowledge/EmbeddingModelSelector.tsx": {
+      "files": {
+        "components/knowledge/EmbeddingModelSelector.tsx": {}
+      }
+    },
+    "components/settings/AddProviderPanel.tsx": {
+      "files": {
+        "components/settings/AddProviderPanel.tsx": {}
+      }
+    },
+    "components/settings/DimensionField.tsx": {
+      "files": {
+        "components/settings/DimensionField.tsx": {}
+      }
+    },
+    "components/settings/ModelCapabilityFields.tsx": {
+      "files": {
+        "components/settings/ModelCapabilityFields.tsx": {}
+      }
+    },
+    "components/settings/ModelCards.tsx": {
+      "files": {
+        "components/settings/ModelCards.tsx": {}
+      }
+    },
+    "components/settings/ProviderServices.tsx": {
+      "files": {
+        "components/settings/ProviderServices.tsx": {}
+      }
+    },
+    "components/settings/codex-profile.ts": {
+      "files": {
+        "components/settings/codex-profile.ts": {}
+      }
+    },
+    "components/settings/profile-naming.ts": {
+      "files": {
+        "components/settings/profile-naming.ts": {}
+      }
+    },
+    "components/settings/search-providers.ts": {
+      "files": {
+        "components/settings/search-providers.ts": {}
+      }
+    },
+    "components/space/learning/CoverageNotice.tsx": {
+      "files": {
+        "components/space/learning/CoverageNotice.tsx": {}
+      }
+    },
+    "components/space/learning/TopicCourseStep.tsx": {
+      "files": {
+        "components/space/learning/TopicCourseStep.tsx": {}
+      }
+    },
+    "components/space/learning/TopicWizardSteps.tsx": {
+      "files": {
+        "components/space/learning/TopicWizardSteps.tsx": {}
+      }
+    },
+    "components/workspaces/WorkspacePill.tsx": {
+      "files": {
+        "components/workspaces/WorkspacePill.tsx": {}
+      }
+    },
+    "core/answer/presentation/parse.ts": {
+      "unlisted": {
+        "remark-parse": {},
+        "unified": {}
+      }
+    },
+    "features/chat/components/turn/ProtocolMismatchNotice.tsx": {
+      "files": {
+        "features/chat/components/turn/ProtocolMismatchNotice.tsx": {}
+      }
+    },
+    "features/chat/components/turn/index.ts": {
+      "files": {
+        "features/chat/components/turn/index.ts": {}
+      }
+    },
+    "features/chat/controllers/buildStartTurnInput.ts": {
+      "files": {
+        "features/chat/controllers/buildStartTurnInput.ts": {}
+      }
+    },
+    "features/chat/model/start-turn.ts": {
+      "files": {
+        "features/chat/model/start-turn.ts": {}
+      }
+    },
+    "features/chat/transport/TurnRuntimeClient.ts": {
+      "files": {
+        "features/chat/transport/TurnRuntimeClient.ts": {}
+      }
+    },
+    "features/chat/transport/reconnect-policy.ts": {
+      "files": {
+        "features/chat/transport/reconnect-policy.ts": {}
+      }
+    },
+    "features/chat/transport/socket.ts": {
+      "files": {
+        "features/chat/transport/socket.ts": {}
+      }
+    },
+    "features/knowledge/components/engines/ImaForm.tsx": {
+      "files": {
+        "features/knowledge/components/engines/ImaForm.tsx": {}
+      }
+    },
+    "features/notes/model/learning-blocks.ts": {
+      "files": {
+        "features/notes/model/learning-blocks.ts": {}
+      }
+    },
+    "features/notes/model/page-tree.ts": {
+      "files": {
+        "features/notes/model/page-tree.ts": {}
+      }
+    },
+    "hooks/useEmbeddingModels.ts": {
+      "files": {
+        "hooks/useEmbeddingModels.ts": {}
+      }
+    },
+    "hooks/useResearchOutlineContinuation.ts": {
+      "files": {
+        "hooks/useResearchOutlineContinuation.ts": {}
+      }
+    },
+    "hooks/useTopicSourceLibrary.ts": {
+      "files": {
+        "hooks/useTopicSourceLibrary.ts": {}
+      }
+    },
+    "hooks/useWorkspaceBinding.ts": {
+      "files": {
+        "hooks/useWorkspaceBinding.ts": {}
+      }
+    },
+    "hooks/useWorkspaceChatActions.ts": {
+      "files": {
+        "hooks/useWorkspaceChatActions.ts": {}
+      }
+    },
+    "i18n/index.ts": {
+      "files": {
+        "i18n/index.ts": {}
+      }
+    },
+    "lib/book-references.ts": {
+      "files": {
+        "lib/book-references.ts": {}
+      }
+    },
+    "lib/chat-idle-recovery.ts": {
+      "files": {
+        "lib/chat-idle-recovery.ts": {}
+      }
+    },
+    "lib/chat-resend.ts": {
+      "files": {
+        "lib/chat-resend.ts": {}
+      }
+    },
+    "lib/concept-graph.ts": {
+      "files": {
+        "lib/concept-graph.ts": {}
+      }
+    },
+    "lib/epub-page-turn.ts": {
+      "files": {
+        "lib/epub-page-turn.ts": {}
+      }
+    },
+    "lib/favorite-content.ts": {
+      "files": {
+        "lib/favorite-content.ts": {}
+      }
+    },
+    "lib/latex-commands.ts": {
+      "files": {
+        "lib/latex-commands.ts": {}
+      }
+    },
+    "lib/math-spans.ts": {
+      "files": {
+        "lib/math-spans.ts": {}
+      }
+    },
+    "lib/optimistic-id.ts": {
+      "files": {
+        "lib/optimistic-id.ts": {}
+      }
+    },
+    "lib/presentation/normalize.ts": {
+      "files": {
+        "lib/presentation/normalize.ts": {}
+      }
+    },
+    "lib/presentation/protected-spans.ts": {
+      "files": {
+        "lib/presentation/protected-spans.ts": {}
+      }
+    },
+    "lib/reader/id-parts.ts": {
+      "files": {
+        "lib/reader/id-parts.ts": {}
+      }
+    },
+    "lib/reader/original-status.ts": {
+      "files": {
+        "lib/reader/original-status.ts": {}
+      }
+    },
+    "lib/route-params.ts": {
+      "files": {
+        "lib/route-params.ts": {}
+      }
+    },
+    "lib/transcript-follow.ts": {
+      "files": {
+        "lib/transcript-follow.ts": {}
+      }
+    },
+    "lib/turn-reconcile.ts": {
+      "files": {
+        "lib/turn-reconcile.ts": {}
+      }
+    },
+    "lib/video-player-controller.ts": {
+      "files": {
+        "lib/video-player-controller.ts": {}
+      }
+    },
+    "lib/visualizers-api.ts": {
+      "files": {
+        "lib/visualizers-api.ts": {}
+      }
+    },
+    "package.json": {
+      "dependencies": {
+        "@recogito/text-annotator": {},
+        "epubjs": {},
+        "html2canvas": {},
+        "jspdf": {},
+        "react-chartjs-2": {}
+      }
+    },
+    "shared/api/runtime.ts": {
+      "files": {
+        "shared/api/runtime.ts": {}
+      }
+    },
+    "shared/storage/keys.ts": {
+      "files": {
+        "shared/storage/keys.ts": {}
+      }
+    },
+    "shared/storage/schema.ts": {
+      "files": {
+        "shared/storage/schema.ts": {}
+      }
+    },
+    "shared/storage/store.ts": {
+      "files": {
+        "shared/storage/store.ts": {}
+      }
+    },
+    "vendor/thinking-orbs/engine/index.ts": {
+      "files": {
+        "vendor/thinking-orbs/engine/index.ts": {}
+      }
+    }
+  }
+}

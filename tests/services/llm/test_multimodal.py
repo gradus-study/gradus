@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the two-stage multimodal pipeline.
 
 Stage 1 (:func:`prepare_multimodal_messages`) injects image attachments for

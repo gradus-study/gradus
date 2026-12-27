@@ -2,10 +2,10 @@
 // A file from the picker to the admitted message, and an answer that came too late: the real page,
 // composer, chat state and turn client over a stand-in for the network.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { TurnFlow } from "@/core/turn/turn-flow";
-import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
+import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
 import { invalidateClientCache } from "@/lib/client-cache";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
@@ -23,10 +23,6 @@ import {
 
 initI18n("en");
 
-vi.mock("@/core/composer/photos", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/core/composer/photos")>()),
-  preparePhoto: async (file: File) => file,
-}));
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -34,15 +30,6 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-const page = vi.hoisted(() => ({ flow: null as unknown as TurnFlow }));
-vi.mock("@/core/turn/turn-flow", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@/core/turn/turn-flow")>();
-  return {
-    ...original,
-    createTurnFlow: (options: Parameters<typeof original.createTurnFlow>[0]) =>
-      (page.flow = original.createTurnFlow(options)),
-  };
-});
 
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
@@ -82,12 +69,24 @@ class Request {
   send() {}
   abort() {}
 }
+/** The browser's image decoder: the page's own copy of a small photo opens at once; one from the
+ *  server arrives when a test says so. */
 class Picture {
   static all: Picture[] = [];
   onload?: () => void;
-  src = "";
+  onerror?: () => void;
+  naturalWidth = 64;
+  naturalHeight = 48;
+  #src = "";
   constructor() {
     Picture.all.push(this);
+  }
+  get src() {
+    return this.#src;
+  }
+  set src(url: string) {
+    this.#src = url;
+    if (url.startsWith("blob:")) queueMicrotask(() => this.onload?.());
   }
 }
 
@@ -117,10 +116,21 @@ const uploaded = (id: string) =>
     request.onloadend?.();
   });
 
+let chat: ReturnType<typeof useChatStateAdapter>;
+/** The page's own chat state, for what the page does without the composer. */
+function ChatState() {
+  const current = useChatStateAdapter();
+  useLayoutEffect(() => {
+    chat = current;
+  });
+  return null;
+}
+
 async function openPage() {
   const { container } = render(
     <AppShellTestProvider>
       <ChatStateAdapterProvider>
+        <ChatState />
         <ChatWorkspace />
       </ChatStateAdapterProvider>
     </AppShellTestProvider>,
@@ -170,7 +180,8 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("XMLHttpRequest", Request);
   vi.stubGlobal("Image", Picture);
-  URL.createObjectURL = () => "blob:photo";
+  let made = 0;
+  URL.createObjectURL = () => `blob:photo-${++made}`;
   URL.revokeObjectURL = vi.fn();
 });
 afterEach(() => {
@@ -195,13 +206,14 @@ it("uploads a chosen picture, sends it with the message and shows it from the se
   });
   expect(composerText(input)).toBe("");
   const picture = () => container.querySelector<HTMLImageElement>("img[src*='photo']");
-  await waitFor(() => expect(picture()?.getAttribute("src")).toBe("blob:photo"));
+  await waitFor(() => expect(picture()?.getAttribute("src")).toMatch(/^blob:photo-/));
+  const local = picture()!.getAttribute("src")!;
 
   await streamed("session", { session_id: "s1", turn_id: "t1" });
-  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(local);
   await act(async () => Picture.all.at(-1)!.onload?.());
   expect(picture()?.getAttribute("src")).toMatch(/\/files\/attachments\/s1\/u1\/photo\.png/);
-  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:photo");
+  expect(vi.mocked(URL.revokeObjectURL).mock.calls.filter(([url]) => url === local)).toHaveLength(1);
 });
 
 /** The tutor asks, a file is chosen, and the answer waits for the server's word on it. */
@@ -268,13 +280,58 @@ it.each([
   expect(commands("start_turn")).toHaveLength(1);
 });
 
-it.each([true, undefined])("names the size of the files only for a refusal (%s)", async (isRefused) => {
-  const { input } = await openPage();
-  await act(async () => page.flow.giveBack({
-    sessionKey: page.flow.state.get().conversations.selectedKey!, content: "Look",
-    attachments: [], missing: [], isRefused,
-  }));
+it("puts a waiting message back without naming a size when its old-style file cannot be uploaded", async () => {
+  const { input, write } = await openPage();
+  await write("First");
+  await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+  await streamed("session", { session_id: "s1", turn_id: "t1" });
+  // A message kept by an older page holds its picture inline; it waits for the answer to end.
+  await act(async () => {
+    chat.queueMessage("Look", ["Look", [{
+      type: "file", filename: "old.png", mime_type: "image/png", base64: "AA==",
+    }]], false);
+  });
+  await streamed("done", {
+    status: "completed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+  });
+  await waitFor(() => expect(Request.all).toHaveLength(1));
+  await act(async () => {
+    const request = Request.all[0];
+    request.status = 500;
+    request.onload?.();
+    request.onloadend?.();
+  });
   await waitFor(() => expect(composerText(input)).toBe("Look"));
-  const tooLarge = screen.queryByText(/the files of one message can be at most/);
-  expect(tooLarge === null).toBe(!isRefused);
+  expect(screen.queryByText(/the files of one message can be at most/)).toBeNull();
+});
+
+it.each([
+  [
+    "their size", "attachment_size_exceeded", "The new files of one message can be 200 MB together.",
+    [], /the files of one message can be at most/,
+  ],
+  [
+    "a file that is gone", "attachment_unavailable",
+    "These files can no longer be used. Please add them again.",
+    [{ type: "upload", upload_id: "u1" }], /no longer available.*photo\.png/,
+  ],
+])("puts a message back in the box and names why when the server refuses %s", async (
+  _why, reason, said, refused, notice,
+) => {
+  const { input, choose, write } = await openPage();
+  await choose();
+  await uploaded("u1");
+  await write("Look");
+  await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+  // The server refuses the start as its protocol says, naming the files it could not take.
+  await receive({
+    protocol_version: "9.0", type: "protocol_error", error_code: reason,
+    message: said, retryable: true, session_id: "", turn_id: "",
+    metadata: { attachments: refused },
+  });
+  await waitFor(() => expect(composerText(input)).toBe("Look"));
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  // Only the reason that applies is given.
+  const other = reason === "attachment_size_exceeded" ? /no longer available/ : /can be at most/;
+  expect(screen.queryByText(other)).toBeNull();
 });

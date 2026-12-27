@@ -9,9 +9,9 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+import math
 from typing import (
     TYPE_CHECKING,
     Annotated,

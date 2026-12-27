@@ -172,6 +172,26 @@ def test_explicit_openai_binding_survives_8080_reverse_proxy() -> None:
     assert supports_tools(selected.name, "gpt-4o-mini")
 
 
+def test_without_a_binding_the_first_provider_holding_a_key_is_used() -> None:
+    from deeptutor.services.config.provider_runtime import (
+        NormalizedProviderConfig,
+        _choose_resolved_provider,
+    )
+
+    selected = _choose_resolved_provider(
+        hint=None,
+        model="house-model",
+        api_key="",
+        api_base="https://llm.example/v1",
+        provider_pool={
+            "openai": NormalizedProviderConfig(name="openai", api_base="https://llm.example/v1"),
+            "deepseek": NormalizedProviderConfig(name="deepseek", api_key="fixture-key"),
+        },
+    )
+
+    assert selected.name == "deepseek"
+
+
 def test_orcarouter_is_not_a_builtin_provider() -> None:
     assert find_by_name("orcarouter") is None
     assert find_by_name("orca_router") is None

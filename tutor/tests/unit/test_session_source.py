@@ -2,19 +2,20 @@
 
 import asyncio
 import json
-import time
 from pathlib import Path
+import time
 from types import SimpleNamespace
 
 import httpx
 import jsonschema
-import pytest
 from pydantic import ValidationError
-from tm.host.ports import BridgeError
-from tm.services.session_source import SessionSourceReader
-from tm.services.conversation_context import ContextBudget
-from tm.services.turn_model import SessionSourceArguments, SessionSourceRequest
+import pytest
+
 from service.tm_service.bridge import BridgeSettings, DeepTutorBridgeClient
+from tm.host.ports import BridgeError
+from tm.services.conversation_context import ContextBudget
+from tm.services.session_source import SessionSourceReader
+from tm.services.turn_model import SessionSourceArguments, SessionSourceRequest
 
 ROOT = Path(__file__).resolve().parents[2]
 

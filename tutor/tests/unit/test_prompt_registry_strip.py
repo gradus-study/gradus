@@ -9,8 +9,8 @@ from __future__ import annotations
 import pathlib
 import re
 
-
 from prompt_layout import PromptLayout
+
 from tm.infra.prompt_registry import PromptRegistry
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenAI-compatible client factory and completion kwargs.
 
 Lifted from chat's pipeline so any capability that wants a streaming LLM call

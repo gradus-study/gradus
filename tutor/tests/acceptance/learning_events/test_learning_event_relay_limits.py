@@ -6,6 +6,7 @@ import copy
 
 import course_harness as H
 import learning_harness as L
+
 from service.tm_service.learning import LearningEventRelay
 
 INVALID_PIPE_EVENTS = (

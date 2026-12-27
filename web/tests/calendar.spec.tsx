@@ -15,6 +15,11 @@ const language = { language: 'en' }
 const translate = (key: string, values?: Record<string, unknown>) =>
   key.replace(/{{(\w+)}}/g, (_, k) => String(values?.[k] ?? k))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: translate, i18n: language }) }))
+// The page reads its workspace from the address bar, as under the App Router.
+vi.mock('next/navigation', async original => ({
+  ...(await original<typeof import('next/navigation')>()),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}))
 vi.mock('@/hooks/useAuthStatus', () => ({
   useAuthStatus: () => ({
     loading: false,
@@ -22,7 +27,6 @@ vi.mock('@/hooks/useAuthStatus', () => ({
     authenticated: true,
   }),
 }))
-vi.mock('@/hooks/useActiveWorkspaceId', () => ({ useActiveWorkspaceId: () => '' }))
 
 let events: Occurrence[]
 let revision: number

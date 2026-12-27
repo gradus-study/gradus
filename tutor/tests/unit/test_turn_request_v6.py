@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+import pytest
 
 from service.tm_service.schemas import StreamEvent, TurnRequest
 
