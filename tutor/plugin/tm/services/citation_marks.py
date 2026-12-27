@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import re
-import unicodedata
 from typing import Collection, FrozenSet, Iterator, List, Tuple
+import unicodedata
 
 #: A run of ``[N]`` / ``[N, M]``, adjacent ones included (``[1][2]``).
 _RUN = re.compile(r"(?<![\]\\])(?:\[\d+(?:\s*[,，]\s*\d+)*\])+")

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+
 from test_tm_bridge import _LoopbackRetrieval
 
 SEARCH_PATH = "/internal/tm/retrieval/search"

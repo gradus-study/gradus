@@ -1,24 +1,21 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+// Modified by the Gradus project, 2026.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import WorkspaceSettingsSection from '@/features/settings/sections/WorkspaceSettingsSection'
 
-const fixture = vi.hoisted(() => ({ catalog: vi.fn(), save: vi.fn() }))
+const fixture = vi.hoisted(() => ({ catalog: vi.fn(), save: vi.fn(), resources: vi.fn() }))
 vi.mock('@/lib/workspaces-api', async original => ({
   ...(await original<object>()),
   getWorkspaceCatalog: fixture.catalog,
   saveWorkspace: fixture.save,
-}))
-vi.mock('@/components/workspaces/WorkspaceResourcePicker', () => ({
-  WorkspaceResourcePicker: () => null,
-}))
-vi.mock('@/components/workspaces/SystemWorkspaceSnapshot', () => ({
-  SystemWorkspaceSnapshot: () => null,
+  getWorkspaceResources: fixture.resources,
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 afterEach(cleanup)
 beforeEach(() => {
   vi.clearAllMocks()
   fixture.save.mockResolvedValue({})
+  fixture.resources.mockResolvedValue({ skills: [], mcp: [], knowledge_bases: [] })
   fixture.catalog.mockResolvedValue({
     root: '/workspaces',
     workspaces: [
@@ -116,4 +113,6 @@ it('saves workspace instructions at creation and starts the next creation with a
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Create workspace' })).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
   expect(screen.getByRole('textbox', { name: 'Workspace instructions' })).toHaveValue('')
+  // Let the reopened form's resource list finish loading.
+  await act(async () => undefined)
 })

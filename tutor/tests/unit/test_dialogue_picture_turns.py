@@ -6,16 +6,26 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from test_dialogue_attachments import Port, file, pages, photo, returned
-from test_dialogue_planner import (GOOD, HISTORY, PROMPTS, FakeGateway, arm, chat_call, plan, responses_call,
-                                   run_async)
-from test_dialogue_writer import FakeGateway as WriterGateway, build
+from test_dialogue_planner import (
+    GOOD,
+    HISTORY,
+    PROMPTS,
+    FakeGateway,
+    arm,
+    chat_call,
+    plan,
+    responses_call,
+    run_async,
+)
+from test_dialogue_writer import FakeGateway as WriterGateway
+from test_dialogue_writer import build
+
 from tm.services import dialogue_attachments as da
 from tm.services import dialogue_planner as dp
 from tm.services import dialogue_writer as dw
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.plan_drafting import SUBMIT, OUTLINE
+from tm.services.plan_drafting import OUTLINE, SUBMIT
 
 REQUEST = {"content": "The reaction of a beam under one load.",
            "material": "reference", "criteria": {"content_types": ["例题"], "discipline": None}}

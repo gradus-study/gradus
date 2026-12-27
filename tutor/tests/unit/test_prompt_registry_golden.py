@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import pathlib
 
-import pytest
-
 import prompt_golden_cases
 from prompt_layout import PromptLayout
+import pytest
+
 from tm.infra.prompt_registry import PromptRegistry
 
 FIXTURES = pathlib.Path(__file__).resolve().parents[1] / "fixtures" / "prompt_golden"

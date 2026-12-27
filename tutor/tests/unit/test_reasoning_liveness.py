@@ -8,8 +8,9 @@ import json
 import httpx2
 import pytest
 from test_gateway_first_token_timeout import _events, _FakeStream, _TimedStream
-from tm.infra.model_gateway import ModelGateway
 from virtual_time import run_virtual
+
+from tm.infra.model_gateway import ModelGateway
 
 _CHANNELS = [
     ("responses", "response.reasoning_text.delta"),

@@ -9,11 +9,11 @@ process, shared with the checks the planner asks for itself.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import concurrent.futures
 import dataclasses
 import json
 import time
-from collections import Counter
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 from .calculation import InvalidProblem, problem_from_claim, verify

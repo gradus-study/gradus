@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, MutableMapping
-from typing import Any
-
+import json
 import math
 import re
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..infra import prompt_registry as _prompt_files
 from .math_delimiters import normalize_double_delimiters

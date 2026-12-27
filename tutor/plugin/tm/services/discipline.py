@@ -24,15 +24,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import json
 import math
-import time
-from dataclasses import dataclass
 from pathlib import Path
+import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from ..infra.prompt_registry import PromptRegistry
-
 
 # Retrieval may widen before the teaching-discipline acceptance gate changes.
 # 0.75 catches a tentative 0.65 winner; 0.10 also catches close alternatives.

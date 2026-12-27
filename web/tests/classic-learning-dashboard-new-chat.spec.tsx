@@ -13,7 +13,6 @@ vi.mock('@/lib/api', () => ({
   apiUrl: (url: string) => url,
   apiFetch: vi.fn(async () => ({ ok: false, json: async () => ({}) })),
 }))
-vi.mock('@/components/learning/LearningWays', () => ({ LearningWays: () => null }))
 
 it('links the classic learning dashboard to a new learning conversation', async () => {
   await act(async () => {

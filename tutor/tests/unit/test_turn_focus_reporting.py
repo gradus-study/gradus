@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tm.services.academic_contracts import TurnFocusPoint, LearningEvent, MAX_PAYLOAD_BYTES
+from tm.services.academic_contracts import MAX_PAYLOAD_BYTES, LearningEvent, TurnFocusPoint
 from tm.services.turn_focus_reporting import focus_candidates, focus_event, payload_size
 
 CANDIDATES = {
@@ -41,9 +41,10 @@ def test_unicode_lengths_and_size_limits_without_truncating():
 
 
 def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ingest(caplog):
+    import test_tm_service as svc
+
     from service.tm_service.learning import LearningEventRelay
     from service.tm_service.schemas import TurnRequest
-    import test_tm_service as svc
 
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
@@ -75,6 +76,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 
 def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
     import snapshot_v3 as V3
+
     from tm.services.practice import MasterySnapshotView
 
     candidates = focus_candidates(MasterySnapshotView(V3.example("mid_course")))

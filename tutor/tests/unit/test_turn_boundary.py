@@ -4,24 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
-import time
 from dataclasses import FrozenInstanceError, asdict, replace
+import json
 from threading import Event
+import time
 
 import pytest
-import test_tm_service as service_fixtures
 import snapshot_v3 as V3
+import test_tm_service as service_fixtures
+
 from tm.services import turn_boundary as boundary
 from tm.services.discipline import DisciplineVerdict
 from tm.services.retrieval_types import FALLBACK_CONTENT_TYPES
 from tm.services.turn_model import (
-    SessionKey,
     RECENT_CONTEXT_MESSAGES,
     DeadlineCancelSearchBudget,
     RequestCriteria,
     RetrievalRefusal,
     RetrievalRequest,
+    SessionKey,
     TurnMessage,
 )
 

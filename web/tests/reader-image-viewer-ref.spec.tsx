@@ -1,19 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import type { ReaderGalleryImage } from "@/lib/reader";
-
-const captured = vi.hoisted(() => [] as Array<HTMLImageElement | null>);
-
-vi.mock("@/features/ui-layout/tm/reader/ReaderImageActions", () => ({
-  ReaderImageActions: ({ image }: { image: HTMLImageElement | null }) => {
-    captured.push(image);
-    return null;
-  },
-}));
 
 import {
   clampPanOffset,
@@ -327,23 +318,51 @@ describe("ReaderImageViewer image binding", () => {
     }
   });
 
-  it("drops the bound element when the picture unmounts", () => {
-    const first = galleryImage("first", "data:image/webp;base64,AAAA");
-    const second = galleryImage("second", "data:image/webp;base64,BBBB");
-    const view = render(<ReaderImageViewer {...props([first], first.key)} />);
-    expect(captured.some((element) => element?.isConnected)).toBe(true);
-
-    // No image: the inner <img> unmounts, and its callback ref must clear the
-    // state instead of leaving a detached element behind.
-    view.rerender(<ReaderImageViewer {...props([], first.key)} />);
-    captured.length = 0;
-    view.rerender(<ReaderImageViewer {...props([second], second.key)} />);
-
-    const live = captured.filter(
-      (element): element is HTMLImageElement => element !== null,
+  it("copies the picture on screen after the gallery empties and refills", async () => {
+    // The copy button redraws the bound picture into a canvas and hands it to
+    // the clipboard; both are the browser's, so record what reaches them.
+    const drawn: HTMLImageElement[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: (source: HTMLImageElement) => void drawn.push(source),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) =>
+      done(new Blob(["png"], { type: "image/png" })),
     );
-    expect(live.length).toBeGreaterThan(0);
-    expect(live.every((element) => element.isConnected)).toBe(true);
-    expect(live.at(-1)?.getAttribute("src")).toBe(second.src);
+    const write = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { write } });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(readonly items: Record<string, unknown>) {}
+      },
+    );
+    try {
+      const first = galleryImage("first", "data:image/webp;base64,AAAA");
+      const second = galleryImage("second", "data:image/webp;base64,BBBB");
+      const view = render(<ReaderImageViewer {...props([first], first.key)} />);
+      expect(screen.getByRole("button", { name: "Copy image" })).toBeEnabled();
+
+      // No image: the viewer and its <img> unmount. Copying afterwards must use
+      // the new picture, never the detached one.
+      view.rerender(<ReaderImageViewer {...props([], first.key)} />);
+      expect(screen.queryByRole("button", { name: "Copy image" })).toBeNull();
+
+      view.rerender(<ReaderImageViewer {...props([second], second.key)} />);
+      measureImage(
+        screen.getByRole("img", { name: second.alt }) as HTMLImageElement,
+        { width: 1600, height: 900 },
+        { width: 1000, height: 560 },
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy image" }));
+      });
+
+      expect(write).toHaveBeenCalledOnce();
+      expect(drawn).toHaveLength(1);
+      expect(drawn[0].isConnected).toBe(true);
+      expect(drawn[0].getAttribute("src")).toBe(second.src);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

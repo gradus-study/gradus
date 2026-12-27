@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import unittest
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
+import unittest
 
 
 class FatalDetectionWithoutDebugStatusTests(unittest.IsolatedAsyncioTestCase):

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import unittest
 from types import SimpleNamespace
+import unittest
 from unittest.mock import patch
 
-import teaching_pipe  # noqa: E402
 from fake_retrieval import FakeRetrieval  # noqa: E402
+
+import teaching_pipe  # noqa: E402
 
 
 class HostPortTests(unittest.IsolatedAsyncioTestCase):

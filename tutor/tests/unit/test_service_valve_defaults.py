@@ -17,9 +17,8 @@ def test_service_default_does_not_stream_debug_status_lines() -> None:
 
 @pytest.mark.parametrize("legacy_value", [True, False])
 def test_removed_citation_valve_is_ignored_on_service_load(tmp_path, legacy_value) -> None:
-    import teaching_pipe
-
     from service.tm_service.config import ServiceConfig
+    import teaching_pipe
 
     stored = json.loads(VALVES.read_text(encoding="utf-8"))
     stored.update(cite_position_check=legacy_value, debug=False)

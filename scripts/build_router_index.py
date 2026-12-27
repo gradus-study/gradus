@@ -6,7 +6,6 @@ Use --check to verify the committed index is current (CI does this).
 The index is an optimization only: an unreadable index falls back to eager load.
 """
 
-import json
 import os
 from pathlib import Path
 import sys

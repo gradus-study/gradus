@@ -12,9 +12,6 @@ vi.mock('@/lib/workspace-drafts', () => ({
   readWorkspaceDraft: async () => null,
   saveWorkspaceDraft: async () => undefined,
 }))
-vi.mock('@/components/chat/home/ComposerInput', () => ({
-  ComposerInput: () => null,
-}))
 
 it('only offers Agents when connected agents can be selected', () => {
   const noop = () => undefined
