@@ -3,6 +3,7 @@
 import xml.etree.ElementTree as ET
 
 import pytest
+
 from tm.services.sp_messages import XmlText
 
 

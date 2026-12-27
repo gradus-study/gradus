@@ -3,29 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+from pathlib import Path
 import re
 import shutil
 import socket
 import threading
-from collections.abc import Callable, Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, Self
 from unittest.mock import patch
 
-import pytest
-from fastapi.testclient import TestClient
-
 from dialogue_tool_protocol import WRITER_MARK, is_planner
-from local_teaching_backend import LocalTeachingBackend
-from test_tm_service import JEV_KEY, MODEL_KEY, TOKEN
 from fake_retrieval import FakeRetrieval
+from fastapi.testclient import TestClient
+from local_teaching_backend import LocalTeachingBackend
+import pytest
+from test_tm_service import JEV_KEY, MODEL_KEY, TOKEN
 from virtual_time import HANG_GUARD_S
-from tm.host.ports import BridgeError
-from tm.services.dialogue_planner import SEARCH_FAILED
 
 from plugin.tm.host.ports import BridgeError as PluginBridgeError
 from plugin.tm.services.bridge import (
@@ -43,6 +40,8 @@ from service.tm_service.bridge import (
     DeepTutorBridgeFactory,
 )
 from service.tm_service.config import ServiceConfig
+from tm.host.ports import BridgeError
+from tm.services.dialogue_planner import SEARCH_FAILED
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugin"

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 FAILURE_REPLIES = {
     "planning_failed": "这一轮没能规划好讲解，请稍后再问一次。",
     "turn_failed": "这一轮处理时出了问题，没能给出回答。请稍后再问一次。",

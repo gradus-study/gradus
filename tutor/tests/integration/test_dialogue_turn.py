@@ -8,20 +8,25 @@ prompt each call carries. No keys, no books, no paid calls; every string is synt
 from __future__ import annotations
 
 import asyncio
+from contextlib import ExitStack, contextmanager
 import copy
 import dataclasses
 import json
 import pathlib
 import re
 import threading
-from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from typing import Any, Callable, Optional, Sequence
 from unittest.mock import patch
 
-import jsonschema
-import pytest
+import dialogue_tool_protocol  # noqa: E402
 from fastapi.testclient import TestClient
+import jsonschema
+import local_teaching_backend  # noqa: E402
+from plans import assumption, handed_over, teaching_plan  # noqa: E402
+import pytest
+from retrieval_turn_fixtures import SEARCH_PATH, _chunk, _dt, source_text_example  # noqa: E402
+import snapshot_v3 as V3  # noqa: E402
 
 # test_tm_bridge puts tests/stubs on sys.path; its fixtures are used by name.
 from test_tm_bridge import (  # noqa: F401, I001
@@ -35,21 +40,16 @@ from test_tm_bridge import (  # noqa: F401, I001
     model_backend,
     service_files,
 )
-import dialogue_tool_protocol  # noqa: E402
-import local_teaching_backend  # noqa: E402
-import teaching_pipe  # noqa: E402
-from service.tm_service.contracts import TurnEvents  # noqa: E402
-from retrieval_turn_fixtures import SEARCH_PATH, _dt, _chunk, source_text_example  # noqa: E402
-import snapshot_v3 as V3  # noqa: E402
-from plans import assumption, handed_over, teaching_plan  # noqa: E402
 
+from service.tm_service.contracts import TurnEvents  # noqa: E402
+import teaching_pipe  # noqa: E402
 from tm.services import dialogue_turn, turn_points  # noqa: E402
-from tm.services.teaching_plan import read_plan  # noqa: E402
-from tm.services.presentation import closing_delimiters  # noqa: E402
 from tm.services.dialogue_arms import resolve_arm  # noqa: E402
 from tm.services.dialogue_attachments import NO_WORDS  # noqa: E402
-from tm.services.turn_outcome import FAILURE_REPLIES  # noqa: E402
 from tm.services.dialogue_planner import NOT_SEARCHED, SEARCH_FAILED, SEARCH_UNAVAILABLE  # noqa: E402
+from tm.services.presentation import closing_delimiters  # noqa: E402
+from tm.services.teaching_plan import read_plan  # noqa: E402
+from tm.services.turn_outcome import FAILURE_REPLIES  # noqa: E402
 
 QUESTION = "二次函数到底是什么？"
 DOC = "synth-algebra"

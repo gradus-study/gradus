@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 import re
 import socket
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -68,7 +68,11 @@ def _body(out):
 
 def _ref_lines(out):
     assert ":::references[参考与引用]\n" in out, out
-    return [l for l in out.split(":::references[参考与引用]\n", 1)[1].strip().splitlines() if l.startswith("::ref[")]
+    return [
+        line
+        for line in out.split(":::references[参考与引用]\n", 1)[1].strip().splitlines()
+        if line.startswith("::ref[")
+    ]
 
 
 def _kb(chunk_id, dk, page=3, book="线性代数"):

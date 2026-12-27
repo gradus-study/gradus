@@ -3,23 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
+from pathlib import Path
 import shutil
 import tempfile
 import threading
-import unittest
-from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator
+import unittest
 from unittest.mock import patch
 
-import httpx
 from fastapi.testclient import TestClient
-
+import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugin"
@@ -31,12 +30,12 @@ if str(PLUGIN) not in sys.path:
 if str(STUBS) not in sys.path:
     sys.path.insert(0, str(STUBS))
 
-from service.tm_service.app import create_app  # noqa: E402
-from service.tm_service.config import RETIRED_VALVES, ServiceConfig  # noqa: E402
-from fake_retrieval import FakeRetrieval  # noqa: E402
 from dialogue_tool_protocol import WRITER_MARK  # noqa: E402
+from fake_retrieval import FakeRetrieval  # noqa: E402
 from local_teaching_backend import LocalTeachingBackend  # noqa: E402
 
+from service.tm_service.app import create_app  # noqa: E402
+from service.tm_service.config import RETIRED_VALVES, ServiceConfig  # noqa: E402
 
 TOKEN = "test-service-token-not-a-real-secret"
 MODEL_KEY = "test-model-key-not-a-real-secret"
@@ -564,8 +563,8 @@ class TmServiceTests(unittest.TestCase):
         )
 
     def test_pipe_receives_host_at_construction(self) -> None:
-        import teaching_pipe
         from service.tm_service.host import ServiceHost
+        import teaching_pipe
 
         host = ServiceHost(
             user_id="u1",
@@ -581,9 +580,9 @@ class TmServiceTests(unittest.TestCase):
 
     # ── Service mode fails closed when required components are missing ──────────────
     def test_service_course_source_failure_makes_pipe_init_raise(self) -> None:
+        from service.tm_service.host import ServiceHost
         import teaching_pipe
         import tm
-        from service.tm_service.host import ServiceHost
 
         host = ServiceHost(
             user_id="u1",

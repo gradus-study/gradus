@@ -4,6 +4,7 @@ import re
 from types import SimpleNamespace
 
 import pytest
+
 from tm.services import citation_sources, presentation
 from tm.services.citation_sources import render_citations
 

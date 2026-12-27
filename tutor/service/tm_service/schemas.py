@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 from pydantic_core import PydanticCustomError
 from typing_extensions import Annotated
 
-
 Content = Union[str, List[Dict[str, Any]], Dict[str, Any]]
 
 

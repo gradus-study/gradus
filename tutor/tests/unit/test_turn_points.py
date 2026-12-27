@@ -5,13 +5,14 @@ import copy
 import json
 import pathlib
 
+from contracts_examples import TURN_POINTS
+from plans import assumption, line, teaching_plan
+from plans import item as plan_item
 import pytest
+from test_turn_request_v6 import request_body
 
 from service.tm_service.schemas import TURN_POINTS_MAX_BYTES, TurnRequest
 from service.tm_service.turn_points import TurnPointsRelay, readable_earlier_turns
-from contracts_examples import TURN_POINTS
-from plans import assumption, item as plan_item, line, teaching_plan
-from test_turn_request_v6 import request_body
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services import dialogue_planner, dialogue_turn, turn_points
 from tm.services.bridge import BridgeSource
