@@ -1,7 +1,7 @@
 "use client";
 
 import { ActivityOrb } from "./ActivityOrb";
-import type { ActivityState } from "./types";
+import type { ActivityState } from "@/shared/ui/activity-state";
 
 /**
  * A list row's mark: a live thought-orb while it works, a settled ring once

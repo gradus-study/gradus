@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
-import { isAcademicEvent } from "@/features/chat/model/answered-by";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import { isAcademicEvent } from "@/core/turn/answered-by";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { formatProgressLabel, type ToolProvider } from "@/lib/trace-tools";
 import { getTraceMeta } from "@/core/turn/trace-steps";
 import type { StreamingMode } from "./model";

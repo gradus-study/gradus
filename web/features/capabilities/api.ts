@@ -1,5 +1,5 @@
-import { apiFetch, apiUrl } from "@/lib/api";
-import { withClientCache } from "@/lib/client-cache";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { withClientCache } from "@/core/client-cache";
 
 import {
   parseCapabilityCatalogPayload,

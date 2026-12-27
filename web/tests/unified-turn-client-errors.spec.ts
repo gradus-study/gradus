@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { UnifiedTurnClient } from '@/features/chat/transport/UnifiedTurnClient'
+import { UnifiedTurnClient } from '@/core/turn/UnifiedTurnClient'
 import type { ServerEvent } from '@/contracts/generated/turn-protocol'
 
 /** The browser's WebSocket: it opens at once and keeps what the page sends. */

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatAdapterMock, chatDynamicMock, chatNavigationMock, fixture } from "./helpers/chat-workspace-smoke-mocks";
 
 import { type ChatState, type MessageItem } from "@/features/chat/ChatStateAdapter";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import type { SessionSummary } from "@/lib/session-api";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { applyState, cleanupSmoke, recorded, renderWorkspace, sendFromComposer, setupSmoke, streamEvent, WorkspaceTree } from "./helpers/chat-workspace-smoke";

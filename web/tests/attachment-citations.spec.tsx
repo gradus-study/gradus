@@ -13,7 +13,7 @@ import {
 } from "@/context/ReaderTabContext";
 import { ReaderTabBody } from "@/features/ui-layout/tm/reader/ReaderTabBody";
 import { TmReader } from "@/features/ui-layout/tm/reader/TmReader";
-import { compactTracePreview } from "@/features/chat/trace/memory";
+import { compactTracePreview } from "@/core/turn/trace-memory";
 import { initI18n } from "@/i18n/init";
 import {
   CitationNavigation,
@@ -22,7 +22,7 @@ import {
   writeSidebarReaderState,
   type ReaderTabTarget,
 } from "@/lib/reader";
-import { AttachmentReaderDataSource } from "@/lib/reader/attachment-file";
+import { AttachmentReaderDataSource } from "@/core/reading/attachment-file";
 import { readerTest } from "./helpers/reader";
 
 initI18n("zh");

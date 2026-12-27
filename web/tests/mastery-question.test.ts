@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import type { StreamEvent } from '../features/chat/model/protocol'
+import type { StreamEvent } from '@/core/turn/protocol'
 import { collectMasteryGrades, extractMasteryQuestion } from '../lib/mastery-question'
 
 function toolResult(metadata: Record<string, unknown>): StreamEvent {

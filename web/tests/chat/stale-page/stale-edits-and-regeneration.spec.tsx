@@ -4,9 +4,9 @@ import { screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
-import { readFailedSubmissions } from "@/lib/failed-submissions";
+import { readFailedSubmissions } from "@/core/turn/failed-submissions";
 import * as notifications from "@/lib/notifications";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   CHANGED,
   FIRST,

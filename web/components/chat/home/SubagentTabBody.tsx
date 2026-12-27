@@ -9,7 +9,7 @@ import SubagentRunTranscript from "@/components/chat/home/SubagentRunTranscript"
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { getTraceMeta } from "@/features/chat/trace";
 import { streamSubagentMessage } from "@/lib/subagents-api";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /**
  * A connected subagent's run tab: the streamed transcript plus an input box to

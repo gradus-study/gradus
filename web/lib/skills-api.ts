@@ -1,8 +1,8 @@
 // Modified by the Gradus project, 2026.
 import { fetchList } from "@/core/http/try-again";
-import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import { asJsonOrThrow as asJson } from "@/lib/api";
+import { apiFetch, apiUrl as baseApiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
+import { asJsonOrThrow as asJson } from "@/core/http/client";
 
 function skillWorkspace(): string {
   return typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("skill_workspace") ?? "";

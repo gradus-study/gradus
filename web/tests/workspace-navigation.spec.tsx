@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { WorkspaceNavigation } from '@/components/workspaces/WorkspaceNavigation'
 import { WorkspaceRuntimeBoundary } from '@/components/workspaces/WorkspaceRuntimeBoundary'
 import { activeWorkspaceId, selectWorkspace } from '@/lib/workspace-scope'
-import { invalidateClientCache, withClientCache } from '@/lib/client-cache'
+import { invalidateClientCache, withClientCache } from '@/core/client-cache'
 
 const fixture = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: new URLSearchParams() }))
 vi.mock('next/navigation', () => ({
@@ -98,7 +98,7 @@ it('does not let invalidated in-flight requests overwrite fresh cache entries', 
 })
 
 it('keeps navigation snapshots during refresh and clears them on account changes', async () => {
-  const { readClientCache } = await import('@/lib/client-cache')
+  const { readClientCache } = await import('@/core/client-cache')
   const { invalidateAuthStatusCache } = await import('@/lib/auth')
   const key = 'navigation:retained-view'
   window.history.replaceState(null, '', '/learning?dt_workspace=first')

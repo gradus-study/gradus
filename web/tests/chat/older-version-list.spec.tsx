@@ -7,11 +7,11 @@ import { expect, it, vi } from "vitest";
 import QueuedMessages from "@/features/chat/components/QueuedMessages";
 import { ChatMessageList } from "@/features/chat/messages";
 import { initI18n } from "@/i18n/init";
-import { apiFetch } from "@/lib/api";
+import { apiFetch } from "@/core/http/client";
 
 initI18n("en");
-vi.mock("@/lib/api", async (original) => ({
-  ...(await original<typeof import("@/lib/api")>()),
+vi.mock("@/core/http/client", async (original) => ({
+  ...(await original<typeof import("@/core/http/client")>()),
   apiFetch: vi.fn(() => new Promise(() => {})),
 }));
 vi.mock("@/hooks/useVoiceAutoplay", () => ({

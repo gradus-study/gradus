@@ -1,8 +1,8 @@
 // Modified by the Gradus project, 2026.
 import { DEFAULT_LIBRARY_FILE_BYTES } from "@/core/composer/limits";
 import { fetchList } from "@/core/http/try-again";
-import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
+import { apiFetch, apiUrl as baseApiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
 import type { ImaKnowledgeBaseOption } from "@/lib/ima-connection";
 
 function inKnowledgeLibrary(): boolean {

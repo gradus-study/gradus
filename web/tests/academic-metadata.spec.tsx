@@ -16,7 +16,7 @@ vi.mock('@/lib/course-api', async importOriginal => ({
   listCourses: courses.list,
   getCourseSession: async () => ({ binding: null, course: null, proposals: [] }),
 }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiFetch: () =>
     api.fetch().then((data: typeof ACADEMIC_METADATA) => ({ ok: true, json: async () => data })),
   apiUrl: (path: string) => path,

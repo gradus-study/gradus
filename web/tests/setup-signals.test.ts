@@ -5,7 +5,7 @@ import {
   collectAppliedSettingIds,
   extractSetupCredential,
 } from "../lib/setup-signals";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 function toolResult(
   toolMetadata: Record<string, unknown>,

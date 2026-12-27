@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rehypeDirAuto } from "../lib/rehype-dir-auto";
+import { rehypeDirAuto } from "@/core/answer/rehype-dir-auto";
 
 const el = (tagName: string, children: unknown[] = [], properties: Record<string, unknown> = {}) => ({
   type: "element",

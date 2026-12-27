@@ -15,7 +15,7 @@ import {
 } from "@/features/ui-layout/tm/composer/useGradusTurn";
 import { useLeaveCourse } from "@/features/ui-layout/tm/course/course-choices";
 import { learningChatRequest, readerPageRoute } from "@/lib/learning-routes";
-import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { MASTERY_WORKSPACE_MODE } from "@/core/turn/workspace-mode";
 import {
   learningDraftConfiguration,
   useLearningMode,
@@ -34,7 +34,7 @@ import {
 import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
-import { onRecoveryPrincipalChange, pageAccountChanges } from "@/lib/recovery-principal";
+import { onRecoveryPrincipalChange, pageAccountChanges } from "@/core/account/recovery-principal";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
 import { isGrantedLibraryRef, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveWithinChat, navigateTask, scopedUrl } from "@/lib/workspace-scope";
@@ -133,12 +133,12 @@ import {
   type MessageAttachment,
   type MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
-import { buildVisiblePath } from "@/lib/message-branches";
+import { buildVisiblePath } from "@/core/turn/message-branches";
 import { useAppShell } from "@/context/AppShellContext";
 
 import type { PrefillInput, SendAsMessage } from "@/components/chat/home/ChatComposer";
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { selectAttachmentProcessing } from "@/features/chat/selectors/attachment-processing";
 import {
   ATTACHMENT_ERROR_MS,
@@ -210,13 +210,13 @@ import { personaLabel } from "@/lib/persona-display";
 import {
   isQuoteAttachment,
   quoteAttachment,
-} from "@/lib/quote-attachments";
+} from "@/core/turn/quote-attachments";
 import type { SideChatResponder } from "@/lib/side-chat";
 import QueuedMessages from "@/features/chat/components/QueuedMessages";
 import SelectionActions, {
   type SelectionAnchor,
 } from "@/features/chat/components/SelectionActions";
-import { shouldReturnToChatAfterResearch } from "@/lib/deep-research-report";
+import { shouldReturnToChatAfterResearch } from "@/core/turn/research";
 
 // The Gradus layout's reference panels (one chunk, loaded with the page's
 // first render in that layout; they stay mounted so a selection survives a close).

@@ -3,7 +3,7 @@
 
 import { Bot } from "lucide-react";
 import { agentGlyph } from "@/components/agents/agent-icons";
-import type { Answerer } from "./answerer";
+import type { Answerer } from "@/core/turn/answerer";
 
 /**
  * Who is answering, where DeepTutor's orb would be.

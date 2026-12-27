@@ -13,7 +13,7 @@
  */
 
 import { SOURCE_LABEL } from "./shared";
-import { randomUuid } from "../random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import type { AgentScope, ImportSource } from "./types";
 
 export interface ImportAgent {

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 
 import type { ContextBudget } from "@/components/chat/home/ContextBudgetChip";
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /**
  * The context-window readout for a composer chip.

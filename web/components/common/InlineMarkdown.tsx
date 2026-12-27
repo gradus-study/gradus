@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { hasMarkdownMath } from "@/lib/latex";
-import { decodeEscapedUnicodeForDisplay } from "@/lib/markdown-display";
+import { hasMarkdownMath } from "@/core/answer/latex";
+import { decodeEscapedUnicodeForDisplay } from "@/core/answer/markdown-display";
 
 const RichInlineMarkdown = dynamic(() => import("./RichInlineMarkdown"), {
   ssr: false,

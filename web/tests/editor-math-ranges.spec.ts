@@ -5,7 +5,7 @@ import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 
 import { findMathRanges } from "@/lib/editor/mathRanges";
-import { normalizeMathMarkup } from "@/lib/latex-normalize";
+import { normalizeMathMarkup } from "@/core/answer/latex-normalize";
 
 /**
  * The editor's maths detection against the renderer's.

@@ -1,5 +1,5 @@
 import type { components } from '@/contracts/generated/api'
-import { requestJson } from '@/shared/api/client'
+import { requestJson } from '@/core/http/client'
 
 export type UsageStatistics = components['schemas']['UsageStatistics']
 export type DailyUsage = components['schemas']['DailyUsage']

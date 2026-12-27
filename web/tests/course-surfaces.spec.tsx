@@ -10,7 +10,7 @@ import "./fixtures/mock-academic-metadata";
 
 import { CourseHeaderEntry } from "@/components/chat/home/CourseHeaderEntry";
 import { ChatMessageList } from "@/features/chat/messages";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { initI18n } from "@/i18n/init";
 import { writeStoredUiLayout } from "@/lib/ui-layout";
 

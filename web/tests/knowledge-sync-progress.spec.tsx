@@ -26,7 +26,8 @@ vi.mock("@/features/knowledge/api/catalog", async (original) => ({
   },
 }));
 
-vi.mock("@/features/knowledge/api/folders", () => ({
+vi.mock("@/features/knowledge/api/client", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/client")>()),
   linkFolder: vi.fn(),
   listLinkedFolders: vi.fn(),
   syncLinkedFolder: fixture.sync,

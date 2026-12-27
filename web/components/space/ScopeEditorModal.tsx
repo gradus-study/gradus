@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Modal from "@/components/common/Modal";
-import Button from "@/components/ui/Button";
+import Button from "@/shared/ui/Button";
 import ScopePicker from "@/components/space/ScopePicker";
 import { deleteSession, type SessionSummary } from "@/lib/session-api";
 import { importChatHistory } from "@/lib/imports-api";

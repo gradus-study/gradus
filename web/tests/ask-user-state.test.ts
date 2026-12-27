@@ -5,7 +5,7 @@ import {
   hasPendingAskUserInMessages,
   hasPendingUserCard,
 } from "../lib/ask-user-state";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 function event(
   type: StreamEvent["type"],

@@ -8,7 +8,7 @@ import type {
   MessageItem,
   MessageRequestSnapshot,
 } from "../features/chat/ChatStateAdapter";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /** A StreamEvent with only the fields the fold reads set explicitly. */
 function event(

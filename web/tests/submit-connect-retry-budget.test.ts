@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SUBMIT_CONNECT_RETRY_INTERVAL_MS, SUBMIT_CONNECT_RETRY_LIMIT } from '@/lib/send-retry'
-import { reconnectDelay } from '@/features/chat/transport/reconnect-policy'
+import { SUBMIT_CONNECT_RETRY_INTERVAL_MS, SUBMIT_CONNECT_RETRY_LIMIT } from '@/core/turn/send-retry'
+import { reconnectDelay } from '@/core/turn/reconnect-policy'
 
 test('submit retry budget covers the worst-case reconnect rung (#1648)', () => {
   const budgetMs = SUBMIT_CONNECT_RETRY_LIMIT * SUBMIT_CONNECT_RETRY_INTERVAL_MS

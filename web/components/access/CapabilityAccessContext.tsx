@@ -13,7 +13,7 @@ import {
 
 import type { Capability } from "@/lib/capability-routes";
 import { spread } from "@/core/http/try-again";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { listLLMOptions } from "@/lib/llm-options";
 
 const RETRY_DELAYS_MS = [500, 1000] as const;

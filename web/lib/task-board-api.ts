@@ -1,4 +1,4 @@
-import { apiFetch } from '@/shared/api/client'
+import { apiFetch } from '@/core/http/client'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 
 export type TaskStatus = 'todo' | 'doing' | 'done'

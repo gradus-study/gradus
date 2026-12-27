@@ -6,7 +6,7 @@ import {
   inheritLoginHash,
   loginHref,
   normalizeInternalReturnPath,
-} from "../shared/auth/return-url";
+} from "@/core/account/return-url";
 
 test("return URLs preserve path, query, and fragment", () => {
   const destination = browserReturnPath({

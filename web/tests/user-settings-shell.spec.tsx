@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import ThemeChoicePicker from "@/components/settings/ThemeChoicePicker";
 import SettingsNav from "@/components/settings/SettingsNav";
 import ArchiveSettingsSection from "@/features/settings/sections/ArchiveSettingsSection";

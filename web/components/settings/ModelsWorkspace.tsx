@@ -60,7 +60,7 @@ import {
   workspaceCardClass,
 } from "./WorkspaceShell";
 
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import { createSerialQueue } from "@/lib/serial-queue";
 type ModelPage = "llm" | "embedding" | "search" | "voice";
 const PAGE_SERVICES: Record<ModelPage, ServiceName[]> = {

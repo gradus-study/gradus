@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { settleMessageTrace } from "../../features/chat/trace/memory";
+import { settleMessageTrace } from "@/core/turn/trace-memory";
 import { event } from "../helpers/trace-memory-support";
 
 test("settling a message keeps its card and stamps where the answer was cut", () => {

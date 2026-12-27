@@ -5,7 +5,7 @@ import type { ChatWorkspaceRegistration } from '@/lib/workspaces-api'
 import WorkspaceSettingsSection from '@/features/settings/sections/WorkspaceSettingsSection'
 import { initI18n } from '@/i18n/init'
 import { invalidateAuthStatusCache } from '@/lib/auth'
-import { invalidateClientCache } from '@/lib/client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import { installBrowserDatabase } from './helpers/browser-database'
 import { jsonResponse, stubFetch, type RecordedFetch } from './helpers/boundary'
 

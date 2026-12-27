@@ -1,4 +1,4 @@
-import { recoveryPrincipal } from "@/lib/recovery-principal";
+import { recoveryPrincipal } from "@/core/account/recovery-principal";
 
 /** Server-authoritative learning typography. No browser persistence. */
 export const CONTENT_FONT_SCALES = [90, 100, 110, 125, 150] as const;

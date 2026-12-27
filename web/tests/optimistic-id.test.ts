@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import {
   nextOptimisticId,
   resolvePersistedMessage,
-} from "../lib/optimistic-id";
-import { reconcileTurnIds } from "../lib/turn-reconcile";
+} from "@/core/turn/optimistic-id";
+import { reconcileTurnIds } from "@/core/turn/turn-reconcile";
 import {
   buildVisiblePath,
   persistedBranchSelections,
   selectChildBranch,
   tipMessageId,
-} from "../lib/message-branches";
+} from "@/core/turn/message-branches";
 import type { MessageItem } from "../features/chat/ChatStateAdapter";
 
 test("optimistic ids are negative and strictly decreasing", () => {

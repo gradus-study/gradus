@@ -14,7 +14,7 @@
  * state that resets on remount.
  */
 
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /**
  * Elapsed seconds for the turn the ``events`` belong to.

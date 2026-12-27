@@ -11,7 +11,7 @@ import {
   convertFlowFenceToMermaid,
   convertSequenceFenceToMermaid,
   processMarkdownContent,
-} from "@/lib/latex";
+} from "@/core/answer/latex";
 import { CitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
@@ -21,7 +21,7 @@ import {
   normalizeMarkdownForDisplay,
   safeDecodeURIComponent,
   stripHtmlCommentsForDisplay,
-} from "@/lib/markdown-display";
+} from "@/core/answer/markdown-display";
 import {
   InlineFileCard,
   InlineWorkspaceImage,
@@ -35,7 +35,7 @@ import {
   FormulaClickCopy,
 } from "@/components/common/FormulaCopy";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
-import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
+import { rehypeDirAuto } from "@/core/answer/rehype-dir-auto";
 import { rehypeCaptions } from "@/lib/rehype-captions";
 import {
   extractMarkdownText as extractText,

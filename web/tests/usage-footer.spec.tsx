@@ -7,8 +7,8 @@ import {
   cumulativeMessageUsage,
   messageUsage,
   type UsageSummary,
-} from '@/features/chat/messages/usage-summary'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+} from '@/core/turn/usage-summary'
+import type { StreamEvent } from '@/core/turn/protocol'
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) =>

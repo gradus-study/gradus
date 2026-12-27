@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from 'vitest'
 import { currentTeachingStage } from '@/features/chat/trace/selectors'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import type { StreamEvent } from '@/core/turn/protocol'
 
 function status(stage: string, done = false): StreamEvent {
   return {

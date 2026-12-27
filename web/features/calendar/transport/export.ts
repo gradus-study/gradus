@@ -1,4 +1,4 @@
-import { apiFetch } from '@/shared/api/client'
+import { apiFetch } from '@/core/http/client'
 import { CalendarRequestError } from './api'
 
 /**

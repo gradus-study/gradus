@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { langForFilename } from "@/lib/code-languages";
+import { langForFilename } from "@/core/reading/code-languages";
 import { useTextSource } from "./useTextSource";
 
 const RichCodeBlock = dynamic(
@@ -16,7 +16,7 @@ const RichCodeBlock = dynamic(
  * inside RichCodeBlock with one-dark syntax highlighting; everything else
  * falls back to a tidy monospace block.
  *
- * Language mapping lives in ``@/lib/code-languages`` — adding a new
+ * Language mapping lives in ``@/core/reading/code-languages`` — adding a new
  * highlight target is a one-line edit there.
  */
 export default function TextPreview({

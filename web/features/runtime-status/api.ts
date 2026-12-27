@@ -1,4 +1,4 @@
-import { requestJson } from "@/shared/api/client";
+import { requestJson } from "@/core/http/client";
 import { parseRuntimeStatus, type RuntimeStatusModel } from "./model";
 
 export const RUNTIME_STATUS_PATH = "/api/system/runtime";

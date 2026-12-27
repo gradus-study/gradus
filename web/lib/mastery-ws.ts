@@ -1,4 +1,4 @@
-import { wsUrl } from "@/lib/api";
+import { wsUrl } from "@/core/http/client";
 import {
   ReconnectingWebSocket,
   type ReconnectingWebSocketOptions,

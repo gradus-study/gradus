@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
 import { fetchUsageStatistics, usageYear, type UsageStatistics } from '@/lib/usage-statistics'
 import UsageActivity from '../components/UsageActivity'
-import { isApiError } from '@/shared/api/errors'
+import { isApiError } from '@/core/http/errors'
 
 export default function UsageSettingsSection() {
   const { t, i18n } = useTranslation()

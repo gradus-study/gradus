@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import "./fixtures/mock-academic-metadata";
 
 import KbDocumentList from "@/components/knowledge/KbDocumentList";
-import { listKnowledgeBaseFiles } from "@/features/knowledge/api/files";
+import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { KnowledgeCatalog, LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-model";
@@ -24,8 +24,8 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/hooks/useAuthStatus", () => ({
   useAuthStatus: () => ({ enabled: true, authenticated: true, isAdmin: false, userId: "u1", statusAvailable: true, loading: false }),
 }));
-vi.mock("@/features/knowledge/api/files", async (original) => ({
-  ...(await original<typeof import("@/features/knowledge/api/files")>()),
+vi.mock("@/features/knowledge/api/client", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/client")>()),
   listKnowledgeBaseFiles: vi.fn(),
 }));
 

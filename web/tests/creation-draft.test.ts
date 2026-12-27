@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractCreationDraft } from "@/lib/creation-draft";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import { extractCreationDraft } from "@/core/turn/creation-draft";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 function toolResult(creationDraft: Record<string, unknown>): StreamEvent {
   return {

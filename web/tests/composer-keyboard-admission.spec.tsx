@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { MessageSquare } from "lucide-react";
 
 import { ComposerDraftStore } from "@/lib/editor/composerDraft";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import {

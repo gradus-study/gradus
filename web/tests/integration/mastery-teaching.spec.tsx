@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ChatMessageList } from '@/features/chat/messages'
-import type { StreamEvent } from '@/features/chat/model/protocol'
-import { compactTracePreview } from '@/features/chat/trace/memory'
+import type { StreamEvent } from '@/core/turn/protocol'
+import { compactTracePreview } from '@/core/turn/trace-memory'
 import { initI18n } from '@/i18n/init'
 
 initI18n('en')

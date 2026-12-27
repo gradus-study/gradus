@@ -32,4 +32,4 @@ export { ActivityOrb, type OrbState, type OrbTone } from "./ActivityOrb";
 export { ActivityRow } from "./ActivityRow";
 export { ActivityDivider, ActivityStack } from "./ActivityStack";
 export { StatusDot } from "./StatusDot";
-export type { ActivityState } from "./types";
+export type { ActivityState } from "@/shared/ui/activity-state";

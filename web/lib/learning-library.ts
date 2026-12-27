@@ -1,4 +1,4 @@
-import { apiFetch, apiUrl } from '@/lib/api'
+import { apiFetch, apiUrl } from '@/core/http/client'
 
 export interface LearningOrigin {
   content_workspace_id?: string

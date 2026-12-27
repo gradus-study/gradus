@@ -140,7 +140,7 @@ async function open(id: string | null) {
   page.route = id;
   page.state = conversation(id);
   window.history.replaceState(null, "", id ? `/chat/${id}` : "/chat");
-  const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
+  const { updateRecoveryPrincipal } = await import("@/core/account/recovery-principal");
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: server.user });
   const { AppShellTestProvider } = await import("@/tests/helpers/boundary");
   const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
@@ -300,7 +300,7 @@ it("shows nobody the files of the account before", async () => {
   server.user = "u2";
   const { invalidateAuthStatusCache } = await import("@/lib/auth");
   invalidateAuthStatusCache();
-  const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
+  const { updateRecoveryPrincipal } = await import("@/core/account/recovery-principal");
   await act(async () =>
     updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u2" }));
   await pause(700);

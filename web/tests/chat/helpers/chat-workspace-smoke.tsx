@@ -12,9 +12,9 @@ import {
   type ReaderTabController
 } from '@/context/ReaderTabContext';
 import type { ChatState } from '@/features/chat/ChatStateAdapter';
-import type { StreamEvent } from '@/features/chat/model/protocol';
+import type { StreamEvent } from '@/core/turn/protocol';
 import { initI18n } from '@/i18n/init';
-import { invalidateClientCache } from '@/lib/client-cache';
+import { invalidateClientCache } from '@/core/client-cache';
 import { invalidateEnabledOptionalToolsCache } from '@/lib/tools-settings';
 import {
   AppShellTestProvider,

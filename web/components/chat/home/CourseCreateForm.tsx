@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useAcademicMetadata } from "@/hooks/useAcademicMetadata";
 
 import { useOptionalChatStateAdapter } from "@/features/chat/ChatStateAdapter";
-import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { MASTERY_WORKSPACE_MODE } from "@/core/turn/workspace-mode";
 import {
   createCourse,
   getCourseSession,

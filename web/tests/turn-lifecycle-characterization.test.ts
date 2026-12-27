@@ -5,7 +5,7 @@ import type {
   ChatMessage,
   StreamEvent,
   StreamEventType,
-} from "../features/chat/model/protocol";
+} from "@/core/turn/protocol";
 
 const waitForInputKind: StreamEventType = "wait_for_input";
 
