@@ -19,7 +19,7 @@ from deeptutor.adapters.tm_service.errors import TmServiceError
 from deeptutor.adapters.tm_service.practice import PracticeRequest
 from deeptutor.adapters.tm_service.turn_points import TurnPoints
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
-from deeptutor.learning.learning_data_schema import LearningDataVocabulary
+from deeptutor.learning.learning_data_vocabulary import LearningDataVocabulary
 from deeptutor.learning.learning_ingest import (
     IngestRequest,
     LearningEventValidator,
