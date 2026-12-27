@@ -31,7 +31,6 @@ from deeptutor.core.tool_protocol import (
 )
 from deeptutor.runtime.agentic.tool_arg_guard import (
     missing_args_message,
-    missing_required_args,
     required_args,
     unsatisfied_required_args,
 )
@@ -53,13 +52,19 @@ def _record_item_definition() -> ToolDefinition:
 
 
 def test_empty_arguments_report_every_required_param() -> None:
-    missing = missing_required_args(_record_item_definition(), {})
+    missing = [
+        arg for group in unsatisfied_required_args(_record_item_definition(), {}) for arg in group
+    ]
     assert [arg.name for arg in missing] == ["mode", "notebook_id"]
 
 
 def test_optional_params_are_never_reported() -> None:
     definition = _record_item_definition()
-    missing = missing_required_args(definition, {"mode": "append", "notebook_id": "nb1"})
+    missing = [
+        arg
+        for group in unsatisfied_required_args(definition, {"mode": "append", "notebook_id": "nb1"})
+        for arg in group
+    ]
     assert missing == []
 
 
@@ -72,7 +77,7 @@ def test_required_param_with_a_default_is_satisfiable_without_the_model() -> Non
         parameters=[ToolParameter(name="limit", type="integer", default=10)],
     )
     assert required_args(definition) == []
-    assert missing_required_args(definition, {}) == []
+    assert unsatisfied_required_args(definition, {}) == ([], [])
 
 
 def test_blank_string_counts_as_missing() -> None:
@@ -83,9 +88,11 @@ def test_blank_string_counts_as_missing() -> None:
         description="",
         parameters=[ToolParameter(name="command", type="string")],
     )
-    assert [arg.name for arg in missing_required_args(definition, {"command": "   "})] == [
-        "command"
-    ]
+    assert [
+        arg.name
+        for group in unsatisfied_required_args(definition, {"command": "   "})
+        for arg in group
+    ] == ["command"]
 
 
 def test_present_blank_string_is_classified_separately_from_absent() -> None:
@@ -142,7 +149,7 @@ def test_empty_collections_are_left_alone() -> None:
             ToolParameter(name="spec", type="object"),
         ],
     )
-    assert missing_required_args(definition, {"items": [], "spec": {}}) == []
+    assert unsatisfied_required_args(definition, {"items": [], "spec": {}}) == ([], [])
 
 
 def test_server_injected_argument_counts_as_supplied() -> None:
@@ -153,7 +160,7 @@ def test_server_injected_argument_counts_as_supplied() -> None:
         description="",
         parameters=[ToolParameter(name="conversation_history", type="string")],
     )
-    assert missing_required_args(definition, {"conversation_history": "Q: hi"}) == []
+    assert unsatisfied_required_args(definition, {"conversation_history": "Q: hi"}) == ([], [])
 
 
 def test_raw_json_schema_required_is_honoured() -> None:
@@ -172,7 +179,10 @@ def test_raw_json_schema_required_is_honoured() -> None:
         },
     )
     # ``encoding`` declares a default, so only the other two are the model's job.
-    assert [arg.name for arg in missing_required_args(definition, {})] == ["path", "mode"]
+    assert [arg.name for group in unsatisfied_required_args(definition, {}) for arg in group] == [
+        "path",
+        "mode",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -210,9 +220,15 @@ def test_required_null_uses_schema_semantics_without_relaxing_omission(
             "required": ["value"],
         },
     )
-    assert [arg.name for arg in missing_required_args(definition, {})] == ["value"]
+    assert [arg.name for group in unsatisfied_required_args(definition, {}) for arg in group] == [
+        "value"
+    ]
     expected = [] if accepts_null else ["value"]
-    assert [arg.name for arg in missing_required_args(definition, {"value": None})] == expected
+    assert [
+        arg.name
+        for group in unsatisfied_required_args(definition, {"value": None})
+        for arg in group
+    ] == expected
 
 
 def test_nullable_local_reference_is_resolved_in_the_tool_schema() -> None:
@@ -226,7 +242,7 @@ def test_nullable_local_reference_is_resolved_in_the_tool_schema() -> None:
             "required": ["value"],
         },
     )
-    assert missing_required_args(definition, {"value": None}) == []
+    assert unsatisfied_required_args(definition, {"value": None}) == ([], [])
 
 
 def test_invalid_referenced_schema_keeps_null_rejection() -> None:
@@ -240,7 +256,11 @@ def test_invalid_referenced_schema_keeps_null_rejection() -> None:
             "required": ["value"],
         },
     )
-    assert [arg.name for arg in missing_required_args(definition, {"value": None})] == ["value"]
+    assert [
+        arg.name
+        for group in unsatisfied_required_args(definition, {"value": None})
+        for arg in group
+    ] == ["value"]
 
 
 def test_unproductive_reference_cycle_keeps_null_rejection() -> None:
@@ -254,7 +274,11 @@ def test_unproductive_reference_cycle_keeps_null_rejection() -> None:
             "required": ["value"],
         },
     )
-    assert [arg.name for arg in missing_required_args(definition, {"value": None})] == ["value"]
+    assert [
+        arg.name
+        for group in unsatisfied_required_args(definition, {"value": None})
+        for arg in group
+    ] == ["value"]
 
 
 def test_remote_reference_does_not_fetch_a_schema(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,7 +295,11 @@ def test_remote_reference_does_not_fetch_a_schema(monkeypatch: pytest.MonkeyPatc
             "required": ["value"],
         },
     )
-    assert [arg.name for arg in missing_required_args(definition, {"value": None})] == ["value"]
+    assert [
+        arg.name
+        for group in unsatisfied_required_args(definition, {"value": None})
+        for arg in group
+    ] == ["value"]
 
 
 def test_nullable_parameter_row_accepts_explicit_null() -> None:
@@ -280,8 +308,10 @@ def test_nullable_parameter_row_accepts_explicit_null() -> None:
         description="",
         parameters=[ToolParameter(name="value", type="null")],
     )
-    assert missing_required_args(definition, {"value": None}) == []
-    assert [arg.name for arg in missing_required_args(definition, {})] == ["value"]
+    assert unsatisfied_required_args(definition, {"value": None}) == ([], [])
+    assert [arg.name for group in unsatisfied_required_args(definition, {}) for arg in group] == [
+        "value"
+    ]
 
 
 def test_nullable_string_still_rejects_present_blank_content() -> None:
@@ -302,9 +332,10 @@ def test_nullable_string_still_rejects_present_blank_content() -> None:
 def test_non_nullable_parameter_row_still_rejects_explicit_null() -> None:
     assert [
         arg.name
-        for arg in missing_required_args(
+        for group in unsatisfied_required_args(
             _record_item_definition(), {"mode": "append", "notebook_id": None}
         )
+        for arg in group
     ] == ["notebook_id"]
 
 
@@ -331,7 +362,7 @@ def test_preview_commit_contract_can_supply_required_inactive_fields_as_null(
             "required": ["action", "revisions", "preview_id"],
         },
     )
-    assert missing_required_args(definition, arguments) == []
+    assert unsatisfied_required_args(definition, arguments) == ([], [])
 
 
 def test_schema_without_required_list_reports_nothing() -> None:
@@ -344,7 +375,9 @@ def test_schema_without_required_list_reports_nothing() -> None:
 
 
 def test_message_names_the_missing_args_and_their_accepted_values() -> None:
-    missing = missing_required_args(_record_item_definition(), {})
+    missing = [
+        arg for group in unsatisfied_required_args(_record_item_definition(), {}) for arg in group
+    ]
     message = missing_args_message("record_item", missing)
     assert "`mode`" in message and "`notebook_id`" in message
     # The enum is what turns "Unknown mode ''" into a one-round fix.

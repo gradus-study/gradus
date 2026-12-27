@@ -1,17 +1,15 @@
+# Modified by the Gradus project, 2026.
 """Mode strategy abstraction for deep research.
 
 Each research mode (notes, report, comparison, learning_path) is represented
 as a ``ModeStrategy`` dataclass.  ``STRATEGIES`` acts as the single source of
 truth that ``request_config._build_mode_policy`` delegates to.
 
-``validate_output`` provides lightweight post-generation checks so callers can
-surface warnings when the LLM drifted away from the mode contract.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import re
 from typing import Literal
 
 ResearchMode = Literal["notes", "report", "comparison", "learning_path"]
@@ -44,10 +42,6 @@ class ModeStrategy:
     def rephrase_iterations(self, depth: str) -> int:
         return self._rephrase_iterations_by_depth.get(depth, 1)
 
-    def subtopic_count(self, depth: str) -> int:
-        table = _AUTO_SUBTOPICS if self.decompose_mode == "auto" else _MANUAL_SUBTOPICS
-        return table.get(depth, 3)
-
     def build_policy(self, depth: str) -> dict[str, object]:
         if self.decompose_mode == "auto":
             initial = None
@@ -71,27 +65,6 @@ class ModeStrategy:
             "deduplicate_enabled": self.deduplicate_enabled,
             "style": self.style,
         }
-
-    def validate_output(self, report: str) -> list[str]:
-        """Return a list of warnings if the report deviates from mode expectations."""
-        warnings: list[str] = []
-        if not report or not report.strip():
-            warnings.append("Report is empty.")
-            return warnings
-
-        if self.name == "notes":
-            if not re.search(r">\s*\*\*Definition", report):
-                warnings.append("Study notes: missing Definition box (> **Definition — ...).")
-            if not re.search(r"Key Takeaway", report, re.IGNORECASE):
-                warnings.append("Study notes: missing Key Takeaway block.")
-        elif self.name == "comparison":
-            if not re.search(r"\|.*\|.*\|", report):
-                warnings.append("Comparison: no Markdown table detected.")
-        elif self.name == "learning_path":
-            if not re.search(r"Checkpoint", report, re.IGNORECASE):
-                warnings.append("Learning path: missing Checkpoint block.")
-
-        return warnings
 
 
 STRATEGIES: dict[ResearchMode, ModeStrategy] = {

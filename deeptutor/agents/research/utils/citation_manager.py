@@ -84,23 +84,10 @@ class CitationManager:
         self._plan_counter = 0  # For PLAN-XX format (planning stage)
         self._block_counters: dict[str, int] = {}  # For CIT-X-XX format (research stage)
 
-        # Reference number mapping (citation_id -> ref_number for in-text citations)
-        self._ref_number_map: dict[str, int] = {}
-
         # Lock for thread-safe operations in parallel mode
         self._lock = asyncio.Lock()
 
         self._load_citations()
-
-    def generate_plan_citation_id(self) -> str:
-        """
-        Generate a new citation ID for planning stage (PLAN-XX format)
-
-        Returns:
-            Citation ID in PLAN-XX format
-        """
-        self._plan_counter += 1
-        return f"PLAN-{self._plan_counter:02d}"
 
     def generate_research_citation_id(self, block_id: str) -> str:
         """
@@ -127,33 +114,6 @@ class CitationManager:
         self._block_counters[block_key] += 1
 
         return f"CIT-{block_num}-{self._block_counters[block_key]:02d}"
-
-    def get_next_citation_id(self, stage: str = "research", block_id: str = "") -> str:
-        """
-        Get the next available citation ID
-
-        Args:
-            stage: "planning" or "research"
-            block_id: Block ID (required for research stage)
-
-        Returns:
-            Next available citation ID
-        """
-        if stage == "planning":
-            return self.generate_plan_citation_id()
-        return self.generate_research_citation_id(block_id)
-
-    def citation_exists(self, citation_id: str) -> bool:
-        """
-        Check if a citation ID already exists
-
-        Args:
-            citation_id: Citation ID to check
-
-        Returns:
-            True if citation exists, False otherwise
-        """
-        return citation_id in self._citations
 
     def _load_citations(self):
         """Load citation information from JSON file and restore counters"""
@@ -216,65 +176,6 @@ class CitationManager:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"⚠️ Failed to save citation file: {e}")
-
-    def validate_citation_references(self, text: str) -> dict[str, Any]:
-        """
-        Validate citation references in text and identify invalid ones
-
-        Args:
-            text: Text containing citation references like [[CIT-X-XX]]
-
-        Returns:
-            Dictionary with validation results:
-            {
-                "valid_citations": [...],
-                "invalid_citations": [...],
-                "is_valid": bool
-            }
-        """
-        import re
-
-        # Find all citation references in the text
-        pattern = r"\[\[([A-Z]+-\d+-?\d*)\]\]"
-        found_refs = re.findall(pattern, text)
-
-        valid = []
-        invalid = []
-
-        for ref in found_refs:
-            if self.citation_exists(ref):
-                valid.append(ref)
-            else:
-                invalid.append(ref)
-
-        return {
-            "valid_citations": valid,
-            "invalid_citations": invalid,
-            "is_valid": len(invalid) == 0,
-            "total_found": len(found_refs),
-        }
-
-    def fix_invalid_citations(self, text: str) -> str:
-        """
-        Remove or mark invalid citation references in text
-
-        Args:
-            text: Text containing citation references
-
-        Returns:
-            Text with invalid citations removed or marked
-        """
-        import re
-
-        pattern = r"\[\[([A-Z]+-\d+-?\d*)\]\]\(#ref-[a-z]+-\d+-?\d*\)"
-
-        def replace_invalid(match):
-            citation_id = match.group(1)
-            if self.citation_exists(citation_id):
-                return match.group(0)  # Keep valid citations
-            return ""  # Remove invalid citations
-
-        return re.sub(pattern, replace_invalid, text)
 
     def add_citation(
         self,
@@ -562,10 +463,6 @@ class CitationManager:
         """Get all citation information"""
         return self._citations.copy()
 
-    def get_citations_file_path(self) -> Path:
-        """Get citation JSON file path"""
-        return self.citations_file
-
     def format_citation_for_report(self, citation_id: str) -> str | None:
         """Render a reference-list entry for ``citation_id`` as HTML.
 
@@ -688,180 +585,7 @@ class CitationManager:
             return head
         return head + "<br>" + "<br>".join(link_items)
 
-    # ========== Reference Number Mapping Methods ==========
-
-    def _get_citation_dedup_key(self, citation: dict, paper: dict = None) -> str:
-        """
-        Generate unique key for citation deduplication
-
-        Deduplication is ONLY applied to paper_search citations where the same paper
-        (title + first author) is cited multiple times. All other citation types
-        get unique ref_numbers based on their citation_id.
-
-        Args:
-            citation: The citation dict
-            paper: Optional paper dict for paper_search citations
-
-        Returns:
-            Unique string key for deduplication
-        """
-        tool_type = citation.get("tool_type", "").lower()
-        citation_id = citation.get("citation_id", "")
-
-        if tool_type == "paper_search" and paper:
-            # For papers: use title + first author (normalized) - allow dedup for same paper
-            title = paper.get("title", "").lower().strip()
-            authors = paper.get("authors", "").lower().strip()
-            # Extract first author if multiple
-            first_author = authors.split(",")[0].strip() if authors else ""
-            if title:  # Only dedup if we have a title
-                return f"paper:{title}|{first_author}"
-            # No title? Use citation_id to ensure unique
-            return f"unique:{citation_id}"
-        elif tool_type == "paper_search":
-            # Fallback for paper_search without paper dict
-            title = citation.get("title", "").lower().strip()
-            authors = citation.get("authors", "").lower().strip()
-            first_author = authors.split(",")[0].strip() if authors else ""
-            if title:  # Only dedup if we have a title
-                return f"paper:{title}|{first_author}"
-            return f"unique:{citation_id}"
-        else:
-            # For RAG/web_search/etc: each citation gets unique ref_number
-            # Use citation_id to ensure each citation is unique
-            return f"unique:{citation_id}"
-
-    def _extract_citation_sort_key(self, citation_id: str) -> tuple:
-        """
-        Extract numeric sort key from citation ID for ordering
-
-        Args:
-            citation_id: Citation ID (e.g., "PLAN-01", "CIT-1-02")
-
-        Returns:
-            Tuple for sorting (stage, block_num, seq_num)
-        """
-        try:
-            if citation_id.startswith("PLAN-"):
-                # PLAN-XX format: put at the beginning
-                num = int(citation_id.replace("PLAN-", ""))
-                return (0, 0, num)
-            # CIT-X-XX format
-            parts = citation_id.replace("CIT-", "").split("-")
-            if len(parts) == 2:
-                return (1, int(parts[0]), int(parts[1]))
-        except (ValueError, IndexError):
-            pass
-        return (999, 999, 999)
-
-    def build_ref_number_map(self) -> dict[str, int]:
-        """
-        Build citation_id to reference number mapping with deduplication.
-        This is the single source of truth for ref_number assignment.
-
-        Returns:
-            Dictionary mapping citation_id to reference number (1-based)
-        """
-        if not self._citations:
-            self._ref_number_map = {}
-            return self._ref_number_map
-
-        # Sort all citation IDs by their numeric parts
-        sorted_citation_ids = sorted(self._citations.keys(), key=self._extract_citation_sort_key)
-
-        # Track seen dedup keys and their assigned ref_numbers
-        seen_keys: dict[str, int] = {}
-        ref_idx = 0
-        ref_map: dict[str, int] = {}
-
-        for citation_id in sorted_citation_ids:
-            citation = self._citations.get(citation_id)
-            if not citation:
-                continue
-
-            tool_type = citation.get("tool_type", "").lower()
-
-            if tool_type == "paper_search":
-                # paper_search may have multiple papers - each paper gets a separate ref_number
-                papers = citation.get("papers", [])
-                if papers:
-                    for paper_idx, paper in enumerate(papers):
-                        # Check for duplicate using dedup key
-                        dedup_key = self._get_citation_dedup_key(citation, paper)
-
-                        if dedup_key in seen_keys:
-                            # Map to existing ref_number
-                            existing_ref = seen_keys[dedup_key]
-                            if paper_idx == 0:
-                                ref_map[citation_id] = existing_ref
-                            ref_map[f"{citation_id}-{paper_idx + 1}"] = existing_ref
-                        else:
-                            # New unique citation
-                            ref_idx += 1
-                            seen_keys[dedup_key] = ref_idx
-                            if paper_idx == 0:
-                                ref_map[citation_id] = ref_idx
-                            ref_map[f"{citation_id}-{paper_idx + 1}"] = ref_idx
-                else:
-                    # Paper search without papers array
-                    dedup_key = self._get_citation_dedup_key(citation)
-                    if dedup_key in seen_keys:
-                        ref_map[citation_id] = seen_keys[dedup_key]
-                    else:
-                        ref_idx += 1
-                        seen_keys[dedup_key] = ref_idx
-                        ref_map[citation_id] = ref_idx
-            else:
-                # Non-paper citations
-                dedup_key = self._get_citation_dedup_key(citation)
-                if dedup_key in seen_keys:
-                    ref_map[citation_id] = seen_keys[dedup_key]
-                else:
-                    ref_idx += 1
-                    seen_keys[dedup_key] = ref_idx
-                    ref_map[citation_id] = ref_idx
-
-        self._ref_number_map = ref_map
-        return ref_map
-
-    def get_ref_number(self, citation_id: str) -> int:
-        """
-        Get the reference number for a citation ID.
-        If the map hasn't been built yet, build it first.
-
-        Args:
-            citation_id: Citation ID
-
-        Returns:
-            Reference number (1-based), or 0 if not found
-        """
-        if not self._ref_number_map:
-            self.build_ref_number_map()
-        return self._ref_number_map.get(citation_id, 0)
-
-    def get_ref_number_map(self) -> dict[str, int]:
-        """
-        Get the full reference number map.
-        If the map hasn't been built yet, build it first.
-
-        Returns:
-            Dictionary mapping citation_id to reference number
-        """
-        if not self._ref_number_map:
-            self.build_ref_number_map()
-        return self._ref_number_map.copy()
-
     # ========== Async thread-safe methods for parallel mode ==========
-
-    async def generate_plan_citation_id_async(self) -> str:
-        """
-        Thread-safe async version of generate_plan_citation_id for parallel mode
-
-        Returns:
-            Citation ID in PLAN-XX format
-        """
-        async with self._lock:
-            return self.generate_plan_citation_id()
 
     async def generate_research_citation_id_async(self, block_id: str) -> str:
         """
@@ -875,20 +599,6 @@ class CitationManager:
         """
         async with self._lock:
             return self.generate_research_citation_id(block_id)
-
-    async def get_next_citation_id_async(self, stage: str = "research", block_id: str = "") -> str:
-        """
-        Thread-safe async version of get_next_citation_id for parallel mode
-
-        Args:
-            stage: "planning" or "research"
-            block_id: Block ID (required for research stage)
-
-        Returns:
-            Next available citation ID
-        """
-        async with self._lock:
-            return self.get_next_citation_id(stage, block_id)
 
     async def add_citation_async(
         self,
