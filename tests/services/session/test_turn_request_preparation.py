@@ -209,6 +209,41 @@ async def test_what_is_chosen_while_answering_again_wins_over_the_conversation(
     assert {name: again[name] for name in chosen} == chosen
 
 
+@pytest.mark.parametrize(("resent", "routed"), [(True, False), (False, None)])
+async def test_a_resend_repeats_whether_the_question_could_change_its_mode(
+    runtime: RecordingRuntime, resent: bool, routed: bool | None
+) -> None:
+    sid = (await runtime.send())["session_id"]
+    snapshot = {"autoRoute": False, "bookReferences": [{"book_id": "old", "page_ids": ["p1"]}]}
+    await runtime.store.add_message(sid, "user", "讲讲", metadata={"request_snapshot": snapshot})
+    again = await runtime.finish(
+        await runtime.regenerate_last_turn(sid, {"replay_snapshot": resent})
+    )
+    assert again.get("auto_route") is routed
+    assert again["book_references"] == [{"book_id": "old", "page_ids": ["p1"]}]
+
+
+@pytest.mark.parametrize("resent", [True, False])
+async def test_answering_again_takes_the_files_without_what_was_read_from_them(
+    runtime: RecordingRuntime, resent: bool
+) -> None:
+    """The turn reads them again; the page once waited forever when the old text came along."""
+    sid = (await runtime.send())["session_id"]
+    file = {
+        "type": "file",
+        "url": "/files/attachments/s1/att-1/a.pdf",
+        "filename": "a.pdf",
+        "mime_type": "application/pdf",
+        "id": "att-1",
+    }
+    read = {"base64": "", "extracted_chars": 67619, "extracted_text": "--- Page 1 --- body text"}
+    await runtime.store.add_message(sid, "user", "讲讲", attachments=[{**file, **read}])
+    again = await runtime.finish(
+        await runtime.regenerate_last_turn(sid, {"replay_snapshot": resent})
+    )
+    assert again["attachments"] == [file]
+
+
 async def test_answering_again_replaces_the_turn_of_an_answer_saved_by_an_older_version(
     runtime: RecordingRuntime,
 ) -> None:

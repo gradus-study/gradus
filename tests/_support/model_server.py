@@ -33,6 +33,8 @@ class ModelServer:
         self.reasoning = ""
         self.may_finish = asyncio.Event()
         self.may_finish.set()
+        #: Set by the first request.
+        self.asked = asyncio.Event()
         #: Whether the caller hung up before the end of an answer.
         self.hung_up = False
         self.urls: list[str] = []
@@ -51,6 +53,7 @@ class ModelServer:
             raise AssertionError(f"not served here: {request.url}")
         self.urls.append(str(request.url))
         self.requests.append(json.loads(request.content))
+        self.asked.set()
         headers = {"content-type": "text/event-stream"}
         return httpx.Response(200, headers=headers, content=self._stream())
 

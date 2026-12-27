@@ -1,0 +1,232 @@
+# Modified by the Gradus project, 2026.
+"""Resending a failed question: the choices saved with it are used, whatever was chosen since."""
+
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+
+from deeptutor.services.persona import get_persona_service
+from deeptutor.services.settings import interface_settings
+from deeptutor.services.workspace.resources import current_resources
+from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
+
+pytestmark = pytest.mark.asyncio
+
+
+class Tutor(RecordingTutor):
+    """Also keeps which skills and MCP servers each turn could reach."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reach: list[tuple[list[str] | None, list[str] | None]] = []
+
+    async def __call__(self, context, stream) -> None:
+        resources = current_resources()
+        self.reach.append((resources.skills, resources.mcp))
+        await super().__call__(context, stream)
+
+
+async def _saved_turn(chat, snapshot, capability="chat") -> Turn:
+    """An answered question as an earlier version of the server left it."""
+    session = await chat.store.create_session()
+    question = await chat.store.add_message(
+        session["id"],
+        "user",
+        "what is 2+2?",
+        capability=capability,
+        metadata={"request_snapshot": snapshot},
+    )
+    answer = await chat.store.add_message(session["id"], "assistant", "4", capability=capability)
+    ending = {"user_message_id": question, "assistant_message_id": answer}
+    return Turn("", session["id"], [{"metadata": ending}])
+
+
+@pytest.fixture
+def libraries(add_library) -> None:
+    for name in ("old-kb", "new-kb"):
+        add_library(name)
+
+
+@pytest_asyncio.fixture
+async def changed_since(open_chat, libraries):
+    """A question sent with choices that the conversation no longer has."""
+    get_persona_service().create("examiner", "Asks", "Ask one question at a time.")
+    tutor = Tutor()
+    # Ordinary chat has no options of its own, so another capability takes them here.
+    chat = open_chat(tutor=tutor, capability="lesson")
+    earlier = await chat.ask("earlier question", capability="lesson")
+    turn = await chat.ask(
+        capability="lesson",
+        tools=["web_search"],
+        knowledge_bases=["old-kb"],
+        config={"steps": 3},
+        history_references=[earlier.session_id],
+        question_notebook_references=[42],
+        skills=[],
+        mcp=["server-1"],
+        persona="",
+        llm_selection=OTHER_MODEL,
+        mastery_session_mode="study",
+    )
+    since = {
+        "tools": ["brainstorm"],
+        "knowledge_bases": ["new-kb"],
+        "skills": ["current-skill"],
+        "mcp": [],
+        "history_references": [],
+        "persona": "examiner",
+        "llm_selection": DEFAULT_MODEL,
+        "mastery_path_id": "path-of-now",
+        "mastery_session_mode": "review",
+    }
+    await chat.store.update_session_preferences(turn.session_id, since)
+    return chat, tutor, turn, since, earlier.session_id
+
+
+async def test_a_resend_uses_the_choices_saved_with_the_question(changed_since) -> None:
+    chat, tutor, turn, since, earlier = changed_since
+    saved = await chat.snapshot(turn)
+
+    await chat.regenerate(turn, replay_snapshot=True)
+
+    used, told = tutor.contexts[-1], tutor.contexts[-1].metadata
+    assert used.active_capability == "lesson"
+    assert used.enabled_tools == ["web_search"]
+    assert used.knowledge_bases == ["old-kb"]
+    assert used.language == "en"
+    assert used.config_overrides == {"steps": 3}
+    assert told["history_references"] == [earlier]
+    assert told["question_notebook_references"] == [42]
+    assert tutor.reach[-1] == (None, ["server-1"])
+    assert told["active_persona"] == ""
+    assert told["llm_selection"] == OTHER_MODEL
+    assert told["mastery_mode"] is False
+    assert told["mastery_path_id"] == ""
+    assert told["mastery_session_mode"] == "study"
+    assert used.runtime.answer_by is None
+    # The choices made since are those of the next question.
+    preferences = (await chat.saved(turn.session_id))["preferences"]
+    kept = {name: value for name, value in since.items() if name != "llm_selection"}
+    assert {name: preferences[name] for name in kept} == kept
+    assert await chat.snapshot(turn) == saved
+
+
+async def test_a_plain_new_answer_uses_the_choices_of_the_conversation(changed_since) -> None:
+    chat, tutor, turn, _since, _earlier = changed_since
+
+    await chat.regenerate(turn)
+
+    used, told = tutor.contexts[-1], tutor.contexts[-1].metadata
+    assert used.active_capability == "lesson"
+    assert used.enabled_tools == ["brainstorm"]
+    assert used.knowledge_bases == ["new-kb"]
+    assert used.language == "en"
+    assert used.config_overrides == {}
+    assert told["history_references"] == []
+    assert told["question_notebook_references"] == []
+    assert tutor.reach[-1] == (["current-skill"], None)
+    assert told["active_persona"] == "examiner"
+    assert told["mastery_session_mode"] == "review"
+
+
+@pytest.mark.usefixtures("libraries")
+async def test_what_is_cleared_for_a_resend_is_not_taken_from_the_saved_question(
+    open_chat,
+) -> None:
+    get_persona_service().create("socratic", "Asks", "Answer every question with a question.")
+    interface_settings.replace_ui_settings({"response_language": "fr"})
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor, capability="lesson")
+    turn = await chat.ask(
+        capability="lesson",
+        tools=["web_search"],
+        knowledge_bases=["old-kb"],
+        config={"steps": 3},
+        persona="socratic",
+        llm_selection=OTHER_MODEL,
+    )
+    assert tutor.contexts[0].metadata["active_persona"] == "socratic"
+
+    await chat.regenerate(
+        turn,
+        replay_snapshot=True,
+        tools=[],
+        knowledge_bases=[],
+        language="fr",
+        config={},
+        persona="",
+        llm_selection=DEFAULT_MODEL,
+    )
+
+    used = tutor.contexts[1]
+    assert used.enabled_tools == []
+    assert used.knowledge_bases == []
+    assert used.language == "fr"
+    assert used.config_overrides == {}
+    assert used.metadata["active_persona"] == ""
+    assert used.metadata["llm_selection"] == DEFAULT_MODEL
+
+
+@pytest.mark.parametrize("overrides", [{}, {"replay_snapshot": True}])
+async def test_a_question_saved_with_retired_options_is_answered_without_them(
+    open_chat, overrides
+) -> None:
+    """Partners were removed. Their options in a saved question would be refused in a new one."""
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    snapshot = {
+        "capability": "chat",
+        "language": "zh",
+        "config": {
+            "consult_partner_id": "old-partner",
+            "partner_discussion_group_id": "old-group",
+            "partner_group_references": [{"group_id": "old-group", "session_key": "s1"}],
+            "answer_by": "partner:retired",
+        },
+        "consultPartnerId": "old-partner",
+        "partnerDiscussionGroupId": "old-group",
+        "answerBy": "partner:retired",
+        "notebookReferences": [{"notebook_id": "notebook-1", "record_ids": ["r1"]}],
+        "partnerGroupReferences": [{"group_id": "group-1", "session_key": "s1"}],
+        "courseId": "",
+    }
+    turn = await _saved_turn(chat, snapshot)
+
+    await chat.regenerate(turn, **overrides)
+
+    [used] = tutor.contexts
+    assert used.active_capability == "chat"
+    assert used.config_overrides == {}
+    assert used.runtime.answer_by is None
+    assert used.language == "en"
+    question, answer = (await chat.saved(turn.session_id))["messages"]
+    assert (question["id"], answer["content"]) == (turn.question_id, "ok")
+    assert question["metadata"]["request_snapshot"] == snapshot
+
+
+async def test_a_new_answer_stays_in_the_course_of_its_question(open_chat) -> None:
+    """The conversation itself does not remember the course."""
+    tutor = RecordingTutor()
+    chat = open_chat(tutor=tutor)
+    turn = await _saved_turn(chat, {"masteryPathId": "path-1"})
+
+    await chat.regenerate(turn)
+
+    assert tutor.contexts[0].metadata["mastery_path_id"] == "path-1"
+
+
+async def test_a_resend_leaves_only_its_model_with_the_conversation(chat) -> None:
+    """The model that worked stays after a reload; other choices made since are left alone."""
+    turn = await chat.ask("what is 2+2?", llm_selection=DEFAULT_MODEL)
+    since = {"language": "zh", "tools": ["rag"]}
+    await chat.store.update_session_preferences(turn.session_id, since)
+    chat.model.answer = "resent answer"
+
+    await chat.regenerate(turn, replay_snapshot=True, llm_selection=OTHER_MODEL)
+
+    assert chat.model.requests[-1]["model"] == "anthropic/claude-sonnet-4"
+    saved = await chat.saved(turn.session_id)
+    assert saved["messages"][-1]["content"] == "resent answer"
+    assert saved["preferences"]["llm_selection"] == OTHER_MODEL
+    assert {name: saved["preferences"][name] for name in since} == since
