@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Leader-only recovery of turns whose owner lease has been lost."""
 
 from __future__ import annotations
