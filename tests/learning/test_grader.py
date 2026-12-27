@@ -9,7 +9,12 @@ from deeptutor.learning.grader import GradeOutcome, Grader, GraderConfig
 from deeptutor.learning.models import PendingQuestion
 from deeptutor.learning.qbank.service import ItemView, to_pending_question
 from deeptutor.learning.semantic_assessment import route_questions
-from tests.learning.grading_support import ScriptedJev, essay_response, question
+from tests.learning.grading_support import (
+    ScriptedJev,
+    essay_response,
+    fill_blank_response,
+    question,
+)
 
 
 @pytest.mark.asyncio
@@ -245,6 +250,29 @@ async def test_jev_uses_the_profiled_multiplicity_when_multi_is_not_asked():
     assert outcome.result == "correct"
     assert outcome.s == pytest.approx(0.75)
     assert "multi1" not in client.calls[0]["questions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("score", [2.5, -0.5, 100])
+async def test_a_jev_score_outside_its_scale_gives_no_grade(score):
+    client = ScriptedJev(fill_blank_response(score))
+    outcome = await Grader(jev_client=client).grade(
+        question(route="numeric", expected="x + y"), "y + x"
+    )
+    assert outcome.result == "feedback_only"
+    assert outcome.counted is False
+    assert len(client.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_essay_with_a_scoring_point_left_out_gives_no_grade():
+    client = ScriptedJev(essay_response(0.95, 0.9))
+    outcome = await Grader(jev_client=client).grade(
+        question(route="essay", expected="1. A。2. B。3. C。"), "A, B and C"
+    )
+    assert outcome.result == "feedback_only"
+    assert outcome.counted is False
+    assert len(client.calls) == 1
 
 
 @pytest.mark.asyncio
