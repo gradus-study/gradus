@@ -867,6 +867,7 @@ class _Turn:
             failed = searched.get("_retrieval_error") or self.record["retrieval"].get("error")
             if before is not None:
                 await before.wait()
+            items = self._without_single_web(items, searched)
             limits = searched.get("_retrieval_limits")
             noted: Dict[str, Any] = {"notes": limits} if limits else {}
             if new_figures := self._new_figures(searched):
@@ -997,26 +998,37 @@ class _Turn:
                                 "unmapped": len(main) - len(items)}
         if self.arm.retrieval == "unrelated":
             info["mode"] = "unrelated"
-        if items and contract.get("workspace_mode") == "mastery_path":
-            # Before the evidence budget: a mastery-path turn whose usable rows are all
-            # one web page gets no sources. What earlier searches of the turn gave counts too:
-            # they are left out of this one, so its rows alone do not show what the turn has.
-            given = [BridgeSourceFormatter.format(item) for item in self.items]
-            retained: List[str] = []
-            limit = int(getattr(self.valves, "writer_evidence_max_tokens", EVIDENCE_TOKENS))
-            evidence(kept_sources, items, limit, retained_sources=retained)
-            web_rows = single_web_source_rows(
-                [*given, *kept_sources], [*self.items, *items], [*given, *retained])
-            if web_rows:
-                if not contract.get("_single_web_source_drop_logged"):
-                    owner._log("info", "single_web_source_dropped", web_rows=web_rows,
-                               web_sources=1)
-                    contract["_single_web_source_drop_logged"] = True
-                info["single_web_dropped"] = web_rows
-                kept_sources, items = [], []
         info["kept"] = len(items)
+        searched["_sources"], searched["_info"] = kept_sources, info
         self.record["retrieval"] = info
         return items
+
+    def _without_single_web(self, items: List[Any], searched: Dict[str, Any]) -> List[Any]:
+        """The rows of a search, none when a mastery-path turn would have only one web page.
+
+        Before the evidence budget: a mastery-path turn whose usable rows are all one web page gets no
+        sources. What earlier searches of the turn gave counts too: they are left out of this one, so its
+        rows alone do not show what the turn has. It runs when the searches begun before this one are in.
+        """
+        info = searched.get("_info")
+        if info is not None:
+            self.record["retrieval"] = info
+        kept_sources, contract = searched.get("_sources"), self.inputs.contract
+        if not items or kept_sources is None or contract.get("workspace_mode") != "mastery_path":
+            return items
+        given = [BridgeSourceFormatter.format(item) for item in self.items]
+        retained: List[str] = []
+        limit = int(getattr(self.valves, "writer_evidence_max_tokens", EVIDENCE_TOKENS))
+        evidence(kept_sources, items, limit, retained_sources=retained)
+        web_rows = single_web_source_rows(
+            [*given, *kept_sources], [*self.items, *items], [*given, *retained])
+        if not web_rows:
+            return items
+        if not contract.get("_single_web_source_drop_logged"):
+            self.owner._log("info", "single_web_source_dropped", web_rows=web_rows, web_sources=1)
+            contract["_single_web_source_drop_logged"] = True
+        info.update(single_web_dropped=web_rows, kept=0)
+        return []
 
     def _load_fixture_sources(self) -> Tuple[Optional[int], List[BridgeSource]]:
         """Load the first scenario matching this session's first student message."""

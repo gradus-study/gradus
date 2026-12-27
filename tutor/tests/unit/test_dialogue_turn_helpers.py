@@ -511,6 +511,37 @@ def test_a_passage_two_searches_find_goes_with_the_one_called_first_even_when_it
     assert [row["source_ids"] for row in turn.record_searches] == [[1], [1]]
 
 
+def test_a_web_page_found_beside_a_book_called_for_first_is_kept_as_one_after_the_other():
+    """A mastery-path turn: the book search is called first and ends last, the web page alone ends first."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    book = _long_source(1, 400)
+    page = dataclasses.replace(_long_source(2, 400), source_identity="web", document_key=None,
+                               url="https://example.test/a", chunk_id="w1")
+    rows = {BridgeSourceFormatter.format(item): item for item in (book, page)}
+    turn = _turn_for_retrieval()
+    turn.inputs.contract["workspace_mode"] = "mastery_path"
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        first = requests[0].content == "甲"
+        await asyncio.sleep(0.05 if first else 0.01)
+        return [BridgeSourceFormatter.format(book if first else page)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = rows.get
+
+    async def searches():
+        return await asyncio.gather(turn._search_material(dataclasses.replace(SEARCH, content="甲")),
+                                    turn._search_material(dataclasses.replace(SEARCH, content="乙")))
+
+    first, second = asyncio.run(searches())
+    assert book.text in first["sources"] and page.text in second["sources"]
+    assert turn.items == [book, page]
+    assert "single_web_dropped" not in turn.record["retrieval"]
+    assert all(row[0] != "info" or row[1] != "single_web_source_dropped"
+               for row, _kwargs in turn.owner._log.call_args_list)
+
+
 def test_a_search_that_fails_lets_the_next_one_take_its_material():
     source = _long_source(1)
     turn = _turn_for_retrieval()
