@@ -66,7 +66,7 @@
 |---|---|---|---|---|---|---|---|---|
 | `SHIM-01` | 用户界面 | 22 个零生产引用的前端纯转发垫片（45L，完整清单见附录 B.2，覆盖 `web/features/chat/`、`web/features/knowledge/components/engines/`、`web/i18n/index.ts`、`web/lib/`、`web/shared/storage/`） | 上游 / 新增 | 生产 0 引用，仅残留给旧测试或完全无引用 | `web/core/` 抽离后遗留的旧路径转发文件，生产代码已全量切至新路径 | 将仍引用这些 shim 的测试改为直接导入 `web/core/...` 目标路径，随后删除全部 24 个垫片，`npm run check:fast` 通过 | P1 | 已完成 |
 | `SHIM-02` | 用户界面 | 59 个仍在使用的非路由前端转发垫片（177L，完整清单见附录 C.1，如 `web/lib/api.ts`、`web/features/chat/model/protocol.ts`、`web/lib/presentation/*.ts`、`web/lib/reader/*.ts` 等） | 上游 / 新增 | 仅做 1–18 行 `export ... from` 转发，增加模块数与跳转噪音 | 生产代码与测试仍经旧路径导入目标模块（与 `web/app/(workspace)/calendar/page.tsx`、`kanban/page.tsx` 两个 Next.js 路由入口区分） | 按子目录分批将调用方与测试改写为直连目标模块并删除垫片（`web/components/common/motion-features.ts` 为 `<LazyMotion>` 异步分包边界，保留） | P2 | 已完成（已清理 58 项；保留 `motion-features.ts`） |
-| `SHIM-03` | 跨上下文（后端） | 10 个后端纯转发垫片（131L，完整清单见附录 C.2，重点：`deeptutor/tools/mastery_tool.py` 40L、`deeptutor/api/routers/notes.py` 3L、`deeptutor/app/{contracts,engine}.py`、`deeptutor/learning/{course_schema,learning_data_schema}.py`、`deeptutor/response_languages.py`、`deeptutor/services/rag/file_routing.py`、`deeptutor/services/rag/pipelines/library_search/{jev_client,tree_fallback}.py`） | 上游 / 新增 | 仅做转发无业务逻辑 | 重构后保留的薄转发层，多数仅剩 1–4 处生产导入；`mastery_tool.py` 仅剩模块清单与 4 个测试引用 | 逐个评估：非对外稳定公开入口的转发文件改写调用方后删除，同步更新 `deeptutor/modules/manifests/` 与 `router_index.jsonl`（`deeptutor/api/routers/notes.py` 为路由索引守卫要求保留的入口适配器） | P2 | 进行中（已清理 `app/contracts.py`、`app/engine.py`、`response_languages.py`、`file_routing.py`、`jev_client.py`、`course_schema.py`、`learning_data_schema.py`、`mastery_tool.py`；`scripts/catalog_outline_eval.py` 已改直连 `book_catalog`；确认保留 `routers/notes.py`） |
+| `SHIM-03` | 跨上下文（后端） | 10 个后端纯转发垫片（131L，完整清单见附录 C.2，重点：`deeptutor/tools/mastery_tool.py` 40L、`deeptutor/api/routers/notes.py` 3L、`deeptutor/app/{contracts,engine}.py`、`deeptutor/learning/{course_schema,learning_data_schema}.py`、`deeptutor/response_languages.py`、`deeptutor/services/rag/file_routing.py`、`deeptutor/services/rag/pipelines/library_search/{jev_client,tree_fallback}.py`） | 上游 / 新增 | 仅做转发无业务逻辑 | 重构后保留的薄转发层，多数仅剩 1–4 处生产导入；`mastery_tool.py` 仅剩模块清单与 4 个测试引用 | 逐个评估：非对外稳定公开入口的转发文件改写调用方后删除，同步更新 `deeptutor/modules/manifests/` 与 `router_index.jsonl`（`deeptutor/api/routers/notes.py` 为路由索引守卫要求保留的入口适配器） | P2 | 已完成（已清理 `app/contracts.py`、`app/engine.py`、`response_languages.py`、`file_routing.py`、`jev_client.py`、`course_schema.py`、`learning_data_schema.py`、`mastery_tool.py`、`tree_fallback.py`；`scripts/catalog_outline_eval.py`、`multi_user/knowledge_access.py` 已改直连 `book_catalog`；保留 `routers/notes.py`） |
 
 ---
 
@@ -211,7 +211,7 @@
 - **`web/lib/presentation/`（6 文件）**：`label.ts`（2L）、`math.ts`（2L）、`parse.ts`（2L）、`registry.ts`（2L）、`to-markdown.ts`（2L）、`types.ts`（2L）
 - **`web/lib/reader/`（9 文件）**：`attachment-file.ts`（2L）、`book-id.ts`（2L）、`catalog.ts`（2L）、`citation-targets.ts`（2L）、`existing-api.ts`（2L）、`page-cache.ts`（2L）、`preferences.ts`（2L）、`reflow-queue.ts`（2L）、`types.ts`（2L）
 
-#### C.2 后端仍在使用的纯转发垫片（`SHIM-03`，10 文件 / 131 LOC）
+#### C.2 清点时仍在使用的后端纯转发垫片（`SHIM-03`，10 文件 / 131 LOC；状态见表中 `SHIM-03`）
 
 - `deeptutor/api/routers/notes.py`（3L，仅由 `co-writer.json` 清单挂载）
 - `deeptutor/app/contracts.py`（24L，prod=4，test=1）
@@ -222,6 +222,7 @@
 - `deeptutor/services/rag/file_routing.py`（5L，prod=1，test=2）
 - `deeptutor/services/rag/pipelines/library_search/jev_client.py`（17L，prod=2，test=2）
 - `deeptutor/tools/mastery_tool.py`（40L，prod=0，仅模块清单与 4 测试引用）
+- `deeptutor/services/rag/pipelines/library_search/tree_fallback.py`（20L，已删除：调用方已改直连 `book_catalog`）
 
 ### 附录 D：未纳入 CI / 构建的一次性与离线脚本清单
 
