@@ -1,9 +1,8 @@
 # Modified by the Gradus project, 2026.
 """Structural contract every document-parsing engine implements.
 
-Parsing is deliberately kept OFF the ``RAGPipeline`` protocol
-(``services/rag/pipelines/base.py``): it is an upstream, shared, *optional*
-stage. An engine turns bytes/path into a :class:`~deeptutor.services.parsing.types.ParsedDocument`
+Parsing is deliberately kept separate from retrieval pipelines: it is an upstream,
+shared, *optional* stage. An engine turns bytes/path into a :class:`~deeptutor.services.parsing.types.ParsedDocument`
 and declares its availability + model readiness so the UI can gate local model
 downloads (default: no silent multi-GB pull).
 """

@@ -9,8 +9,9 @@ from functools import wraps
 import inspect
 from typing import Any, AsyncIterator
 
+from deeptutor.core.turn_request import TurnRequest
+
 from .container import get_application_container
-from .contracts import TurnRequest
 
 
 def _in_account(method):

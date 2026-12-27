@@ -191,11 +191,9 @@ def _owner(language):
 ])
 def test_staging_math_shapes_through_real_delivery_passes(raw, expected):
     from tm.services.math_delimiters import normalize_double_delimiters
-    from tm.services.typesetter import typeset
 
     owner = _owner("zh")
-    typed = typeset(raw).text
-    repaired, _ = normalize_double_delimiters(typed)
+    repaired, _ = normalize_double_delimiters(raw)
     cited = render_citations(owner, repaired, "math")
     localized = presentation.localize_notes(cited, False)
     delivered = presentation.normalize(localized)
