@@ -179,7 +179,7 @@ def scan(root: Path, paths: set[str] | None = None) -> list[Finding]:
 
 
 def report(root: Path, findings: list[Finding]) -> str:
-    """Group the remaining remediation by context and count distinct files."""
+    """Summarize remediation by context or test directory, retaining each location."""
     # Lint installs only Ruff; context ownership needs PyYAML only for the optional report.
     if __package__:
         from .context_scope import context_for_path, load_contexts
@@ -189,13 +189,28 @@ def report(root: Path, findings: list[Finding]) -> str:
     contexts = load_contexts(root / "contexts.yml")
     groups = defaultdict(list)
     for finding in findings:
-        groups[context_for_path(finding.path, contexts) or "未映射"].append(finding)
+        owner = context_for_path(finding.path, contexts)
+        if owner is None:
+            test_root = next(
+                folder for folder in TEST_DIRS if finding.path.startswith(folder + "/")
+            )
+            subdirs = Path(finding.path).relative_to(test_root).parts[:-1][:2]
+            directory = Path(test_root, *subdirs).as_posix()
+            owner = f"未映射（{directory}）"
+        groups[owner].append(finding)
     lines = [
         "# 后端测试稳定性存量",
         "",
-        "按 contexts.yml 归属；未映射的文件需逐处判断所属上下文。",
+        "按 contexts.yml 归属；未映射的按测试根目录下最多两级目录分组，仍需逐处判断所属上下文。",
         "",
+        "| 归属或目录 | 文件数 | 处数 |",
+        "| --- | ---: | ---: |",
     ]
+    lines += [
+        f"| {owner} | {len({f.path for f in items})} | {len(items)} |"
+        for owner, items in sorted(groups.items())
+    ]
+    lines.append("")
     for owner, items in sorted(groups.items()):
         lines += [f"## {owner}：{len({f.path for f in items})} 个文件，{len(items)} 处", ""]
         lines += [f"- {f.path}:{f.line}：{f.message}" for f in items]

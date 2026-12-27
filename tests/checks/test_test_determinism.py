@@ -164,15 +164,43 @@ def test_unicode_before_zero_yield_preserves_column_matching(project):
 
 
 def test_report_counts_files_by_owner_and_disappears_after_fix(project, capsys):
+    write(project, "contexts.yml", "contexts:\n  Tutor:\n    paths: [tutor/tests/test_new.py]\n")
     write(project, "tutor/tests/test_new.py", "import random\nrandom.random()\nrandom.choice([])\n")
+    for path in (
+        "tests/agents/chat/test_chat.py",
+        "tests/agents/chat/nested/test_more.py",
+        "tests/api/test_routes.py",
+        "tutor/tests/unit/test_unit.py",
+        "tutor/tests/integration/test_flow.py",
+        "deeptutor/learning/tests/unit/test_learning.py",
+    ):
+        write(project, path, "import time\ntime.sleep(1)\n")
+    write(project, "tests/agents/chat/test_chat.py", "import time\ntime.sleep(1)\ntime.sleep(2)\n")
     assert check.main(["--report"]) == 0
     output = capsys.readouterr().out
-    assert "Tutor：1 个文件，2 处" in output
-    assert "未映射：1 个文件，1 处" in output
-    assert "合计：2 个文件，3 处" in output
+    summary, details = output.split("## ", 1)
+    assert "| 归属或目录 | 文件数 | 处数 |" in summary
+    for group, files, occurrences in (
+        ("Tutor", 1, 2),
+        ("未映射（tests）", 1, 1),
+        ("未映射（tests/agents/chat）", 2, 3),
+        ("未映射（tests/api）", 1, 1),
+        ("未映射（tutor/tests/unit）", 1, 1),
+        ("未映射（tutor/tests/integration）", 1, 1),
+        ("未映射（deeptutor/learning/tests/unit）", 1, 1),
+    ):
+        assert f"| {group} | {files} | {occurrences} |" in summary
+        assert f"{group}：{files} 个文件，{occurrences} 处" in details
+    chat_details = details.split("## 未映射（tests/agents/chat）：", 1)[1].split("## ", 1)[0]
+    assert "tests/agents/chat/test_chat.py:2：" in chat_details
+    assert "tests/agents/chat/test_chat.py:3：" in chat_details
+    assert "tests/agents/chat/nested/test_more.py:2：" in chat_details
+    assert "合计：8 个文件，10 处" in output
     write(project, "tutor/tests/test_new.py", "")
     assert check.main(["--report"]) == 0
-    assert "Tutor：" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Tutor" not in output
+    assert "合计：7 个文件，8 处" in output
 
 
 def test_missing_base_fails_closed(project, capsys):
