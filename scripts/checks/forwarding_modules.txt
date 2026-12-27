@@ -3,8 +3,6 @@
 deeptutor/api/routers/notes.py
 deeptutor/learning/course_schema.py
 deeptutor/learning/learning_data_schema.py
-deeptutor/services/rag/file_routing.py
-deeptutor/services/rag/pipelines/library_search/jev_client.py
 deeptutor/services/rag/pipelines/library_search/tree_fallback.py
 deeptutor/tools/mastery_tool.py
 web/components/activity/types.ts
