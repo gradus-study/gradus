@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider-backed factory behavior through real config and HTTP boundaries."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Verify embedding dimension detection through the real catalog path."""
 
 from __future__ import annotations
