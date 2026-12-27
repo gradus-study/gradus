@@ -412,16 +412,13 @@ def test_rag_model_payload_is_bounded_to_two_images(tmp_path: Path, monkeypatch)
     assert sum(part["type"] == "image_url" for part in result.model_message["content"]) == 2
 
 
-def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path: Path, monkeypatch):
-    from deeptutor.runtime.agentic import loop as agent_loop
-    from deeptutor.runtime.agentic.labeled_step import LabeledStepResult
-    from deeptutor.runtime.agentic.tool_dispatch import DispatchOutcome, _collect_outcome
-
+@pytest.fixture
+def visual_model_message(tmp_path: Path) -> tuple[dict, bytes]:
     kb_dir, source, image, parsed = _fixture(tmp_path)
     candidate = collect_visual_assets(parsed, source, kb_dir)[0]
     VisualAssetStore(kb_dir).publish([candidate], replace=True)
     record, pixels = VisualAssetStore(kb_dir).read(candidate.record["asset_id"])
-    private_message = {
+    return {
         "role": "user",
         "content": [
             {"type": "text", "text": f"Inspect {record['asset_id']}"},
@@ -432,66 +429,77 @@ def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path:
                 },
             },
         ],
-    }
+    }, pixels
 
-    class Stream:
-        def __init__(self):
-            self.events = []
 
-        async def tool_result(self, **kwargs):
-            self.events.append(kwargs)
+class _VisualStream:
+    def __init__(self):
+        self.events = []
 
-    stream = Stream()
-    outcome = asyncio.run(
+    async def tool_result(self, **kwargs):
+        self.events.append(kwargs)
+
+
+def _collect_visual_outcome(message: dict, stream: _VisualStream, count: int = 1):
+    from deeptutor.runtime.agentic.tool_dispatch import _collect_outcome
+
+    return asyncio.run(
         _collect_outcome(
-            prepared=[("tool-1", "rag", {})],
+            prepared=[(f"tool-{index}", "rag", {}) for index in range(count)],
             results=[
                 {
                     "result_text": "Source visual found",
                     "sources": [],
                     "metadata": {},
-                    "model_message": private_message,
+                    "model_message": message,
                 }
+                for _ in range(count)
             ],
-            per_tool_trace_meta=[{}],
+            per_tool_trace_meta=[{} for _ in range(count)],
             stream=stream,
             source="chat",
             stage="exploring",
         )
     )
-    assert outcome.model_messages == [{**private_message, "_after_tool_call_id": "tool-1"}]
+
+
+def test_one_visual_result_reaches_model_without_streaming_base64(visual_model_message) -> None:
+    message, _pixels = visual_model_message
+    stream = _VisualStream()
+    outcome = _collect_visual_outcome(message, stream)
+
+    assert outcome.model_messages == [{**message, "_after_tool_call_id": "tool-0"}]
     assert "base64" not in str(stream.events)
-    capped = asyncio.run(
-        _collect_outcome(
-            prepared=[(f"tool-{index}", "rag", {}) for index in range(3)],
-            results=[
-                {
-                    "result_text": "Source visual found",
-                    "sources": [],
-                    "metadata": {},
-                    "model_message": private_message,
-                }
-                for _ in range(3)
-            ],
-            per_tool_trace_meta=[{} for _ in range(3)],
-            stream=stream,
-            source="chat",
-            stage="exploring",
-        )
-    )
-    assert len(capped.model_messages) == 2
 
+
+def test_visual_model_messages_are_capped_at_two_images(visual_model_message) -> None:
+    message, _pixels = visual_model_message
+    outcome = _collect_visual_outcome(message, _VisualStream(), count=3)
+
+    assert len(outcome.model_messages) == 2
+
+
+@pytest.fixture
+def visual_loop_request(visual_model_message, monkeypatch):
+    from deeptutor.runtime.agentic import loop as agent_loop
+    from deeptutor.runtime.agentic.labeled_step import LabeledStepResult
+
+    message, pixels = visual_model_message
+    stream = _VisualStream()
+    outcome = _collect_visual_outcome(message, stream)
     captured = []
 
     async def fake_step(**kwargs):
         captured.append(list(kwargs["messages"]))
-        if len(captured) == 1:
-            return LabeledStepResult(
+        return (
+            LabeledStepResult(
                 label="CALL_TOOLS",
                 text="",
-                tool_calls=[{"id": "tool-1", "name": "rag", "arguments": "{}"}],
+                tool_calls=[{"id": "tool-0", "name": "rag", "arguments": "{}"}],
             )
-        return LabeledStepResult(label="FINISH", text="Done")
+            if len(captured) == 1
+            else LabeledStepResult(label="FINISH", text="Done")
+        )
 
     monkeypatch.setattr(agent_loop, "run_labeled_step", fake_step)
 
@@ -528,23 +536,35 @@ def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path:
             host=Host(),
         )
     )
+    next_request = captured[1]
+    return loop_result, next_request, message, pixels
+
+
+def test_visual_message_survives_loop_without_stream_or_history_leak(visual_loop_request) -> None:
+    loop_result, next_request, message, pixels = visual_loop_request
+
     assert loop_result.completed
     assert "base64" not in str(loop_result.messages)
     assert all(message.get("role") != "user" for message in loop_result.messages[1:])
-    next_request = captured[1]
     assert next_request[-2]["role"] == "tool"
-    assert next_request[-1] == private_message
+    assert next_request[-1] == message
     assert (
         base64.b64decode(next_request[-1]["content"][1]["image_url"]["url"].split(",", 1)[1])
         == pixels
     )
+
+
+def test_visual_message_converts_for_openai_and_anthropic(visual_loop_request) -> None:
+    _loop_result, next_request, _message, pixels = visual_loop_request
+
     from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
     from deeptutor.services.llm.provider_core.openai_responses.converters import convert_messages
 
     _system, responses_input = convert_messages(next_request)
-    response_image = responses_input[-1]["content"][1]
-    assert response_image["type"] == "input_image"
-    assert base64.b64decode(response_image["image_url"].split(",", 1)[1]) == pixels
+    assert responses_input[-1]["content"][1]["type"] == "input_image"
+    assert (
+        base64.b64decode(responses_input[-1]["content"][1]["image_url"].split(",", 1)[1]) == pixels
+    )
     anthropic_image = AnthropicProvider._convert_image_block(next_request[-1]["content"][1])
     assert anthropic_image["type"] == "image"
     assert base64.b64decode(anthropic_image["source"]["data"]) == pixels

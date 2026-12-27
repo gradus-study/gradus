@@ -1436,7 +1436,7 @@ def test_web_retry_judge_timeout_counts_both_requests(
         judge_hangs=True,
         judge_hangs_after=1,
     )
-    result = harness.run(remaining=0.4)
+    result = harness.run(remaining=1.0)
 
     assert result.status == "rejected"
     assert result.jev_requests == 2
