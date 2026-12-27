@@ -30,7 +30,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/course-api", () => api);
 // These cover the classic and modern header entry; the Gradus course chip has
-// its own tests (tests/tm-chat-page.spec.tsx).
+// its own tests (tests/tm-chat-course-chip.spec.tsx).
 vi.mock("@/hooks/useUiLayout", () => ({ useUiLayout: () => "classic" }));
 
 initI18n("zh");
