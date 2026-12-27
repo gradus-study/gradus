@@ -5,8 +5,8 @@ import mimetypes
 
 import pytest
 
-from deeptutor.services.rag.file_routing import FileTypeRouter
 from deeptutor.utils.document_validator import DocumentValidator
+from deeptutor.utils.file_types import FileTypeRouter
 
 
 def test_validate_upload_safety_preserves_unicode_and_lowercases_extension() -> None:

@@ -17,7 +17,7 @@ import tempfile
 import threading
 from typing import Any, Literal, get_args
 
-from deeptutor.response_languages import SUPPORTED_RESPONSE_LANGUAGES
+from deeptutor.core.response_languages import SUPPORTED_RESPONSE_LANGUAGES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
