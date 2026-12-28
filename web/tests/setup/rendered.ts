@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure } from "@testing-library/react";
+import { act, cleanup, configure } from "@testing-library/react";
 import i18next, { type InitOptions } from "i18next";
 import { afterEach, beforeEach, vi } from "vitest";
 
@@ -141,7 +141,18 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A focused or hovered Tooltip loads its layer lazily (the app's only
+  // React.lazy component). A test that ends before that load finishes leaves
+  // React to resume the suspended tooltip during a later test, outside act,
+  // where it is reported against the wrong test. Finish the load inside act
+  // here, while the test that started it still owns the tree. This import
+  // reaches the same module only when the Tooltip came from the current module
+  // graph; a file that imports a tooltip statically and then calls
+  // vi.resetModules waits for the hint itself (see tm-modal-focus.spec.tsx).
+  await act(async () => {
+    await import("@/shared/ui/TooltipLayer");
+  });
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
