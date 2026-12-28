@@ -500,7 +500,7 @@ async def eventually_true(predicate: Callable[[], Any], timeout: float = 2.0) ->
             return True
         if loop.time() >= deadline:
             return False
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
 
 
 def deepcopy_json(value: Any) -> Any:

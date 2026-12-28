@@ -11,7 +11,6 @@ import json
 import logging
 import re
 import threading
-import time
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -19,7 +18,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
 
-from deeptutor.adapters.tm_service import source_attachment
+from deeptutor.adapters.tm_service import retrieval_endpoint, source_attachment
 from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.adapters.tm_service.retrieval_scope import InternalUserScope
@@ -34,6 +33,7 @@ from deeptutor.services.session import get_session_store
 from deeptutor.services.storage import get_attachment_store
 from deeptutor.utils import pdf_backend
 from tests._support.pdf_fixtures import PDFBuilder
+from tests._support.timing import HANG_GUARD_S
 from tests.attachments import accept_attachment
 from tests.contracts.helpers import CONTRACTS, errors
 
@@ -42,6 +42,19 @@ TOKEN = "synthetic-source-attachment-token-0123456789"
 ROUTE = "/internal/tm/source/text"
 SCHEMA = CONTRACTS / "dt.source_text.v2.json"
 MARKER = "Synthetic private sentence"
+
+
+class _ImmediateTimeout:
+    async def __aenter__(self):
+        self.task = asyncio.current_task()
+        asyncio.get_running_loop().call_soon(self.task.cancel)
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        if exc_type is asyncio.CancelledError:
+            self.task.uncancel()
+            raise TimeoutError from exc
+        return False
 
 
 class SyntheticOcr:
@@ -522,18 +535,35 @@ def test_slow_start_answers_parsing_and_finishes_in_the_background(world, monkey
 
     world.run(forget)
     real, calls = attachment_source.submit_attachment_parse, []
+    started, release = threading.Event(), threading.Event()
 
     async def slow(*args, **kwargs):
         calls.append(1)
-        await asyncio.sleep(0.5)
+        started.set()
+        assert await asyncio.to_thread(release.wait, HANG_GUARD_S)
         return await real(*args, **kwargs)
 
+    class AsyncioWithSelectedImmediateWait:
+        def __init__(self) -> None:
+            self.wait_calls = 0
+
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            self.wait_calls += 1
+            if self.wait_calls <= 2:
+                return set(), set(aws)
+            return await asyncio.wait(aws, timeout=timeout, return_when=return_when)
+
+    controlled_asyncio = AsyncioWithSelectedImmediateWait()
+    monkeypatch.setattr(attachment_source, "asyncio", controlled_asyncio)
     monkeypatch.setattr(attachment_source, "submit_attachment_parse", slow)
-    monkeypatch.setattr(attachment_source, "SUBMIT_WAIT_S", 0.05)
     assert world.read("d")["parse_state"] == "parsing"
+    assert started.wait(HANG_GUARD_S)
     assert world.read("d")["parse_state"] == "parsing"
     assert len(calls) == 1
-    monkeypatch.setattr(attachment_source, "SUBMIT_WAIT_S", 10)
+    release.set()
     assert world.read("d")["reason_code"] == "returned"
     assert len(calls) == 1
 
@@ -577,25 +607,56 @@ def test_page_images_stop_at_the_time_limit(world, monkeypatch):
 
     async def slow_after_first(original, index, *rest):
         if index:
-            await asyncio.sleep(60)
+            await asyncio.Event().wait()
         return await real(original, index, *rest)
 
+    class AsyncioWithSelectedImmediateTimeout:
+        def __init__(self) -> None:
+            self.timeout_calls = 0
+
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        def timeout_at(self, deadline):
+            self.timeout_calls += 1
+            if self.timeout_calls >= 3:
+                return _ImmediateTimeout()
+            return asyncio.timeout_at(deadline)
+
     monkeypatch.setattr(source_attachment, "pdf_page_jpeg", slow_after_first)
-    monkeypatch.setattr(source_attachment, "PAGE_IMAGES_TIMEOUT_S", 3.0)
+    monkeypatch.setattr(
+        source_attachment,
+        "asyncio",
+        AsyncioWithSelectedImmediateTimeout(),
+    )
     result = world.read("d")
     assert [p["page_index"] for p in result["pages"] if "image" in p] == [0]
     assert result["images_omitted"] == 0 and "unavailable: 2, 3." in result["notes"][0]
 
 
-def test_work_stops_when_the_caller_is_gone():
+def test_work_stops_when_the_caller_is_gone(monkeypatch):
     from deeptutor.adapters.tm_service.retrieval_endpoint import _while_connected
+
+    started = asyncio.Event()
+
+    class AsyncioWithImmediatePoll:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            await started.wait()
+            tasks = set(aws)
+            return set(), tasks
+
+    monkeypatch.setattr(retrieval_endpoint, "asyncio", AsyncioWithImmediatePoll())
 
     async def scenario():
         cancelled = asyncio.Event()
 
         async def work():
             try:
-                await asyncio.sleep(60)
+                started.set()
+                await asyncio.Event().wait()
             except asyncio.CancelledError:
                 cancelled.set()
                 raise
@@ -605,7 +666,7 @@ def test_work_stops_when_the_caller_is_gone():
 
         with pytest.raises(ConnectionError):
             await _while_connected(SimpleNamespace(is_disconnected=gone), work())
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(HANG_GUARD_S):
             await cancelled.wait()
 
     asyncio.run(scenario())
@@ -622,10 +683,16 @@ def test_overlapping_first_reads_share_one_parse_and_keep_the_original(world, mo
 
     world.run(put)
     started, gate, real = threading.Event(), threading.Event(), attachments._native_pages
+    submit = attachment_source.submit_attachment_parse
+    submissions = []
+
+    async def counted_submit(*args, **kwargs):
+        submissions.append(1)
+        return await submit(*args, **kwargs)
 
     async def slow(*args):
         started.set()
-        assert await asyncio.to_thread(gate.wait, 20)
+        assert await asyncio.to_thread(gate.wait, HANG_GUARD_S)
         return await real(*args)
 
     async def not_found(*_args, **_kwargs):
@@ -634,15 +701,33 @@ def test_overlapping_first_reads_share_one_parse_and_keep_the_original(world, mo
         raise OcrError(OcrFailure("not_found", "OCR task not found.", False))
 
     monkeypatch.setattr(attachments, "_native_pages", slow)
+    monkeypatch.setattr(attachment_source, "submit_attachment_parse", counted_submit)
     world.ocr.get = not_found
+    second_waiting = threading.Event()
+
+    class AsyncioWithObservedWait:
+        def __init__(self) -> None:
+            self.wait_calls = 0
+
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            self.wait_calls += 1
+            if self.wait_calls == 2:
+                second_waiting.set()
+            return await asyncio.wait(aws, timeout=timeout, return_when=return_when)
+
+    monkeypatch.setattr(attachment_source, "asyncio", AsyncioWithObservedWait())
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(world.read, "d")
-        assert started.wait(20)
+        assert started.wait(HANG_GUARD_S)
         second = pool.submit(world.read, "d")
-        time.sleep(0.3)
+        assert second_waiting.wait(HANG_GUARD_S)
         gate.set()
         results = [first.result(), second.result()]
     assert [r["reason_code"] for r in results] == ["returned", "returned"]
+    assert len(submissions) == 1
 
     async def original():
         return get_attachment_store().resolve_path(

@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,8 +115,11 @@ def test_store_access_only_binds_consumers(account, monkeypatch):
 
 
 def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monkeypatch):
+    from deeptutor.services.session import deletion_lifecycle
     from deeptutor.services.session.deletion_outbox import SQLiteSessionDeletionOutbox
 
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(deletion_lifecycle, "time", SimpleNamespace(time=lambda: now[0]))
     path = get_path_service().get_chat_history_db()
     scans = []
     original = SQLiteSessionDeletionOutbox.reconcile
@@ -127,10 +130,13 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
         return original(outbox, subscriber_id=subscriber_id, **options)
 
     monkeypatch.setattr(SQLiteSessionDeletionOutbox, "reconcile", reconcile)
-    compose_session_deletions(SQLiteSessionStore(path)).maintain()
+    initial = compose_session_deletions(SQLiteSessionStore(path))
+    initial.outbox._clock = lambda: now[0]
+    initial.maintain()
     assert scans == ["academic", "attachments", "attachment-parses", "task-board"]
     scans.clear()
     restarted = compose_session_deletions(SQLiteSessionStore(path))
+    restarted.outbox._clock = lambda: now[0]
     restarted.maintain()
     assert scans == []
     with sqlite3.connect(path) as conn:
@@ -143,8 +149,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     restarted.maintain()
     assert scans == ["academic"]
     scans.clear()
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + DAY + 1)
+    now[0] += DAY + 1
     restarted.maintain()
     assert scans == ["academic", "attachments", "attachment-parses", "task-board"]
 

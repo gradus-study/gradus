@@ -157,21 +157,21 @@ def test_calendar_undo_expires_after_fifteen_minutes(client, monkeypatch):
 
     from deeptutor.services.calendar import store as calendar_store
 
+    moment = [datetime(2026, 1, 1, tzinfo=timezone.utc)]
+
+    class ShiftedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment[0] if tz is None else moment[0].astimezone(tz)
+
+    monkeypatch.setattr(calendar_store, "datetime", ShiftedDateTime)
     created = client.post("/api/calendar/events", headers=h(), json=event())
     assert created.status_code == 201
     event_id = created.json()["event"]["id"]
     deleted = client.delete(f"/api/calendar/events/{event_id}", headers=h())
     assert deleted.status_code == 200
 
-    real_now = datetime.now(timezone.utc)
-
-    class ShiftedDateTime:
-        @classmethod
-        def now(cls, tz=None):
-            shifted = real_now + timedelta(minutes=16)
-            return shifted if tz is None else shifted.astimezone(tz)
-
-    monkeypatch.setattr(calendar_store, "datetime", ShiftedDateTime)
+    moment[0] += timedelta(minutes=16)
     response = client.post(
         f"/api/calendar/undo/{deleted.json()['undo_token']}",
         headers=h(),
@@ -327,10 +327,20 @@ def test_automation_projection_and_cancellation_enforce_owner_and_workspace(
 ):
     from datetime import datetime, timedelta, timezone
 
+    from deeptutor.services.calendar import layers
     from deeptutor.services.calendar.recurrence import parse_instant
     from deeptutor.services.cron import service as cron
 
-    due = datetime.now(timezone.utc) + timedelta(hours=2)
+    due = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(hours=2)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            value = due - timedelta(hours=2)
+            return value if tz is None else value.astimezone(tz)
+
+    monkeypatch.setattr(layers, "datetime", FixedDateTime)
+    monkeypatch.setattr(cron, "_now_ms", lambda: int((due - timedelta(hours=2)).timestamp() * 1000))
     with as_user("alice"):
         first = get_content_workspace_service().create_workspace("First")["workspace_id"]
         second = get_content_workspace_service().create_workspace("Second")["workspace_id"]

@@ -11,13 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import threading
-import time
+from types import SimpleNamespace
 
 import pytest
 
 from deeptutor.access import entry
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import LOCAL_READS, Denied
+from deeptutor.adapters.tm_service import retrieval_search_v5_runtime as runtime
 from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
 from tests._support.timing import HANG_GUARD_S
@@ -33,11 +34,31 @@ from tests.adapters.test_tm_own_materials import (
     outcome,
     scores,
     slow_reads,
-    timed,
 )
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
+
+
+class _AsyncioWithImmediateWaitFor:
+    """Start the blocking lookup, then fire its asyncio deadline under test control."""
+
+    def __init__(self, started: threading.Event) -> None:
+        self._started = started
+        self._calls = 0
+
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    async def wait_for(self, awaitable, timeout):
+        self._calls += 1
+        if self._calls != 1:
+            return await asyncio.wait_for(awaitable, timeout)
+        task = asyncio.ensure_future(awaitable)
+        assert await asyncio.to_thread(self._started.wait, HANG_GUARD_S)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise TimeoutError
 
 
 @contextmanager
@@ -157,85 +178,130 @@ def test_slow_own_libraries_take_no_thread_from_the_textbook(monkeypatch, tmp_pa
         release.set()
 
 
-@pytest.mark.wall_clock
 def test_a_slow_library_costs_only_itself(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "slow", {"lost.md": LECTURE + " Again."})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    slow_reads(monkeypatch, "slow", 6)
-    response, taken = timed(world)
+    release = slow_reads(monkeypatch, "slow")
+    try:
+        response = world.ask()
+    finally:
+        release.set()
     assert {key for _, key in found(response)} == {"book.md", "lecture.md"}
     assert response["notes"] == TIMED_OUT
-    assert taken < 4
 
 
-@pytest.mark.wall_clock
 @pytest.mark.parametrize("measured", [True, False])
 def test_the_textbook_waits_three_seconds_for_the_own_ranking(world, monkeypatch, measured):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
     rerank = world.reranker.client.rerank
+    started = threading.Event()
+
+    class AsyncioWithOwnRankingDeadline:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def sleep(self, delay):
+            assert delay == own_libraries.WAIT_SECONDS - own_libraries._SOURCES_SECONDS
+            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+
+    monkeypatch.setattr(own_libraries, "asyncio", AsyncioWithOwnRankingDeadline())
 
     async def slowly(query, rows):
         if any("Hann" in row["content"] for row in rows):
-            await asyncio.sleep(8)
+            started.set()
+            await asyncio.Event().wait()
         elif not measured:
             raise hybrid.HybridUnavailable("hybrid_request_failed")
         return await rerank(query, rows)
 
     monkeypatch.setattr(world.reranker.client, "rerank", slowly)
-    response, taken = timed(world)
-    assert taken < 4
+    response = world.ask()
     assert [note for note in response["notes"] if note in TIMED_OUT] == TIMED_OUT
     keys = sorted(key for _, key in found(response))
     # What was found stays in the answer where nothing measured stands beside it.
     assert keys == (["book.md"] if measured else ["book.md", "lecture.md"])
 
 
-@pytest.mark.wall_clock
 def test_own_materials_may_take_as_long_as_the_textbook(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
     rerank = world.reranker.client.rerank
+    started, release, textbook_finished = threading.Event(), threading.Event(), threading.Event()
 
     async def slowly(query, rows):
-        await asyncio.sleep(5 if any("Hann" in row["content"] for row in rows) else 3)
-        return await rerank(query, rows)
+        if any("Hann" in row["content"] for row in rows):
+            started.set()
+            assert await asyncio.to_thread(release.wait, HANG_GUARD_S)
+        result = await rerank(query, rows)
+        if not any("Hann" in row["content"] for row in rows):
+            textbook_finished.set()
+        return result
 
     monkeypatch.setattr(world.reranker.client, "rerank", slowly)
-    response = world.ask()
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(world.ask)
+        assert started.wait(HANG_GUARD_S)
+        assert textbook_finished.wait(HANG_GUARD_S)
+        release.set()
+        response = pending.result()
     assert {key for _, key in found(response)} == {"book.md", "lecture.md"}
     assert response["notes"] == []
 
 
-@pytest.mark.wall_clock
 def test_a_slow_lookup_of_the_owner_leaves_the_textbook_its_time(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
     # The lookup asks the same service as the textbook's; only here can one of them be slow.
     find = world.service._find_own_materials
+    started, release = threading.Event(), threading.Event()
 
     def slowly():
-        time.sleep(4)
+        started.set()
+        assert release.wait(HANG_GUARD_S)
         return find()
 
     monkeypatch.setattr(world.service, "_find_own_materials", slowly)
-    monkeypatch.setenv(world.service._DEADLINE_ENV, "3")
-    response, taken = timed(world)
+    monkeypatch.setattr(runtime, "asyncio", _AsyncioWithImmediateWaitFor(started))
+    try:
+        response = world.ask()
+    finally:
+        release.set()
     assert found(response) == [("public_reference", "book.md")]
-    assert (response["notes"], taken < 2) == (TIMED_OUT, True)
+    assert response["notes"] == TIMED_OUT
 
 
 def test_a_textbook_that_takes_all_the_time_is_a_timeout_for_both(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
 
+    now = [1000.0]
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    class AsyncioWithTextbookDeadline:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait_for(self, awaitable, timeout):
+            if now[0] == 1000.0 and timeout > own_libraries.WAIT_SECONDS:
+                task = asyncio.ensure_future(awaitable)
+                assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise TimeoutError
+            return await asyncio.wait_for(awaitable, timeout)
+
+    started = threading.Event()
+
     async def hanging(**_kwargs):
-        await asyncio.sleep(30)
+        now[0] += 1000.0
+        started.set()
+        await asyncio.Event().wait()
 
     # Every part of the textbook search has a shorter limit of its own.
     monkeypatch.setattr(world.service._searcher, "search", hanging)
-    monkeypatch.setenv(world.service._DEADLINE_ENV, "1")
+    monkeypatch.setattr(runtime, "asyncio", AsyncioWithTextbookDeadline())
     response = world.ask()
     assert outcome(response) == ("unavailable", "search_timeout")
     assert response["notes"][:2] == TIMED_OUT

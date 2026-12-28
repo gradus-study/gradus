@@ -1,0 +1,1061 @@
+{
+ "request": {
+  "entry": "LibrarySearchPipeline.search_own_libraries",
+  "question": "星砂如何形成回声",
+  "library": "own",
+  "failure": "",
+  "top_k": null
+ },
+ "sources": [
+  {
+   "chunk_id": "81ca9da653124839e28c0afb43302501",
+   "document_key": "notes.pdf",
+   "page_index": 18,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "c1efe4b34d1431bce7bc3838720cf29d",
+   "document_key": "copy.pdf",
+   "page_index": 18,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "2da125d784d71663b38237db13e0bc8a",
+   "document_key": "notes.pdf",
+   "page_index": 36,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "ba9218f3b6bf430692c2581d0580664d",
+   "document_key": "copy.pdf",
+   "page_index": 36,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "ae21f8cd77fbb5acca9c371d7bfc095f",
+   "document_key": "notes.pdf",
+   "page_index": 2,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "9091a22e10e79c816007a2e3b17312c8",
+   "document_key": "copy.pdf",
+   "page_index": 2,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "690c109c8d5a24d8f14f2fb73690c55f",
+   "document_key": "notes.pdf",
+   "page_index": 4,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "f7a6b5d3d474a439bc6ef524275869d9",
+   "document_key": "copy.pdf",
+   "page_index": 4,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "9e5b23a7808d8998e8682c9037831b53",
+   "document_key": "notes.pdf",
+   "page_index": 6,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "38ab5dbdb4d35e6ee2bb7d6a25a4271e",
+   "document_key": "copy.pdf",
+   "page_index": 6,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "dd96c2d81dcb59128ca60faafaf997a8",
+   "document_key": "notes.pdf",
+   "page_index": 8,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "6b9d5c6519a497f1a4aaf4ce1f35b303",
+   "document_key": "copy.pdf",
+   "page_index": 8,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "a872fe97951bbf111e6f5dc511054110",
+   "document_key": "notes.pdf",
+   "page_index": 12,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "794a4653fe7f83fdb8041b541bfcd044",
+   "document_key": "copy.pdf",
+   "page_index": 12,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "7a01dd2d88b9e3e2564db99952135678",
+   "document_key": "notes.pdf",
+   "page_index": 14,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "d8554881a906a8f9df5b0902f6b8e0b4",
+   "document_key": "copy.pdf",
+   "page_index": 14,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "c5d930eb18c72d19a3683ed4a57b0103",
+   "document_key": "notes.pdf",
+   "page_index": 16,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "52980134552fa69d9a966585cb77bc80",
+   "document_key": "copy.pdf",
+   "page_index": 16,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "96358d14b31015fdab0ec173e0d2a08d",
+   "document_key": "notes.pdf",
+   "page_index": 22,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "851e5d5f1aad5daf7fb28763afb47071",
+   "document_key": "copy.pdf",
+   "page_index": 22,
+   "score": 0.5,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "01e624ea4a277f08afec65eced3f5fab",
+   "document_key": "notes.pdf",
+   "page_index": 1,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "a92e38bd077e82776442d1f028595ffd",
+   "document_key": "copy.pdf",
+   "page_index": 1,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "6f8deaead381bb402650b8a03f896349",
+   "document_key": "notes.pdf",
+   "page_index": 3,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "af3224379d68d16592b97c6c4d24398b",
+   "document_key": "copy.pdf",
+   "page_index": 3,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "8b3a2fcd60917d00db84b0f47051e2c6",
+   "document_key": "notes.pdf",
+   "page_index": 9,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "96b1ea072b0a14e6d78cf1d75d05a6b8",
+   "document_key": "copy.pdf",
+   "page_index": 9,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "d1ea08a7804a36421b65dd4570292790",
+   "document_key": "notes.pdf",
+   "page_index": 11,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "72528c0bae9442a403352e147443a5d0",
+   "document_key": "copy.pdf",
+   "page_index": 11,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "41285a6c5e01cf12cccb897bf8423f69",
+   "document_key": "notes.pdf",
+   "page_index": 13,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "d91ef4728c0cd0c2381eaf0169a82c1f",
+   "document_key": "copy.pdf",
+   "page_index": 13,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "6505992b4a77a67c08d92463c62e92cb",
+   "document_key": "notes.pdf",
+   "page_index": 17,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "a0b2d21d91515d34bfe3eed5497656fa",
+   "document_key": "copy.pdf",
+   "page_index": 17,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "1935f606b3c944e1c4027240e5519e71",
+   "document_key": "notes.pdf",
+   "page_index": 19,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "1540338dbeaba6f97ce9d1309a251a82",
+   "document_key": "copy.pdf",
+   "page_index": 19,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "0a993852bc98660231a74d1dca430be0",
+   "document_key": "notes.pdf",
+   "page_index": 23,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "347518c190c92699eda68f31309534fa",
+   "document_key": "copy.pdf",
+   "page_index": 23,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "4110c1c1b34726fa3236bb687453b63f",
+   "document_key": "notes.pdf",
+   "page_index": 27,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "4f3afc42b7c57b2714897408f8e8a9a1",
+   "document_key": "copy.pdf",
+   "page_index": 27,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "737f885b31e33967509c58d09be83023",
+   "document_key": "notes.pdf",
+   "page_index": 29,
+   "score": 0.0,
+   "library_ref": "own"
+  },
+  {
+   "chunk_id": "d99f2d4308476f1a86b942c0ccc6df3d",
+   "document_key": "copy.pdf",
+   "page_index": 29,
+   "score": 0.0,
+   "library_ref": "own"
+  }
+ ],
+ "plan": {
+  "rerank_pool": 50,
+  "own_group_cap": 20,
+  "dense_inputs": [],
+  "dense_calls": [],
+  "keyword_calls": [
+   {
+    "library": "own",
+    "lanes": [
+     "zh"
+    ],
+    "doc_weights": {},
+    "queries": [
+     "星砂 回声"
+    ],
+    "per_query_limit": 100,
+    "document_keys": [
+     "copy.pdf",
+     "notes.pdf"
+    ],
+    "hits": [
+     {
+      "chunk_id": 19,
+      "score": 0.801947,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 37,
+      "score": 0.801947,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 59,
+      "score": 0.801947,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 77,
+      "score": 0.801947,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 3,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 5,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 7,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 9,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 13,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 15,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 17,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 23,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 25,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 27,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 29,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 33,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 35,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 39,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 43,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 45,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 47,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 49,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 53,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 55,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 57,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 63,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 65,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 67,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 69,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 73,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 75,
+      "score": 0.789141,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 79,
+      "score": 0.789141,
+      "stage": "AND"
+     }
+    ]
+   },
+   {
+    "library": "own",
+    "lanes": [
+     "zh"
+    ],
+    "doc_weights": {},
+    "queries": [
+     "星砂如何形成回声"
+    ],
+    "per_query_limit": 100,
+    "document_keys": [
+     "copy.pdf",
+     "notes.pdf"
+    ],
+    "hits": [
+     {
+      "chunk_id": 19,
+      "score": 0.801947,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 37,
+      "score": 0.801947,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 59,
+      "score": 0.801947,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 77,
+      "score": 0.801947,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 3,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 5,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 7,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 9,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 13,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 15,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 17,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 23,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 25,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 27,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 29,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 33,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 35,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 39,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 43,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 45,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 47,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 49,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 53,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 55,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 57,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 63,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 65,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 67,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 69,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 73,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 75,
+      "score": 0.789141,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 79,
+      "score": 0.789141,
+      "stage": "OR"
+     }
+    ]
+   },
+   {
+    "library": "own",
+    "lanes": [
+     "en"
+    ],
+    "doc_weights": {},
+    "queries": [
+     "sand resonance"
+    ],
+    "per_query_limit": 100,
+    "document_keys": [
+     "copy.pdf",
+     "notes.pdf"
+    ],
+    "hits": [
+     {
+      "chunk_id": 2,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 4,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 10,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 12,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 14,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 18,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 20,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 24,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 28,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 30,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 32,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 34,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 38,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 40,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 42,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 44,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 50,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 52,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 54,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 58,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 60,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 64,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 68,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 70,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 72,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 74,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 78,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 80,
+      "score": 1.012874,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 8,
+      "score": 0.407588,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 22,
+      "score": 0.407588,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 48,
+      "score": 0.407588,
+      "stage": "OR"
+     },
+     {
+      "chunk_id": 62,
+      "score": 0.407588,
+      "stage": "OR"
+     }
+    ]
+   },
+   {
+    "library": "own",
+    "lanes": [
+     "en"
+    ],
+    "doc_weights": {},
+    "queries": [
+     "star sand echo"
+    ],
+    "per_query_limit": 100,
+    "document_keys": [
+     "copy.pdf",
+     "notes.pdf"
+    ],
+    "hits": [
+     {
+      "chunk_id": 8,
+      "score": 1.222763,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 22,
+      "score": 1.222763,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 48,
+      "score": 1.222763,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 62,
+      "score": 1.222763,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 2,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 4,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 10,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 12,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 14,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 18,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 20,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 24,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 28,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 30,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 32,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 34,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 38,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 40,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 42,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 44,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 50,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 52,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 54,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 58,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 60,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 64,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 68,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 70,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 72,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 74,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 78,
+      "score": 1.20292,
+      "stage": "AND"
+     },
+     {
+      "chunk_id": 80,
+      "score": 1.20292,
+      "stage": "AND"
+     }
+    ]
+   }
+  ],
+  "lanes": [],
+  "locator": {},
+  "discipline_filter": null,
+  "discipline_rounds": [],
+  "fusions": [],
+  "rerank_calls": [
+   {
+    "query": "星砂如何形成回声",
+    "documents": [
+     "星砂 回声 在纸花园里转弯。格子 18。",
+     "星砂 回声 在纸花园里转弯。格子 36。",
+     "Star sand echo resonance in a paper garden. Tile 1.",
+     "Star sand echo resonance resonance resonance in a paper garden. Tile 3.",
+     "Star sand echo resonance resonance in a paper garden. Tile 9.",
+     "星砂 回声 共振 共振 在纸花园里转弯。格子 2。",
+     "Star sand echo resonance resonance resonance resonance in a paper garden. Tile 11.",
+     "星砂 回声 共振 共振 共振 共振 在纸花园里转弯。格子 4。",
+     "Star sand echo resonance resonance resonance resonance resonance resonance in a paper garden. Tile 13.",
+     "星砂 回声 共振 共振 共振 共振 共振 共振 在纸花园里转弯。格子 6。",
+     "Star sand echo resonance resonance resonance in a paper garden. Tile 17.",
+     "星砂 回声 共振 共振 共振 共振 共振 共振 共振 共振 在纸花园里转弯。格子 8。",
+     "Star sand echo resonance resonance resonance resonance resonance in a paper garden. Tile 19.",
+     "星砂 回声 共振 共振 共振 在纸花园里转弯。格子 12。",
+     "Star sand echo resonance resonance in a paper garden. Tile 23.",
+     "星砂 回声 共振 共振 共振 共振 共振 在纸花园里转弯。格子 14。",
+     "Star sand echo resonance resonance resonance resonance resonance resonance in a paper garden. Tile 27.",
+     "星砂 回声 共振 共振 共振 共振 共振 共振 共振 在纸花园里转弯。格子 16。",
+     "Star sand echo resonance in a paper garden. Tile 29.",
+     "星砂 回声 共振 共振 共振 共振 在纸花园里转弯。格子 22。",
+     "Quiet amber tile 0 rests in an invented garden.",
+     "Quiet amber tile 5 rests in an invented garden.",
+     "Star sand echo in a paper garden. Tile 7.",
+     "Quiet amber tile 10 rests in an invented garden.",
+     "Quiet amber tile 15 rests in an invented garden.",
+     "Quiet amber tile 20 rests in an invented garden.",
+     "Star sand echo in a paper garden. Tile 21.",
+     "Quiet amber tile 25 rests in an invented garden.",
+     "Quiet amber tile 30 rests in an invented garden.",
+     "Star sand echo resonance resonance resonance in a paper garden. Tile 31.",
+     "Star sand echo resonance resonance resonance resonance resonance in a paper garden. Tile 33.",
+     "Quiet amber tile 35 rests in an invented garden.",
+     "Star sand echo resonance resonance in a paper garden. Tile 37.",
+     "Star sand echo resonance resonance resonance resonance in a paper garden. Tile 39."
+    ]
+   }
+  ]
+ },
+ "outcome": {
+  "hybrid_failure": null,
+  "candidate_count": null,
+  "held_passages": null,
+  "qgate": null,
+  "failure": null,
+  "held": false
+ }
+}

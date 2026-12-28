@@ -742,6 +742,39 @@ def test_only_our_own_unused_directories_are_removed(monkeypatch, tmp_path) -> N
 
 
 @pytest.mark.asyncio
+async def test_first_startup_cleanup_removes_old_leftover_and_keeps_new_directory(
+    monkeypatch, tmp_path
+) -> None:
+    from fastapi import FastAPI
+
+    from deeptutor.api import main as api_main
+    from deeptutor.app.container import ApplicationContainer
+
+    monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(api_main, "module_enabled", lambda _name: False)
+    monkeypatch.setattr(api_main, "validate_tool_consistency", lambda: None)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def leftover(name: str) -> Path:
+        path = tmp_path / name
+        path.mkdir()
+        (path / iw._LOCK_NAME).touch()
+        (path / "request.pickle").write_bytes(b"synthetic document")
+        return path
+
+    old = leftover("deeptutor-worker-old-before-start")
+    new = leftover("deeptutor-worker-new-before-start")
+    os.utime(old, (0, 0))
+
+    app = FastAPI()
+    app.state.application_container = ApplicationContainer.build()
+    async with api_main.lifespan(app):
+        assert not old.exists(), "startup should remove an old leftover immediately"
+        assert new.is_dir(), "startup must keep a newly created worker directory"
+        assert (new / "request.pickle").read_bytes() == b"synthetic document"
+
+
+@pytest.mark.asyncio
 async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypatch, tmp_path):
     from fastapi import FastAPI
 
