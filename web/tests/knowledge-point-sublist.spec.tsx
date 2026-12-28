@@ -24,7 +24,7 @@ import type { CourseMap } from "@/lib/course-map-api";
 import { canDoText, demoCanDoOverlay } from "@/lib/kp-can-do";
 import type { MapKnowledgePoint, MapModule, MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { knowledgePointLevel } from "@/features/ui-layout/tm/learning/my-learning";
 import { initI18n } from "@/i18n/init";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";

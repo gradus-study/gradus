@@ -118,10 +118,6 @@ class AsyncSessionReader:
                 rows.append(row)
         return tuple(rows)
 
-    async def get_preferences(self, session_id):
-        session = await self.get_session(session_id)
-        return session["preferences"] if session is not None else None
-
     async def get_turn(self, turn_id):
         return await self._call("get_turn", turn_id)
 

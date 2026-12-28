@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MCP integration: deployment-global server registry + deferred tool adapters."""
 
 from deeptutor.services.mcp.config import (
@@ -14,7 +15,11 @@ from deeptutor.services.mcp.manager import (
     wrapped_tool_name,
 )
 from deeptutor.services.mcp.network import validate_mcp_url
-from deeptutor.services.mcp.session_state import load_loaded_tools, record_loaded_tools
+from deeptutor.services.mcp.session_state import (
+    delete_loaded_tools,
+    load_loaded_tools,
+    record_loaded_tools,
+)
 
 __all__ = [
     "MCPConfig",
@@ -23,6 +28,7 @@ __all__ = [
     "MCPToolAdapter",
     "get_mcp_manager",
     "load_loaded_tools",
+    "delete_loaded_tools",
     "load_mcp_config",
     "mcp_config_path",
     "record_loaded_tools",

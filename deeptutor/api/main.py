@@ -9,8 +9,9 @@ import sys
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from deeptutor.api.security_guard import install_security_guard
 from deeptutor.logging import configure_logging
 from deeptutor.modules.catalog import module_enabled
 from deeptutor.services.config import (
@@ -247,15 +248,6 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to initialize LLM client at startup: {e}")
 
-    try:
-        from deeptutor.events.event_bus import get_event_bus
-
-        event_bus = get_event_bus()
-        await event_bus.start()
-        logger.info("EventBus started")
-    except Exception as e:
-        logger.warning(f"Failed to start EventBus: {e}")
-
     from deeptutor.runtime.coordination import BackgroundCommandKind
 
     async def _handle_background_command(command) -> None:
@@ -449,17 +441,6 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to close agentic LLM client pool: {e}")
 
-    # Stop EventBus
-    try:
-        from deeptutor.events.event_bus import get_event_bus
-
-        event_bus = get_event_bus()
-        await event_bus.stop()
-        logger.info("EventBus stopped")
-    except Exception as e:
-        logger.warning(f"Failed to stop EventBus: {e}")
-
-
 from deeptutor.api.session_renewal import SessionRenewalMiddleware  # noqa: E402
 from deeptutor.api.stream_guard import StreamGuardMiddleware  # noqa: E402
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware  # noqa: E402
@@ -522,71 +503,109 @@ async def unauthenticated_handler(request: Request, exc: Unauthenticated):
     )
 
 
-@app.middleware("http")
-async def request_language_context(request: Request, call_next):
-    """Expose Accept-Language to settings readers that have no request object.
+class RequestLanguageContextMiddleware:
+    """Expose the request locale to settings readers without a request object.
 
-    Turn preparation, capability prompts and follow-up routers all ask
-    ``get_response_language()`` without carrying the HTTP request. A new
-    account has no saved language, so those readers need the caller's locale
-    available through the request-scoped context instead of defaulting to
-    English.
+    Turn preparation, capability prompts and follow-up routers call
+    ``get_response_language()`` without the request. New accounts have no saved
+    language, so these readers need the browser's locale in a task-local context.
+    The token is reset even when streaming fails or is cancelled.
+
+    These HTTP middlewares use pure ASGI because BaseHTTPMiddleware turns a
+    client disconnect on a streaming response into "No response returned".
     """
-    from deeptutor.services.settings.interface_settings import (
-        reset_request_accept_language,
-        set_request_accept_language,
-    )
 
-    token = set_request_accept_language(request.headers.get("accept-language"))
-    try:
-        return await call_next(request)
-    finally:
-        reset_request_accept_language(token)
+    def __init__(self, app: ASGIApp):
+        self.app = app
 
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-@app.middleware("http")
-async def json_error_boundary(request: Request, call_next):
-    """Catch-all so 500s always return JSON, never Starlette's plain-text body.
-
-    Registered as a middleware rather than an ``@app.exception_handler``: a
-    handler for ``Exception`` is installed on Starlette's outermost
-    ``ServerErrorMiddleware``, so its response skips every middleware added
-    here — the 500 would carry no CORS headers (a cross-origin caller sees an
-    opaque CORS failure instead of this body) and would never reach the access
-    log below. Registered *before* ``CORSMiddleware``, this boundary sits
-    inside it, so the response travels back out through the normal stack.
-    """
-    try:
-        return await call_next(request)
-    except Exception as exc:
-        from deeptutor.services.settings.interface_settings import language_defaults_from_request
-
-        reference = new_reference()
-        logger.error(
-            "Unhandled exception %s on %s %s: %s",
-            reference,
-            request.method,
-            request.url.path,
-            exc,
-            exc_info=True,
-        )
-        # The account and its saved language are out of reach here: both are set
-        # further in, so the browser's language decides.
-        language = language_defaults_from_request(request.headers.get("accept-language"))
-        return JSONResponse(
-            status_code=500,
-            content={
-                "detail": public_message(reference, language=language["language"]),
-                "correlation_id": reference,
-            },
+        from deeptutor.services.settings.interface_settings import (
+            reset_request_accept_language,
+            set_request_accept_language,
         )
 
+        request = Request(scope, receive=receive)
+        token = set_request_accept_language(request.headers.get("accept-language"))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_request_accept_language(token)
 
-# Optional fastapi-guard screening (off unless security_guard.enabled). Added
-# before the access log and CORS middlewares below: Starlette makes the last-added
-# middleware outermost, so CORS stays outside the guard (429/403 carry CORS
-# headers) and the access log sees what the guard rejects.
-install_security_guard(app)
+
+class JsonErrorBoundaryMiddleware:
+    """Return JSON for request errors and log genuine errors in response streams.
+
+    An Exception handler runs in Starlette's outermost ServerErrorMiddleware,
+    so its 500 responses skip CORS headers and the access log. Registered before
+    CORSMiddleware and SelectiveAccessLogMiddleware, this boundary sits inside
+    both and sends JSON errors back through them.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive=receive)
+        response_started = False
+
+        async def track_response_start(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, track_response_start)
+        except ClientDisconnect:
+            return
+        except Exception as exc:
+            if response_started:
+                logger.error(
+                    "Unhandled exception on %s %s: %s",
+                    request.method,
+                    request.url.path,
+                    exc,
+                    exc_info=True,
+                )
+                raise
+
+            from deeptutor.services.settings.interface_settings import (
+                language_defaults_from_request,
+            )
+
+            reference = new_reference()
+            logger.error(
+                "Unhandled exception %s on %s %s: %s",
+                reference,
+                request.method,
+                request.url.path,
+                exc,
+                exc_info=True,
+            )
+            # The account and its saved language are out of reach here: both
+            # are set further in, so the browser's language decides.
+            language = language_defaults_from_request(request.headers.get("accept-language"))
+            response = JSONResponse(
+                status_code=500,
+                content={
+                    "detail": public_message(reference, language=language["language"]),
+                    "correlation_id": reference,
+                },
+            )
+            await response(scope, receive, send)
+
+
+app.add_middleware(RequestLanguageContextMiddleware)
+app.add_middleware(JsonErrorBoundaryMiddleware)
+
 
 # Access logging is funneled through this one middleware. uvicorn's own
 # per-request access log is disabled on every launch path (run_server.py via
@@ -611,19 +630,35 @@ if not any(getattr(h, "_deeptutor_access_handler", False) for h in _access_logge
     _access_logger.propagate = False
 
 
-@app.middleware("http")
-async def selective_access_log(request, call_next):
-    response = await call_next(request)
-    if response.status_code != 200:
-        _access_logger.info(
-            '%s - "%s %s HTTP/%s" %d',
-            request.client.host if request.client else "-",
-            request.method,
-            request.url.path,
-            request.scope.get("http_version", "1.1"),
-            response.status_code,
-        )
-    return response
+class SelectiveAccessLogMiddleware:
+    """Log non-200 responses when headers are sent, without waiting for the body."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive=receive)
+
+        async def capture_status(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] != 200:
+                _access_logger.info(
+                    '%s - "%s %s HTTP/%s" %d',
+                    request.client.host if request.client else "-",
+                    request.method,
+                    request.url.path,
+                    request.scope.get("http_version", "1.1"),
+                    message["status"],
+                )
+            await send(message)
+
+        await self.app(scope, receive, capture_status)
+
+
+app.add_middleware(SelectiveAccessLogMiddleware)
 
 
 _cors_settings = _build_cors_settings()

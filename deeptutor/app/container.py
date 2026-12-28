@@ -232,22 +232,6 @@ class ApplicationContainer:
 
         return registered_users()
 
-    async def migrate_legacy_chat(self, *, dry_run: bool = False) -> dict[str, Any]:
-        """Migrate the current scope's removed v1 JSON chat store."""
-
-        from deeptutor.services.path_service import get_path_service
-        from deeptutor.services.session.legacy_migration import (
-            LegacyChatSessionMigrator,
-        )
-
-        paths = get_path_service()
-        migrator = LegacyChatSessionMigrator(
-            self.store_provider.get(),
-            paths.get_session_file("chat"),
-            paths.get_user_root() / "archive" / "legacy-chat",
-        )
-        return (await migrator.migrate(dry_run=dry_run)).to_dict()
-
     async def migrate_all_legacy_chats(self, *, dry_run: bool = False) -> list[dict[str, Any]]:
         """Migrate admin and every registered local user scope."""
 

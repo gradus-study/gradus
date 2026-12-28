@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import AssistantResponse from "@/components/common/AssistantResponse";
 import { ReaderTabProvider } from "@/context/ReaderTabContext";
 import { ChatMessageList } from "@/features/chat/messages";
-import { compactTracePreview } from "@/features/chat/trace/memory";
+import { compactTracePreview } from "@/core/turn/trace-memory";
 import { readerPageRoute } from "@/lib/learning-routes";
 import {
   ControllerProbe,

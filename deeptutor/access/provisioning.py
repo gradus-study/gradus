@@ -524,22 +524,6 @@ class MigrationWriter:
         event["outcome"] = "verified"
         return hashes
 
-    def activation_account(self, value):
-        """Require the immutable id and mapped login to identify one held account."""
-        current = self.read("user", value, by_id=True)
-        named = self.read("user", value)
-        for row in (current, named):
-            if (
-                not isinstance(row, dict)
-                or any(row.get(key) != value[key] for key in ("owner", "name", "id"))
-                or row.get("isDeleted") is not False
-                or type(row.get("isForbidden")) is not bool
-            ):
-                raise ProvisioningError("missing, deleted or conflicting target account")
-        if current["isForbidden"] != named["isForbidden"]:
-            raise ProvisioningError("inconsistent target account state")
-        return current
-
 
 
 

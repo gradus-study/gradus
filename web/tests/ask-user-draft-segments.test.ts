@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { extractAskUserPayload } from "../core/turn/ask-user-card";
 import { extractMessageSegments } from "../core/turn/message-segments";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { askUserCard, event, resolved } from "./helpers/ask-user-segments-support";
 
 /* ---------------- streaming previews (``ask_user_draft``) ---------------- */

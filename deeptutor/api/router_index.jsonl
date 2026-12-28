@@ -356,7 +356,6 @@
 {"router": "deeptutor.api.routers.settings:router", "path": "/apply/service", "name": "apply_catalog_service", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/search-usage", "name": "get_search_usage", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/test-provider", "name": "test_provider_connection", "kind": "http", "methods": ["POST"]}
-{"router": "deeptutor.api.routers.settings:router", "path": "/fetch-models", "name": "fetch_models_from_provider", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/model-capabilities", "name": "resolve_model_capabilities", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/theme", "name": "update_theme", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/language", "name": "update_language", "kind": "http", "methods": ["PUT"]}

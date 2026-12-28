@@ -43,7 +43,7 @@ const MAX_PREVIEW_SOURCE_LOCATOR_CHARS = tracePreviewContract.max_source_locator
 const MAX_PREVIEW_SOURCE_TITLE_CHARS = tracePreviewContract.max_source_title_chars;
 
 /**
- * The fields the citation resolver reads (`web/lib/reader/citation-targets.ts`):
+ * The fields the citation resolver reads (`web/core/answer/citation-targets.ts`):
  * row number, kind, web address, book name and document key, page, and title.
  * Passage text, scores and retrieval diagnostics stay in the full trace.
  */

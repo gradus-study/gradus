@@ -4,7 +4,7 @@
 import React, { memo, useMemo, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
+import { rehypeDirAuto } from "@/core/answer/rehype-dir-auto";
 import { rehypeCaptions } from "@/lib/rehype-captions";
 import { CitationAnchor } from "@/lib/markdown-anchors";
 import {
@@ -13,7 +13,7 @@ import {
   markdownUrlTransform,
   normalizeMarkdownForDisplay,
   safeDecodeURIComponent,
-} from "@/lib/markdown-display";
+} from "@/core/answer/markdown-display";
 import {
   InlineFileCard,
   InlineWorkspaceImage,

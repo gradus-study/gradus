@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from copy import deepcopy
 import json
 from pathlib import Path
-import time
 from unittest.mock import patch
 
 import httpx
@@ -127,7 +126,7 @@ def test_deadline_expired_after_first_response_prevents_retry():
 
     async def expired(**kwargs):
         response = await original(**kwargs)
-        flow.deadline = time.monotonic() - 1
+        flow.deadline = -1.0
         return response
 
     port.search = expired

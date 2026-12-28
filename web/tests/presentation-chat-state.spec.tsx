@@ -1,14 +1,15 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AssistantResponse from '@/components/common/AssistantResponse'
 import { TutorPresentationProvider } from '@/components/common/presentation/PresentationContext'
 import { RESPONSE_LANGUAGE_STORAGE_KEY } from '@/context/app-shell-storage'
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
-import { parsePresentation, preparePresentation } from '@/lib/presentation/parse'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import { parsePresentation, preparePresentation } from '@/core/answer/presentation/parse'
+import type { StreamEvent } from '@/core/turn/protocol'
 import { initI18n } from '@/i18n/init'
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5)
 initI18n('zh')
 
 const presentationFixture = vi.hoisted(() => ({
@@ -91,7 +92,7 @@ async function load(
     session_id: 's1',
     title: 'Presentation regression',
     created_at: 1,
-    updated_at: Date.now() / 1000,
+    updated_at: NOW,
     status: running ? 'running' : 'completed',
     active_turns: running ? [{ turn_id: 't1', status: 'running' }] : [],
     preferences: { capability, workspace_mode: 'mastery_path', language: 'zh' },
@@ -122,12 +123,15 @@ async function load(
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
   localStorage.clear()
   sessionStorage.clear()
   localStorage.setItem(RESPONSE_LANGUAGE_STORAGE_KEY, 'zh')
   fixture.getSession.mockReset()
   fixture.emit = undefined
 })
+afterEach(() => vi.useRealTimers())
 
 describe.each(['chat', 'mastery_path'])('%s markdown pipeline', capability => {
   it('repairs Chinese emphasis during streaming append', async () => {
@@ -191,7 +195,7 @@ describe('strict presentation chat pipeline', () => {
       expect(screen.getByTestId('streaming')).toHaveTextContent(String(phase === 'streaming'))
       const repaired = preparePresentation(raw, 'zh')
       const tree = parsePresentation(repaired)
-      const strong = (node: import('@/lib/presentation/types').PresentationNode): string[] => [
+      const strong = (node: import('@/core/answer/presentation/types').PresentationNode): string[] => [
         ...(node.type === 'strong'
           ? [node.children?.map(child => child.value ?? '').join('') ?? '']
           : []),

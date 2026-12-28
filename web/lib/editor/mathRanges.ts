@@ -3,7 +3,7 @@
 
 import type { Text } from "@codemirror/state";
 
-import { isPlausibleMathBody } from "@/lib/latex-normalize";
+import { isPlausibleMathBody } from "@/core/answer/latex-normalize";
 
 /**
  * Where the maths is in a Markdown document.

@@ -18,14 +18,14 @@ import {
   useLearningMode,
 } from "@/features/chat/learning/useLearningMode";
 import { initI18n } from "@/i18n/init";
-import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { MASTERY_WORKSPACE_MODE } from "@/core/turn/workspace-mode";
 import { masteryOpeningMessage } from "@/lib/mastery-mode";
 
 import {
   LEGACY_MASTERY_CAPABILITY_VALUE,
   TM_MASTERY_CAPABILITY_VALUE,
   masteryCapabilityForMode,
-} from "@/lib/mastery-capability";
+} from "@/core/turn/mastery-capability";
 
 initI18n("en");
 

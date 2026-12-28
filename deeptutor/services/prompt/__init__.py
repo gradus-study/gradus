@@ -14,8 +14,8 @@ Usage:
     # Load prompts for an agent
     prompts = pm.load_prompts("chat", "agentic_chat", language="en")
 
-    # Get specific prompt
-    system_prompt = pm.get_prompt(prompts, "loop", "system")
+    # Get prompt text from a loaded pack
+    system_prompt = prompts["loop"]["system"]
 """
 
 from .language import (

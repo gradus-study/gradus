@@ -55,6 +55,72 @@ describe('course chip', () => {
     state.views = { s1: view('s1', 'c1') }
   }
 
+  it.each([
+    [null, 'Choose course', 'Choose course'],
+    ['s1', 'Course: 高等数学', '高等数学'],
+  ])('at sm and above keeps the text chip without a tooltip for %s', async (sessionId, accessibleName, text) => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }))
+    twoCourses()
+
+    render(<CourseChip sessionId={sessionId} />)
+
+    const picker = await screen.findByRole('button', { name: accessibleName })
+    expect(picker).toHaveTextContent(text)
+    await act(async () => picker.focus())
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('below sm renders the unfiled picker as an icon with an accessible name and tooltip', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query === '(max-width: 639.98px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }))
+    twoCourses()
+
+    render(<CourseChip sessionId={null} />)
+
+    const picker = await screen.findByRole('button', { name: 'Choose course' })
+    expect(picker).not.toHaveTextContent('Choose course')
+    act(() => picker.focus())
+    expect(await screen.findByRole('tooltip', { name: 'Choose course' })).toBeInTheDocument()
+  })
+
+  it('below sm renders a selected picker as an icon with the course accessible name and tooltip', async () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      matches: query === '(max-width: 639.98px)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }))
+    twoCourses()
+
+    render(<CourseChip sessionId="s1" />)
+
+    const picker = await screen.findByRole('button', { name: 'Course: 高等数学' })
+    expect(picker).not.toHaveTextContent('高等数学')
+    act(() => picker.focus())
+    expect(await screen.findByRole('tooltip', { name: 'Course: 高等数学' })).toBeInTheDocument()
+  })
+
   it('is not shown when there is nothing to choose', async () => {
     const { container } = render(<CourseChip sessionId={null} />)
     await waitFor(() => expect(courseListCalls().length).toBeGreaterThan(0))

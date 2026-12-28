@@ -117,7 +117,6 @@ async function openKeyboard(page: Page) {
   }
   await setViewport(page, HEIGHT - KEYBOARD, 0, 'resize')
   await expect(page.locator('html')).toHaveAttribute('data-keyboard', 'open')
-  await page.waitForTimeout(300)
 }
 
 async function shot(page: Page, name: string) {
@@ -170,7 +169,14 @@ test('home composer sits on the keyboard edge and shell stays fixed', async ({ p
   // Offset updates keep the fixed shell locked without making the document taller.
   for (const offset of [0, 12, 24, 0]) {
     await setViewport(page, VISIBLE_BOTTOM, offset, 'scroll')
-    await page.waitForTimeout(40)
+    await expect.poll(async () => {
+      const shell = page.locator('[data-app-shell]')
+      return {
+        position: await shell.evaluate(element => getComputedStyle(element).position),
+        htmlOverflow: await page.locator('html').evaluate(element => getComputedStyle(element).overflow),
+        bodyOverflow: await page.locator('body').evaluate(element => getComputedStyle(element).overflow),
+      }
+    }).toEqual({ position: 'fixed', htmlOverflow: 'hidden', bodyOverflow: 'hidden' })
     await assertShellLocked(page)
   }
 
@@ -210,10 +216,14 @@ test('side Compose panel fills the visible area and keeps its size while scrolli
   const heights = new Set<number>()
   for (const offset of [0, 6, 14, 3, 22, 9, 0]) {
     await setViewport(page, VISIBLE_BOTTOM, offset, 'scroll')
-    await page.waitForTimeout(40)
+    let height = 0
+    await expect.poll(async () => {
+      const rect = await editor.boundingBox()
+      height = rect ? Math.round(rect.height) : 0
+      return height
+    }).toBeGreaterThan(0)
     await assertShellLocked(page)
-    const rect = await editor.boundingBox()
-    heights.add(Math.round(rect!.height))
+    heights.add(height)
   }
   record('panel_heights', [...heights])
   expect([...heights], 'editor height while scrolling').toHaveLength(1)

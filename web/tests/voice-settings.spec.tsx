@@ -85,7 +85,9 @@ function fixture(): Catalog {
 
 let serverCatalog: Catalog
 let capturedSettings: SettingsContextValue | null = null
-let previewHandler: ((request: { json(): unknown; signal?: AbortSignal }) => Response | Promise<Response>) | null = null
+let previewHandler:
+  ((request: { json(): unknown; signal?: AbortSignal }) => Response | Promise<Response>) | null =
+  null
 let ttsHandler: (() => Response | Promise<Response>) | null = null
 let fetchControl: ReturnType<typeof stubFetch>
 let notifications: Notification[] = []
@@ -192,7 +194,8 @@ beforeEach(() => {
       return jsonResponse({ status: 'unsupported', scope: 'none', voices: [] })
     }
     if (request.pathname === '/api/settings/voice/preview' && previewHandler) {
-      const rawInit = fetchControl.fetchSpy.mock.calls[fetchControl.fetchSpy.mock.calls.length - 1]?.[1]
+      const rawInit =
+        fetchControl.fetchSpy.mock.calls[fetchControl.fetchSpy.mock.calls.length - 1]?.[1]
       return previewHandler({ json: () => request.json(), signal: rawInit?.signal ?? undefined })
     }
     if (request.pathname === '/api/voice/tts' && ttsHandler) {
@@ -247,7 +250,10 @@ it('shows the Qwen-Audio voice, regional guidance and documentation for the sele
     id: 'qwen-audio-3.0-tts-plus',
     label: 'Qwen Audio Plus',
     voices: [{ id: 'longanlingxin', label: '龙安灵心 · longanlingxin', languages: ['zh', 'en'] }],
-    languages: [{ id: 'zh', label: 'Chinese' }, { id: 'en', label: 'English' }],
+    languages: [
+      { id: 'zh', label: 'Chinese' },
+      { id: 'en', label: 'English' },
+    ],
     formats: ['mp3', 'wav', 'opus', 'pcm'],
     configuration_note: 'Qwen-Audio TTS requires a Beijing API key.',
     docs_url: 'https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list',
@@ -265,7 +271,10 @@ it('shows the Qwen-Audio voice, regional guidance and documentation for the sele
   )
   expect(screen.queryByRole('combobox', { name: 'Suggested voice' })).toBeNull()
   expect(screen.getByText(preset.configuration_note)).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Provider voice documentation' })).toHaveAttribute('href', preset.docs_url)
+  expect(screen.getByRole('link', { name: 'Provider voice documentation' })).toHaveAttribute(
+    'href',
+    preset.docs_url
+  )
   expect(screen.getByText(/Fetching the model list does not test speech synthesis/)).toBeTruthy()
 })
 
@@ -276,14 +285,14 @@ it('switching model preserves an explicit voice without substituting a static vo
     target: { value: 'seed-tts-1.0' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(capturedSettings!.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2'))
   await waitFor(() =>
-    expect(
-      screen.getByText(
-        'This provider/model has no supported live voice lookup with this connection. You can enter a voice ID from your provider; no built-in voice list is used.'
-      )
-    ).toBeTruthy()
+    expect(capturedSettings!.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2')
   )
+  expect(
+    await screen.findByText(
+      'This provider/model has no supported live voice lookup with this connection. You can enter a voice ID from your provider; no built-in voice list is used.'
+    )
+  ).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Voice instructions' })).toBeNull()
   expect(capturedSettings!.catalog.services.tts.active_model_id).toBe('old')
 })
@@ -299,7 +308,7 @@ it('previews the unsaved model, exposes playback and discards the clip after edi
     target: { value: 'Hello there' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
-  await waitFor(() => expect(screen.getByLabelText('Generated voice preview')).toBeTruthy())
+  expect(await screen.findByLabelText('Generated voice preview')).toBeTruthy()
   const previewCall = fetchControl.calls.find(c => c.pathname === '/api/settings/voice/preview')!
   const body = previewCall.json() as {
     model_id: string
@@ -378,9 +387,13 @@ it('lets a slow preview use the configured timeout and cancels at that deadline'
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
     expect(previewSignal).toBeDefined()
-    await act(async () => { await vi.advanceTimersByTimeAsync(65000) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65000)
+    })
     expect(previewSignal.aborted).toBe(false)
-    await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120000)
+    })
     expect(previewSignal.aborted).toBe(true)
     expect(screen.getByRole('alert').textContent).toContain('Request timeout (seconds)')
   } finally {

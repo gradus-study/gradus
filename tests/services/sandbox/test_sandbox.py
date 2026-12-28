@@ -276,8 +276,10 @@ async def test_restricted_subprocess_timeout() -> None:
 async def test_restricted_subprocess_caps_output_while_draining_streams() -> None:
     backend = RestrictedSubprocessBackend()
     result = await backend.exec(
-        ExecRequest.of_argv(
-            [sys.executable, "-X", "utf8", "-c", "print('x' * 50_000, end='')"],
+        ExecRequest(
+            command=shlex.join(
+                [sys.executable, "-X", "utf8", "-c", "print('x' * 50_000, end='')"]
+            ),
             limits=ResourceLimits(timeout_s=10, max_output_chars=1_000),
         )
     )
@@ -291,6 +293,7 @@ async def test_restricted_subprocess_caps_output_while_draining_streams() -> Non
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.wall_clock
 async def test_restricted_subprocess_timeout_kills_descendants(tmp_path) -> None:
     pid_file = tmp_path / "background.pid"
     command = f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}; sleep 30"
@@ -301,13 +304,18 @@ async def test_restricted_subprocess_timeout_kills_descendants(tmp_path) -> None
     assert result.timed_out
     assert result.exit_code == 124
     child_pid = int(pid_file.read_text().strip())
-    for _ in range(40):
-        try:
-            os.kill(child_pid, 0)
-        except ProcessLookupError:
-            break
-        await asyncio.sleep(0.05)
-    else:
+
+    async def wait_for_child_exit() -> None:
+        while True:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0)
+
+    try:
+        await asyncio.wait_for(wait_for_child_exit(), timeout=5)
+    except TimeoutError:
         pytest.fail("sandbox timeout left a descendant process running")
 
 

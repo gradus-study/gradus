@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   decideIdleTurnRecovery,
   resolveLoadedRunStatus,
-} from "../lib/chat-idle-recovery";
+} from "@/core/turn/idle-recovery";
 
 test("an idle live turn is resumed instead of being marked failed", () => {
   assert.deepEqual(

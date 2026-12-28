@@ -70,28 +70,6 @@ async def rag_search(
     return result
 
 
-async def initialize_rag(
-    kb_name: str,
-    documents: List[str],
-    provider: Optional[str] = None,
-    kb_base_dir: Optional[str] = None,
-    **kwargs,
-) -> bool:
-    """Index ``documents`` into ``kb_name`` using the configured RAG pipeline."""
-    service = RAGService(kb_base_dir=kb_base_dir, provider=provider)
-    return await service.initialize(kb_name=kb_name, file_paths=documents, **kwargs)
-
-
-async def delete_rag(
-    kb_name: str,
-    provider: Optional[str] = None,
-    kb_base_dir: Optional[str] = None,
-) -> bool:
-    """Delete the knowledge base ``kb_name``."""
-    service = RAGService(kb_base_dir=kb_base_dir, provider=provider)
-    return await service.delete(kb_name=kb_name)
-
-
 def get_available_providers() -> List[Dict]:
     return RAGService.list_providers()
 

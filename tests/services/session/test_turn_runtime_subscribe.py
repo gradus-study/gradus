@@ -11,19 +11,20 @@ import pytest
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.coordination.memory import MemoryCoordinator
 from deeptutor.services.llm.metrics import CallMeasurement, current_usage
+from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import (
     TurnRuntimeManager,
     resolve_turn_failure_metadata,
     resolve_turn_outcome,
 )
-from deeptutor.services.session.turns import lifecycle as lifecycle_module
 from tests.services.session.runtime_test_helpers import (
     HeldTutor,
     LiveReader,
     new_store,
     read_turn,
     scripted_runtime,
+    turn_application_service,
 )
 
 pytestmark = pytest.mark.usefixtures("turns_offline")
@@ -116,100 +117,6 @@ def test_terminal_error_metadata_resolves_retry_contract() -> None:
     assert retryable is True
 
 
-class _SlowStore(SQLiteSessionStore):
-    """Storage that stops at the first read of a conversation until it is released."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.reading = asyncio.Event()
-        self.released = asyncio.Event()
-
-    async def get_messages(self, session_id: str):
-        self.reading.set()
-        await self.released.wait()
-        return await super().get_messages(session_id)
-
-
-@pytest.mark.asyncio
-async def test_a_turn_counts_as_live_from_its_preparation_to_its_end(tmp_path) -> None:
-    """An update must not stop the server between admission and the first word either."""
-    store = new_store(tmp_path / "chat_history.db", _SlowStore)
-    tutor = HeldTutor()
-    runtime = scripted_runtime(store, tutor)
-    assert await runtime.has_live_executions() is False
-
-    starting = asyncio.create_task(runtime.start_turn(_question(parent_message_id=None)))
-    await asyncio.wait_for(store.reading.wait(), timeout=10)
-    assert await runtime.has_live_executions() is True
-    assert not tutor.started.is_set()
-
-    store.released.set()
-    _, turn = await starting
-    await asyncio.wait_for(tutor.started.wait(), timeout=10)
-    assert await runtime.has_live_executions() is True
-
-    tutor.finish()
-    await read_turn(runtime, turn["id"])
-    assert await runtime.has_live_executions() is False
-
-
-class _StoreAskingWhoIsLive(SQLiteSessionStore):
-    """Storage that notes, while the end of a turn is saved, whether any turn is live."""
-
-    runtime: TurnRuntimeManager
-
-    async def transition_turn(self, *args, **kwargs):
-        self.live_while_saving = await self.runtime.has_live_executions()
-        return await super().transition_turn(*args, **kwargs)
-
-
-@pytest.mark.asyncio
-async def test_a_turn_stopped_before_its_first_step_is_not_live_while_its_end_is_saved(
-    tmp_path,
-) -> None:
-    store = new_store(tmp_path / "chat_history.db", _StoreAskingWhoIsLive)
-    tutor = HeldTutor()
-    runtime = scripted_runtime(store, tutor, coordinator=MemoryCoordinator(), owner_id="worker")
-    store.runtime = runtime
-
-    _, turn = await runtime.start_turn(_question())
-    # Nothing is awaited in between, so the turn cannot take its first step.
-    assert await runtime.cancel_turn(turn["id"]) is True
-
-    assert store.live_while_saving is False
-    assert not tutor.started.is_set()
-    stopped = await store.get_turn(turn["id"])
-    assert stopped is not None
-    assert stopped["status"] == "cancelled"
-
-
-@pytest.mark.asyncio
-async def test_subscribe_turn_does_not_synthesize_done_for_running_turn(tmp_path) -> None:
-    """A subscription ended by the server must not make the UI think the turn ended.
-
-    A shutdown that lets running turns finish lets go of their pages first.
-    """
-    path = tmp_path / "chat_history.db"
-    store = new_store(path)
-    tutor = HeldTutor()
-    runtime = scripted_runtime(store, tutor)
-    reader, turn_id = await _watched_turn(runtime, tutor)
-
-    closing = asyncio.create_task(runtime.close(drain_timeout_seconds=10))
-    await reader.finished()
-
-    assert reader.types == ["session", "content"]
-    persisted = await store.get_turn(turn_id)
-    assert persisted is not None
-    assert persisted["status"] == "running"
-
-    tutor.finish()
-    await closing
-    finished = await SQLiteSessionStore(path).get_turn(turn_id)
-    assert finished is not None
-    assert finished["status"] == "completed"
-
-
 @pytest.mark.asyncio
 async def test_replacing_subscription_does_not_synthesize_duplicate_done(tmp_path) -> None:
     """Cancelling an old replay subscription must leave termination to its replacement."""
@@ -229,12 +136,9 @@ async def test_replacing_subscription_does_not_synthesize_duplicate_done(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_a_page_on_another_process_follows_the_turn_without_ending_it(
-    tmp_path, monkeypatch
-) -> None:
+async def test_a_page_on_another_process_follows_the_turn_without_ending_it(tmp_path) -> None:
     """A subscriber may be on a different worker from the turn owner."""
 
-    monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
     path = tmp_path / "chat_history.db"
     tutor = HeldTutor()
     owner = scripted_runtime(new_store(path), tutor)
@@ -246,7 +150,6 @@ async def test_a_page_on_another_process_follows_the_turn_without_ending_it(
     tutor.say("So far.")
     await reader.until("content")
 
-    assert await other.has_live_execution(turn["id"]) is False
     persisted = await other_store.get_turn(turn["id"])
     assert persisted is not None
     assert (persisted["status"], persisted["error"]) == ("running", "")
@@ -262,24 +165,24 @@ async def test_a_page_on_another_process_follows_the_turn_without_ending_it(
 
 @pytest.mark.asyncio
 async def test_a_remote_turn_that_ends_without_a_done_event_still_ends_for_the_page(
-    tmp_path, monkeypatch
+    tmp_path,
 ) -> None:
     """The row is all that is left of a turn whose worker ended it and stored no event."""
 
-    monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
     store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
     turn = await store.create_turn(session["id"], capability="chat")
 
     events: list[dict] = []
+    service = turn_application_service(runtime)
 
     async def _collect() -> None:
-        async for event in runtime.subscribe_turn(turn["id"], after_seq=0):
+        async for event in service.subscribe_turn(turn["id"], after_seq=0):
             events.append(event)
 
     task = asyncio.create_task(_collect())
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0)
 
     persisted = await store.get_turn(turn["id"])
     assert persisted is not None
@@ -292,10 +195,9 @@ async def test_a_remote_turn_that_ends_without_a_done_event_still_ends_for_the_p
 
 
 @pytest.mark.asyncio
-async def test_worker_lost_unblocks_a_stale_local_subscriber(tmp_path, monkeypatch) -> None:
+async def test_worker_lost_unblocks_a_stale_local_subscriber(tmp_path) -> None:
     """Recovery's durable terminal state reaches an abandoned live queue."""
 
-    monkeypatch.setattr(lifecycle_module, "_SUBSCRIPTION_POLL_SECONDS", 0.01)
     path = tmp_path / "chat_history.db"
     tutor = HeldTutor()
     runtime = scripted_runtime(new_store(path), tutor)
@@ -315,7 +217,7 @@ async def test_worker_lost_unblocks_a_stale_local_subscriber(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_subscribe_terminal_turn_synthesizes_protocol_valid_done(tmp_path) -> None:
+async def test_product_subscription_synthesizes_protocol_valid_done(tmp_path) -> None:
     """A recovered terminal turn must emit a consumable monotonic DONE."""
 
     store = new_store(tmp_path / "chat_history.db")
@@ -324,7 +226,8 @@ async def test_subscribe_terminal_turn_synthesizes_protocol_valid_done(tmp_path)
     turn = await store.create_turn(session["id"], capability="chat")
     assert await store.update_turn_status(turn["id"], "completed") is True
 
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
 
     assert len(events) == 1
     done = events[0]
@@ -333,11 +236,16 @@ async def test_subscribe_terminal_turn_synthesizes_protocol_valid_done(tmp_path)
     assert done["session_id"] == session["id"]
     assert done["seq"] == 1
     assert isinstance(done["timestamp"], float)
-    assert done["metadata"] == {"status": "completed", "synthesized": True}
+    assert done["metadata"] == {
+        "status": "completed",
+        "synthesized": True,
+        "error_code": "",
+        "retryable": False,
+    }
 
 
 @pytest.mark.asyncio
-async def test_subscribe_failed_turn_synthesizes_ordered_error_and_done(tmp_path) -> None:
+async def test_product_subscription_synthesizes_ordered_error_and_done(tmp_path) -> None:
     store = new_store(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
     session = await store.ensure_session(None)
@@ -353,7 +261,8 @@ async def test_subscribe_failed_turn_synthesizes_ordered_error_and_done(tmp_path
         is True
     )
 
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
 
     assert [event["type"] for event in events] == ["error", "done"]
     assert [event["seq"] for event in events] == [1, 2]
@@ -376,8 +285,8 @@ async def test_close_cancels_local_turns_and_wakes_subscribers(tmp_path) -> None
     await reader.finished()
 
     assert tutor.cancelled
-    assert reader.types == ["session", "content"]
-    assert await runtime.has_live_executions() is False
+    assert reader.types == ["session", "content", "error", "done"]
+    assert reader.events[-2]["metadata"]["error_code"] == "server_shutdown"
     stopped = await SQLiteSessionStore(path).get_turn(turn_id)
     assert stopped is not None
     assert (stopped["status"], stopped["failure_code"]) == ("failed", "server_shutdown")
@@ -399,7 +308,6 @@ async def test_start_turn_does_not_mutate_apparently_orphaned_turn(tmp_path) -> 
     persisted = await store.get_turn(stale["id"])
     assert persisted is not None
     assert persisted["status"] == "running"
-    assert await runtime.has_live_executions() is False
     assert not tutor.started.is_set()
 
 
@@ -449,8 +357,8 @@ async def test_reconnect_after_turn_completion_still_carries_message_ids(tmp_pat
 
     # No one ever subscribed while the turn ran.
     async with asyncio.timeout(10):
-        while await runtime.has_live_execution(turn["id"]):
-            await asyncio.sleep(0.01)
+        while (await store.get_turn(turn["id"]))["status"] in {"queued", "running"}:
+            await asyncio.sleep(0)
 
     messages = await store.get_messages(session["id"])
     assert [m["role"] for m in messages] == ["user", "assistant"]
@@ -461,7 +369,8 @@ async def test_reconnect_after_turn_completion_still_carries_message_ids(tmp_pat
     assert saved_usage["cache_hit_rate"] == 0.75
 
     # The client reconnects now and asks to catch up from the start.
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
     done_events = [e for e in events if e["type"] == "done"]
     assert len(done_events) == 1
     assert done_events[0]["metadata"].get("assistant_message_id") == messages[1]["id"]
@@ -539,11 +448,13 @@ async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path
         turn["id"], "failed", error=raw, failure_code="internal_error"
     )
 
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
 
     assert [event["type"] for event in events] == ["error", "done"]
     assert "10.0.0.7" not in str(events)
-    assert events[0]["content"] == events[1]["metadata"]["error"] != ""
+    assert events[0]["content"] == stored_error_text(raw, "internal_error") != raw
+    assert events[0]["metadata"]["error_code"] == events[1]["metadata"]["error_code"]
 
 
 class _EndsWhileLookedAt(SQLiteSessionStore):

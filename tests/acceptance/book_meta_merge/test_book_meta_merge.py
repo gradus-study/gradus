@@ -35,16 +35,20 @@ from __future__ import annotations
 import importlib
 import json
 import os
+from pathlib import Path
 import re
 import runpy
 import socket
 import subprocess
 import sys
+import threading
 import time
-from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
+
+from tests._support.network import offline_network_guard
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -52,7 +56,6 @@ if str(ROOT) not in sys.path:
 
 MERGE_SCRIPT = ROOT / "scripts" / "book_meta_merge.py"
 REVIEW_SCRIPT = ROOT / "scripts" / "book_meta_review_page.py"
-_REAL_SLEEP = time.sleep
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.
 ISBN_A = "9787111000013"
@@ -97,24 +100,18 @@ class FakeClock:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     clk = FakeClock()
-    monkeypatch.setattr(time, "monotonic", clk.monotonic)
-    monkeypatch.setattr(time, "sleep", clk.sleep)
+    monkeypatch.setattr(
+        _lookup(),
+        "time",
+        SimpleNamespace(monotonic=clk.monotonic, sleep=clk.sleep),
+    )
     return clk
 
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    attempts: list = []
-
-    def _blocked(*args, **kwargs):
-        attempts.append((args, kwargs))
-        raise OSError("network blocked by the BOOK-META-C gate")
-
-    monkeypatch.setattr(socket.socket, "connect", _blocked)
-    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
-    monkeypatch.setattr(socket, "create_connection", _blocked)
-    monkeypatch.setattr(socket, "getaddrinfo", _blocked)
-    yield attempts
+    with offline_network_guard(monkeypatch, message="network blocked by the BOOK-META-C gate") as attempts:
+        yield attempts
     assert attempts == [], f"real network was attempted: {attempts!r}"
 
 
@@ -909,7 +906,7 @@ def test_review_page_serve_binds_loopback_only(tmp_path, capsys):
             found = _listening_ips(port)
             if found or proc.poll() is not None:
                 break
-            _REAL_SLEEP(0.05)
+            threading.Event().wait(0.05)
         assert proc.poll() is None, "review page server exited"
         assert "0100007F" in found, f"no 127.0.0.1 listener on {port}: {found!r}"
         assert found <= {"0100007F", "00000000000000000000000001000000"}, found

@@ -1,12 +1,13 @@
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+// Modified by the Gradus project, 2026.
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 
-import type { StreamEvent } from "@/features/chat/model/protocol";
-import { AssistantActivity } from "@/features/chat/trace";
-import { initI18n } from "@/i18n/init";
+import type { StreamEvent } from '@/core/turn/protocol'
+import { AssistantActivity } from '@/features/chat/trace'
+import { initI18n } from '@/i18n/init'
 
-initI18n("en");
+initI18n('en')
 
 /**
  * A finished turn keeps only a compact preview in memory, and that preview
@@ -21,65 +22,65 @@ initI18n("en");
  */
 const SETTLED_PREVIEW = [
   {
-    type: "result",
-    stage: "responding",
-    content: "",
+    type: 'result',
+    stage: 'responding',
+    content: '',
     metadata: {},
     timestamp: 1_000,
   },
-] as unknown as StreamEvent[];
+] as unknown as StreamEvent[]
 
 const FETCHED_TRACE = [
   {
-    type: "thinking",
-    stage: "responding",
-    content: "weighing the two reducers",
-    metadata: { call_id: "round-1", call_kind: "agent_loop_round" },
+    type: 'thinking',
+    stage: 'responding',
+    content: 'weighing the two reducers',
+    metadata: { call_id: 'round-1', call_kind: 'agent_loop_round' },
     timestamp: 1_000,
   },
-] as unknown as StreamEvent[];
+] as unknown as StreamEvent[]
 
-describe("opening a settled trace the preview dropped", () => {
-  it("stays expandable when the server still holds the rows", async () => {
-    const onTraceToggle = vi.fn();
+describe('opening a settled trace the preview dropped', () => {
+  it('stays expandable when the server still holds the rows', async () => {
+    const onTraceToggle = vi.fn()
     render(
       <AssistantActivity
         events={SETTLED_PREVIEW}
         content="The answer."
         hasStoredTrace
         onTraceToggle={onTraceToggle}
-      />,
-    );
+      />
+    )
 
-    await userEvent.click(screen.getByRole("button"));
+    await userEvent.click(screen.getByRole('button'))
 
-    expect(onTraceToggle).toHaveBeenCalledWith(true);
-  });
+    expect(onTraceToggle).toHaveBeenCalledWith(true)
+  })
 
-  it("says it is loading rather than opening onto nothing", async () => {
+  it('says it is loading rather than opening onto nothing', async () => {
     render(
       <AssistantActivity
         events={SETTLED_PREVIEW}
         content="The answer."
         hasStoredTrace
         onTraceToggle={() => {}}
-      />,
-    );
+      />
+    )
 
-    await userEvent.click(screen.getByRole("button"));
+    await userEvent.click(screen.getByRole('button'))
 
-    expect(screen.getByText(/Loading the full trace/)).toBeInTheDocument();
-  });
+    expect(screen.getByText(/Loading the full trace/)).toBeInTheDocument()
+  })
 
-  it("renders the reasoning once the fetch replaces the preview", () => {
+  it('renders the reasoning once the fetch replaces the preview', () => {
     const { rerender } = render(
       <AssistantActivity
         events={SETTLED_PREVIEW}
         content="The answer."
         hasStoredTrace
         onTraceToggle={() => {}}
-      />,
-    );
+      />
+    )
 
     rerender(
       <AssistantActivity
@@ -87,26 +88,26 @@ describe("opening a settled trace the preview dropped", () => {
         content="The answer."
         hasStoredTrace={false}
         onTraceToggle={() => {}}
-      />,
-    );
+      />
+    )
 
-    expect(screen.queryByText(/Loading the full trace/)).not.toBeInTheDocument();
-  });
+    expect(screen.queryByText(/Loading the full trace/)).not.toBeInTheDocument()
+  })
 
-  it("is not expandable when the server has nothing more either", () => {
-    const onTraceToggle = vi.fn();
+  it('is not expandable when the server has nothing more either', () => {
+    const onTraceToggle = vi.fn()
     render(
       <AssistantActivity
         events={SETTLED_PREVIEW}
         content="The answer."
         hasStoredTrace={false}
         onTraceToggle={onTraceToggle}
-      />,
-    );
+      />
+    )
 
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByRole("status")).not.toBeNull();
-    expect(onTraceToggle).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Loading the full trace/)).not.toBeInTheDocument();
-  });
-});
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.getByRole('status')).not.toBeNull()
+    expect(onTraceToggle).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Loading the full trace/)).not.toBeInTheDocument()
+  })
+})

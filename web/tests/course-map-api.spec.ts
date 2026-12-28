@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { fetchCourseMap } from '@/lib/course-map-api'
 
 const respond = vi.hoisted(() => ({ status: 200, body: {} as unknown }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiUrl: (path: string) => path,
   apiFetch: vi.fn(async () => new Response(JSON.stringify(respond.body), { status: respond.status })),
 }))

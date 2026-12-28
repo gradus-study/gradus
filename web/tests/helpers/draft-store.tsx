@@ -5,7 +5,7 @@
  * `<user>:<workspace>:<path>`.
  */
 import { act, cleanup } from "@testing-library/react";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { readWorkspaceDraft } from "@/lib/workspace-drafts";
 import { signedIn, stubFetchWithAuth } from "./auth-status";
 import { type BrowserDatabaseOptions, installBrowserDatabase } from "./browser-database";

@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { requestBlob, requestJson, requestVoid } from "../shared/api/client";
-import { ApiError } from "../shared/api/errors";
+import { requestBlob, requestJson, requestVoid } from "@/core/http/client";
+import { ApiError } from "@/core/http/errors";
 
 function withFetch(stub: typeof fetch): () => void {
   const original = globalThis.fetch;

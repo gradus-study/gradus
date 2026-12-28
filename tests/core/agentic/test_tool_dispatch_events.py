@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from typing import Any
 
 import pytest
@@ -40,7 +41,8 @@ class _Registry:
 
 class _SlowRegistry:
     async def execute(self, name: str, **kwargs: Any) -> ToolResult:
-        await asyncio.sleep(0.05)
+        released = threading.Event()
+        assert await asyncio.to_thread(released.wait, 1.0) is False
         return ToolResult(content="too late", success=True)
 
 
@@ -58,7 +60,8 @@ class _FlakyConnectionRegistry:
 class _PausingRegistry:
     async def execute(self, name: str, **kwargs: Any) -> ToolResult:
         assert name == "ask_user"
-        await asyncio.sleep(0.02)
+        released = threading.Event()
+        assert await asyncio.to_thread(released.wait, 0.01) is False
         return ToolResult(content="user card", success=True)
 
 

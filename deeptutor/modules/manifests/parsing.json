@@ -5,8 +5,7 @@
   "requires": [],
   "optional": [],
   "paths": [
-    "deeptutor/services/parsing",
-    "deeptutor/textbook_struct"
+    "deeptutor/services/parsing"
   ],
   "capabilities": {},
   "loops": {},

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine
 import selectors
+import threading
 import time
 from types import ModuleType
 from typing import Any, TypeVar
@@ -79,13 +80,16 @@ class ManualClock:
     """A monotonic clock that stands still until ``advance``."""
 
     def __init__(self) -> None:
-        self.now = time.monotonic()
+        self.now = 1000.0
+        self._lock = threading.Lock()
 
     def monotonic(self) -> float:
-        return self.now
+        with self._lock:
+            return self.now
 
     def advance(self, seconds: float) -> None:
-        self.now += seconds
+        with self._lock:
+            self.now += seconds
 
     def install(self, monkeypatch: pytest.MonkeyPatch, *modules: ModuleType) -> ManualClock:
         for module in modules:

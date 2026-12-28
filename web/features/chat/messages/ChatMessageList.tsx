@@ -2,12 +2,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { attachmentSourceUrl } from "@/features/chat/controllers/uploads";
+import { attachmentSourceUrl } from "@/core/composer/uploads";
 import { useMovedFiles } from "@/features/chat/controllers/use-uploads";
 import { TutorPresentationProvider } from "@/components/common/presentation/PresentationContext";
 import { flushSync } from "react-dom";
 import { UsageFooter } from "./UsageFooter";
-import { cumulativeMessageUsage, messageUsage } from "./usage-summary";
+import { cumulativeMessageUsage, messageUsage } from "@/core/turn/usage-summary";
 import {
   memo,
   useCallback,
@@ -59,12 +59,12 @@ import type {
   MessageAttachment,
   MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { libraryRefName } from "@/lib/knowledge-helpers";
-import { isMasteryCapability } from "@/lib/mastery-capability";
+import { isMasteryCapability } from "@/core/turn/mastery-capability";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/components/common/doc-icon";
-import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
+import { isQuoteAttachment, quoteText } from "@/core/turn/quote-attachments";
 import { QUOTE_RULE_CLASS } from "@/components/chat/home/QuotedPassage";
 
 import {
@@ -78,20 +78,20 @@ import {
 } from "@/lib/voice-settings";
 import { quizOf } from "@/core/turn/quiz-questions";
 import { visualOf } from "@/core/turn/saved-visual";
-import type { AnsweredBy } from "@/features/chat/model/answered-by";
-import type { StreamEvent } from "@/features/chat/model/protocol";
-import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
+import type { AnsweredBy } from "@/core/turn/answered-by";
+import type { StreamEvent } from "@/core/turn/protocol";
+import { hasVisibleMarkdownContent } from "@/core/answer/markdown-display";
 import type { SessionSummary } from "@/lib/session-api";
 import MessageThreadMarker from "./MessageThreadMarker";
 import type { UnsentEdit } from "@/core/turn/conversation-state";
-import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
+import { buildVisiblePath, type SiblingInfo } from "@/core/turn/message-branches";
 import {
   anchorOfTick,
   isSyntheticUserMessage,
   turnAnchorKey,
 } from "@/lib/chat-outline";
 import { readerPageRoute } from "@/lib/learning-routes";
-import { decodeReaderBookId } from "@/lib/reader/book-id";
+import { decodeReaderBookId } from "@/core/reading/book-id";
 import { useReaderTabOpener } from "@/context/ReaderTabContext";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
@@ -118,7 +118,7 @@ import { SetupCredentialCard } from "@/components/chat/home/SetupCredentialCard"
 import { ChatImageGalleryProvider } from "@/components/chat/ChatImageGallery";
 import { extractSetupCredential } from "@/lib/setup-signals";
 import { CreationDraftCard } from "@/components/chat/home/CreationDraftCard";
-import { extractCreationDraft } from "@/lib/creation-draft";
+import { extractCreationDraft } from "@/core/turn/creation-draft";
 import { extractMasteryHandoffs } from "@/lib/mastery-handoff";
 import type { Proposal } from "@/lib/course-api";
 import {
@@ -130,14 +130,14 @@ import ContextReferenceTree, {
 } from "@/components/chat/home/ContextReferenceTree";
 import { AssistantActivity, TraceFlow } from "@/features/chat/trace/TracePresentation";
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
-import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
+import type { MessageTraceMetadata } from "@/core/turn/trace-memory";
 import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/session-api";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
 import { randomUuid } from "@/core/random-uuid";
 import { createStore, type Store } from "@/core/store";
 import { AnswererMark } from "@/features/chat/trace/AnswererMark";
-import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
+import { answererOf, parseAnswerBy } from "@/core/turn/answerer";
 import {
   buildDeepResearchMerge,
   researchFollowupStatus,

@@ -19,9 +19,9 @@ from deeptutor.api.routers import ocr_credentials as cred_router
 from deeptutor.api.routers import ocr_review as review_router
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 from deeptutor.services.ocr_incremental.review import ReviewStore
+from tests._support.clock import SimClock
 
 
 class Runner:

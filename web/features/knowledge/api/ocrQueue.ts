@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
 import type { paths } from "@/contracts/generated/api";
-import { apiFetch } from "@/lib/api";
+import { apiFetch } from "@/core/http/client";
 
 import { apiUrl } from "./client";
 

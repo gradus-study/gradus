@@ -38,6 +38,16 @@ import { restoredFailedMessage } from "./unsent-message";
 import { findQuestionsAgain, renameQuestions, runsInOtherVersion } from "./versions";
 import type { WorkspaceMode } from "./workspace-mode";
 
+function lastTurnOutcome(
+  status: SessionRuntimeStatus | undefined,
+  problem: ConnectionProblem | undefined,
+) {
+  if (problem === "connectionLost") return "interrupted" as const;
+  if (status === "cancelled") return "stopped" as const;
+  if (status === "failed" || status === "rejected") return "failed" as const;
+  return "completed" as const;
+}
+
 export interface ConversationReducerOptions {
   /** The language answers are asked for. Read when it is needed, because it can change at any time. */
   responseLanguage: () => string;
@@ -819,6 +829,7 @@ function reduce(
                 isStreaming: false,
                 currentStage: "",
                 status: action.status ?? "failed",
+                lastTurnOutcome: lastTurnOutcome(action.status ?? "failed", action.problem),
                 activeTurnId: null,
                 updatedAt: Date.now(),
               },
@@ -889,6 +900,7 @@ function reduce(
               queued.offeredTo ? { ...queued, offeredTo: null } : queued,
             ),
             status: action.status ?? "completed",
+            lastTurnOutcome: lastTurnOutcome(action.status ?? "completed", action.problem),
             submissionBaseStatus: action.status ?? "completed",
             activeTurnId:
               action.status === "running" || pendingAskUser

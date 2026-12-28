@@ -8,11 +8,11 @@ import { vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   SUBMIT_CONNECT_RETRY_INTERVAL_MS,
   SUBMIT_CONNECT_RETRY_LIMIT,
-} from "@/lib/send-retry";
+} from "@/core/turn/send-retry";
 
 initI18n("en");
 

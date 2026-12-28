@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from deeptutor.access.entry import Busy
 from deeptutor.capabilities.mastery.tools import MasteryBuildTool
 from deeptutor.core.errors import AccessError
+from deeptutor.evidence import catalog
 from deeptutor.learning.course_draft import (
     SOURCE_LABEL_MAX_CHARS,
     CourseDraft,
@@ -58,11 +62,17 @@ async def test_course_api_keeps_kb_pairs_and_flags_legacy_rows(env: CourseEnv):
     )
     assert response.status_code == 201, response.text
     assert response.json()["course"]["books"] == [
-        {"kb_name": None, "document_key": "missing.pdf", "unresolved": True}
+        {
+            "kb_name": None,
+            "document_key": "missing.pdf",
+            "unresolved": True,
+        }
     ]
     response = await env.api.get("/api/courses")
     listed = {course["canonical_name"]: course["books"] for course in response.json()["courses"]}
-    assert listed["Synthetic references"] == books
+    assert listed["Synthetic references"] == [
+        {**book, "available": False, "unavailable_reason": "revoked"} for book in books
+    ]
     assert listed["Legacy references"][0]["unresolved"] is True
 
 
@@ -79,7 +89,13 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
         ],
     )
     created = CourseDraft.build_draft(LearningStore(), path_id)["course"]
-    assert created["books"] == [{"kb_name": None, "document_key": "bk-a", "unresolved": True}], (
+    assert created["books"] == [{
+        "kb_name": None,
+        "document_key": "bk-a",
+        "unresolved": True,
+        "available": False,
+        "unavailable_reason": "unresolved",
+    }], (
         "creation attaches nothing beyond the wizard's sources"
     )
     built = await MasteryBuildTool().execute(
@@ -119,7 +135,10 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
     response = await env.api.post(f"/api/courses/{course['course_id']}/confirm")
     assert response.status_code == 200, response.text
     assert response.json()["course"]["path_status"] == "final"
-    assert response.json()["course"]["books"] == before_books
+    assert response.json()["course"]["books"] == [
+        {key: value for key, value in book.items() if key in {"kb_name", "document_key", "unresolved"}}
+        for book in before_books
+    ]
     after_topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()["sources"]
     assert [s["id"] for s in after_topic] == [s["id"] for s in before_topic]
 
@@ -329,7 +348,7 @@ async def test_a_revoked_library_leaves_the_draft_working(env: CourseEnv) -> Non
     offered = {c["source_id"] for g in draft["groups"] for c in g["candidates"]}
     assert "la" not in offered and "la2" in offered
     listed = (await status_of(path_id))["material_candidates"]["items"]
-    assert "math_tb" not in {item["kb_name"] for item in listed}
+    assert "admin:kb:math_tb" not in {item["kb_name"] for item in listed}
     # The outline and the note of what was attached stay; it is no candidate any more.
     assert [m["name"] for m in draft["outline"]] == ["M"]
     [kept] = [s for s in draft["attached"] if s["source_id"] == "la"]
@@ -367,6 +386,186 @@ async def test_an_outage_of_the_permission_service_is_not_an_empty_draft(
     draft = CourseDraft.build_draft(LearningStore(), path_id)
 
     assert {"la", "la2"} <= {s["source_id"] for s in draft["attached"]}
+
+
+@pytest.mark.asyncio
+async def test_mastery_status_reports_materials_unavailable_during_permission_outage(
+    env: CourseEnv, monkeypatch
+) -> None:
+    path_id = await create_course(env)
+    with monkeypatch.context() as outage:
+        lose_connection(outage)
+        status = await status_of(path_id)
+
+    assert status["material_candidates"]["notice"] == (
+        "Materials are temporarily unavailable; please try again later."
+    )
+    assert "items" not in status["material_candidates"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "notice"),
+    [
+        (
+            Busy("No permission decision"),
+            "Materials are temporarily unavailable; please try again later.",
+        ),
+        (
+            AccessError(503, "No permission decision"),
+            "Materials are temporarily unavailable; please try again later.",
+        ),
+        (AccessError(403, "Library access denied"), "The materials list could not be read."),
+        (AccessError(404, "Library not found"), "The materials list could not be read."),
+    ],
+    ids=["busy", "503", "403", "404"],
+)
+async def test_mastery_status_distinguishes_access_errors(
+    env: CourseEnv, monkeypatch, failure: Exception, notice: str
+) -> None:
+    path_id = await create_course(env)
+
+    def unavailable_catalog():
+        raise failure
+
+    monkeypatch.setattr(catalog, "list_libraries", unavailable_catalog)
+
+    status = await status_of(path_id)
+
+    assert status["material_candidates"] == {"notice": notice}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [Busy("No permission decision"), AccessError(503, "No permission decision")],
+    ids=["busy", "503"],
+)
+async def test_document_attach_survives_a_candidate_lookup_outage(
+    env: CourseEnv, monkeypatch, caplog, failure: Exception
+) -> None:
+    path_id = await create_course(env)
+    list_libraries = catalog.list_libraries
+    failed = False
+
+    def interrupted_catalog():
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise failure
+        return list_libraries()
+
+    monkeypatch.setattr(catalog, "list_libraries", interrupted_catalog)
+
+    response = await add_book(
+        env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+    )
+
+    assert response.status_code == 200, response.text
+    assert [s["source_id"] for s in response.json()["attached"]] == ["u1"]
+    sources = [s for s in LearningStore().get_topic(path_id).sources if s.source_id == "u1"]
+    assert len(sources) == 1
+    assert response.json()["course"]["books"] == [
+        {
+            "kb_name": "user:kb:mine",
+            "document_key": "u1",
+            "unresolved": False,
+            "available": True,
+            "unavailable_reason": None,
+        }
+    ]
+    assert "adding the book without candidate lookup" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [403, 404])
+async def test_document_attach_propagates_a_candidate_lookup_access_error(
+    env: CourseEnv, monkeypatch, status_code: int
+) -> None:
+    path_id = await create_course(env)
+
+    def unavailable_catalog():
+        raise AccessError(status_code, "Library access failed")
+
+    monkeypatch.setattr(catalog, "list_libraries", unavailable_catalog)
+
+    with pytest.raises(AccessError, match="Library access failed") as error:
+        await add_book(
+            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+        )
+
+    assert error.value.status_code == status_code
+    assert "u1" not in {s.source_id for s in LearningStore().get_topic(path_id).sources}
+
+
+@pytest.mark.asyncio
+async def test_document_attach_reports_a_permission_outage_without_writing(
+    env: CourseEnv, monkeypatch
+) -> None:
+    path_id = await create_course(env)
+    with monkeypatch.context() as outage:
+        lose_connection(outage)
+        unavailable = await add_book(
+            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+        )
+    assert unavailable.status_code == 503, unavailable.text
+    assert "u1" not in {source.source_id for source in LearningStore().get_topic(path_id).sources}
+
+    response = await add_book(
+        env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+    )
+
+    assert response.status_code == 200, response.text
+    sources = [
+        source for source in LearningStore().get_topic(path_id).sources if source.source_id == "u1"
+    ]
+    assert len(sources) == 1
+
+
+@pytest.mark.asyncio
+async def test_document_attach_propagates_an_unexpected_candidate_lookup_error(
+    env: CourseEnv, monkeypatch
+) -> None:
+    path_id = await create_course(env)
+    real_read_text = Path.read_text
+    metadata = env.shelf["mine"].folder / "doc_meta.json"
+    failed = False
+
+    def broken_read(path, *args, **kwargs):
+        nonlocal failed
+        if path == metadata and not failed:
+            failed = True
+            raise RuntimeError("synthetic candidate lookup failure")
+        return real_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", broken_read)
+    with pytest.raises(RuntimeError, match="synthetic candidate lookup failure"):
+        await add_book(
+            env, path_id, kb_id=env.shelf["mine"].ref, document_key="u1", title="My notes"
+        )
+    assert "u1" not in {source.source_id for source in LearningStore().get_topic(path_id).sources}
+
+
+@pytest.mark.asyncio
+async def test_mastery_status_reports_a_catalog_failure_without_claiming_an_outage(
+    env: CourseEnv, monkeypatch
+) -> None:
+    path_id = await create_course(env)
+
+    real_read_text = Path.read_text
+    metadata = env.shelf["mine"].folder / "doc_meta.json"
+
+    def broken_read(path, *args, **kwargs):
+        if path == metadata:
+            raise RuntimeError("synthetic catalog failure")
+        return real_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", broken_read)
+    status = await status_of(path_id)
+
+    assert status["material_candidates"] == {
+        "notice": "The materials list could not be read.",
+    }
 
 
 @pytest.mark.asyncio

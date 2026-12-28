@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
-import time
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -21,7 +20,6 @@ import httpx
 from deeptutor.access.account import account_context, resolve_user
 from deeptutor.api.routers import attachments as attachment_routes
 from deeptutor.api.routers.auth import require_auth
-from deeptutor.services.auth import create_token
 from deeptutor.services.ocr import list_ocr_tasks
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import (
@@ -36,6 +34,7 @@ from deeptutor.services.session.attachments import (
     resolve_attachment_original,
 )
 from deeptutor.services.session.events import SessionDeleted, SessionScope
+from tests._support.auth import signed_session_token
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.attachments import accept_attachment
 
@@ -57,12 +56,16 @@ def scan(pages: int) -> bytes:
 class Clock:
     """The system clock, which a test can put forward."""
 
-    def __init__(self, monkeypatch) -> None:
-        real, self._ahead = time.time, 0.0
-        monkeypatch.setattr(time, "time", lambda: real() + self._ahead)
+    def __init__(self, monkeypatch, *modules) -> None:
+        self._now = 1_798_416_000.0
+        for module in modules:
+            monkeypatch.setattr(module, "time", self)
+
+    def time(self) -> float:
+        return self._now
 
     def forward(self, seconds: float) -> None:
-        self._ahead += seconds
+        self._now += seconds
 
 
 class SlowDisk:
@@ -109,7 +112,7 @@ class Conversation:
 
     async def request(self, method: str, path: str, **options: Any) -> httpx.Response:
         account = resolve_user(self.account_id)
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
 
         async def send() -> httpx.Response:
             transport = httpx.ASGITransport(app=self._app)
@@ -167,7 +170,7 @@ class Conversation:
                     states = [task.state for task in list_ocr_tasks()]
                 if sum(state in ENDED for state in states) >= attempts:
                     return
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.01)  # noqa: TID251 -- polls the tested OCR state, bounded by the 30 s timeout above
 
     async def status(self, file_id: str = "doc") -> dict:
         """What the page shows; asking also takes a finished result."""
@@ -178,7 +181,7 @@ class Conversation:
     async def ended(self, file_id: str = "doc") -> dict:
         async with asyncio.timeout(30):
             while (status := await self.status(file_id))["state"] not in ENDED:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.01)  # noqa: TID251 -- polls the tested OCR state, bounded by the 30 s timeout above
         return status
 
     async def retry(self, retry_of: str, request_id: str = "retry-1") -> httpx.Response:

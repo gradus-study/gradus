@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import json
 import socket
-import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from deeptutor.services.ocr_incremental import bib, config, service
-from deeptutor.services.ocr_incremental.clock import SimClock
+from deeptutor.services.ocr_incremental import clock as clock_module
 from deeptutor.services.ocr_incremental.ingest import (
     IngestJob,
     StepSet,
@@ -20,6 +20,7 @@ from deeptutor.services.ocr_incremental.ingest import (
 )
 from deeptutor.services.ocr_incremental.steps import ProductionSteps
 from deeptutor.services.rag import book_meta_lookup as lk
+from tests._support.clock import SimClock
 
 ISBN = "9787111000013"
 T0 = 1_700_000_000.0
@@ -34,7 +35,11 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
-    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        lk,
+        "time",
+        SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None),
+    )
 
 
 def make_job(base, kb_id="kb", name="Synthetic Title Alpha.pdf", *, text=f"ISBN {ISBN}", kb_key=None, **kw):
@@ -208,6 +213,7 @@ def test_run_bib_retries_idle_builds_no_client(tmp_path, monkeypatch):
 
 
 def test_run_bib_retries_end_to_end_with_workspace_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(clock_module, "time", SimpleNamespace(time=lambda: T0))
     make_ol, make_cr = mock_clients(down=False, hits={ISBN})
     monkeypatch.setattr(lk, "OpenLibraryClient", lambda *a, **k: make_ol())
     monkeypatch.setattr(lk, "CrossrefClient", lambda *a, **k: make_cr())
@@ -217,7 +223,7 @@ def test_run_bib_retries_end_to_end_with_workspace_cache(tmp_path, monkeypatch):
     step(job)
     assert bib_of(job)["status"] == "pending"
     assert [e["raw_name"] for e in config.bib_index(tmp_path).entries()] == [job.raw_name]
-    outcomes = config.run_bib_retries(tmp_path, clock=SimClock(time.time() + 1), settings=settings)
+    outcomes = config.run_bib_retries(tmp_path, clock=SimClock(T0 + 1), settings=settings)
     assert outcomes == ["final"]
     assert bib_of(job)["sources"]["title"] == "openlibrary"
     assert config.bib_index(tmp_path).entries() == []

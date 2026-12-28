@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { modelProvider } from "./provider-registry";
-import { randomUuid } from "./random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import type {
   Catalog,
   CatalogModel,

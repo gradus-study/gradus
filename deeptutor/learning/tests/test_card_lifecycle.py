@@ -61,7 +61,9 @@ def test_detaching_a_chat_abandons_its_open_card_and_unblocks_the_path(service):
     _pose(service)
     assert next_objective(service.store.load("p1")).action == "answer_pending"
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") == InteractionStatus.ABANDONED
     progress = service.store.load("p1")
@@ -78,7 +80,9 @@ def test_detach_abandons_an_answered_but_not_final_card(service):
     )
     assert _status(service, "q1") == InteractionStatus.ANSWERED
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") == InteractionStatus.ABANDONED
     assert service.store.load("p1").pending_question is None
@@ -98,13 +102,15 @@ def test_detach_keeps_graded_cards_and_their_evidence(service):
     graded = _status(service, "q1")
     attempts = len(service.store.load("p1").quiz_attempts)
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") == graded
     assert len(service.store.load("p1").quiz_attempts) == attempts
 
 
-def test_deletion_event_keeps_graded_cards_evidence_and_mastery(service):
+def test_deletion_event_removes_evidence_and_keeps_graded_cards_and_mastery(service):
     from deeptutor.learning.session_cleanup import AcademicSessionCleanup
     from deeptutor.services.session.deletion_outbox import deleted_event
     from deeptutor.services.session.events import SessionScope
@@ -120,8 +126,6 @@ def test_deletion_event_keeps_graded_cards_evidence_and_mastery(service):
         turn_id="t1",
     )
     before = service.store.load("p1").model_dump()
-    with service.store._db.connect() as conn:
-        evidence = [tuple(row) for row in conn.execute("SELECT * FROM mastery_learning_evidence")]
     scope = SessionScope("u", "w")
     cleanup = AcademicSessionCleanup(scope, lambda: service.store)
     event = deleted_event(scope, "s1")
@@ -129,15 +133,15 @@ def test_deletion_event_keeps_graded_cards_evidence_and_mastery(service):
     cleanup(event)
     assert service.store.load("p1").model_dump() == before
     with service.store._db.connect() as conn:
-        assert [
-            tuple(row) for row in conn.execute("SELECT * FROM mastery_learning_evidence")
-        ] == evidence
+        assert conn.execute("SELECT * FROM mastery_learning_evidence").fetchall() == []
 
 
 def test_detach_leaves_another_chats_card_alone(service):
     _pose(service, session="s2", turn="t9")
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") == InteractionStatus.AWAITING_INPUT
     assert service.store.load("p1").pending_question is not None
@@ -232,7 +236,9 @@ def test_chat_delete_abandons_unowned_legacy_cards_on_a_solely_bound_path(servic
     _pose(service, session="", turn="")
     _bind(service, "s1")
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") == InteractionStatus.ABANDONED
     assert service.store.load("p1").pending_question is None
@@ -243,7 +249,9 @@ def test_chat_delete_keeps_unowned_cards_when_another_chat_shares_the_path(servi
     _bind(service, "s1")
     _bind(service, "s2")
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert _status(service, "q1") != InteractionStatus.ABANDONED
 
@@ -256,7 +264,9 @@ def test_chat_delete_clears_a_pending_question_with_no_interaction_row(service):
     service.save(progress)
     _bind(service, "s1")
 
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert service.store.load("p1").pending_question is None
 
@@ -268,7 +278,9 @@ def test_a_failing_abandon_step_does_not_stop_the_detach(service, monkeypatch):
         raise RuntimeError("abandon failed")
 
     monkeypatch.setattr(service.store, "abandon_for_deleted_session", boom)
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     assert service.store.list_session_ids("p1") == []
 
@@ -277,7 +289,9 @@ def test_recording_an_answer_on_an_abandoned_card_is_refused(service):
     from deeptutor.learning.service import NoPendingInteractionError
 
     _pose(service)
-    service.store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1")
+    service.store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="s1"
+    )
 
     with pytest.raises(NoPendingInteractionError):
         service.record_question_answer("p1", "a", interaction_id="q1", session_id="s1")

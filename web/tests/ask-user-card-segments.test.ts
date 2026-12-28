@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { extractAskUserPayload } from "../core/turn/ask-user-card";
 import { extractMessageSegments } from "../core/turn/message-segments";
-import { decodeEscapedUnicodeForDisplay } from "../lib/markdown-display";
+import { decodeEscapedUnicodeForDisplay } from "@/core/answer/markdown-display";
 import { askUserCard, event } from "./helpers/ask-user-segments-support";
 
 test("ask_user card prompts decode dense non-ASCII unicode escapes (#973)", () => {

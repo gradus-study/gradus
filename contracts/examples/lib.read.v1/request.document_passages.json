@@ -4,9 +4,6 @@
   "kind": "document_passages",
   "library_id": "library-synthetic",
   "limit": 100,
-  "passage_kinds": [
-    "exercise"
-  ],
   "schema_version": "lib.read.v1",
   "section_contains": [
     "Exercise"

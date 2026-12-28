@@ -5,8 +5,8 @@ import {
   hasBareLatexTrigger,
   hasInlineMathCandidate,
   normalizeMathMarkup,
-} from "../lib/latex-normalize";
-import { hasMarkdownMath } from "../lib/latex";
+} from "@/core/answer/latex-normalize";
+import { hasMarkdownMath } from "@/core/answer/latex";
 
 // ---------------------------------------------------------------------------
 // formulas the model did not delimit at all

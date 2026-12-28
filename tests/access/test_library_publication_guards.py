@@ -34,9 +34,11 @@ def publication(mu_isolated_root, monkeypatch, make_user):
     root = admin_kb_base_dir()
     (root / "book").mkdir(parents=True)
     manager = admin_kb_manager()
+    from tests._support.libraries import create_library
+
     service = KnowledgeBaseConfigService.get_instance(root / "kb_config.json")
     with account_context(admin.id):
-        manager.register_knowledge_base("book")
+        create_library(manager, "book")
         server.calls.clear()
         yield manager, service, server
     if entry._CASDOOR_BACKEND is not None and entry._CASDOOR_BACKEND.client is not None:

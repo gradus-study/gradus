@@ -3,13 +3,13 @@
 import asyncio
 import json
 from pathlib import Path
-import time
 from types import SimpleNamespace
 
 import httpx
 import jsonschema
 from pydantic import ValidationError
 import pytest
+from virtual_time import run_virtual
 
 from service.tm_service.bridge import BridgeSettings, DeepTutorBridgeClient
 from tm.host.ports import BridgeError
@@ -45,7 +45,10 @@ def reader(app, **extra):
 
 
 def read(source, archive_id="hs-tutor-1", offset=0):
-    return asyncio.run(source.read(json.dumps({"archive_id": archive_id, "offset": offset}), time.monotonic() + 5))
+    async def reading():
+        return await source.read(json.dumps({"archive_id": archive_id, "offset": offset}), 1005.0)
+
+    return run_virtual(reading())
 
 
 def test_normal_read_and_two_page_continuation_log_no_content():

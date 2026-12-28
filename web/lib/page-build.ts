@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { requestJson } from "@/shared/api/client";
+import { requestJson } from "@/core/http/client";
 import { browserStorage } from "@/shared/storage";
 
 /** The build this code came from; next.config.js sets it once per build. */

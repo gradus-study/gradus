@@ -94,9 +94,9 @@ def judged_by(monkeypatch):
 
 async def _timed(rig, text=MATH_TEXT):
     """The wait is measured inside the loop: closing the loop would join the abandoned thread."""
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- wall_clock measures the actual socket and worker timeout.
     picked, _source = await rig.resolver.kev_discipline(text)
-    return picked, time.monotonic() - started
+    return picked, time.monotonic() - started  # noqa: TID251 -- wall_clock verifies the real deadline bounds student wait.
 
 
 def _reset(connection, _n):
@@ -134,7 +134,7 @@ def test_a_silent_endpoint_costs_at_most_the_limit(judged_by, monkeypatch):
 
 def test_a_slow_answer_within_the_limit_decides(judged_by):
     def answer(connection, _n):
-        time.sleep(1.0)
+        time.sleep(1.0)  # noqa: TID251 -- wall_clock verifies a real delayed socket response arrives within the limit.
         connection.sendall(_response("200 OK", json.dumps(JUDGED).encode()))
 
     rig = judged_by(answer)
@@ -193,7 +193,7 @@ def test_a_late_answer_changes_neither_this_turn_nor_the_next(judged_by, monkeyp
         second = state()
         finish.set()
         assert await asyncio.to_thread(finished.wait, 5)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         return first, next_picked, second, state()
 
     first, next_picked, second, after = asyncio.run(turns())

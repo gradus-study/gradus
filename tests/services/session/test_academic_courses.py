@@ -11,6 +11,7 @@ import asyncio
 import copy
 import json
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -119,7 +120,7 @@ class Desk:
         self.turn = await self.talk.start(client, "帮我建一门课")
         return client
 
-    async def cards(self, count: int = 1) -> list[dict[str, Any]]:
+    async def cards(self, count: int = 1, *, replies_drained: bool = False) -> list[dict[str, Any]]:
         """The cards of this turn, once ``count`` are out and it waits for the student."""
         async with asyncio.timeout(10):
             while True:
@@ -129,10 +130,13 @@ class Desk:
                     if (event.metadata.get("tool_metadata") or {}).get("ask_user")
                 ]
                 status = await self.talk.status(self.turn)
-                if len(shown) >= count and status == "waiting_input":
+                runtime = self.talk.turns.runtime
+                # A durable waiting row may still describe the previous reply.
+                drained = not replies_drained or (runtime._reply_queues[self.turn].empty())
+                if len(shown) >= count and status == "waiting_input" and drained:
                     return shown
                 assert status in {"running", "waiting_input"}, status
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
 
     async def answer(self, card: dict[str, Any], text: str) -> bool:
         [question] = card["questions"]
@@ -238,10 +242,7 @@ async def test_a_second_click_neither_writes_again_nor_answers_the_next_card(des
         await desk.answer(first, YES)
     _, second = await desk.cards(2)
     assert len(desk.courses()) == 1 and desk.points() == []
-    # The extra clicks were not taken for an answer. Each one wakes the turn for a moment
-    # before it waits again, so ``cards`` waits for that instead of looking once.
-    await asyncio.sleep(0.05)
-    assert len(await desk.cards(2)) == 2
+    assert len(await desk.cards(2, replies_drained=True)) == 2
     await desk.answer(second, USE)
     await desk.end()
     assert desk.points() == ["矩阵乘法", "逆矩阵", "特征方程"]
@@ -254,7 +255,10 @@ async def test_the_card_can_be_confirmed_after_the_page_reconnected(desk: Desk) 
     runtime = desk.talk.turns.runtime
 
     async def look() -> dict[str, Any]:
-        async for event in runtime.subscribe_turn(desk.turn, after_seq=0):
+        from tests.services.session.runtime_test_helpers import turn_application_service
+
+        service = turn_application_service(runtime)
+        async for event in service.subscribe_turn(desk.turn, after_seq=0):
             card = ((event.get("metadata") or {}).get("tool_metadata") or {}).get("ask_user")
             if card:
                 return card
@@ -275,7 +279,7 @@ async def test_a_stopped_turn_writes_nothing_and_takes_no_late_click(desk: Desk)
     assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
     async with asyncio.timeout(10):
         while await desk.talk.status(desk.turn) != "cancelled":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     assert not await desk.answer(card, YES)
     assert desk.everything() == before
 
@@ -616,7 +620,7 @@ class HeldWrite:
 async def _until(condition: Any) -> None:
     async with asyncio.timeout(10):
         while not condition():
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 async def _result_on_record(desk: Desk, call_id: str = "create") -> str:
@@ -630,8 +634,24 @@ async def test_a_turn_that_ended_during_the_write_says_to_look_first(
 ) -> None:
     from deeptutor.capabilities.academic import capability
 
+    limits = []
     if ended_by == "time limit":
-        monkeypatch.setattr(capability, "MAX_SECONDS", 1.5)
+
+        def controlled_timeout(seconds):
+            limit = asyncio.timeout(seconds)
+            limits.append(limit)
+            return limit
+
+        monkeypatch.setattr(
+            capability,
+            "asyncio",
+            SimpleNamespace(
+                **{
+                    **vars(asyncio),
+                    "timeout": controlled_timeout,
+                }
+            ),
+        )
     held = HeldWrite(monkeypatch)
     await desk.ask(*create(), _say("建好了。"))
     [card] = await desk.cards()
@@ -640,9 +660,11 @@ async def test_a_turn_that_ended_during_the_write_says_to_look_first(
     try:
         if ended_by == "stop":
             assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
+        else:
+            limits[-1].reschedule(asyncio.get_running_loop().time())
         async with asyncio.timeout(10):
             while await desk.talk.status(desk.turn) not in {"cancelled", "failed"}:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
     finally:
         held.release.set()
     said = await _result_on_record(desk)
@@ -658,7 +680,7 @@ async def test_a_turn_stopped_right_after_the_write_says_what_was_written(
 
     async def hang(*_args: Any) -> None:
         entering.set()
-        await asyncio.sleep(60)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(AcademicLoopPipeline, "_enter_course", hang)
     await desk.ask(*create(), _say("建好了。"))
@@ -669,7 +691,7 @@ async def test_a_turn_stopped_right_after_the_write_says_what_was_written(
     assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
     async with asyncio.timeout(10):
         while await desk.talk.status(desk.turn) != "cancelled":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     [course] = desk.courses()
     said = await _result_on_record(desk)
     assert "Written" in said and course["course_id"] in said
@@ -706,9 +728,7 @@ async def test_a_late_click_does_not_answer_an_ordinary_question(
     before = desk.everything()
     for _click in range(2):
         await desk.answer(first, YES)
-    # Each late click wakes the turn for a moment before it waits again.
-    await asyncio.sleep(0.05)
-    assert len(await desk.cards(2)) == 2
+    assert len(await desk.cards(2, replies_drained=True)) == 2
     await desk.answer(second, "考试")
     await desk.end()
     assert "考试" in client.result("ask") and YES not in client.result("ask")

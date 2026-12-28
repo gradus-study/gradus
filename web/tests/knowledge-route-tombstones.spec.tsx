@@ -12,10 +12,13 @@ import {
   MINE_KB, TEXTBOOKS_KB, failedMineBook, failedMineQueue, mineLibrary, nav, otherMineBook, queue,
   resetRouteState, scopedCatalog, textbooksLibrary,
 } from "./helpers/knowledge-route";
+import { installViewport } from "./helpers/viewport";
 
 vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-route")).deviceModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
+
+// A wide screen, read through the real useDevice.
+installViewport(() => false);
 
 describe("the knowledge page route", () => {
   beforeEach(() => resetRouteState());

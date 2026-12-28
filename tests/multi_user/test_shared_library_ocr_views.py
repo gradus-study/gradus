@@ -81,11 +81,11 @@ def write_queue(state_dir: Path, rows: list[dict]) -> None:
 
 
 @pytest.fixture
-def env(mu_isolated_root, make_user, seed_user, monkeypatch):
+def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     state_dir = ocr_service.default_state_dir()
 
     accounts = {"admin": seed_user("admin", role="admin")}
@@ -95,11 +95,12 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
 
     admin_root = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases"
     kb = admin_root / "shared-x"
-    (kb / "raw").mkdir(parents=True)
+    manager = admin_kb_manager()
+    from tests._support.libraries import create_library
+
+    create_library(manager, "shared-x")
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
     seed_ready_library_search_version(kb)
-    manager = admin_kb_manager()
-    manager.register_knowledge_base("shared-x")
     manager.config["knowledge_bases"]["shared-x"]["visible_to_students"] = True
     manager._save_config()
 
@@ -150,7 +151,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     yield SimpleNamespace(
         app=app, installer=installer, alice=alice, admin=admin, state_dir=state_dir, kb=kb
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
 
 
 async def request(env, user, method: str, path: str, **kwargs):

@@ -83,7 +83,7 @@ def test_one_book_after_the_other(library, monkeypatch):
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
         running -= 1
         return b"tail", ""
 
@@ -256,7 +256,7 @@ def test_the_sweep_finds_the_libraries_and_can_be_stopped(library, monkeypatch):
         await indexes.start_sweep()
         async with asyncio.timeout(30):
             while find(library, path) is None:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0)
         await indexes.stop()
 
     asyncio.run(run())
@@ -276,7 +276,7 @@ def test_a_file_that_enters_a_library_gets_its_index_at_once(library, tmp_path):
         [staged] = await asyncio.to_thread(adder.add_documents, [str(outside)])
         async with asyncio.timeout(30):
             while find(library, staged.resolve()) is None:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0)
         await indexes.stop()
         opening_index.files_added(library, [add(library, "after.pdf")])
         await asyncio.sleep(0)
@@ -308,7 +308,7 @@ def test_a_new_library_builds_for_the_files_it_starts_with(library, monkeypatch)
 async def _until_found(library: Path, path: Path) -> None:
     async with asyncio.timeout(30):
         while find(library, path) is None:
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
 
 
 def test_a_reader_waits_for_one_of_many_new_files_at_most(library, builds):
@@ -321,7 +321,7 @@ def test_a_reader_waits_for_one_of_many_new_files_at_most(library, builds):
         opening_index.files_added(library, new)
         async with asyncio.timeout(30):
             while not builds:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         await indexes.prepare(library, wanted)
         await indexes.stop()
 
@@ -337,7 +337,7 @@ def test_nothing_starts_after_the_stop(library, builds):
         indexes.listen()
         opening_index.files_added(library, [path])
         await indexes.stop()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         assert not indexes._added
 
     asyncio.run(run())
