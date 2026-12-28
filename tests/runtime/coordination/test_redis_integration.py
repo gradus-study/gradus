@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -20,7 +21,9 @@ async def coordinator(request: pytest.FixtureRequest):
     if not url:
         pytest.skip("DEEPTUTOR_TEST_REDIS_URL is not configured")
     suffix = hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
-    prefix = f"deeptutor-test-{suffix}"
+    # The run token keeps concurrent runs against one Redis, and leftovers of an
+    # interrupted run, out of each other's keys; it never reaches an assertion.
+    prefix = f"deeptutor-test-{uuid.uuid4().hex[:12]}-{suffix}"
     instance = RedisCoordinator(url, key_prefix=prefix, lease_ttl_seconds=10)
     if not await instance.health():
         pytest.skip("test Redis is unavailable")
