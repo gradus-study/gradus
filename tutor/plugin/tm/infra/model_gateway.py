@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import hashlib
 import inspect
 import json
 import logging
@@ -159,16 +158,6 @@ def _output_summary(response: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
-def _snapshot_mismatch(key: tuple[int, int], assembled: str, done: str) -> dict[str, Any]:
-    """Describe a done/delta disagreement by lengths, hashes and the first differing offset."""
-    first_diff = next((i for i, (a, b) in enumerate(zip(assembled, done)) if a != b),
-                      min(len(assembled), len(done)))
-    return {"output_index": key[0], "content_index": key[1],
-            "delta_chars": len(assembled), "done_chars": len(done), "first_diff": first_diff,
-            "delta_sha1": hashlib.sha1(assembled.encode("utf-8", "surrogatepass")).hexdigest()[:10],
-            "done_sha1": hashlib.sha1(done.encode("utf-8", "surrogatepass")).hexdigest()[:10]}
-
-
 class _ResponseTextState:
     """Track ordered text snapshots and unfinished output items during streaming."""
 
@@ -185,8 +174,6 @@ class _ResponseTextState:
         self.parts: Dict[Tuple[int, int], str] = {}
         self.finished_parts: set[Tuple[int, int]] = set()
         self.completed_text: Dict[Tuple[int, int], str] = {}
-        # Done snapshots that replaced different text (lengths/hashes only).
-        self.snapshot_mismatches: list[dict[str, Any]] = []
         # Unknown/refusal deltas can replace answer text even when the response completes.
         # Reasoning ordering alone is not evidence of a partial answer.
         self.reasoning_chars_after_text = 0
@@ -202,17 +189,6 @@ class _ResponseTextState:
         self.refusal_seen = False           # a refusal anywhere: delta, part, item or terminal
         self.nontext_delta_types: dict[str, int] = {}
 
-    def _note_replacement(self, key: tuple[int, int], current: str, done: str, *,
-                          after_done: bool) -> None:
-        # Every done snapshot that replaces different nonempty text is recorded, including a
-        # later snapshot over an earlier done one. Diagnostics must never affect the text.
-        try:
-            if current and done != current:
-                self.snapshot_mismatches.append(
-                    {**_snapshot_mismatch(key, current, done), "after_done": after_done})
-        except Exception:  # noqa: BLE001, S110 - logging must never change the returned text
-            pass
-
     def _snapshot(self, key: Tuple[int, int], text: Any, *, done: bool) -> None:
         # Nonempty done snapshots outrank deltas; late empty/shorter snapshots cannot erase them.
         self.parts.setdefault(key, "")
@@ -220,7 +196,6 @@ class _ResponseTextState:
             if done:
                 previous = self.completed_text.get(key)
                 if text and (previous is None or len(text) > len(previous)):
-                    self._note_replacement(key, self.parts[key], text, after_done=previous is not None)
                     if len(text) > len(self.parts[key]):
                         self.trailing_nontext_chars = 0
                         self.uncovered_dropped.pop(key, None)
@@ -497,11 +472,6 @@ class ModelGateway:
     _usage: contextvars.ContextVar[Optional[Dict[str, int]]] = contextvars.ContextVar(
         "model_gateway_usage", default=None
     )
-    #: The usage the last ``take_usage`` in this context returned, so a caller of ``Pipe._chat`` (the
-    #: planner's ``planner_call`` record) can read the tokens of its own call after ``llm_usage``.
-    _last_usage: contextvars.ContextVar[Optional[Dict[str, int]]] = contextvars.ContextVar(
-        "model_gateway_last_usage", default=None
-    )
     _visible_chars: contextvars.ContextVar[int] = contextvars.ContextVar(
         "model_gateway_visible_chars", default=0
     )
@@ -513,9 +483,6 @@ class ModelGateway:
     )
     _timing: contextvars.ContextVar[Optional[StreamWatchdog]] = contextvars.ContextVar(
         "model_gateway_timing", default=None
-    )
-    _snapshot_mismatches: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
-        "model_gateway_snapshot_mismatches", default=None
     )
     # How the last Responses call ended and where its output went (counts only).
     _stream_summary: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
@@ -612,42 +579,20 @@ class ModelGateway:
         return fields
 
     @classmethod
-    def stream_timeout_log_fields(cls) -> Dict[str, Any]:
-        timing = cls._timing.get()
-        return timing.timeout_log_fields() if timing else {
-            "last_event_type": "none", "seconds_since_last_event": None,
-        }
-
-    @classmethod
     def take_usage(cls) -> Optional[Dict[str, int]]:
         """本次调用记下的 `{prompt_tokens, completion_tokens, reasoning_tokens}`（取后清空）。"""
         value = cls._usage.get()
         cls._usage.set(None)
-        cls._last_usage.set(value)
         return value
 
     @classmethod
-    def take_snapshot_mismatches(cls) -> list[dict[str, Any]]:
-        """done/delta text disagreements of the last streamed Responses call (taken once)."""
-        value = cls._snapshot_mismatches.get() or []
-        cls._snapshot_mismatches.set(None)
-        return list(value)
-
-    @classmethod
     def clear_usage(cls) -> None:
-        cls._snapshot_mismatches.set(None)
         cls._stream_summary.set(None)
         cls._usage.set(None)
-        cls._last_usage.set(None)
         cls._visible_chars.set(0)
         cls._reasoning_known.set(False)
         cls._reasoning_sources.set(())
         cls._timing.set(None)
-
-    @classmethod
-    def last_usage(cls) -> Optional[Dict[str, int]]:
-        """The usage of the last call finished in this context (``None`` when unknown); not cleared on read."""
-        return cls._last_usage.get()
 
     @staticmethod
     def normalize_usage(usage: Any) -> Optional[Dict[str, int]]:
@@ -1565,8 +1510,6 @@ class ModelGateway:
         finally:
             timing.finish()
             self._visible_chars.set(sum(len(piece) for piece in buf))
-            if text_state.snapshot_mismatches:
-                self._snapshot_mismatches.set(list(text_state.snapshot_mismatches))
             self._set_stream_summary(text_state, terminal, terminal_event, grace_exit, grace_deltas,
                                      delta_text_chars)
             await self._close_stream(stream)

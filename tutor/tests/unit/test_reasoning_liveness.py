@@ -134,7 +134,7 @@ def test_keepalive_after_reasoning_does_not_hold_first_text_open():
         watchdog.delta(reasoning=True)
         for _ in range(15):  # 0.3 s of keepalive-like progress, no reasoning text
             watchdog.event("response.in_progress")
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.02)  # noqa: TID251 -- run_virtual advances keepalives past the reasoning deadline.
         await watchdog.wait(lambda: asyncio.sleep(0))  # already 0.3 s past the only reasoning
 
     with pytest.raises(StreamTimeout) as raised:
@@ -149,7 +149,7 @@ def test_steady_reasoning_keeps_sliding_the_first_text_window():
         watchdog = StreamWatchdog(first_token_timeout=0.1, stall_timeout=10.0, call_timeout=10.0)
         for _ in range(15):
             watchdog.delta(reasoning=True)
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.02)  # noqa: TID251 -- run_virtual spaces reasoning deltas across successive timeout windows.
         return await watchdog.wait(lambda: asyncio.sleep(0, result="ok"))
 
     assert run_virtual(run()) == "ok"

@@ -160,7 +160,8 @@ def test_pre_cancelled_and_expired_deadline_do_not_send(monkeypatch):
 
 
 def test_deadline_slices_per_attempt_timeout(monkeypatch):
-    import time
+    judge = importlib.import_module(JevClient.__module__)
+    clock = ManualClock().install(monkeypatch, judge)
 
     timeouts: list[float] = []
     rec = Recorder([httpx.Response(200, json={"answers": {}})])
@@ -171,10 +172,10 @@ def test_deadline_slices_per_attempt_timeout(monkeypatch):
         return httpx.Response(200, json={"answers": {}})
 
     monkeypatch.setattr(client, "_post", fake_post)
-    deadline = time.monotonic() + 0.5
+    deadline = clock.monotonic() + 0.5
     assert client.score("state", QUESTIONS, timeout=10.0, deadline=deadline) == {"answers": {}}
     assert len(timeouts) == 1
-    assert 0 < timeouts[0] <= 0.5
+    assert timeouts == [0.5]
 
 
 def test_judge_score_deadline_stops_retries(monkeypatch) -> None:
