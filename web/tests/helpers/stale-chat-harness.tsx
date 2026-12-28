@@ -2,7 +2,7 @@
 // Controls shared by stale conversation page tests.
 
 import { useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
-import { buildVisiblePath } from "@/lib/message-branches";
+import { buildVisiblePath } from "@/core/turn/message-branches";
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { render } from "@testing-library/react";
 

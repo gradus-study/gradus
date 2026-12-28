@@ -13,7 +13,7 @@ from dataclasses import FrozenInstanceError
 from importlib import import_module
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -62,14 +62,6 @@ class RecordingStream:
 def stub() -> TmServiceStub:
     with TmServiceStub() as server:
         yield server
-
-
-@pytest.fixture(autouse=True)
-def _patch_event_bus():
-    mock_bus = MagicMock()
-    mock_bus.publish = AsyncMock()
-    with patch("deeptutor.runtime.orchestrator.get_event_bus", return_value=mock_bus):
-        yield
 
 
 def _configure_env(monkeypatch: pytest.MonkeyPatch, stub: TmServiceStub, **extra: str) -> None:
@@ -161,7 +153,7 @@ async def _wait_for(predicate, *, timeout: float = 2.0) -> None:
     while not predicate():
         if asyncio.get_running_loop().time() >= deadline:
             raise AssertionError("condition was not met in time")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
 
 
 def _first_request(stub: TmServiceStub) -> StubRequest:

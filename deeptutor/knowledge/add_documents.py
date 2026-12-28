@@ -633,25 +633,6 @@ class DocumentAdder:
             return False
         return any(part.startswith(".") for part in relative.parts)
 
-    @staticmethod
-    def _record_page_facts(kb_dir: Path, raw_dir: Path, indexed_file: Path) -> None:
-        """Measure one indexed file and publish its length and text-layer flag.
-
-        Both the PDF inspection and the locked ``doc_meta`` rewrite are blocking
-        file work, so the bootstrap runs this in a worker thread.
-        """
-        facts = DocMetaPageCount.pdf_facts(indexed_file)
-        if facts.page_count is None and facts.has_text_layer is None:
-            return
-        DocMetaPageCount.record(
-            kb_dir,
-            _raw_hash_key(indexed_file, raw_dir),
-            facts.page_count,
-            create_missing=True,
-            text_layer=facts.has_text_layer,
-            source_digest=content_hash(indexed_file),
-        )
-
     def update_metadata(self, added_count: int) -> None:
         """Update metadata after incremental add."""
         with shared_path_lock(self.metadata_file):

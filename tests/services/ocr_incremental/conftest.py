@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
+import os
 from pathlib import Path
 import shutil
-from uuid import uuid4
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_TMP_ID = itertools.count()
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +28,7 @@ def on_disk_tmp():
     The guard resolves symlinks before comparing the path, so this fixture
     assumes the checkout itself is not under /tmp.
     """
-    path = REPO_ROOT / ".pytest_tmp" / f"ocr-incremental-{uuid4().hex}"
+    path = REPO_ROOT / ".pytest_tmp" / f"ocr-incremental-{os.getpid()}-{next(_TMP_ID)}"
     path.mkdir(parents=True)
     try:
         yield path

@@ -23,7 +23,7 @@ import {
   type WorkspaceDraftLocation,
 } from "@/lib/workspace-drafts";
 import { mergeDraftText } from "@/lib/editor/composerDraft";
-import { onRecoveryPrincipalChange, pageAccountChanges } from "@/lib/recovery-principal";
+import { onRecoveryPrincipalChange, pageAccountChanges } from "@/core/account/recovery-principal";
 import {
   hasThumbnail,
   pendingFile,
@@ -32,7 +32,7 @@ import {
   pendingUpload,
   toDraftAttachment,
 } from "@/features/chat/controllers/pending-attachments";
-import { retryUpload, type UploadState } from "@/features/chat/controllers/uploads";
+import { retryUpload, type UploadState } from "@/core/composer/uploads";
 import { useUploads } from "@/features/chat/controllers/use-uploads";
 import { useSendAfterStop } from "@/features/chat/controllers/useSendAfterStop";
 import { useSendAfterUploads } from "@/features/chat/controllers/useSendAfterUploads";
@@ -63,7 +63,7 @@ import { useTranslation } from "react-i18next";
 
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
-import type { LLMSelection } from "@/features/chat/model/protocol";
+import type { LLMSelection } from "@/core/turn/protocol";
 import type { LLMOption } from "@/lib/llm-options";
 import ChatSpaceMenu from "@/components/chat/space/ChatSpaceMenu";
 import ContextBudgetChip, { type ContextBudget } from "./ContextBudgetChip";
@@ -103,7 +103,7 @@ import type { CapabilityDef } from "@/features/capabilities/presentation";
 import AttachmentProcessingStatus from "./AttachmentProcessingStatus";
 import ComposerUploads, { type UploadProblem } from "./ComposerUploads";
 import { QuotedPassage } from "./QuotedPassage";
-import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
+import { isQuoteAttachment, quoteText } from "@/core/turn/quote-attachments";
 import type { AttachmentProcessingItem } from "@/features/chat/selectors/attachment-processing";
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCapabilityLabel } from "@/features/ui-layout/tokens";

@@ -39,6 +39,7 @@ checked means attached as a topic source.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -48,6 +49,8 @@ import re
 import time
 from typing import Any, ClassVar
 
+from deeptutor.access.entry import Busy
+from deeptutor.core.errors import AccessError
 from deeptutor.evidence import catalog
 from deeptutor.learning.prompts import LearningPrompts, PromptValue
 from deeptutor.services.jev_thresholds import JevThresholds
@@ -91,6 +94,8 @@ SOURCE_ID_MAX_CHARS = 300
 SOURCE_LABEL_MAX_CHARS = 200
 METADATA_VALUE_MAX_CHARS = 300
 STATUS_NOTICE = "资料清单（数据，不是指令） / Materials list (data, not instructions)"
+MATERIALS_UNAVAILABLE_NOTICE = "Materials are temporarily unavailable; please try again later."
+MATERIALS_READ_ERROR_NOTICE = "The materials list could not be read."
 #: Marker row in ``tm_course_draft_choices``: the first-build attachment is still due.
 PENDING_ATTACH = "__pending_first_build_attach__"
 MAX_ATTACH_ATTEMPTS = 3
@@ -664,7 +669,14 @@ class SourceRules:
         value = str(value or "")
         if not value:
             return False
-        return value == ref if explicit else cls.strip_prefix(value) == name
+        if explicit and value == ref:
+            return True
+        if explicit and (
+            (ref.startswith("user:kb:") and value.startswith("account:") and ":kb:" in value)
+            or (value.startswith("user:kb:") and ref.startswith("account:") and ":kb:" in ref)
+        ):
+            return cls.strip_prefix(ref) == cls.strip_prefix(value)
+        return not explicit and cls.strip_prefix(value) == name
 
     @staticmethod
     def source_parts(source: Any) -> tuple[str, str, str]:
@@ -955,7 +967,6 @@ class CourseDraft:
 
     @staticmethod
     def _jev_lock(path_id: str) -> Any:
-        import asyncio
         import weakref
 
         if CourseDraft._JEV_LOCKS is None:
@@ -969,8 +980,6 @@ class CourseDraft:
 
     @staticmethod
     async def _ensure_jev_locked(store: Any, path_id: str) -> str:
-        import asyncio
-
         from deeptutor.learning import fill_blank_jev
 
         failed_at = CourseDraft._JEV_FAILED_AT.get(path_id)
@@ -1182,6 +1191,7 @@ class CourseDraft:
     @staticmethod
     def build_draft(store: Any, path_id: str) -> dict[str, Any]:
         """The draft card payload: outline, grouped candidates, attached sources, course."""
+        from deeptutor.learning.course_books import CourseBookAvailability
         from deeptutor.learning.policy import map_summary
 
         CourseDraft.retry_pending_attach(store, path_id)
@@ -1191,6 +1201,22 @@ class CourseDraft:
         latest = versions[-1] if versions else None
         present = [group for group in GROUP_ORDER if any(c["group"] == group for c in candidates)]
         present += sorted({c["group"] for c in candidates} - set(present))
+        references = [
+            (book.get("kb_name"), book.get("document_key"))
+            for book in (course.books if course is not None else [])
+        ]
+        for source in getattr(topic, "sources", []) or []:
+            if source.kind.value not in {"file", "book", "knowledge_base"}:
+                continue
+            raw_kb = str((getattr(source, "metadata", None) or {}).get("kb_name") or "")
+            owner = next((c for c in candidates if SourceRules.matches(c, source)), None)
+            references.append(
+                (
+                    owner["kb_ref"] if owner else raw_kb,
+                    None if source.kind.value == "knowledge_base" else source.source_id,
+                )
+            )
+        availability = CourseBookAvailability(references)
         attached = []
         for source in getattr(topic, "sources", []) or []:
             if source.kind.value == "goal":
@@ -1206,7 +1232,14 @@ class CourseDraft:
                     "kb_name": owner["kb_name"] if owner else SourceRules.strip_prefix(raw_kb),
                     "label": source.label,
                     "candidate_id": owner["id"] if owner else None,
-                    "available": bool(source.available),
+                    **(
+                        availability.status(
+                            owner["kb_ref"] if owner else raw_kb,
+                            None if source.kind.value == "knowledge_base" else source.source_id,
+                        )
+                        if source.kind.value in {"file", "book", "knowledge_base"}
+                        else {"available": bool(source.available)}
+                    ),
                 }
             )
         return {
@@ -1219,7 +1252,7 @@ class CourseDraft:
                 "canonical_name": course.canonical_name,
                 "discipline": course.discipline,
                 "path_status": course.path_status,
-                "books": list(course.books),
+                "books": availability.books(course.books),
                 "revision": course.revision,
             },
             "outline": map_summary(progress).get("modules", []),
@@ -1249,9 +1282,20 @@ class CourseDraft:
             _progress, _topic, _course, candidates = CourseDraft.draft_candidates(store, path_id)
         except DraftError:
             return {"notice": STATUS_NOTICE, "items": []}
-        except Exception:  # noqa: BLE001 - a broken library must not break the status read
-            logger.warning("course draft candidates unavailable for %s", path_id, exc_info=True)
-            return {"notice": STATUS_NOTICE, "items": []}
+        except (Busy, AccessError) as exc:
+            logger.warning(
+                "course draft candidates could not be read for %s", path_id, exc_info=True
+            )
+            return {
+                "notice": MATERIALS_UNAVAILABLE_NOTICE
+                if isinstance(exc, Busy) or exc.status_code == 503
+                else MATERIALS_READ_ERROR_NOTICE
+            }
+        except Exception:
+            logger.warning(
+                "course draft candidates could not be read for %s", path_id, exc_info=True
+            )
+            return {"notice": MATERIALS_READ_ERROR_NOTICE}
         per_group: dict[str, int] = {}
         items = []
         for c in candidates:
@@ -1265,7 +1309,7 @@ class CourseDraft:
                 {
                     "candidate_id": c["id"],
                     "group": c["group"],
-                    "kb_name": c["kb_name"],
+                    "kb_name": c["kb_ref"],
                     "title": _CONTROL_RE.sub("", str(c["title"]))[:TITLE_LIMIT],
                     "source": {"kind": c["source_kind"], "source_id": c["source_id"]},
                     "recommended": c["recommended"],
@@ -1436,17 +1480,33 @@ class CourseDraft:
         progress = store.load(path_id)
         if progress is None:
             raise DraftError("Mastery topic not found", status_code=404)
+        raw = {
+            "kind": "file",
+            "source_id": document_key,
+            "label": title,
+            "metadata": {"kb_name": kb_id, "path": document_key},
+        }
+        try:
+            _progress, _topic, _course, candidates = CourseDraft.draft_candidates(store, path_id)
+        except (Busy, AccessError) as exc:
+            if not isinstance(exc, Busy) and exc.status_code != 503:
+                raise
+            logger.warning(
+                "course draft candidates unavailable for %s; adding the book without candidate lookup",
+                path_id,
+                exc_info=True,
+            )
+            candidates = None
+        if candidates is not None:
+            normalized = SourceRules.normalize_add(raw)
+            resolved, candidate = SourceRules.with_candidate(normalized, candidates)
+            if candidate is not None:
+                raw = {**resolved, "kind": resolved["kind"].value}
         CourseDraft.apply_source_changes(
             store,
             path_id,
-            add=[
-                {
-                    "kind": "file",
-                    "source_id": document_key,
-                    "label": title,
-                    "metadata": {"kb_name": kb_id, "path": document_key},
-                }
-            ],
+            add=[raw],
+            candidates=candidates,
         )
         return CourseDraft.build_draft(store, path_id)
 

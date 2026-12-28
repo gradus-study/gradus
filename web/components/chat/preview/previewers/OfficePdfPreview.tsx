@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "@/lib/api";
+import { apiFetch } from "@/core/http/client";
 import { activeWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 import PdfPreview from "./PdfPreview";
 

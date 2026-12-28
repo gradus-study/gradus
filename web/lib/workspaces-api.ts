@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { fetchList } from '@/core/http/try-again'
-import { apiFetch, apiUrl } from '@/lib/api'
-import { invalidateClientCache, withClientCache } from '@/lib/client-cache'
+import { apiFetch, apiUrl } from '@/core/http/client'
+import { invalidateClientCache, withClientCache } from '@/core/client-cache'
 import { notifySessionsChanged } from '@/lib/session-events'
 
 export interface WorkspaceResources {

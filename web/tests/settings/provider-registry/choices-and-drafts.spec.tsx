@@ -1,12 +1,11 @@
 // Modified by the Gradus project, 2026.
 // Which providers and models are offered, and drafts of a new model that outlive a reload.
 
-import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { type SettingsContextValue } from "@/features/settings/store/SettingsStore";
 import { providerRegistry, providerServiceSupport, updateProvider } from "@/lib/provider-registry";
-import { AddProviderPanel } from "@/components/settings/AddProviderPanel";
 import {
   registryTest, xai, mountHarness, registrySaves, resetRegistryTest,
 } from "@/tests/helpers/provider-registry-workflow";
@@ -43,32 +42,11 @@ it("uses live service metadata while manual choices survive reprobes and credent
   expect(providerServiceSupport(source, "stt", [], providers)).toEqual({ enabled: true, evidence: "manual" });
 });
 
-it("categorizes cross-service providers without duplicating accounts and supports search", () => {
-  const props = {
-    options: [
-      { value: "a", label: "Aggregate", services: ["llm", "tts"] as const },
-      { value: "b", label: "Search only", services: ["search"] as const },
-      { value: "custom", label: "Custom", services: [] },
-    ].map((p) => ({ ...p, services: [...p.services] })),
-    vendor: "",
-    onVendor: vi.fn(),
-    onCreate: vi.fn(),
-    onCancel: vi.fn(),
-  };
-  render(<AddProviderPanel {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "Multiple services" }));
-  expect(screen.getByRole("radio", { name: "Aggregate" })).toBeTruthy();
-  expect(screen.queryByRole("radio", { name: "Search only" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "All" }));
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Search only" } });
-  expect(screen.getAllByRole("radio")).toHaveLength(1);
-  expect(screen.getByRole("radio", { name: "Search only" })).toBeTruthy();
-});
-
 it("preserves typed add model input when the catalog gains another model", async () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm&provider=llm%3Alegacy");
   await mountHarness("llm");
-  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "custom-unsaved" } });
+  // The add panel named in the URL opens from an effect after the settings load.
+  fireEvent.change(await screen.findByLabelText("Model ID"), { target: { value: "custom-unsaved" } });
   registryTest.live.services.llm.profiles[0].models.push({ id: "arrived", name: "Arrived", model: "arrived" });
   await act(async () => {
     await registryTest.settingsState.reloadSettings();

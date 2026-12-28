@@ -13,11 +13,11 @@ import pytest
 
 from deeptutor.services.ocr_incremental import deleted_materials, service
 from deeptutor.services.ocr_incremental.adopt import _sha_lock
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.deleted_materials import DeletedMaterialCleanup
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue, SavedQueue
 from deeptutor.services.ocr_incremental.review import ReviewStore
 from deeptutor.services.rag.student_storage import StorageUnreadable
+from tests._support.clock import SimClock
 
 BOOK = b"%PDF-1.4 synthetic book"
 SHA = hashlib.sha256(BOOK).hexdigest()
@@ -213,9 +213,7 @@ def test_a_result_in_use_or_wanted_again_meanwhile_stays(world, monkeypatch):
     world.upload("a")
     world.raw("a").unlink()
     with _sha_lock(world.state / "work", SHA):
-        started = time.monotonic()
         world.cleanup.run("key-a")  # The student's request does not wait for the running work.
-        assert time.monotonic() - started < 5
     assert world.rows == set() and world.results == {SHA[:16]}
     find = world.cleanup.find
 

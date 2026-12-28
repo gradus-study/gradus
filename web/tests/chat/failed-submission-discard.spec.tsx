@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fixture, recoverySessionApiMock, recoveryTurnClientMock, recoveryUploadsMock } from "./helpers/failed-submission-recovery-mocks";
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
-import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/lib/failed-submissions";
+import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { cleanupRecovery, completedServerSession, Harness, readMessages, seedUnsentSubmission, setupRecovery } from "./helpers/failed-submission-recovery";
 vi.mock("@/core/turn/UnifiedTurnClient", () => recoveryTurnClientMock());

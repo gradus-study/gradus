@@ -167,9 +167,9 @@ class CatalogRoute:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
     def client(self, user: Any) -> httpx.AsyncClient:
-        from deeptutor.services.auth import create_token
+        from tests._support.auth import signed_session_token
 
-        token = create_token(user.username, user.role, user.id)
+        token = signed_session_token(user.id)
         return httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
             base_url="http://test",

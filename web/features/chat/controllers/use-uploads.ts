@@ -6,7 +6,7 @@ import {
   movedFileCount,
   subscribeToUploads,
   uploadsVersion,
-} from "@/features/chat/controllers/uploads";
+} from "@/core/composer/uploads";
 
 /** Render again whenever an upload of this page moves on. */
 export function useUploads(): void {

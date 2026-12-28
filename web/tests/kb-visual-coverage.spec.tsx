@@ -3,11 +3,11 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import KbVisualCoverage from "@/components/knowledge/KbVisualCoverage";
-import { apiFetch } from "@/shared/api/client";
+import { apiFetch } from "@/core/http/client";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/core/http/client", () => ({ apiFetch: vi.fn(), apiUrl: (path: string) => path }));
-vi.mock("@/features/knowledge/api/files", () => ({ knowledgeBaseFilePath: (kb: string, name: string) => `/api/knowledge-bases/${kb}/files/${name}` }));
+vi.mock("@/features/knowledge/api/client", () => ({ knowledgeBaseFilePath: (kb: string, name: string) => `/api/knowledge-bases/${kb}/files/${name}` }));
 
 const report = { documents: [{ source_path: "book.pdf", retained_count: 100, page_fallback: true, issues: [{ reason: "referenced_image_not_retained", status: "unverified", page: 88 }] }],
   assets: [{ asset_id: "known", caption: "Figure 1.99", page_number: 100, source_path: "book.pdf" }], total_assets: 100, offset: 0, limit: 20 };

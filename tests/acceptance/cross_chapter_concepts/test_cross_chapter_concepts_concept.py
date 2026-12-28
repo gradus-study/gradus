@@ -27,7 +27,6 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
-import time as real_time
 from typing import Any, Callable
 
 import pytest
@@ -36,7 +35,6 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deeptutor.services.rag.pipelines.library_search import pipeline as pipeline_module  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
@@ -114,39 +112,6 @@ def _fail(what: str) -> None:
 
 
 # --------------------------------------------------------------------- stubs
-
-
-class FakeClock:
-    """Real monotonic time plus an offset the test advances. It replaces the pipeline module's ``time`` only.
-
-    The real clock stays underneath so that modules that compare the pipeline deadline with their own clock
-    (judge, lanes) keep a consistent view; only the pipeline's own elapsed-time checks see the offset.
-    """
-
-    def __init__(self) -> None:
-        self.offset = 0.0
-
-    def monotonic(self) -> float:
-        return real_time.monotonic() + self.offset
-
-    def advance(self, seconds: float) -> None:
-        self.offset += float(seconds)
-
-
-class _TimeProxy:
-    def __init__(self, clock: FakeClock) -> None:
-        self._clock = clock
-
-    def monotonic(self) -> float:
-        return self._clock.monotonic()
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(real_time, name)
-
-
-def install_clock(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
-    """Replace only the ``time`` name used inside library_search/pipeline.py (asyncio keeps the real clock)."""
-    monkeypatch.setattr(pipeline_module, "time", _TimeProxy(clock))
 
 
 class ScriptedJudge:
@@ -535,7 +500,7 @@ def test_single_concept_plan_matches_single_chapter_invariants(tmp_path: Path) -
     and the definition subquery ("特征值 定义") is part of the query set."""
     docs = two_concept_documents()
     baseline_rig = build_rig(tmp_path / "base", docs, question=QUESTION_TWO, concept_client=False)
-    baseline = run_search(baseline_rig, QUESTION_TWO, INTENT_DEFINITION)
+    run_search(baseline_rig, QUESTION_TWO, INTENT_DEFINITION)
     plan_rig = build_rig(
         tmp_path / "plan",
         docs,

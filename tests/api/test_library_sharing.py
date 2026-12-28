@@ -81,10 +81,10 @@ def shared(library_api, monkeypatch):  # noqa: F811
 
             from deeptutor.api.routers import kb_catalog
             from deeptutor.api.routers.auth import require_auth
-            from deeptutor.services.auth import create_token
+            from tests._support.auth import signed_session_token
 
             account = users[user]
-            token = create_token(account.username, account.role, account.id)
+            token = signed_session_token(account.id)
             app = FastAPI()
             app.include_router(
                 kb_catalog.router, prefix="/api", dependencies=[Depends(require_auth)]

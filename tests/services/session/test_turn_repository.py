@@ -28,11 +28,11 @@ from deeptutor.access.account import resolve_user, set_current_user
 database_path, session_id, start_path, users_path, account_id = sys.argv[1:]
 identity.USERS_FILE = Path(users_path)
 set_current_user(resolve_user(account_id))
-deadline = time.monotonic() + 15
+deadline = time.monotonic() + 15  # noqa: TID251 -- bounds a cross-process start barrier wait
 while not Path(start_path).exists():
-    if time.monotonic() >= deadline:
+    if time.monotonic() >= deadline:  # noqa: TID251 -- bounds a cross-process barrier wait
         raise TimeoutError("start barrier was not released")
-    time.sleep(0.005)
+    time.sleep(0.005)  # noqa: TID251 -- yields while polling the cross-process barrier file
 try:
     turn = asyncio.run(
         SQLiteSessionStore(Path(database_path)).begin_turn(session_id, capability="chat")

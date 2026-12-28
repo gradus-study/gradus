@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { formatTurnDuration, getTurnDurationSeconds } from "@/lib/trace-timing";
 import { describeProviderTool, type ToolProvider } from "@/lib/trace-tools";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import {
   ActivityDetailGrid,
   ActivityDivider,
@@ -27,7 +27,7 @@ import {
 } from "@/components/activity";
 import { MODE_SPEED, MODE_TO_ORB } from "./ActivityOrb";
 import { AnswererMark } from "./AnswererMark";
-import type { Answerer } from "./answerer";
+import type { Answerer } from "@/core/turn/answerer";
 import type {
   ResearchStageCard,
   ResearchStageId,

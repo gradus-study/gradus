@@ -232,7 +232,7 @@ async def test_a_card_answer_is_recorded_before_the_explanation_and_not_rescored
     answer = {"question_id": interaction_id, "text": "B"}
     _sid, turn_id = await env.turns.start(first.session_id, "B", mastery_answer=answer)
     while env.turns.entered < 2:
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
     store = LearningService().store
     assert store.get_interaction(path_id, interaction_id).status in {
         InteractionStatus.ANSWERED,

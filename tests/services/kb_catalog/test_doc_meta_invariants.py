@@ -17,10 +17,10 @@ import pytest
 
 from deeptutor.services.kb_catalog.page_count_backfill import PageCountBackfill
 from deeptutor.services.ocr_incremental import bib as bib_mod
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.ingest import IngestJob, write_doc_meta
 from deeptutor.services.rag.book_meta_publish import publish
 from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
+from tests._support.clock import SimClock
 
 from .test_page_count_backfill import (
     file_digest,

@@ -25,7 +25,7 @@ from deeptutor.api.routers.quiz_judge import (
     build_judge_user_prompt,
 )
 from deeptutor.services.auth import issue_session
-from deeptutor.services.settings.interface_settings import replace_ui_settings
+from deeptutor.services.settings.interface_settings import update_ui_settings
 from deeptutor.services.storage.attachment_store import (
     get_attachment_store,
     reset_attachment_store,
@@ -108,6 +108,11 @@ def _script(monkeypatch, *args, **kwargs) -> _ScriptedStream:
 def _save_image(account: str, data: bytes, *, session_id="s 1", filename="photo.jpg") -> str:
     """Put a picture into a conversation of an account, and return its address."""
     with account_context(account):
+        from deeptutor.services.session.sqlite_store import get_sqlite_session_store
+
+        store = get_sqlite_session_store()
+        if asyncio.run(store.get_session(session_id)) is None:
+            asyncio.run(store.create_session(session_id=session_id))
         put = get_attachment_store().put(
             session_id=session_id, attachment_id="att 2", filename=filename, data=data
         )
@@ -370,7 +375,7 @@ class TestJudgeSignIn:
     def test_the_next_account_gets_nothing_of_the_one_before(self, judge_model):
         for_alice = _save_image("alice", b"alice's page")
         with account_context("alice"):
-            replace_ui_settings({"response_language": "zh"})
+            update_ui_settings({"response_language": "zh"})
         request = _judge_payload(
             user_answer="see my page", user_answer_images=[{"url": for_alice}], language=""
         )
@@ -383,7 +388,16 @@ class TestJudgeSignIn:
 
         alice, bob = asyncio.run(both())
 
-        assert alice.frames == bob.frames == _answer("ok")
+        assert alice.frames == _answer("ok")
+        assert bob.frames == [
+            {"type": "started"},
+            {
+                "type": "text",
+                "content": "Could not read these images: photo.jpg. Judging will continue from the remaining answer.",
+            },
+            {"type": "text", "content": "ok"},
+            {"type": "done"},
+        ]
         assert alice.account_afterwards == bob.account_afterwards == CALLER
         of_alice, of_bob = judge_model.requests
         encoded = base64.b64encode(b"alice's page").decode("ascii")
@@ -516,7 +530,7 @@ class TestJudgeLanguage:
         self, judge_model, requested, saved, phrases
     ):
         with account_context("alice"):
-            replace_ui_settings({"response_language": saved})
+            update_ui_settings({"response_language": saved})
         judge_model.answer = "正解"
 
         assert _visit(_judge_payload(language=requested)).frames == _answer("正解")
@@ -530,6 +544,39 @@ class TestJudgeLanguage:
 
 
 class TestJudgeImages:
+    @pytest.mark.parametrize(
+        ("language", "notice"),
+        [
+            ("zh", "以下图片无法读取：diagram.png"),
+            ("en", "Could not read these images: diagram.png"),
+            ("ja", "次の画像を読み込めませんでした：diagram.png"),
+        ],
+    )
+    def test_missing_image_notice_is_sent_to_the_learner_in_the_selected_language(
+        self, judge_model, language, notice
+    ):
+        visit = _visit(
+            _judge_payload(
+                user_answer_images=[
+                    {"url": "/files/attachments/missing-session/a1/diagram.png"}
+                ],
+                language=language,
+            )
+        )
+
+        assert visit.frames == [
+            {"type": "started"},
+            {"type": "text", "content": notice + {
+                "zh": "。仍将根据其余作答继续判题。",
+                "en": ". Judging will continue from the remaining answer.",
+                "ja": "。ほかの解答内容に基づいて採点を続けます。",
+            }[language]},
+            {"type": "text", "content": "ok"},
+            {"type": "done"},
+        ]
+        content = judge_model.requests[0]["messages"][1]["content"]
+        assert "/files/attachments/" not in json.dumps(content)
+
     @pytest.mark.parametrize(
         ("filename", "mime"),
         [
@@ -582,34 +629,105 @@ class TestJudgeImages:
             {"base64": "REVG", "filename": "last.webp"},
         ]
 
-        visit = _visit(_judge_payload(user_answer="typed first", user_answer_images=records))
+        visit = _visit(
+            _judge_payload(
+                user_answer="typed first",
+                user_answer_images=records,
+                language="zh",
+            )
+        )
 
-        assert visit.frames == _answer("ok")
+        assert visit.frames == [
+            {"type": "started"},
+            {
+                "type": "text",
+                "content": "以下图片无法读取：missing.png、broken.jpg。仍将根据其余作答继续判题。",
+            },
+            {"type": "text", "content": "ok"},
+            {"type": "done"},
+        ]
         assert "typed first" in judge_model.prompt
         local = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8jpeg-bytes").decode("ascii")
         assert _image_urls(judge_model) == [
             "data:image/jpeg;base64,QUJD",
             local,
             local,
-            "/api/attachments/s/a/missing.png",
-            broken,
             "data:image/webp;base64,REVG",
         ]
+        assert "missing.png" in judge_model.prompt
+        assert "broken.jpg" in judge_model.prompt
+        assert "以下图片无法获取" in judge_model.prompt
+        content = judge_model.requests[0]["messages"][1]["content"]
+        assert all(
+            not (
+                part.get("type") == "image_url"
+                and part["image_url"]["url"].startswith(
+                    ("/files/attachments/", "/api/attachments/")
+                )
+            )
+            for part in content
+        )
+        assert any(
+            frame["type"] == "text" and "missing.png" in frame.get("content", "")
+            for frame in visit.frames
+        )
+
+    def test_image_from_deleted_conversation_is_not_sent_to_the_judge(self, judge_model):
+        from deeptutor.services.session.sqlite_store import get_sqlite_session_store
+
+        with account_context("alice"):
+            store = get_sqlite_session_store()
+            session = asyncio.run(store.create_session(session_id="deleted-quiz"))
+        image = _save_image("alice", b"deleted conversation image", session_id=session["id"])
+        with account_context("alice"):
+            assert asyncio.run(store.delete_session(session["id"])) is True
+
+        visit = _visit(_judge_payload(user_answer_images=[{"url": image}]))
+
+        assert visit.frames == [
+            {"type": "started"},
+            {
+                "type": "text",
+                "content": "Could not read these images: photo.jpg. Judging will continue from the remaining answer.",
+            },
+            {"type": "text", "content": "ok"},
+            {"type": "done"},
+        ]
+        [request] = judge_model.requests
+        assert "deleted conversation image" not in json.dumps(request)
+        assert image not in json.dumps(request)
+        assert "photo.jpg" in judge_model.prompt
 
     def test_only_the_named_picture_of_the_own_account_is_read(self, judge_model):
         own = _save_image("alice", b"her page")
+        other_account = _save_image("bob", b"his page", session_id="bob's chat")
         addresses = [
-            _save_image("bob", b"his page", session_id="bob's chat"),
+            other_account,
             # Her picture named through another conversation, directly and by climbing out of it.
             own.replace("s%201", "s%202"),
             own.replace("s%201/att%202", "s%202/..%2Fs%201%2Fatt%202"),
         ]
+        read_contents: list[bytes] = []
+        read_bytes = Path.read_bytes
+
+        def record_read(path: Path) -> bytes:
+            content = read_bytes(path)
+            read_contents.append(content)
+            return content
         images = [{"url": url} for url in addresses]
 
-        assert _visit(_judge_payload(user_answer_images=images)).frames == _answer("ok")
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(Path, "read_bytes", record_read)
+            visit = _visit(_judge_payload(user_answer_images=images))
 
-        # The addresses are handed on as they are; no picture was read for them.
-        assert _image_urls(judge_model) == addresses
+        assert visit.frames[0] == {"type": "started"}
+        assert visit.frames[1]["type"] == "text"
+        assert visit.frames[1]["content"].count("photo.jpg") == 3
+        assert visit.frames[2:] == [{"type": "text", "content": "ok"}, {"type": "done"}]
+        assert "her page" not in json.dumps(judge_model.requests)
+        assert "his page" not in json.dumps(judge_model.requests)
+        assert b"his page" not in read_contents
+        assert any("photo.jpg" in frame.get("content", "") for frame in visit.frames)
 
     def test_vision_model_receives_multimodal_messages_with_image_mimes(self, judge_model):
         judge_model.answer = "looking at your sketch"
@@ -817,3 +935,15 @@ class TestJudgeDisconnectAndCleanup:
         assert visit.accepted is True
         assert visit.frames == []
         assert judge_model.requests == []
+
+    def test_disconnect_before_request_resets_the_connected_account(self, judge_model, monkeypatch):
+        from deeptutor.access import account
+
+        reset = MagicMock()
+        monkeypatch.setattr(account, "reset_current_user", reset)
+
+        visit = _visit(None)
+
+        assert visit.accepted is True
+        assert visit.frames == []
+        reset.assert_called_once()

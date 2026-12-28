@@ -1,14 +1,14 @@
 // Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import {
   authoritativeResearchReport,
   isConfirmedResearchFollowup,
   normalizeDeepResearchReportFormatting,
   researchFollowupStatus,
   shouldReturnToChatAfterResearch,
-} from "../lib/deep-research-report";
+} from "@/core/turn/research";
 
 function event(
   type: StreamEvent["type"],

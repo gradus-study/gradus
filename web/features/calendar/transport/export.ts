@@ -1,4 +1,5 @@
-import { apiFetch } from '@/shared/api/client'
+// Modified by the Gradus project, 2026.
+import { apiFetch } from '@/core/http/client'
 import { CalendarRequestError } from './api'
 
 /**

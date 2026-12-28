@@ -115,8 +115,10 @@ async def test_a_page_that_returns_after_the_answer_gets_what_it_missed_once(
     site.tutor.finish()
     await watching.until_type("done")
     async with asyncio.timeout(10):
-        while await site.runtime.has_live_execution(turn_id):
-            await asyncio.sleep(0.01)
+        turn = await site.runtime.store.get_turn(turn_id)
+        while turn is not None and turn["status"] in {"queued", "running", "waiting_input"}:
+            await asyncio.sleep(0)
+            turn = await site.runtime.store.get_turn(turn_id)
 
     returned = site.open_page()
     returned.send(command, turn_id=turn_id, **{cursor: last_seen})

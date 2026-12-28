@@ -50,11 +50,17 @@ async def test_a_model_chosen_in_one_conversation_is_not_used_in_another(chat) -
     assert _asked(chat.model) == [OPENROUTER, OPENAI]
 
 
-async def test_a_model_the_site_does_not_offer_is_refused(chat) -> None:
-    refusal = await chat.refusal(llm_selection={"profile_id": "p-alt", "model_id": "m-default"})
+async def test_a_model_the_site_does_not_offer_is_refused(chat, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_turn_response_language",
+        lambda: "zh",
+    )
+    refusal = await chat.refusal(
+        llm_selection={"profile_id": "p-alt", "model_id": "m-default"},
+    )
 
     assert refusal["error_code"] == "start_turn_rejected"
-    assert refusal["message"] == "Model selection denied"
+    assert refusal["message"] == "这个模型没有授权给你，请换一个模型，或联系管理员。"
     assert chat.model.requests == []
 
 

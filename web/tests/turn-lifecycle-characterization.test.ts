@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import fixtures from "./fixtures/turn-lifecycle.json";
@@ -5,7 +6,7 @@ import type {
   ChatMessage,
   StreamEvent,
   StreamEventType,
-} from "../features/chat/model/protocol";
+} from "@/core/turn/protocol";
 
 const waitForInputKind: StreamEventType = "wait_for_input";
 

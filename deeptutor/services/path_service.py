@@ -234,9 +234,6 @@ class PathService:
             return self.get_workspace_feature_dir(cast(WorkspaceFeature, feature))
         raise ValueError(f"Unknown workspace feature: {feature}")
 
-    def get_agent_base_dir(self) -> Path:
-        return self.get_workspace_dir()
-
     def get_agent_dir(self, module: str) -> Path:
         if module == "logs":
             return self.get_logs_dir()
@@ -252,18 +249,6 @@ class PathService:
 
     def get_notebook_dir(self) -> Path:
         return self.get_workspace_feature_dir("notebook")
-
-    def get_notebook_file(self, notebook_id: str) -> Path:
-        return self.get_notebook_dir() / f"{notebook_id}.json"
-
-    def get_notebook_index_file(self) -> Path:
-        return self.get_notebook_dir() / "notebooks_index.json"
-
-    def get_chat_dir(self) -> Path:
-        return self.get_chat_feature_dir("chat")
-
-    def get_chat_session_file(self) -> Path:
-        return self.get_session_file("chat")
 
     def get_research_dir(self) -> Path:
         return self.get_chat_feature_dir("deep_research")
@@ -290,16 +275,6 @@ class PathService:
 
     def get_logs_dir(self) -> Path:
         return self.get_user_root() / "logs"
-
-    def ensure_agent_dir(self, module: str) -> Path:
-        path = self.get_agent_dir(module)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    def ensure_task_dir(self, module: str, task_id: str) -> Path:
-        path = self.get_task_dir(module, task_id)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
 
     def ensure_workspace_dir(self) -> Path:
         path = self.get_workspace_dir()

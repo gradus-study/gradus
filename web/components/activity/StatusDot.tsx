@@ -1,6 +1,7 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import type { ActivityState } from "./types";
+import type { ActivityState } from "@/shared/ui/activity-state";
 
 /**
  * The leading status dot for one line of activity.

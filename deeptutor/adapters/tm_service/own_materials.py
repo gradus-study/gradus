@@ -47,6 +47,7 @@ class OwnMaterials:
     failure: str | None = None
     #: Whether another request of this turn may find what this one did not look at.
     incomplete: bool = False
+    shared_libraries_unreadable: bool = False
 
     @property
     def folders(self) -> dict[str, Path]:
@@ -135,7 +136,7 @@ def find_own_materials() -> OwnMaterials:
     """
     from deeptutor.access.account import get_current_user
     from deeptutor.access.knowledge import (
-        list_knowledge_bases_in_scope,
+        list_knowledge_bases_in_scope_with_status,
         resolve_for_rag,
         single_access_decision,
     )
@@ -153,7 +154,8 @@ def find_own_materials() -> OwnMaterials:
     with single_access_decision():
         for workspace_id in dict.fromkeys(("", current_workspace_id())):
             with workspace_context(workspace_id):
-                rows = list_knowledge_bases_in_scope()
+                rows, shared_unreadable = list_knowledge_bases_in_scope_with_status()
+            found.shared_libraries_unreadable |= shared_unreadable
             for row in rows:
                 if row.get("source") != "user" or row.get("assigned"):
                     continue

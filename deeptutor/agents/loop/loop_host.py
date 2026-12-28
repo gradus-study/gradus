@@ -47,6 +47,7 @@ class AgentLoopHost:
         self.outcome: values.LoopOutcome | None = None
         self.round_error: Exception | None = None
         self.redirect = ""
+        self.redirect_kept_visible_text = False
         self.override: str | None = None
         self.override_after_tools = False
         self.recovery_tools: frozenset[str] | None = None
@@ -273,8 +274,11 @@ class AgentLoopHost:
         assert self.result is not None
         text = self.loop._clean(self.result.text)
         self.redirect = self.pipeline._capability_finish_instruction(self.context, text)
+        self.redirect_kept_visible_text = self.result.deferred_chunk_metadata is None and bool(
+            self.result.visible_text
+        )
         if self.redirect:
-            if self.result.deferred_chunk_metadata is None and self.result.visible_text:
+            if self.redirect_kept_visible_text:
                 self.continued.append(self.result.visible_text)
             await self.loop._discard_deferred_output(self.result)
             return {"redirect": True, "override": False}
@@ -283,6 +287,10 @@ class AgentLoopHost:
 
     async def redirect_finish(self) -> None:
         assert self.result is not None
+        if self.redirect_kept_visible_text:
+            # A repair starts a new paragraph; token-limit continuations stay contiguous.
+            self.continued.append("\n\n")
+            await self.stream.content("\n\n", source=self.loop.source, stage=self.loop.stage)
         if self.result.text:
             self.messages.append(values._assistant_round_message(self.result))
         self.loop._append_loop_instruction(self.messages, self.redirect)

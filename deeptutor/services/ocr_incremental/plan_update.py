@@ -42,18 +42,6 @@ def append_documents(plan: dict, kb_id: str, docs: list[dict]) -> dict:
     return new_plan
 
 
-def remove_documents(plan: dict, kb_id: str, raw_names: list[str]) -> dict:
-    """A new plan without the named documents of ``kb_id`` (a replaced file)."""
-    new_plan = copy.deepcopy(plan)
-    try:
-        kb = new_plan["kbs"][kb_id]
-    except (KeyError, TypeError) as exc:
-        raise ValueError(f"kb_plan has no KB {kb_id!r}") from exc
-    drop = set(raw_names)
-    kb["documents"] = [d for d in (kb.get("documents") or []) if d.get("raw_name") not in drop]
-    return new_plan
-
-
 def plan_bytes(plan: dict) -> bytes:
     return (json.dumps(plan, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 

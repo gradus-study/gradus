@@ -3,7 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it } from "vitest";
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { SubagentSettingsEditor } from "@/components/settings/SubagentSettingsEditor";
 import {
   jsonResponse,

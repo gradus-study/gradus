@@ -1,7 +1,8 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { ActivityOrb } from "./ActivityOrb";
-import type { ActivityState } from "./types";
+import type { ActivityState } from "@/shared/ui/activity-state";
 
 /**
  * A list row's mark: a live thought-orb while it works, a settled ring once

@@ -102,7 +102,10 @@ class TavilyProvider(BaseSearchProvider):
             )
 
         data = response.json()
-        self.logger.debug(f"Tavily returned {len(data.get('results', []))} results")
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            raise ValueError("Tavily response is missing a results list.")
+        self.logger.debug(f"Tavily returned {len(results)} results")
 
         # Extract answer
         answer = data.get("answer", "")
@@ -111,7 +114,7 @@ class TavilyProvider(BaseSearchProvider):
         citations: list[Citation] = []
         search_results: list[SearchResult] = []
 
-        for i, result in enumerate(data.get("results", []), 1):
+        for i, result in enumerate(results, 1):
             sr = SearchResult(
                 title=result.get("title", ""),
                 url=result.get("url", ""),

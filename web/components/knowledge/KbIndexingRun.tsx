@@ -1,8 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "@/shared/api/client";
+import { apiFetch } from "@/core/http/client";
 
 interface Run {
   task_id: string;

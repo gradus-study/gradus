@@ -30,31 +30,31 @@ import {
 import { useTranslation } from "react-i18next";
 import { updateNotebookEntry } from "@/lib/notebook-api";
 import { notifySessionsChanged } from "@/lib/session-events";
-import { shouldAppendEventContent } from "@/lib/stream";
+import { shouldAppendEventContent } from "@/core/turn/stream";
 import { replyCommand } from "@/core/turn/tutor-reply";
 import {
   SUBMIT_CONNECT_RETRY_INTERVAL_MS,
   SUBMIT_CONNECT_RETRY_LIMIT,
-} from "@/lib/send-retry";
+} from "@/core/turn/send-retry";
 import {
   type ChatMessage,
   type LLMSelection,
   type StreamEvent,
-} from "@/features/chat/model/protocol";
-import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
+} from "@/core/turn/protocol";
+import { UnifiedTurnClient } from "@/core/turn/UnifiedTurnClient";
 import type { QuizQuestion } from "@/lib/quiz-types";
-import { uploadFile } from "@/features/chat/api/file-uploads";
+import { uploadFile } from "@/core/turn/file-uploads";
 import {
   isAttachmentRefusal,
   type MessageAttachment,
   refusedAttachmentIds,
   wireAttachments,
-} from "@/features/chat/model/attachments";
+} from "@/core/turn/attachments";
 import { refusedFilesMessage } from "@/features/chat/controllers/pending-attachments";
-import { releaseSentFiles } from "@/features/chat/controllers/uploads";
-import { apiFetch, apiUrl } from "@/lib/api";
-import { inlineFile } from "@/lib/inline-files";
-import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
+import { releaseSentFiles } from "@/core/composer/uploads";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { inlineFile } from "@/core/turn/inline-files";
+import { isQuoteAttachment, quoteText } from "@/core/turn/quote-attachments";
 import type { SideChatContext } from "@/lib/side-chat";
 
 export interface FollowupMessage {

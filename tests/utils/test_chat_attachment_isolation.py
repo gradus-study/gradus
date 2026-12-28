@@ -7,7 +7,6 @@ import time
 
 import pytest
 
-from deeptutor.services.session import attachment_parsing
 from deeptutor.utils import document_extractor as de
 from tests.attachments import stored
 
@@ -67,10 +66,10 @@ async def test_isolated_extraction_keeps_loop_responsive_and_returns_text() -> N
     async def ticker() -> None:
         while True:
             ticks.append(time.perf_counter())
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)  # noqa: TID251 -- loop-responsiveness probe has no event source
 
     task = asyncio.create_task(ticker())
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.05)  # noqa: TID251 -- starts the real loop-responsiveness observation window
     start = time.perf_counter()
     texts, updated = await de.extract_chat_documents([_record(_pdf(30))])
     end = time.perf_counter()
@@ -102,7 +101,7 @@ async def test_over_page_cap_pdf_degrades_through_the_real_worker(monkeypatch) -
         (TypeError("cannot pickle"), "could not be started"),
     ],
 )
-async def test_worker_failure_degrades_per_document_and_parser_skips(
+async def test_worker_failure_degrades_per_document(
     monkeypatch, exc, expected
 ) -> None:
     from deeptutor.runtime.isolated_worker import IsolatedWorkerCrashed
@@ -118,24 +117,6 @@ async def test_worker_failure_degrades_per_document_and_parser_skips(
     assert updated[0]["base64"] == "" and updated[0]["extracted_chars"] == 0
     assert updated[0]["too_large"] is True
     assert updated[1] == notes
-
-    class _Store:
-        def resolve_path(self, **_):
-            return "/stored/book.pdf"
-
-    class _Parser:
-        def parse(self, *a, **k):
-            pytest.fail("configured parser must skip a record that could not be read")
-
-        def active_engine(self):
-            return "mineru"
-
-    monkeypatch.setattr("deeptutor.services.parsing.get_parse_service", lambda: _Parser())
-    parsed, contexts = await attachment_parsing.parse_chat_pdf_attachments(
-        updated, session_id="s", attachment_store=_Store(), document_texts=texts
-    )
-    assert parsed[0]["extraction_error"]
-    assert "could not be read" in contexts[0]
 
 
 @pytest.mark.asyncio

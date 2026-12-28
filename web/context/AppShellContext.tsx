@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import {
   getStoredTheme,
   getSystemTheme,
@@ -62,7 +62,7 @@ import { fetchAuthStatus } from "@/lib/auth";
 import {
   recoveryPrincipal,
   RECOVERY_PRINCIPAL_CHANGED,
-} from "@/lib/recovery-principal";
+} from "@/core/account/recovery-principal";
 import {
   DEFAULT_LEARNING_DISPLAY,
   CONTENT_LINE_SPACING,

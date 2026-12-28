@@ -1,8 +1,16 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import OrganizedSessionList from '@/components/sessions/OrganizedSessionList'
 import { buildSidebarEntries } from '@/lib/sidebar-entries'
 import type { SessionSummary } from '@/lib/session-api'
+
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW * 1000)
+})
+afterEach(() => vi.useRealTimers())
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }))
 const rows: SessionSummary[] = Array.from({ length: 8 }, (_, index) => ({
@@ -37,7 +45,7 @@ it('renders an older active conversation among the recents immediately', () => {
 })
 
 it('lists conversations by day with pinned ones first and filters them by search', () => {
-  const now = Date.now() / 1000
+  const now = NOW
   const sessions: SessionSummary[] = [
     { ...rows[0], session_id: 'today', id: 'today', title: 'Vectors today', updated_at: now - 60, created_at: now - 9 * 86400 },
     { ...rows[1], session_id: 'old', id: 'old', title: 'Matrices last month', updated_at: now - 30 * 86400, created_at: now - 30 * 86400 },

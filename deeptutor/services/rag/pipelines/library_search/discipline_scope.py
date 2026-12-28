@@ -564,28 +564,6 @@ class ScopeBoard:
     def course_discipline(self) -> str:
         return "/".join(self.course_mains())
 
-    def has_fixed_course(self) -> bool:
-        """True when a given discipline pins the course main for every round."""
-        return self.given is not None
-
-    # ---- result ---------------------------------------------------------
-
-    def no_progress(self, round_no: int) -> bool:
-        """The judge's sufficiency verdict, united scope, and evidence all equal the previous round's."""
-        current = self.record(round_no)
-        earlier = [record for record in self.rounds if record.round_no < round_no]
-        if not earlier:
-            return False
-        previous = earlier[-1]
-        return (
-            current.sufficient == previous.sufficient
-            and current.union.same_choice(previous.union)
-            and current.evidence_signature == previous.evidence_signature
-        )
-
-    def parse_failed_languages(self) -> list[str]:
-        return sorted({lang for record in self.rounds for lang, scope in record.scopes.items() if scope.parse_failed})
-
     def to_trace(self) -> list[dict[str, Any]]:
         entries = [record.to_trace() for record in sorted(self.rounds, key=lambda r: r.round_no)]
         if self.given is not None:

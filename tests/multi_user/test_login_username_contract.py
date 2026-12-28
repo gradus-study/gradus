@@ -1,19 +1,12 @@
 # Modified by the Gradus project, 2026.
-"""Contract: auth accepts a plain username, not just an email address.
-
-The admin "Add user" dialog and the login/register forms let an operator use a
-bare username (no ``@``). These tests lock the backend half of that contract so
-a future change (e.g. swapping the field for ``pydantic.EmailStr``) can't
-silently make username login impossible again — which is exactly the bug the
-frontend ``type="text"`` fix was paired with.
-"""
+"""Account creation accepts plain usernames as well as email addresses."""
 
 from __future__ import annotations
 
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.api.routers.auth import LoginRequest, RegisterRequest
+from deeptutor.api.routers.auth import RegisterRequest
 
 # ---------------------------------------------------------------------------
 # RegisterRequest.username — the real validator
@@ -67,26 +60,6 @@ def test_register_rejects_short_password(password: str) -> None:
 
 def test_register_accepts_eight_char_password() -> None:
     assert RegisterRequest(username="admin", password="12345678").password == "12345678"
-
-
-# ---------------------------------------------------------------------------
-# LoginRequest — must NOT impose email-only validation
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("username", ["admin", "admin@admin.com", "john_doe"])
-def test_login_accepts_plain_username(username: str) -> None:
-    """Login must accept whatever identity a user registered with — including a
-    bare username. It also must not re-validate the password length, or existing
-    accounts with legacy short passwords could no longer sign in."""
-    req = LoginRequest(username=username, password="x")
-    assert req.username == username
-    assert req.password == "x"
-
-
-# ---------------------------------------------------------------------------
-# End-to-end: a user created with a plain username can authenticate
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

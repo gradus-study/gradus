@@ -15,7 +15,7 @@ import { ACADEMIC_METADATA } from './fixtures/academic-metadata'
 import { rawBook, rawCatalog, rawLibrary } from './knowledge-fixtures'
 
 const api = vi.hoisted(() => ({ fetch: vi.fn() }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiFetch: api.fetch,
   apiUrl: (path: string) => path,
 }))

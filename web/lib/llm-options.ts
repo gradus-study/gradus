@@ -1,8 +1,8 @@
 // Modified by the Gradus project, 2026.
 import { fetchList } from "@/core/http/try-again";
-import { apiFetch, apiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import type { LLMSelection } from "@/features/chat/model/protocol";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
+import type { LLMSelection } from "@/core/turn/protocol";
 
 const LLM_OPTIONS_CACHE_KEY = "llm-options:list";
 const DEFAULT_LLM_OPTIONS_TIMEOUT_MS = 30_000;

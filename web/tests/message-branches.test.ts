@@ -1,6 +1,7 @@
+// Modified by the Gradus project, 2026.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildVisiblePath } from '../lib/message-branches'
+import { buildVisiblePath } from '@/core/turn/message-branches'
 
 type TreeMessage = {
   id: number

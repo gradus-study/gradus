@@ -81,6 +81,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "サーバー {name!r}：コマンド（stdio）か URL を設定してください。",
         "mcp.configure_before_testing": "テスト前にコマンド（stdio）か URL を設定してください。",
         "mcp.server_error": "サーバー {name!r}：{error}",
+        "mcp.settings_unreadable": "MCP の設定ファイルを読み取れませんでした。空の設定として扱いました。",
         "mcp.server_missing": "リストにサーバー {name!r} がありません。",
         "mcp.not_oauth": "このサーバーは OAuth を使用しません。認証情報を入力してください。",
         "mcp.oauth_callback_incomplete": "認証応答が不完全です。",
@@ -95,6 +96,8 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "model.not_configured": "利用できるモデルがまだ設定されていません。管理者に連絡してください。",
         "model.auth": "モデルサービスにアクセスを拒否されました。別のモデルを選ぶか、管理者に連絡してください。",
+        "model.selection_denied": "このモデルは利用を許可されていません。別のモデルを選ぶか、管理者に連絡してください。",
+        "model.no_model": "利用できるモデルがまだありません。管理者に連絡してください。",
         "model.quota": "モデルサービスの利用枠を使い切りました。別のモデルを選ぶか、管理者に連絡してください。",
         "model.rate_limited": "モデルサービスがリクエストを制限しています。しばらくしてからもう一度お試しください。",
         "model.timeout": "応答がタイムアウトしました。しばらくしてからもう一度お試しください。",
@@ -118,7 +121,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "tool.timeout": "{tool} タイムアウトしました",
         "turn.academic_rounds_spent": "今回の作業はステップ数の上限に達しました。終わっていない部分があれば、「続けて」と送ってください。",
         "turn.academic_time_limit": "今回の作業は時間の上限に達したため、途中で止まりました。もう一度お試しください。",
+        "turn.tools_unavailable": "今回はツールを利用できません。しばらくしてからもう一度お試しください。",
         "turn.course_unavailable": "今回はコースを読み込めなかったため、作業を始めませんでした。しばらくしてからもう一度お試しください。",
+        "turn.parent_missing": "サイド会話の親会話が見つかりません。ページを更新して、もう一度お試しください。",
         "turn.failed": "今回の回答は完了しませんでした。もう一度お試しください。",
         "turn.step_failed": "このステップは完了しませんでした。",
         "sandbox.quota": "コードの実行が多すぎます。しばらくしてからもう一度お試しください。",
@@ -126,6 +131,14 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "エラー：危険なパターンのためコマンドをブロックしました。",
         "sandbox.disabled_for_account": "このアカウントではコードの実行が無効です。",
         "sandbox.no_backend": "利用可能なサンドボックスバックエンドがありません",
+        "skill.empty_tag": (
+            "スキルタグは空にできません。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+            "先頭は英字または数字にしてください。32文字以内です。"
+        ),
+        "skill.invalid_tag": (
+            "スキルタグ「{tag}」は無効です。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+            "先頭は英字または数字にしてください。32文字以内です。"
+        ),
     },
     "en": {
         "library.metadata_read_failed": "The library metadata could not be read. Please try again or contact an administrator.",
@@ -189,6 +202,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "Server {name!r}: configure either a command (stdio) or a url.",
         "mcp.configure_before_testing": "Configure either a command (stdio) or a url before testing.",
         "mcp.server_error": "Server {name!r}: {error}",
+        "mcp.settings_unreadable": "Your MCP settings file could not be read. It was treated as empty.",
         "mcp.server_missing": "No server named {name!r} in your list.",
         "mcp.not_oauth": "This server does not use OAuth; give it a credential instead.",
         "mcp.oauth_callback_incomplete": "The authorization response was incomplete.",
@@ -205,6 +219,8 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         "model.not_configured": "No usable model has been set up. Please contact an administrator.",
         "model.auth": "The model provider refused access. Please choose another model or contact an administrator.",
+        "model.selection_denied": "This model is not available to your account. Please choose another model or contact an administrator.",
+        "model.no_model": "You do not have any available models yet. Please contact an administrator.",
         "model.quota": "The model provider's quota is used up. Please choose another model or contact an administrator.",
         "model.rate_limited": "The model provider is limiting requests. Please try again later.",
         "model.timeout": "The response timed out. Please try again later.",
@@ -228,7 +244,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "tool.timeout": "{tool} timed out",
         "turn.academic_rounds_spent": 'This turn reached its step limit. If something is still open, reply "continue".',
         "turn.academic_time_limit": "This turn reached its time limit and stopped before it was finished. Please try again.",
+        "turn.tools_unavailable": "Tools are temporarily unavailable for this turn. Please try again later.",
         "turn.course_unavailable": "The course could not be opened, so nothing was started. Please try again in a moment.",
+        "turn.parent_missing": "The parent conversation for this side conversation could not be found. Refresh the page and try again.",
         "turn.failed": "This answer was not completed. Please try again.",
         "turn.step_failed": "This step was not completed.",
         "sandbox.quota": "Code is being run too often. Please try again in a moment.",
@@ -236,6 +254,14 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "Error: command blocked by safety guard (dangerous pattern).",
         "sandbox.disabled_for_account": "Code execution is disabled for your account.",
         "sandbox.no_backend": "no sandbox backend available",
+        "skill.empty_tag": (
+            "A skill tag cannot be empty. Use lowercase letters, numbers, dashes, spaces, or underscores; "
+            "it must start with a letter or number and be at most 32 characters."
+        ),
+        "skill.invalid_tag": (
+            "Invalid skill tag “{tag}”. Use lowercase letters, numbers, dashes, spaces, or underscores; "
+            "it must start with a letter or number and be at most 32 characters."
+        ),
     },
     "zh": {
         "library.metadata_read_failed": "资料库元数据读不出来。请重试；如果仍然如此，请联系管理员。",
@@ -299,6 +325,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "服务器 {name!r}：请配置 command（stdio）或 url。",
         "mcp.configure_before_testing": "测试前请先配置 command（stdio）或 url。",
         "mcp.server_error": "服务器 {name!r}：{error}",
+        "mcp.settings_unreadable": "MCP 设置文件读不了，已按空设置处理。",
         "mcp.server_missing": "你的列表中没有名为 {name!r} 的服务器。",
         "mcp.not_oauth": "该服务器不使用 OAuth，请改为填写凭据。",
         "mcp.oauth_callback_incomplete": "授权回调信息不完整。",
@@ -310,6 +337,8 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.tool_not_available": "该工具在本次对话中不可用，只能调用提示中列出的工具。",
         "model.not_configured": "还没有配置好可用的模型，请联系管理员。",
         "model.auth": "模型服务拒绝了访问，请换一个模型，或联系管理员。",
+        "model.selection_denied": "这个模型没有授权给你，请换一个模型，或联系管理员。",
+        "model.no_model": "你还没有可用的模型，请联系管理员。",
         "model.quota": "模型服务的额度已用完，请换一个模型，或联系管理员。",
         "model.rate_limited": "模型服务正在限制请求频率，请稍后重试。",
         "model.timeout": "响应超时，请稍后重试。",
@@ -333,7 +362,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "tool.timeout": "{tool} 运行超时",
         "turn.academic_rounds_spent": "这一轮能用的步数已经用完。如果还有没办完的，回复“继续”就行。",
         "turn.academic_time_limit": "这一轮用时到了上限，没有办完就停了，请重试。",
+        "turn.tools_unavailable": "本次暂时无法使用工具，请稍后重试。",
         "turn.course_unavailable": "这次没能读到课程，所以没有开始，请稍后再试一次。",
+        "turn.parent_missing": "找不到旁支对话的父对话，请刷新后重试。",
         "turn.failed": "这次回答没有完成，请重试。",
         "turn.step_failed": "这一步没有完成。",
         "sandbox.quota": "代码运行得太频繁，请稍后再试。",
@@ -341,6 +372,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "错误：命令被安全防护拦截（匹配危险模式）。",
         "sandbox.disabled_for_account": "你的账号已禁用代码执行。",
         "sandbox.no_backend": "没有可用的沙箱后端",
+        "skill.empty_tag": "技能标签不能为空。请填写小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。",
+        "skill.invalid_tag": (
+            "技能标签“{tag}”不合规。请使用小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。"
+        ),
     },
 }
 

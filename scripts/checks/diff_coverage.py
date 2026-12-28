@@ -20,9 +20,10 @@ ROOT = Path(__file__).resolve().parents[2]
 THRESHOLD = 95
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EXCLUSION_MARKER = re.compile(
-    r"(?:#\s*pragma\s*:?\s*no\s*cover|"
+    # Coverage.py matches a prefix ending at "cover", with no suffix boundary.
+    r"(?:#\s*pragma\s*:?\s*no\s*cover\S*|"
     r"(?:istanbul|v8|c8|node:coverage)\s+ignore"
-    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?)\b",
+    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?\b)",
     re.IGNORECASE,
 )
 
@@ -387,6 +388,27 @@ def evaluate_block(changed: dict[str, set[int]], report: dict[str, FileCoverage]
     return BlockResult(total, covered, missing, tuple(report_missing))
 
 
+def comment_only_lines(
+    report_dir: Path, block: str, changed: dict[str, set[int]], root: Path
+) -> dict[str, set[int]]:
+    """Read the TypeScript scanner output required for a changed JS/TS block."""
+    report_path = report_dir / f"comment-only-lines-{block}.json"
+    document = json.loads(report_path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("顶层必须是文件路径到行号列表的对象")
+    result = {}
+    for path, lines in document.items():
+        if not isinstance(path, str) or not isinstance(lines, list):
+            raise ValueError("每项必须是文件路径到行号列表")
+        if any(type(line) is not int or line < 1 for line in lines):
+            raise ValueError(f"{path}：注释行必须是正整数")
+        result[normalize_path(path, block, root)] = set(lines)
+    missing_paths = sorted(set(changed) - result.keys())
+    if missing_paths:
+        raise ValueError(f"扫描结果缺少改动文件：{', '.join(missing_paths)}")
+    return result
+
+
 def _diff(base: str, root: Path = ROOT) -> str:
     merge_base = subprocess.run(
         ["git", "-c", "core.quotepath=false", "merge-base", base, "HEAD"],
@@ -547,6 +569,16 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
         for block, files in changes.items()
     }
     problems = marker_problems(markers)
+    for block in ("web", "chat-engine"):
+        if not changes[block]:
+            continue
+        try:
+            comment_lines = comment_only_lines(report_dir, block, changes[block], root)
+            for path, lines in changes[block].items():
+                lines.difference_update(comment_lines[path])
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            problems.append(f"{block}：TypeScript 注释行扫描结果无法读取：{error}")
+
     python_files: dict[str, FileCoverage] = {}
     if any(changes[name] for name in ("backend", "tutor")):
         relevant_paths = [

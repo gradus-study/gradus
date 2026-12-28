@@ -86,10 +86,8 @@ class InteractionState:
 
 @dataclass
 class CapabilityOutput:
-    """Structured terminal output published by a turn capability."""
+    """Track whether a turn capability has already published its answer."""
 
-    agent_output: str = ""
-    event_metadata: dict[str, Any] = field(default_factory=dict)
     answer_published: bool = False
 
 
@@ -130,7 +128,7 @@ class UnifiedContext:
             section in runtime context and to enable the ``read_source`` tool.
         runtime: Private, non-serializable callbacks and provider state.
         interaction: Mutable user/loop interaction state.
-        capability_output: Structured terminal capability output.
+        capability_output: Answer publication state for the turn capability.
         extension_state: Per-extension namespaces for mutable plugin state.
         metadata: Serializable compatibility metadata. New mutable extension
             state must use ``extension_state`` instead.

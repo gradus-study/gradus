@@ -4,7 +4,7 @@ import {
   tocWithPageCount,
   tocWithRequestedPage,
 } from "@/features/ui-layout/tm/reader/ReaderScreen";
-import { isNativeSourcePageUrl } from "@/lib/mastery-source-pages";
+import { isNativeSourcePageUrl } from "@/core/turn/source-pages";
 import {
   decodeReaderBookId,
   encodeReaderBookId,

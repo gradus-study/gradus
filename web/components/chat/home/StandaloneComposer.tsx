@@ -47,7 +47,7 @@ import {
   type PendingAttachment,
   toOutgoingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
-import type { MessageAttachment } from "@/features/chat/model/attachments";
+import type { MessageAttachment } from "@/core/turn/attachments";
 import { useAttachmentIntake } from "@/features/chat/controllers/useAttachmentIntake";
 import {
   listKnowledgeBases,
@@ -55,14 +55,14 @@ import {
 } from "@/features/knowledge/api/catalog";
 import { listLLMOptions, type LLMOption } from "@/lib/llm-options";
 import { getSubagentSettings } from "@/lib/subagents-api";
-import type { LLMSelection } from "@/features/chat/model/protocol";
+import type { LLMSelection } from "@/core/turn/protocol";
 import {
   buildResearchWSConfig,
   createEmptyResearchConfig,
   validateResearchConfig,
   type DeepResearchFormConfig,
 } from "@/lib/research-types";
-import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
+import { workspaceActionNeedsConfiguration } from "@/core/turn/workspace-mode";
 
 const HistorySessionPicker = dynamic(
   () => import("@/components/chat/HistorySessionPicker"),

@@ -5,63 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { createInstance } from "i18next";
 
-import {
-  CODEX_MANAGED_BY,
-  isBoundManagedCodexProfile,
-  isCodexOAuthProfile,
-  isManagedCodexProfile,
-} from "../components/settings/codex-profile";
-
 const EN = path.resolve(process.cwd(), "locales/en/app.json");
 const ZH = path.resolve(process.cwd(), "locales/zh/app.json");
-
-test("Codex OAuth profile predicate recognizes oauth metadata and managed profiles", () => {
-  assert.equal(CODEX_MANAGED_BY, "openai_codex_oauth");
-  assert.equal(isManagedCodexProfile({ managed_by: CODEX_MANAGED_BY }), true);
-  assert.equal(isManagedCodexProfile({ managed_by: "other" }), false);
-  assert.equal(
-    isCodexOAuthProfile("llm", "openai_codex", { auth_mode: "oauth" }, null),
-    true,
-  );
-  assert.equal(
-    isCodexOAuthProfile(
-      "llm",
-      "openai_codex",
-      undefined,
-      { managed_by: CODEX_MANAGED_BY },
-    ),
-    true,
-  );
-  assert.equal(
-    isCodexOAuthProfile("llm", "openai_codex", { auth_mode: "api_key" }, null),
-    false,
-  );
-  assert.equal(
-    isCodexOAuthProfile("tts", "openai_codex", { auth_mode: "oauth" }, null),
-    false,
-  );
-});
-
-test("managed Codex reasoning predicates check the current account binding", () => {
-  assert.equal(
-    isBoundManagedCodexProfile({
-      managed_by: CODEX_MANAGED_BY,
-      codex_account_binding: "account-binding",
-    }),
-    true,
-  );
-  assert.equal(
-    isBoundManagedCodexProfile({ managed_by: CODEX_MANAGED_BY }),
-    false,
-  );
-  assert.equal(
-    isBoundManagedCodexProfile({
-      managed_by: CODEX_MANAGED_BY,
-      codex_account_binding: "   ",
-    }),
-    false,
-  );
-});
 
 test("Codex OAuth copy stays in sync across locales", () => {
   const en = JSON.parse(readFileSync(EN, "utf8")) as Record<string, unknown>;

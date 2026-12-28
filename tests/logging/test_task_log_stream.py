@@ -181,7 +181,7 @@ def test_completed_task_buffers_are_bounded_and_restore_terminal_event():
         manager.emit_log(task_id, "x" * 100)
         manager.emit_complete(task_id)
 
-    assert manager.retained_task_count() == 3
+    assert len(manager._buffers) == 3
     assert len(manager._terminal_tombstones) == 5
 
     manager.ensure_task("task-0")

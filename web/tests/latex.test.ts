@@ -8,7 +8,7 @@ import {
   hasMarkdownMath,
   processLatexContent,
   processMarkdownContent,
-} from "../lib/latex";
+} from "@/core/answer/latex";
 
 // ---------------------------------------------------------------------------
 // hasMarkdownMath — shared Simple/Rich renderer routing

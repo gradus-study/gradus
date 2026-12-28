@@ -32,3 +32,12 @@ def test_a_missing_file_stops_the_start(tmp_path) -> None:
     missing = tmp_path / "absent.json"
     with pytest.raises(RuntimeError, match="TM_MODEL_CAPABILITIES_PATH is not a file"):
         create_app(ServiceConfig.from_env({**ENV, "TM_MODEL_CAPABILITIES_PATH": str(missing)}))
+
+
+@pytest.mark.parametrize("contents", ["{bad", "[]"])
+def test_a_malformed_capabilities_file_names_the_file_and_stops_the_start(
+        tmp_path, contents) -> None:
+    capabilities = tmp_path / "capabilities.json"
+    capabilities.write_text(contents, encoding="utf-8")
+    with pytest.raises(RuntimeError, match=rf"{capabilities}.*JSON"):
+        create_app(ServiceConfig.from_env({**ENV, "TM_MODEL_CAPABILITIES_PATH": str(capabilities)}))
