@@ -1147,6 +1147,11 @@ class TurnExecutor:
                             "capability_route": dict(capability_route),
                         }
                     continue
+                # Stamp layout anchors before publishing: a live publish may
+                # synchronously flush the pending event batch.
+                payload_event = event.to_dict()
+                _stamp_content_offset(payload_event, _persisted_answer)
+                event.metadata = payload_event.get("metadata", event.metadata)
                 payload_event = await self._publish_live_event(execution, event)
                 if payload_event.get("type") not in {"done", "session"}:
                     # Cards and tool calls render between runs of answer
@@ -1154,7 +1159,6 @@ class TurnExecutor:
                     # reloaded turn lays the answer out the way it streamed,
                     # and so future context can replay assistant -> user ->
                     # assistant in order.
-                    _stamp_content_offset(payload_event, _persisted_answer)
                     assistant_events.append(payload_event)
                 if _should_capture_assistant_content(event):
                     call_id = (event.metadata or {}).get("call_id")
@@ -1340,7 +1344,7 @@ class TurnExecutor:
             # must not leave it saved without its turn being finished, nor have
             # the branch below save it again.
             await _finish_despite_cancellation(execution, _finish_turn())
-            if not is_regenerate and turn_status == "completed":
+            if turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
                 # assistant answer is saved; the frontend keeps this socket

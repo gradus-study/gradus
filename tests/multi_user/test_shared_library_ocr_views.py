@@ -95,11 +95,12 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
 
     admin_root = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases"
     kb = admin_root / "shared-x"
-    (kb / "raw").mkdir(parents=True)
+    manager = admin_kb_manager()
+    from tests._support.libraries import create_library
+
+    create_library(manager, "shared-x")
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
     seed_ready_library_search_version(kb)
-    manager = admin_kb_manager()
-    manager.register_knowledge_base("shared-x")
     manager.config["knowledge_bases"]["shared-x"]["visible_to_students"] = True
     manager._save_config()
 

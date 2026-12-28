@@ -2,6 +2,7 @@
 """Resource selections preserve old access and narrow every runtime entry point."""
 
 from pathlib import Path
+import shutil
 
 from fastapi import HTTPException
 import pytest
@@ -18,6 +19,7 @@ from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.knowledge import (
     knowledge_catalog,
+    knowledge_catalog_names,
     library_request,
     qualified_kb_id,
 )
@@ -67,8 +69,8 @@ async def test_legacy_and_selected_skills_and_local_shadow(as_user):
 def test_default_word_never_replaces_an_unselected_library(as_user):
     with as_user("alice"):
         for name in ("Algebra", "默认"):
-            current_kb_manager().register_connected_entry(
-                name, {"type": "obsidian", "vault_path": "/unused"}
+            current_kb_manager().register_obsidian_vault(
+                name, str(current_kb_manager().base_dir)
             )
         service = ContentWorkspaceService()
         row = service.create_workspace(
@@ -81,10 +83,22 @@ def test_default_word_never_replaces_an_unselected_library(as_user):
             assert resolve_kb("default").name == "Algebra"
 
 
+def test_name_catalog_skips_an_unavailable_workspace(as_user):
+    with as_user("alice"):
+        service = ContentWorkspaceService()
+        workspace = service.create_workspace("Unavailable")
+        shutil.rmtree(workspace["path"])
+        current_kb_manager().register_connected_entry(
+            "account-notes", {"type": "obsidian", "vault_path": "/unused"}
+        )
+
+        assert knowledge_catalog_names() == ["account-notes"]
+
+
 def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
     with as_user("alice"):
-        current_kb_manager().register_connected_entry(
-            "Algebra", {"type": "obsidian", "vault_path": "/unused"}
+        current_kb_manager().register_obsidian_vault(
+            "Algebra", str(current_kb_manager().base_dir)
         )
         references = ("account:kb:默认", "user:kb:默认")
         for reference in references:
@@ -103,15 +117,15 @@ def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
 
 def test_knowledge_origins_selection_and_grants(as_user):
     with as_user("alice"):
-        current_kb_manager().register_connected_entry(
-            "same", {"type": "obsidian", "vault_path": "/unused"}
+        current_kb_manager().register_obsidian_vault(
+            "same", str(current_kb_manager().base_dir)
         )
         service = ContentWorkspaceService()
         a = service.create_workspace("A")
         b = service.create_workspace("B")
         with workspace_context(a["workspace_id"]):
-            current_kb_manager().register_connected_entry(
-                "same", {"type": "obsidian", "vault_path": "/unused-a"}
+            current_kb_manager().register_obsidian_vault(
+                "same", str(current_kb_manager().base_dir)
             )
             legacy_root = resolve_kb("same").base_dir
         global_id = qualified_kb_id("same")
@@ -156,9 +170,7 @@ def test_knowledge_origins_selection_and_grants(as_user):
 def test_inherited_workspace_keeps_account_subagents_without_sharing_kbs(as_user):
     with as_user("alice"):
         account_manager = current_kb_manager()
-        account_manager.register_connected_entry(
-            "notes", {"type": "obsidian", "vault_path": "/unused"}
-        )
+        account_manager.register_obsidian_vault("notes", str(account_manager.base_dir))
         account_manager.register_subagent_connection("my-agent", "codex")
 
         workspace = ContentWorkspaceService().create_workspace("Research")
@@ -182,8 +194,8 @@ def test_explicit_learning_sources_allow_reads_without_changing_workspace_or_wri
     from deeptutor.services.workspace.knowledge import learning_source_access
 
     with as_user("alice"):
-        current_kb_manager().register_connected_entry(
-            "notes", {"type": "obsidian", "vault_path": "/unused"}
+        current_kb_manager().register_obsidian_vault(
+            "notes", str(current_kb_manager().base_dir)
         )
         source = qualified_kb_id("notes")
         service = ContentWorkspaceService()
@@ -255,8 +267,8 @@ def test_migration_reports_workspaces_that_reference_the_source(as_user):
     from deeptutor.services.workspace.resources import knowledge_migration_blockers, resource_usage
 
     with as_user("alice"):
-        current_kb_manager().register_connected_entry(
-            "math", {"type": "obsidian", "vault_path": "/unused"}
+        current_kb_manager().register_obsidian_vault(
+            "math", str(current_kb_manager().base_dir)
         )
         service = ContentWorkspaceService()
         row = service.create_workspace(

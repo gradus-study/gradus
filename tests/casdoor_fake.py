@@ -201,8 +201,9 @@ def install(monkeypatch):
         else:
             body = json.loads(request.content)
             data = (
-                [remote.enforce(body)] if operation == "enforce"
-                else [[remote.enforce(row) for row in body]]
+                [remote.enforce(body, request.url.params.get("modelId", ""))]
+                if operation == "enforce"
+                else [[remote.enforce(row, request.url.params.get("modelId", "")) for row in body]]
             )
         return httpx.Response(200, json={"status": "ok", "data": data})
 
