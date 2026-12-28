@@ -101,13 +101,6 @@ class LearningDatabase:
 
         return str(Path(self._root).resolve())
 
-    def ensure_current_schema(self) -> None:
-        """Run schema initialization even if this process already did, for offline
-        migrations that operate on a file whose tables may have changed since."""
-        with _schema_lock:
-            self._initialized = False
-            self.ensure_initialized()
-
     def ensure_initialized(self) -> None:
         db_path = self.db_path.resolve()
         if self.db_path.exists() and self._initialized:
