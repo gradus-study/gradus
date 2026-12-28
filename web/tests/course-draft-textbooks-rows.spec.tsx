@@ -44,6 +44,15 @@ describe("course draft reference textbooks", () => {
   it("renders textbook rows without checkboxes or KB labels, ignores row clicks, and removes via x", async () => {
     const initial: CourseDraft = {
       ...draftFixture(),
+      course: {
+        ...draftFixture().course!,
+        books: [{
+          kb_name: "synth-kb",
+          document_key: "missing.pdf",
+          unavailable_reason: "revoked",
+          unresolved: false,
+        }],
+      },
       attached: [
         {
           id: "src_missing",
@@ -77,6 +86,7 @@ describe("course draft reference textbooks", () => {
     // Unavailable attached source keeps line-through and has no KB label.
     const unavailableLabel = screen.getByText("SYNTH Unavailable Attached");
     expect(unavailableLabel.className).toContain("line-through");
+    expect(within(textbookRow("SYNTH Unavailable Attached")).getByText("Shared access revoked")).toBeTruthy();
     expect(within(textbookRow("SYNTH Unavailable Attached")).queryByText("synth-kb")).toBeNull();
 
     // Clicking the row or title does not remove or toggle it.
@@ -107,6 +117,87 @@ describe("course draft reference textbooks", () => {
       within(addedRow).getByRole("button", { name: "Remove “SYNTH Extra Library Book”" }),
     );
     expect(screen.queryByText("SYNTH Extra Library Book")).toBeNull();
+  });
+
+  it("matches unavailable course books by library when document keys collide", async () => {
+    const initial: CourseDraft = {
+      ...draftFixture(),
+      course: {
+        ...draftFixture().course!,
+        books: [
+          {
+            kb_name: "revoked-library",
+            document_key: "same.pdf",
+            unavailable_reason: "revoked",
+            unresolved: false,
+            available: false,
+          },
+          {
+            kb_name: "available-library",
+            document_key: "same.pdf",
+            unavailable_reason: "deleted",
+            unresolved: false,
+            available: false,
+          },
+          {
+            kb_name: "unresolved-library",
+            document_key: "same.pdf",
+            unavailable_reason: "unresolved",
+            unresolved: true,
+            available: false,
+          },
+        ],
+      },
+      attached: [
+        {
+          id: "src_revoked",
+          kind: "file",
+          source_id: "same.pdf",
+          kb_id: "admin:kb:revoked-library",
+          kb_name: "revoked-library",
+          label: "SYNTH Revoked Library Book",
+          candidate_id: null,
+          available: false,
+        },
+        {
+          id: "src_available",
+          kind: "file",
+          source_id: "same.pdf",
+          kb_id: "admin:kb:available-library",
+          kb_name: "available-library",
+          label: "SYNTH Available Library Book",
+          candidate_id: null,
+          available: false,
+        },
+        {
+          id: "src_unresolved",
+          kind: "file",
+          source_id: "same.pdf",
+          kb_id: "admin:kb:unresolved-library",
+          kb_name: "unresolved-library",
+          label: "SYNTH Unresolved Library Book",
+          candidate_id: null,
+          available: false,
+        },
+      ],
+    };
+
+    render(
+      <CourseDraftPanel
+        draft={initial}
+        sessionId="sess_books"
+        busy={false}
+        onClose={vi.fn()}
+        onReload={async () => initial}
+        onAbandoned={vi.fn()}
+        returnFocusRef={{ current: null }}
+      />,
+    );
+
+    expect(within(textbookRow("SYNTH Revoked Library Book")).getByText("Shared access revoked")).toBeTruthy();
+    expect(within(textbookRow("SYNTH Available Library Book")).getByText("Deleted")).toBeTruthy();
+    expect(within(textbookRow("SYNTH Unresolved Library Book")).getByText("Unavailable")).toBeTruthy();
+    await act(async () => {});
   });
 
   it("renders knowledge-base rows without checkboxes, ignores row clicks, and removes via x", async () => {
