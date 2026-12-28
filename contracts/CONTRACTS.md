@@ -21,7 +21,7 @@
 
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
-| `tm.turn_request.v7` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.turn_request.v8` | 把一轮对话交给讲解 | 讲解 | 后端 |
 | `tm.stream_event.v7` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
@@ -224,13 +224,13 @@
 
 ### 请求
 
-`tm.turn_request.v7`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+`tm.turn_request.v8`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
 
 - `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
 - `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
 - `retrieval_grant` 是上一节说的每轮授权。
 - `knowledge_bases` 在学习模式里是空的，能查哪些资料库由 `grant` 决定。
-- 根对象和 `metadata` 里不认识的键不报错。`mastery_tier`、`explanation_prefs`、`about_me` 就算传来也丢掉：学务只给事实，不规定教法；“关于我”由讲解自己去查。
+- 根对象和 `metadata` 都拒绝不认识的键，返回 422 并指出键名，不回显内容。`metadata` 只接受 `tm_params`（每轮参数）和 `deeptutor`（后端事实与接收声明）；内部内容由各自的校验器检查。“关于我”由讲解自己去查。
 
 `metadata.deeptutor` 里有这几项：
 

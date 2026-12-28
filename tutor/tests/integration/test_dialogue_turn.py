@@ -624,7 +624,6 @@ def test_failed_turn_merges_consecutive_student_messages(service_files) -> None:
 @pytest.mark.parametrize("experiment_valve", [
     pytest.param({}, id="no-experiment"),
     pytest.param(experiment(["u2"]), id="not-listed"),
-    pytest.param({"salt": "", "accounts": ["u1"], "arms": {"a": ARM}}, id="invalid-experiment"),
 ])
 def test_an_account_outside_the_experiment_is_taught_in_dialogue(service_files, experiment_valve) -> None:  # noqa: F811
     script = Script([plan()])

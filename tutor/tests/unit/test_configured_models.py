@@ -75,7 +75,7 @@ def test_missing_registration_details_and_unknown_names_are_reported() -> None:
     }
 
 
-def test_settings_that_no_turn_reads_are_not_reported() -> None:
+def test_unread_planner_tier_is_not_reported() -> None:
     registry = _registry(
         tiers={
             "planner": {
@@ -86,7 +86,7 @@ def test_settings_that_no_turn_reads_are_not_reported() -> None:
     )
 
     assert unregistered_models(
-        registry, {"dialogue_experiment": {"arms": {"comparison": {"planner_model": "missing"}}}}
+        registry, {}
     ) == {}
 
 

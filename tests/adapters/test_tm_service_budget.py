@@ -56,7 +56,7 @@ def _payload(mode: str) -> dict[str, object]:
     return {
         "session_id": "budget-session",
         "turn_id": "budget-turn",
-        "user": {"id": "budget-user", "role": "student", "email": ""},
+        "user": {"id": "budget-user", "role": "student"},
         "messages": [{"role": "user", "content": "hello"}],
         "metadata": {"tm_params": {"stub_mode": mode}},
         "knowledge_bases": [],
