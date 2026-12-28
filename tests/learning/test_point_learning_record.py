@@ -14,7 +14,13 @@ from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.course_store import BindingDraft
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.learning_ingest import IngestRequest
-from deeptutor.learning.models import KnowledgePoint, LearningModule
+from deeptutor.learning.models import (
+    InteractionStatus,
+    KnowledgePoint,
+    LearningModule,
+    MasteryInteraction,
+    PendingQuestion,
+)
 from deeptutor.learning.point_learning import PointLearningPageExpired
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
@@ -116,6 +122,105 @@ def request(
 
 def state(world, kp="kp-0"):
     return world[2].read_point_learning_states(world[1].course_id, [kp])[kp].state
+
+
+@pytest.mark.parametrize(
+    "coverage, before_state", [("partial", "in_progress"), ("complete", "taught")]
+)
+def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverage, before_state):
+    app, course, service = world
+    app.ingest(request(world, [point(coverage=coverage)], session="deleted", navigation="next"))
+    app.ingest(
+        request(world, [point("kp-1", coverage="complete")], session="survivor", turn="other-turn")
+    )
+    progress = app.load(course.path_id)
+    progress.mastery_levels["kp-0"] = 0.75
+    app.save(progress)
+    before_mastery = app.load(course.path_id).mastery_levels.copy()
+    assert (
+        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == before_state
+    )
+    with app.transaction(course.path_id) as tx:
+        tx.put_interaction(
+            MasteryInteraction(
+                interaction_id="interaction",
+                path_id=course.path_id,
+                question=PendingQuestion(question_id="question", knowledge_point_id="kp-0"),
+                status=InteractionStatus.GRADED,
+                session_id="deleted",
+                turn_id="turn-0",
+                user_answer="A learner answer",
+                result={"result": "correct", "independent": True},
+            )
+        )
+        tx.record_module_preview({"preview_id": "kept-preview"}, session_id="deleted")
+    with app._db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE tm_turn_records
+            SET deterministic_json = 'A question was asked', gist = 'A fact was taught',
+                verbatim_json = 'A question was asked'
+            WHERE session_id = 'deleted'
+            """
+        )
+
+    app.detach_session(
+        "deleted",
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+    )
+
+    assert (
+        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == "untaught"
+    )
+    assert service.read_point_learning_states(course.course_id, ["kp-1"])["kp-1"].state == "taught"
+    assert app.load(course.path_id).mastery_levels == before_mastery
+    with app._db.connect() as conn:
+        records = conn.execute(
+            "SELECT learner_said, taught FROM point_learning_records WHERE session_id = ?",
+            ("deleted",),
+        ).fetchall()
+        assert records == []
+        interaction = conn.execute(
+            "SELECT user_answer, status, result_json FROM mastery_interactions WHERE interaction_id = ?",
+            ("interaction",),
+        ).fetchone()
+        assert interaction["user_answer"] == "[deleted]"
+        assert interaction["status"] == "graded"
+        assert json.loads(interaction["result_json"]) == {"result": "correct", "independent": True}
+        navigation = conn.execute(
+            "SELECT note FROM point_learning_navigation_facts WHERE session_id = ?",
+            ("deleted",),
+        ).fetchone()
+        assert navigation is None
+        event_rows = conn.execute(
+            """
+            SELECT event_type, payload_json
+            FROM mastery_events
+            WHERE session_id = ?
+            """,
+            ("deleted",),
+        ).fetchall()
+        assert event_rows and {row["event_type"] for row in event_rows} == {
+            "progress.turn_focus",
+            "progress.turn_focus_revoked",
+            "path.modules_previewed",
+        }
+        assert all(
+            "A question was asked" not in row["payload_json"]
+            and "A fact was taught" not in row["payload_json"]
+            for row in event_rows
+        )
+        assert [
+            json.loads(row["payload_json"])
+            for row in event_rows
+            if row["event_type"] == "path.modules_previewed"
+        ] == [{"preview_id": "kept-preview"}]
+        turn = conn.execute(
+            "SELECT deterministic_json, gist, verbatim_json FROM tm_turn_records WHERE session_id = ?",
+            ("deleted",),
+        ).fetchone()
+        assert turn is None
 
 
 def session_reader(tmp_path, session=None, turns=()):

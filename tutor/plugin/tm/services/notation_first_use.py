@@ -304,26 +304,6 @@ class NewNotationFilter:
     """The planner list after dropping known and invalid items."""
 
     @classmethod
-    def drop_known(cls, items: Any, notation: Any = None) -> Any:
-        """Drop items already in ``notation`` without rejecting extra keys or capping at five."""
-        known = NotationSnapshotReader.keys(notation)
-        if not known or not isinstance(items, list):
-            return items
-        kept: List[Any] = []
-        for raw in items:
-            if isinstance(raw, Mapping):
-                key = NormKey.of(
-                    raw.get("notation_kind") if isinstance(raw.get("notation_kind"), str) else "",
-                    raw.get("symbol") if isinstance(raw.get("symbol"), str) else "",
-                    raw.get("term_zh") if isinstance(raw.get("term_zh"), str) else "",
-                    raw.get("term_en") if isinstance(raw.get("term_en"), str) else "",
-                )
-                if key and key in known:
-                    continue
-            kept.append(raw)
-        return kept
-
-    @classmethod
     def filter(cls, items: Any, notation: Any = None) -> List[Mapping[str, Any]]:
         if not isinstance(items, (list, tuple)):
             return []

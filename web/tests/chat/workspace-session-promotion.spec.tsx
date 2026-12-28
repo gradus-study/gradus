@@ -51,13 +51,13 @@ describe("ChatWorkspace persistent session switching", () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
     });
     await settle();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "Compose" })).toBeInTheDocument();
 
     // The server saves the draft as s1, and the address follows.
     await admit("t1", "s1");
     await waitFor(() => expect(window.location.pathname).toBe("/chat/s1"));
     expect(chat.state.sessionId).toBe("s1");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "Compose" })).toBeInTheDocument();
     expect(announcement()).toHaveTextContent("Generating…");
 
     saveSession("s1", [saved(1, "user", "Why?"), saved(2, "assistant", "Because.", 1)]);

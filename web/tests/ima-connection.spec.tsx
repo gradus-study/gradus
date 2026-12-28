@@ -1,41 +1,41 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import React from 'react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import CreateKbModal from "@/components/knowledge/CreateKbModal";
-import { initI18n } from "@/i18n/init";
-import { DEFAULT_UPLOAD_POLICY } from "@/lib/knowledge-helpers";
-import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
+import CreateKbModal from '@/components/knowledge/CreateKbModal'
+import { initI18n } from '@/i18n/init'
+import { DEFAULT_UPLOAD_POLICY } from '@/lib/knowledge-helpers'
+import { jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
-initI18n("en");
+initI18n('en')
 
 function credentialInputs() {
-  const clientIdLabel = screen.getByText("Client ID");
-  const apiKeyLabel = screen.getByText("API key");
-  const clientIdInput = clientIdLabel.parentElement?.querySelector("input");
-  const apiKeyInput = apiKeyLabel.parentElement?.querySelector("input");
+  const clientIdLabel = screen.getByText('Client ID')
+  const apiKeyLabel = screen.getByText('API key')
+  const clientIdInput = clientIdLabel.parentElement?.querySelector('input')
+  const apiKeyInput = apiKeyLabel.parentElement?.querySelector('input')
   if (!clientIdInput || !apiKeyInput) {
-    throw new Error("IMA credential inputs not found");
+    throw new Error('IMA credential inputs not found')
   }
-  return { clientIdInput, apiKeyInput };
+  return { clientIdInput, apiKeyInput }
 }
 
 beforeEach(() => {
-  stubFetch((req) => {
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/ima/config") {
-      return jsonResponse({ configured: false });
+  stubFetch(req => {
+    if (req.pathname === '/api/knowledge-bases/rag-pipelines/ima/config') {
+      return jsonResponse({ configured: false })
     }
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/model-options") {
-      return jsonResponse({ embedding: { active: null, options: [] } });
+    if (req.pathname === '/api/knowledge-bases/rag-pipelines/model-options') {
+      return jsonResponse({ embedding: { active: null, options: [] } })
     }
-    return jsonResponse({});
-  });
-});
+    return jsonResponse({})
+  })
+})
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-});
+  vi.unstubAllGlobals()
+})
 
 function renderModal(onClose = vi.fn()) {
   return render(
@@ -45,8 +45,8 @@ function renderModal(onClose = vi.fn()) {
       initialMode="link"
       initialSource="ima"
       providers={[
-        { id: "ima", name: "IMA", description: "Remote", linkable: true },
-        { id: "library_search", name: "Library search", description: "Local" },
+        { id: 'ima', name: 'IMA', description: 'Remote', linkable: true },
+        { id: 'library_search', name: 'Library search', description: 'Local' },
       ]}
       uploadPolicy={DEFAULT_UPLOAD_POLICY}
       onCreate={vi.fn(async () => {})}
@@ -56,41 +56,41 @@ function renderModal(onClose = vi.fn()) {
       onConnectWeKnora={vi.fn(async () => {})}
       onConnectMarginNote4={vi.fn(async () => {})}
       onConnectIma={vi.fn(async () => {})}
-    />,
-  );
+    />
+  )
 }
 
-it("clears IMA credentials when switching away from the IMA link source", async () => {
-  renderModal();
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
+it('clears IMA credentials when switching away from the IMA link source', async () => {
+  renderModal()
+  expect(await screen.findByText('Client ID')).toBeInTheDocument()
 
-  const { clientIdInput, apiKeyInput } = credentialInputs();
-  fireEvent.change(clientIdInput, { target: { value: "demo-client" } });
-  fireEvent.change(apiKeyInput, { target: { value: "demo-secret" } });
-  expect(clientIdInput).toHaveValue("demo-client");
-  expect(apiKeyInput).toHaveValue("demo-secret");
+  const { clientIdInput, apiKeyInput } = credentialInputs()
+  fireEvent.change(clientIdInput, { target: { value: 'demo-client' } })
+  fireEvent.change(apiKeyInput, { target: { value: 'demo-secret' } })
+  expect(clientIdInput).toHaveValue('demo-client')
+  expect(apiKeyInput).toHaveValue('demo-secret')
 
-  fireEvent.click(screen.getByRole("button", { name: /Obsidian/i }));
-  expect(screen.queryByText("Client ID")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Obsidian/i }))
+  expect(screen.queryByText('Client ID')).not.toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole("button", { name: /IMA/i }));
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
-  const refreshed = credentialInputs();
-  expect(refreshed.clientIdInput).toHaveValue("");
-  expect(refreshed.apiKeyInput).toHaveValue("");
-});
+  fireEvent.click(screen.getByRole('button', { name: /IMA/i }))
+  expect(await screen.findByText('Client ID')).toBeInTheDocument()
+  const refreshed = credentialInputs()
+  expect(refreshed.clientIdInput).toHaveValue('')
+  expect(refreshed.apiKeyInput).toHaveValue('')
+})
 
-it("clears IMA credentials when closing the modal", async () => {
-  const onClose = vi.fn();
-  renderModal(onClose);
-  await waitFor(() => expect(screen.getByText("Client ID")).toBeInTheDocument());
+it('clears IMA credentials when closing the modal', async () => {
+  const onClose = vi.fn()
+  renderModal(onClose)
+  expect(await screen.findByText('Client ID')).toBeInTheDocument()
 
-  const { clientIdInput, apiKeyInput } = credentialInputs();
-  fireEvent.change(clientIdInput, { target: { value: "demo-client" } });
-  fireEvent.change(apiKeyInput, { target: { value: "demo-secret" } });
+  const { clientIdInput, apiKeyInput } = credentialInputs()
+  fireEvent.change(clientIdInput, { target: { value: 'demo-client' } })
+  fireEvent.change(apiKeyInput, { target: { value: 'demo-secret' } })
 
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(onClose).toHaveBeenCalledOnce();
-  expect(clientIdInput).toHaveValue("");
-  expect(apiKeyInput).toHaveValue("");
-});
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(clientIdInput).toHaveValue('')
+  expect(apiKeyInput).toHaveValue('')
+})
