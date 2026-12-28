@@ -37,9 +37,6 @@
     }
   },
   "loops": {
-    "subagent": {
-      "class_path": "deeptutor.capabilities.subagent.capability:SubagentCapability"
-    },
     "explore_context": {
       "class_path": "deeptutor.capabilities.explore_context.capability:ExploreContextCapability"
     },
@@ -110,10 +107,6 @@
     "workspace_export": {
       "class_path": "deeptutor.tools.workspace:WorkspaceExportTool",
       "order": 36
-    },
-    "consult_subagent": {
-      "class_path": "deeptutor.capabilities.subagent.tools:ConsultSubagentTool",
-      "order": 79
     },
     "inspect_setup": {
       "class_path": "deeptutor.capabilities.setup.tools:InspectSetupTool",

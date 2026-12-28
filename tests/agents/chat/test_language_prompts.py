@@ -164,6 +164,5 @@ def test_agentic_chat_trace_labels_localized_in_zh() -> None:
     assert zh_pipeline._t("labels.exploring", default="Exploring") == "探索"
     assert zh_pipeline._t("labels.tool_call", default="Tool call") == "调用工具"
     assert zh_pipeline._t("labels.retrieve", default="Retrieve") == "检索"
-    assert zh_pipeline._t("labels.consult_subagent", default="Consult agent") == "咨询智能体"
     assert zh_pipeline._t("labels.final_response", default="Final response") == "生成回答"
     assert en_pipeline._t("labels.exploring", default="Exploring") != "探索"

@@ -74,6 +74,8 @@ def _flow(answer, disciplines=("math", "engineering")):
      "Some of the student's own material was not searched, and asking again this turn will not reach it."),
     ("Textbook routing completed without a selected knowledge base.",
      "No reference books were searched."),
+    ("shared_libraries_unreadable",
+     "Shared materials could not be read right now; the student's own materials were still searched."),
     ("Web supplement failed: deadline; KB outcome and candidates retained.",
      "A web search did not finish."),
 ])
@@ -127,6 +129,16 @@ def test_an_unread_file_is_not_said_to_have_been_given_whole(missed):
 def test_one_limit_is_told_once_whichever_searches_report_it():
     assert len(search_limits([PART_FAILED, "部分检索不可用:search_failed",
                               "Student files not read yet: 2.", "Student files not read yet: 1."])) == 2
+
+
+def test_unreadable_shared_materials_replace_the_unselected_textbook_notice():
+    limits = search_limits([
+        "shared_libraries_unreadable",
+        "Textbook routing completed without a selected knowledge base.",
+    ])
+    assert limits == [
+        "Shared materials could not be read right now; the student's own materials were still searched."
+    ]
 
 
 def test_what_is_left_of_the_students_own_material_is_told_once_and_without_places():

@@ -38,6 +38,7 @@ class TurnLifecycle:
         turn_engine: Any | None = None,
         explanation_history_factory: Callable | None = None,
         composition_providers: TurnCompositionProviders | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         from deeptutor.services.session import get_session_store
 
@@ -45,6 +46,7 @@ class TurnLifecycle:
         self.coordinator = coordinator
         self.owner_id = owner_id
         self._explanation_history_factory = explanation_history_factory
+        self._clock = clock
         if turn_engine is None:
             from deeptutor.runtime.turn_engine import get_turn_engine
 
@@ -112,6 +114,9 @@ class TurnLifecycle:
         cleanup_tasks = [e.cleanup_task for e in executions if e.cleanup_task is not None]
         if cleanup_tasks:
             await asyncio.gather(*cleanup_tasks, return_exceptions=True)
+        late_save_tasks = [e.late_save_task for e in executions if e.late_save_task is not None]
+        if late_save_tasks:
+            await asyncio.gather(*late_save_tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
 
