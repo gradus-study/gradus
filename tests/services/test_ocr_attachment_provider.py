@@ -122,6 +122,16 @@ async def finish(service, key="request-1", scope="opaque-scope"):
             await asyncio.sleep(0)
 
 
+class _ShutilWith:
+    """The provider's shutil with some functions replaced; the module itself stays untouched."""
+
+    def __init__(self, **replaced):
+        self._replaced = replaced
+
+    def __getattr__(self, name):
+        return self._replaced.get(name) or getattr(shutil, name)
+
+
 async def wait_for_calls(transport, count):
     async with asyncio.timeout(10):
         while True:
@@ -370,9 +380,16 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     try:
         for service in services:
             await service.submit(item)
-        await wait_for_calls(transport, ocr_provider.MAX_CONCURRENT_JOBS)
-        for service in services:
-            await service.get(item.request_id, billing_context=item.billing_context)
+        async with asyncio.timeout(HANG_GUARD_S):
+            while True:
+                with transport.calls_lock:
+                    if len(transport.calls) >= ocr_provider.MAX_CONCURRENT_JOBS:
+                        break
+                    transport.calls_changed.clear()
+                # Polling the status of waiting jobs while they start must not queue them again.
+                for service in services:
+                    await service.get(item.request_id, billing_context=item.billing_context)
+                await asyncio.to_thread(transport.calls_changed.wait, HANG_GUARD_S)
         assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
         states = [
             (await service.get(item.request_id, billing_context=item.billing_context)).state
@@ -534,7 +551,7 @@ async def test_a_full_disk_costs_nothing_and_the_student_can_retry(tmp_path, mon
         copy(source, target, *args)
 
     with monkeypatch.context() as disk:
-        disk.setattr(shutil, "copyfileobj", full)
+        disk.setattr(ocr_provider, "shutil", _ShutilWith(copyfileobj=full))
         await service.submit(request(pdf(1)))
         task = await finish(service)
     assert task.state == "failed" and task.failure.retryable
@@ -562,7 +579,7 @@ async def test_no_large_file_is_written_after_the_payment(tmp_path, monkeypatch)
             order.append(("paid", spending()))
             return super().run_job(pdfs, **kwargs)
 
-    monkeypatch.setattr(shutil, "copyfileobj", recorded)
+    monkeypatch.setattr(ocr_provider, "shutil", _ShutilWith(copyfileobj=recorded))
     service = provider(tmp_path, Paid())
     await service.submit(request(pdf(1)))
     task = await finish(service)
