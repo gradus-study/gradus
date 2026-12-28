@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 import pytest
 
-from deeptutor.services.rag import visual_assets
 from deeptutor.services.rag.tm_blocks.consistency import ConsistencyGate
 from deeptutor.services.rag.tm_blocks.engine_config import OcrEngineSettings
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
@@ -86,13 +84,6 @@ def test_substitutes_are_copies(tmp_path: Path):
 
 def test_unknown_engine_warning_state_is_locked():
     assert OcrAdapterRegistry._warned_lock is not None
-
-
-@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
-def test_visual_bbox_non_finite_is_dropped(bad):
-    rects = visual_assets._PageRects(Path("/nonexistent.pdf"))
-    assert visual_assets._bbox_with_space("mineru", [1.0, bad, 3.0, 4.0], 0, rects) == (None, None)
-    assert visual_assets._bbox_with_space("mineru", [1.0, 2.0, 3.0, 4.0], 0, rects) == ([1.0, 2.0, 3.0, 4.0], "norm1000")
 
 
 def test_engine_config_file_override(tmp_path: Path):

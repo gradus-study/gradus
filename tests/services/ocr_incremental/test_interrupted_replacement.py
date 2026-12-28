@@ -14,11 +14,11 @@ from deeptutor.services.ocr_incremental import engines as eng
 from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import runner as runner_mod
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.review import ReviewStore
+from tests._support.clock import SimClock
 
-from .test_replacement_and_retries import FakeOps, job_for, kb, steps_with
 from .test_incremental_runner import FakeEngine, make_pdf, noop_steps, qfile, sha
+from .test_replacement_and_retries import FakeOps, job_for, kb, steps_with
 
 
 def _gap_book(tmp_path, store):

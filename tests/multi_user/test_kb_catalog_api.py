@@ -137,9 +137,6 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
     )
 
     ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
-    IndexPageLengths.reset_for_tests()
     state_dir = ocr_service.default_state_dir()
 
     accounts = {"admin": seed_user("admin", role="admin")}
@@ -300,9 +297,6 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
         tmp=Path(mu_isolated_root),
     )
     ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
-    IndexPageLengths.reset_for_tests()
 
 
 async def get(catalog, user, **params):
