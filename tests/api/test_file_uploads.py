@@ -8,7 +8,7 @@ import errno
 import hashlib
 import os
 from pathlib import Path
-import time
+from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI, Header
 import httpx
@@ -19,6 +19,34 @@ from deeptutor.api.routers import uploads
 from deeptutor.services.session import unsent_uploads
 from deeptutor.services.session.unsent_uploads import MB, UnsentUploads, UploadRefused
 from deeptutor.utils.file_types import FileTypeRouter
+
+NOW = 1_700_000_000.0
+
+
+def _fake_upload_clock(monkeypatch, *, timeout: bool = False):
+    clock = SimpleNamespace(now=0.0)
+
+    class TestTimeout:
+        async def __aenter__(self):
+            if timeout:
+                raise TimeoutError
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(
+        unsent_uploads,
+        "asyncio",
+        SimpleNamespace(
+            **{
+                **vars(asyncio),
+                "get_running_loop": lambda: SimpleNamespace(time=lambda: clock.now),
+                "timeout": lambda _seconds: TestTimeout(),
+            }
+        ),
+    )
+    return clock
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +95,8 @@ async def _receive(uploads_: UnsentUploads, *pieces: bytes, name="a.pdf", announ
 
 
 @pytest.mark.asyncio
-async def test_a_file_comes_back_as_it_was_sent_until_it_is_removed(client):
+async def test_a_file_comes_back_as_it_was_sent_until_it_is_removed(client, monkeypatch):
+    monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: NOW))
     body = os.urandom(3 * MB + 17)
     answer = await client.post(
         "/files/uploads",
@@ -82,7 +111,7 @@ async def test_a_file_comes_back_as_it_was_sent_until_it_is_removed(client):
         "application/pdf",
         len(body),
     )
-    assert upload["expires_at"] == pytest.approx(time.time() + 24 * 3600, abs=60)
+    assert upload["expires_at"] == NOW + 24 * 3600
 
     url = f"/files/uploads/{upload['upload_id']}"
     assert (await client.get(url)).json() == upload
@@ -258,25 +287,25 @@ async def test_a_broken_upload_leaves_nothing(monkeypatch):
         yield bytes(2 * MB)
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(unsent_uploads, "IDLE_SECONDS", 0.05)
+    _fake_upload_clock(monkeypatch, timeout=True)
     with pytest.raises(UploadRefused) as idle:
         await store.receive(stalls(), filename="a.pdf")
     assert idle.value.code == "upload_invalid"
 
-    async def crawls():
-        while True:
-            await asyncio.sleep(0.01)
-            yield b"x"
+    clock = _fake_upload_clock(monkeypatch)
 
-    monkeypatch.setattr(unsent_uploads, "SLOW_WINDOW_SECONDS", 0.05)
+    async def crawls():
+        yield b"x"
+        clock.now = unsent_uploads.SLOW_WINDOW_SECONDS
+        yield b"x"
+
     with pytest.raises(UploadRefused) as slow:
         await store.receive(crawls(), filename="a.pdf")
     assert slow.value.code == "upload_invalid"
 
-    monkeypatch.setattr(unsent_uploads, "IDLE_SECONDS", 60)
     running = asyncio.create_task(store.receive(stalls(), filename="a.pdf"))
     while not any(name.endswith(".part") for name in _left()):
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
@@ -358,6 +387,7 @@ async def test_a_full_disk_is_a_refusal_and_leaves_nothing(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_what_expired_or_died_is_swept_for_every_account(monkeypatch):
+    monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: NOW))
     for account in ("student", "admin-a"):
         with account_context(account):
             store = UnsentUploads.of_account()
@@ -372,7 +402,7 @@ async def test_what_expired_or_died_is_swept_for_every_account(monkeypatch):
             path.write_bytes(b"{}")
         record = store._directory / f"{old.upload_id}.json"
         record.write_text(record.read_text().replace(str(old.expires_at), "1.0"))
-        past = time.time() - unsent_uploads.DEAD_PART_SECONDS - 1
+        past = NOW - unsent_uploads.DEAD_PART_SECONDS - 1
         os.utime(dead, (past, past))
     # A deleted account keeps its directory, so its files must go too.
     from deeptutor.multi_user import identity
@@ -387,9 +417,10 @@ async def test_what_expired_or_died_is_swept_for_every_account(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_expired_upload_is_gone_before_the_sweep(client, monkeypatch):
+    monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: NOW))
     upload = (await client.post("/files/uploads?filename=a.txt", content=b"x")).json()
-    later = time.time() + unsent_uploads.KEEP_SECONDS + 1
-    monkeypatch.setattr(unsent_uploads.time, "time", lambda: later)
+    later = NOW + unsent_uploads.KEEP_SECONDS + 1
+    monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: later))
     assert (await client.get(f"/files/uploads/{upload['upload_id']}")).status_code == 404
 
 

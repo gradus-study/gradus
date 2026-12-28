@@ -7,7 +7,7 @@ import base64
 import gzip
 import json
 from pathlib import Path
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,13 +23,18 @@ from deeptutor.services.codebuddy_credentials import (
 )
 
 
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(codebuddy_credentials, "time", SimpleNamespace(time=lambda: 1_999_996_400))
+
+
 def _write_auth_file(tmp_path: Path, monkeypatch, **auth_overrides) -> Path:
     auth = {
         "accessToken": "access-token",
         "refreshToken": "refresh-token",
         "tokenType": "Bearer",
-        "expiresAt": int((time.time() + 3600) * 1000),
-        "refreshExpiresAt": int((time.time() + 30 * 24 * 3600) * 1000),
+        "expiresAt": 2_000_000_000_000,
+        "refreshExpiresAt": 2_002_592_000_000,
         "domain": "www.codebuddy.cn",
     }
     auth.update(auth_overrides)
@@ -43,7 +48,7 @@ def _write_auth_file(tmp_path: Path, monkeypatch, **auth_overrides) -> Path:
 
 
 def test_load_credentials_parses_session(tmp_path, monkeypatch) -> None:
-    expires_at_ms = int((time.time() + 3600) * 1000)
+    expires_at_ms = 2_000_000_000_000
     _write_auth_file(tmp_path, monkeypatch, expiresAt=expires_at_ms)
 
     credentials = load_credentials()
@@ -98,7 +103,7 @@ def test_expired_session_without_refresh_token_is_reported(tmp_path, monkeypatch
         tmp_path,
         monkeypatch,
         refreshToken="",
-        expiresAt=int((time.time() - 60) * 1000),
+        expiresAt=1,
     )
 
     credentials = load_credentials()

@@ -54,7 +54,7 @@ class Conversation:
             # The stream is opened after the start returns.
             async with asyncio.timeout(10):
                 while not client.calls:
-                    await asyncio.sleep(0.01)
+                    await asyncio.sleep(0)
         return turn_id
 
     async def academic(self, *script: Any) -> tuple[Any, str]:
@@ -216,7 +216,7 @@ async def test_teaching_keeps_the_conversation_after_a_stopped_turn(talk: Conver
     assert await talk.turns.runtime.cancel_turn(turn_id)
     async with asyncio.timeout(10):
         while await talk.status(turn_id) != "cancelled":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     assert SAVED in json.dumps(await talk.record())
     assert EARLIER in await talk.teaching_sees()
 

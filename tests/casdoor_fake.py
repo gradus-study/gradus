@@ -29,7 +29,10 @@ def _published_libraries(root):
     Casdoor keeps answering when a catalog holds an entry that the server refuses.
     """
     catalog = root / "kb_config.json"
-    config = json.loads(catalog.read_text(encoding="utf-8")) if catalog.is_file() else {}
+    try:
+        config = json.loads(catalog.read_text(encoding="utf-8")) if catalog.is_file() else {}
+    except (OSError, ValueError):
+        config = {}
     rows = {
         name: entry
         for name, entry in config.get("knowledge_bases", {}).items()
@@ -198,8 +201,9 @@ def install(monkeypatch):
         else:
             body = json.loads(request.content)
             data = (
-                [remote.enforce(body)] if operation == "enforce"
-                else [[remote.enforce(row) for row in body]]
+                [remote.enforce(body, request.url.params.get("modelId", ""))]
+                if operation == "enforce"
+                else [[remote.enforce(row, request.url.params.get("modelId", "")) for row in body]]
             )
         return httpx.Response(200, json={"status": "ok", "data": data})
 

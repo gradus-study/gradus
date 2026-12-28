@@ -9,11 +9,11 @@ import hmac
 import json
 import math
 from pathlib import Path
-import time
 
 import pytest
 
 from deeptutor.access.account import reset_current_user, set_current_user
+from deeptutor.adapters.tm_service import capability
 from deeptutor.adapters.tm_service.capability import build_turn_request
 from deeptutor.adapters.tm_service.retrieval_grant import (
     GrantError,
@@ -152,12 +152,20 @@ def test_configured_adapter_issues_a_verifiable_turn_grant(monkeypatch) -> None:
     monkeypatch.setenv("TM_SERVICE_TURN_TIMEOUT_SECONDS", "10")
     monkeypatch.setattr(workspace_context, "current_workspace_id", lambda: "ws_a")
     token = set_current_user(_user())
-    before = math.ceil(time.time())
+
+    def fixed_clock():
+        return NOW
+
+    issuer_type = capability.TurnGrantIssuer
+    monkeypatch.setattr(
+        capability,
+        "TurnGrantIssuer",
+        lambda settings, service: issuer_type(settings, service, clock=fixed_clock),
+    )
     try:
         payload = build_turn_request(_context(), [])
     finally:
         reset_current_user(token)
-    after = math.ceil(time.time())
 
     grant = RetrievalGrantVerifier(SYNTHETIC_RETRIEVAL_SECRET).verify(payload["retrieval_grant"])
     assert payload["workspace"] == "ws_a"
@@ -165,7 +173,7 @@ def test_configured_adapter_issues_a_verifiable_turn_grant(monkeypatch) -> None:
     assert grant.workspace == "ws_a"
     assert grant.kb_names == ("calculus",)
     assert grant.turn_id == "turn-grant"
-    assert before + 70 <= grant.exp <= after + 70
+    assert grant.exp == NOW + 70
 
 
 def test_learning_turn_ignores_client_knowledge_bases_for_body_and_grant(monkeypatch) -> None:

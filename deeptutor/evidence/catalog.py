@@ -357,6 +357,26 @@ def book_info(kb: str, document_key: str) -> BookInfo | None:
     )
 
 
+def library_documents(kb: str) -> tuple[str, ...] | None:
+    """Return current document keys for a visible library.
+
+    Args:
+        kb: Knowledge-base identifier returned by the catalog.
+
+    Returns:
+        Document keys when the current account can read the library, including
+        an empty tuple for a visible library with no documents. ``None`` means
+        the library is missing or not visible.
+
+    Raises:
+        AccessError: The permission service is temporarily unavailable.
+    """
+    knowledge_base = str(kb or "").strip()
+    if not knowledge_base or _visible_resource(knowledge_base) is None:
+        return None
+    return _document_keys(knowledge_base)
+
+
 def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
     """Read bounded text from one document visible to the current account.
 
@@ -501,6 +521,7 @@ __all__ = [
     "VisualSource",
     "book_info",
     "document_text",
+    "library_documents",
     "list_books",
     "list_libraries",
     "rag_search",
