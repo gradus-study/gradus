@@ -65,15 +65,6 @@ def normalize_provider_name(name: Optional[str] = None) -> str:
     return candidate if candidate in KNOWN_PROVIDERS else DEFAULT_PROVIDER
 
 
-def provider_uses_embedding_versions(provider: Optional[str]) -> bool:
-    """Whether this provider's index versions are keyed by embedding signature.
-
-    Surviving providers own their index identity and do not select versions
-    using the globally active embedding profile.
-    """
-    return False
-
-
 def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> bool:
     """Return True when a version-list entry belongs to ``provider``."""
     resolved = normalize_provider_name(provider)
@@ -259,7 +250,6 @@ __all__ = [
     "list_pipelines",
     "normalize_provider_name",
     "provider_failure_summary",
-    "provider_uses_embedding_versions",
     "version_has_provider_output",
     "version_matches_provider",
 ]

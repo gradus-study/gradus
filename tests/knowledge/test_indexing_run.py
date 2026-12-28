@@ -20,7 +20,6 @@ from deeptutor.services.rag.index_versioning import (
     EmbeddingSignature,
     list_kb_versions,
     resolve_storage_dir_for_rebuild,
-    write_version_meta,
 )
 
 
@@ -111,7 +110,10 @@ def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_p
 
     seed_ready_fts(old)
     (old / ".building.json").unlink()
-    write_version_meta(tmp_path, signature, old)
+    (old / "meta.json").write_text(
+        json.dumps({"signature": signature.hash(), "version": old.name}),
+        encoding="utf-8",
+    )
     candidate = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 

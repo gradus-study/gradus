@@ -140,7 +140,6 @@
 - `web/locales` 里的 “Question Generated”、“Research Report”。
 - `deeptutor/services/session/` 的 `_extract_persist_user_message`、`_extract_regenerate_flag`，选段函数的 `scope == "conversation"` 分支。
 - 接口层 1 MiB 的回答截断，前面已按 16 KB 截过。
-- 重建入口“已有索引就跳过”的分支（`provider_uses_embedding_versions` 永远返回否）。
 - `turns/lifecycle.py` 的 `subscribe_turn`、`subscribe_session`：页面走应用服务，只剩测试在用。删之前先把这些测试改到应用服务，`executor.py` 里提到它们的注释一起改。
 - `ConversationCleanup.abandon_turn_cards`。
 - 重新回答时：书籍引用照收照存，执行时总当作空的；算出的语言随后又被重算一遍。

@@ -9,8 +9,8 @@
 
 ## 汇总
 
-- 逻辑提示词资产：**64**，由运行时清单逐项校验（README 不算提示词）。
-- 物理文件：**45**（对话规划器的 wiki 有 20 个处境页与 8 个技法页；README 与版本元数据不计）。
+- 逻辑提示词资产：**58**，由运行时清单逐项校验（README 不算提示词）。
+- 物理文件：**43**（对话规划器的 wiki 有 20 个处境页与 8 个技法页；README 与版本元数据不计）。
 - 版本规则：每个资产声明版本——`.md` 首行（或节首）`<!-- version: N -->`，`.json` 记在
   `_versions.json` 版本映射里；模型可见文本变更必须递增版本。
   `tests/fixtures/prompt_golden/VERSIONS.lock.json` 锁定「版本 ↔ 内容哈希」，由
@@ -68,22 +68,6 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 | `practice/kind_choice` | `plugin/runtime/prompts/practice.md#kind_choice` | Responses 工具规划与写作衔接 | — |
 | `practice/requirements` | `plugin/runtime/prompts/practice.md#requirements` | Responses 工具规划与写作衔接 | — |
 | `practice/writer_note` | `plugin/runtime/prompts/practice.md#writer_note` | Responses 工具规划与写作衔接 | — |
-
-## conversation_context（5）
-
-| 名字 | 位置 | 用途 | 占位符 |
-|---|---|---|---|
-| `conversation_context/context_empty` | `plugin/runtime/prompts/conversation_context.md#context_empty` | Responses 工具规划与写作衔接 | — |
-| `conversation_context/context_header` | `plugin/runtime/prompts/conversation_context.md#context_header` | Responses 工具规划与写作衔接 | — |
-| `conversation_context/context_student_line` | `plugin/runtime/prompts/conversation_context.md#context_student_line` | Responses 工具规划与写作衔接 | — |
-| `conversation_context/context_teacher_line` | `plugin/runtime/prompts/conversation_context.md#context_teacher_line` | Responses 工具规划与写作衔接 | — |
-| `conversation_context/summary_prefix` | `plugin/runtime/prompts/conversation_context.md#summary_prefix` | Responses 工具规划与写作衔接 | — |
-
-## turn_boundary（1）
-
-| 名字 | 位置 | 用途 | 占位符 |
-|---|---|---|---|
-| `turn_boundary/jev_questions.json` | `plugin/runtime/prompts/turn_boundary/jev_questions.json` | Responses 工具规划与写作衔接 | — |
 
 ## student_information（1）
 
