@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createConversationReducer, type Action } from "../../core/turn/conversation-reducer";
-import { ensureSelectedSession, initialState } from "../../core/turn/conversation-state";
+import {
+  createSessionEntry,
+  ensureSelectedSession,
+  initialState,
+  type ProviderState,
+} from "../../core/turn/conversation-state";
 import { createMessageList, type Message, type Part } from "../../core/turn/messages";
 import type { StreamEvent } from "../../core/turn/protocol";
 import { hydrateMessages } from "../../core/turn/saved-conversation";
@@ -107,6 +112,33 @@ test("draws a question and its answer through a turn", () => {
   assert.deepEqual(states(), [["student", "sent"], ["tutor", "done"]]);
   assert.equal(at.drawn[2].text, "And then?");
   assert.equal(at.drawn[3].text, "Let me look. Then this.");
+});
+
+test("records the reason a reply ended for the live announcement", () => {
+  for (const [status, problem, expected] of [
+    ["completed", undefined, "completed"],
+    ["failed", undefined, "failed"],
+    ["cancelled", undefined, "stopped"],
+    ["failed", "connectionLost", "interrupted"],
+  ] as const) {
+    const at = page(...whyAndSo());
+    at.ask("And then?");
+    at.end(status);
+    if (problem) {
+      const reduce = createConversationReducer({ responseLanguage: () => "en" });
+      let state: ProviderState = {
+        ...initialState,
+        selectedKey: "s1",
+        sessions: { s1: createSessionEntry("s1", "en") },
+      };
+      state = reduce(state, {
+        type: "STREAM_END", key: "s1", status, problem, turnId: "t1",
+      }) as ProviderState;
+      assert.equal(ensureSelectedSession(state, () => "en").lastTurnOutcome, expected);
+    } else {
+      assert.equal(at.session.lastTurnOutcome, expected);
+    }
+  }
 });
 
 test("keeps the object of every message that has not changed", () => {

@@ -51,13 +51,13 @@ describe("ChatWorkspace persistent session switching", () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
     });
     await settle();
-    expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument());
 
     // The server saves the draft as s1, and the address follows.
     await admit("t1", "s1");
     await waitFor(() => expect(window.location.pathname).toBe("/chat/s1"));
     expect(chat.state.sessionId).toBe("s1");
-    expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument());
     expect(announcement()).toHaveTextContent("Generating…");
 
     saveSession("s1", [saved(1, "user", "Why?"), saved(2, "assistant", "Because.", 1)]);
@@ -69,6 +69,38 @@ describe("ChatWorkspace persistent session switching", () => {
     await waitFor(() => expect(chat.state.sessionId).toBeNull());
     expect(screen.queryByRole("button", { name: "Compose" })).toBeNull();
     expect(announcement()).toHaveTextContent("");
+  });
+
+  it.each([
+    ["failed", "Reply failed"],
+    ["cancelled", "Reply stopped"],
+  ] as const)("announces a %s reply state", async (status, announcementText) => {
+    await openChat();
+    await sendFrom(screen.getByRole("textbox"), "Why?");
+    await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
+    await streamed("t1", "done", { status });
+    await waitFor(() => expect(announcement()).toHaveTextContent(announcementText));
+  });
+
+  it("opens a saved conversation containing a visual without displayable content", async () => {
+    saveSession("visual-only", [
+      saved(1, "user", "Show the chart"),
+      saved(2, "assistant", "The chart was unavailable.", 1, {
+        events: [{
+          type: "result",
+          source: "visualize",
+          stage: "",
+          content: "",
+          metadata: { render_type: "chartjs" },
+          timestamp: 1,
+          session_id: "visual-only",
+          turn_id: "t1",
+          seq: 1,
+        }],
+      }),
+    ]);
+    await openChat("visual-only");
+    expect(await screen.findByText("The chart was unavailable.")).toBeInTheDocument();
   });
 
   it("restores the configured subagent budget and rotates the welcome greeting when switching conversations", async () => {

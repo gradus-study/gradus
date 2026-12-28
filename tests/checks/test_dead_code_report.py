@@ -40,7 +40,7 @@ def test_the_dependency_config_declares_every_module_and_keeps_the_projects_exce
         "-r ../core.txt\nfastapi>=0.100\n", encoding="utf-8"
     )
     (tmp_path / "pyproject.toml").write_text(
-        '[tool.deeptutor.optional-dependencies]\nguard = ["fastapi-guard>=8"]\ndev = ["pytest>=9"]\n'
+        '[tool.deeptutor.optional-dependencies]\ncli = ["rich>=13"]\ndev = ["pytest>=9"]\n'
         'server = ["deeptutor-server=={version}"]\n'
         '[tool.deptry]\nknown_first_party = ["deeptutor"]\n'
         '[tool.deptry.per_rule_ignores]\nDEP002 = ["tzdata"]\n',
@@ -50,9 +50,9 @@ def test_the_dependency_config_declares_every_module_and_keeps_the_projects_exce
     config = tomllib.loads(dead_code_report.deptry_config(tmp_path))
 
     assert config["project"]["dependencies"] == [
-        "fastapi-guard>=8",
         "fastapi>=0.100",
         "httpx>=0.27",
+        "rich>=13",
     ]
     assert config["tool"]["deptry"]["per_rule_ignores"] == {"DEP002": ["tzdata"]}
 

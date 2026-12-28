@@ -1882,7 +1882,6 @@ def test_clean_user_stamp_rechecks_after_the_read_transaction(world, monkeypatch
 def test_v3_move_vocabulary_controls_real_ingest(world):
     from deeptutor.learning.move_vocab import MoveVocabulary
 
-    MoveVocabulary.reset_cache()
     assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v3.json"
     vocab = MoveVocabulary.vocabulary()
     assert vocab

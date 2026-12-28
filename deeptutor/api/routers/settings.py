@@ -333,17 +333,6 @@ class CodexReasoningEffortUpdate(BaseModel):
     reasoning_effort: str | None = None
 
 
-class FetchModelsPayload(BaseModel):
-    binding: str = ""
-    base_url: str = ""
-    api_key: Optional[str] = None
-    profile_id: Optional[str] = None
-    # Which LLM-shaped service the profile lives in (for resolving a masked key).
-    service: Literal["llm", "task"] = "llm"
-    # The profile's API format; decides whether /models takes Anthropic headers.
-    api_format: Optional[str] = None
-
-
 class ModelCapabilitiesQuery(BaseModel):
     binding: str = ""
     model: str = ""
@@ -1390,74 +1379,6 @@ async def test_provider_connection(payload: ProviderProbePayload):
     return await probe_provider(
         payload.binding, payload.base_url, key, payload.api_format, headers, payload.api_version
     )
-
-
-@router.post("/fetch-models")
-async def fetch_models_from_provider(payload: FetchModelsPayload):
-    """List selectable model IDs using the provider's own authentication.
-
-    Thin HTTP surface over ``factory.fetch_models`` so the settings UI can
-    populate a model picker. Copilot uses the caller's owner-private CLI login,
-    not the profile's API key or base URL.
-    """
-    _require_settings_admin()
-    from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
-    from deeptutor.services.provider_registry import canonical_provider_name
-
-    base_url = (payload.base_url or "").strip()
-    binding = (payload.binding or "").strip().lower() or "openai"
-    canonical = canonical_provider_name(binding)
-    is_copilot = canonical == "github_copilot"
-    if not base_url and canonical not in {"codebuddy", "claude_code"} and not is_copilot:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="base_url is required for this provider.",
-        )
-
-    api_key = payload.api_key
-    api_format = (payload.api_format or "").strip().lower()
-    if is_copilot:
-        base_url, api_key, api_format = "", None, "auto"
-    elif payload.profile_id and (api_key == CATALOG_SECRET_MASK or not api_format):
-        service = get_model_catalog_service().load().get("services", {}).get(payload.service, {})
-        profile = next(
-            (item for item in service.get("profiles", []) if item.get("id") == payload.profile_id),
-            None,
-        )
-        if api_key == CATALOG_SECRET_MASK:
-            api_key = profile.get("api_key") if profile else None
-        if not api_format and profile:
-            api_format = str(profile.get("api_format") or "")
-
-    if canonical == "claude_code":
-        from deeptutor.services.llm.provider_core.claude_code_provider import (
-            fetch_claude_code_catalog,
-        )
-
-        return {"models": await fetch_claude_code_catalog()}
-
-    try:
-        model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")
-    except Exception as exc:  # noqa: BLE001 — surface any provider error as 502
-        if is_copilot:
-            # OAuth exceptions can contain credential-bearing URLs or responses.
-            # Never echo or log their raw text at this public HTTP boundary.
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Could not list GitHub Copilot models. "
-                    "Ask your Gradus administrator to configure GitHub Copilot access "
-                    "for this account, "
-                    "then retry. If already logged in, check Copilot access and connectivity."
-                ),
-            ) from None
-        logger.exception("Failed to fetch models from %s", base_url)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Provider request failed: {exc}",
-        ) from exc
-
-    return {"models": [{"id": model_id, "name": model_id} for model_id in model_ids]}
 
 
 @router.post("/model-capabilities")

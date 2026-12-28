@@ -107,7 +107,6 @@ def test_personal_catalog_is_the_users_own_file_not_the_shared_one(as_user, mu_i
 
 
 def test_signed_in_user_sees_their_own_codex_models(as_user, monkeypatch, no_grants):
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
 
     with as_user("u_alice"):
@@ -130,7 +129,6 @@ def test_mismatched_codex_profile_is_not_exposed_as_a_personal_model(
     monkeypatch,
     no_grants,
 ):
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
     monkeypatch.setattr(
         personal_models,
@@ -151,7 +149,6 @@ def test_mismatched_codex_profile_is_not_exposed_as_a_personal_model(
 
 
 def test_one_users_codex_is_invisible_to_another(as_user, monkeypatch, no_grants):
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
 
     with as_user("u_bob"):
@@ -164,7 +161,6 @@ def test_one_users_codex_is_invisible_to_another(as_user, monkeypatch, no_grants
 
 
 def test_two_users_connect_different_accounts_without_crossover(as_user, monkeypatch, no_grants):
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
     _sign_in_codex(as_user, "u_bob", "m-mini", "gpt-5.6-mini")
 
@@ -178,7 +174,6 @@ def test_administrator_never_sees_a_users_personal_sign_in(as_user, monkeypatch,
     """Two claims at once: the admin's own view is unchanged (it resolves
     straight from the catalog they manage), and asking for a user's grants
     does not surface that user's personal login."""
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
 
     with as_user("root", role="admin"):
@@ -194,7 +189,6 @@ def test_granted_admin_models_and_personal_models_coexist(as_user, monkeypatch):
         "api_key": "synthetic-team-key",
         "models": [{"id": "m-team", "name": "Team model", "model": "gpt-4o"}],
     }
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([shared]))
     from deeptutor.multi_user import paths
     from tests.casdoor_fake import save_grant
 
@@ -236,7 +230,6 @@ def test_merge_is_a_no_op_without_a_personal_sign_in(as_user, monkeypatch, no_gr
 
 def test_options_do_not_create_a_catalog_file(as_user, monkeypatch, no_grants):
     """A user who never touched Codex must not get a settings file written."""
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     with as_user("u_alice"):
         catalog_path = personal_models.owner_catalog_service().path
         assert model_access.redacted_model_access()["llm"] == []

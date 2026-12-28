@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Stream Bus
 ==========
@@ -21,8 +22,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-import json
-from threading import Lock
 from typing import Any, AsyncIterator
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
@@ -47,19 +46,12 @@ class StreamBus:
         ] = []
         self._closed = False
         self._history: list[StreamEvent] = []
-        self._input_listeners: list[tuple[asyncio.Queue[str], asyncio.AbstractEventLoop]] = []
-        self._input_lock = Lock()
         # ``None`` keeps the full history (turn-scoped buses live and die with
         # one turn). Long-lived buses pass a bound so replay stays useful
         # without growing without limit.
         self._max_history = max_history
         self._assign_seq = assign_seq
         self._next_seq = 1
-
-    @property
-    def latest_seq(self) -> int:
-        """Largest sequence issued by this bus, or zero before its first event."""
-        return self._next_seq - 1 if self._assign_seq else 0
 
     @property
     def result_completion(self) -> bool | None:
@@ -342,79 +334,3 @@ class StreamBus:
                 metadata=metadata or {},
             )
         )
-
-    async def wait_for_input(
-        self,
-        prompt: str,
-        source: str = "",
-        stage: str = "",
-        timeout: float | None = None,
-    ) -> str:
-        """Pause capability execution and wait for user input from the frontend.
-
-        Returns the user's input, or an empty string if *timeout* seconds elapse
-        with no input (e.g. when running from a CLI that cannot send input).
-        Pass ``timeout=None`` (the default) to wait indefinitely for interactive
-        clients; pass a finite value for headless/CLI entry points.
-        """
-        input_queue: asyncio.Queue[str] = asyncio.Queue()
-        listener = (input_queue, asyncio.get_running_loop())
-        with self._input_lock:
-            self._input_listeners.append(listener)
-        try:
-            await self.emit(
-                StreamEvent(
-                    type=StreamEventType.WAIT_FOR_INPUT,
-                    source=source,
-                    stage=stage,
-                    content=prompt,
-                )
-            )
-            return await asyncio.wait_for(input_queue.get(), timeout=timeout)
-        except asyncio.TimeoutError:
-            return ""
-        finally:
-            with self._input_lock:
-                if listener in self._input_listeners:
-                    self._input_listeners.remove(listener)
-
-    def submit_input(self, content: str) -> None:
-        """Receive user input from the frontend/WS and deliver to waiters."""
-        with self._input_lock:
-            listeners = self._input_listeners[:]
-            self._input_listeners.clear()
-        for q, loop in listeners:
-            try:
-                if loop.is_running():
-                    loop.call_soon_threadsafe(q.put_nowait, content)
-                elif not loop.is_closed():
-                    q.put_nowait(content)
-            except RuntimeError:
-                continue
-
-    # ---- consumer adapters ----
-
-    @staticmethod
-    def event_to_json(event: StreamEvent) -> str:
-        """Serialize an event to a single-line JSON string (NDJSON)."""
-        return json.dumps(event.to_dict(), ensure_ascii=False)
-
-
-# ---- per-turn bus registry for user_input routing ----
-
-_bus_registry: dict[str, StreamBus] = {}
-
-
-def register_bus(turn_id: str, bus: StreamBus) -> None:
-    """Register a bus so ``user_input`` WS messages can find it."""
-    _bus_registry[turn_id] = bus
-
-
-def unregister_bus(turn_id: str) -> None:
-    """Remove a bus from the registry."""
-    _bus_registry.pop(turn_id, None)
-
-
-def get_bus(turn_id: str) -> StreamBus | None:
-    """Look up the active bus for *turn_id*."""
-    return _bus_registry.get(turn_id)

@@ -121,7 +121,6 @@ def test_visitor_reaches_nothing_else(visitor, admin_settings, method, path, bod
         ("POST", "/apply/provider", {"service": "llm", "profile": {"id": "llm-profile"}}),
         ("POST", "/apply/registry", {"kind": "model", "delete": True}),
         ("POST", "/tour/complete", {"catalog": {"version": 1}}),
-        ("POST", "/fetch-models", {"base_url": "http://x.example/v1"}),
         ("GET", "/network", None),
         ("PUT", "/network", {"backend_port": 8101, "frontend_port": 3882}),
         (

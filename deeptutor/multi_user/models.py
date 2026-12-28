@@ -89,10 +89,5 @@ class KnowledgeResource:
     read_only: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def physical_name(self) -> str:
-        return self.name
-
 
 LOCAL_ADMIN_ID = "local-admin"
-LOCAL_ADMIN_USERNAME = "local"
