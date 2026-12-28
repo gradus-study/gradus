@@ -2,7 +2,7 @@
 
 import { createRef, useEffect, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ComposerInput } from "@/components/chat/home/ComposerInput";
 import {
@@ -26,6 +26,7 @@ const signIn = (user: string | null) =>
   updateRecoveryPrincipal(user ? { enabled: true, authenticated: true, user_id: user } : null);
 const composerDraftStorageKey = (id: string | null) => accountStorageKey(id)!;
 beforeEach(() => signIn("x"));
+afterEach(() => vi.useRealTimers());
 
 function renderComposer(sessionId?: string, onSend = vi.fn()) {
   const view = render(
@@ -175,7 +176,10 @@ it("leaves the stored draft to other tabs when nothing here is unsaved", async (
   const key = composerDraftStorageKey("session-shared");
   renderComposer("session-shared");
   await readyComposer();
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  vi.useFakeTimers();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(400);
+  });
   window.localStorage.setItem(key, "typed in another tab");
   window.dispatchEvent(new Event("pagehide"));
   expect(window.localStorage.getItem(key)).toBe("typed in another tab");
@@ -183,7 +187,10 @@ it("leaves the stored draft to other tabs when nothing here is unsaved", async (
 
 describe("a draft that several tabs share", () => {
   const store = new ComposerDraftStore();
-  const wait = (ms: number) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
+  beforeEach(() => vi.useFakeTimers());
+  const wait = (ms: number) => act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
   let clear: () => void;
   function Draft({ id, text, caret = 0 }: { id: string; text: string; caret?: number }) {
     const [selection, setSelection] = useState({ anchor: caret, head: caret });

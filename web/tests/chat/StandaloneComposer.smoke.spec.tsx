@@ -10,6 +10,7 @@ import { cannotDecodePhotos, decoded, decodePhotos } from "../helpers/photo-deco
 
 initI18n("en");
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 vi.mock("next/dynamic", () => ({
   default: () => () => null,
 }));
@@ -103,7 +104,7 @@ class StubUploadRequest {
         filename: this.filename,
         mime_type: "application/octet-stream",
         size_bytes: 1,
-        expires_at: Date.now() / 1000 + 3600,
+        expires_at: NOW / 1000 + 3600,
       };
       this.onload?.();
       this.onloadend?.();
@@ -114,6 +115,8 @@ class StubUploadRequest {
 
 describe("StandaloneComposer smoke", () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     submitted.mockClear();
     invalidateClientCache("");
     cannotDecodePhotos();
@@ -147,6 +150,7 @@ describe("StandaloneComposer smoke", () => {
     });
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
