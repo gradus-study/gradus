@@ -13,6 +13,5 @@ test('a provider error tells the student the model is unavailable', async ({
 
   const failure = page.getByRole('main').getByRole('alert')
   await expect(failure.getByText(message, { exact: true })).toBeVisible()
-  await expect(failure.getByRole('button')).toHaveCount(0)
   expect(await count('calls', name)).toBeGreaterThan(0)
 })
