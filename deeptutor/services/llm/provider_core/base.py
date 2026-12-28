@@ -8,7 +8,6 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
-import json
 import re
 from typing import Any
 
@@ -27,24 +26,6 @@ class ToolCallRequest:
     provider_specific_fields: dict[str, Any] | None = None
     function_provider_specific_fields: dict[str, Any] | None = None
 
-    def to_openai_tool_call(self) -> dict[str, Any]:
-        """Serialize to an OpenAI-style tool_call payload."""
-        tool_call: dict[str, Any] = {
-            "id": self.id,
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "arguments": json.dumps(self.arguments, ensure_ascii=False),
-            },
-        }
-        if self.provider_specific_fields:
-            tool_call["provider_specific_fields"] = self.provider_specific_fields
-        if self.function_provider_specific_fields:
-            tool_call["function"]["provider_specific_fields"] = (
-                self.function_provider_specific_fields
-            )
-        return tool_call
-
 
 @dataclass
 class LLMResponse:
@@ -57,6 +38,7 @@ class LLMResponse:
     reasoning_content: str | None = None
     thinking_blocks: list[dict[str, Any]] | None = None
     provider_specific_fields: dict[str, Any] = field(default_factory=dict)
+
 
 @dataclass(frozen=True)
 class GenerationSettings:

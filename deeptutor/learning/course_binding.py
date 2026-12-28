@@ -400,8 +400,7 @@ class CourseTurnCoordinator:
                     source=plan.name_source,
                 )
                 name = suggested or name
-            # An upgrade proposal makes no JEV call of any kind: its discipline guess
-            # belongs to the dry run of scripts/course_upgrade.py only.
+            # No discipline is guessed here: it stays as the proposal suggested it.
             if (name and name != proposal.suggested_name) or (
                 discipline and discipline != proposal.suggested_discipline
             ):

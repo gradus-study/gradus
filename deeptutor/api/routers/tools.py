@@ -206,7 +206,7 @@ def _runtime_availability(name: str, *, coming_soon: bool = False) -> tuple[bool
         return False, "search_configuration_error"
     if config.provider == "none":
         return False, "search_provider_not_configured"
-    if config.unsupported_provider or config.deprecated_provider:
+    if config.unsupported_provider:
         return False, "search_provider_unsupported"
     if config.missing_credentials:
         return False, "search_provider_not_configured"

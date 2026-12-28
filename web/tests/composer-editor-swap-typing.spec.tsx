@@ -1,33 +1,24 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-
 import { createRef, useState } from "react";
 import userEvent from "@testing-library/user-event";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import type { ComposerInputHandle } from "@/components/chat/home/ComposerInput";
 import {
-  composerText,
+  ComposerInput,
+  type ComposerInputHandle,
+} from "@/components/chat/home/ComposerInput";
+import {
+  editorViewFor,
   composerSelection,
+  composerText,
   waitForComposerEditor,
 } from "./helpers/composer-editor";
+import MarkdownEditorImpl from "@/components/editor/MarkdownEditorImpl";
 
-let releaseEditor: () => void = () => undefined;
-let ComposerInput: typeof import("@/components/chat/home/ComposerInput").ComposerInput;
-const rangeRects = Object.getOwnPropertyDescriptor(
-  Range.prototype,
-  "getClientRects",
-);
-const rangeBounds = Object.getOwnPropertyDescriptor(
-  Range.prototype,
-  "getBoundingClientRect",
-);
+const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+const rangeBounds = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
 
 beforeAll(() => {
   Object.defineProperties(Range.prototype, {
@@ -37,32 +28,15 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  if (rangeRects)
-    Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
+  if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
   else Reflect.deleteProperty(Range.prototype, "getClientRects");
-  if (rangeBounds)
-    Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeBounds);
+  if (rangeBounds) Object.defineProperty(Range.prototype, "getBoundingClientRect", rangeBounds);
   else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
-});
-
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
-
-beforeEach(async () => {
-  vi.resetModules();
-  const editorModule = new Promise<void>((resolve) => {
-    releaseEditor = resolve;
-  });
-  vi.doMock("@/components/editor/MarkdownEditorImpl", async (importOriginal) => {
-    await editorModule;
-    return importOriginal();
-  });
-  ({ ComposerInput } = await import("@/components/chat/home/ComposerInput"));
 });
 
 function mountComposer() {
   const ref = createRef<ComposerInputHandle>();
+  const textareaRef = createRef<HTMLElement>();
   const onSend = vi.fn();
   const onInputChange = vi.fn();
   function Harness() {
@@ -71,7 +45,7 @@ function mountComposer() {
       <>
         <ComposerInput
           ref={ref}
-          textareaRef={createRef<HTMLElement>()}
+          textareaRef={textareaRef}
           autoFocus
           canSendEmpty={false}
           onSend={onSend}
@@ -101,80 +75,63 @@ function mountComposer() {
       </>
     );
   }
-  return { ...render(<Harness />), ref, onSend, onInputChange };
+  render(<Harness />);
+  return { ref, textareaRef, onSend, onInputChange };
 }
 
-it("preserves every typed character across the fallback-to-editor swap", async () => {
+it("server-renders a non-typable busy editor host before hydration", () => {
+  const markup = renderToString(
+    <MarkdownEditorImpl value="" onChange={vi.fn()} variant="composer" />,
+  );
+  expect(markup).toContain('aria-busy="true"');
+  expect(markup).not.toContain("contenteditable");
+  expect(markup).not.toContain('role="textbox"');
+});
+
+it("keeps every key typed immediately after opening the composer", async () => {
   const user = userEvent.setup();
-  const { ref, onSend, onInputChange } = mountComposer();
-
-  const fallback = screen.getByRole("textbox") as HTMLTextAreaElement;
-  expect(fallback).toBeInstanceOf(HTMLTextAreaElement);
-  await user.type(fallback, "ab");
-  expect(fallback.value).toBe("ab");
-  expect(ref.current?.getValue()).toBe("ab");
-  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-
-  fallback.focus();
-  expect(document.activeElement).toBe(fallback);
-  expect(fallback.selectionStart).toBe(2);
-
-  // user-event already wraps each key in act; wrapping it again in an outer act
-  // makes React warn that the environment does not support act when the editor
-  // finishes loading in the middle of the keys.
-  releaseEditor();
-  await user.keyboard("cd");
-  await waitForComposerEditor();
-  await user.keyboard("ef");
-
+  const { ref, textareaRef, onSend, onInputChange } = mountComposer();
   const editor = screen.getByRole("textbox");
-  await waitFor(() => {
-    expect(composerText(editor)).toBe("abcdef");
-    expect(ref.current?.getValue()).toBe("abcdef");
-  });
+
+  expect(editor).toHaveFocus();
+  expect(textareaRef.current).toBe(editor);
+  const keys = ["a", "b", "c", "d", "e", "f"];
+  for (const [index, key] of keys.entries()) {
+    await user.keyboard(key);
+    expect(composerText(editor)).toBe(keys.slice(0, index + 1).join(""));
+  }
+
+  expect(ref.current?.getValue()).toBe("abcdef");
+  expect(composerSelection(editor)?.head).toBe(6);
   expect(onInputChange).toHaveBeenLastCalledWith("abcdef");
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(document.activeElement).toBe(editor);
-  expect(composerSelection(editor)?.head).toBe(6);
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
 
-  fireEvent.keyDown(editor, { key: "Enter" });
+  await user.keyboard("{Enter}");
   expect(onSend).toHaveBeenCalledExactlyOnceWith("abcdef");
 });
 
-it("keeps the fallback through an active IME composition at the swap moment", async () => {
+it("accepts an IME composition immediately after the composer mounts", async () => {
   const user = userEvent.setup();
-  const { ref, onSend, onInputChange } = mountComposer();
+  const { ref, textareaRef, onSend, onInputChange } = mountComposer();
+  const editor = await waitForComposerEditor();
+  expect(textareaRef.current).toBe(editor);
+  await user.keyboard("ask ");
 
-  const fallback = screen.getByRole("textbox") as HTMLTextAreaElement;
-  await user.type(fallback, "ask ");
-  fireEvent.compositionStart(fallback);
-  fireEvent.input(fallback, {
-    target: { value: "ask hanzi" },
-    inputType: "insertCompositionText",
-    isComposing: true,
+  fireEvent.compositionStart(editor);
+  fireEvent.compositionUpdate(editor, { data: "汉字" });
+  fireEvent.compositionEnd(editor, { data: "汉字" });
+  const view = editorViewFor(editor);
+  if (!view) throw new Error("Composer editor was not mounted");
+  view.dispatch({
+    changes: { from: 4, insert: "汉字" },
+    selection: { anchor: 6 },
   });
-
-  await act(async () => {
-    releaseEditor();
-    await vi.dynamicImportSettled();
-  });
-  expect(screen.getByRole("textbox")).toBe(fallback);
-  expect(fallback.value).toBe("ask hanzi");
-  expect(ref.current?.getValue()).toBe("ask ");
-
-  fireEvent.compositionEnd(fallback, { data: "汉字" });
-  fireEvent.input(fallback, {
-    target: { value: "ask 汉字" },
-    inputType: "insertFromComposition",
-  });
-  await waitForComposerEditor();
   await user.keyboard("!");
 
-  const editor = screen.getByRole("textbox");
-  await waitFor(() => {
-    expect(composerText(editor)).toBe("ask 汉字!");
-    expect(ref.current?.getValue()).toBe("ask 汉字!");
-  });
+  expect(composerText(editor)).toBe("ask 汉字!");
+  expect(ref.current?.getValue()).toBe("ask 汉字!");
+  expect(composerSelection(editor)?.head).toBe("ask 汉字!".length);
   expect(onInputChange).toHaveBeenLastCalledWith("ask 汉字!");
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   expect(onSend).not.toHaveBeenCalled();

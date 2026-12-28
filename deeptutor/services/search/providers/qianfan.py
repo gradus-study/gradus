@@ -3,10 +3,8 @@
 
 API: https://qianfan.baidubce.com/v2/ai_search/web_search
 
-Registered as ``qianfan`` rather than ``baidu``: the retired ``baidu`` provider
-sits in ``DEPRECATED_SEARCH_PROVIDERS``, and reusing that key would keep this
-one out of the registry. The name is also the accurate one -- this is Qianfan's
-official search endpoint, not a scrape of baidu.com.
+Registered as ``qianfan``: this is Baidu Qianfan's official search endpoint,
+not a scrape of baidu.com.
 
 The response shape is where :class:`~deeptutor.services.search.types.Citation`
 got its ``web_anchor`` / ``icon`` / ``website`` fields, so rows map across

@@ -49,8 +49,7 @@ async function mount(
       />,
     );
   });
-  // The composer starts on a plain textarea and swaps in the editor when its chunk arrives. Arriving
-  // in the middle of a test, the swap leaves a moment with no text box at all.
+  // Wait for the editor's textbox to be available before exercising send.
   await waitForComposerEditor();
 
   const send = async (content: string) => {

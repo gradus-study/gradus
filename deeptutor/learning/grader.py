@@ -676,16 +676,6 @@ class Grader:
             counted=False,
         )
 
-    def _scoring_points(self, reference: str) -> list[str]:
-        """Split a reference into deterministic scoring points.
-
-        Numbered items win when present; otherwise sentences and lines are
-        used. A marker followed by a digit is not a marker, so ``3.14`` stays
-        inside its sentence.
-        """
-        points, _has_markers = self._split_scoring_points(reference)
-        return points
-
     def _split_scoring_points(self, reference: str) -> tuple[list[str], bool]:
         """The points and whether an explicit marker produced them."""
         text = self._REFERENCE_PREFIX.sub("", str(reference or "").strip()).strip()

@@ -8,20 +8,14 @@ This module manages the registration and retrieval of search providers.
 from typing import Type
 
 from deeptutor.services.config import (
-    DEPRECATED_SEARCH_PROVIDERS,
     search_missing_credential,
     search_provider_credentials,
     search_provider_spec,
-    supported_search_providers_hint,
 )
 
 from ..base import BaseSearchProvider
 
 _PROVIDERS: dict[str, Type[BaseSearchProvider]] = {}
-_DEPRECATED_UNSUPPORTED: dict[str, str] = {
-    name: f"Deprecated; use {supported_search_providers_hint()}."
-    for name in sorted(DEPRECATED_SEARCH_PROVIDERS)
-}
 
 
 def register_provider(name: str):
@@ -31,9 +25,8 @@ def register_provider(name: str):
     Metadata that the rest of the app reads off the class — display name,
     which credentials it needs, whether it writes its own answer — is stamped
     on from ``SEARCH_PROVIDERS`` so the spec table stays the single source of
-    truth. A name absent from that table (a deprecated provider, or one that
-    was never wired up) stays importable but never enters the registry, so it
-    cannot be selected.
+    truth. A name absent from that table stays importable but never enters
+    the registry, so it cannot be selected.
 
     Args:
         name: Name to register the provider under.
@@ -73,17 +66,8 @@ def get_provider(name: str, **kwargs) -> BaseSearchProvider:
     """
     name = name.lower()
     if name not in _PROVIDERS:
-        if name in _DEPRECATED_UNSUPPORTED:
-            raise ValueError(
-                f"Search provider `{name}` was removed or deprecated. "
-                f"Choose another provider: {_DEPRECATED_UNSUPPORTED[name]}"
-            )
         available = ", ".join(sorted(_PROVIDERS.keys()))
-        deprecated = ", ".join(sorted(_DEPRECATED_UNSUPPORTED.keys()))
-        raise ValueError(
-            f"Unknown provider: {name}. Available: {available}. "
-            f"Deprecated/unsupported: {deprecated}"
-        )
+        raise ValueError(f"Unknown search provider: {name}. Available: {available}.")
     return _PROVIDERS[name](**kwargs)
 
 
@@ -133,18 +117,6 @@ def get_providers_info() -> list[dict]:
                 "requires_api_key": cls.requires_api_key,
                 "requires_base_url": bool(spec and spec.requires_base_url),
                 "status": "supported",
-            }
-        )
-    for provider_id, reason in sorted(_DEPRECATED_UNSUPPORTED.items()):
-        providers_info.append(
-            {
-                "id": provider_id,
-                "name": provider_id,
-                "description": reason,
-                "supports_answer": False,
-                "requires_api_key": False,
-                "requires_base_url": False,
-                "status": "deprecated",
             }
         )
     return providers_info
@@ -220,5 +192,4 @@ __all__ = [
     "get_available_providers",
     "get_providers_info",
     "get_default_provider",
-    "_DEPRECATED_UNSUPPORTED",
 ]

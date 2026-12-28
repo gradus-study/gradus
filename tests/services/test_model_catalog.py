@@ -278,7 +278,7 @@ def test_load_migrates_only_legacy_dashscope_stt_model(tmp_path: Path):
                         "profiles": [
                             {
                                 "id": "dashscope-profile",
-                                "binding": "bailian",
+                                "binding": "dashscope",
                                 "models": [
                                     {
                                         "id": "dashscope-model",

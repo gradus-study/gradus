@@ -104,8 +104,12 @@ test("route budget check rejects a checkout without a production build", () => {
   assert.match(result.stderr, /Missing \.next build output/);
 });
 
+const chatBudgetKb = Number(
+  /route: "\/chat",[^}]*budgetKb: ([\d_]+)/.exec(readFileSync(script, "utf8"))![1].replaceAll("_", ""),
+);
+
 test("route budget check rejects an over-budget route and names it", () => {
-  const result = runCheck("x".repeat(1_700_000));
+  const result = runCheck("x".repeat((chatBudgetKb + 1) * 1024));
 
   assert.equal(result.status, 1);
   assert.match(result.stdout, /FAIL\s+\/chat\s+/);

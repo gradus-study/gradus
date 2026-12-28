@@ -738,23 +738,6 @@ class PathRepository:
             "DELETE FROM mastery_path_sessions WHERE session_id = ?", parameters
         )
 
-    def course_legacy_plan_paths_select_paths(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT path_id, state_json FROM mastery_paths WHERE owner_session_id = '' ORDER BY path_id",
-            parameters,
-        )
-
-    def course_legacy_plan_paths_select_topic_meta(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT goal FROM mastery_topic_meta WHERE path_id = ?", parameters
-        )
-
-    def course_legacy_plan_paths_select_path_sessions(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT session_id FROM mastery_path_sessions WHERE path_id = ? ORDER BY session_id",
-            parameters,
-        )
-
     def course_correct_select_learning_evidence(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT COUNT(*) AS n FROM mastery_learning_evidence WHERE path_id = ? AND session_id = ?",
@@ -836,42 +819,6 @@ class PathRepository:
                 progress.version,
             )
         )
-
-    #: Retired stored cursor keys; the academic-tables migration turns them into facts.
-    LEGACY_CURSOR_KEYS = ("current_module_id", "current_kp_index")
-
-    def legacy_cursor_paths(self) -> list[dict[str, Any]]:
-        """Paths whose stored state still carries the retired cursor keys, with their owners."""
-        result = []
-        for row in self._connection.execute(
-            "SELECT path_id, state_json FROM mastery_paths "
-            "WHERE json_type(state_json,'$.current_module_id') IS NOT NULL "
-            "OR json_type(state_json,'$.current_kp_index') IS NOT NULL ORDER BY path_id"
-        ):
-            owners = [
-                (str(owner["course_id"]), str(owner["user_id"]))
-                for owner in self._connection.execute(
-                    "SELECT course_id, user_id FROM tm_courses WHERE path_id=? AND user_id<>'' "
-                    "ORDER BY course_id",
-                    (row["path_id"],),
-                )
-            ]
-            result.append(
-                {"path_id": str(row["path_id"]), "state_json": row["state_json"], "owners": owners}
-            )
-        return result
-
-    def strip_legacy_cursor(self, path_id: str, state_json: str) -> None:
-        """Remove the retired keys from the exact stored state; revision and times stay."""
-        state = json.loads(state_json)
-        for key in self.LEGACY_CURSOR_KEYS:
-            state.pop(key, None)
-        updated = self._connection.execute(
-            "UPDATE mastery_paths SET state_json=? WHERE path_id=? AND state_json=?",
-            (json.dumps(state, ensure_ascii=False), path_id, state_json),
-        )
-        if updated.rowcount != 1:
-            raise ValueError("Course changed during migration")
 
     def point_migration_paths(self, user_id: str) -> dict[str, Any]:
         paths = {}
