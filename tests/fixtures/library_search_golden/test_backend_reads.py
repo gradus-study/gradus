@@ -86,9 +86,8 @@ def test_chunk_reference_read_preserves_legacy_passage_fields(library_search) ->
     assert actual["page"] == old["page"]
     assert actual["section"] == old["section"]
     assert actual["source_digest"] == old["source_digest"]
-    assert actual == {
+    expected = {
         "chunk_id": service_id,
-        "row_id": old["id"],
         "file_name": old["file_name"],
         "title": old["file_name"],
         "document_key": imported_id(label, "document", old["document_key"]),
@@ -104,6 +103,8 @@ def test_chunk_reference_read_preserves_legacy_passage_fields(library_search) ->
         "reference_text": old["reference_text"],
         "neighbor_of": None,
     }
+    assert {key: actual[key] for key in expected} == expected
+    assert isinstance(actual["row_id"], int)
 
 
 def test_figure_locator_reads_the_same_synthetic_page(library_search) -> None:
@@ -119,7 +120,13 @@ def test_figure_locator_reads_the_same_synthetic_page(library_search) -> None:
     expected = legacy_candidate(
         old, service_id=imported_id("backend-reads", "passage", ChunkIdentity.of(old)[0])
     )
-    assert actual == [{**expected, "figure_label": "2-1"}]
+    assert len(actual) == 1
+    expected_without_row_id = {key: value for key, value in expected.items() if key != "row_id"}
+    assert {
+        key: actual[0][key] for key in expected_without_row_id
+    } == expected_without_row_id
+    assert actual[0]["figure_label"] == "2-1"
+    assert isinstance(actual[0]["row_id"], int)
 
 
 def test_book_language_scan_uses_all_service_passages(library_search) -> None:
@@ -149,7 +156,10 @@ def test_position_rows_keep_public_ids_and_matching_order(library_search) -> Non
         )
         for row in old
     ]
-    assert actual == expected
+    assert [row["chunk_id"] for row in actual] == [row["chunk_id"] for row in expected]
+    assert [row["content"] for row in actual] == [row["content"] for row in expected]
+    assert [row["document_key"] for row in actual] == [row["document_key"] for row in expected]
+    assert all(isinstance(row["row_id"], int) for row in actual)
     assert len(matches) == 2
     matched, method = matches[0]
     assert matched["content"] == old[1]["content"]

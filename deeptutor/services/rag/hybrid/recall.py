@@ -134,11 +134,12 @@ async def book_languages(
     cache = pipeline._document_languages.setdefault(str(directory), DocumentLanguageCache())
 
     from deeptutor.services.rag.hybrid.search import _service_library_id
-    from deeptutor.services.rag.library_search_client import from_env
+    from deeptutor.services.rag.library_search_client import from_env, service_migration_id
 
     async def read() -> tuple[str, ...]:
         client = from_env()
         library_id = _service_library_id(Path(directory).parent.name)
+        library_ref = Path(directory).parent.name
         languages = []
         for key in document_keys:
             contents = []
@@ -150,7 +151,7 @@ async def book_languages(
                         "schema_version": "lib.read.v1",
                         "kind": "document_passages",
                         "library_id": library_id,
-                        "document_key": key,
+                        "document_key": service_migration_id(library_ref, "document", key),
                         "source_digest": digest,
                         "start_ordinal": cursor,
                         "limit": 500,

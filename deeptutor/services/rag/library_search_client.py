@@ -7,6 +7,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid5
 
 import httpx
 from jsonschema import Draft202012Validator
@@ -21,6 +22,23 @@ _SCHEMAS = {
     name: json.loads((_ROOT / "contracts" / f"lib.{name}.v1.json").read_text(encoding="utf-8"))
     for name in ("search", "rerank", "read", "error")
 }
+_MIGRATION_NAMESPACE = UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c")
+
+
+def service_migration_id(library_ref: str, entity_kind: str, value: str) -> str:
+    """Return the imported service id for a legacy backend identifier when needed."""
+    try:
+        parsed = UUID(str(value))
+    except (ValueError, AttributeError):
+        parsed = None
+    if parsed is not None and str(parsed) == str(value):
+        return str(value)
+    return str(
+        uuid5(
+            _MIGRATION_NAMESPACE,
+            f"gradus-library-import-v1\0{library_ref}\0{entity_kind}\0{value}",
+        )
+    )
 
 
 def _validate(name: str, role: str, value: Any) -> dict[str, Any]:

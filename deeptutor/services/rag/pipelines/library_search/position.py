@@ -980,13 +980,17 @@ def load_exercise_rows(
     if document_keys is not None and not document_keys:
         return []
     from deeptutor.services.rag.hybrid.search import _service_library_id
-    from deeptutor.services.rag.library_search_client import from_env
+    from deeptutor.services.rag.library_search_client import from_env, service_migration_id
 
     library_id = _service_library_id(Path(db_path).parent.name)
+    library_ref = Path(db_path).parent.name
 
     async def read_documents() -> list[dict[str, Any]]:
         client = from_env()
-        keys = list(document_keys or ())
+        keys = [
+            service_migration_id(library_ref, "document", str(value))
+            for value in document_keys or ()
+        ]
         if document_keys is None:
             cursor = None
             while True:
@@ -1071,7 +1075,7 @@ def load_exercise_rows(
             (
                 row["row_id"], row["file_name"], row["document_key"], row["source_digest"],
                 row["page"], row["page_label"], row["page_index"], row["section"],
-                row["locator_kind"], row["text"], json.dumps(row["block_ids"]),
+                row["locator_kind"], row["content"], json.dumps(row["block_ids"]),
                 row["page_source"], row["alignment_score"], row["alignment_method"],
                 row["reference_text"],
             ),

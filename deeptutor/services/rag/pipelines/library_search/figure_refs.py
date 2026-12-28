@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.rag.library_search_client import from_env
+from deeptutor.services.rag.library_search_client import from_env, service_migration_id
 
 
 class ChunkRefReader:
@@ -32,7 +32,19 @@ class ChunkRefReader:
             found: dict[str, dict[str, Any]] = {}
             missing: set[str] = set()
             for start in range(0, len(public_ids), 200):
-                chunk_ids = [str(value) for value in public_ids[start : start + 200]]
+                requested = [str(value) for value in public_ids[start : start + 200]]
+                chunk_ids = list(
+                    dict.fromkeys(
+                        [
+                            candidate
+                            for value in requested
+                            for candidate in (
+                                value,
+                                service_migration_id(library_ref, "passage", value),
+                            )
+                        ]
+                    )
+                )
                 response = await client.read(
                     {
                         "schema_version": "lib.read.v1",
@@ -43,10 +55,20 @@ class ChunkRefReader:
                         "limit": len(chunk_ids),
                     }
                 )
-                missing.update(response["missing_chunk_ids"])
+                missing.update(requested)
                 for item in response["passages"]:
                     passage = item["passage"]
-                    found[passage["chunk_id"]] = {
+                    requested_id = next(
+                        (
+                            value
+                            for value in requested
+                            if passage["chunk_id"]
+                            in {value, service_migration_id(library_ref, "passage", value)}
+                        ),
+                        passage["chunk_id"],
+                    )
+                    missing.discard(requested_id)
+                    found[requested_id] = {
                         "chunk_id": passage["chunk_id"],
                         "row_id": item["row_id"],
                         "file_name": passage["file_name"],
