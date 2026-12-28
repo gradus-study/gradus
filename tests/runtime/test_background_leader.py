@@ -75,6 +75,16 @@ async def test_only_one_supervisor_runs_services_and_successor_takes_over() -> N
 async def test_background_commands_run_once_and_continue_after_leader_transfer() -> None:
     coordinator = _ElectionCoordinator()
     handled: list[tuple[str, str]] = []
+    acknowledged = asyncio.Queue()
+    acknowledge = coordinator.acknowledge_background_command
+
+    async def observe_acknowledgement(stream_id, lease=None):
+        result = await acknowledge(stream_id, lease)
+        if result:
+            acknowledged.put_nowait(stream_id)
+        return result
+
+    coordinator.acknowledge_background_command = observe_acknowledgement
 
     def callback(worker_id: str):
         async def handle(command) -> None:
@@ -100,6 +110,7 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
     await first.start()
     await second.start()
     await eventually(lambda: bool(handled) and coordinator.refused >= 3)
+    await asyncio.wait_for(acknowledged.get(), HANG_GUARD_S)
     assert [command_id for _, command_id in handled] == ["before"]
 
     leader = await coordinator.leader_id()
@@ -108,9 +119,10 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
     await eventually(lambda: coordinator._leader is not None)
     await coordinator.submit_background_command("cron_reload", command_id="after")
     await eventually(lambda: len(handled) > 1)
-    await asyncio.sleep(0.05)  # room for a second delivery, which must not happen
+    await asyncio.wait_for(acknowledged.get(), HANG_GUARD_S)
 
     assert [command_id for _, command_id in handled] == ["before", "after"]
+    assert await coordinator.read_background_commands() == []
     assert handled[-1][0] != leader
     await first.close()
     await second.close()

@@ -151,9 +151,17 @@ async def test_a_dead_connection_is_reported_as_itself_not_as_a_timeout() -> Non
         status="connected",
         session=_HangingSession(),
     )
+    call_started = asyncio.Event()
+    call_tool = conn.session.call_tool
+
+    async def tracked_call(*args, **kwargs):
+        call_started.set()
+        return await call_tool(*args, **kwargs)
+
+    conn.session.call_tool = tracked_call
 
     async def _connection_that_dies() -> None:
-        await asyncio.sleep(0.01)
+        await call_started.wait()
         conn.error = "HTTPStatusError: Client error '403 Forbidden'"
 
     conn.task = asyncio.create_task(_connection_that_dies())
@@ -205,10 +213,13 @@ async def test_cancelling_the_turn_does_not_orphan_the_call() -> None:
     finished = False
 
     class _SlowSession:
+        def __init__(self):
+            self.release = asyncio.Event()
+
         async def call_tool(self, *_args, **_kwargs):
             nonlocal finished
             started.set()
-            await asyncio.sleep(30)
+            await self.release.wait()
             finished = True
 
     conn = _ServerConnection(
