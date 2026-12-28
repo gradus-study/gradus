@@ -137,10 +137,9 @@
 
 **死代码，还没列进[死代码清单](../DEAD_CODE_REMEDIATION.md)：** 按[死代码规范](../rules/dead-code.md)处理，补进那张清单前先问项目负责人。
 
-- `deeptutor/services/session/` 的 `_extract_persist_user_message`、`_extract_regenerate_flag`，选段函数的 `scope == "conversation"` 分支。
 - 接口层 1 MiB 的回答截断，前面已按 16 KB 截过。
 - `ConversationCleanup.abandon_turn_cards`。
-- 重新回答时：书籍引用照收照存，执行时总当作空的；算出的语言随后又被重算一遍。
+- 重新回答时：书籍引用照收照存，执行时总当作空的；这条链仍待清理，因为网页仍发送并读取书籍引用。
 
 **不列的：**
 
