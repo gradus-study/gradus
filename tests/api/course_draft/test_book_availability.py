@@ -2,6 +2,7 @@
 
 import pytest
 
+from deeptutor.evidence import catalog
 from tests.api.course_draft.conftest import STUDENT, CourseEnv, add_book, create_course
 
 
@@ -43,3 +44,33 @@ async def test_book_availability_is_current_on_both_routes(env: CourseEnv, chang
     for row in await read_books(env, path_id):
         assert row["available"] is True, f"restored book remains unavailable: {row}"
         assert row["unavailable_reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_each_read_checks_only_referenced_libraries_once(
+    env: CourseEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path_id = await create_course(env)
+    library = env.shelf["math_tb"]
+    added = await add_book(
+        env, path_id, kb_id=library.ref, document_key="la", title="Synthetic textbook"
+    )
+    assert added.status_code == 200, added.text
+
+    library_documents = catalog.library_documents
+    calls: list[str] = []
+
+    def recording_library_documents(kb: str) -> tuple[str, ...] | None:
+        calls.append(kb)
+        return library_documents(kb)
+
+    monkeypatch.setattr(catalog, "library_documents", recording_library_documents)
+
+    draft = await env.api.get(f"/api/mastery-paths/topics/{path_id}/draft")
+    assert draft.status_code == 200, draft.text
+    assert calls == [library.ref]
+
+    calls.clear()
+    courses = await env.api.get("/api/courses")
+    assert courses.status_code == 200, courses.text
+    assert calls == [library.ref]

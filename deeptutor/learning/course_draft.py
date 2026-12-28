@@ -1203,7 +1203,22 @@ class CourseDraft:
         latest = versions[-1] if versions else None
         present = [group for group in GROUP_ORDER if any(c["group"] == group for c in candidates)]
         present += sorted({c["group"] for c in candidates} - set(present))
-        availability = CourseBookAvailability()
+        references = [
+            (book.get("kb_name"), book.get("document_key"))
+            for book in (course.books if course is not None else [])
+        ]
+        for source in getattr(topic, "sources", []) or []:
+            if source.kind.value not in {"file", "book", "knowledge_base"}:
+                continue
+            raw_kb = str((getattr(source, "metadata", None) or {}).get("kb_name") or "")
+            owner = next((c for c in candidates if SourceRules.matches(c, source)), None)
+            references.append(
+                (
+                    owner["kb_ref"] if owner else raw_kb,
+                    None if source.kind.value == "knowledge_base" else source.source_id,
+                )
+            )
+        availability = CourseBookAvailability(references)
         attached = []
         for source in getattr(topic, "sources", []) or []:
             if source.kind.value == "goal":
@@ -1221,7 +1236,7 @@ class CourseDraft:
                     "candidate_id": owner["id"] if owner else None,
                     **(
                         availability.status(
-                            raw_kb,
+                            owner["kb_ref"] if owner else raw_kb,
                             None if source.kind.value == "knowledge_base" else source.source_id,
                         )
                         if source.kind.value in {"file", "book", "knowledge_base"}

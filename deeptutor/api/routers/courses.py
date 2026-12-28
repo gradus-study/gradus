@@ -142,7 +142,11 @@ class CourseRouter:
             store.list_courses, q=q, discipline=discipline, status=status
         )
         def project():
-            availability = CourseBookAvailability()
+            availability = CourseBookAvailability(
+                (book.get("kb_name"), book.get("document_key"))
+                for course in courses
+                for book in course.books
+            )
             return {
                 "courses": [
                     {**course.model_dump(), "books": availability.books(course.books)}

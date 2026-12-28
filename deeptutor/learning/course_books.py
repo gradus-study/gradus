@@ -17,18 +17,20 @@ class CourseBook(BaseModel):
 
 
 class CourseBookAvailability:
-    """One access-checked catalogue snapshot for a book-list response.
+    """One access-checked snapshot of the libraries referenced by a response.
 
     Permission or inventory failures propagate rather than masquerading as a
     revoked grant. This projection never changes persisted book references.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, references: Iterable[tuple[str | None, str | None]]) -> None:
         from deeptutor.evidence import catalog
 
-        self.libraries = {row.knowledge_base for row in catalog.list_libraries()}
+        libraries = {kb for kb, _key in references if kb}
         self.documents = {
-            (row.knowledge_base, row.document_key) for row in catalog.list_books()
+            kb: frozenset(keys)
+            for kb in libraries
+            if (keys := catalog.library_documents(kb)) is not None
         }
 
     def status(self, kb: str | None, key: str | None) -> dict[str, Any]:
@@ -36,11 +38,9 @@ class CourseBookAvailability:
         reason = None
         if not kb:
             reason = "unresolved"
-        elif (kb, key) in self.documents:
-            reason = None
-        elif kb not in self.libraries:
+        elif kb not in self.documents:
             reason = "revoked"
-        elif key is not None:
+        elif key is not None and key not in self.documents[kb]:
             reason = "deleted"
         return {"available": reason is None, "unavailable_reason": reason}
 
