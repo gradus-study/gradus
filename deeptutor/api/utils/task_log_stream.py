@@ -233,11 +233,6 @@ class KnowledgeTaskStreamManager:
             for task_id in oldest[:overflow]:
                 self._terminal_tombstones.pop(task_id, None)
 
-    def retained_task_count(self) -> int:
-        with self._lock:
-            self._prune_locked(time.monotonic())
-            return len(self._buffers)
-
     @staticmethod
     def _schedule_memory_reclaim() -> None:
         """Run after the producing coroutine unwinds and releases job locals."""

@@ -84,8 +84,6 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     from deeptutor.multi_user import paths as mu_paths
 
     ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
 
     accounts = {"admin": seed_user("admin", role="admin")}
     accounts["alice"] = seed_user("alice")
@@ -132,8 +130,6 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
         alice_id=accounts["alice"]["id"],
     )
     ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
 
 
 async def request(env, user, method: str, path: str, **kwargs):

@@ -133,7 +133,6 @@ class Desk:
                 # A durable waiting row may still describe the previous reply.
                 drained = not replies_drained or (
                     runtime._reply_queues[self.turn].empty()
-                    and runtime._executions[self.turn].awaiting_user_reply
                 )
                 if len(shown) >= count and status == "waiting_input" and drained:
                     return shown
@@ -257,7 +256,10 @@ async def test_the_card_can_be_confirmed_after_the_page_reconnected(desk: Desk) 
     runtime = desk.talk.turns.runtime
 
     async def look() -> dict[str, Any]:
-        async for event in runtime.subscribe_turn(desk.turn, after_seq=0):
+        from tests.services.session.runtime_test_helpers import turn_application_service
+
+        service = turn_application_service(runtime)
+        async for event in service.subscribe_turn(desk.turn, after_seq=0):
             card = ((event.get("metadata") or {}).get("tool_metadata") or {}).get("ask_user")
             if card:
                 return card

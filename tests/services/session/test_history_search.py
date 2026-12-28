@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -71,7 +72,8 @@ def test_search_skips_sessions_in_the_recycle_bin(tmp_path) -> None:
     kept = run(store.create_session(title="Bayes notes", session_id="kept"))
     recycled = run(store.create_session(title="Bayes draft", session_id="recycled"))
     run(store.add_message(recycled["id"], "user", "Explain Bayes theorem"))
-    run(store.soft_delete_session(recycled["id"]))
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (recycled["id"],))
 
     result = run(store.search_sessions("bayes"))
 

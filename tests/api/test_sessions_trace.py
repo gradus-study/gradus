@@ -17,7 +17,7 @@ def test_message_trace_is_paginated_and_session_scoped(tmp_path, monkeypatch) ->
     turn = asyncio.run(store.begin_turn(session["id"], capability="chat"))
     message_id = asyncio.run(store.add_message(session["id"], "assistant", "answer"))
     asyncio.run(
-        store.append_turn_events(
+        store.append_events(
             turn["id"],
             [
                 {"type": "tool_call", "content": "lookup", "metadata": {}},

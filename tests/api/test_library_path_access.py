@@ -15,7 +15,7 @@ import pytest
 from deeptutor.api.routers import attachments, outputs, subagents
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
 
 ROOTS = "DEEPTUTOR_LINKED_FOLDER_ROOTS"
@@ -59,7 +59,7 @@ def lab(make_user, monkeypatch, tmp_path):
 
     def call(user, method, path, *, base="/api/knowledge-bases", **kwargs):
         account = users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token}
         return client.request(method, base + path, headers=headers, **kwargs)
 
@@ -609,7 +609,6 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
         catalog = BookCatalog(user_id="mallory", is_admin=False, request=CatalogRequest())
         library = next(row for row in catalog._libraries() if row.name == "mine")
         assert catalog.find(library.kb_id, "book.pdf") == (False, None)
-        assert catalog.document_locations({"book.pdf"}) == {"book.pdf": []}
         assert not catalog._raw_document_exists(library, "book.pdf")
         assert catalog._raw_items(library, library.base_dir / "mine", {}, {}, [])[0] == []
     assert sorted(lab.victim.rglob("*")) == before
@@ -663,7 +662,7 @@ def workspace_call(lab):
 
         def call(user, method, path, body):
             account = lab.users[user]
-            token = create_token(account.username, account.role, account.id)
+            token = signed_session_token(account.id)
             return client.request(
                 method,
                 "/api/settings/workspace" + path,

@@ -6,7 +6,6 @@ Knowledge Base Manager
 Manages multiple knowledge bases and provides utilities for accessing them.
 """
 
-from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
 import hashlib
@@ -16,7 +15,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 from threading import RLock
 import time
 from typing import Any
@@ -122,31 +120,6 @@ def _detect_provider_from_versions(versions: list[dict[str, Any]]) -> str:
         if provider != DEFAULT_PROVIDER:
             return provider
     return DEFAULT_PROVIDER
-
-
-# Cross-platform file locking. Writers no longer take locks — every JSON
-# write in this module goes through ``atomic_write_json`` (temp file +
-# ``os.replace``), so readers always see a complete previous or new file.
-@contextmanager
-def file_lock_shared(file_handle):
-    """Acquire a shared (read) lock on a file - cross-platform."""
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(file_handle.fileno(), msvcrt.LK_NBLCK, 1)
-        try:
-            yield
-        finally:
-            file_handle.seek(0)
-            msvcrt.locking(file_handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(file_handle.fileno(), fcntl.LOCK_SH)
-        try:
-            yield
-        finally:
-            fcntl.flock(file_handle.fileno(), fcntl.LOCK_UN)
 
 
 def _get_embedding_fingerprint() -> tuple[str, int] | None:
@@ -558,8 +531,9 @@ class KnowledgeBaseManager:
         try:
             self._save_config()
         except Exception as exc:
-            logger.error(
-                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}"
+            logger.log(
+                logging.WARNING if status == "ready" else logging.ERROR,
+                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}",
             )
             raise
 
@@ -1210,21 +1184,6 @@ class KnowledgeBaseManager:
         assert_raw_dir_allowed(self.base_dir, kb_dir)
         return kb_dir
 
-    def get_images_path(self, name: str | None = None) -> Path:
-        """Get images path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "images"
-
-    def get_content_list_path(self, name: str | None = None) -> Path:
-        """Get content list path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "content_list"
-
-    def get_raw_path(self, name: str | None = None) -> Path:
-        """Get raw documents path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "raw"
-
     def set_default(self, name: str):
         """Set default knowledge base using centralized config service."""
         if name not in self.list_knowledge_bases():
@@ -1818,29 +1777,6 @@ class KnowledgeBaseManager:
             atomic_write_json(metadata_file, metadata)
 
         return True
-
-    def scan_linked_folder(self, folder_path: str, provider: str = DEFAULT_PROVIDER) -> list[str]:
-        """
-        Scan a linked folder and return list of supported file paths.
-
-        Args:
-            folder_path: Path to folder
-            provider: RAG provider to determine supported extensions (default: library_search)
-
-        Returns:
-            List of file paths (as strings)
-        """
-        folder = Path(folder_path).expanduser().resolve()
-
-        if not folder.exists() or not folder.is_dir():
-            return []
-
-        files = [
-            str(file_path)
-            for file_path in FileTypeRouter.collect_supported_files(folder, recursive=True)
-        ]
-
-        return sorted(files)
 
     def detect_folder_changes(self, kb_name: str, folder_id: str) -> dict:
         """

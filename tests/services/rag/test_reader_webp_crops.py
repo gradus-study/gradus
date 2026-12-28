@@ -17,12 +17,13 @@ import random
 from PIL import Image, ImageDraw, ImageFilter
 import pytest
 
-from deeptutor.services.parsing.types import ParsedDocument
 from deeptutor.services.rag import visual_assets
 from deeptutor.services.rag.source_visuals import page_image
-from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
+from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
+from deeptutor.services.rag.visual_assets import VisualAssetStore
 from deeptutor.services.rag.webp_images import WEBP_RULE, WebpEncoder
 from tests._support.pdf_fixtures import PDFBuilder
+from tests._support.visuals import visual_block
 
 
 def _png(image: Image.Image) -> bytes:
@@ -75,45 +76,37 @@ def _fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     return kb, source, assets
 
 
-def test_rule_selection_in_stored_crops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_rule_selection_in_stored_crops(tmp_path: Path):
     kb, source, assets = _fixture(tmp_path)
     pictures = {
-        "formula": _photo(),
         "figure": _clean_figure(),
         "photo": _photo(),
     }
     blocks = []
-    for name, kind in (("formula", "equation"), ("figure", "image"), ("photo", "image")):
+    for name in ("figure", "photo"):
         path = assets / f"{name}.png"
         path.write_bytes(_png(pictures[name]))
         blocks.append(
-            {
-                "type": kind,
-                "img_path": str(path),
-                "page_idx": 0,
-                "caption": name,
-            }
+            visual_block(
+                source,
+                path,
+                block_id=name,
+                block_order=len(blocks),
+                caption=name,
+                parser_signature="synthetic-webp",
+            )
         )
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=blocks,
-        asset_dir=assets,
-        parser_signature="synthetic-webp",
-        engine="synthetic",
-    )
-    # The equation crop is intentionally outside the visual-block filter.
-    monkeypatch.setattr(visual_assets, "_visual_assets_referenced_blocks_only", lambda: False)
-    candidates = collect_visual_assets(parsed, source, kb)
+    factory = TmVisualAssetCandidateFactory()
+    candidates = [
+        candidate
+        for block in blocks
+        if (candidate := factory.candidate(block, kb_dir=kb)) is not None
+    ]
     assert {candidate.record["mime_type"] for candidate in candidates} == {"image/webp"}
 
     store = VisualAssetStore(kb)
     store.publish(candidates)
     by_caption = {candidate.record["caption"]: candidate for candidate in candidates}
-
-    formula = by_caption["formula"]
-    data = store.read(formula.record["asset_id"])[1]
-    assert formula.record["webp_lossless"] is True
-    assert _chunk(data) == b"VP8L"
 
     figure = by_caption["figure"]
     data = store.read(figure.record["asset_id"])[1]
@@ -137,14 +130,12 @@ def test_oversize_crop_is_scaled_below_the_webp_limit(tmp_path: Path):
     kb, source, assets = _fixture(tmp_path)
     wide = assets / "wide.png"
     wide.write_bytes(_png(Image.new("RGB", (20000, 8), (5, 20, 40))))
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=[{"type": "image", "img_path": str(wide), "page_idx": 0}],
-        asset_dir=assets,
-        parser_signature="synthetic-wide",
-        engine="synthetic",
+    candidate = TmVisualAssetCandidateFactory().candidate(
+        visual_block(source, wide, parser_signature="synthetic-wide"),
+        kb_dir=kb,
     )
-    candidates = collect_visual_assets(parsed, source, kb)
+    assert candidate is not None
+    candidates = [candidate]
     assert len(candidates) == 1
     VisualAssetStore(kb).publish(candidates)
     data = VisualAssetStore(kb).read(candidates[0].record["asset_id"])[1]
@@ -157,14 +148,12 @@ def test_manifest_records_encoder_versions_and_per_image_rule(tmp_path: Path):
     kb, source, assets = _fixture(tmp_path)
     figure = assets / "figure.png"
     figure.write_bytes(_png(_clean_figure()))
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=[{"type": "image", "img_path": str(figure), "page_idx": 0}],
-        asset_dir=assets,
-        parser_signature="synthetic-manifest",
-        engine="synthetic",
+    candidate = TmVisualAssetCandidateFactory().candidate(
+        visual_block(source, figure, parser_signature="synthetic-manifest"),
+        kb_dir=kb,
     )
-    VisualAssetStore(kb).publish(collect_visual_assets(parsed, source, kb))
+    assert candidate is not None
+    VisualAssetStore(kb).publish([candidate])
     manifest = json.loads((kb / "visual_assets" / "manifest.json").read_text("utf-8"))
     (record,) = manifest["assets"].values()
     encoder = record["webp_encoder"]
@@ -200,14 +189,11 @@ def test_visual_asset_route_serves_webp_media_type(tmp_path: Path, monkeypatch: 
     kb, source, assets = _fixture(tmp_path)
     figure = assets / "figure.png"
     figure.write_bytes(_png(_clean_figure()))
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=[{"type": "image", "img_path": str(figure), "page_idx": 0}],
-        asset_dir=assets,
-        parser_signature="synthetic-route",
-        engine="synthetic",
+    candidate = TmVisualAssetCandidateFactory().candidate(
+        visual_block(source, figure, parser_signature="synthetic-route"),
+        kb_dir=kb,
     )
-    candidate = collect_visual_assets(parsed, source, kb)[0]
+    assert candidate is not None
     VisualAssetStore(kb).publish([candidate])
     module, _ = _knowledge_router(tmp_path, monkeypatch)
     response = asyncio.run(module.serve_kb_visual_asset("kb", candidate.record["asset_id"]))
@@ -263,13 +249,7 @@ def test_asset_id_uses_source_bytes_not_encoder_output(
     kb, source, assets = _fixture(tmp_path)
     figure = assets / "figure.png"
     figure.write_bytes(_png(_clean_figure()))
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=[{"type": "image", "img_path": str(figure), "page_idx": 0}],
-        asset_dir=assets,
-        parser_signature="synthetic-stable-id",
-        engine="synthetic",
-    )
+    block = visual_block(source, figure, parser_signature="synthetic-stable-id")
     clean = _clean_figure()
     first, second = io.BytesIO(), io.BytesIO()
     clean.save(first, "WEBP", lossless=True, method=4)
@@ -282,13 +262,15 @@ def test_asset_id_uses_source_bytes_not_encoder_output(
         "encode",
         staticmethod(lambda image, kind="image": (first_bytes, True)),
     )
-    first_candidate = collect_visual_assets(parsed, source, kb)[0]
+    first_candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb)
+    assert first_candidate is not None
     monkeypatch.setattr(
         WebpEncoder,
         "encode",
         staticmethod(lambda image, kind="image": (second_bytes, False)),
     )
-    second_candidate = collect_visual_assets(parsed, source, kb)[0]
+    second_candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb)
+    assert second_candidate is not None
 
     assert first_candidate.record["asset_id"] == second_candidate.record["asset_id"]
     assert first_candidate.input_sha256 == second_candidate.input_sha256
@@ -306,33 +288,18 @@ def test_asset_id_uses_source_bytes_not_encoder_output(
     )
 
 
-def test_png_era_asset_id_is_preserved_after_reindex(tmp_path: Path):
+def test_tm_asset_id_is_preserved_after_reindex(tmp_path: Path):
     kb, source, assets = _fixture(tmp_path)
     figure = assets / "figure.png"
     figure.write_bytes(_png(_clean_figure()))
-    parsed = ParsedDocument(
-        markdown="",
-        blocks=[{"type": "image", "img_path": str(figure), "page_idx": 0}],
-        asset_dir=assets,
-        parser_signature="synthetic-legacy-id",
-        engine="synthetic",
-    )
-    candidate = collect_visual_assets(parsed, source, kb)[0]
-    png_digest = hashlib.sha256(figure.read_bytes()).hexdigest()
-    legacy_id = hashlib.sha256(
-        "\0".join(
-            (
-                visual_assets.source_key_for(kb, source),
-                visual_assets._sha256_file(source),
-                parsed.parser_signature,
-                candidate.record["source_locator"],
-                png_digest,
-            )
-        ).encode()
-    ).hexdigest()
+    block = visual_block(source, figure, parser_signature="synthetic-stable-id")
+    first = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb)
+    second = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb)
+    assert first is not None and second is not None
 
-    assert candidate.record["asset_id"] == legacy_id
-    assert candidate.record["image_sha256"] != png_digest
+    assert first.record["asset_id"] == second.record["asset_id"]
+    assert first.input_sha256 == hashlib.sha256(figure.read_bytes()).hexdigest()
+    assert first.record["image_sha256"] != first.input_sha256
 
 
 def test_tm_blocks_over_limit_falls_back_to_source_bytes(

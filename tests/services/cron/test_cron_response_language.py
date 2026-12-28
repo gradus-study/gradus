@@ -32,7 +32,7 @@ async def test_scheduled_reply_uses_owners_current_setting(monkeypatch, make_use
     user = make_user("scheduled-student")
     with user_context(user):
         if saved:
-            interface_settings.replace_ui_settings({"response_language": saved})
+            interface_settings.update_ui_settings({"response_language": saved})
         store = get_sqlite_session_store()
         session = await store.ensure_session(None)
         retired_key = "_".join(("reply", "language", "override"))

@@ -514,9 +514,8 @@ async def _load_lineage(
     chronological order. When ``leaf_message_id`` is ``None`` (legacy
     linear append), returns every message in the session. When it's set
     (branched edit), walks the ``parent_message_id`` chain up from that
-    leaf so sibling branches are excluded. Uses ``get_messages`` (which
-    every store implements) plus a Python-side parent walk, avoiding a
-    sqlite-only ``get_message_path``.
+    leaf so sibling branches are excluded. Uses ``get_messages`` plus a
+    Python-side parent walk.
     """
     all_msgs = await store.get_messages(session_id)
     if leaf_message_id is None:

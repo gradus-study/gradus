@@ -17,10 +17,6 @@ class UpstreamWaitBudget:
     def __init__(self, total_seconds: float) -> None:
         self._remaining_seconds = max(0.0, float(total_seconds))
 
-    @property
-    def remaining_seconds(self) -> float:
-        return self._remaining_seconds
-
     async def await_upstream(self, awaitable: Awaitable[_T]) -> _T:
         if self._remaining_seconds <= 0:
             close = getattr(awaitable, "close", None)
