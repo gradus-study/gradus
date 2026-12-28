@@ -14,6 +14,9 @@ import zhApp from "@/locales/zh/app.json";
 // leak into the next file that shares its worker.
 configure({ asyncUtilTimeout: 10_000 });
 
+// Captured before any test can install fake timers; see the afterEach below.
+const realSetTimeout = globalThis.setTimeout;
+
 // `initI18n(lang)` bundles only the English catalog; the app loads the others
 // on demand (`ensureLanguage`), which a synchronous render never waits for. A
 // rendered test that initialises in Chinese should see Chinese copy, so the
@@ -142,18 +145,23 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  cleanup();
   // A focused or hovered Tooltip loads its layer lazily (the app's only
-  // React.lazy component). A test that ends before that load finishes leaves
-  // React to resume the suspended tooltip during a later test, outside act,
-  // where it is reported against the wrong test. Finish the load inside act
-  // here, while the test that started it still owns the tree. This import
-  // reaches the same module only when the Tooltip came from the current module
-  // graph; a file that imports a tooltip statically and then calls
-  // vi.resetModules waits for the hint itself (see tm-modal-focus.spec.tsx).
+  // React.lazy component). If the test ends before that load finishes, React
+  // still resumes the suspended tooltip once the module arrives, even though
+  // the tree is gone, and outside act that resume is reported against
+  // whichever test happens to be running. Unmount first, so the finished test
+  // cannot run anything else, then let the load finish inside act while this
+  // test still owns the console. React resumes from the lazy component's own
+  // import promise, a few microtasks after this import settles; one real
+  // macrotask lets that resume land inside act. This import reaches the same
+  // module only when the Tooltip came from the current module graph; a file
+  // that imports a tooltip statically and then calls vi.resetModules waits for
+  // the hint itself (see tm-modal-focus.spec.tsx).
   await act(async () => {
     await import("@/shared/ui/TooltipLayer");
+    await new Promise<void>((resolve) => realSetTimeout(resolve, 0));
   });
-  cleanup();
   localStorage.clear();
   sessionStorage.clear();
   vi.restoreAllMocks();
