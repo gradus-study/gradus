@@ -66,10 +66,10 @@ async def test_isolated_extraction_keeps_loop_responsive_and_returns_text() -> N
     async def ticker() -> None:
         while True:
             ticks.append(time.perf_counter())
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)  # noqa: TID251 -- loop-responsiveness probe has no event source
 
     task = asyncio.create_task(ticker())
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.05)  # noqa: TID251 -- starts the real loop-responsiveness observation window
     start = time.perf_counter()
     texts, updated = await de.extract_chat_documents([_record(_pdf(30))])
     end = time.perf_counter()

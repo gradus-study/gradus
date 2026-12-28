@@ -54,7 +54,7 @@ async def eventually(condition: Callable[[], bool]) -> None:
 
     async def poll() -> None:
         while not condition():
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0.005)  # noqa: TID251 -- generic polling helper has no event source
 
     await asyncio.wait_for(poll(), HANG_GUARD_S)
 
