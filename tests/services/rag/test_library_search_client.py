@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -31,16 +32,38 @@ def test_project_passage_preserves_visual_asset_ids() -> None:
 
 def test_registry_keeps_document_id_when_its_path_moves(tmp_path: Path) -> None:
     metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
     label, document_id = register_library_document(metadata, "old.md")
     move_library_document(metadata, document_id, "nested/new.md")
     assert ensure_library_label(metadata) == label
     assert document_registry(metadata)[document_id]["path"] == "nested/new.md"
 
 
+def test_searching_library_without_stored_label_fails_with_migration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text("{}", encoding="utf-8")
+
+    class Client:
+        async def read(self, _payload: dict) -> dict:
+            raise AssertionError("the label must be validated before a request is sent")
+
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_readers.from_env", lambda: Client()
+    )
+    from deeptutor.services.rag.library_search_readers import read_documents
+
+    with pytest.raises(ValueError, match="run the library migration"):
+        read_documents(tmp_path / "index.sqlite")
+
+
 def test_same_display_name_libraries_get_independent_labels(tmp_path: Path) -> None:
     first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
     first.parent.mkdir()
     second.parent.mkdir()
+    first.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
     first_label, _ = register_library_document(first, "book.pdf")
     second_label, _ = register_library_document(second, "book.pdf")
     assert first_label != second_label
@@ -52,6 +75,8 @@ def test_same_filename_in_different_libraries_gets_distinct_document_ids(
     first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
     first.parent.mkdir()
     second.parent.mkdir()
+    first.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
     _, first_id = register_library_document(first, "book.pdf")
     _, second_id = register_library_document(second, "book.pdf")
     assert first_id != second_id
@@ -146,6 +171,52 @@ async def test_search_rejects_missing_match_score() -> None:
     )
     with pytest.raises(LibrarySearchServiceError, match="search_response_invalid"):
         await client.search(example("search", "request.basic"))
+
+
+@pytest.mark.asyncio
+async def test_read_validates_both_contract_sides_and_surfaces_service_error() -> None:
+    request = example("read", "request.passages")
+    response = example("read", "response.passages")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert (await client.read(request))["passages"][0]["passage"]["reference_text"]
+
+    malformed = dict(response)
+    malformed["passages"] = [{**response["passages"][0], "row_id": None}]
+
+    def malformed_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=malformed)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(malformed_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="read_response_invalid"):
+        await client.read(request)
+
+    def service_error(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "code": "document_not_found",
+                    "message": "The synthetic document is absent.",
+                }
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(service_error)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="read_http_404_document_not_found: The synthetic document is absent.",
+    ):
+        await client.read(request)
 
 
 @pytest.mark.asyncio

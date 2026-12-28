@@ -16,7 +16,6 @@ from deeptutor.services.rag.index_probe import (
     latest_published_fulltext_index_version,
     latest_ready_provider_version,
 )
-from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
 from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and_unread_documents
 from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
@@ -356,13 +355,25 @@ class OwnLibraries:
         is_other = other_language_test(question)
 
         def read(library: _OpenLibrary) -> tuple[list[dict[str, Any]], int]:
-            rows, more = storage.read_passages(
-                storage.database_path(library.directory),
-                library.documents,
-                wanted=is_other,
-                limit=_MAX_READ,
+            from deeptutor.services.rag.library_search_readers import (
+                read_document_passages,
+                read_documents,
             )
-            return [_labelled(library, pipeline._as_candidate(row, "")) for row in rows], more
+
+            rows: list[dict[str, Any]] = []
+            for document_key in read_documents(library.directory):
+                rows.extend(
+                    row
+                    for row in read_document_passages(library.directory, document_key)
+                    if is_other(str(row.get("content") or ""))
+                )
+                if len(rows) >= _MAX_READ:
+                    break
+            more = max(0, len(rows) - _MAX_READ)
+            return [
+                _labelled(library, pipeline._as_candidate(row, ""))
+                for row in rows[:_MAX_READ]
+            ], more
 
         groups: dict[str, list[dict[str, Any]]] = {}
         unread = 0
@@ -381,25 +392,18 @@ class OwnLibraries:
         return groups, unread
 
     def _sources(self, pipeline: Any, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        from .search import _keep_available_visuals
-
         sources = []
         for passage in ranked:
             for row in passage["_copies"]:
                 library = row["_library"]
-                # The file may have been deleted since the search began.
-                if not (library.raw / str(row["document_key"])).is_file():
-                    continue
                 candidate = dict(row["_row"], score=passage["score"])
-                _keep_available_visuals(library.raw.parent, candidate)
                 pipeline._attach_section_headers(library.directory, [candidate])
                 sources.append(pipeline._source(candidate) | {"library_ref": library.ref})
         return sources
 
 
 def _labelled(library: _OpenLibrary, row: dict[str, Any]) -> dict[str, Any]:
-    # The row's own id is a number that every index starts again.
-    return dict(row, _library=library, _row=row, chunk_id=ChunkIdentity.of(row)[0])
+    return dict(row, _library=library, _row=row)
 
 
 def _reason(error: Exception) -> str:

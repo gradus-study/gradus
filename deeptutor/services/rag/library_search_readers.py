@@ -1,0 +1,255 @@
+"""Synchronous helpers for backend reads through the library search service."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from deeptutor.knowledge.document_registry import ensure_library_label
+from deeptutor.services.rag.library_search_client import from_env
+
+
+def _run(coro: Any) -> Any:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    raise RuntimeError("library search reads must run outside an active event loop")
+
+
+def _library_id(directory: Path) -> str:
+    for parent in (Path(directory), *Path(directory).parents):
+        metadata_file = parent / "metadata.json"
+        if metadata_file.is_file():
+            return ensure_library_label(metadata_file)
+    raise ValueError(
+        "Library metadata.json was not found for the library search index; run the library migration."
+    )
+
+
+def passage_row(item: dict[str, Any]) -> dict[str, Any]:
+    passage = item["passage"]
+    return {
+        "chunk_id": passage["chunk_id"],
+        "row_id": item["row_id"],
+        "document_key": item["document_key"],
+        "file_name": passage["file_name"],
+        "source_digest": passage["source_digest"],
+        "page": passage["page"],
+        "page_label": passage["page_label"],
+        "page_index": passage["page_index"],
+        "section": passage["section"],
+        "locator_kind": passage["locator_kind"],
+        "content": passage["text"],
+        "block_ids": passage["block_ids"],
+        "page_source": passage["page_source"],
+        "alignment_score": passage["alignment_score"],
+        "alignment_method": passage["alignment_method"],
+        "reference_text": passage["reference_text"],
+        "score": 0.0,
+        "snippet": "",
+    }
+
+
+def read_document_passages(
+    directory: Path,
+    document_key: str,
+    *,
+    source_digest: str | None = None,
+    section_contains: Sequence[str] = (),
+    text_prefix_contains: Sequence[str] = (),
+) -> list[dict[str, Any]]:
+    async def read() -> list[dict[str, Any]]:
+        client = from_env()
+        rows: list[dict[str, Any]] = []
+        cursor: int | None = None
+        digest = source_digest
+        while True:
+            response = await client.read(
+                {
+                    "schema_version": "lib.read.v1",
+                    "kind": "document_passages",
+                    "library_id": _library_id(directory),
+                    "document_key": str(document_key),
+                    "source_digest": digest,
+                    "start_ordinal": cursor,
+                    "direction": "forward",
+                    "section_contains": list(section_contains),
+                    "text_prefix_contains": list(text_prefix_contains),
+                    "limit": 500,
+                }
+            )
+            digest = response["source_digest"]
+            rows.extend(passage_row(item) for item in response["passages"])
+            if not response["truncated"]:
+                return rows
+            cursor = int(response["next_start_ordinal"]) + 1
+
+    return _run(read())
+
+
+def read_documents(directory: Path) -> list[str]:
+    async def read() -> list[str]:
+        client = from_env()
+        keys: list[str] = []
+        cursor: str | None = None
+        while True:
+            response = await client.read(
+                {
+                    "schema_version": "lib.read.v1",
+                    "kind": "documents",
+                    "library_id": _library_id(directory),
+                    "after_document_key": cursor,
+                    "limit": 500,
+                }
+            )
+            keys.extend(response["document_keys"])
+            if not response["truncated"]:
+                return keys
+            cursor = response["next_document_key"]
+
+    return _run(read())
+
+
+class ServiceVisualBlockReader:
+    """Adapt ``lib.read`` visual blocks to the figure candidate builder."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = Path(directory)
+
+    def _read(
+        self,
+        *,
+        document_keys: Sequence[str],
+        source_digest: str | None = None,
+        pages: Sequence[int] = (),
+        labels: Sequence[tuple[str, str]] = (),
+        block_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        queries = [{"kind": kind, "label_key": label} for kind, label in labels]
+
+        async def read() -> list[dict[str, Any]]:
+            client = from_env()
+            offset = 0
+            found: list[dict[str, Any]] = []
+            while True:
+                payload: dict[str, Any] = {
+                    "schema_version": "lib.read.v1",
+                    "kind": "visual_blocks",
+                    "library_id": _library_id(self.directory),
+                    "document_keys": list(document_keys),
+                    "labels": queries,
+                    "exclude_front_matter": True,
+                    "offset": offset,
+                    "limit": 500,
+                }
+                if pages:
+                    payload["page_index_start"] = min(pages)
+                    payload["page_index_end"] = max(pages)
+                response = await client.read(payload)
+                found.extend(response["visual_blocks"])
+                if response["next_offset"] is None:
+                    return found
+                offset = response["next_offset"]
+
+        rows = _run(read())
+        wanted_blocks = set(str(value) for value in block_ids)
+        wanted_labels = set((str(kind), str(label)) for kind, label in labels)
+        result = []
+        for item in rows:
+            visual = item["visual"]
+            if source_digest is not None and visual["source_digest"] != source_digest:
+                continue
+            if wanted_blocks and str(visual.get("block_id") or "") not in wanted_blocks:
+                continue
+            if wanted_labels and not any(
+                (label["kind"], label["label_key"]) in wanted_labels
+                for label in visual["labels"]
+            ):
+                continue
+            result.append(
+                {
+                    "asset_id": visual["asset_id"],
+                    "document_key": item["document_key"],
+                    "source_hash": visual["source_digest"],
+                    "parser_signature": visual["parser_signature"],
+                    "file_name": visual["file_name"],
+                    "block_id": visual["block_id"],
+                    "block_order": visual["block_order"],
+                    "kind": visual["kind"],
+                    "page_index": visual["page_index"],
+                    "page": visual["page"],
+                    "caption": visual["caption"],
+                    "page_context": visual["page_context"],
+                    "bbox_json": visual["bbox"],
+                    "figure_label": visual["figure_label_display"],
+                    "image_sha256": visual["image_sha256"],
+                    "mime_type": visual["mime_type"],
+                    "size": visual["size"],
+                    "bound_caption": visual["extras"]["bound_caption"],
+                    "caption_source": visual["extras"]["caption_source"],
+                    "bind_side": visual["extras"]["bind_side"],
+                    "bind_gap": visual["extras"]["bind_gap"],
+                    "bind_panel": visual["extras"]["bind_panel"],
+                    "weak_candidate": visual["extras"]["weak_candidate"],
+                    "labels": visual["labels"],
+                }
+            )
+        return result
+
+    def image_digests(self, asset_ids: Iterable[str]) -> set[str]:
+        wanted = {str(value) for value in asset_ids}
+        return {
+            str(row["image_sha256"])
+            for row in self._read(document_keys=())
+            if row["asset_id"] in wanted and row["image_sha256"]
+        }
+
+    def page_window(self, document_key: str, source_digest: str, pages: Iterable[int]) -> list[dict[str, Any]]:
+        wanted = tuple(
+            sorted(
+                {
+                    int(value) + offset
+                    for page in pages
+                    for value in (int(page),)
+                    for offset in (-1, 0, 1)
+                    if int(value) + offset >= 0
+                }
+            )
+        )
+        return self._read(document_keys=(document_key,), source_digest=source_digest, pages=wanted)
+
+    def block_ids(self, document_key: str, source_digest: str, block_ids: Iterable[str]) -> list[dict[str, Any]]:
+        return self._read(
+            document_keys=(document_key,),
+            source_digest=source_digest,
+            block_ids=tuple(block_ids),
+        )
+
+    def labels(
+        self,
+        document_key: str,
+        source_digest: str,
+        references: Iterable[tuple[str, str]],
+    ) -> list[dict[str, Any]]:
+        return self._read(
+            document_keys=(document_key,),
+            source_digest=source_digest,
+            labels=tuple(references),
+        )
+
+    def label_matches(
+        self,
+        document_key: str,
+        source_digest: str,
+        references: Iterable[tuple[str, str]],
+    ) -> list[tuple[str, str, str]]:
+        wanted = set((str(kind), str(label)) for kind, label in references)
+        return [
+            (row["asset_id"], label["kind"], label["label_key"])
+            for row in self.labels(document_key, source_digest, wanted)
+            for label in row["labels"]
+            if (label["kind"], label["label_key"]) in wanted
+        ]

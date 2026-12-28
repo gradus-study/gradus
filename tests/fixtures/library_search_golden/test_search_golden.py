@@ -3,6 +3,8 @@
 import asyncio
 from functools import wraps
 import json
+from pathlib import Path
+import sqlite3
 from uuid import UUID, uuid5
 
 import pytest
@@ -90,6 +92,49 @@ def expected_plan(golden, corpus):
     }
 
 
+def translate_service_ids(plan, library_search, label, chunks):
+    """Express recorded local identifiers as the service's migrated identifiers."""
+    mapping_path = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / (
+        "service-row-ids.sqlite3"
+    )
+    with sqlite3.connect(mapping_path) as connection:
+        by_kind = {
+            kind: dict(
+                connection.execute(
+                    "SELECT old_id, new_id FROM library_id_map "
+                    "WHERE library_label=? AND entity_kind=?",
+                    (label, kind),
+                )
+            )
+            for kind in ("document", "passage")
+        }
+
+    def documents(values):
+        return None if values is None else [by_kind["document"][value] for value in values]
+
+    passages = {row["public_chunk_id"]: by_kind["passage"][row["public_chunk_id"]] for row in chunks}
+    for query in plan["keyword_queries"]:
+        query["document_keys"] = documents(query["document_keys"])
+        query["document_weights"] = {
+            by_kind["document"][key]: value
+            for key, value in query["document_weights"].items()
+        }
+    for key in ("in_scope_document_keys", "secondary_document_keys"):
+        if plan.get(key) is not None:
+            plan[key] = documents(plan[key])
+    for key in ("reserved_chunk_ids", "additional_chunk_ids"):
+        if key in plan:
+            plan[key] = [passages[value] for value in plan[key]]
+    if plan.get("backfill") is not None:
+        for query in plan["backfill"]["queries"]:
+            query["document_keys"] = documents(query["document_keys"])
+            query["document_weights"] = {
+                by_kind["document"][key]: value
+                for key, value in query["document_weights"].items()
+            }
+    return plan
+
+
 @pytest.fixture(params=QUESTIONS, ids=lambda question: question.name)
 def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account):
     question = request.param
@@ -120,8 +165,11 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
 
     @wraps(send)
     async def observe(client, operation, payload):
-        sent.append({"path": f"/internal/lib/{operation}", "body": payload})
-        return await send(client, operation, payload)
+        recorded = {"path": f"/internal/lib/{operation}", "body": payload}
+        sent.append(recorded)
+        response = await send(client, operation, payload)
+        recorded["response"] = response
+        return response
 
     monkeypatch.setattr(LibrarySearchClient, "_post", observe)
     library_search.models.failure = question.failure
@@ -140,6 +188,30 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
             },
             page_bounds=PageBounds(**bounds) if bounds else None,
         )
+    if label:
+        mapping_path = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / (
+            "service-row-ids.sqlite3"
+        )
+        with sqlite3.connect(mapping_path) as connection:
+            migrated = {
+                kind: dict(
+                    connection.execute(
+                        "SELECT old_id, new_id FROM library_id_map "
+                        "WHERE library_label=? AND entity_kind=?",
+                        (label, kind),
+                    )
+                )
+                for kind in ("document", "passage")
+            }
+        indexed_corpus = corpus["own" if question.mode == "own" else question.library]
+        passage_ids = {
+            row["public_chunk_id"]: migrated["passage"][row["public_chunk_id"]]
+            for row in indexed_corpus["chunks"]
+        }
+        if kwargs.get("exclude_chunk_ids") is not None:
+            kwargs["exclude_chunk_ids"] = [
+                passage_ids[value] for value in kwargs["exclude_chunk_ids"]
+            ]
 
     async def run():
         if question.mode == "own":
@@ -198,7 +270,7 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
     return question, golden, corpus, sent, actual, library_search.models.requests
 
 
-def test_backend_sends_recorded_plan(golden_run):
+def test_backend_sends_recorded_plan(golden_run, library_search):
     question, golden, corpus, sent, _sources, model_requests = golden_run
     if question.mode == "attachment":
         assert [item["path"] for item in sent] == ["/internal/lib/rerank"]
@@ -207,10 +279,16 @@ def test_backend_sends_recorded_plan(golden_run):
         assert body["query"] == recorded["query"]
         assert [row["passage"]["text"] for row in body["passages"]] == recorded["documents"]
     else:
-        assert [item["path"] for item in sent] == ["/internal/lib/search"]
+        search = [item for item in sent if item["path"] == "/internal/lib/search"]
+        assert len(search) == 1
         library = corpus["own" if question.mode == "own" else question.library]
+        actual_plan = search[0]["body"]["plan"]
+        label = search[0]["body"]["library_ids"][0]
+        expected = translate_service_ids(
+            expected_plan(golden, library), library_search, label, library["chunks"]
+        )
         assert_same(
-            sent[0]["body"]["plan"], expected_plan(golden, library), question.name + ".plan"
+            actual_plan, expected, question.name + ".plan"
         )
     assert [
         item["body"]["input"] for item in model_requests if item["kind"] == "embeddings"

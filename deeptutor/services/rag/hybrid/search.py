@@ -12,7 +12,6 @@ from typing import Any
 from deeptutor.knowledge.document_registry import (
     document_registry,
     ensure_library_label,
-    passage_id_for_position,
 )
 from deeptutor.services.rag.doc_weights import doc_multipliers
 from deeptutor.services.rag.index_probe import (
@@ -26,7 +25,6 @@ from deeptutor.services.rag.library_search_client import (
     rerank_rows,
 )
 from deeptutor.services.rag.library_search_client import from_env as library_search_client
-from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
 from deeptutor.services.rag.pipelines.library_search.coverage import (
     audit_kb_coverage,
     can_search,
@@ -140,7 +138,8 @@ def _held_test(
 
     def is_held(row: dict[str, Any]) -> bool:
         return bool(held_ids) and (
-            ChunkIdentity.of(row)[0] in held_ids or content_hash(row.get("content")) in held_hashes
+            str(row.get("chunk_id") or "") in held_ids
+            or content_hash(row.get("content")) in held_hashes
         )
 
     return is_held
@@ -385,7 +384,6 @@ async def _search_kb_service(
             intent=intent,
         )
     excluded = {str(value) for value in exclude_chunk_ids or ()}
-    ChunkRefReader.prewarm(directory)
     own = await OwnLibraries.open(own_libraries or {})
     held_here, held_unread = await _all_held_contents(
         excluded, [*own.directories, directory], remember=directory
@@ -405,7 +403,7 @@ async def _search_kb_service(
         ):
             return False
         if is_held(row):
-            held_hits.add(ChunkIdentity.of(row)[0])
+            held_hits.add(str(row.get("chunk_id") or ""))
             return False
         return True
 
@@ -486,10 +484,16 @@ async def _search_kb_service(
             "query": text,
             "lane": f"query-{index}",
             "recall_count": 100,
-            "document_keys": [
-                to_id(key)
-                for key in (scope_keys or searched_keys or [])
-            ],
+            "document_keys": (
+                [
+                    to_id(key)
+                    for key in (
+                        scope_keys if scope_keys is not None else searched_keys
+                    )
+                ]
+                if scope_keys is not None or searched_keys is not None
+                else None
+            ),
             "document_weights": {
                 to_id(key): value
                 for key, value in weights.items()
@@ -503,10 +507,16 @@ async def _search_kb_service(
                 "query": query,
                 "lane": "fallback",
                 "recall_count": 100,
-                "document_keys": [
-                    to_id(key)
-                    for key in (scope_keys or searched_keys or [])
-                ],
+                "document_keys": (
+                    [
+                        to_id(key)
+                        for key in (
+                            scope_keys if scope_keys is not None else searched_keys
+                        )
+                    ]
+                    if scope_keys is not None or searched_keys is not None
+                    else None
+                ),
                 "document_weights": {
                     to_id(key): value
                     for key, value in weights.items()
@@ -532,24 +542,13 @@ async def _search_kb_service(
             "keyword_queries": keyword_queries,
             "vector_mode": "eligible_documents",
             "reserved_chunk_ids": [
-                passage_id_for_position(
-                    metadata_file,
-                    str(row["document_key"]),
-                    str(row.get("source_digest") or ""),
-                    int(row.get("ordinal") or 0),
-                )
+                str(row["chunk_id"])
                 for row in located
-                if keep(row)
-                and passage_id_for_position(
-                    metadata_file,
-                    str(row["document_key"]),
-                    str(row.get("source_digest") or ""),
-                    int(row.get("ordinal") or 0),
-                )
+                if keep(row) and row.get("chunk_id")
             ],
-            "in_scope_document_keys": [
-                to_id(key) for key in (scope_keys or [])
-            ],
+            "in_scope_document_keys": (
+                [to_id(key) for key in scope_keys] if scope_keys is not None else None
+            ),
             "backfill": backfill,
             "secondary_document_keys": [
                 to_id(key) for key in secondary
@@ -557,11 +556,11 @@ async def _search_kb_service(
             "secondary_weight": config.secondary_label_weight,
             "candidate_cap": 50,
         },
-        "document_keys": [
-            to_id(key) for key in (searched_keys or [])
-        ]
-        if searched_keys is not None
-        else None,
+        **(
+            {"document_keys": [to_id(key) for key in searched_keys]}
+            if searched_keys is not None
+            else {}
+        ),
         "exclude_chunk_ids": list(excluded),
         "exclude_document_keys": [
             to_id(key)
@@ -584,7 +583,9 @@ async def _search_kb_service(
         if row_scope and row_scope.page_bounds
         else None,
         "exclude_pages": {
-            key: [{"page_index_start": start, "page_index_end": end} for start, end in ranges]
+            to_id(key): [
+                {"page_index_start": start, "page_index_end": end} for start, end in ranges
+            ]
             for key, ranges in (row_scope.exclude_pages.items() if row_scope else [])
         },
         "exclude_content_hashes": list(held_here | set(held_hashes)),

@@ -26,6 +26,7 @@ import httpx
 import numpy as np
 import pytest
 
+from deeptutor.knowledge.document_registry import ensure_library_label
 from deeptutor.services.rag.hybrid import index as dense_index
 from deeptutor.services.rag.hybrid import search as hybrid
 from deeptutor.services.rag.hybrid.client import SiliconFlow
@@ -299,7 +300,7 @@ async def regenerate(
         rows = original_fts(self, directory, **kwargs)
         calls.append(
             {
-                "library": directory.parent.name,
+                "library": ensure_library_label(directory.parent / "metadata.json"),
                 "lanes": [QueryText(query).primary_language for query in kwargs["queries"]],
                 "doc_weights": {},
                 **kwargs,

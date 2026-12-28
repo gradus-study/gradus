@@ -2,16 +2,19 @@
 
 import base64
 from contextlib import closing
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
+from uuid import UUID, uuid5
 
 import numpy as np
 
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
 HERE = Path(__file__).parent
+_IMPORT_NAMESPACE = UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c")
 
 
 def prepare_library(base: Path, label: str, corpus: dict) -> Path:
@@ -21,6 +24,26 @@ def prepare_library(base: Path, label: str, corpus: dict) -> Path:
     raw = directory.parent / "raw"
     raw.mkdir()
     keys = list(dict.fromkeys(row["document_key"] for row in corpus["chunks"]))
+    (directory.parent / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_label": label,
+                "library_search_documents": {
+                    key: {
+                        "document_id": str(
+                            uuid5(
+                                _IMPORT_NAMESPACE,
+                                f"gradus-library-import-v1\0{label}\0document\0{key}",
+                            )
+                        ),
+                        "path": key,
+                    }
+                    for key in keys
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     for key in keys:
         (raw / key).write_bytes(b"synthetic")
     connection = storage.create_database(storage.database_path(directory))
@@ -180,4 +203,64 @@ def pytest_library_search_seed(service):
                 ),
                 encoding="utf-8",
             )
+    read_corpus = deepcopy(corpus["shared"])
+    next_id = max(int(row["id"]) for row in read_corpus["chunks"]) + 1
+    for page_index, text in enumerate(
+        (
+            "1. Synthetic exercise asks for a short proof.",
+            "2. Synthetic exercise asks for a short explanation.",
+        )
+    ):
+        row = dict(read_corpus["chunks"][0])
+        row.update(
+            {
+                "id": next_id,
+                "document_key": "exercise-synthetic.pdf",
+                "source_digest": "e" * 64,
+                "file_name": "exercise-synthetic.pdf",
+                "page_index": page_index,
+                "page": page_index + 1,
+                "page_label": str(page_index + 1),
+                "section": "Chapter 1 exercises",
+                "locator_kind": "page",
+                "content": text,
+                "block_ids": "[]",
+                "reference_text": "",
+                "public_chunk_id": "",
+            }
+        )
+        read_corpus["chunks"].append(row)
+        read_corpus["fts"].append((next_id, text, "exercise-synthetic.pdf"))
+        next_id += 1
+    read_label = "backend-reads"
+    read_version = prepare_library(service.root / "backend-reads", read_label, read_corpus)
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+
+    connection = storage.connect_database(storage.database_path(read_version))
+    try:
+        connection.execute(
+            """INSERT INTO visual_blocks(
+                   asset_id, document_key, source_digest, parser_signature, file_name,
+                   block_id, block_order, kind, page_index, page, caption, page_context,
+                   bbox_json, figure_label_display, image_sha256, mime_type, size
+               ) VALUES (
+                   'read-figure', 'exercise-synthetic.pdf', ?, 'synthetic-parser',
+                   'exercise-synthetic.pdf', 'exercise-block', 1, 'image', 0, 1,
+                   'Figure 2-1', 'Synthetic figure context', '[0,0,20,20]',
+                   'Figure 2-1', 'synthetic-image-hash', 'image/png', 20
+               )""",
+            ("e" * 64,),
+        )
+        connection.execute(
+            "INSERT INTO visual_labels VALUES "
+            "('exercise-synthetic.pdf', ?, 'read-figure', 'exercise-block', "
+            "'figure', '2-1', 'Figure 2-1', 0)",
+            ("e" * 64,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    export_vectors(read_version, read_corpus)
+    service.seed(read_version, label=read_label)
+    configuration["backend-reads"] = read_label
     (service.root / "scenarios.json").write_text(json.dumps(configuration), encoding="utf-8")

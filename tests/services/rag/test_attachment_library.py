@@ -288,7 +288,6 @@ def library():
     manager = account_kb_manager()
     create_library(manager, "personal")
     kb_dir = manager.base_dir / "personal"
-    (kb_dir / "metadata.json").write_text("{}")
 
     manager.set_default("personal")
     configure_library(manager, rag_provider="library_search")

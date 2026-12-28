@@ -281,10 +281,10 @@ class ChapterMapper:
     def _run_chapters(self, rows: Sequence[dict[str, Any]]) -> dict[int, int]:
         """Row position -> chapter by run order, for exercise-section rows with int ids."""
         marked = [
-            (int(row["chunk_id"]), position)
+            (int(row.get("row_id", row["chunk_id"])), position)
             for position, row in enumerate(rows)
-            if isinstance(row.get("chunk_id"), int)
-            and not isinstance(row.get("chunk_id"), bool)
+            if isinstance(row.get("row_id", row.get("chunk_id")), int)
+            and not isinstance(row.get("row_id", row.get("chunk_id")), bool)
             and self._EXERCISE_SECTION.search(str(row.get("section") or ""))
         ]
         marked.sort()
@@ -964,67 +964,6 @@ class ExerciseHeaderLocator:
         return ""
 
 
-class ExerciseRowsCache:
-    """``load_exercise_rows`` results per (database, change stamp, scope).
-
-    The stamp is the size and modification time of the database file and its
-    ``-wal`` file, so a rebuilt or written index is read again. At most
-    ``MAX_ENTRIES`` scopes are kept (oldest first out); callers get fresh row
-    copies. One process-wide instance, like the document-language caches.
-    """
-
-    MAX_ENTRIES = 8
-
-    def __init__(self) -> None:
-        self._entries: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-
-    @staticmethod
-    def stamp(db_path: Path) -> tuple[Any, ...]:
-        parts: list[Any] = []
-        for path in (Path(db_path), Path(f"{db_path}-wal")):
-            try:
-                info = path.stat()
-            except OSError:
-                parts.append(None)
-                continue
-            parts.append((info.st_size, info.st_mtime_ns))
-        return tuple(parts)
-
-    def key(self, db_path: Path, document_keys: Sequence[str] | None) -> tuple[Any, ...]:
-        scope = None if document_keys is None else tuple(str(key) for key in document_keys)
-        return (str(Path(db_path).resolve()), self.stamp(db_path), scope)
-
-    def get(self, key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
-        rows = self._entries.get(key)
-        return None if rows is None else [dict(row) for row in rows]
-
-    def put(self, key: tuple[Any, ...], rows: list[dict[str, Any]]) -> None:
-        stale = [old for old in self._entries if old[0] == key[0] and old[1] != key[1]]
-        for old in stale:
-            del self._entries[old]
-        self._entries[key] = [dict(row) for row in rows]
-        while len(self._entries) > self.MAX_ENTRIES:
-            del self._entries[next(iter(self._entries))]
-
-
-EXERCISE_ROWS_CACHE = ExerciseRowsCache()
-
-_MARKER_SQL = (
-    "(instr(coalesce(section,''),'习题') > 0 OR instr(coalesce(section,''),'练习') > 0 "
-    "OR instr(lower(coalesce(section,'')),'exercise') > 0 "
-    "OR instr(substr(content,1,160),'习题') > 0 OR instr(substr(content,1,160),'练习') > 0 "
-    "OR instr(lower(substr(content,1,160)),'exercise') > 0)"
-)
-# Section starts beyond the opening text are heading lines, so they
-# follow a line break; opening-text starts are already in ``_MARKER_SQL``.
-_START_SQL = (
-    "(coalesce(section,'') = '' AND (instr(content, char(10) || '习题') > 0 "
-    "OR instr(content, char(10) || '练习') > 0 OR instr(content, char(10) || 'EXERCISE') > 0 "
-    "OR instr(content, char(10) || 'Exercise') > 0 OR instr(content, char(10) || '#') > 0 "
-    "AND (instr(content, '习题') > 0 OR instr(content, 'xercise') > 0)))"
-)
-
-
 def load_exercise_rows(
     db_path: Path,
     *,
@@ -1032,42 +971,118 @@ def load_exercise_rows(
 ) -> list[dict[str, Any]]:
     """Read rows whose section or opening text carries an exercise marker.
 
-    Rows have the same shape as ``fulltext_index.storage.search_database`` rows with a
-    zero score, so they become ordinary candidates. Rows of an
+    Returned passages keep their public service identifiers and carry a zero score.
+    Rows of an
     exercise section in a book without section labels (``ExerciseSectionScanner``)
     are added, and every row of such a section carries ``exercise_chapter`` and
-    ``exercise_label``. Results are cached per database state and scope
-    (``EXERCISE_ROWS_CACHE``).
+    ``exercise_label``.
     """
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
     if document_keys is not None and not document_keys:
         return []
-    cache_key = EXERCISE_ROWS_CACHE.key(db_path, document_keys)
-    cached = EXERCISE_ROWS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    sql = f"SELECT {_ROW_COLUMNS}, {_MARKER_SQL} FROM chunks WHERE ({_MARKER_SQL} OR {_START_SQL})"
-    params: list[Any] = []
-    if document_keys is not None:
-        sql += f" AND document_key IN ({','.join('?' for _ in document_keys)})"
-        params.extend(str(value) for value in document_keys)
-    sql += " ORDER BY id"
-    connection = storage.connect_database(db_path, read_only=True)
+    from deeptutor.services.rag.library_search_readers import (
+        read_document_passages,
+        read_documents,
+    )
+
+    def read_rows() -> list[dict[str, Any]]:
+        keys = list(document_keys) if document_keys is not None else read_documents(db_path)
+        rows: list[dict[str, Any]] = []
+        for document_key in keys:
+            rows.extend(read_document_passages(db_path, str(document_key)))
+        return rows
+
+    all_rows = read_rows()
+    candidates = [
+        row
+        for row in all_rows
+        if any(marker in str(row.get("section") or "").casefold() for marker in ("习题", "练习", "exercise"))
+        or any(marker in str(row.get("content") or "")[:160].casefold() for marker in ("习题", "练习", "exercise"))
+    ]
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+    for row in all_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"], row["file_name"], row["document_key"], row["source_digest"],
+                row["page"], row["page_label"], row["page_index"], row["section"],
+                row["locator_kind"], row["content"], json.dumps(row["block_ids"]),
+                row["page_source"], row["alignment_score"], row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    sections = ExerciseSectionScanner(connection).sections(candidates)
+    connection.close()
+    by_row_id = {int(row["row_id"]): row for row in all_rows}
+    selected = {str(row["chunk_id"]): row for row in candidates}
+    for section in sections:
+        original = by_row_id[int(section["chunk_id"])]
+        selected[str(original["chunk_id"])] = {
+            **original,
+            "exercise_chapter": section.get("exercise_chapter"),
+            "exercise_label": section.get("exercise_label"),
+        }
+    return sorted(selected.values(), key=lambda row: int(row["row_id"]))
+
+
+def attach_exercise_headers(
+    all_rows: Sequence[dict[str, Any]], selected: Sequence[dict[str, Any]]
+) -> None:
+    """Attach section headers using rows already read through the service."""
+    if not all_rows or not selected:
+        return
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+    for row in all_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"], row["file_name"], row["document_key"], row["source_digest"],
+                row["page"], row["page_label"], row["page_index"], row["section"],
+                row["locator_kind"], row["content"], json.dumps(row["block_ids"]),
+                row["page_source"], row["alignment_score"], row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    locator = ExerciseHeaderLocator(connection)
     try:
-        storage.assert_current_schema(connection)
-        fetched = connection.execute(sql, params).fetchall()
-        candidates = [chunk_row_from_db(row) for row in fetched]
-        sections = ExerciseSectionScanner(connection).sections(candidates)
-    except sqlite3.Error:
-        raise
+        for candidate in selected:
+            if candidate.get("window_of"):
+                members = [
+                    {
+                        **member,
+                        "chunk_id": member.get("row_id") or member.get("chunk_id"),
+                        "document_key": member.get("document_key")
+                        or candidate.get("document_key"),
+                    }
+                    for member in candidate.get("_window_members") or []
+                ]
+                header = next(
+                    (found for found in (locator.header(member) for member in members) if found),
+                    "",
+                )
+            else:
+                header = locator.header(
+                    {
+                        **candidate,
+                        "chunk_id": candidate.get("row_id") or candidate.get("chunk_id"),
+                    },
+                    from_position=candidate.get("_position_method") is not None,
+                )
+            if header:
+                candidate["exercise_section_header"] = header
     finally:
         connection.close()
-    by_id = {row["chunk_id"]: row for row, found in zip(candidates, fetched, strict=True) if found[-1]}
-    by_id.update({row["chunk_id"]: row for row in sections})
-    rows = [by_id[chunk_id] for chunk_id in sorted(by_id)]
-    EXERCISE_ROWS_CACHE.put(cache_key, rows)
-    return [dict(row) for row in rows]
 
 
 def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
@@ -1101,11 +1116,10 @@ def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
 
 __all__ = [
     "ChapterMapper",
-    "EXERCISE_ROWS_CACHE",
     "ExerciseHeading",
-    "ExerciseRowsCache",
     "ExerciseHeaderLocator",
     "ExerciseSectionScanner",
+    "attach_exercise_headers",
     "chunk_row_from_db",
     "PositionMatcher",
     "PositionParser",

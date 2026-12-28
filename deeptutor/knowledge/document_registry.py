@@ -24,28 +24,25 @@ def _relative_path(value: str) -> str:
 def register_library_document(
     metadata_file: Path,
     relative_path: str,
-    *,
-    parse_artefacts: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Return the stored label and document id, creating missing identities atomically."""
+    """Return stored identities, creating a document id atomically."""
     path = _relative_path(relative_path)
     with shared_path_lock(metadata_file):
         metadata = read_library_metadata(metadata_file)
         label = metadata.get(_LABEL_KEY)
         if not isinstance(label, str) or not label:
-            label = str(uuid4())
-            metadata[_LABEL_KEY] = label
+            raise ValueError(
+                "Library search label is missing from metadata.json; run the library migration."
+            )
         documents = metadata.setdefault(_DOCUMENTS_KEY, {})
         if not isinstance(documents, dict):
             raise ValueError("Library document registry is invalid.")
         entry = documents.get(path)
         if not isinstance(entry, dict):
-            entry = {"document_id": str(uuid4()), "path": path, "parse_artefacts": {}}
+            entry = {"document_id": str(uuid4()), "path": path}
             documents[path] = entry
         else:
             entry["path"] = path
-            if parse_artefacts:
-                entry.setdefault("parse_artefacts", {}).update(parse_artefacts)
         document_id = entry.get("document_id")
         if not isinstance(document_id, str):
             raise ValueError("Library document id is invalid.")
@@ -54,15 +51,14 @@ def register_library_document(
 
 
 def ensure_library_label(metadata_file: Path) -> str:
-    """Create a library label once and return the persisted value."""
-    with shared_path_lock(metadata_file):
-        metadata = read_library_metadata(metadata_file)
-        label = metadata.get(_LABEL_KEY)
-        if not isinstance(label, str) or not label:
-            label = str(uuid4())
-            metadata[_LABEL_KEY] = label
-            atomic_write_json(metadata_file, metadata)
-        return label
+    """Return the label created with the library or fail before migration."""
+    metadata = read_library_metadata(metadata_file)
+    label = metadata.get(_LABEL_KEY)
+    if not isinstance(label, str) or not label:
+        raise ValueError(
+            "Library search label is missing from metadata.json; run the library migration."
+        )
+    return label
 
 
 def document_registry(metadata_file: Path) -> dict[str, dict[str, Any]]:
@@ -88,22 +84,6 @@ def document_id_for_path(metadata_file: Path, relative_path: str) -> str | None:
         ),
         None,
     )
-
-
-def passage_id_for_position(
-    metadata_file: Path, relative_path: str, source_digest: str, ordinal: int
-) -> str | None:
-    document_id = document_id_for_path(metadata_file, relative_path)
-    if document_id is None:
-        return None
-    entry = document_registry(metadata_file).get(document_id, {})
-    for passage in entry.get("parse_artefacts", {}).get("passages", []):
-        if (
-            passage.get("source_digest") == source_digest
-            and passage.get("ordinal") == ordinal
-        ):
-            return passage.get("chunk_id")
-    return None
 
 
 def remove_library_document(metadata_file: Path, document_id: str) -> None:

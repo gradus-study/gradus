@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from uuid import uuid4
+
 import pytest
 
 from deeptutor.knowledge.document_registry import (
@@ -16,6 +19,7 @@ async def test_registered_document_id_is_used_by_real_service_across_path_move(
     library_search_service, tmp_path
 ) -> None:
     metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
     label, document_id = register_library_document(metadata, "old.md")
     client = LibrarySearchClient(library_search_service.url, library_search_service.token)
     await client.add_document(

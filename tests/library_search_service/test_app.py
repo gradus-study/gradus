@@ -146,6 +146,16 @@ async def test_search_and_rerank_require_bearer_and_validate_contract(
         )
 
 
+async def test_read_without_schema_version_is_bad_request(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/internal/lib/read",
+        json={"kind": "documents", "limit": 1},
+        headers={"Authorization": "Bearer synthetic-service-token"},
+    )
+    assert response.status_code == 400
+    assert ErrorEnvelope.model_validate(response.json()).error.code == "bad_request"
+
+
 async def test_search_returns_visual_ids_for_matching_passage_blocks(
     client: httpx.AsyncClient, tmp_path: Path
 ) -> None:
@@ -433,6 +443,677 @@ async def test_concurrent_adds_coalesce_one_http_backfill(
                 store.close()
     server.close()
     await server.wait_closed()
+async def test_read_passages_adjacent_and_document_fields(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for idx, (chunk, text, page, section) in enumerate(
+            [("p-a", "first", 3, "Intro"), ("p-b", "middle", 4, "Body"), ("p-c", "last", 5, "End")]
+        ):
+            connection.execute(
+                """INSERT INTO chunks(id, document_key, source_digest, file_name,
+                       page_index, page, page_label, section, locator_kind, content,
+                       block_ids, reference_text)
+                   VALUES (?, 'doc-a', 'v1', 'synthetic.pdf', ?, ?, ?, ?, 'page', ?, '["b1"]', 'Fig. 1')""",
+                (idx + 1, page, page + 10, f"label-{page}", section, text),
+            )
+            if idx == 0:
+                connection.execute("UPDATE chunks SET block_ids='not-json' WHERE id=1")
+            connection.execute(
+                "INSERT INTO library_passages VALUES (?, ?, 'doc-a', ?, ?, 0)",
+                (chunk, idx + 1, idx + 11, content_fingerprint(text)),
+            )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    response = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "library_id": "shared",
+            "limit": 10,
+            "chunk_ids": ["p-b"],
+            "include_adjacent": True,
+        },
+    )
+    assert response.status_code == 200
+    rows = response.json()["passages"]
+    assert [row["passage"]["chunk_id"] for row in rows] == ["p-b", "p-a", "p-c"]
+    assert rows[0]["passage"] == {
+        "chunk_id": "p-b",
+        "text": "middle",
+        "page_index": 4,
+        "source_digest": "v1",
+        "file_name": "synthetic.pdf",
+        "page": 14,
+        "page_label": "label-4",
+        "locator_kind": "page",
+        "block_ids": ["b1"],
+        "page_source": None,
+        "alignment_score": None,
+        "alignment_method": None,
+        "reference_text": "Fig. 1",
+        "section": "Body",
+        "ordinal": 1,
+        "metadata": {},
+    }
+    unlabelled = await client.post(
+        "/internal/lib/read",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 2,
+            "chunk_ids": ["p-a"],
+        },
+    )
+    assert unlabelled.status_code == 200
+    assert unlabelled.json()["passages"][0]["passage"]["chunk_id"] == "p-a"
+    other = registry.open("other")
+    with other.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-b', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+            "VALUES (1, 'doc-b', 'v1', 'synthetic', 'page', 'other')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('p-z', 1, 'doc-b', 99, ?, 0)",
+            (content_fingerprint("other"),),
+        )
+    other.close()
+    across_labels = await client.post(
+        "/internal/lib/read",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 4,
+            "chunk_ids": ["p-z", "p-b"],
+        },
+    )
+    assert [row["passage"]["chunk_id"] for row in across_labels.json()["passages"]] == [
+        "p-z",
+        "p-b",
+    ]
+
+
+async def test_read_document_passages_text_and_visual_blocks(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, page_index, "
+            "locator_kind, content, section) VALUES (1, 'doc-a', 'v1', 'synthetic.pdf', 0, 'page', 'alpha', 'A')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('p-a', 1, 'doc-a', 1, ?, 0)",
+            (content_fingerprint("alpha"),),
+        )
+        connection.execute(
+            """INSERT INTO visual_blocks VALUES
+               ('asset-a', 'doc-a', 'v1', 'parser-v1', 'synthetic.pdf', 'block-a', 0,
+                'image', 0, 1, 'Figure one', 'context', '[0,1,2,3]', 'Fig. 1',
+                'sha', 'image/png', 12)"""
+        )
+        connection.execute(
+            "INSERT INTO visual_labels VALUES ('doc-a', 'v1', 'asset-a', 'block-a', 'figure', '1', 'Fig. 1', 0)"
+        )
+        connection.execute(
+            "INSERT INTO visual_extras VALUES ('asset-a', 'doc-a', 'Bound', 'layout', 'above', "
+            "0.5, 1, 'caption-a', 0, 0)"
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    base = {
+        "schema_version": "lib.read.v1",
+        "library_id": "shared",
+        "document_key": "doc-a",
+        "limit": 10,
+    }
+    scanned = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={**base, "kind": "document_passages"},
+    )
+    assert scanned.status_code == 200
+    assert [row["passage"]["chunk_id"] for row in scanned.json()["passages"]] == ["p-a"]
+    page = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            **base,
+            "kind": "document_passages",
+            "source_digest": "v1",
+            "page_index_start": 0,
+            "page_index_end": 0,
+            "section_contains": ["A"],
+            "text_prefix_contains": ["alpha"],
+        },
+    )
+    assert [row["passage"]["chunk_id"] for row in page.json()["passages"]] == ["p-a"]
+    all_kinds = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={**base, "kind": "document_passages", "source_digest": "v1"},
+    )
+    assert [row["passage"]["chunk_id"] for row in all_kinds.json()["passages"]] == ["p-a"]
+    text = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={**base, "kind": "document_text", "max_chars": 3},
+    )
+    assert text.json()["full_text"] == "alp"
+    assert text.json()["truncated"] is True
+    visual = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "visual_blocks",
+            "library_id": "shared",
+            "limit": 10,
+            "labels": [{"kind": "figure", "label_key": "1"}],
+        },
+    )
+    assert visual.status_code == 200
+    block = visual.json()["visual_blocks"][0]["visual"]
+    assert block["bbox"] == [0, 1, 2, 3]
+    assert block["labels"] == [
+        {"kind": "figure", "label_key": "1", "label_display": "Fig. 1", "occurrence": 0}
+    ]
+    assert block["extras"]["bound_caption"] == "Bound"
+    store = LibraryRegistry(tmp_path).open("shared")
+    with store.transaction() as connection:
+        connection.execute("UPDATE visual_blocks SET bbox_json='not-json' WHERE asset_id='asset-a'")
+        connection.execute("UPDATE chunks SET block_ids='not-json' WHERE document_key='doc-a'")
+    store.close()
+    all_visuals = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "visual_blocks",
+            "library_id": "shared",
+            "limit": 1,
+            "document_keys": ["doc-a"],
+            "page_index_start": 0,
+            "page_index_end": 0,
+            "exclude_front_matter": False,
+            "offset": 0,
+        },
+    )
+    assert all_visuals.status_code == 200
+    assert len(all_visuals.json()["visual_blocks"]) == 1
+    assert all_visuals.json()["visual_blocks"][0]["visual"]["bbox"] is None
+    unscoped_visual = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={"schema_version": "lib.read.v1", "kind": "visual_blocks", "limit": 10},
+    )
+    assert [row["visual"]["asset_id"] for row in unscoped_visual.json()["visual_blocks"]] == [
+        "asset-a"
+    ]
+
+
+async def test_read_uses_service_document_id_after_import_renumbering(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('global-doc', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, page_index, "
+            "locator_kind, content, section) VALUES (1, 'legacy-doc', 'v1', 'synthetic.pdf', "
+            "0, 'page', 'synthetic passage', 'Synthetic section')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('global-chunk', 1, 'global-doc', 71, ?, 0)",
+            (content_fingerprint("synthetic passage"),),
+        )
+        connection.execute(
+            """INSERT INTO visual_blocks VALUES
+               ('asset-a', 'legacy-doc', 'v1', 'parser-v1', 'synthetic.pdf', 'block-a', 0,
+                'image', 0, 1, 'Figure one', 'context', NULL, 'Fig. 1',
+                'sha', 'image/png', 12)"""
+        )
+        connection.execute(
+            "INSERT INTO visual_labels VALUES ('legacy-doc', 'v1', 'asset-a', 'block-a', "
+            "'figure', '1', 'Fig. 1', 0)"
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    passages = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": "shared",
+            "document_key": "global-doc",
+            "limit": 10,
+        },
+    )
+    assert passages.status_code == 200
+    assert passages.json()["passages"][0]["row_id"] == 71
+    assert passages.json()["passages"][0]["passage"]["chunk_id"] == "global-chunk"
+
+    visuals = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "visual_blocks",
+            "library_id": "shared",
+            "document_keys": ["global-doc"],
+            "labels": [{"kind": "figure", "label_key": "1"}],
+            "limit": 10,
+        },
+    )
+    assert visuals.status_code == 200
+    assert visuals.json()["visual_blocks"][0]["document_key"] == "global-doc"
+
+
+async def test_document_registered_without_text_returns_document_not_found(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryRegistry(tmp_path).open("shared")
+    store.register_document("empty-doc", False)
+    store.close()
+    response = await client.post(
+        "/internal/lib/read",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_text",
+            "library_id": "shared",
+            "document_key": "empty-doc",
+            "limit": 5,
+            "max_chars": 20,
+        },
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "document_not_found"
+
+
+async def test_document_text_reads_one_selected_source_version(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryRegistry(tmp_path).open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for row_id, digest, text in (
+            (1, "old-version", "old text"),
+            (2, "new-version", "new text"),
+        ):
+            connection.execute(
+                "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+                "VALUES (?, 'doc-a', ?, 'synthetic', 'page', ?)",
+                (row_id, digest, text),
+            )
+    store.close()
+    response = await client.post(
+        "/internal/lib/read",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_text",
+            "library_id": "shared",
+            "document_key": "doc-a",
+            "limit": 5,
+            "max_chars": 100,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["source_digest"] == "new-version"
+    assert response.json()["full_text"] == "new text"
+
+
+async def test_read_auth_ownership_and_documents_inventory(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("owner")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for index, (digest, text) in enumerate(
+            (("version-a", "first"), ("version-a", "second"), ("version-b", "replacement")), 1
+        ):
+            connection.execute(
+                "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+                "VALUES (?, 'doc-a', ?, 'synthetic', 'page', ?)",
+                (index, digest, text),
+            )
+            connection.execute(
+                "INSERT INTO library_passages VALUES (?, ?, 'doc-a', ?, ?, 0)",
+                (f"chunk-{index}", index, index, content_fingerprint(text)),
+            )
+    store.close()
+    payload = {
+        "schema_version": "lib.read.v1",
+        "kind": "document_text",
+        "library_id": "owner",
+        "document_key": "other",
+        "limit": 5,
+        "max_chars": 20,
+    }
+    missing_auth = await client.post("/internal/lib/read", json=payload)
+    assert missing_auth.status_code == 401
+    wrong_owner = await client.post(
+        "/internal/lib/read",
+        json=payload,
+        headers={"Authorization": "Bearer synthetic-service-token"},
+    )
+    assert wrong_owner.status_code == 404
+    assert wrong_owner.json()["error"]["code"] == "document_not_found"
+    inventory = await client.post(
+        "/internal/lib/read",
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "owner",
+            "limit": 10,
+        },
+        headers={"Authorization": "Bearer synthetic-service-token"},
+    )
+    assert inventory.status_code == 200
+    assert inventory.json()["document_keys"] == ["doc-a"]
+    assert inventory.json()["documents"] == [
+        {
+            "document_key": "doc-a",
+            "versions": [
+                {"source_digest": "version-a", "passage_count": 2},
+                {"source_digest": "version-b", "passage_count": 1},
+            ],
+        }
+    ]
+
+
+async def test_documents_read_empty_and_missing_labels(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    empty_store = LibraryRegistry(tmp_path).open("empty")
+    empty_store.close()
+
+    empty = await client.post(
+        "/internal/lib/read",
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "empty",
+            "limit": 10,
+        },
+        headers=headers,
+    )
+    assert empty.status_code == 200
+    assert empty.json()["documents"] == []
+    assert empty.json()["document_keys"] == []
+
+    missing = await client.post(
+        "/internal/lib/read",
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "missing",
+            "limit": 10,
+        },
+        headers=headers,
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "library_not_found"
+
+
+async def test_documents_read_by_key_without_label_and_wrong_label_ownership(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("actual")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+            "VALUES (1, 'doc-a', 'version-a', 'synthetic', 'page', 'text')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('chunk-a', 1, 'doc-a', 1, ?, 0)",
+            (content_fingerprint("text"),),
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+
+    unlabelled = await client.post(
+        "/internal/lib/read",
+        json={"schema_version": "lib.read.v1", "kind": "documents", "limit": 10},
+        headers=headers,
+    )
+    assert unlabelled.status_code == 200
+    assert unlabelled.json()["document_keys"] == ["doc-a"]
+
+    wrong_label_store = registry.open("wrong")
+    wrong_label_store.close()
+    wrong_label = await client.post(
+        "/internal/lib/read",
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": "wrong",
+            "document_key": "doc-a",
+            "limit": 10,
+        },
+        headers=headers,
+    )
+    assert wrong_label.status_code == 404
+    assert wrong_label.json()["error"]["code"] == "document_not_found"
+
+
+async def test_label_mismatch_for_existing_passage_is_not_disclosed(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("actual")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+            "VALUES (1, 'doc-a', 'v1', 'synthetic', 'page', 'text')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('known-passage', 1, 'doc-a', 1, ?, 0)",
+            (content_fingerprint("text"),),
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    payload = {
+        "schema_version": "lib.read.v1",
+        "kind": "passages",
+        "library_id": "different",
+        "limit": 2,
+        "chunk_ids": ["known-passage"],
+    }
+    absent_label = await client.post("/internal/lib/read", headers=headers, json=payload)
+    assert absent_label.status_code == 404
+    assert absent_label.json()["error"]["code"] == "library_not_found"
+    store = registry.open("different")
+    store.close()
+    mismatch = await client.post("/internal/lib/read", headers=headers, json=payload)
+    assert mismatch.status_code == 404
+    assert mismatch.json()["error"]["code"] == "document_not_found"
+
+
+async def test_read_empty_and_missing_libraries_and_missing_passages(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    empty = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "library_id": "empty",
+            "limit": 4,
+            "chunk_ids": ["unknown"],
+        },
+    )
+    assert empty.status_code == 404
+    assert empty.json()["error"]["code"] == "library_not_found"
+    store = LibraryRegistry(tmp_path).open("empty")
+    store.close()
+    missing_passage = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "library_id": "empty",
+            "limit": 4,
+            "chunk_ids": ["unknown"],
+        },
+    )
+    assert missing_passage.status_code == 200
+    assert missing_passage.json()["missing_chunk_ids"] == ["unknown"]
+    assert missing_passage.json()["passages"] == []
+    unscoped = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 2,
+            "chunk_ids": ["unknown"],
+        },
+    )
+    assert unscoped.status_code == 200
+    assert unscoped.json()["missing_chunk_ids"] == ["unknown"]
+
+
+async def test_document_passage_filters_direction_and_unknown_version(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for index, (text, section) in enumerate(
+            [("one", "Intro"), ("exercise two", "Exercises"), ("three", "End")], 1
+        ):
+            connection.execute(
+                "INSERT INTO chunks(id, document_key, source_digest, file_name, page_index, "
+                "locator_kind, content, section) VALUES (?, 'doc-a', 'v1', 'synthetic', ?, 'page', ?, ?)",
+                (index, index - 1, text, section),
+            )
+            connection.execute(
+                "INSERT INTO library_passages VALUES (?, ?, 'doc-a', ?, ?, 0)",
+                (f"p-{index}", index, index, content_fingerprint(text)),
+            )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    response = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": "shared",
+            "document_key": "doc-a",
+            "limit": 2,
+            "source_digest": "v1",
+            "direction": "backward",
+            "start_ordinal": 2,
+            "section_contains": ["End", "Exercises"],
+            "text_prefix_contains": ["three"],
+        },
+    )
+    assert response.status_code == 200
+    assert [row["passage"]["chunk_id"] for row in response.json()["passages"]] == ["p-3"]
+    absent = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": "shared",
+            "document_key": "doc-a",
+            "limit": 2,
+            "source_digest": "missing-version",
+        },
+    )
+    assert absent.status_code == 404
+    assert absent.json()["error"]["code"] == "document_not_found"
+
+
+async def test_read_invalid_fields_and_unknown_document_text_are_contract_errors(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    mixed = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 2,
+            "chunk_ids": ["p"],
+            "max_chars": 20,
+        },
+    )
+    assert mixed.status_code == 400
+    assert mixed.json()["error"]["code"] == "bad_request"
+    store = LibraryRegistry(tmp_path).open("shared")
+    store.close()
+    missing = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_text",
+            "library_id": "shared",
+            "document_key": "unknown",
+            "limit": 2,
+            "max_chars": 20,
+        },
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "document_not_found"
+
+
+async def test_unlabelled_document_read_and_text_page_bounds(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for index, text in enumerate(("first", "second"), 1):
+            connection.execute(
+                "INSERT INTO chunks(id, document_key, source_digest, file_name, page_index, "
+                "locator_kind, content) VALUES (?, 'doc-a', 'v1', 'synthetic', ?, 'page', ?)",
+                (index, index - 1, text),
+            )
+    store.close()
+    response = await client.post(
+        "/internal/lib/read",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_text",
+            "document_key": "doc-a",
+            "limit": 3,
+            "max_chars": 20,
+            "page_index_start": 1,
+            "page_index_end": 1,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["full_text"] == "second"
 
 
 def test_settings_defaults_are_operator_values(monkeypatch: pytest.MonkeyPatch) -> None:
