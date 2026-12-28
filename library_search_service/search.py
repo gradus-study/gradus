@@ -1,0 +1,342 @@
+"""Execute backend-written recall plans without query or authorization policy."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from typing import Any
+import unicodedata
+
+from library_search_service.contracts import (
+    Degradation,
+    PassageInput,
+    RankedPassage,
+    RerankRequest,
+    RerankResponse,
+    SearchRequest,
+    SearchResponse,
+)
+from library_search_service.model_client import ModelClient, ModelUnavailable
+from library_search_service.ranking import phase_normalized, reciprocal_rank_fusion
+from library_search_service.runner import BlockingWorkRunner
+from library_search_service.storage import recall, vectors
+from library_search_service.storage.index_manager import VectorIndexManager
+
+
+def content_hash(text: str) -> str:
+    value = unicodedata.normalize("NFKC", text)
+    return hashlib.sha1("".join(value.split()).casefold().encode("utf-8", "replace")).hexdigest()
+
+
+def deduplicate(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen = set()
+    result = []
+    for row in rows:
+        key = (
+            row["source_digest"] or row["document_key"],
+            row["page_index"],
+            content_hash(row["content"]),
+        )
+        if not row["content"].strip() or key not in seen:
+            result.append(row)
+            seen.add(key)
+    return result
+
+
+def keep(row: dict[str, Any], request: SearchRequest) -> bool:
+    """Apply the same hard row filters to keywords, locator hits and dense recall."""
+    key, page = row["document_key"], row["page_index"]
+    if (
+        (request.document_keys and key not in request.document_keys)
+        or key in request.exclude_document_keys
+        or (
+            request.required_document_keys is not None and key not in request.required_document_keys
+        )
+        or row["chunk_id"] in request.exclude_chunk_ids
+        or content_hash(row["content"]) in request.exclude_content_hashes
+    ):
+        return False
+    bounded = request.page_index_start is not None or request.page_index_end is not None
+    if bounded and (
+        (request.page_document_key is not None and key != request.page_document_key)
+        or page is None
+        or (request.page_index_start is not None and page < request.page_index_start)
+        or (request.page_index_end is not None and page > request.page_index_end)
+    ):
+        return False
+    return not any(
+        page is None or bounds.page_index_start <= page <= bounds.page_index_end
+        for bounds in request.exclude_pages.get(key, [])
+    )
+
+
+def ranked_passage(row: dict[str, Any]) -> RankedPassage:
+    return RankedPassage(
+        library_id=row["library_id"],
+        document_key=row["document_key"],
+        passage=PassageInput(
+            **{name: row[name] for name in PassageInput.model_fields if name != "text"},
+            text=row["content"],
+        ),
+        keyword_rank=row.get("keyword_rank"),
+        vector_rank=row.get("vector_rank"),
+        match_score=row.get("score"),
+    )
+
+
+def degradation(stage: str, reason: str, label: str | None = None) -> Degradation:
+    return Degradation(library_id=label, stage=stage, reason_code=reason, behavior="keyword_only")
+
+
+class SearchExecutor:
+    """Own shared model admission and use the bounded runner for all stored/native work."""
+
+    def __init__(
+        self,
+        manager: VectorIndexManager,
+        runner: BlockingWorkRunner,
+        client: ModelClient,
+    ) -> None:
+        self.manager, self.runner, self.client = manager, runner, client
+        self.registry = manager.registry
+
+    async def _keywords(
+        self, request: SearchRequest, query: Any, label: str
+    ) -> list[dict[str, Any]]:
+        rows = await self.runner.run_blocking(recall.keyword, self.registry, label, query, request)
+        return [row for row in rows if keep(row, request)]
+
+    async def _read(self, request: SearchRequest, ids: list[str]) -> list[dict[str, Any]]:
+        rows = await self.runner.run_blocking(
+            recall.read_passages, self.registry, request.library_ids, ids
+        )
+        by_id = {row["chunk_id"]: row for row in rows if keep(row, request)}
+        return [by_id[identity] for identity in ids if identity in by_id]
+
+    async def _dense(
+        self, request: SearchRequest
+    ) -> tuple[list[dict[str, Any]], list[Degradation]]:
+        plan = request.plan
+        eligible = []
+        failures = []
+        for label in request.library_ids:
+            enabled, model = await self.runner.run_blocking(
+                recall.vector_metadata, self.registry, label
+            )
+            if not enabled:
+                continue
+            index = self.manager.get(label)
+            if self.manager.service_state == "loading":
+                reason = "service_loading"
+            elif model is not None and model != self.client.config.embed_model:
+                reason = "vector_model_mismatch"
+            elif index is None:
+                statuses = await self.runner.run_blocking(self.manager.statuses, [label])
+                reason = statuses[0].reason_code
+            else:
+                eligible.append((label, index))
+                continue
+            failures.append(degradation("vector", reason, label))
+        # A missing dense index currently restores the full keyword pool and skips reranking.
+        if failures:
+            return [], failures
+        if not eligible:
+            return [], []
+        try:
+            self.client.check_available()
+            embedding = await self.client.embed([plan.question])
+            # The original index normalizes again at its search boundary.
+            from library_search_service.model_client import normalized
+
+            embedding = normalized(embedding)
+            nearest = []
+            for label, (index, identities) in eligible:
+                depth = min(index.ntotal, max(100, plan.vector_recall_count))
+                while depth:
+                    hits = (
+                        await self.runner.run_blocking(
+                            vectors.search, index, identities, embedding, depth
+                        )
+                    )[0]
+                    rows = await self._read(request, [identity for identity, _ in hits])
+                    rows = [
+                        row for row in rows if row["vector_enabled"] and not row["vector_pending"]
+                    ]
+                    if len(rows) >= plan.vector_recall_count or depth == index.ntotal:
+                        scores = dict(hits)
+                        nearest.extend(
+                            (scores[row["chunk_id"]], row)
+                            for row in rows[: plan.vector_recall_count]
+                        )
+                        break
+                    depth = min(index.ntotal, depth * 2)
+            nearest.sort(key=lambda hit: -hit[0])
+            return [row for _, row in nearest[: plan.vector_recall_count]], []
+        except ModelUnavailable:
+            return [], [
+                degradation("vector", "vector_service_unavailable", label) for label, _ in eligible
+            ]
+
+    async def search(self, request: SearchRequest) -> SearchResponse:
+        """Recall each list, fuse, cut and rerank once, preserving current fallbacks."""
+        plan = request.plan
+        rankings, weights = [], []
+        for label in request.library_ids:
+            for query in plan.keyword_queries:
+                rankings.append(await self._keywords(request, query, label))
+                weights.append(query.weight)
+        reserved = await self._read(request, plan.reserved_chunk_ids)
+        rankings.append(reserved)
+        weights.append(1)
+        cap = plan.keyword_candidate_cap
+        fts = reciprocal_rank_fusion(rankings, limit=cap, weights=weights)
+        # Locator reservations must survive a keyword cap even when their single vote is weak.
+        missing = [
+            row for row in reserved if row["chunk_id"] not in {hit["chunk_id"] for hit in fts}
+        ]
+        if missing:
+            fts = fts[: max(0, cap - len(missing))] + missing
+        if plan.merge_mode == "keyword_groups":
+            return await self._groups(request, fts)
+        if (
+            plan.backfill
+            and plan.in_scope_document_keys
+            and len(fts) < plan.backfill.minimum_candidates
+        ):
+            fts += await self._backfill(request, plan.backfill.minimum_candidates - len(fts))
+        for rank, row in enumerate(fts, 1):
+            row["keyword_rank"] = rank
+            row["score"] = None
+        degradations = []
+        if plan.vector_mode == "disabled":
+            nearest = []
+        else:
+            nearest, degradations = await self._dense(request)
+        if not degradations:
+            keyword_ranks = {row["chunk_id"]: row["keyword_rank"] for row in fts}
+            vector_ranks = {row["chunk_id"]: rank for rank, row in enumerate(nearest, 1)}
+            for row in nearest:
+                if (
+                    plan.in_scope_document_keys is not None
+                    and row["document_key"] not in plan.in_scope_document_keys
+                ):
+                    row["backfill"] = True
+            fused = reciprocal_rank_fusion([fts, nearest], limit=plan.fusion_candidate_cap)
+            fused.sort(key=lambda row: bool(row.get("backfill")))
+            candidates = deduplicate(fused)[: plan.candidate_cap]
+            try:
+                self.client.check_available()
+                ranked = await self.client.rerank(plan.question, candidates)
+            except ModelUnavailable:
+                degradations = [degradation("rerank", "rerank_service_unavailable")]
+            else:
+                for row in ranked:
+                    row["keyword_rank"] = keyword_ranks.get(row["chunk_id"])
+                    row["vector_rank"] = vector_ranks.get(row["chunk_id"])
+                ranked.sort(
+                    key=lambda row: (
+                        bool(row.get("backfill")),
+                        row.get("score") is None,
+                        -(row.get("score") or 0)
+                        * (
+                            plan.secondary_weight
+                            if row["document_key"] in plan.secondary_document_keys
+                            else 1
+                        ),
+                    )
+                )
+                fts = ranked
+        return SearchResponse(
+            results=[ranked_passage(row) for row in deduplicate(fts)[: request.limit]],
+            degradations=degradations,
+        )
+
+    async def _backfill(self, request: SearchRequest, deficit: int) -> list[dict[str, Any]]:
+        ranked = []
+        for query in request.plan.backfill.queries:
+            for label in request.library_ids:
+                # Selection precedes hard row exclusions in the existing backfill.
+                rows = await self.runner.run_blocking(
+                    recall.keyword, self.registry, label, query, request
+                )
+                rows = [
+                    row
+                    for row in rows
+                    if row["document_key"] not in request.plan.in_scope_document_keys
+                ]
+                norms = phase_normalized(
+                    [row["bm25_score"] for row in rows], [row["match_stage"] for row in rows]
+                )
+                for rank, (row, norm) in enumerate(zip(rows, norms, strict=True)):
+                    key = (
+                        row["document_key"],
+                        row["locator_kind"],
+                        row["page_index"],
+                        row["section"],
+                        hashlib.sha256(row["content"].encode("utf-8", "replace")).hexdigest(),
+                    )
+                    ranked.append((-norm, rank, str(key), query.query, row))
+        ranked.sort(key=lambda item: item[:4])
+        seen, lists = set(), {}
+        for _, _, _, text, row in ranked:
+            if row["chunk_id"] in seen:
+                continue
+            seen.add(row["chunk_id"])
+            if keep(row, request):
+                lists.setdefault(text, []).append(dict(row, backfill=True))
+            if len(seen) >= deficit:
+                break
+        return reciprocal_rank_fusion(list(lists.values()), limit=deficit)
+
+    async def _score_batches(
+        self, query: str, rows: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], bool]:
+        ranked, failed = [], False
+        for start in range(0, len(rows), 50):
+            batch = [dict(row, score=None) for row in rows[start : start + 50]]
+            try:
+                self.client.check_available()
+                # Earlier batches must leave time for the rest, as in passage ranking today.
+                async with asyncio.timeout(3.0 if start + 50 < len(rows) else None):
+                    ranked.extend(await self.client.rerank(query, batch))
+            except (ModelUnavailable, TimeoutError):
+                failed = True
+                ranked.extend(batch)
+        ranked.sort(key=lambda row: (row.get("score") is None, -(row.get("score") or 0)))
+        return ranked, failed
+
+    async def _groups(self, request: SearchRequest, fts: list[dict[str, Any]]) -> SearchResponse:
+        groups = {}
+        for rank, row in enumerate(fts, 1):
+            row["keyword_rank"] = rank
+            groups.setdefault(content_hash(row["content"]), []).append(row)
+        groups = dict(list(groups.items())[: request.plan.keyword_group_cap])
+        matched = set(groups)
+        for row in await self._read(request, request.plan.additional_chunk_ids):
+            identity = content_hash(row["content"])
+            if identity not in matched:
+                groups.setdefault(identity, []).append(row)
+        rows = [
+            dict(copies[0], copies=copies, matched=identity in matched)
+            for identity, copies in list(groups.items())[: request.plan.candidate_cap]
+        ]
+        ranked, failed = await self._score_batches(request.plan.question, rows)
+        ranked = [row for row in ranked if row["score"] is not None or row["matched"]][
+            : request.plan.keyword_group_cap
+        ]
+        expanded = [dict(copy, score=row["score"]) for row in ranked for copy in row["copies"]]
+        return SearchResponse(
+            results=[ranked_passage(row) for row in expanded[: request.limit]],
+            degradations=[degradation("rerank", "rerank_service_unavailable")] if failed else [],
+        )
+
+    async def rerank(self, request: RerankRequest) -> RerankResponse:
+        """Score supplied candidates in transport batches without performing recall."""
+        rows = [dict(content=hit.passage.text, original=hit) for hit in request.passages]
+        ranked, failed = await self._score_batches(request.query, rows)
+        return RerankResponse(
+            results=[
+                row["original"].model_copy(update={"match_score": row["score"]}) for row in ranked
+            ],
+            degradation=degradation("rerank", "rerank_service_unavailable") if failed else None,
+        )

@@ -9,17 +9,19 @@ Run `python -m pytest -q tests/fixtures/library_search_golden`.
 To regenerate after an intentional contract change, run
 `python -m tests.fixtures.library_search_golden.generate --write` and inspect
 every JSON diff. The generator uses a disposable directory under
-`~/.cache/lss-golden/` and cleans it when finished. Ordinary pytest uses its
+`~/.cache/lss04/golden/` and cleans it when finished. Ordinary pytest uses its
 configured temporary directory; set `TMPDIR` and `--basetemp` when necessary.
 
-Each JSON stores ordered source passage IDs and scores, the original dense
-question, every observed keyword query with language lane, document weights,
-document scope, limit and AND/OR hits, locator reservations, discipline/backfill
-traces, fusion inputs/results and the exact rerank query/documents. Keyword and
-fusion traces use database row IDs, as production does; returned sources use
-stable public passage IDs. Independent concurrent keyword/rerank calls are
-sorted for serialization; order inside each call is preserved. Score comparisons
-allow an absolute difference of at most `1e-6`; IDs and ordering are exact.
+Each scenario JSON stores ordered source passage IDs and scores, the original
+dense question, every observed keyword query with language lane, document
+weights, document scope, limit and AND/OR hits, locator reservations,
+discipline/backfill traces, fusion inputs/results and the exact rerank
+query/documents. `corpus.json` stores the synthetic SQLite rows and original
+SQ8 data used to seed the service tests. Keyword and fusion traces use database
+row IDs, as production does; returned sources use stable public passage IDs.
+Independent concurrent keyword/rerank calls are sorted for serialization;
+order inside each call is preserved. Score comparisons allow an absolute
+difference of at most `1e-6`; IDs and ordering are exact.
 
 The index builder reuses the page and figure helpers in
 `tests/services/rag/test_fulltext_index_recall.py` and the native build entry
@@ -29,23 +31,24 @@ call the original implementations without changing inputs, results or failures.
 Embeddings come from a text hash; rerank scores are rounded token overlap.
 Model replies pass through the real lane writer, parser and language checks.
 
-The 13 JSON files in this directory total 256,989 bytes.
+The 13 scenario JSON files total 258,387 bytes. The additional synthetic
+`corpus.json` is 303,190 bytes.
 
 | JSON stem | Bytes | Behaviour fixed by the fixture |
 | --- | ---: | --- |
-| `hybrid_zh` | 24,642 | Chinese question, both language lanes, weighted BM25, dense recall, fusion and rerank |
-| `hybrid_en` | 24,774 | English question through both lanes and the hybrid path |
-| `keyword_library` | 10,364 | Shared library without a dense index |
-| `own_grouping` | 20,925 | Own-library keyword recall, copies grouped before rerank, copies expanded after ranking |
-| `document_scope` | 16,057 | Only the selected document survives keyword and dense recall |
-| `page_scope` | 16,017 | Only physical page indexes 8–14 of the selected document survive |
-| `exclusions` | 20,578 | Held passage, excluded document and excluded page range stay out |
-| `discipline_backfill` | 30,847 | In-discipline search followed by marked out-of-discipline backfill |
-| `figure_locator` | 24,885 | Figure label resolves to its page and enters the reserved recall list |
-| `or_fallback` | 21,307 | No AND match; keyword hits all come from OR fallback |
-| `rerank_failure` | 24,678 | Fake HTTP 503 restores keyword order and null scores |
-| `vector_failure` | 16,742 | Fake embedding HTTP 503 preserves current keyword-only degradation |
-| `attachment_candidates` | 5,173 | Real session attachment lookup and candidate selection followed by rerank |
+| `hybrid_zh` | 24,758 | Chinese question, both language lanes, weighted BM25, dense recall, fusion and rerank |
+| `hybrid_en` | 24,888 | English question through both lanes and the hybrid path |
+| `keyword_library` | 10,480 | Shared library without a dense index |
+| `own_grouping` | 21,041 | Own-library keyword recall, copies grouped before rerank, copies expanded after ranking |
+| `document_scope` | 16,173 | Only the selected document survives keyword and dense recall |
+| `page_scope` | 16,133 | Only physical page indexes 8–14 of the selected document survive |
+| `exclusions` | 20,694 | Held passage, excluded document and excluded page range stay out |
+| `discipline_backfill` | 30,963 | In-discipline search followed by marked out-of-discipline backfill |
+| `figure_locator` | 25,009 | Figure label resolves to its page and enters the reserved recall list |
+| `or_fallback` | 21,402 | No AND match; keyword hits all come from OR fallback |
+| `rerank_failure` | 24,794 | Fake HTTP 503 restores keyword order and null scores |
+| `vector_failure` | 16,858 | Fake embedding HTTP 503 preserves current keyword-only degradation |
+| `attachment_candidates` | 5,194 | Real session attachment lookup and candidate selection followed by rerank |
 
 Shared-library cases use `LibrarySearchPipeline.search`, the real public
 retrieval entry below the tutor adapter. Own-library search uses
@@ -63,6 +66,11 @@ request skips shared-library reranking and returns null scores. The fixture
 deliberately preserves that current behaviour. Keyword-plus-rerank degradation is
 a planned behaviour change and needs an explicit baseline review when introduced.
 The own and attachment paths already rerank without dense recall.
+
+The service suite replays the 12 search scenarios through `/internal/lib/search`
+with synthetic embedding and rerank HTTP replies, and replays
+`attachment_candidates` through `/internal/lib/rerank`. It compares ordered
+passage IDs exactly and scores within `1e-6`.
 
 The mutation check changing fusion's default `k` from 60 to 61 fails five cases:
 `discipline_backfill`, `hybrid_en`, `figure_locator`, `or_fallback`, and

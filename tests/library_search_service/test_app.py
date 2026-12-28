@@ -109,6 +109,25 @@ async def test_invalid_status_payload_is_rejected(client: httpx.AsyncClient) -> 
     assert ErrorEnvelope.model_validate(response.json()).error.code == "unsupported_schema_version"
 
 
+async def test_search_and_rerank_require_bearer_and_validate_contract(
+    client: httpx.AsyncClient,
+) -> None:
+    for path, payload in (
+        ("/internal/lib/search", {"schema_version": "lib.search.v0"}),
+        ("/internal/lib/rerank", {"schema_version": "lib.rerank.v0"}),
+    ):
+        unauthorized = await client.post(path, json=payload)
+        assert unauthorized.status_code == 401
+        assert ErrorEnvelope.model_validate(unauthorized.json()).error.code == "unauthorized"
+        invalid = await client.post(
+            path, json=payload, headers={"Authorization": "Bearer synthetic-service-token"}
+        )
+        assert invalid.status_code == 400
+        assert (
+            ErrorEnvelope.model_validate(invalid.json()).error.code == "unsupported_schema_version"
+        )
+
+
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
