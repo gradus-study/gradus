@@ -596,6 +596,9 @@ async def test_cancelled_void_keeps_exclusion_until_worker_finishes(env, monkeyp
         task.cancel()
         waiting = asyncio.create_task(contender())
         await asyncio.wait_for(attempting.wait(), 5)
+        assert not task.done(), (
+            "Cancellation must wait for the write worker before releasing exclusion"
+        )
         assert not acquired.is_set()
     finally:
         release.set()
