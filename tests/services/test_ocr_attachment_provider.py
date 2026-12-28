@@ -43,11 +43,15 @@ class FakeGradusOcr:
         self.calls_changed = threading.Event()
         self.gate = threading.Event()
         self.gate.set()
+        # Cleared, a job that has started waits here before it reaches the OCR service.
+        self.entry = threading.Event()
+        self.entry.set()
         self.status = "ok"
         self.amount = 0.03
         self.missing = set()
 
     def run_job(self, pdfs, **kwargs):
+        assert self.entry.wait(HANG_GUARD_S)
         with self.calls_lock:
             self.calls.append(kwargs)
             self.calls_changed.set()
@@ -372,6 +376,7 @@ def test_native_pages_fall_back_to_pypdf_inside_the_reading_process():
 async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     transport = FakeGradusOcr()
     transport.gate.clear()
+    transport.entry.clear()
     services = [
         provider(tmp_path / str(index), transport, budget=ServerBudget(50, 100))
         for index in range(ocr_provider.MAX_CONCURRENT_JOBS + 6)
@@ -380,6 +385,11 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     try:
         for service in services:
             await service.submit(item)
+        # No job has reached the OCR service yet: polling every job now must not queue any again.
+        for service in services:
+            await service.get(item.request_id, billing_context=item.billing_context)
+        assert transport.calls == []
+        transport.entry.set()
         async with asyncio.timeout(HANG_GUARD_S):
             while True:
                 with transport.calls_lock:
