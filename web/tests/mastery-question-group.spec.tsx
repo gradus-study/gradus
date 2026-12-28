@@ -126,7 +126,7 @@ describe("grouped mastery assessment", () => {
       submittedAnswer="" onSubmit={onSubmit} />);
     const submit = screen.getByRole("button", { name: "Submit" });
     expect(submit).toBeDisabled();
-    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
+    await user.click(screen.getByRole("button", { name: /Matching description/ }));
     expect(submit).toBeEnabled();
     await user.type(screen.getByRole("textbox"), "They have different roles");
     expect(submit).toBeEnabled();
@@ -250,7 +250,7 @@ describe("grouped mastery assessment", () => {
     const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(<MasteryQuestionCard question={question()} grade={null} answered={false}
       submittedAnswer="" onSubmit={onSubmit} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Retained answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("textbox")).toHaveValue("Retained answer");
@@ -300,7 +300,7 @@ describe("grouped mastery assessment", () => {
       parentMessageId: null, capability: "mastery_path", events: [event({ mastery_question: group })] }]}
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Callback answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
