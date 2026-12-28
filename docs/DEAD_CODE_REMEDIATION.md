@@ -413,7 +413,7 @@
   - `deeptutor/services/parsing/service.py`：`supports`†（已删）；测试：`tests/services/parsing/test_parse_service.py`
   - `deeptutor/services/parsing/types.py`：`has_structure`（已删）
   - `deeptutor/services/rag/doc_meta_page_count.py`：`pdf_count`（已删）
-  - `deeptutor/services/rag/service.py`：`smart_retrieve`†（已删）、`has_provider`†（已删）；测试：`tests/services/rag/test_rag_pipelines.py`、`tests/tools/test_rag_tool.py`
+  - `deeptutor/services/rag/service.py`：`smart_retrieve`†（已删，连同只被它用的 `smart_retriever.py`）、`has_provider`†（已删）；测试：`tests/services/rag/test_rag_pipelines.py`、`tests/tools/test_rag_tool.py`
 - **`FN-21`**（14 项：5 项没有任何调用，9 项只有测试调用）
   - `deeptutor/services/ocr_incremental/clock.py`：`SimClock`†（已移入测试支持）、`advance`†（已移入测试支持）；测试：`tests/_support/timing.py`、`tests/acceptance/bib_writeback/test_bib_writeback.py`、`tests/adapters/test_tm_library_scans.py`、`tests/runtime/coordination/test_lease_heartbeat.py` 等 28 个
   - `deeptutor/services/ocr_incremental/dedupe.py`：`register_duplicate`†（已删）；测试：`tests/acceptance/ocr_engine_chain/test_ocr_engine_chain.py`、`tests/services/ocr_incremental/test_upload_refs_compat.py`
