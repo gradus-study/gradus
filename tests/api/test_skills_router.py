@@ -17,7 +17,21 @@ def _headers(user: str) -> dict[str, str]:
 def client(mu_isolated_root, make_user):
     make_user("alice", username="alice")
     make_user("bob", username="bob")
+    from deeptutor.services.settings.interface_settings import (
+        reset_request_accept_language,
+        set_request_accept_language,
+    )
+
     app = FastAPI()
+
+    @app.middleware("http")
+    async def request_language_context(request, call_next):
+        token = set_request_accept_language(request.headers.get("accept-language"))
+        try:
+            return await call_next(request)
+        finally:
+            reset_request_accept_language(token)
+
     app.include_router(
         skills.router, prefix="/api/skills", dependencies=[Depends(auth.require_auth)]
     )
@@ -54,6 +68,70 @@ def test_invalid_skill_input_returns_422_or_400_without_partial_storage(client):
         "/api/skills/create", headers=_headers("alice"), json=_skill(name="../escape")
     )
     assert invalid_name.status_code == 400
+    assert not list(isolated_root.rglob("study-plan"))
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        (
+            "en-US",
+            "Invalid skill tag “bad/tag”. Use lowercase letters, numbers, dashes, "
+            "spaces, or underscores; it must start with a letter or number and be at "
+            "most 32 characters.",
+        ),
+        (
+            "zh-CN",
+            "技能标签“bad/tag”不合规。请使用小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。",
+        ),
+        (
+            "ja-JP",
+            "スキルタグ「bad/tag」は無効です。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+            "先頭は英字または数字にしてください。32文字以内です。",
+        ),
+    ],
+)
+def test_skill_save_rejects_invalid_tag_with_localized_error(client, language, expected):
+    item, isolated_root = client
+
+    response = item.post(
+        "/api/skills/create",
+        headers={**_headers("alice"), "Accept-Language": language},
+        json=_skill(tags=["bad/tag"]),
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": expected}
+    assert not list(isolated_root.rglob("study-plan"))
+
+
+def test_loading_existing_skill_skips_invalid_tag(client):
+    item, isolated_root = client
+    skill_dir = isolated_root / "data" / "users" / "alice" / "user" / "workspace" / "skills" / "legacy"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: legacy\ndescription: Old skill\ntags: [style, bad/tag]\n---\n\nBody\n"
+    )
+
+    response = item.get("/api/skills/legacy", headers=_headers("alice"))
+
+    assert response.status_code == 200
+    assert response.json()["tags"] == ["style"]
+
+
+def test_skill_save_rejects_empty_tag_with_sensible_error(client):
+    item, isolated_root = client
+
+    response = item.post(
+        "/api/skills/create",
+        headers={**_headers("alice"), "Accept-Language": "zh-CN"},
+        json=_skill(tags=[""]),
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "技能标签不能为空。请填写小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。"
+    }
     assert not list(isolated_root.rglob("study-plan"))
 
 

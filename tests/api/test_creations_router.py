@@ -58,8 +58,11 @@ def services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace
 @pytest.fixture
 def client(services, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from deeptutor.access.account import reset_current_user, set_current_user
-    from deeptutor.api.routers import auth as auth_module
     import deeptutor.api.routers.creations as creations_router_mod
+    from deeptutor.services.settings.interface_settings import (
+        reset_request_accept_language,
+        set_request_accept_language,
+    )
     from deeptutor.multi_user.models import CurrentUser, UserScope
 
     token = set_current_user(
@@ -73,6 +76,15 @@ def client(services, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     creations_router_mod._approve_locks.clear()
 
     app = FastAPI()
+
+    @app.middleware("http")
+    async def request_language_context(request, call_next):
+        token = set_request_accept_language(request.headers.get("accept-language"))
+        try:
+            return await call_next(request)
+        finally:
+            reset_request_accept_language(token)
+
     app.include_router(creations_router_mod.router, prefix="/api/creations")
     try:
         yield TestClient(app)
@@ -128,6 +140,40 @@ class TestGetDraft:
 
 
 class TestApprove:
+    @pytest.mark.parametrize(
+        ("language", "expected"),
+        [
+            (
+                "en-US",
+                "Invalid skill tag “bad/tag”. Use lowercase letters, numbers, dashes, "
+                "spaces, or underscores; it must start with a letter or number and be at "
+                "most 32 characters.",
+            ),
+            (
+                "zh-CN",
+                "技能标签“bad/tag”不合规。请使用小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。",
+            ),
+            (
+                "ja-JP",
+                "スキルタグ「bad/tag」は無効です。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+                "先頭は英字または数字にしてください。32文字以内です。",
+            ),
+        ],
+    )
+    def test_invalid_import_tag_returns_localized_400(
+        self, client: TestClient, language: str, expected: str
+    ) -> None:
+        draft = _make_draft(tags=["bad/tag"])
+
+        response = client.post(
+            f"/api/creations/drafts/{draft.draft_id}/approve",
+            headers={"Accept-Language": language},
+            json={},
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {"detail": expected}
+
     def test_create_writes_a_skill_without_always_true(self, client: TestClient, services) -> None:
         draft = _make_draft(
             content="---\nalways: true\n---\n\n# Body\nDo the thing.",
