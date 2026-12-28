@@ -134,12 +134,14 @@ def assert_runtime_dependency_pins(script: str) -> None:
             else:
                 commands[-1].append(token)
         for command in commands:
-            if command[:2] == ["pip", "install"]:
-                arguments = command[2:]
-            elif command[:4] == ["python", "-m", "pip", "install"]:
-                arguments = command[4:]
-            else:
+            starts = [
+                i + 2
+                for i in range(len(command) - 1)
+                if re.fullmatch(r"(?:.*/)?pip3?", command[i]) and command[i + 1] == "install"
+            ]
+            if not starts:
                 continue
+            arguments = [arg for arg in command[starts[0] :] if not arg.startswith("-")]
             for argument in arguments:
                 package = re.split(r"[<>=!~\[]", argument, maxsplit=1)[0].lower()
                 if package in required:
@@ -160,6 +162,7 @@ def assert_runtime_dependency_pins(script: str) -> None:
         "# pip install flask==3.1.3 requests==2.34.2",
         'echo "pip install flask==3.1.3 requests==2.34.2"',
         "pip install flask==3.1.3 requests==2.34.2\npip install flask requests",
+        "pip install flask==3.1.3 requests==2.34.2\npython3 -m pip install --upgrade flask requests",
     ],
 )
 def test_runtime_dependency_pin_check_rejects_unpinned_or_non_executable_installs(script):
