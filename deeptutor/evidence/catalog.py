@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import re
 from typing import Any
 
 from deeptutor.access.knowledge import (
@@ -398,6 +399,9 @@ def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
             # The synchronous catalog can also be called from an active event loop.
             with ThreadPoolExecutor(max_workers=1) as executor:
                 text = executor.submit(asyncio.run, extraction).result()
+        if path.suffix.lower() == ".pdf" and text:
+            # The indexing parser needs page markers to recognize scans; readers need body text.
+            text = re.sub(r"(?m)^--- Page \d+ ---\n\s*(?=^--- Page \d+ ---|\Z)", "", text).strip()
         if not text or not text.strip():
             raise DocumentUnavailable("Document has no extractable text")
         return text[:max_chars]
