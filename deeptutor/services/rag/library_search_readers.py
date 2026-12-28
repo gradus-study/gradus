@@ -91,9 +91,13 @@ def read_document_passages(
 
 
 def read_documents(directory: Path) -> list[str]:
-    async def read() -> list[str]:
+    return [str(row["document_key"]) for row in read_document_inventory(directory)]
+
+
+def read_document_inventory(directory: Path) -> list[dict[str, Any]]:
+    async def read() -> list[dict[str, Any]]:
         client = from_env()
-        keys: list[str] = []
+        documents: list[dict[str, Any]] = []
         cursor: str | None = None
         while True:
             response = await client.read(
@@ -105,9 +109,9 @@ def read_documents(directory: Path) -> list[str]:
                     "limit": 500,
                 }
             )
-            keys.extend(response["document_keys"])
+            documents.extend(response["documents"])
             if not response["truncated"]:
-                return keys
+                return documents
             cursor = response["next_document_key"]
 
     return _run(read())

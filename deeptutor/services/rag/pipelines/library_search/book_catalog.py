@@ -11,7 +11,6 @@ import json
 import logging
 from pathlib import Path
 import re
-import sqlite3
 from typing import Any
 import unicodedata
 
@@ -22,6 +21,10 @@ from deeptutor.services.rag.index_probe import (
     latest_ready_provider_version,
 )
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.library_search_readers import (
+    read_document_inventory,
+    read_document_passages,
+)
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
 
@@ -445,8 +448,9 @@ class TreeCatalogBuilder:
                 else latest_published_fulltext_index_version(kb_dir)
             )
         if version is None:
-            raise FileNotFoundError("no published fulltext_index version")
-        storage_dir = Path(str(version.get("storage_path") or ""))
+            storage_dir = kb_dir / ".library_search_service"
+        else:
+            storage_dir = Path(str(version.get("storage_path") or ""))
         return kb_root, storage_dir, kb_root.parent / "parse_cache"
 
     @classmethod
@@ -490,51 +494,48 @@ class TreeCatalogBuilder:
         *,
         immutable: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        connection = storage.connect_database(database, immutable=immutable)
-        try:
-            rows = connection.execute(
-                """
-                SELECT id, document_key, source_digest, file_name, page_index,
-                       page, section, locator_kind, content
-                FROM chunks
-                ORDER BY document_key, id
-                """
-            ).fetchall()
-        finally:
-            connection.close()
+        del immutable
+        kb_dir = Path(database).parent.parent
+        inventory = read_document_inventory(kb_dir)
         documents: dict[tuple[str, str], dict[str, Any]] = {}
         chunks: list[dict[str, Any]] = []
-        for row in rows:
-            document_key = str(row[1])
-            source_digest = str(row[2])
-            key = (document_key, source_digest)
-            document = documents.setdefault(
-                key,
-                {
-                    "document_key": document_key,
-                    "source_digest": source_digest,
-                    "file_name": str(row[3]),
-                    "min_page": 2**63 - 1,
-                    "max_page": -1,
-                },
-            )
-            page_index = row[4]
-            if type(page_index) is int:
-                document["min_page"] = min(int(document["min_page"]), page_index)
-                document["max_page"] = max(int(document["max_page"]), page_index)
-            chunks.append(
-                {
-                    "id": int(row[0]),
-                    "document_key": document_key,
-                    "source_digest": source_digest,
-                    "file_name": str(row[3]),
-                    "page_index": page_index,
-                    "page": row[5],
-                    "section": row[6],
-                    "locator_kind": str(row[7]),
-                    "content": str(row[8] or ""),
-                }
-            )
+        row_id = 0
+        for entry in inventory:
+            document_key = str(entry["document_key"])
+            for version in entry["versions"]:
+                source_digest = str(version["source_digest"])
+                for row in read_document_passages(
+                    kb_dir, document_key, source_digest=source_digest
+                ):
+                    row_id += 1
+                    key = (document_key, source_digest)
+                    document = documents.setdefault(
+                        key,
+                        {
+                            "document_key": document_key,
+                            "source_digest": source_digest,
+                            "file_name": str(row["file_name"]),
+                            "min_page": 2**63 - 1,
+                            "max_page": -1,
+                        },
+                    )
+                    page_index = row["page_index"]
+                    if type(page_index) is int:
+                        document["min_page"] = min(int(document["min_page"]), page_index)
+                        document["max_page"] = max(int(document["max_page"]), page_index)
+                    chunks.append(
+                        {
+                            "id": row_id,
+                            "document_key": document_key,
+                            "source_digest": source_digest,
+                            "file_name": str(row["file_name"]),
+                            "page_index": page_index,
+                            "page": row["page"],
+                            "section": row["section"],
+                            "locator_kind": str(row["locator_kind"]),
+                            "content": str(row["content"] or ""),
+                        }
+                    )
         for document in documents.values():
             if int(document["max_page"]) < 0:
                 # No chunk carried an integer page (section-located books): the
@@ -2788,42 +2789,27 @@ class TreeCatalogBuilder:
         A single indexed row is enough to decide whether a persisted TOC is
         still current; the full chunk read stays on the build path only.
         """
-        if not Path(database).is_file():
+        kb_dir = Path(database).parent.parent
+        entries = [
+            item for item in read_document_inventory(kb_dir)
+            if str(item["document_key"]) == str(document_key)
+        ]
+        if not entries:
             return None
-        try:
-            connection = storage.connect_database(database)
-        except (OSError, sqlite3.Error, storage.FtsStorageError):
-            return None
-        try:
-            row = connection.execute(
-                """
-                SELECT source_digest, file_name,
-                       MAX(
-                           CASE
-                               WHEN locator_kind = 'section'
-                                    AND section IS NOT NULL
-                                    AND TRIM(section) <> ''
-                               THEN 1 ELSE 0
-                           END
-                       )
-                FROM chunks
-                WHERE document_key = ?
-                GROUP BY source_digest, file_name
-                ORDER BY MIN(id)
-                LIMIT 1
-                """,
-                (str(document_key),),
-            ).fetchone()
-        except sqlite3.Error:
-            return None
-        finally:
-            connection.close()
-        if row is None:
+        version = entries[0]["versions"][0]
+        passages = read_document_passages(
+            kb_dir, str(document_key), source_digest=str(version["source_digest"])
+        )
+        if not passages:
             return None
         return {
-            "source_digest": str(row[0]),
-            "file_name": str(row[1]),
-            "markdown": bool(row[2]),
+            "source_digest": str(version["source_digest"]),
+            "file_name": str(passages[0]["file_name"]),
+            "markdown": any(
+                str(row["locator_kind"]) == "section"
+                and str(row["section"] or "").strip()
+                for row in passages
+            ),
         }
 
     @classmethod
@@ -3115,18 +3101,8 @@ class TreeCatalogBuilder:
     def document_keys(cls, resource: Any) -> list[str]:
         """Every document key of one library, for the low-priority sweep."""
         try:
-            _kb_root, storage_dir, _cache_root = cls._paths(resource)
-            database = storage.database_path(storage_dir)
-            if not database.is_file():
-                return []
-            connection = storage.connect_database(database)
-            try:
-                rows = connection.execute(
-                    "SELECT DISTINCT document_key FROM chunks ORDER BY document_key"
-                ).fetchall()
-            finally:
-                connection.close()
-            return [str(row[0]) for row in rows if str(row[0] or "")]
+            kb_dir = cls._kb_dir(resource)
+            return [] if kb_dir is None else [str(row["document_key"]) for row in read_document_inventory(kb_dir)]
         except Exception:  # noqa: BLE001 - one unreadable library must not stop a sweep
             logger.debug("book catalog document listing failed", exc_info=True)
             return []

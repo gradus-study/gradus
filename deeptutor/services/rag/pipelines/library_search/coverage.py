@@ -5,10 +5,10 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from pathlib import Path
-import sqlite3
 import time
 from typing import Any
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.indexing_run import visible_run
 from deeptutor.knowledge.library_work import is_worked_on
 from deeptutor.knowledge.textless import textless_files
@@ -18,7 +18,7 @@ from deeptutor.services.rag.index_probe import (
     latest_published_fulltext_index_version,
     latest_ready_provider_version,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.library_search_readers import read_documents
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
 
 SUPPORTED_SUFFIXES = SLIDE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt", ".text", ".docx"}
@@ -82,14 +82,14 @@ def _cov(
 
 
 def _fulltext_index_storage(kb_dir: Path) -> Path | None:
-    """Return the same published ready version used by library_search search."""
+    """Return a stable backend cache location for the service-owned inventory."""
     entry = latest_ready_provider_version(
         kb_dir, "library_search"
     ) or latest_published_fulltext_index_version(kb_dir)
     if entry is None:
-        return None
+        return kb_dir / ".library_search_service"
     storage_dir = Path(str(entry.get("storage_path") or ""))
-    return storage_dir if storage.database_path(storage_dir).is_file() else None
+    return storage_dir
 
 
 def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
@@ -110,16 +110,15 @@ def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
 
 
 def _indexed_documents(storage_dir: Path) -> set[str]:
-    connection = storage.connect_database(storage.database_path(storage_dir))
-    try:
-        storage.assert_current_schema(connection)
-        return {
-            str(row[0])
-            for row in connection.execute("SELECT DISTINCT document_key FROM chunks")
-            if str(row[0] or "").strip()
-        }
-    finally:
-        connection.close()
+    kb_dir = storage_dir.parent
+    registry = document_registry(kb_dir / "metadata.json")
+    paths = {
+        str(entry["path"]): document_id
+        for document_id, entry in registry.items()
+        if isinstance(entry.get("path"), str)
+    }
+    indexed_ids = set(read_documents(kb_dir))
+    return {path for path, document_id in paths.items() if document_id in indexed_ids}
 
 
 def indexed_and_unread_documents(
@@ -160,7 +159,7 @@ def failed_documents(kb_dir: Path) -> set[str]:
     supported, _ = _source_inventory(kb_dir / "raw")
     try:
         indexed = _indexed_documents(storage_dir) if storage_dir else set()
-    except (sqlite3.Error, storage.FtsSchemaMismatch):
+    except (OSError, ValueError, RuntimeError):
         return set()
     failed = set(supported) - indexed - textless_files(kb_dir)
     if storage_dir is None:
@@ -269,7 +268,7 @@ def audit_kb_coverage(
     else:
         try:
             index_keys = _indexed_documents(audited_storage)
-        except storage.FtsSchemaMismatch as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             return _cov(
                 "schema_mismatch",
                 storage_dir=audited_storage,
@@ -278,7 +277,7 @@ def audit_kb_coverage(
                 missing=supported,
                 detail=str(exc),
             )
-        except (storage.FtsStorageError, sqlite3.Error) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             return _cov(
                 "unsupported_layout",
                 storage_dir=audited_storage,
