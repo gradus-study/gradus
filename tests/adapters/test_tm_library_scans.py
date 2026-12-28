@@ -34,7 +34,6 @@ from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest, OcrQueue, QueueKeys
 from deeptutor.services.llm.usage_ledger import ledger_path
 from deeptutor.services.ocr_incremental import engines, service
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 from deeptutor.services.ocr_incremental.review import ReviewStore
 from deeptutor.services.ocr_incremental.runner import IncrementalBatchRunner
@@ -44,6 +43,7 @@ from deeptutor.services.rag import attachment_library, attachment_source, librar
 from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.session.attachments import resolve_attachment_original
+from tests._support.clock import SimClock
 from tests.adapters.test_tm_library_copies import MINE, book, long_scan
 from tests.adapters.test_tm_library_copies import chat as chat
 from tests.adapters.test_tm_own_materials import found, outcome

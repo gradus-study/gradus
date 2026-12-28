@@ -16,7 +16,9 @@ def write_headings(cache_root: Path, headings: list[tuple[int, str]]) -> None:
     """Write parsed headings in the format the catalog actually reads."""
     folder = cache_root / "tm_blocks" / "digest" / "synthetic"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / OcrAdapterRegistry.ordered_filenames()[0]).write_text(
+    first = OcrAdapterRegistry.engine_order()[0]
+    adapter = OcrAdapterRegistry.classes()[first]
+    (folder / f"{adapter.name}@{adapter.version}.json").write_text(
         json.dumps(
             {
                 "source": {"file_name": "book.pdf"},

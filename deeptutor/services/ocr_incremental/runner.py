@@ -83,10 +83,6 @@ DEFAULT_ENGINE_VERSION = "ovisocr3"
 _SWAP_RE = re.compile(r"\.([0-9a-f]{16})\.(old|retry|tmp)-[0-9a-f]+")
 
 
-class BatchStopped(Exception):
-    """Raised between documents when the server is shutting down (see ``queue.BatchInterrupted``)."""
-
-
 def _sha16(sha256: str) -> str:
     return str(sha256)[:16]
 
