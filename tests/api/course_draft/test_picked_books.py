@@ -14,9 +14,11 @@ from tests.api.course_draft.conftest import (
     STUDENT,
     CourseEnv,
     add_book,
+    call_sources,
     candidates_of,
     create_course,
     shelve,
+    status_of,
 )
 
 
@@ -243,7 +245,7 @@ async def test_add_draft_source_disambiguates_same_name_user_and_admin_libraries
     assert user_hit.status_code == 200, user_hit.text
     assert any(
         s["source_id"] == "student_only.pdf"
-        and s["kb_id"] == "account:student-1:kb:shared_clash"
+        and s["kb_id"] == "user:kb:shared_clash"
         and s["kb_name"] == "shared_clash"
         for s in user_hit.json()["attached"]
     ), user_hit.json()["attached"]
@@ -296,8 +298,8 @@ async def test_add_draft_source_allows_same_document_key_across_same_name_librar
         if s["source_id"] == "shared.pdf"
     ]
     assert sorted(attached) == [
-        ("account:student-1:kb:shared_clash", "Student Shared Note"),
         ("admin:kb:shared_clash", "Admin Shared Book"),
+        ("user:kb:shared_clash", "Student Shared Note"),
     ]
 
 
@@ -336,12 +338,6 @@ async def test_add_draft_source_allows_readonly_admin_kb_and_isolates_other_user
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="a book picked from an own library stays unticked among the materials, and ticking it "
-    "attaches it twice: it is stored as account:<id>:kb:<name>, its candidate as user:kb:<name>",
-)
 async def test_a_picked_book_of_an_own_library_is_its_candidate(env: CourseEnv) -> None:
     path_id = await create_course(env)
     picked = await add_book(
@@ -359,3 +355,104 @@ async def test_a_picked_book_of_an_own_library_is_its_candidate(env: CourseEnv) 
     copies = [s for s in toggled.json()["attached"] if s["source_id"] == "u1"]
     if (candidate["attached"], len(copies)) != (True, 1):
         pytest.fail(f"attached={candidate['attached']} copies={len(copies)}")
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_own_library_pick_stays_attached_without_rewriting(env: CourseEnv) -> None:
+    path_id = await create_course(env)
+    store = LearningStore()
+    CourseDraft.apply_source_changes(
+        store,
+        path_id,
+        add=[
+            {
+                "kind": "file",
+                "source_id": "u1",
+                "label": "My notes",
+                "metadata": {
+                    "kb_name": "account:student-1:kb:mine",
+                    "path": "u1",
+                },
+            }
+        ],
+        candidates=[],
+    )
+
+    candidate = candidates_of(path_id)["u1"]
+    assert candidate["attached"] is True
+    assert [
+        source.metadata["kb_name"]
+        for source in store.get_topic(path_id).sources
+        if source.source_id == "u1"
+    ] == ["account:student-1:kb:mine"]
+
+
+@pytest.mark.asyncio
+async def test_mastery_status_candidate_can_be_added_without_a_duplicate(env: CourseEnv) -> None:
+    path_id = await create_course(env)
+    status = await status_of(path_id)
+    candidate = next(
+        item
+        for item in status["material_candidates"]["items"]
+        if item["source"]["source_id"] == "u1"
+    )
+
+    preview, preview_body = await call_sources(
+        path_id, action="preview", add=[{"candidate_id": candidate["candidate_id"]}]
+    )
+    assert preview.success, preview.content
+    committed, _ = await call_sources(
+        path_id, action="commit", preview_id=preview_body["preview_id"]
+    )
+
+    assert committed.success, committed.content
+    sources = [
+        source for source in LearningStore().get_topic(path_id).sources if source.source_id == "u1"
+    ]
+    assert len(sources) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("document_key", "library_ref"),
+    [("u1", "user:kb:mine"), ("la", "admin:kb:math_tb")],
+)
+async def test_mastery_status_fields_can_be_copied_to_add_a_book_without_a_duplicate(
+    env: CourseEnv,
+    document_key: str,
+    library_ref: str,
+) -> None:
+    path_id = await create_course(env)
+    status = await status_of(path_id)
+    item = next(
+        item
+        for item in status["material_candidates"]["items"]
+        if item["source"]["source_id"] == document_key
+    )
+    addition = {
+        "kind": item["source"]["kind"],
+        "source_id": item["source"]["source_id"],
+        "label": item["title"],
+        "metadata": {"kb_name": item["kb_name"]},
+    }
+
+    preview, preview_body = await call_sources(path_id, action="preview", add=[addition])
+    assert preview.success, preview.content
+    committed, _ = await call_sources(
+        path_id, action="commit", preview_id=preview_body["preview_id"]
+    )
+
+    assert committed.success, committed.content
+    assert item["kb_name"] == library_ref
+    preview, preview_body = await call_sources(path_id, action="preview", add=[addition])
+    assert preview.success, preview.content
+    committed, _ = await call_sources(
+        path_id, action="commit", preview_id=preview_body["preview_id"]
+    )
+    assert committed.success, committed.content
+    sources = [
+        source
+        for source in LearningStore().get_topic(path_id).sources
+        if source.source_id == addition["source_id"]
+    ]
+    assert len(sources) == 1
