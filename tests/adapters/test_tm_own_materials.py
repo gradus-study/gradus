@@ -294,6 +294,21 @@ def test_own_materials_and_the_textbook_are_answered_together(world):
     world.web.assert_not_awaited()
 
 
+def test_corrupt_shared_catalogue_keeps_own_materials_and_reports_it(world):
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    world.textbook({"book.md": TEXTBOOK})
+    world.own("bob", "notes", {"lecture.md": LECTURE})
+    grant = world.grant()
+    (get_admin_path_service().get_knowledge_bases_root() / "kb_config.json").write_text(
+        "{invalid", encoding="utf-8"
+    )
+    response = world.ask(grant=grant)
+
+    assert found(response) == [("own_material", "lecture.md")]
+    assert "shared_libraries_unreadable" in response["notes"]
+
+
 def test_a_library_made_during_the_turn_is_found_with_the_same_grant(world):
     """The grant names no own library; which ones exist is asked for every search."""
     world.textbook({"book.md": TEXTBOOK})
