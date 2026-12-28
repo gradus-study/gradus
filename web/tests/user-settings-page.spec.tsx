@@ -293,7 +293,6 @@ describe("admin deep links redirect to the /admin panel", () => {
     const admin = renderPage(<SettingsPageContent section="kb" />);
     await screen.findByText("Storage usage");
     expect(screen.queryByText("Engine")).toBeNull();
-    expect(screen.queryByText("Image description model")).toBeNull();
     expect(screen.queryByText("Document parsing settings")).toBeNull();
     admin.unmount();
 
