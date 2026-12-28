@@ -1,9 +1,7 @@
 """``kb_plan.json`` update for incremental documents.
 
-Pure: ``append_documents`` returns a new plan.  ``write_plan`` writes deterministic JSON so
-the same plan always gives the same bytes; ``build_kbs._unexpected_raw`` then accepts the
-new raw files.  The build-state fingerprint is not touched (a later ``build_kbs`` reports the
-KB as drifted until it is rebuilt).
+``append_documents`` returns a new plan without changing its input.
+``write_plan`` writes deterministic JSON so repeated writes have the same bytes.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 

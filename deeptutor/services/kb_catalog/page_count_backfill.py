@@ -20,7 +20,7 @@ another field. ``dry_run`` computes the whole report and writes nothing.
 The same pass records whether each PDF carries a text layer as
 ``bib.has_text_layer``. Non-PDF documents keep that key absent. Every written
 measurement also carries the source digest it describes, so a later
-``build_kbs`` can replace both facts when the file content changes. The
+document replacement can replace both facts when the file content changes. The
 lifecycle rules (dry run, one write per KB, read-only index access, digest
 handling) are the invariants in :mod:`deeptutor.services.rag.doc_meta_page_count`.
 """

@@ -18,9 +18,7 @@ logger = logging.getLogger(__name__)
 
 class UploadRefs:
     KEY = "upload_refs"
-    #: Pre-rename spelling; read-only compatibility, never written.  It is also the key the KB
-    #: fingerprint of ``scripts/migrate/build_kbs.py`` hashes the refs under, so KBs built before the
-    #: rename keep their fingerprint: never remove or change it.
+    #: Existing persisted records need a migration before this spelling can be removed.
     LEGACY_KEY = "owui_refs"
 
     @staticmethod

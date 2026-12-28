@@ -39,7 +39,7 @@ WIRE_MAX_AUTHORS = 3
 
 @contextmanager
 def doc_meta_lock(kb_root: str | Path) -> Iterator[None]:
-    """Advisory exclusive lock (``<kb_root>/.doc_meta.lock``) shared by publish and build_kbs."""
+    """Advisory exclusive lock shared by bibliographic record writers."""
     root = Path(kb_root)
     root.mkdir(parents=True, exist_ok=True)
     with open(root / LOCK_NAME, "a+") as fh:
@@ -633,7 +633,7 @@ def match_documents(
 
 
 def _dump(data: Any) -> str:
-    # same layout as build_kbs (sorted keys, 2-space indent) so a rebuild does not reformat the file
+    # Stable formatting keeps repeated publications free of unrelated changes.
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 

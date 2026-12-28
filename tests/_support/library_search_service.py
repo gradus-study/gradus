@@ -266,7 +266,7 @@ def library_search_service(request) -> Iterator[SearchService]:
         pytest.fail(
             f"LIBRARY_SEARCH_TEST_PYTHON must run CPython 3.14:\n{probe.stdout}{probe.stderr}"
         )
-    cache = Path.home() / ".cache" / "lss04"
+    cache = Path.home() / ".cache" / ROOT.name
     cache.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="service-", dir=cache)))

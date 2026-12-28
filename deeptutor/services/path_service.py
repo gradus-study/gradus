@@ -77,10 +77,6 @@ class PathService:
             cls._instance = cls()
         return cls._instance
 
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
     @property
     def project_root(self) -> Path:
         return self._project_root

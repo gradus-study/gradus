@@ -17,7 +17,7 @@ resolve to the KB the record names.
   a document already in the KB (same sha256) is not added again, only its refs are merged.
   A replacement indexes the new document first and removes the old one only after that
   succeeded (see :meth:`ProductionSteps._replace`); a re-index re-adds the document, which
-  the full-text index replaces under the same key (the old entries stay until the add succeeds).
+  the search service replaces under its stored document id (the old entries stay until the add succeeds).
 - ``write_doc_meta``: ``ingest.write_doc_meta`` (+ ``kb_plan.json`` when configured, for
   admin account-level KBs only).
 - ``write_manifest``: ``manifest.add_upstream`` on the cache entry (not on a foreign entry).
@@ -186,7 +186,7 @@ def restore_recognized_text(pdf: Path, cache_root: Path) -> bool:
 
 
 class KbOps:
-    """KB index operations used by the steps (one KB, one provider).  Tests substitute a fake."""
+    """KB writes through the same service-backed document lifecycle as uploads."""
 
     def __init__(self, job: IngestJob, provider: str) -> None:
         self.job = job
@@ -211,7 +211,7 @@ class KbOps:
         return out
 
     def index(self, path: Path, *, allow_duplicates: bool) -> None:
-        """Index (or, for an indexed key, re-index in place: fulltext_index replaces by document key)."""
+        """Add OCR text through uploads, retaining the registry id on replacement."""
         from deeptutor.knowledge.add_documents import DocumentAdder
 
         adder = DocumentAdder(kb_name=self.job.kb_id, base_dir=str(self.job.kb_base), rag_provider=self.provider)
@@ -399,7 +399,7 @@ class ProductionSteps:
             raise RuntimeError(f"KB directory {job.kb_id} does not exist")
         ops = self.ops_factory(job, provider)
         if job.reindex:
-            # fulltext_index replaces a document's entries under its key: no remove-then-add gap.
+            # Keeping the registry entry lets the service replace text without an unindexed gap.
             ops.index(job.raw_path, allow_duplicates=True)
             return
         if job.replaces:

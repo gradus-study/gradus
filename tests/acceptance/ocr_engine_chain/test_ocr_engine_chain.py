@@ -760,9 +760,8 @@ def test_translation_split_reuses_kb_plan_split(tmp_path, monkeypatch):
     assert calls == [2]
 
 
-def test_plan_update_is_pure_deterministic_and_clears_unexpected_raw(tmp_path):
+def test_plan_update_is_pure_and_deterministic(tmp_path):
     plan_update = _mod(f"{PKG}.plan_update")
-    build_kbs = _mod("scripts.migrate.build_kbs")
     plan = {
         "schema": "kb_plan",
         "version": 1,
@@ -804,14 +803,6 @@ def test_plan_update_is_pure_deterministic_and_clears_unexpected_raw(tmp_path):
     plan_update.write_plan(p1, updated)
     plan_update.write_plan(p2, updated)
     assert p1.read_bytes() == p2.read_bytes()
-    raw = tmp_path / "raw"
-    raw.mkdir()
-    (raw / "a.pdf").write_bytes(b"x")
-    (raw / "b.pdf").write_bytes(b"y")
-    docs = updated["kbs"]["kb1"]["documents"]
-    assert build_kbs._unexpected_raw(raw, docs) == []
-    (raw / "stray.pdf").write_bytes(b"z")
-    assert build_kbs._unexpected_raw(raw, docs) == ["stray.pdf"]
 
 
 # --- ingest chain -----------------------------------

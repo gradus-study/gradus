@@ -2,7 +2,7 @@
 
 Each test drives the real production writers end to end over synthetic PDFs:
 the ingest ``write_doc_meta``, the bib step (``write_bib`` with the real
-candidate extraction, offline), stage D ``publish``, ``build_kbs`` seeding
+candidate extraction, offline), stage D ``publish``
 and the backfill. No test starts from a hand-written bib that already holds a
 digest or a ``status``: every such field was written by production code.
 """
@@ -249,15 +249,8 @@ def test_a_changed_file_at_the_same_path_drops_the_generated_bib(tmp_path):
     assert read_meta(kb)[name]["bib"]["status"] == "final"
 
     second = make_image_pdf(kb / "raw" / name, 2)
-    # ``build_kbs`` seeds the rebuilt doc_meta through the same rule.
+    write_doc_meta(_job(base, name, second))
     meta = read_meta(kb)
-    facts = DocMetaPageCount.pdf_facts(second)
-    DocMetaPageCount.seed(
-        meta,
-        {name: facts.page_count},
-        text_layers={name: facts.has_text_layer},
-        digests={name: file_digest(second)},
-    )
 
     assert meta[name]["bib"] == {"page_count": 2, "has_text_layer": False}
     assert meta[name]["sha256"] == file_digest(second)

@@ -1031,69 +1031,6 @@ def test_write_missing_adds_the_digest_to_matching_facts_that_have_none(tmp_path
     assert entry["sha256"] == DIGEST
 
 
-@pytest.mark.parametrize(("stored", "measured"), [(True, False), (False, True)])
-def test_seed_replaces_the_text_layer_when_the_digest_changed(stored, measured):
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": stored},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": measured},
-        digests={"a.pdf": CURRENT_DIGEST},
-    )
-
-    assert changed == 1
-    assert meta["a.pdf"]["bib"]["page_count"] == 3
-    assert meta["a.pdf"]["bib"]["has_text_layer"] is measured
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
-def test_seed_keeps_the_text_layer_for_the_same_digest():
-    meta = {
-        "a.pdf": {
-            "sha256": DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": False},
-        digests={"a.pdf": DIGEST},
-    )
-
-    assert changed == 0
-    assert meta["a.pdf"]["bib"]["has_text_layer"] is True
-    assert meta["a.pdf"]["sha256"] == DIGEST
-
-
-def test_seed_clears_the_text_layer_when_the_new_measurement_is_unknown():
-    """A new version's unknown text layer replaces the old version's value."""
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": None},
-        digests={"a.pdf": CURRENT_DIGEST},
-    )
-
-    assert changed == 1
-    assert meta["a.pdf"]["bib"] == {"page_count": 3}
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
 def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_path):
     """Both derived facts belong to the old version; an unknown one goes absent."""
     _, kb = make_kb(
@@ -1119,30 +1056,6 @@ def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_p
     assert entry["sha256"] == CURRENT_DIGEST
 
 
-def test_seed_with_only_a_new_digest_clears_both_old_facts():
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(meta, {}, digests={"a.pdf": CURRENT_DIGEST})
-
-    assert changed == 1
-    assert "bib" not in meta["a.pdf"]  # an emptied bib is removed
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
-def test_seed_without_measurements_does_not_create_a_bib():
-    meta = {"a.pdf": {"tags": []}}
-
-    changed = DocMetaPageCount.seed(meta, {}, digests={"a.pdf": DIGEST})
-
-    assert changed == 0
-    assert meta["a.pdf"] == {"tags": []}
-
-
 def test_backfill_records_the_digest_so_a_later_build_replaces_derived_facts(tmp_path, monkeypatch):
     _, kb = make_kb(tmp_path)
     (kb / "metadata.json").write_text(
@@ -1158,17 +1071,16 @@ def test_backfill_records_the_digest_so_a_later_build_replaces_derived_facts(tmp
     assert "sha256" not in entry["bib"]
     assert entry["bib"]["has_text_layer"] is True
 
-    # The same path now holds different content. ``build_kbs`` seeds through
-    # ``DocMetaPageCount.seed`` with the plan's new digest.
-    meta = read_meta(kb)
-    changed = DocMetaPageCount.seed(
-        meta,
+    # The new digest must invalidate facts measured from the previous content.
+    result = DocMetaPageCount.write_missing(
+        kb,
         {"book.pdf": 5},
         text_layers={"book.pdf": False},
         digests={"book.pdf": CURRENT_DIGEST},
     )
 
-    assert changed == 1
+    assert result.written == 1
+    meta = read_meta(kb)
     assert meta["book.pdf"]["bib"]["page_count"] == 5
     assert meta["book.pdf"]["bib"]["has_text_layer"] is False
 
@@ -1341,20 +1253,17 @@ def test_ingest_digest_survives_the_bib_rebuild_and_invalidates_old_facts(tmp_pa
     assert "sha256" not in bib
     assert rebuilt_entry["sha256"] == first
 
-    # The same path now holds a different, image-only file. ``build_kbs``
-    # republishes through ``DocMetaPageCount.seed`` with the plan's digest.
+    # An image-only replacement must discard the previous content's generated title.
     make_image_pdf(kb / "raw" / name, pages=5)
     facts = DocMetaPageCount.pdf_facts(kb / "raw" / name)
     second = file_digest(kb / "raw" / name)
     assert second != first
-    meta = read_meta(kb)
-    DocMetaPageCount.seed(
-        meta,
+    DocMetaPageCount.write_missing(
+        kb,
         {name: facts.page_count},
         text_layers={name: facts.has_text_layer},
         digests={name: second},
     )
-    (kb / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
     final_entry = read_meta(kb)[name]
     rebuilt = final_entry["bib"]
@@ -1531,21 +1440,6 @@ def test_ingest_skips_the_write_when_the_file_changes_while_measured(tmp_path, m
     ]
     assert any("Skipped 1 page-count write" in message for message in messages)
     assert all("book.pdf" not in message for message in messages)
-
-
-def test_build_time_seed_only_fills_missing_counts():
-    meta = {
-        "a.pdf": {"bib": {"title": "A"}},
-        "b.pdf": {"bib": {"title": "B", "page_count": 10}},
-        "c.pdf": {"tags": []},
-    }
-
-    changed = DocMetaPageCount.seed(meta, {"a.pdf": 3, "b.pdf": 4, "c.pdf": 5})
-
-    assert changed == 2
-    assert meta["a.pdf"]["bib"] == {"title": "A", "page_count": 3}
-    assert meta["b.pdf"]["bib"]["page_count"] == 10
-    assert meta["c.pdf"]["bib"] == {"page_count": 5}
 
 
 # ------------------------------------------------------------------ ingest / publish hand-over
