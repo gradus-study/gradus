@@ -19,7 +19,6 @@ import pytest
 import teaching_pipe
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services import (
-    conversation_context,
     discipline,
     notation,
     practice,
@@ -86,7 +85,7 @@ def test_the_discipline_registry_resolves_the_custom_runtime_dir(custom_runtime:
 def test_every_prompt_asset_is_read_from_the_custom_runtime(custom_runtime: pathlib.Path) -> None:
     root = custom_runtime / "prompts"
     names = sorted(PromptLayout.logical_names(root))
-    assert len(names) == 64
+    assert len(names) == 58
     registry = PromptRegistry(custom_runtime)
     for name in names:
         text = registry.get(name)
@@ -100,8 +99,6 @@ def test_each_service_output_carries_the_custom_runtime_marker(custom_runtime: p
     runtime = str(custom_runtime)
 
     outputs = {
-        "conversation_context/context": conversation_context.ConversationContext.render(
-            [{"student": "特征值是什么？", "teacher": "先看定义。"}], runtime_dir=runtime),
         "practice/requirements": practice.PracticeCardPlanner._requirements(
             "practice", "特征值", "choice", runtime_dir=runtime),
         "notation/table": notation.NotationConvention(runtime).prompt("math"),

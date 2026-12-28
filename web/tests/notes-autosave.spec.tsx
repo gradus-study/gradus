@@ -39,7 +39,7 @@ async function noteEditor(): Promise<HTMLElement> {
       editor = screen.getByRole('textbox', { name: 'Note content' })
       expect(composerText(editor)).not.toBe('')
     },
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   return editor!
 }
@@ -128,7 +128,7 @@ it('preserves typing during a save and sends it with the acknowledged revision',
     content: 'Later **Markdown**',
     expected_revision: 2,
   })
-  await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy())
+  expect(await screen.findByText('Saved')).toBeTruthy()
   expect(composerText(editor)).toBe('Later **Markdown**')
   expect(browserStorage.readRaw('local', draftKey)).toBeNull()
 })
@@ -181,7 +181,7 @@ it('restores a same-revision draft and flushes it before a workspace switch', as
       title: page.title,
       content: 'Recovered **Markdown**',
       revision: 1,
-    }),
+    })
   )
   const { calls } = installFetch({
     saveNote: () => jsonResponse({ ...page, content: 'Recovered **Markdown**', revision: 2 }),

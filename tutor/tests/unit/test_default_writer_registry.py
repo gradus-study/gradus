@@ -26,6 +26,7 @@ def test_packaged_writer_tiers_resolve_hydrogen_with_writer_generation(disciplin
     assert model["model"] == "gemini-4-hydrogen"
     assert model["generation"] == "gen_med"
     gen_name = pipe._writer_gen(discipline)
-    assert pipe._gen(gen_name)["effort"] == "minimal"
-    assert pipe._gen(gen_name)["max_tokens"] == 20000
+    generation = pipe._reg.gen(gen_name)
+    assert generation["effort"] == "minimal"
+    assert generation["max_tokens"] == 20000
     assert not pipe._resolve_model("gemini-3.8-flash")

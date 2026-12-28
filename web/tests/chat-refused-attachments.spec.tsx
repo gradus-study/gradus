@@ -41,9 +41,8 @@ vi.mock('@/lib/session-api', () => ({
   getSession: async () => structuredClone(fixture.session),
 }))
 
-const { ChatStateAdapterProvider, useChatStateAdapter } = await import(
-  '@/features/chat/ChatStateAdapter'
-)
+const { ChatStateAdapterProvider, useChatStateAdapter } =
+  await import('@/features/chat/ChatStateAdapter')
 
 let page: { current: ReturnType<typeof useChatStateAdapter> }
 
@@ -68,7 +67,6 @@ const refusal = (code: string, attachments?: unknown) => ({
   metadata: { reason: code, turn_terminal: true, status: 'failed', attachments },
 })
 const starts = () => fixture.sent.filter(item => item.type === 'start_turn')
-
 beforeEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
@@ -85,11 +83,16 @@ beforeEach(async () => {
     messages: [message(1, 'user', null), message(2, 'assistant', 1)],
     preferences: {},
   }
-  page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
 })
-const open = () => act(async () => void (await page.current.loadSession('s1')))
+const renderPage = () => {
+  page = renderHook(useChatStateAdapter, { wrapper: ChatStateAdapterProvider }).result
+}
+const open = () => {
+  return act(async () => void (await page.current.loadSession('s1')))
+}
 
 it('gives a refused message back with the files that can still be sent', async () => {
+  renderPage()
   await open()
   await act(async () => page.current.sendMessage('look', [upload('u1'), upload('u2')]))
   expect(starts()[0].attachments).toEqual([
@@ -115,6 +118,7 @@ it('gives a refused message back with the files that can still be sent', async (
 })
 
 it('remembers which message a refused edit was to replace', async () => {
+  renderPage()
   await open()
   await act(async () => void (await page.current.editMessage(1, 'better')))
   expect(starts()[0].edited_message_id).toBe(1)
@@ -127,20 +131,33 @@ it('remembers which message a refused edit was to replace', async () => {
 })
 
 it('names a file as sent once its message was admitted, and shows it from there', async () => {
+  renderPage()
   await open()
   await act(async () => page.current.sendMessage('look', [upload('u1')]))
   await act(async () =>
     fixture.emit({
-      type: 'session', source: '', stage: '', content: '', session_id: 's1', turn_id: 't1',
-      metadata: { session_id: 's1', turn_id: 't1' }, timestamp: 1,
+      type: 'session',
+      source: '',
+      stage: '',
+      content: '',
+      session_id: 's1',
+      turn_id: 't1',
+      metadata: { session_id: 's1', turn_id: 't1' },
+      timestamp: 1,
     })
   )
   const url = '/files/attachments/s1/u1/u1.pdf'
   expect(page.current.state.messages.at(-2)?.attachments).toMatchObject([{ id: 'u1', url }])
   await act(async () =>
     fixture.emit({
-      type: 'done', source: '', stage: '', content: '', session_id: 's1', turn_id: 't1',
-      metadata: { status: 'completed', user_message_id: 3, assistant_message_id: 4 }, timestamp: 2,
+      type: 'done',
+      source: '',
+      stage: '',
+      content: '',
+      session_id: 's1',
+      turn_id: 't1',
+      metadata: { status: 'completed', user_message_id: 3, assistant_message_id: 4 },
+      timestamp: 2,
     })
   )
   await act(async () => page.current.sendMessage('again', [upload('u1')]))
@@ -148,6 +165,7 @@ it('names a file as sent once its message was admitted, and shows it from there'
 })
 
 it('replaces a message stored by an older page instead of repeating its request', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',
@@ -170,6 +188,7 @@ it('replaces a message stored by an older page instead of repeating its request'
 })
 
 it('gives an unsent message back when its replacement is refused for its files', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',
@@ -185,6 +204,7 @@ it('gives an unsent message back when its replacement is refused for its files',
 })
 
 it('keeps a refused replacement unsent in its conversation when another one is open by then', async () => {
+  renderPage()
   storeFailedSubmission('s1', {
     submissionId: 'old',
     content: 'unsent',
@@ -214,6 +234,8 @@ it('keeps a refused replacement unsent in its conversation when another one is o
 
   await open()
   expect(page.current.state.messages.map(item => item.content)).toEqual([
-    'user', 'assistant', 'reworded',
+    'user',
+    'assistant',
+    'reworded',
   ])
 })
