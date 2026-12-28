@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 import pytest
 
 from deeptutor.adapters.tm_service.client import TmServiceClient
 from deeptutor.adapters.tm_service.config import TmServiceSettings
 from deeptutor.adapters.tm_service.errors import TmServiceError
+from tests._support.timing import eventually
 from tests.adapters.tm_service_stub import SYNTHETIC_TOKEN, TmServiceStub
 
 
@@ -21,7 +21,10 @@ class _DelayedAwaitable:
 
     def __await__(self):
         async def resolve() -> str:
-            await asyncio.sleep(self._delay)
+            if self._delay > 0.1:
+                await asyncio.Future()
+            else:
+                await asyncio.sleep(0)
             return self._result
 
         return resolve().__await__()
@@ -67,12 +70,19 @@ async def test_slow_consumer_does_not_consume_upstream_budget() -> None:
             _settings(stub, turn_timeout=1.0, read_timeout=2.0)
         )
         events: list[dict[str, object]] = []
-        started = time.monotonic()
+        release_consumer = asyncio.Event()
+
+        async def release_after_upstream_finishes() -> None:
+            await eventually(lambda: bool(stub.snapshot()) and stub.snapshot()[0].completed)
+            release_consumer.set()
+
+        watcher = asyncio.create_task(release_after_upstream_finishes())
         async for event in client.stream(_payload("ok")):
             events.append(event)
-            await asyncio.sleep(0.35)
+            if len(events) == 1:
+                await release_consumer.wait()
+        await watcher
 
-    assert time.monotonic() - started > 1.0
     assert [event["type"] for event in events] == [
         "status",
         "content",
@@ -87,15 +97,10 @@ async def test_stalled_upstream_times_out_and_disconnects() -> None:
         client = TmServiceClient(
             _settings(stub, turn_timeout=0.2, read_timeout=2.0)
         )
-        started = time.monotonic()
         with pytest.raises(TmServiceError) as exc_info:
             async for _event in client.stream(_payload("slow")):
                 pass
-        elapsed = time.monotonic() - started
 
         assert exc_info.value.error_code == "tm_service_timeout"
-        assert elapsed < 1.0
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and not stub.snapshot()[0].client_disconnected:
-            await asyncio.sleep(0.01)
+        await eventually(lambda: stub.snapshot()[0].client_disconnected)
         assert stub.snapshot()[0].client_disconnected is True

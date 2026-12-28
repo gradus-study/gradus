@@ -88,8 +88,8 @@ def test_name_catalog_skips_an_unavailable_workspace(as_user):
         service = ContentWorkspaceService()
         workspace = service.create_workspace("Unavailable")
         shutil.rmtree(workspace["path"])
-        current_kb_manager().register_connected_entry(
-            "account-notes", {"type": "obsidian", "vault_path": "/unused"}
+        current_kb_manager().register_obsidian_vault(
+            "account-notes", str(current_kb_manager().base_dir)
         )
 
         assert knowledge_catalog_names() == ["account-notes"]

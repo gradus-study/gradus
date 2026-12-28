@@ -9,6 +9,7 @@ import pytest
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.access.knowledge import admin_kb_manager, current_kb_manager
 from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
+from tests._support.libraries import create_library
 from tests.account_fixtures import auth_headers
 from tests.api.knowledge_router.support import _build_app
 
@@ -115,16 +116,14 @@ def test_bare_default_upload_is_rejected_when_shared_library_has_the_same_name(
     admin = make_user("library-owner", role="admin")
     with account_context(admin.id):
         shared = admin_kb_manager()
-        (shared.base_dir / "default").mkdir(parents=True)
-        shared.register_knowledge_base("default")
+        create_library(shared, "default")
+        shared.config = shared._load_config()
         shared.config["knowledge_bases"]["default"]["visible_to_students"] = True
         shared._save_config()
 
     with account_context(user.id):
         own = current_kb_manager()
-        (own.base_dir / "default").mkdir(parents=True)
-        own.register_knowledge_base("default")
-        own._save_config()
+        create_library(own, "default")
 
     from fastapi import Depends, FastAPI
 

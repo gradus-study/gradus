@@ -67,8 +67,8 @@ def write_model_settings(home: Path, model_url: str) -> None:
 
 
 def wait_until_up(name: str, url: str, process: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + START_SECONDS
-    while time.monotonic() < deadline:
+    deadline = time.monotonic() + START_SECONDS  # noqa: TID251 -- cross-process startup has no injectable clock
+    while time.monotonic() < deadline:  # noqa: TID251 -- cross-process startup has no injectable clock
         if process.poll() is not None:
             raise SystemExit(f"{name} stopped while starting, exit code {process.returncode}")
         try:
@@ -79,7 +79,7 @@ def wait_until_up(name: str, url: str, process: subprocess.Popen[bytes]) -> None
                 return
         except OSError:
             pass
-        time.sleep(0.3)
+        time.sleep(0.3)  # noqa: TID251 -- cross-process startup has no event or injectable readiness clock
     raise SystemExit(f"{name} did not answer within {START_SECONDS} seconds")
 
 
