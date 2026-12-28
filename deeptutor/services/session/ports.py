@@ -212,10 +212,6 @@ class SessionReadPort(Protocol):
         """Return authorized summaries for requested IDs, omitting absent sessions."""
         ...
 
-    async def get_preferences(self, session_id: str) -> SessionPreferences | None:
-        """Return a detached bag; None means absent, distinct from empty preferences."""
-        ...
-
     async def get_turn(self, turn_id: str) -> SessionTurn | None:
         """Return persisted ownership/status in this scope, else None."""
         ...

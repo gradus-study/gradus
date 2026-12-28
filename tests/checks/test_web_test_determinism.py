@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -55,15 +56,21 @@ class WebDeterminismTest(unittest.TestCase):
             ],
         }
 
-    def run_gate(self, results, *args):
+    def run_gate(self, results, *args, base_ref="__fixture_base__"):
         self.json.write_text(json.dumps(results))
         output = io.StringIO()
+        argv = ["--eslint-json", str(self.json)]
+        if base_ref == "__fixture_base__":
+            base_ref = self.base
+        if base_ref is not None:
+            argv += ["--base-ref", base_ref]
+        argv += list(args)
         with (
             patch.object(gate, "ROOT", self.root),
             contextlib.redirect_stdout(output),
             contextlib.redirect_stderr(output),
         ):
-            code = gate.main(["--base-ref", self.base, "--eslint-json", str(self.json), *args])
+            code = gate.main(argv)
         return code, output.getvalue()
 
     def test_untouched_debt_passes_but_new_clock_fails_with_location(self):
@@ -117,6 +124,29 @@ class WebDeterminismTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("merge-base", message)
 
+    def test_push_uses_before_and_reports_only_lines_added_after_it(self):
+        self.file.write_text("Date.now();\nDate.now();\n")
+        with patch.dict(
+            os.environ,
+            {"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_BEFORE": self.base},
+            clear=False,
+        ):
+            code, message = self.run_gate([self.result(), self.result(2)], base_ref=None)
+        self.assertEqual(code, 1)
+        self.assertIn("probe.spec.ts:2", message)
+        self.assertNotIn("probe.spec.ts:1", message)
+
+    def test_push_without_usable_before_skips_incremental_comparison(self):
+        for before in ("", "0" * 40, "not-in-history"):
+            with patch.dict(
+                os.environ,
+                {"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_BEFORE": before},
+                clear=False,
+            ):
+                code, message = self.run_gate([self.result()], base_ref=None)
+            self.assertEqual(code, 0)
+            self.assertIn("跳过比较", message)
+
     def test_report_counts_files_by_declared_context(self):
         (self.root / "contexts.yml").write_text("contexts:\n  用户界面:\n    paths: ['web/**']\n")
         code, message = self.run_gate([self.result(), self.result(2)], "--report")
@@ -134,7 +164,7 @@ class WebDeterminismTest(unittest.TestCase):
             ):
                 run.return_value = subprocess.CompletedProcess([], status, "[]", "tool broken")
                 with (
-                    patch.object(gate, "merge_base", return_value=self.base),
+                    patch.object(gate, "incremental_base", return_value=(self.base, None)),
                     patch.object(gate, "added_lines", return_value=set()),
                 ):
                     self.assertEqual(gate.main([]), expected)

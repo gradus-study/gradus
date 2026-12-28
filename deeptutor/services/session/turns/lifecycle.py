@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 import contextlib
 import hashlib
 import inspect
@@ -14,24 +14,18 @@ from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.coordination.heartbeat import LeaseHeartbeat
-from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.protocol import SessionStoreProtocol
 from deeptutor.services.session.scope import store_scope
-from deeptutor.services.session.stored_failures import READER_TEXT, with_shown_failure
+from deeptutor.services.session.stored_failures import READER_TEXT
 from deeptutor.services.session.turn_providers import TurnCompositionProviders
 
-from .._turn_runtime_shared import (
-    _coerce_bool,
-    _LiveSubscriber,
-    _TurnExecution,
-)
+from .._turn_runtime_shared import _TurnExecution
 from .inbox import TurnInbox
 
 if TYPE_CHECKING:
     from deeptutor.runtime.coordination import RuntimeCoordinator
 
 logger = logging.getLogger(__name__)
-_SUBSCRIPTION_POLL_SECONDS = 5.0
 
 
 class TurnLifecycle:
@@ -97,10 +91,6 @@ class TurnLifecycle:
 
         tasks: list[asyncio.Task[Any]] = []
         for execution in executions:
-            for subscriber in list(execution.subscribers):
-                with contextlib.suppress(asyncio.QueueFull):
-                    subscriber.queue.put_nowait(None)
-            execution.subscribers.clear()
             task = execution.task or execution.preparation_task
             if task is not None and not task.done():
                 execution.shutdown_requested = True
@@ -128,41 +118,8 @@ class TurnLifecycle:
             if inspect.isawaitable(result):
                 await result
 
-    async def has_live_execution(self, turn_id: str) -> bool:
-        """Public check for whether this process still owns the turn's runner.
-
-        Lets transport callers (e.g. the unified WS router) avoid reaching into
-        ``_lock`` / ``_executions`` directly.
-        """
-        return await self._has_live_execution(turn_id)
-
-    async def has_live_executions(self) -> bool:
-        """Return whether any turn is still owned by this process.
-
-        Managed application updates use this coarse process-level signal before
-        stopping the server. Placeholders without a task still count as live:
-        they represent turns paused between setup and execution or awaiting a
-        resume path, and interrupting either would lose learner-visible work.
-        """
-        async with self._lock:
-            return any(
-                execution.task is None or not execution.task.done()
-                for execution in self._executions.values()
-            )
-
-    async def _has_live_execution(self, turn_id: str) -> bool:
-        """Whether this process still owns the turn's in-memory runner."""
-        async with self._lock:
-            execution = self._executions.get(turn_id)
-            if execution is None:
-                return False
-            # Some tests and pause/resubscribe paths create an execution
-            # placeholder without a task. Treat its presence as live so we do
-            # not falsely fail a turn that is still owned by this process.
-            return execution.task is None or not execution.task.done()
-
     async def _open_turn_tail(self, execution: _TurnExecution) -> None:
-        """Keep the turn's subscribers after its lease is gone, until ``_close_turn_tail``."""
+        """Keep the shared event tail open after releasing the turn lease."""
         if self.coordinator is None or execution.lease is None or execution.tail_opened:
             return
         # Noted first: a cancellation in the middle can leave an open tail behind.
@@ -176,7 +133,7 @@ class TurnLifecycle:
             )
 
     async def _close_turn_tail(self, execution: _TurnExecution) -> None:
-        """Tell the turn's subscribers that everything has been published."""
+        """Close the shared event tail after the final event has been published."""
         if self.coordinator is not None and execution.tail_opened:
             await self.coordinator.close_tail(execution.turn_id)
 
@@ -301,9 +258,6 @@ class TurnLifecycle:
             await self._release_turn_lease(execution)
             async with self._lock:
                 self._executions.pop(execution.turn_id, None)
-                for subscriber in execution.subscribers:
-                    with contextlib.suppress(asyncio.QueueFull):
-                        subscriber.queue.put_nowait(None)
 
     async def _transition_execution(
         self,
@@ -434,10 +388,6 @@ class TurnLifecycle:
             await execution.cleanup_task
         return True
 
-    async def awaiting_user_reply(self, turn_id: str) -> bool:
-        turn = await self.store.get_turn(turn_id)
-        return str((turn or {}).get("status") or "") == "waiting_input"
-
     async def cancel_turn_and_wait(self, turn_id: str) -> bool:
         if self.coordinator is None:
             return await self.cancel_turn(turn_id)
@@ -512,259 +462,6 @@ class TurnLifecycle:
         payload: dict[str, Any] = {"text": text or "", "answers": answers}
         await queue.put(payload)
         return True
-
-    async def subscribe_turn(
-        self,
-        turn_id: str,
-        after_seq: int = 0,
-    ) -> AsyncIterator[dict[str, Any]]:
-        backlog = await self.store.get_turn_events(turn_id, after_seq=after_seq)
-        last_seq = after_seq
-        # Track whether we ever yielded a terminal event (DONE) — if the live
-        # queue ends WITHOUT one (e.g. a transient send-side stall on
-        # ``safe_send`` swallowed it), we synthesise one before returning so
-        # the frontend's ``isStreaming`` state clears immediately rather than
-        # waiting on the 45s heartbeat-timeout + reconnect catchup path.
-        done_yielded = False
-        terminal_error_yielded = False
-
-        def _track(item: dict[str, Any]) -> dict[str, Any]:
-            nonlocal done_yielded, terminal_error_yielded
-            if str(item.get("type") or "") == "done":
-                done_yielded = True
-            if str(item.get("type") or "") == "error" and (item.get("metadata") or {}).get(
-                "turn_terminal"
-            ):
-                terminal_error_yielded = True
-            return with_shown_failure(item)
-
-        for item in backlog:
-            last_seq = max(last_seq, int(item.get("seq") or 0))
-            yield _track(item)
-
-        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-        subscriber = _LiveSubscriber(queue=queue)
-        execution: _TurnExecution | None = None
-        live_backlog: list[dict[str, Any]] = []
-        async with self._lock:
-            execution = self._executions.get(turn_id)
-            if execution is not None:
-                execution.subscribers.append(subscriber)
-                live_backlog = [
-                    item for item in execution.events if int(item.get("seq") or 0) > last_seq
-                ]
-
-        for item in live_backlog:
-            seq = int(item.get("seq") or 0)
-            if seq <= last_seq:
-                continue
-            last_seq = seq
-            yield _track(item)
-
-        catchup = []
-        if execution is None:
-            catchup = await self.store.get_turn_events(turn_id, after_seq=last_seq)
-        for item in catchup:
-            seq = int(item.get("seq") or 0)
-            if seq <= last_seq:
-                continue
-            last_seq = seq
-            yield _track(item)
-
-        turn = await self.store.get_turn(turn_id)
-        if execution is None:
-            if turn is None or turn.get("status") != "running":
-                # Turn already finished and we didn't see a DONE in any of the
-                # persisted history above — synthesise one so the caller can
-                # still close out its streaming state cleanly.
-                if not done_yielded:
-                    if (
-                        not terminal_error_yielded
-                        and turn is not None
-                        and str(turn.get("status") or "") == "failed"
-                    ):
-                        error_event = self._synthesize_error_event(
-                            turn_id,
-                            turn,
-                            seq=last_seq + 1,
-                        )
-                        if error_event is not None:
-                            yield error_event
-                            last_seq += 1
-                    yield self._synthesize_done_event(
-                        turn_id,
-                        turn,
-                        seq=last_seq + 1,
-                    )
-                return
-            # A running turn may be owned by another worker, including one
-            # whose lease is about to be recovered. Keep watching persisted
-            # events so recovery can reach this subscriber without requiring
-            # the browser to reconnect after its long idle timeout.
-        queue_drained = False
-        try:
-            while True:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=_SUBSCRIPTION_POLL_SECONDS)
-                except TimeoutError:
-                    # A dead producer cannot put a sentinel on its old local
-                    # queue. Reconcile against the durable turn, including a
-                    # recovery worker's terminal events, while the socket is
-                    # still open (#1570).
-                    for persisted in await self.store.get_turn_events(turn_id, after_seq=last_seq):
-                        seq = int(persisted.get("seq") or 0)
-                        if seq <= last_seq:
-                            continue
-                        last_seq = seq
-                        yield _track(persisted)
-                    persisted_turn = await self.store.get_turn(turn_id)
-                    if persisted_turn is None or str(persisted_turn.get("status") or "") in {
-                        "failed",
-                        "cancelled",
-                        "completed",
-                    }:
-                        if not done_yielded:
-                            if (
-                                not terminal_error_yielded
-                                and persisted_turn is not None
-                                and persisted_turn.get("status") == "failed"
-                            ):
-                                error_event = self._synthesize_error_event(
-                                    turn_id, persisted_turn, seq=last_seq + 1
-                                )
-                                if error_event is not None:
-                                    yield error_event
-                                    last_seq += 1
-                            yield self._synthesize_done_event(
-                                turn_id, persisted_turn, seq=last_seq + 1
-                            )
-                        break
-                    continue
-                if item is None:
-                    queue_drained = True
-                    break
-                seq = int(item.get("seq") or 0)
-                if seq <= last_seq:
-                    continue
-                last_seq = seq
-                yield _track(item)
-        finally:
-            async with self._lock:
-                execution = self._executions.get(turn_id)
-                if execution is not None:
-                    execution.subscribers = [
-                        sub for sub in execution.subscribers if sub is not subscriber
-                    ]
-            # Safety net: if we drained the live queue (None sentinel arrived)
-            # without ever yielding a DONE, the turn is over server-side but
-            # the frontend wouldn't know. Read the persisted turn status one
-            # more time and synthesise a terminal DONE only for genuinely
-            # terminal turns so ``isStreaming`` clears without waiting on
-            # the heartbeat-reconnect fallback. A running turn may be paused
-            # on ``ask_user`` or may have had this subscription replaced; in
-            # that case a synthetic DONE would falsely mark the turn
-            # completed while the backend is still awaiting input.
-            # Only a producer sentinel proves that this live stream drained.
-            # Cancelling this generator is how the WS router replaces a
-            # subscription during resume; synthesising from that cancellation
-            # races the replacement and emits a second terminal event.
-            if queue_drained and not done_yielded:
-                final_turn = await self.store.get_turn(turn_id)
-                final_status = str((final_turn or {}).get("status") or "").strip()
-                if final_turn is None or final_status in {"failed", "cancelled", "completed"}:
-                    yield self._synthesize_done_event(
-                        turn_id,
-                        final_turn,
-                        seq=last_seq + 1,
-                    )
-
-    @staticmethod
-    def _synthesize_done_event(
-        turn_id: str,
-        turn: dict[str, Any] | None,
-        *,
-        seq: int,
-    ) -> dict[str, Any]:
-        """Build a DONE event payload from the persisted turn status.
-
-        Used as a recovery path when ``subscribe_turn`` finishes without
-        ever observing a live or persisted DONE event for a turn that has
-        nonetheless terminated server-side. Mirrors the shape of the
-        events the runtime would normally publish so the frontend doesn't
-        need a special code path to consume it.
-        """
-        status = "completed"
-        error: str | None = None
-        if turn is not None:
-            raw_status = str(turn.get("status") or "").strip()
-            if raw_status in {"failed", "cancelled", "completed"}:
-                status = raw_status
-            error_text = stored_error_text(
-                str(turn.get("error") or ""), str(turn.get("failure_code") or "")
-            )
-            if error_text:
-                error = error_text
-        metadata: dict[str, Any] = {"status": status, "synthesized": True}
-        if error:
-            metadata["error"] = error
-        failure_code = str((turn or {}).get("failure_code") or "")
-        if failure_code:
-            metadata["error_code"] = failure_code
-        if _coerce_bool((turn or {}).get("retryable"), False):
-            metadata["retryable"] = True
-        return {
-            "type": "done",
-            "source": "turn_runtime",
-            "stage": "",
-            "content": "",
-            "metadata": metadata,
-            "session_id": str((turn or {}).get("session_id") or ""),
-            "turn_id": turn_id,
-            "seq": max(1, int(seq)),
-            "timestamp": time.time(),
-        }
-
-    @staticmethod
-    def _synthesize_error_event(
-        turn_id: str,
-        turn: dict[str, Any] | None,
-        *,
-        seq: int,
-    ) -> dict[str, Any] | None:
-        """Build a terminal ERROR event from a failed persisted turn."""
-        error = stored_error_text(
-            str((turn or {}).get("error") or ""), str((turn or {}).get("failure_code") or "")
-        )
-        if not error:
-            return None
-        return {
-            "type": "error",
-            "source": "turn_runtime",
-            "stage": "",
-            "content": error,
-            "metadata": {
-                "status": "failed",
-                "synthesized": True,
-                "turn_terminal": True,
-                "error_code": str((turn or {}).get("failure_code") or ""),
-                "retryable": _coerce_bool((turn or {}).get("retryable"), False),
-            },
-            "session_id": str((turn or {}).get("session_id") or ""),
-            "turn_id": turn_id,
-            "seq": max(1, int(seq)),
-            "timestamp": time.time(),
-        }
-
-    async def subscribe_session(
-        self,
-        session_id: str,
-        after_seq: int = 0,
-    ) -> AsyncIterator[dict[str, Any]]:
-        active_turn = await self.store.get_active_turn(session_id)
-        if active_turn is None:
-            return
-        async for item in self.subscribe_turn(active_turn["id"], after_seq=after_seq):
-            yield item
 
     async def _publish_mastery_path_change(
         self,
@@ -891,19 +588,13 @@ class TurnLifecycle:
             current.events.append(payload)
             if current is not execution:
                 execution.events.append(payload)
-            subscribers = list(current.subscribers)
         if event.type == StreamEventType.DONE or (
             len(execution.events) - len(execution.persisted_events) >= 25
         ):
-            # Never expose DONE to a process-local subscriber before the
-            # complete event prefix is durable. Redis subscribers already
-            # read the same canonical payload from the shared journal.
+            # Persist the complete event prefix before finishing the turn.
             await self._flush_buffered_events(execution)
         elif execution.flush_task is None or execution.flush_task.done():
             execution.flush_task = asyncio.create_task(self._flush_live_prefix(execution))
-        for subscriber in subscribers:
-            with contextlib.suppress(asyncio.QueueFull):
-                subscriber.queue.put_nowait(payload)
         return payload
 
     async def _flush_live_prefix(self, execution: _TurnExecution) -> None:

@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChatStateAdapterProvider,
@@ -93,6 +93,10 @@ const transport = vi.hoisted(() => {
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
+
+afterEach(() => {
+  transport.MockUnifiedTurnClient.silent = false;
+});
 
 function Harness() {
   const chat = useChatStateAdapter();

@@ -6,11 +6,11 @@ from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.api.routers import auth, skills
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 
 
 def _headers(user: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_token(user, 'user', user)}"}
+    return {"Authorization": f"Bearer {signed_session_token(user)}"}
 
 
 @pytest.fixture

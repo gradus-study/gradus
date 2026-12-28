@@ -69,12 +69,12 @@ def test_ws_without_identity_closes_with_auth_code(
     deployed_client, make_user, unknown_account, origin
 ):
     from deeptutor.multi_user.identity import delete_user
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
 
     url = "/ws"
     if unknown_account:
         user = make_user("unknown-account", username="missing", role="admin")
-        token = create_token(user.username, user.role, user.id)
+        token = signed_session_token(user.id)
         delete_user(user.username)
         url += f"?token={token}"
     with pytest.raises(WebSocketDisconnect) as error:
@@ -142,10 +142,10 @@ def test_bearer_mutation_skips_origin_check_even_with_cookie(deployed_client, ma
 
 def test_http_unknown_account_is_401(deployed_client, make_user):
     from deeptutor.multi_user.identity import delete_user
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
 
     user = make_user("unknown-account", username="missing", role="admin")
-    token = create_token(user.username, user.role, user.id)
+    token = signed_session_token(user.id)
     delete_user(user.username)
     assert (
         deployed_client.get(
@@ -156,10 +156,10 @@ def test_http_unknown_account_is_401(deployed_client, make_user):
 
 
 def test_http_token_role_cannot_promote_stored_account(deployed_client, make_user):
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
 
     user = make_user("ordinary-user")
-    headers = {"Authorization": f"Bearer {create_token(user.username, 'admin', user.id)}"}
+    headers = {"Authorization": f"Bearer {signed_session_token(user.id)}"}
     response = deployed_client.get("/api/auth/profile", headers=headers)
     assert response.status_code == 200
     assert response.json()["role"] == "user"

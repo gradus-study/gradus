@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SOURCE_SCHEMA_VERSION = 1
 CATALOG_FILENAME = "source_pages.json"
+
+
 class SourcePageError(ValueError):
     """A safe, user-facing source resolution failure."""
 
@@ -39,8 +41,16 @@ def source_digest(path: Path) -> str:
 
 def resolve_source(ref: SourceRef) -> Path:
     from deeptutor.access.knowledge import resolve_kb_document_path
+    from deeptutor.core.errors import AccessError
 
-    path = resolve_kb_document_path(ref.kb_ref, ref.document_key)
+    try:
+        path = resolve_kb_document_path(ref.kb_ref, ref.document_key)
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise SourcePageError(
+                "The selected PDF is temporarily unavailable. Please try again later."
+            ) from exc
+        raise SourcePageError("The selected PDF is unavailable or access was revoked.") from exc
     if path is None or path.suffix.lower() != ".pdf":
         raise SourcePageError("The selected PDF is unavailable or access was revoked.")
     if source_digest(path) != ref.source_digest:
@@ -52,11 +62,19 @@ def resolve_source(ref: SourceRef) -> Path:
 
 def render_source_page(ref: SourceRef) -> bytes:
     from deeptutor.access.knowledge import resolve_for_rag
+    from deeptutor.core.errors import AccessError
     from deeptutor.services.rag.source_visuals import page_image
 
     # Authorize through the same source resolver as existing lesson snapshots.
     resolve_source(ref)
-    resource = resolve_for_rag(ref.kb_ref)
+    try:
+        resource = resolve_for_rag(ref.kb_ref)
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise SourcePageError(
+                "The selected PDF is temporarily unavailable. Please try again later."
+            ) from exc
+        raise SourcePageError("The selected PDF is unavailable or access was revoked.") from exc
     if resource is None:
         raise SourcePageError("The selected PDF is unavailable or access was revoked.")
     try:

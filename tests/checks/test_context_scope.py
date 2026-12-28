@@ -126,6 +126,28 @@ def test_the_base_is_the_pull_requests_target_or_the_default_branch(repo, monkey
     assert default_base_ref() == "origin/main"
 
 
+@pytest.mark.parametrize("before", ["", "0" * 40])
+def test_push_without_previous_commit_has_no_incremental_base(repo, monkeypatch, before):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert default_base_ref() is None
+
+
+def test_push_uses_previous_commit_as_incremental_base(repo, monkeypatch):
+    before = git(repo, "rev-parse", "HEAD").strip()
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert default_base_ref() == before
+    assert merge_base(repo, default_base_ref()) == before
+
+
+def test_local_without_github_environment_keeps_default_base_behavior(repo, monkeypatch):
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_BEFORE", raising=False)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+    assert default_base_ref() == "origin/HEAD"
+
+
 def test_missing_base_fails_closed(repo):
     with pytest.raises(ValueError, match="git fetch"):
         merge_base(repo, "origin/missing")

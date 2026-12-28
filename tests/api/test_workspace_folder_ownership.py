@@ -22,7 +22,7 @@ from deeptutor.access.account import account_context
 from deeptutor.api.routers import workspace
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from deeptutor.services.rag.linked_kb import LINK_ROOTS_ENV, STORED_PATH_DENIED
 from deeptutor.services.workspace import (
     ContentWorkspaceService,
@@ -64,7 +64,7 @@ def lab(make_user, monkeypatch, tmp_path):
 
     def call(user, method, path, **kwargs):
         account = users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token, **kwargs.pop("headers", {})}
         return client.request(method, path, headers=headers, **kwargs)
 

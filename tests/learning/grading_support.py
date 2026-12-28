@@ -216,5 +216,5 @@ async def posing_turn(prompt: str = "", bodies: dict[str, str] | None = None) ->
             _ask_user_event("Name the longest river.", other),
             {"type": "tool_call", "metadata": {"tool_name": "mastery_status", "args": {}}},
         ]
-        await store.append_turn_events(turn["id"], events)
+        await store.append_events(turn["id"], events)
     return turn["id"]

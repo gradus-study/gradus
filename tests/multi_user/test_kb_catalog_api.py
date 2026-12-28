@@ -276,6 +276,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
     app.include_router(
         kb_catalog.router, prefix="/api/kb-catalog", dependencies=[Depends(installer)]
     )
+
     # This sandbox cannot join CPython's default-executor threads when an event
     # loop closes, so the endpoint's ``asyncio.to_thread`` hop is replaced with a
     # synchronous shim here. Production keeps the real off-loop read; only the
@@ -312,6 +313,63 @@ async def presence(catalog, user, **params):
         return await client.get("/api/kb-catalog/book", params=params)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_old_id", [False, True], ids=["catalogue-id", "old-account-id"])
+async def test_own_library_ids_select_the_same_books(catalog, use_old_id):
+    old_id = f"account:{catalog.alice.id}:kb:alice-private"
+    requested_id = old_id if use_old_id else "user:kb:alice-private"
+    expected_book_id = hashlib.sha256(f"{old_id}\0mine.pdf".encode()).hexdigest()[:16]
+
+    response = await get(catalog, catalog.alice, kb=requested_id)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 1
+    assert [
+        (book["kb_id"], book["book_id"], book["document_key"], book["title"])
+        for book in body["items"]
+    ] == [(old_id, expected_book_id, "mine.pdf", "My Private Notes")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_old_id", [False, True], ids=["catalogue-id", "old-account-id"])
+async def test_own_library_ids_open_the_same_book_and_position(catalog, use_old_id):
+    old_id = f"account:{catalog.alice.id}:kb:alice-private"
+    requested_id = old_id if use_old_id else "user:kb:alice-private"
+    expected_book_id = hashlib.sha256(f"{old_id}\0mine.pdf".encode()).hexdigest()[:16]
+    response = await presence(catalog, catalog.alice, kb=requested_id, document_key="mine.pdf")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["present"] is True
+    assert body["book"]["kb_id"] == old_id
+    assert body["book"]["book_id"] == expected_book_id
+
+    catalog.installer.user = catalog.alice
+    transport = httpx.ASGITransport(app=catalog.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        saved = await client.put(
+            "/api/kb-catalog/book/position",
+            params={"kb": requested_id, "document_key": "mine.pdf"},
+            json={"page": 1, "read_at": 1000.0},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"page": 1, "read_at": 1000.0}
+        for kb_id in ("user:kb:alice-private", old_id):
+            opened = await client.get(
+                "/api/kb-catalog/book", params={"kb": kb_id, "document_key": "mine.pdf"}
+            )
+            assert opened.json()["position"] == {"page": 1, "read_at": 1000.0}
+        recent = await client.get("/api/kb-catalog/reading")
+        assert [(row["book"]["book_id"], row["position"]) for row in recent.json()["books"]] == [
+            (expected_book_id, {"page": 1, "read_at": 1000.0})
+        ]
+        cleared = await client.delete(
+            "/api/kb-catalog/book/position",
+            params={"kb": old_id, "document_key": "mine.pdf"},
+        )
+        assert cleared.status_code == 204
+        assert (await client.get("/api/kb-catalog/reading")).json() == {"books": []}
+
+
 def titles(payload: dict) -> set[str]:
     return {item["title"] for item in payload["items"]}
 
@@ -336,7 +394,9 @@ def test_legacy_course_books_resolve_only_in_owner_visible_libraries(catalog):
         (private / "unique.pdf").write_bytes(b"synthetic")
         store = CourseStore(LearningStore(catalog.tmp / "synthetic-learning"))
         course, _, _ = store.create_course(
-            canonical_name="Synthetic", discipline="math", user_id=catalog.bob.id,
+            canonical_name="Synthetic",
+            discipline="math",
+            user_id=catalog.bob.id,
             books=["same.pdf", "unique.pdf", "only-alice.pdf"],
         )
         books = store.get_course(course.course_id).model_dump()["books"]
@@ -508,7 +568,14 @@ async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(c
         catalog.state_dir,
         {"shared-x": "shared-x"},
         [
-            {"file_id": i, "kb": "shared-x", "sha256": sha, "name": n, "state": st, "updated_at": at}
+            {
+                "file_id": i,
+                "kb": "shared-x",
+                "sha256": sha,
+                "name": n,
+                "state": st,
+                "updated_at": at,
+            }
             for i, sha, n, st, at in rows
         ],
     )
@@ -601,6 +668,9 @@ async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(
     his = f"account:{catalog.bob.id}:kb:bob-private"
     reply = await presence(catalog, catalog.alice, kb=his, **asked)
     assert (reply.json()["present"], reply.json()["book"]) == (False, None)
+    listing = await get(catalog, catalog.alice, kb=his)
+    assert listing.status_code == 404
+    assert listing.json() == {"detail": "Knowledge base not found"}
 
 
 @pytest.mark.asyncio
@@ -716,9 +786,7 @@ async def test_excluded_raw_document_stays_admin_only(catalog) -> None:
     """An excluded ``.compare.pdf`` still on disk must not read as ``done`` to a student."""
     admin_payload = (await get(catalog, catalog.admin)).json()
     excluded = [
-        item
-        for item in admin_payload["items"]
-        if item["document_key"] == "calculus.compare.pdf"
+        item for item in admin_payload["items"] if item["document_key"] == "calculus.compare.pdf"
     ]
     assert len(excluded) == 1  # the queue row and the raw document are one book
     assert excluded[0]["ocr"]["state"] == "excluded"
@@ -930,9 +998,7 @@ async def test_pagination_limits_and_query_validation(catalog) -> None:
 @pytest.mark.asyncio
 async def test_facets_follow_search_but_library_counts_do_not(catalog) -> None:
     full = (await get(catalog, catalog.alice, kb=["admin:kb:shared-x"])).json()
-    searched = (
-        await get(catalog, catalog.alice, kb=["admin:kb:shared-x"], q="calculus")
-    ).json()
+    searched = (await get(catalog, catalog.alice, kb=["admin:kb:shared-x"], q="calculus")).json()
 
     assert full["libraries"] == searched["libraries"]
     values = {row["value"] for row in searched["disciplines"]}
