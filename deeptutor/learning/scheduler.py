@@ -268,17 +268,6 @@ class SpacedRepetitionScheduler:
             scheduled_after_failure=False,
         )
 
-    def schedule_next(
-        self, state: RepetitionState, knowledge_type: KnowledgeType, is_correct: bool
-    ) -> RepetitionState:
-        evidence = LearningEvidence(
-            knowledge_point_id="",
-            assessment_type="review",
-            result="correct" if is_correct else "incorrect",
-            quality=1.0 if is_correct else 0.0,
-        )
-        return self.schedule_review(state, knowledge_type, evidence)
-
     def schedule_review(
         self,
         state: RepetitionState,
@@ -445,12 +434,6 @@ class SpacedRepetitionScheduler:
             if source is not None:
                 parts.append(f"latest {source} assessment: {latest_evidence.result}")
         return "; ".join(parts) + "."
-
-    def get_due_tasks(self, progress: LearningProgress, max_tasks: int = 5) -> list[ReviewTask]:
-        now = time.time()
-        due = [t for t in progress.review_queue if t.due_at <= now]
-        due.sort(key=lambda t: review_sort_key(t, now=now))
-        return due[:max_tasks]
 
     def build_review_queue(
         self, progress: LearningProgress, *, now: float | None = None
