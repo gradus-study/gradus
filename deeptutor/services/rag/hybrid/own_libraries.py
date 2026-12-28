@@ -356,6 +356,8 @@ class OwnLibraries:
         return groups, unread
 
     def _sources(self, pipeline: Any, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        from .search import _keep_available_visuals
+
         sources = []
         for passage in ranked:
             for row in passage["_copies"]:
@@ -364,6 +366,7 @@ class OwnLibraries:
                 if not (library.raw / str(row["document_key"])).is_file():
                     continue
                 candidate = dict(row["_row"], score=passage["score"])
+                _keep_available_visuals(library.raw.parent, candidate)
                 pipeline._attach_section_headers(library.directory, [candidate])
                 sources.append(pipeline._source(candidate) | {"library_ref": library.ref})
         return sources

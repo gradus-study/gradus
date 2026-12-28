@@ -290,6 +290,7 @@ def _request(stem: str) -> tuple[dict, SearchRequest]:
         additional_chunk_ids=additional,
     )
     payload = SearchRequest(
+        schema_version="lib.search.v1",
         library_ids=[label],
         plan=plan,
         document_keys=request.get("document_keys")
@@ -381,12 +382,17 @@ async def test_attachment_rerank_route_matches_recorded_candidates(search_client
                     ordinal=index,
                     metadata={},
                 ),
+                visual_asset_ids=[],
                 keyword_rank=None,
                 vector_rank=None,
                 match_score=None,
             )
         )
-    request = RerankRequest(query=golden["request"]["question"], passages=candidates)
+    request = RerankRequest(
+        schema_version="lib.rerank.v1",
+        query=golden["request"]["question"],
+        passages=candidates,
+    )
     response = await client.post(
         "/internal/lib/rerank",
         json=request.model_dump(mode="json"),

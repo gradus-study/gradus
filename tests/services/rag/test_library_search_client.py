@@ -9,10 +9,35 @@ import pytest
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
     LibrarySearchServiceError,
+    project_passage,
     rerank_rows,
 )
 
 ROOT = Path(__file__).parents[3]
+
+
+def test_project_passage_preserves_visual_asset_ids() -> None:
+    value = example("search", "response.ready")["results"][0]
+    value["visual_asset_ids"] = ["asset-first", "asset-second"]
+    row = project_passage(value, library_ref="shared-book")
+    assert row["visual_asset_ids"] == ["asset-first", "asset-second"]
+
+
+def test_library_search_source_uses_first_visual_in_layout_order() -> None:
+    from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+
+    pipeline = object.__new__(LibrarySearchPipeline)
+    source = pipeline._source(
+        {
+            "content": "Synthetic passage.",
+            "chunk_id": "synthetic-passage",
+            "file_name": "synthetic-book.pdf",
+            "document_key": "synthetic-book.pdf",
+            "block_ids": ["block-a"],
+            "visual_asset_ids": ["asset-first", "asset-second"],
+        }
+    )
+    assert source["visual_asset_id"] == "asset-first"
 
 
 def example(name: str, stem: str) -> dict:

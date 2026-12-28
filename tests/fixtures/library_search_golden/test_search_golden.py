@@ -229,3 +229,42 @@ def test_backend_sends_recorded_plan(golden_run):
 def test_backend_output_matches_golden(golden_run):
     question, golden, _corpus, _sent, sources, _requests = golden_run
     assert_same(sources, golden["sources"], question.name + ".sources")
+
+
+def test_real_search_entry_preserves_service_figure_availability(
+    library_search, explicit_account
+):
+    figure = next(question for question in QUESTIONS if question.name == "figure_locator")
+    golden = json.loads((HERE / "figure_locator.json").read_text(encoding="utf-8"))
+    labels = json.loads((library_search.root / "scenarios.json").read_text(encoding="utf-8"))
+    label = labels["figure_locator-output"]
+    base = library_search.libraries[label].parents[1]
+    settings = LibrarySearchConfig(
+        max_queries=4,
+        max_rounds=1,
+        figure_retrieval=False,
+        discipline_filter="off",
+        trace_enabled=True,
+    )
+    pipeline = LibrarySearchPipeline(
+        str(base),
+        config=settings,
+        lane_writers={
+            language: LLMLaneQueryWriter(language, settings, Model(figure, language))
+            for language in ("zh", "en")
+        },
+    )
+
+    library_search.models.reset()
+    result = asyncio.run(pipeline.search(figure.query, label, top_k=10))
+    target_id = str(
+        uuid5(
+            UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c"),
+            f"gradus-library-import-v1\0{label}\0passage\0{golden['sources'][0]['chunk_id']}",
+        )
+    )
+    figure_source = next(row for row in result["sources"] if row["chunk_id"] == target_id)
+    assert figure_source["text"]
+    assert figure_source["visual_asset_id"] == "synthetic-search-figure"
+    without_figure = next(row for row in result["sources"] if row["chunk_id"] != target_id)
+    assert "visual_asset_id" not in without_figure
