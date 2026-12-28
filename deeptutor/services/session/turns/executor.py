@@ -1451,10 +1451,7 @@ class TurnExecutor:
                                     "closing its event tail",
                                     turn_id,
                                 )
-                            elif (
-                                not answer_save.cancelled()
-                                and answer_save.exception() is None
-                            ):
+                            elif not answer_save.cancelled():
                                 saved_id = answer_save.result()
                         except asyncio.CancelledError:
                             saved_id = None
