@@ -7,11 +7,12 @@ import asyncio
 from io import BytesIO
 import json
 from pathlib import Path
-import time
 from types import SimpleNamespace
 
 from PIL import Image
 
+from deeptutor.services.rag.pipelines.library_search import lanes as lanes_module
+from deeptutor.services.rag.pipelines.library_search import pipeline as pipeline_module
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidate,
@@ -48,6 +49,13 @@ from scripts.visual_asset_counts_probe import FigureAssetProbe
 
 
 class TestFigures:
+    @staticmethod
+    def _fake_clock(monkeypatch, now: float = 100.0):
+        clock = SimpleNamespace(monotonic=lambda: now)
+        monkeypatch.setattr(lanes_module, "time", clock)
+        monkeypatch.setattr(pipeline_module, "time", clock)
+        return clock
+
     def test_reference_kinds_cover_textbook_forms(self) -> None:
         assert "figure:6-1" in figure_references("图(6.1)")
         assert "figure:a-1" in [
@@ -371,7 +379,9 @@ class TestFigures:
         )
         assert result.reason == "budget"
 
-    def test_ledger_reports_deadline_before_request(self) -> None:
+    def test_ledger_reports_deadline_before_request(self, monkeypatch) -> None:
+        now = 100.0
+        self._fake_clock(monkeypatch, now)
         result = asyncio.run(
             JudgeLedger(
                 object(),
@@ -379,13 +389,13 @@ class TestFigures:
             ).select_figures(
                 [object()],
                 query="q",
-                deadline=time.monotonic() - 1,  # noqa: TID251 -- supplies an expired real deadline
+                deadline=now - 1,
             )
         )
         assert result.reason == "deadline"
         assert result.requests_used == 0
 
-    def test_ledger_counts_request_cancelled_by_deadline(self) -> None:
+    def test_ledger_counts_request_cancelled_by_deadline(self, monkeypatch) -> None:
         class SlowJudge:
             figure_requests_issued = 0
 
@@ -394,12 +404,23 @@ class TestFigures:
                 await asyncio.Event().wait()
                 raise AssertionError("deadline should cancel this request")
 
+        self._fake_clock(monkeypatch)
+        class ImmediateTimeout:
+            async def __aenter__(self):
+                asyncio.current_task().cancel()
+
+            async def __aexit__(self, exc_type, _exc, _traceback):
+                if exc_type is asyncio.CancelledError:
+                    raise TimeoutError
+                return False
+
+        monkeypatch.setattr(lanes_module.asyncio, "timeout", lambda _seconds: ImmediateTimeout())
         ledger = JudgeLedger(SlowJudge(), request_budget=48)
         result = asyncio.run(
             ledger.select_figures(
                 [object()],
                 query="q",
-                deadline=time.monotonic() + 0.05,  # noqa: TID251 -- exercises cancellation at a real deadline
+                deadline=100.05,
             )
         )
         assert result.reason == "unavailable"
@@ -435,7 +456,9 @@ class TestFigures:
                 raise AssertionError("expected task cancellation")
             return True
 
-    def test_deadline_skips_before_requesting_judge(self, tmp_path: Path) -> None:
+    def test_deadline_skips_before_requesting_judge(self, tmp_path: Path, monkeypatch) -> None:
+        now = 100.0
+        self._fake_clock(monkeypatch, now)
         candidate = FigureCandidate(
             asset_id="d" * 64,
             document_key="book.pdf",
@@ -465,7 +488,7 @@ class TestFigures:
                 sources=[],
                 ledger=JudgeLedger(object(), request_budget=48),
                 config=LibrarySearchConfig(),
-                deadline=time.monotonic() - 1,  # noqa: TID251 -- supplies an expired real deadline
+                deadline=now - 1,
             )
         )
         assert result["figures"] == []
@@ -475,7 +498,9 @@ class TestFigures:
             "judge_requests": 0,
         }
 
-    def test_deadline_rechecked_after_candidate_build(self, tmp_path: Path) -> None:
+    def test_deadline_rechecked_after_candidate_build(self, tmp_path: Path, monkeypatch) -> None:
+        now = 100.0
+        clock = self._fake_clock(monkeypatch, now)
         candidate = FigureCandidate(
             asset_id="f" * 64,
             document_key="book.pdf",
@@ -496,7 +521,7 @@ class TestFigures:
         )
 
         def slow_candidates(*_args):
-            time.sleep(0.05)  # noqa: TID251 -- this test checks real deadline expiry during candidate building
+            clock.monotonic = lambda: now + 11.0
             return FigureCandidateSet(
                 candidates=(candidate,),
                 candidate_count=1,
@@ -510,7 +535,7 @@ class TestFigures:
                 sources=[],
                 ledger=JudgeLedger(object(), request_budget=48),
                 config=LibrarySearchConfig(),
-                deadline=time.monotonic() + 1.01,  # noqa: TID251 -- exercises deadline expiry during candidate building
+                deadline=now + 10.0,
             )
         )
         assert result["figures"] == []

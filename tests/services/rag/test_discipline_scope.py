@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
+from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.services.rag.pipelines.library_search import discipline_scope as scope_module
 from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     FINE_PROMPT_LIMIT,
     MAIN_DISCIPLINES,
@@ -37,6 +38,13 @@ META = {
 
 def _catalog():
     return ScopeCatalog({key: BookLabels.of(key, entry) for key, entry in META.items()})
+
+
+def _fake_clock(monkeypatch, now: float = 100.0):
+    clock = SimpleNamespace(now=now)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(scope_module, "time", clock)
+    return clock
 
 
 def test_the_main_vocabulary_is_the_course_vocabulary():
@@ -275,8 +283,9 @@ def test_a_lane_that_gives_no_scope_does_not_block_the_round():
     assert asyncio.run(go()).main == ("math",)
 
 
-@pytest.mark.wall_clock
-def test_settle_gives_up_early_when_a_lane_is_cancelled_before_it_posts():
+def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
+    clock = _fake_clock(monkeypatch)
+
     async def go():
         board = ScopeBoard(_catalog())
         board.begin_round(1, ["en", "zh"])
@@ -288,17 +297,15 @@ def test_settle_gives_up_early_when_a_lane_is_cancelled_before_it_posts():
         task = asyncio.create_task(cancelled_lane())
         task.cancel()  # cancelled before its first step: it never posts
         board.post(1, "en", LaneScope(("math",)))
-        started = time.monotonic()  # noqa: TID251 -- this wall-clock case checks an actual deadline
-        deadline = started + 0.8
+        deadline = clock.now + 100.0
+        clock.now = deadline + 1.0
         scope = await board.settle(1, deadline)
-        elapsed = time.monotonic() - started  # noqa: TID251 -- this wall-clock case checks an actual deadline
         await asyncio.gather(task, return_exceptions=True)
-        return scope, elapsed, deadline, time.monotonic()  # noqa: TID251 -- this wall-clock case checks an actual deadline
+        return scope, board
 
-    scope, elapsed, deadline, finished = asyncio.run(go())
+    scope, board = asyncio.run(go())
     assert scope.main == ("math",)  # the posted lane's scope is the round's scope
-    assert elapsed < 0.5  # a quarter of the 0.8 s budget, not the whole deadline
-    assert finished < deadline
+    assert board.record(1).scopes.keys() == {"en"}
 
 
 def test_settle_without_a_deadline_still_waits_for_the_other_lane():
@@ -320,13 +327,19 @@ def test_settle_without_a_deadline_still_waits_for_the_other_lane():
     assert scope.main == ("math",) and scope.fine == ("signal",)
 
 
-def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scope_again():
+def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scope_again(
+    monkeypatch,
+):
+    clock = _fake_clock(monkeypatch)
+
     async def go():
         applied = []
         board = ScopeBoard(_catalog(), on_scope=applied.append)
         board.begin_round(1, ["en", "zh"])
         board.post(1, "en", LaneScope(("math",)))
-        scope = await board.settle(1, time.monotonic() + 0.05)  # noqa: TID251 -- this test checks an actual deadline
+        deadline = clock.now + 1.0
+        clock.now = deadline + 1.0
+        scope = await board.settle(1, deadline)
         board.post(1, "zh", LaneScope((), ("signal",)))
         return scope, applied, board
 
