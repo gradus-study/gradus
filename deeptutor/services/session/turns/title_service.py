@@ -155,7 +155,7 @@ class SessionTitleService:
             return
 
         try:
-            await self.store.update_session_title(session_id, title)
+            stored = await self.store.update_session_title(session_id, title, only_if_unnamed=True)
         except Exception:
             # Not debug: the conversation keeps its placeholder title forever
             # and nothing else reports it. A silent failure here is how the
@@ -163,6 +163,8 @@ class SessionTitleService:
             logger.warning(
                 "Could not store generated title for session %s", session_id, exc_info=True
             )
+            return
+        if not stored:
             return
 
         await self._publish_live_event(

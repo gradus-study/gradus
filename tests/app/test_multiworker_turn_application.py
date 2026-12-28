@@ -391,7 +391,7 @@ async def test_the_stream_ends_at_once_when_the_title_is_lost(
     publish = runtime._publish_live_event
 
     # The database or the stream fails only for the title; no outside boundary tells it apart.
-    async def lost_title(*_args):
+    async def lost_title(*_args, **_kwargs):
         raise RuntimeError("no title")
 
     async def lost_event(execution, event):
