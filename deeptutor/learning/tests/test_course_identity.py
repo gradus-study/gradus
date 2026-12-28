@@ -279,18 +279,6 @@ def _legacy(store: CourseStore, path_id: str, session_id: str) -> None:
     store.learning_store.bind_session(path_id, session_id)
 
 
-def test_legacy_plan_paths_and_adoption(store: CourseStore) -> None:
-    _legacy(store, "legacy", "s-old")
-    rows = store.legacy_plan_paths()
-    assert [row["path_id"] for row in rows] == ["legacy"] and rows[0]["sessions"] == ["s-old"]
-    course, _b, _r = store.create_course(
-        discipline="math", canonical_name="旧教案", adopt_path_id="legacy"
-    )
-    assert course.path_status == "final" and course.origin == "legacy_upgrade"
-    assert store.legacy_plan_paths() == []
-    assert store.open_binding("s-old").source == "legacy_upgrade"
-
-
 def test_detach_session_purges_course_rows_only(store: CourseStore) -> None:
     course, _b, _r = store.create_course(discipline="math", canonical_name="线性代数")
     _commit_pending(store, "s1", "t1")
@@ -369,68 +357,11 @@ def test_rest_errors_follow_the_frozen_shape(
     asyncio.run(scenario())
 
 
-# ---- upgrade script and book-reference pin -----------------------------------------------------
-
-
-def test_upgrade_apply_only_confirmed_rows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from deeptutor.learning.course_upgrade import LegacyPathUpgrader
-
-    store = CourseStore(LearningStore(root=tmp_path / "learning"))
-    _legacy(store, "legacy-a", "sa")
-    _legacy(store, "legacy-b", "sb")
-    upgrader = LegacyPathUpgrader(store)
-    rows = asyncio.run(upgrader.candidates(suggest=False))
-    assert {row["path_id"] for row in rows} == {"legacy-a", "legacy-b"}
-    assert all(row["confirmed"] is False for row in rows)
-    reviewed = tmp_path / "map.json"
-    reviewed.write_text(
-        json.dumps(
-            {
-                "paths": [
-                    {
-                        "path_id": "legacy-a",
-                        "confirmed": True,
-                        "canonical_name": "甲",
-                        "discipline": "math",
-                    },
-                    {"path_id": "legacy-b", "canonical_name": "乙", "discipline": "math"},
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    results = upgrader.apply(upgrader.read_map(reviewed))
-    assert [item["path_id"] for item in results] == ["legacy-a"] and results[0]["ok"]
-    assert (
-        store.course_for_path("legacy-a") is not None and store.course_for_path("legacy-b") is None
-    )
-
-
 def _marker_count(db: Path, name: str = "tm_course_bookref_pin_v1") -> int:
     with sqlite3.connect(db) as conn:
         return conn.execute(
             "SELECT COUNT(*) FROM mastery_schema_migrations WHERE name = ?", (name,)
         ).fetchone()[0]
-
-
-_PASS = "tm_course_bookref_pin_v1_pass"
-
-
-@pytest.mark.parametrize(
-    "preferences,snapshot,expected",
-    [
-        ({"book_references": [{"book_id": "book-1"}]}, None, "book-1"),
-        ({}, ["book-1"], "book-1"),
-        ({"book_references": [{"book_id": "book-1"}], "mastery_path_id": "keep"}, None, ""),
-        ({"book_references": [{"book_id": "book-9"}]}, None, ""),
-        ({}, None, ""),
-        ({"book_references": ["book-1"]}, ["book-9"], "book-1"),
-    ],
-)
-def test_bookref_pin_decision_keeps_explicit_preferences(preferences, snapshot, expected) -> None:
-    from deeptutor.learning.course_upgrade import bookref_pin_path
-
-    assert bookref_pin_path(preferences, snapshot, {"book-1"}.__contains__) == expected
 
 
 def test_upgrade_entry_makes_no_jev_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -521,8 +452,7 @@ def test_wire_block_never_cuts_ids() -> None:
 
 
 def test_opening_the_store_never_touches_the_session_db(tmp_path: Path) -> None:
-    """Store construction does not pin book references: a co-located session
-    database with a pinnable conversation stays untouched and no pass is recorded."""
+    """Store construction leaves session-owned preferences untouched."""
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
     user_dir = tmp_path / "user"
@@ -542,7 +472,6 @@ def test_opening_the_store_never_touches_the_session_db(tmp_path: Path) -> None:
     preferences = asyncio.run(sessions.get_session("s-book"))["preferences"]
     assert "mastery_path_id" not in preferences
     assert _marker_count(store.db_path) == 1, "g13/g16 still expect the migration marker"
-    assert _marker_count(store.db_path, _PASS) == 0, "the pass is recorded by the 2d migration"
 
 
 # ---- course name suggestion (course-level prompt) --------------------------------

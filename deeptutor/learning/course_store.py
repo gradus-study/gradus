@@ -346,9 +346,6 @@ class CourseStore:
     def _is_legacy_plan(self, conn: sqlite3.Connection, path_id: str) -> bool:
         return self._application._is_legacy_plan(conn, path_id)
 
-    def legacy_plan_paths(self) -> list[dict[str, Any]]:
-        return self._application.legacy_plan_paths()
-
     # ---- bindings and turns -----------------------------------------------------------------------
 
     def _open_binding(self, conn: sqlite3.Connection, session_id: str) -> CourseBinding | None:

@@ -960,43 +960,6 @@ class CourseRepository:
         """A path with a knowledge-point module, owned by no conversation, and not yet a course's path."""
         return self._is_legacy_plan(str(path_id or ""))
 
-    def legacy_plan_paths(self) -> list[dict[str, Any]]:
-        rows = PathRepository(self._connection).course_legacy_plan_paths_select_paths().fetchall()
-        found: list[dict[str, Any]] = []
-        for row in rows:
-            path_id = str(row["path_id"])
-            if not self._is_legacy_plan(path_id):
-                continue
-            try:
-                state = json.loads(row["state_json"] or "{}")
-            except (TypeError, ValueError):
-                state = {}
-            members = [
-                str(item["session_id"])
-                for item in PathRepository(self._connection)
-                .course_legacy_plan_paths_select_path_sessions((path_id,))
-                .fetchall()
-            ]
-            meta = (
-                PathRepository(self._connection)
-                .course_legacy_plan_paths_select_topic_meta((path_id,))
-                .fetchone()
-            )
-            found.append(
-                {
-                    "path_id": path_id,
-                    "name": str(state.get("name") or ""),
-                    "goal": str(meta["goal"] or "") if meta is not None else "",
-                    "modules": [
-                        str(module.get("name") or "")
-                        for module in state.get("modules") or []
-                        if isinstance(module, dict)
-                    ],
-                    "sessions": members,
-                }
-            )
-        return found
-
     def select_choice_rows(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT candidate_id, checked, updated_at FROM tm_course_draft_choices WHERE path_id = ?",

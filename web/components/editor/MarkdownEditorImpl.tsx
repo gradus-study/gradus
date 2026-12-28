@@ -3,7 +3,7 @@
 
 import "katex/dist/katex.min.css";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { setMouseSelecting } from "codemirror-live-markdown";
@@ -84,9 +84,8 @@ const FRAME_CLASS: Record<MarkdownEditorVariant, string> = {
 };
 
 /**
- * The CodeMirror instance. Mount through `MarkdownEditor` (dynamic, no SSR) —
- * this module touches `window` at import time to hand KaTeX to
- * `codemirror-live-markdown`.
+ * The CodeMirror instance. Importing this module is server-safe; CodeMirror
+ * only touches the DOM when the layout effect creates its view.
  */
 export default function MarkdownEditorImpl({
   value,
@@ -120,7 +119,7 @@ export default function MarkdownEditorImpl({
     onCompositionBlur,
     onCompositionEvidence,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     compositionCallbacksRef.current = {
       onCompositionStart,
       onCompositionEnd,
@@ -229,7 +228,7 @@ export default function MarkdownEditorImpl({
     resizeRef.current?.();
   }, [minHeight, maxHeight]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
@@ -330,6 +329,7 @@ export default function MarkdownEditorImpl({
     });
 
     viewRef.current = view;
+    host.removeAttribute("aria-busy");
     // useTapToFocus focused us from a tap; put the caret where the finger was.
     const tapFocus = (event: Event) => {
       const { x, y, onText } = (event as CustomEvent<TapFocusDetail>).detail;
@@ -399,11 +399,9 @@ export default function MarkdownEditorImpl({
     if (shouldFocus) {
       // Focus after the browser has painted the content, so the caret lands
       // in the same frame the panel slides in.
-      requestAnimationFrame(() =>
-        runEditorAfterComposition(() => {
-          if (viewRef.current === view) view.focus();
-        }),
-      );
+      runEditorAfterComposition(() => {
+        if (viewRef.current === view) view.focus();
+      });
     }
 
     const endDrag = () => {
@@ -523,7 +521,7 @@ export default function MarkdownEditorImpl({
     [],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onReady?.(apiRef.current);
   }, [onReady]);
 
@@ -562,6 +560,7 @@ export default function MarkdownEditorImpl({
   return (
     <div
       ref={handleApiRef}
+      aria-busy="true"
       className={[
         FRAME_CLASS[variant],
         VARIANT_CLASS[variant],
