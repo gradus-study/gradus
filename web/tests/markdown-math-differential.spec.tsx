@@ -143,7 +143,10 @@ describe("Markdown math differential rendering", () => {
           variant="prose"
         />,
       );
-      expect(second.container.innerHTML).toBe(first.container.innerHTML);
+      // The second renderer can still be loading its markdown plugins when it mounts.
+      await waitFor(() =>
+        expect(second.container.innerHTML).toBe(first.container.innerHTML),
+      );
     },
   );
 

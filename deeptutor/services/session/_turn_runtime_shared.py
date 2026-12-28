@@ -1103,6 +1103,7 @@ class _TurnExecution:
     coordination_task: asyncio.Task[None] | None = None
     preparation_task: asyncio.Task[Any] | None = None
     cleanup_task: asyncio.Task[None] | None = None
+    late_save_task: asyncio.Task[None] | None = None
     lease_heartbeat: LeaseHeartbeat | None = None
     turn_admitted: bool = False
     terminal_persisted: bool = False

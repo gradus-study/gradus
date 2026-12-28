@@ -150,7 +150,10 @@ async def test_access_slots_that_stay_busy_refuse_with_a_retryable_status(http, 
     from deeptutor.access import casdoor_client
 
     now = [0.0]
-    monkeypatch.setattr(casdoor_client, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    # The backend sets the deadline and the client spends it; both read the same clock.
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(casdoor_client, "time", clock)
+    monkeypatch.setattr(casdoor_backend, "time", clock)
 
     async def advance(delay):
         now[0] += delay
