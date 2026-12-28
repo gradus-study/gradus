@@ -346,37 +346,68 @@ async def test_missing_jev_client_makes_ai_route_feedback_only():
     assert outcome.ai_graded is False
 
 
-def test_scoring_points_ignore_abbreviations_and_decimals():
-    points = Grader()._scoring_points("Use Fig. 3 at 9.8, e.g. the same value.")
-    assert len(points) == 1
+@pytest.mark.asyncio
+async def test_scoring_points_keep_abbreviations_and_decimals_together():
+    reference = "Use Fig. 3 at 9.8, e.g. the same value."
+    client = ScriptedJev(essay_response(0.95))
+
+    outcome = await Grader(jev_client=client).grade(
+        question(route="essay", expected=reference), "the same value"
+    )
+
+    assert outcome.rationale == [{"step": 1, "ref_part": 0, "met": True}]
+    assert list(client.calls[0]["questions"]) == ["point1"]
+    assert reference in client.calls[0]["state"]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "reference",
     [
-        "参考答案：1. 方向相同。2. 速度不变。",
+        "参考答案：1. Direction is the same. 2. Speed is unchanged.",
         "Reference answer: 1. Direction is the same. 2. Speed is unchanged.",
     ],
 )
-def test_reference_label_prefix_is_not_a_scoring_point(reference):
-    points = Grader()._scoring_points(reference)
-    assert len(points) == 2
-    assert all("参考" not in point for point in points)
-    assert all("Reference answer" not in point for point in points)
+async def test_grading_omits_reference_label_from_scoring_points(reference):
+    client = ScriptedJev(essay_response(0.95, 0.95))
+
+    outcome = await Grader(jev_client=client).grade(
+        question(route="essay", expected=reference), "direction and speed"
+    )
+
+    assert [entry["ref_part"] for entry in outcome.rationale] == [0, 1]
+    assert list(client.calls[0]["questions"]) == ["point1", "point2"]
+    assert "参考答案" not in client.calls[0]["state"]
+    assert "Reference answer" not in client.calls[0]["state"]
 
 
-def test_numbered_scoring_point_keeps_inner_semicolon():
-    points = Grader()._scoring_points("1. First；still first。2. Second")
-    assert len(points) == 2
-    assert "；" in points[0]
+@pytest.mark.asyncio
+async def test_grading_keeps_inner_semicolon_in_numbered_scoring_point():
+    client = ScriptedJev(essay_response(0.95, 0.95))
+
+    outcome = await Grader(jev_client=client).grade(
+        question(route="essay", expected="1. First；still first。2. Second"),
+        "first and second",
+    )
+
+    assert [entry["ref_part"] for entry in outcome.rationale] == [0, 1]
+    assert "First；still first" in client.calls[0]["state"]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "reference",
     ["a) Alpha. b) Beta.", "(a) Alpha. (b) Beta.", "① Alpha ② Beta"],
 )
-def test_alternative_scoring_markers_are_recognised(reference):
-    assert len(Grader()._scoring_points(reference)) == 2
+async def test_grading_recognises_alternative_scoring_markers(reference):
+    client = ScriptedJev(essay_response(0.95, 0.95))
+
+    outcome = await Grader(jev_client=client).grade(
+        question(route="essay", expected=reference), "alpha and beta"
+    )
+
+    assert [entry["ref_part"] for entry in outcome.rationale] == [0, 1]
+    assert list(client.calls[0]["questions"]) == ["point1", "point2"]
 
 
 @pytest.mark.asyncio

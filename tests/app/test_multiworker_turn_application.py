@@ -151,6 +151,38 @@ async def two_workers(tmp_path):
         await runtime.close()
 
 
+class _TailHeldCoordinator(MemoryCoordinator):
+    """A coordinator whose tail close waits until the test lets it finish."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.tail_closing = asyncio.Event()
+        self.allow_tail_close = asyncio.Event()
+        self.allow_tail_close.set()
+
+    async def close_tail(self, turn_id: str) -> None:
+        self.tail_closing.set()
+        await self.allow_tail_close.wait()
+        await super().close_tail(turn_id)
+
+
+class _ReleaseOnceUnavailableCoordinator(MemoryCoordinator):
+    """A coordinator that is briefly unreachable the first time a lease is released."""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.release_attempts: list[str] = []
+        self.released = asyncio.Event()
+
+    async def release_turn(self, lease):
+        self.release_attempts.append(lease.turn_id)
+        if len(self.release_attempts) == 1:
+            raise ConnectionError("coordinator briefly unavailable")
+        released = await super().release_turn(lease)
+        self.released.set()
+        return released
+
+
 def _collect(
     app,
     turn_id: str,
@@ -551,6 +583,84 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
     await runtime_b.close()
 
 
+@pytest.mark.asyncio
+async def test_remote_cancel_returns_only_after_owner_teardown(tmp_path) -> None:
+    waiting = asyncio.Event()
+
+    class Engine:
+        async def execute(self, context):
+            yield StreamEvent(
+                type=StreamEventType.WAIT_FOR_INPUT,
+                source="chat",
+                content="Continue?",
+            )
+            waiting.set()
+            await context.runtime.wait_for_user_reply()
+
+    coordinator = _TailHeldCoordinator(lease_ttl_seconds=5)
+    path = tmp_path / "shared.sqlite3"
+    store_a = SQLiteSessionStore(path)
+    store_b = SQLiteSessionStore(path)
+    runtime_a = TurnRuntimeManager(
+        store_a, coordinator=coordinator, owner_id="worker-a", turn_engine=Engine()
+    )
+    runtime_b = TurnRuntimeManager(
+        store_b, coordinator=coordinator, owner_id="worker-b", turn_engine=Engine()
+    )
+    app_a = _application(store_a, runtime_a, coordinator)
+    app_b = _application(store_b, runtime_b, coordinator)
+
+    _session, turn = await app_a.start_turn(_payload())
+    await asyncio.wait_for(waiting.wait(), timeout=10)
+
+    # Hold the owner in its teardown, after DONE, so the old order (lease
+    # released before DONE) shows up every run instead of by chance.
+    coordinator.allow_tail_close.clear()
+    cancel = asyncio.create_task(
+        app_b.cancel_turn_and_wait(
+            turn["id"], command_id="cancel-held-teardown-from-b", timeout_seconds=3
+        )
+    )
+    await asyncio.wait_for(coordinator.tail_closing.wait(), timeout=3)
+    persisted = await store_b.get_turn(turn["id"])
+    assert persisted is not None
+    assert persisted["status"] == "cancelled"
+    assert await coordinator.get_lease(turn["id"]) is not None
+    assert turn["id"] in runtime_a._executions
+    assert not cancel.done()
+
+    coordinator.allow_tail_close.set()
+    assert await cancel
+    assert turn["id"] not in runtime_a._executions
+    assert await coordinator.get_lease(turn["id"]) is None
+    await runtime_a.close()
+    await runtime_b.close()
+
+
+@pytest.mark.asyncio
+async def test_a_lease_release_that_fails_before_done_is_retried_after_teardown(
+    tmp_path,
+) -> None:
+    coordinator = _ReleaseOnceUnavailableCoordinator(lease_ttl_seconds=5)
+    store = SQLiteSessionStore(tmp_path / "shared.sqlite3")
+    runtime = TurnRuntimeManager(
+        store, coordinator=coordinator, owner_id="worker-a", turn_engine=_AnswerEngine()
+    )
+    app = _application(store, runtime, coordinator)
+    try:
+        session, turn = await app.start_turn(_payload())
+        await asyncio.wait_for(coordinator.released.wait(), timeout=10)
+
+        assert coordinator.release_attempts == [turn["id"], turn["id"]]
+        assert await coordinator.get_lease(turn["id"]) is None
+        assert (await store.get_turn(turn["id"]))["status"] == "completed"
+        # The session is free again: the next message is admitted.
+        _session, next_turn = await app.start_turn({**_payload(), "session_id": session["id"]})
+        assert next_turn["id"] != turn["id"]
+    finally:
+        await runtime.close()
+
+
 async def _interrupt(two_workers, turn_id: str, ends: str) -> None:
     task = two_workers.runtime._executions[turn_id].task
     if ends == "shutdown":
@@ -816,6 +926,14 @@ async def test_stopping_reports_the_message_actually_stored(
             done_event = next(event for event in received if event["type"] == "done")
             assert done_event["metadata"]["assistant_message_pending"] is True
             assert "assistant_message_id" not in done_event["metadata"]
+            # The late save is still running, yet the session is free for the
+            # student's next message.
+            execution = two_workers.runtime._executions[turn["id"]]
+            assert execution.late_save_task is not None
+            assert not execution.late_save_task.done()
+            assert execution.cleanup_task is not None
+            await asyncio.wait_for(execution.cleanup_task, timeout=3)
+            assert await two_workers.coordinator.get_lease(turn["id"]) is None
             go_on.set()
             await asyncio.wait_for(saved.wait(), timeout=30)
         await asyncio.wait_for(subscriber, timeout=30)

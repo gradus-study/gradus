@@ -77,7 +77,7 @@ def test_knowledge_task_stream_emits_structured_failure_metadata():
 
 def test_capture_task_logs_forwards_a_propagating_library_logger_once():
     original_instance = KnowledgeTaskStreamManager._instance
-    library_logger = logging.getLogger("docling.pipeline")
+    library_logger = logging.getLogger("example_parser.pipeline")
     original_handlers = list(library_logger.handlers)
     original_propagate = library_logger.propagate
     original_level = library_logger.level
@@ -102,7 +102,7 @@ def test_capture_task_logs_forwards_a_propagating_library_logger_once():
         event
         for event in events
         if event["event"] == "process_log"
-        and event["payload"]["logger"] == "docling.pipeline"
+        and event["payload"]["logger"] == "example_parser.pipeline"
         and event["payload"]["message"] == "Converted 3 pages"
         and event["payload"]["context"]["task_id"] == "task-library"
     ]
@@ -111,7 +111,7 @@ def test_capture_task_logs_forwards_a_propagating_library_logger_once():
 
 def test_capture_task_logs_excludes_private_library_diagnostics():
     original_instance = KnowledgeTaskStreamManager._instance
-    library_logger = logging.getLogger("docling")
+    library_logger = logging.getLogger("example_parser")
     original_handlers = list(library_logger.handlers)
     original_propagate = library_logger.propagate
     original_level = library_logger.level
@@ -146,7 +146,7 @@ def test_capture_task_logs_keeps_user_stages_and_drops_runtime_noise():
             "root",
             "asyncio",
             "deeptutor.knowledge.progress_tracker",
-            "deeptutor.services.rag.pipelines.pageindex.pipeline",
+            "deeptutor.services.rag.pipelines.example_parser.pipeline",
         )
     }
     original_levels = {name: logger.level for name, logger in loggers.items()}
@@ -158,8 +158,8 @@ def test_capture_task_logs_keeps_user_stages_and_drops_runtime_noise():
             loggers["root"].error("Request timed out")
             loggers["asyncio"].error("Event loop is closed")
             loggers["deeptutor.knowledge.progress_tracker"].info("duplicate progress")
-            loggers["deeptutor.services.rag.pipelines.pageindex.pipeline"].info(
-                "PageIndex: submitting manual.pdf"
+            loggers["deeptutor.services.rag.pipelines.example_parser.pipeline"].info(
+                "Example parser: submitting manual.pdf"
             )
         events = list(get_task_stream_manager()._buffers["task-curated"])
     finally:
@@ -168,7 +168,7 @@ def test_capture_task_logs_keeps_user_stages_and_drops_runtime_noise():
             logger.setLevel(original_levels[name])
 
     messages = [event["payload"]["message"] for event in events]
-    assert messages == ["PageIndex: submitting manual.pdf"]
+    assert messages == ["Example parser: submitting manual.pdf"]
 
 
 def test_completed_task_buffers_are_bounded_and_restore_terminal_event():
@@ -205,8 +205,8 @@ def test_task_buffer_has_approximate_byte_ceiling():
 def test_library_log_outside_the_task_never_reaches_it(monkeypatch, caplog, context):
     """Another account's search runs the same library loggers at the same time."""
     monkeypatch.setattr(KnowledgeTaskStreamManager, "_instance", KnowledgeTaskStreamManager())
-    source = logging.getLogger("docling")
-    caplog.set_level(logging.INFO, logger="docling")
+    source = logging.getLogger("example_parser")
+    caplog.set_level(logging.INFO, logger="example_parser")
 
     def elsewhere() -> None:
         with bind_log_context(**context):
