@@ -22,9 +22,7 @@
         "chunk_id": "chunk-synthetic-001",
         "file_name": "synthetic.pdf",
         "locator_kind": "page",
-        "metadata": {
-          "kind": "theorem"
-        },
+        "metadata": {},
         "ordinal": 0,
         "page": 11,
         "page_index": 10,
@@ -35,7 +33,10 @@
         "source_digest": "digest-synthetic-v1",
         "text": "Synthetic passage about a fictional theorem."
       },
-      "vector_rank": null
+      "vector_rank": null,
+      "visual_asset_ids": [
+        "asset-synthetic-001"
+      ]
     }
   ],
   "schema_version": "lib.search.v1"

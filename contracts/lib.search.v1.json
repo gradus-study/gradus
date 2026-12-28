@@ -263,7 +263,7 @@
               }
             ]
           },
-          "description": "Opaque searchable metadata such as passage kind; it contains no file path.",
+          "description": "Opaque searchable metadata; it contains no file path.",
           "title": "Metadata",
           "type": "object"
         },
@@ -431,12 +431,21 @@
           ],
           "description": "One-based vector rank; null when vector retrieval did not return this passage.",
           "title": "Vector Rank"
+        },
+        "visual_asset_ids": {
+          "description": "Asset ids of stored visuals in the same document and source version whose layout block_id is among the passage's block_ids, in block_order; empty when none. Permission filtering belongs to the backend.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Visual Asset Ids",
+          "type": "array"
         }
       },
       "required": [
         "library_id",
         "document_key",
         "passage",
+        "visual_asset_ids",
         "keyword_rank",
         "vector_rank",
         "match_score"
@@ -732,13 +741,13 @@
         },
         "schema_version": {
           "const": "lib.search.v1",
-          "default": "lib.search.v1",
           "description": "Identifies the exact search request/response contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "library_ids",
         "plan",
         "limit"
