@@ -295,11 +295,6 @@ class DocMetaStore:
                 cls._CACHE.popitem(last=False)
         return parsed
 
-    @classmethod
-    def reset_for_tests(cls) -> None:
-        with cls._LOCK:
-            cls._CACHE.clear()
-
 
 def active_index_dir(kb_dir: Path) -> Path | None:
     """The newest ready flat index version of a library."""
@@ -518,11 +513,6 @@ class OcrPageCounts:
 
         return get_admin_path_service().get_runtime_state_dir() / "ocr_incremental" / "work"
 
-    @classmethod
-    def reset_for_tests(cls) -> None:
-        with cls._LOCK:
-            cls._CACHE.clear()
-
 
 class IndexPageLengths:
     """Book lengths recorded by a library's published index, by source digest.
@@ -576,11 +566,6 @@ class IndexPageLengths:
             while len(cls._CACHE) > _MAX_CACHED_DOC_META:
                 cls._CACHE.popitem(last=False)
         return lengths
-
-    @classmethod
-    def reset_for_tests(cls) -> None:
-        with cls._LOCK:
-            cls._CACHE.clear()
 
 
 class BookCatalog:
@@ -637,43 +622,6 @@ class BookCatalog:
     def book_id(kb_id: str, document_key: str) -> str:
         """The stable id a catalogue row carries for one library document."""
         return hashlib.sha256(f"{kb_id}\0{document_key}".encode("utf-8")).hexdigest()[:16]
-
-    def document_locations(self, keys: set[str]) -> dict[str, list[str]]:
-        """Exact raw-relative matches across all caller-visible local libraries.
-
-        An unavailable library prevents a uniqueness claim. Queue-only uploads
-        do not yet have a document key under raw/.
-        """
-        self._require_complete_inventory = True
-        matches: dict[str, list[str]] = {key: [] for key in keys}
-        for library in self._libraries():
-            if not library.available:
-                raise OSError("Library inventory unavailable")
-            excluded = (
-                [
-                    row
-                    for row in OcrQueue.for_scope(library.queue_key)
-                    if str(getattr(row, "state", "") or "") == OCR_EXCLUDED
-                ]
-                if not self.is_admin
-                else []
-            )
-            for key in keys:
-                if self._document_key(key) != key:
-                    continue
-                if not self.is_admin and self._excluded_document(library, key, excluded):
-                    continue
-                raw = library.base_dir / library.name / "raw"
-                try:
-                    root = raw.resolve(strict=True)
-                    path = (raw / key).resolve(strict=True)
-                except (FileNotFoundError, NotADirectoryError):
-                    continue
-                if not raw_dir_allowed(library.base_dir, raw.parent):
-                    continue
-                if path.is_relative_to(root) and path.is_file():
-                    matches[key].append(library.kb_id)
-        return matches
 
     def find(self, kb_id: str, document_key: str) -> tuple[bool, BookItem | None]:
         """Whether one exact document exists in a visible library, and its row.

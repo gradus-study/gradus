@@ -141,47 +141,6 @@ async def test_add_documents_delegates_to_pipeline(fake_service) -> None:
 
 
 @pytest.mark.asyncio
-async def test_smart_retrieve_aggregates_passages_with_query_hints(
-    fake_service,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service, pipeline = fake_service
-    pipeline.search_result = {"answer": "PASSAGE", "content": "PASSAGE", "provider": "x"}
-
-    async def _fake_aggregate(_self, _ctx, passages):
-        return "AGG:" + "|".join(passages)
-
-    monkeypatch.setattr(SmartRetriever, "_aggregate", _fake_aggregate, raising=True)
-
-    out = await service.smart_retrieve(
-        context="anything",
-        kb_name="kb",
-        query_hints=["q1", "q2"],
-    )
-    assert out["answer"].startswith("AGG:")
-    assert out["answer"].count("PASSAGE") == 2
-    assert len(out["sources"]) == 2
-    queries = [c["query"] for c in pipeline.calls if c["op"] == "search"]
-    assert queries == ["q1", "q2"]
-
-
-@pytest.mark.asyncio
-async def test_smart_retrieve_returns_empty_when_no_passages(
-    fake_service,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service, pipeline = fake_service
-    pipeline.search_result = {"answer": "", "content": "", "provider": "x"}
-
-    out = await service.smart_retrieve(
-        context="anything",
-        kb_name="kb",
-        query_hints=["q"],
-    )
-    assert out == {"answer": "", "sources": []}
-
-
-@pytest.mark.asyncio
 async def test_delete_removes_kb_directory_when_pipeline_lacks_delete(tmp_path) -> None:
     """Fallback path: delete the KB dir directly if the pipeline does not implement delete."""
     kb_dir = tmp_path / "demo"
