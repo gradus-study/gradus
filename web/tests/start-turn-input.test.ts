@@ -65,7 +65,6 @@ test("Mastery, references, edit, and budget are explicit", () => {
     masteryPathId: "path-1",
     parentMessageId: 9,
     subagentConsultBudget: 3,
-    bookReferences: [{ book_id: "book", page_ids: ["p1"] }],
     attachments: [{ type: "sent", id: "u1" }],
   });
   assert.equal(wire.parent_message_id, 9);
