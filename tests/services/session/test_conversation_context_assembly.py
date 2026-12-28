@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
 
 import pytest
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.llm.metrics import CallMeasurement
-from deeptutor.services.session.context_builder import ContextBuilder
+from deeptutor.services.session.context_builder import ContextBuilder, _ContextSummaryAgent
 from tests.services.session.runtime_test_helpers import (
     HeldTutor,
     LiveReader,
@@ -26,43 +25,145 @@ def _config(*, context_window: int = 128_000) -> SimpleNamespace:
     return SimpleNamespace(model="test-model", binding="test", max_tokens=4096, context_window=context_window)
 
 
+@pytest.fixture
+def summary_prompts(tmp_path, monkeypatch):
+    from deeptutor.services.config import loader
+
+    monkeypatch.setattr(loader, "PROJECT_ROOT", tmp_path)
+    settings = tmp_path / "data" / "user" / "settings"
+    settings.mkdir(parents=True, exist_ok=True)
+    (settings / "agents.yaml").write_text("{}\n", encoding="utf-8")
+    prompts = []
+
+    async def summarize(_self, **kwargs):
+        prompts.append(kwargs["user_prompt"])
+        yield "Older context."
+
+    monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", summarize)
+    return prompts
+
+
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    reason="Interrupted assistant rows are not grouped with their user row during context trimming.",
-)
-async def test_stopped_partial_answer_stays_with_its_question(tmp_path) -> None:
+@pytest.mark.parametrize("newer_turn", [False, True])
+async def test_stopped_partial_answer_stays_with_its_question(
+    tmp_path, summary_prompts, newer_turn
+) -> None:
     store = new_store(tmp_path / "partial.db")
     session = await store.create_session()
     await store.add_message(session["id"], "user", "older question " * 500)
     await store.add_message(session["id"], "assistant", "older answer " * 500)
+    current_question = ("current question " * 500).strip()
+    partial_answer = ("current partial answer " * 500).strip()
     tutor = HeldTutor()
     runtime = scripted_runtime(store, tutor)
     session, turn = await runtime.start_turn(
-        {"session_id": session["id"], "content": "current question " * 500}
+        {"session_id": session["id"], "content": current_question}
     )
     await tutor.started.wait()
     reader = LiveReader(runtime, turn["id"])
-    tutor.say("current partial answer " * 500)
+    tutor.say(partial_answer)
     await reader.until("content")
     assert await runtime.cancel_turn(turn["id"])
     await reader.finished()
 
     user, answer = (await store.get_messages(session["id"]))[-2:]
     assert (user["role"], answer["role"]) == ("user", "assistant")
+    assert answer["parent_message_id"] == user["id"]
+    assert "model_turn" not in (answer.get("metadata") or {})
+    context_rows = await store.get_messages_for_context(session["id"], answer["id"])
+    assert context_rows[-1]["turn_status"] == "cancelled"
+    if newer_turn:
+        async def followup(context, stream):
+            context.runtime.model_turn = {
+                "version": 1,
+                "messages": [
+                    {"role": "user", "content": ("next question " * 500).strip()},
+                    {"role": "assistant", "content": ("next answer " * 500).strip()},
+                ],
+            }
+            await stream.content(("next answer " * 500).strip(), source="chat")
+
+        next_runtime = scripted_runtime(store, followup)
+        _, next_turn = await next_runtime.start_turn(
+            {"session_id": session["id"], "content": ("next question " * 500).strip()}
+        )
+        await read_turn(next_runtime, next_turn["id"])
+    messages = await store.get_messages(session["id"])
     builder = ContextBuilder(store)
-    builder._summarize = AsyncMock(return_value=("Older context", []))
     built = await builder.build(
         session_id=session["id"],
         llm_config=_config(context_window=1024),
-        leaf_message_id=answer["id"],
+        leaf_message_id=messages[-1]["id"],
     )
 
-    assert builder._summarize.await_count == 1
-    assert [item["content"] for item in built.conversation_history[-2:]] == [
-        user["content"],
-        answer["content"],
-    ]
+    assert len(summary_prompts) == 1
+    assert built.conversation_summary == "Older context."
+    if newer_turn:
+        expected = [("next question " * 500).strip(), ("next answer " * 500).strip()]
+        assert [item["content"] for item in built.conversation_history[-2:]] == expected
+        assert [item["content"] for item in built.model_history[-2:]] == expected
+        assert user["content"].strip() in summary_prompts[0]
+        assert answer["content"].strip() in summary_prompts[0]
+    else:
+        assert [item["content"] for item in built.conversation_history[-2:]] == [
+            current_question.strip(),
+            partial_answer.strip(),
+        ]
+        assert [item["content"] for item in built.model_history[-2:]] == [
+            current_question.strip(),
+            partial_answer.strip(),
+        ]
+        assert user["content"].strip() not in summary_prompts[0]
+        assert answer["content"].strip() not in summary_prompts[0]
+    saved = await store.get_session(session["id"])
+    assert saved["summary_up_to_msg_id"] == (answer["id"] if newer_turn else messages[1]["id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capability", ["chat", "tm_mastery"])
+async def test_complete_answer_stays_with_its_question(
+    tmp_path, summary_prompts, capability
+) -> None:
+    store = new_store(tmp_path / "complete.db")
+    session = await store.create_session()
+    await store.add_message(session["id"], "user", "older question " * 500)
+    older_answer = await store.add_message(session["id"], "assistant", "older answer " * 500)
+
+    async def tutor(context, stream):
+        if capability == "chat":
+            context.runtime.model_turn = {
+                "version": 1,
+                "messages": [
+                {"role": "user", "content": ("current question " * 500).strip()},
+                {"role": "assistant", "content": ("current complete answer " * 500).strip()},
+                ],
+            }
+        await stream.content(("current complete answer " * 500).strip(), source=capability)
+
+    runtime = scripted_runtime(store, tutor, capability=capability)
+    _, turn = await runtime.start_turn(
+        {
+            "session_id": session["id"],
+            "content": ("current question " * 500).strip(),
+            "capability": capability,
+        }
+    )
+    await read_turn(runtime, turn["id"])
+    messages = await store.get_messages(session["id"])
+    built = await ContextBuilder(store).build(
+        session_id=session["id"],
+        llm_config=_config(context_window=1024),
+        leaf_message_id=messages[-1]["id"],
+    )
+
+    assert len(summary_prompts) == 1
+    assert built.conversation_summary == "Older context."
+    expected = [("current question " * 500).strip(), ("current complete answer " * 500).strip()]
+    assert [item["content"] for item in built.conversation_history[-2:]] == expected
+    assert [item["content"] for item in built.model_history[-2:]] == expected
+    assert all(content not in summary_prompts[0] for content in expected)
+    saved = await store.get_session(session["id"])
+    assert saved["summary_up_to_msg_id"] == older_answer
 
 
 @pytest.mark.asyncio
@@ -118,7 +219,7 @@ async def test_branch_context_does_not_replay_an_image_from_a_sibling(tmp_path) 
     store = new_store(tmp_path / "branch-image.db")
     session = await store.create_session()
     root = await store.add_message(session["id"], "user", "Root")
-    branch_a = await store.add_message(
+    await store.add_message(
         session["id"],
         "assistant",
         "Branch A",
