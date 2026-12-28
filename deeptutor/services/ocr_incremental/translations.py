@@ -1,10 +1,8 @@
 """Translation / compare-duplicate exclusion for incremental uploads.
 
-Reuses ``scripts.migrate.kb_plan._split_translations`` through the module attribute, so the
-rules (and any later change to them) are exactly those of the KB plan.  Nothing here is
-reimplemented: this module only builds the document list the stock function expects (the KB's
-existing PDFs plus the batch's new uploads), calls it once per literature KB and maps the
-result back to the uploads.
+This module owns the comparison rules used by incremental uploads. It builds the document list
+for a literature KB (the existing PDFs plus the batch's new uploads), applies the rules once per
+library, and maps the result back to the uploads.
 
 Read-only: PDFs, the KB's sha records (``kb_hashes``) and ``doc_meta.json`` are read; nothing is written and a
 missing KB directory is not created.  No network, no LLM.  Any failure keeps the upload.
@@ -21,12 +19,16 @@ import re
 
 from deeptutor.services.rag.doc_weights import kb_config_entry
 from deeptutor.services.rag.upload_refs import UploadRefs
-
-from .scripts_path import ensure_scripts_importable
+from deeptutor.utils import pdf_backend
 
 logger = logging.getLogger(__name__)
 
 LITERATURE_PURPOSE = "literature"
+TRANSLATION_REASON = "中英对照翻译版，保留英文原版"
+TRANSLATION_TAG = "译本"
+CJK_TRANSLATION_MIN = 200
+CJK_ORIGINAL_MAX = 50
+LEAD_CHARS = 60
 #: ``runner`` outcome prefix of a file the decision excluded (the queue maps it to ``excluded``)
 EXCLUDED_PREFIX = "excluded: "
 #: ``runner`` outcome of an upload whose original is in the same batch and was not ingested: the
@@ -35,22 +37,7 @@ DEFERRED_PREFIX = "deferred: "
 #: the outcome of a file whose library, or whose copy there, is gone
 CANCELLED = "cancelled: the document was deleted"
 
-_STOCK_CONSTANTS = ("TRANSLATION_TAG", "TRANSLATION_REASON", "COMPARE_DUPLICATE_REASON")
-
-
-def _plan():
-    """``scripts.migrate.kb_plan`` (imported on first use: the queue imports this module)."""
-    ensure_scripts_importable()
-    from scripts.migrate import kb_plan
-
-    return kb_plan
-
-
-def __getattr__(name: str):
-    """``TRANSLATION_TAG``, ``TRANSLATION_REASON``, ``COMPARE_DUPLICATE_REASON``: the stock strings, not copied."""
-    if name in _STOCK_CONSTANTS:
-        return getattr(_plan(), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+COMPARE_DUPLICATE_REASON = "对照版重复，保留原版"
 
 
 @dataclass(frozen=True)
@@ -150,14 +137,13 @@ def existing_documents(kb_dir: Path) -> list[dict]:
 
 
 def split_translations(docs: list[dict], source_root: Path) -> tuple[list, list, list]:
-    """``kb_plan._split_translations`` on ``docs``.
+    """Drop duplicate translation and comparison PDFs from ``docs``.
 
     ``kb_plan`` documents always carry ``tags`` (the compare-duplicate rule reads them) and a
     non-empty ``upload_refs`` (stock ``_compare_named`` is ``all(...)``, True for no refs at all,
     which would drop an ordinary document as a "compare" copy).  A document without ``tags`` gets
     ``tags: []``; one without refs gets a single ref named after its raw name (copies; the
     caller's dicts are not changed)."""
-    kb_plan = _plan()
     prepared = []
     for doc in docs:
         fixed = doc
@@ -166,7 +152,68 @@ def split_translations(docs: list[dict], source_root: Path) -> tuple[list, list,
         if not fixed.get("upload_refs"):
             fixed = {**fixed, "upload_refs": [{"filename": str(fixed.get("raw_name") or "")}]}
         prepared.append(fixed)
-    return kb_plan._split_translations(prepared, Path(source_root))
+    return _split_translations(prepared, Path(source_root))
+
+
+def _pdf_signature(path: Path) -> tuple[int, int, str] | None:
+    """Return page count, first-three-page CJK count and normalized first-page lead."""
+    try:
+        pages = pdf_backend.page_count(path)
+        texts = pdf_backend.page_texts(path, list(range(min(3, pages))))
+    except Exception:  # noqa: BLE001 - an unreadable PDF has no usable signature
+        return None
+    cjk = sum(len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", text)) for text in texts)
+    lead = re.sub(r"[\W_]+", "", texts[0]).lower()[:LEAD_CHARS] if texts else ""
+    return pages, cjk, lead
+
+
+def _compare_named(doc: dict) -> bool:
+    return all(".compare" in ref["filename"].lower() for ref in doc["upload_refs"])
+
+
+def _split_translations(
+    docs: list[dict], source_root: Path
+) -> tuple[list[dict], list[tuple[dict, dict, str]], list[dict]]:
+    """Drop translations and ``.compare`` PDFs whose original is in the same library."""
+    signatures = {
+        doc["sha256"]: _pdf_signature(source_root / doc["source_path"])
+        for doc in docs
+        if doc["kind"] == "pdf"
+    }
+    originals: dict[tuple[int, str], dict] = {}
+    for doc in docs:
+        sig = signatures.get(doc["sha256"])
+        if sig and sig[1] < CJK_ORIGINAL_MAX and sig[2]:
+            originals.setdefault((sig[0], sig[2]), doc)
+    kept: list[dict] = []
+    dropped: list[tuple[dict, dict, str]] = []
+    lonely: list[dict] = []
+    for doc in docs:
+        sig = signatures.get(doc["sha256"])
+        if not sig or sig[1] <= CJK_TRANSLATION_MIN:
+            kept.append(doc)
+            continue
+        original = originals.get((sig[0], sig[2])) if sig[2] else None
+        if original is not None:
+            dropped.append((doc, original, TRANSLATION_REASON))
+            continue
+        doc = {**doc, "tags": sorted(dict.fromkeys([*doc["tags"], TRANSLATION_TAG]))}
+        kept.append(doc)
+        lonely.append(doc)
+    plain: dict[tuple[int, str], dict] = {}
+    for doc in kept:
+        sig = signatures.get(doc["sha256"])
+        if sig and sig[2] and doc["kind"] == "pdf" and not _compare_named(doc) and TRANSLATION_TAG not in doc["tags"]:
+            plain.setdefault((sig[0], sig[2]), doc)
+    final: list[dict] = []
+    for doc in kept:
+        sig = signatures.get(doc["sha256"])
+        twin = plain.get((sig[0], sig[2])) if sig and sig[2] and doc["kind"] == "pdf" else None
+        if twin is not None and twin is not doc and _compare_named(doc):
+            dropped.append((doc, twin, COMPARE_DUPLICATE_REASON))
+            continue
+        final.append(doc)
+    return final, dropped, lonely
 
 
 # --------------------------------------------------------------------------- decision

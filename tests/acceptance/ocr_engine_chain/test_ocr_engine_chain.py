@@ -721,20 +721,20 @@ def test_no_secret_value_in_outputs_logs_or_state(tmp_path, monkeypatch, capsys,
 # --- dedupe, translations and kb_plan -------------------------------
 
 
-def test_translation_split_reuses_kb_plan_split(tmp_path, monkeypatch):
-    kb_plan = _mod("scripts.migrate.kb_plan")
+def test_translation_split_uses_incremental_translation_rules(tmp_path, monkeypatch):
+    translations = _mod(f"{PKG}.translations")
     translations = _mod(f"{PKG}.translations")
     orig_sha, trans_sha = "1" * 64, "2" * 64
     signatures = {orig_sha: (3, 10, "lead text"), trans_sha: (3, 300, "lead text")}
-    monkeypatch.setattr(kb_plan, "_pdf_signature", lambda path: signatures[path.name.split(".")[0]])
+    monkeypatch.setattr(translations, "_pdf_signature", lambda path: signatures[path.name.split(".")[0]])
     calls = []
-    real = kb_plan._split_translations
+    real = translations._split_translations
 
     def spy(docs, source_root):
         calls.append(len(docs))
         return real(docs, source_root)
 
-    monkeypatch.setattr(kb_plan, "_split_translations", spy)
+    monkeypatch.setattr(translations, "_split_translations", spy)
     docs = [
         {
             "raw_name": "orig.pdf",
@@ -756,7 +756,7 @@ def test_translation_split_reuses_kb_plan_split(tmp_path, monkeypatch):
     assert len(dropped) == 1
     dropped_doc, original, reason = dropped[0]
     assert dropped_doc["raw_name"] == "trans.pdf" and original["raw_name"] == "orig.pdf"
-    assert reason == kb_plan.TRANSLATION_REASON
+    assert reason == translations.TRANSLATION_REASON
     assert calls == [2]
 
 
