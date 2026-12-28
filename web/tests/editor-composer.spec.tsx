@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { ComposerInput } from "@/components/chat/home/ComposerInput";
 import {
@@ -50,6 +50,7 @@ afterAll(() => {
     );
   else Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
+afterEach(() => vi.useRealTimers());
 
 async function renderComposer() {
   const onSend = vi.fn();
@@ -161,7 +162,6 @@ it.each(["insertText", "insertFromComposition"])(
       fireEvent.keyDown(input, { key: "Enter", isComposing: false });
       input.querySelector(".cm-line")!.textContent = "汉字";
       fireEvent.input(input, { inputType, data: "汉字" });
-      await new Promise((resolve) => setTimeout(resolve, 30));
     });
     await waitFor(() => expect(composerText(input)).toBe("汉字"));
     expect(onInputChange).toHaveBeenLastCalledWith("汉字");
