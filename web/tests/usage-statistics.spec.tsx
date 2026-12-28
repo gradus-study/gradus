@@ -67,18 +67,20 @@ it('shows errors and retries instead of presenting failure as zero usage', async
   expect(await screen.findByText('glm-test')).toBeVisible()
 })
 it('discards a late response after the requested year changes', async () => {
-  let finish: (data: UsageStatistics) => void = () => {}
-  answers = [() => new Promise(resolve => {finish = late => resolve(jsonResponse(late))}), answer({...data, year: 2023, models: []})]
+  let resolveLate!: (response: Response) => void
+  answers = [() => new Promise(resolve => {resolveLate = resolve}), answer({...data, year: 2023, models: []})]
   const view = render(<UsageSettingsSection />)
   mocks.search = 'year=2023'
   view.rerender(<UsageSettingsSection />)
   expect(await screen.findByText('No recorded model usage for this year.')).toBeVisible()
   expect(asked).toEqual(['2024', '2023'])
   // The late answer arrives and is read; the page keeps the year it asked for last.
+  const lateResponse = new Response(JSON.stringify(data), {headers: {'Content-Type': 'application/json'}})
+  const lateText = vi.spyOn(lateResponse, 'text')
   await act(async () => {
-    finish(data)
-    await Promise.resolve()
+    resolveLate(lateResponse)
   })
+  await waitFor(() => expect(lateText).toHaveBeenCalledOnce())
   expect(screen.queryByText('glm-test')).toBeNull()
   expect(screen.getByText('No recorded model usage for this year.')).toBeVisible()
 })

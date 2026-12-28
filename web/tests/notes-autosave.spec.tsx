@@ -121,22 +121,17 @@ it('preserves typing during a save and sends it with the acknowledged revision',
   await act(async () => {
     await vi.advanceTimersByTimeAsync(950)
   })
-  await act(async () => {
-    await Promise.resolve()
-  })
-  expect(saveRequests()).toHaveLength(1)
+  vi.useRealTimers()
+  await waitFor(() => expect(saveRequests()).toHaveLength(1))
   replaceComposerText(editor, 'Later **Markdown**')
   await act(async () => acknowledge({ ...page, content: 'First edit', revision: 2 }))
-  await act(async () => {
-    await Promise.resolve()
-  })
-  expect(saveRequests()).toHaveLength(2)
+  await waitFor(() => expect(saveRequests()).toHaveLength(2))
   expect(saveRequests().at(-1)?.json()).toEqual({
     title: 'Initial',
     content: 'Later **Markdown**',
     expected_revision: 2,
   })
-  expect(screen.getByText('Saved')).toBeTruthy()
+  expect(await screen.findByText('Saved')).toBeTruthy()
   expect(composerText(editor)).toBe('Later **Markdown**')
   expect(browserStorage.readRaw('local', draftKey)).toBeNull()
 })

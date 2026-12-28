@@ -229,6 +229,7 @@ describe("export as PDF", () => {
     await askForPdf(user);
     await askForPdf(user);
     await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(1));
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
     expect(dialog).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
@@ -241,9 +242,12 @@ describe("export as PDF", () => {
 
     const view = renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
+    vi.useFakeTimers();
     view.unmount();
 
-    await Promise.resolve();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(diagram.delayMs + ReplyStage.quietMs);
+    });
     expect(dialog).not.toHaveBeenCalled();
     expect(document.querySelector("iframe")).toBeNull();
   });
@@ -301,11 +305,15 @@ describe("export as PDF", () => {
       "</div>";
     const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 400 });
 
-    const settled = stage.settled();
+    let finished = false;
+    const settled = stage.settled().then(() => {
+      finished = true;
+    });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(ReplyStage.quietMs);
     });
     await settled;
+    expect(finished).toBe(true);
     expect(stage.mathCount()).toBe(2);
     vi.useRealTimers();
   });
@@ -359,9 +367,18 @@ describe("export as PDF", () => {
 
     const settled = stage.settled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(120);
+      await vi.advanceTimersByTimeAsync(119);
     });
-    await settled;
+    let finished = false;
+    const afterCap = settled.then(() => {
+      finished = true;
+    });
+    expect(finished).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await afterCap;
+    expect(finished).toBe(true);
   });
 
   it("keeps waiting while a code block's highlighter has not loaded yet", async () => {
@@ -372,9 +389,18 @@ describe("export as PDF", () => {
 
     const settled = stage.settled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(120);
+      await vi.advanceTimersByTimeAsync(119);
     });
-    await settled;
+    let finished = false;
+    const afterCap = settled.then(() => {
+      finished = true;
+    });
+    expect(finished).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await afterCap;
+    expect(finished).toBe(true);
     vi.useRealTimers();
   });
 

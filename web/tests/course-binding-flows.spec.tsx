@@ -343,6 +343,9 @@ describe("no course change from the previous conversation while the route loads"
     // Open another conversation; it is still loading, so the adapter keeps
     // showing the previous one, which learning mode must leave alone.
     rendered.rerender(pathView("path_A", "sess_new"));
+    await waitFor(() =>
+      expect(callsFor("GET", "/api/sessions/sess_new").length).toBeGreaterThan(0),
+    );
     expect(screen.getByTestId("selected")).toHaveTextContent("sess_old");
     expect(screen.getByTestId("course-session")).toHaveTextContent("none");
     expect(callsFor("GET", /^\/api\/courses\/sessions\/[^/]+$/).length).toBe(reads);
