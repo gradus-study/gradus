@@ -66,6 +66,7 @@ def test_verified_admin_reads_existing_shared_secrets_and_personal_mcp(
         assert resolve_references(current_owner_id(), secret_reference("fixture", "key")) == (
             "synthetic-existing-secret"
         )
-        loaded, rejected = load_user_mcp_config(current_owner_id())
-        assert "existing" in loaded.servers
-        assert rejected == []
+        loaded = load_user_mcp_config(current_owner_id())
+        assert "existing" in loaded.config.servers
+        assert loaded.rejected == []
+        assert loaded.settings_notice is None
