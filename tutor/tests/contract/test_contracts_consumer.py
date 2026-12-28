@@ -34,7 +34,6 @@ FIGURES = CONTRACTS / "dt.retrieval_figures.v4.json"
 ERROR = CONTRACTS / "dt.error.v1.json"
 COURSE = CONTRACTS / "deeptutor.course.v1.json"
 SNAPSHOT = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
-LEARNING_RECORD = CONTRACTS / "dt.learning_record.v1.json"
 SESSION_SOURCE = CONTRACTS / "dt.session_source.v1.json"
 SOURCE_TEXT = CONTRACTS / "dt.source_text.v2.json"
 ABOUT_ME = CONTRACTS / "dt.about_me.v1.json"
@@ -89,7 +88,7 @@ def _run(coro: object) -> object:
 
 class PublishedContractTests(unittest.TestCase):
     def test_every_contract_the_tutor_reads_is_published(self) -> None:
-        for path in (SEARCH, FIGURES, ERROR, COURSE, SNAPSHOT, LEARNING_RECORD, SESSION_SOURCE, SOURCE_TEXT, ABOUT_ME):
+        for path in (SEARCH, FIGURES, ERROR, COURSE, SNAPSHOT, SESSION_SOURCE, SOURCE_TEXT, ABOUT_ME):
             with self.subTest(name=path.name):
                 self.assertEqual(load_schema(path)["$id"], f"urn:gradus:contract:{path.stem}")
 
@@ -563,64 +562,6 @@ class AboutMeContractTests(unittest.TestCase):
                 with _Endpoint(status, {"error": {"code": "not_found"}}), self.assertRaises(BridgeError):
                     _run(_client().about_me())
 
-
-class LearningRecordContractTests(unittest.TestCase):
-    """dt.learning_record.v1 request and response through the bridge client, with the per-turn grant."""
-
-    RESPONSE = example("dt.learning_record.v1", "response.mixed.json")
-
-    def test_the_request_matches_the_schema_and_uses_the_turn_grant(self) -> None:
-        with _Endpoint(200, self.RESPONSE) as endpoint:
-            page = _run(_client().learning_record(kp_id="SYNTH-kp-3", limit=20))
-        ((path, body),) = endpoint.requests
-        self.assertEqual(path, bridge_module.LEARNING_RECORD_PATH)
-        self.assertEqual(errors(LEARNING_RECORD, "request", body), [])
-        self.assertEqual(body, {"schema_version": "dt.learning_record.v1", "grant": "grant-1",
-                                "kp_id": "SYNTH-kp-3", "limit": 20})
-        self.assertEqual(errors(LEARNING_RECORD, "response", page), [])
-        self.assertEqual([e["kind"] for e in page["entries"]],
-                         ["attempt", "explanation_turn", "explanation_turn", "explanation_turn"])
-
-    def test_the_request_example_matches_what_the_client_sends(self) -> None:
-        request = example("dt.learning_record.v1", "request.basic.json")
-        with _Endpoint(200, self.RESPONSE) as endpoint:
-            _run(DeepTutorBridgeClient(BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-                                       request["grant"], "ws", "u1", "turn-1", ["kb-a"]).learning_record(
-                kp_id=request["kp_id"], limit=request["limit"]))
-        self.assertEqual(endpoint.requests[0][1], request)
-
-    def test_no_grant_sends_nothing(self) -> None:
-        client = DeepTutorBridgeClient(BridgeSettings("http://dt.test", "synthetic-token-0123456789"),
-                                       None, "ws", "u1", "turn-1", ["kb-a"])
-        with _Endpoint(200, self.RESPONSE) as endpoint, self.assertRaises(BridgeError) as caught:
-            _run(client.learning_record(kp_id="SYNTH-kp-3"))
-        self.assertEqual(caught.exception.code, "grant_missing")
-        self.assertEqual(endpoint.requests, [])
-
-    def test_authorization_failures_are_typed_bridge_errors(self) -> None:
-        for name, status, code in (("envelope.403_grant_invalid.json", 403, "grant_invalid"),
-                                   ("envelope.401_unauthorized.json", 401, "unauthorized")):
-            with self.subTest(name=name), _Endpoint(status, example("dt.error.v1", name)), \
-                    self.assertRaises(BridgeError) as caught:
-                _run(_client().learning_record(kp_id="SYNTH-kp-3"))
-            self.assertEqual((caught.exception.code, caught.exception.status), (code, status))
-        # An unknown point and a point the grant may not read share one 404 (the contract hides which).
-        with _Endpoint(404, example("dt.error.v1", "envelope.404_session_source_not_found.json")), \
-                self.assertRaises(BridgeError) as caught:
-            _run(_client().learning_record(kp_id="SYNTH-kp-x"))
-        self.assertEqual((caught.exception.code, caught.exception.status), ("session_source_not_found", 404))
-
-    def test_a_wrong_point_version_or_overlong_page_is_a_protocol_error(self) -> None:
-        for payload in ({**self.RESPONSE, "kp_id": "SYNTH-kp-other"},
-                        {**self.RESPONSE, "schema_version": "dt.learning_record.v2"},
-                        {**self.RESPONSE, "entries": [{**self.RESPONSE["entries"][0], "kind": "note"}]}):
-            with self.subTest(payload=payload["kp_id"]), _Endpoint(200, payload), \
-                    self.assertRaises(BridgeError) as caught:
-                _run(_client().learning_record(kp_id="SYNTH-kp-3"))
-            self.assertEqual(caught.exception.code, "bridge_protocol")
-        with _Endpoint(200, self.RESPONSE), self.assertRaises(BridgeError) as caught:
-            _run(_client().learning_record(kp_id="SYNTH-kp-3", limit=2))
-        self.assertEqual(caught.exception.code, "bridge_protocol")
 
     def test_session_source_request_still_matches_v1(self) -> None:
         """取回原文 reuses dt.session_source.v1 unchanged."""
