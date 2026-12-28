@@ -392,12 +392,10 @@ class PersonaDefaultUpdate(BaseModel):
 
 
 class DocumentParsingUpdate(BaseModel):
-    """Update the active parser and image-caption preferences."""
+    """Update the active document parser settings."""
 
     engine: Optional[str] = None
     engines: Optional[dict[str, dict]] = None
-    # Toggle for vision-model captions of embedded images (None = keep stored).
-    image_caption: Optional[bool] = None
 
 
 class DocumentParsingTest(BaseModel):
@@ -1101,7 +1099,6 @@ def _document_parsing_payload() -> dict[str, Any]:
 
     return {
         "engine": full.get("engine"),
-        "image_caption": bool(full.get("image_caption", False)),
         "engines": redacted,
         "available_engines": available,
         "readiness": readiness,
@@ -1168,15 +1165,9 @@ async def update_document_parsing_settings(payload: DocumentParsingUpdate):
         engines[name].update(merged)
 
     new_engine = payload.engine or full.get("engine")
-    image_caption = (
-        payload.image_caption
-        if payload.image_caption is not None
-        else bool(full.get("image_caption", False))
-    )
     service.save_document_parsing(
         {
             "engine": new_engine,
-            "image_caption": image_caption,
             "engines": engines,
         }
     )

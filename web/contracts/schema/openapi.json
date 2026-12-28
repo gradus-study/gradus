@@ -3356,7 +3356,7 @@
         "type": "object"
       },
       "DocumentParsingUpdate": {
-        "description": "Update the active parser and image-caption preferences.",
+        "description": "Update the active document parser settings.",
         "properties": {
           "engine": {
             "anyOf": [
@@ -3383,17 +3383,6 @@
               }
             ],
             "title": "Engines"
-          },
-          "image_caption": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Caption"
           }
         },
         "title": "DocumentParsingUpdate",

@@ -106,9 +106,6 @@ DEFAULT_DOCUMENT_PARSING_SETTINGS: dict[str, Any] = {
     "engine": _DEFAULT_DOCUMENT_PARSING_ENGINE,
     # Automatic scanned-PDF fallback is opt-in.
     "auto_ocr_fallback": False,
-    # Caption embedded figures with a vision model at ingest, so a text-only
-    # model reading the material can still describe its images.
-    "image_caption": False,
     "visual_assets_referenced_blocks_only": True,
     "engines": {
         DOCUMENT_PARSING_ENGINE_TEXT_ONLY: _DEFAULT_TEXT_ONLY_ENGINE,
@@ -654,7 +651,6 @@ class RuntimeSettingsService:
             "version": 2,
             "engine": engine,
             "auto_ocr_fallback": _coerce_bool(settings.get("auto_ocr_fallback"), False),
-            "image_caption": _coerce_bool(settings.get("image_caption"), False),
             "visual_assets_referenced_blocks_only": _coerce_bool(
                 settings.get("visual_assets_referenced_blocks_only"), True
             ),

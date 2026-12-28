@@ -16,4 +16,5 @@ def test_document_parsing_lists_only_builtin_parser(admin):
         "installable",
         "model_downloadable",
         "image_description_model",
+        "image_caption",
     } & payload.keys()

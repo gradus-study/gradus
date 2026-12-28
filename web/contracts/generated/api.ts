@@ -9051,7 +9051,7 @@ export interface components {
     };
     /**
      * DocumentParsingUpdate
-     * @description Update the active parser and image-caption preferences.
+     * @description Update the active document parser settings.
      */
     readonly DocumentParsingUpdate: {
       /** Engine */
@@ -9062,8 +9062,6 @@ export interface components {
           readonly [key: string]: unknown;
         };
       } | null;
-      /** Image Caption */
-      readonly image_caption?: boolean | null;
     };
     /** DocumentResponse */
     readonly DocumentResponse: {

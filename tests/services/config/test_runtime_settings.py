@@ -423,13 +423,23 @@ def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
 )
 def test_document_parsing_load_ignores_retired_model_selection(tmp_path: Path, selection) -> None:
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    saved = service.save_document_parsing({"engine": "text_only", "image_caption": True})
+    saved = service.save_document_parsing({"engine": "text_only"})
     path = service.path_for("document_parsing")
     path.write_text(json.dumps({**saved, "image_description_model": selection}), encoding="utf-8")
 
     assert service.load_document_parsing(include_process_overrides=False) == saved
     assert json.loads(path.read_text(encoding="utf-8")) == saved
     assert service.load_document_parsing(include_process_overrides=False) == saved
+
+
+def test_document_parsing_load_drops_retired_image_caption_setting(tmp_path: Path) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    saved = service.save_document_parsing({"engine": "text_only"})
+    path = service.path_for("document_parsing")
+    path.write_text(json.dumps({**saved, "image_caption": True}), encoding="utf-8")
+
+    assert service.load_document_parsing(include_process_overrides=False) == saved
+    assert json.loads(path.read_text(encoding="utf-8")) == saved
 
 
 def test_document_parsing_fresh_default_engine_is_text_only(tmp_path: Path) -> None:
