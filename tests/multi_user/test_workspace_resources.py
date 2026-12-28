@@ -2,6 +2,7 @@
 """Resource selections preserve old access and narrow every runtime entry point."""
 
 from pathlib import Path
+import shutil
 
 from fastapi import HTTPException
 import pytest
@@ -18,6 +19,7 @@ from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.knowledge import (
     knowledge_catalog,
+    knowledge_catalog_names,
     library_request,
     qualified_kb_id,
 )
@@ -79,6 +81,18 @@ def test_default_word_never_replaces_an_unselected_library(as_user):
                 with pytest.raises(AccessError, match="not assigned"):
                     resolve_kb(reference, require_write=True)
             assert resolve_kb("default").name == "Algebra"
+
+
+def test_name_catalog_skips_an_unavailable_workspace(as_user):
+    with as_user("alice"):
+        service = ContentWorkspaceService()
+        workspace = service.create_workspace("Unavailable")
+        shutil.rmtree(workspace["path"])
+        current_kb_manager().register_connected_entry(
+            "account-notes", {"type": "obsidian", "vault_path": "/unused"}
+        )
+
+        assert knowledge_catalog_names() == ["account-notes"]
 
 
 def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
