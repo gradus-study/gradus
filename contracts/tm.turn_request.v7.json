@@ -214,7 +214,7 @@
           "title": "Retrieval Grant"
         },
         "schema_version": {
-          "const": "tm.turn_request.v6",
+          "const": "tm.turn_request.v7",
           "title": "Schema Version",
           "type": "string"
         },
@@ -278,7 +278,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.turn_request.v6",
+  "$id": "urn:gradus:contract:tm.turn_request.v7",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Turn request",
   "x-roles": {

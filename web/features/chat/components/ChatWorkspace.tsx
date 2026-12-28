@@ -2645,7 +2645,6 @@ export default function ChatWorkspace() {
           displayUserMessage: false,
           persistUserMessage: false,
           requestSnapshotOverride,
-          bookReferences: originalSnapshot?.bookReferences,
         },
         originalSnapshot?.questionNotebookReferences,
         originalSnapshot?.persona,

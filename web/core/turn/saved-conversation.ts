@@ -6,7 +6,6 @@ import { normalizeMarkdownForDisplay } from "../answer/markdown-display";
 import { presentationMode } from "../answer/presentation/types";
 import { storedAnsweredBy } from "./answered-by";
 import type { MessageAttachment } from "./attachments";
-import { normalizeBookReferences } from "./book-references";
 import type {
   DraftNotice,
   MessageItem,
@@ -162,7 +161,6 @@ function hydrateRequestSnapshot(
     typeof stored.persona === "string" && stored.persona.length > 0
       ? stored.persona
       : "";
-  const bookReferences = normalizeBookReferences(stored.bookReferences);
   const llmSelection = asLLMSelection(stored.llmSelection);
   const masteryPathId =
     typeof (stored.masteryPathId ?? stored.mastery_path_id) === "string"
@@ -174,7 +172,6 @@ function hydrateRequestSnapshot(
   if (questionNotebookReferences.length) {
     snapshot.questionNotebookReferences = questionNotebookReferences;
   }
-  if (bookReferences.length) snapshot.bookReferences = bookReferences;
   if (persona) snapshot.persona = persona;
   if (llmSelection) snapshot.llmSelection = llmSelection;
   if (masteryPathId) snapshot.masteryPathId = masteryPathId;

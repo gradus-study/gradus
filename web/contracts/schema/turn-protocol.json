@@ -43,27 +43,6 @@
       "title": "ActiveTurnInfo",
       "type": "object"
     },
-    "BookReference": {
-      "additionalProperties": false,
-      "properties": {
-        "book_id": {
-          "title": "Book Id",
-          "type": "string"
-        },
-        "page_ids": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Page Ids",
-          "type": "array"
-        }
-      },
-      "required": [
-        "book_id"
-      ],
-      "title": "BookReference",
-      "type": "object"
-    },
     "CancelTurnCommand": {
       "additionalProperties": false,
       "properties": {
@@ -854,13 +833,6 @@
           ],
           "default": null,
           "title": "Auto Route"
-        },
-        "book_references": {
-          "items": {
-            "$ref": "#/$defs/BookReference"
-          },
-          "title": "Book References",
-          "type": "array"
         },
         "capability": {
           "anyOf": [
