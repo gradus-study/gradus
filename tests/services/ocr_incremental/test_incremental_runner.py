@@ -161,9 +161,10 @@ class FakeOvisHttpTransport:
                 if len(pypdfium2.PdfDocument(io.BytesIO(data))) > 1:
                     return OvisJobResult(status="cost_refused", job_id=None, error="cost_refused", can_bisect=True)
         if mode == "sleep":
-            while True:
+            for _ in range(2):
                 if self.stop is not None and self.stop():
                     return OvisJobResult(status="stopped", job_id="0123456789abcdef", error="stopped")
+            return OvisJobResult(status="timeout", job_id=None, error="poll timeout")
         if mode == "fail_after":
             return OvisJobResult(
                 status="error",
