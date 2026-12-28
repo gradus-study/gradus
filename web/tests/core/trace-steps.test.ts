@@ -12,21 +12,19 @@ import {
   isChatLoopAnswerContent,
 } from "../../core/turn/trace-steps";
 
-let seq = 0;
 function event(
   type: StreamEvent["type"],
   metadata?: Record<string, unknown>,
 ): StreamEvent {
-  seq += 1;
   return {
     type, source: "chat", stage: "", content: "text",
-    session_id: "s1", turn_id: "t1", seq, timestamp: seq, metadata,
+    session_id: "s1", turn_id: "t1", seq: 1, timestamp: 1, metadata,
   } as StreamEvent;
 }
 const roundDone = (role: string) =>
   event("progress", { trace_kind: "call_status", call_state: "complete", call_role: role });
 
-test("an event without metadata has empty trace metadata", () => {
+test("trace metadata is the event's metadata, and empty when it has none", () => {
   assert.deepEqual(getTraceMeta(event("progress", { call_id: "c1", round: 2 })), { call_id: "c1", round: 2 });
   assert.deepEqual(getTraceMeta(event("progress")), {});
 });
