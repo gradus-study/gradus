@@ -10,6 +10,7 @@ import asyncio
 from dataclasses import dataclass, field
 import json
 import random
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -315,7 +316,7 @@ class TestStuckAndRacingIndexes:
 
     def test_a_failed_index_is_retried_only_after_the_retry_period(self, monkeypatch):
         now = 1_700_000_000.0
-        monkeypatch.setattr(book_exercise.time, "time", lambda: now)
+        monkeypatch.setattr(book_exercise, "time", SimpleNamespace(time=lambda: now))
         picker, stale = self._picker("failed", now - 60)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == []
         picker, stale = self._picker("failed", now - 2 * 3600)
@@ -323,7 +324,7 @@ class TestStuckAndRacingIndexes:
 
     def test_a_build_left_running_past_the_timeout_is_redone(self, monkeypatch):
         now = 1_700_000_000.0
-        monkeypatch.setattr(book_exercise.time, "time", lambda: now)
+        monkeypatch.setattr(book_exercise, "time", SimpleNamespace(time=lambda: now))
         picker, stale = self._picker("building", now - 60)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == []
         picker, stale = self._picker("building", now - 3 * 3600)

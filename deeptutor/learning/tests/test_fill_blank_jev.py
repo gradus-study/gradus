@@ -8,9 +8,11 @@ All JEV traffic is stubbed; nothing touches the network.
 from __future__ import annotations
 
 import asyncio
-from asyncio import sleep as yield_to_loop
+from concurrent.futures import ThreadPoolExecutor
 import gc
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -276,6 +278,8 @@ def test_route_and_grade_use_the_library_search_environment(monkeypatch):
 def test_default_client_retries_once_and_hides_the_key(monkeypatch):
     import httpx
 
+    from deeptutor.services.jev import client as jev_client
+
     monkeypatch.setenv("DEEPTUTOR_JEV_URL", "https://jev.example.invalid/v1")
     monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
     monkeypatch.setenv("SYNTH_TEST_KEY", "secret-key-value")
@@ -291,7 +295,15 @@ def test_default_client_retries_once_and_hides_the_key(monkeypatch):
         "AsyncClient",
         lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handler)}),
     )
-    monkeypatch.setattr(asyncio, "sleep", lambda s: yield_to_loop(0))
+    monkeypatch.setattr(
+        jev_client,
+        "asyncio",
+        SimpleNamespace(
+            sleep=lambda _: asyncio.sleep(0),
+            wait_for=asyncio.wait_for,
+            TimeoutError=asyncio.TimeoutError,
+        ),
+    )
     client = jev.default_client()
     assert asyncio.run(client({"model": "m"})) == {"answers": {}}
     assert len(seen) == 2
@@ -370,11 +382,29 @@ def test_bind_marks_unconfigured_blank_unavailable_and_keeps_going(service):
     assert question.grading_profile == {"version": 1, "status": "unavailable"}
 
 
-@pytest.mark.wall_clock
-def test_queue_does_not_block_other_slots_while_one_is_slow():
-    start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker timeout budget.
-    assert fb.decide(["3"], "4").verdict == "incorrect"
-    assert time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real worker timeout budget.
+def test_queue_does_not_block_other_slots_while_one_is_slow(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def run(task):
+        if task["answer"] == "x+1":
+            entered.set()
+            assert release.wait(timeout=5)
+            return ["defer", "timeout"]
+        return ["correct", None]
+
+    monkeypatch.setattr(fb, "POOL_SIZE", 2)
+    monkeypatch.setattr(fb, "_run_pooled", run)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        slow = executor.submit(fb.decide, ["x"], "x+1")
+        try:
+            assert entered.wait(timeout=5)
+            quick = executor.submit(fb.decide, ["x"], "x")
+            assert quick.result(timeout=5).verdict == "correct"
+            assert not slow.done()
+        finally:
+            release.set()
+        assert slow.result(timeout=5).reason == "timeout"
 
 
 # --- failures and limits -----------------------------------------------------------------------------

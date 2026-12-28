@@ -469,12 +469,20 @@ class TestSaveLoad:
 
     def test_transaction_serializes_concurrent_mutations(self, store):
         store.save(LearningProgress(book_id="book1"))
-        start = threading.Barrier(2)
+        entered_a = threading.Event()
+        entered_b = threading.Event()
 
         def update(key: str) -> None:
-            start.wait()
+            if key == "kp-b":
+                assert entered_a.wait(timeout=5)
 
             def mutate(tx):
+                if key == "kp-a":
+                    entered_a.set()
+                    # A serialized writer cannot enter until this transaction commits.
+                    entered_b.wait(timeout=0.2)
+                else:
+                    entered_b.set()
                 tx.progress.mastery_levels[key] = 0.5
                 tx.touch()
                 tx.emit("mastery.changed", {"knowledge_point_id": key})

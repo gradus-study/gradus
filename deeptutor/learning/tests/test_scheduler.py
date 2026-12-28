@@ -1,5 +1,7 @@
 # Modified by the Gradus project, 2026.
+from functools import partial
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,7 +21,12 @@ TEST_NOW = 1_700_000_000.0
 
 
 @pytest.fixture
-def scheduler():
+def scheduler(monkeypatch):
+    monkeypatch.setattr(scheduler_module, "time", SimpleNamespace(time=lambda: TEST_NOW))
+    # The model's default factory captures time.time at import, so replace its local constructor.
+    monkeypatch.setattr(
+        scheduler_module, "LearningEvidence", partial(LearningEvidence, timestamp=TEST_NOW)
+    )
     return SpacedRepetitionScheduler()
 
 
@@ -130,7 +137,12 @@ class TestBoundaries:
         state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
         assert state.interval_index == 0
         assert state.stability > 0
-        assert state.next_review_at > TEST_NOW - 1
+        # The initial half-day stability falls to 0.1326 days after one failure;
+        # at 90% retention its interval is below the 0.1-day repair cap.
+        expected_interval_days = 0.1326 * -math.log(0.9)
+        assert state.next_review_at == pytest.approx(
+            TEST_NOW + expected_interval_days * 86400, rel=0, abs=1e-6
+        )
 
     def test_cant_exceed_sequence(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
@@ -160,8 +172,7 @@ class TestDifferentTypes:
 
 
 class TestGetDueTasks:
-    def test_returns_due_only(self, scheduler, monkeypatch):
-        monkeypatch.setattr(scheduler_module.time, "time", lambda: TEST_NOW)
+    def test_returns_due_only(self, scheduler):
         now = TEST_NOW
         state = RepetitionState(next_review_at=now - 10)
         task = ReviewTask(
@@ -176,8 +187,7 @@ class TestGetDueTasks:
         due = scheduler.get_due_tasks(lp)
         assert len(due) == 1
 
-    def test_skips_future(self, scheduler, monkeypatch):
-        monkeypatch.setattr(scheduler_module.time, "time", lambda: TEST_NOW)
+    def test_skips_future(self, scheduler):
         now = TEST_NOW
         state = RepetitionState(next_review_at=now + 86400)
         task = ReviewTask(

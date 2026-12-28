@@ -214,6 +214,7 @@ async def test_zero_courses_asks_only_the_discipline(course_env: CourseEnv):
         "unconfigured",
     ],
 )
+# Every failure mode below must finish within the wall-clock matching deadline.
 @pytest.mark.wall_clock
 async def test_jev_failure_falls_back_to_literal_match(course_env: CourseEnv, mode: str):
     """Case 3. A failing JEV never fails the turn. Literal hits decide, within deadline_s."""

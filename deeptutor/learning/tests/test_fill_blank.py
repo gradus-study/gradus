@@ -7,6 +7,7 @@ import asyncio
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -191,16 +192,23 @@ def test_high_fd_numbers_work():
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
-@pytest.mark.wall_clock
-def test_queue_wait_is_bounded_and_reports_busy(monkeypatch):
+@pytest.mark.parametrize("overrun", [0.0, 0.01])
+def test_queue_wait_is_bounded_and_reports_busy(monkeypatch, overrun):
     monkeypatch.setattr(fb, "POOL_SIZE", 1)
     monkeypatch.setattr(fb, "QUEUE_WAIT_S", 0.3)
     assert fb._acquire_slot()
     try:
-        start = time.monotonic()  # noqa: TID251 -- this test verifies the real queue wait budget.
-        decision = fb.decide(["x+1"], "1+x")
+        clock = SimpleNamespace(now=0.0)
+
+        def wait(timeout):
+            clock.now += timeout + overrun
+
+        with monkeypatch.context() as patch:
+            patch.setattr(fb, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(fb._POOL, "wait", wait)
+            decision = fb.decide(["x+1"], "1+x")
         assert (decision.verdict, decision.reason) == (None, "busy")
-        assert time.monotonic() - start < 1.5  # noqa: TID251 -- this test verifies the real queue wait budget.
+        assert clock.now == 0.3 + overrun
     finally:
         fb._release_slot()
     assert fb.decide(["x+1"], "1+x").verdict == "correct"
