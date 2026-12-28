@@ -93,6 +93,37 @@ def test_the_tests_that_need_more_than_the_backend_job_may_not_be_skipped(job, p
     assert any("run_summary.py" in command and "--require-all" in command for command in commands)
 
 
+def test_runtime_integration_steps_run_after_cancellation_and_install_pinned_dependencies() -> None:
+    workflow = load(ROOT / ".github/workflows/ci.yml")
+    runtime_job = workflow["jobs"]["runtime-integration"]
+    steps = runtime_job["steps"]
+    by_name = {step.get("name"): step for step in steps}
+
+    assert (
+        runtime_job["services"]["redis"]["image"]
+        == "redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+    )
+    for name in ("Redis tests", "Search bridge tests"):
+        assert by_name[name]["if"] == "${{ !cancelled() }}"
+    install = by_name["Install Python dependencies"]["run"]
+    assert re.search(r"pip install flask==\S+ requests==\S+", install)
+
+
+def test_runtime_integration_path_filter_includes_shared_test_support() -> None:
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    filter_line = next(
+        line for line in workflow.splitlines() if line.lstrip().startswith("'runtime_integration=")
+    )
+
+    assert "tests/(_support/" in filter_line
+
+
+def test_web_job_runs_production_route_budgets() -> None:
+    steps = load(ROOT / ".github/workflows/ci.yml")["jobs"]["web"]["steps"]
+
+    assert any("npm run build && npm run perf:check" in step.get("run", "") for step in steps)
+
+
 def test_parts_cover_every_file_once_and_are_the_same_whatever_the_listing_order() -> None:
     sizes = {f"test_{index}.py": index * 7 % 50 for index in range(101)}
     parts = split(sizes, 4)

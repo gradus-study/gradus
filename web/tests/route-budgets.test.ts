@@ -10,7 +10,14 @@ import path from "node:path";
 const script = path.resolve("scripts", "route_budgets.mjs");
 
 /** Runs the check on a made-up build whose pages load one script, or on a checkout that was never built. */
-function runCheck(chunkContent: string | null) {
+function runCheck(
+  chunkContent: string | null,
+  options: {
+    rootDestination?: string;
+    omitSettingsScript?: boolean;
+    sharedShell?: boolean;
+  } = {},
+) {
   const root = mkdtempSync(path.join(tmpdir(), "deeptutor-route-budget-"));
   const fixtureWeb = path.join(root, "web");
   const fixtureScript = path.join(fixtureWeb, "scripts", "route_budgets.mjs");
@@ -33,14 +40,18 @@ function runCheck(chunkContent: string | null) {
         const port = process.argv[process.argv.indexOf("--port") + 1];
         http.createServer((request, response) => {
           if (request.url === "/") {
-            response.writeHead(307, { Location: "/chat" });
+            response.writeHead(307, { Location: ${JSON.stringify(options.rootDestination ?? "/chat")} });
           } else if (request.url === "/login") {
             response.writeHead(200, { "Content-Type": "text/html" });
-            response.end("<main>login</main>");
+            response.end(${JSON.stringify(options.sharedShell || options.omitSettingsScript ? '<script src="/_next/static/chunks/fixture.js"></script>' : "<main>login</main>")});
+            return;
+          } else if (request.url === "/settings" && ${Boolean(options.omitSettingsScript)}) {
+            response.writeHead(200, { "Content-Type": "text/html" });
+            response.end("<main>settings</main>");
             return;
           } else {
             response.writeHead(200, { "Content-Type": "text/html" });
-            response.end('<script src="/_next/static/chunks/fixture.js"></script>');
+            response.end(${JSON.stringify(options.omitSettingsScript ? '<script src="/_next/static/chunks/fixture.js"></script>' : options.sharedShell ? '<script src="/_next/static/chunks/fixture.js"></script><script src="/_next/static/chunks/fixture.js"></script>' : '<script src="/_next/static/chunks/fixture.js"></script>')});
             return;
           }
           response.end();
@@ -77,4 +88,32 @@ test("route budget check rejects an over-budget route and names it", () => {
 
   assert.equal(result.status, 1);
   assert.match(result.stdout, /FAIL\s+\/chat\s+/);
+});
+
+test("route budget check enforces the shared app-shell budget", () => {
+  const result = runCheck("x".repeat(400_000), { sharedShell: true });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /FAIL\s+root-app-shell\s+/);
+});
+
+test("route budget check enforces the settings route budget", () => {
+  const result = runCheck("x".repeat(900_000));
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /FAIL\s+\/settings\s+/);
+});
+
+test("route budget check rejects a broken home redirect", () => {
+  const result = runCheck("x", { rootDestination: "/settings" });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must redirect to \/chat/);
+});
+
+test("route budget check rejects a route with no client chunk instead of measuring it as zero", () => {
+  const result = runCheck("x", { omitSettingsScript: true });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\/settings.*no client chunks/);
 });

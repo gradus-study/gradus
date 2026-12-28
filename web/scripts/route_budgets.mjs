@@ -105,12 +105,16 @@ function scriptChunks(html, baseUrl) {
   return chunks;
 }
 
-async function loadRouteChunks(baseUrl, requestPath) {
+async function loadRouteChunks(baseUrl, requestPath, required = true) {
   const response = await fetch(`${baseUrl}${requestPath}`, { redirect: "manual" });
   if (!response.ok) {
     throw new Error(`${requestPath} returned HTTP ${response.status} during route measurement`);
   }
-  return scriptChunks(await response.text(), baseUrl);
+  const chunks = scriptChunks(await response.text(), baseUrl);
+  if (required && chunks.size === 0) {
+    throw new Error(`${requestPath} has no client chunks during route measurement`);
+  }
+  return chunks;
 }
 
 async function assertRootRedirect(baseUrl) {
@@ -180,7 +184,7 @@ async function main() {
     }
     // Auth uses the root layout but neither utility nor workspace layout, so
     // it prevents feature shells from being misclassified as the root shell.
-    const authChunks = await loadRouteChunks(server.baseUrl, "/login");
+    const authChunks = await loadRouteChunks(server.baseUrl, "/login", false);
     const appShellChunks = difference(
       intersection([...rows.map((row) => row.chunks), authChunks]),
       frameworkChunks,

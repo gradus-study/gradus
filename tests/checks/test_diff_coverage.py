@@ -265,6 +265,20 @@ def test_added_exclusion_marker_requires_a_same_line_reason():
     ]
 
 
+def test_coverage_wording_requires_a_reason_even_without_the_word_cover():
+    diff = """diff --git a/deeptutor/example.py b/deeptutor/example.py
+--- a/deeptutor/example.py
++++ b/deeptutor/example.py
+@@ -0,0 +1 @@
++value = 1  # pragma: no coverage
+"""
+    _, markers = changed_sources(diff)
+
+    assert marker_problems(markers) == [
+        "deeptutor/example.py:1：覆盖排除标记必须在同一行用 `--` 写明原因。"
+    ]
+
+
 def test_all_supported_exclusion_markers_require_a_reason():
     diff = """diff --git a/web/core.ts b/web/core.ts
 --- a/web/core.ts
