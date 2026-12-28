@@ -114,7 +114,7 @@ afterEach(async () => {
   }
   await vi.dynamicImportSettled();
   vi.restoreAllMocks();
-  cleanupChatPage();
+  await cleanupChatPage();
 });
 
 it("keeps the words and files of each conversation", async () => {
