@@ -932,30 +932,28 @@ def test_scan_failure_reaches_every_waiter_and_next_call_retries(
     waiter_seen = 0
     from concurrent.futures import Future
 
-    original_result = Future.result
+    class ObservedFuture(Future):
+        def result(self, *args, **kwargs):
+            nonlocal waiter_seen
+            if threading.current_thread() is not owner:
+                with waiter_lock:
+                    waiter_seen += 1
+                    if waiter_seen == 4:
+                        waiters_ready.set()
+            return super().result(*args, **kwargs)
 
     def flaky(cls, connection):
         attempts.append(1)
         if len(attempts) == 1:
             started.set()
-            waiters_ready.wait(timeout=2)
+            waiters_ready.wait(timeout=10)
             raise RuntimeError("scan failed")
         return original(cls, connection)
 
     monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(flaky))
+    monkeypatch.setattr(figure_refs_module, "Future", ObservedFuture)
     storage_dir = kb / KB / "fulltext_index_v1"
     errors: list[str] = []
-
-    def observed_result(future, *args, **kwargs):
-        nonlocal waiter_seen
-        if threading.current_thread() is not owner:
-            with waiter_lock:
-                waiter_seen += 1
-                if waiter_seen == 3:
-                    waiters_ready.set()
-        return original_result(future, *args, **kwargs)
-
-    monkeypatch.setattr(Future, "result", observed_result)
 
     def call() -> None:
         try:
@@ -966,13 +964,12 @@ def test_scan_failure_reaches_every_waiter_and_next_call_retries(
     owner = threading.Thread(target=call)
     owner.start()
     started.wait(2)
-    waiters = [threading.Thread(target=call) for _ in range(3)]
+    waiters = [threading.Thread(target=call) for _ in range(4)]
     for thread in waiters:
         thread.start()
     for thread in [owner, *waiters]:
         thread.join()
-    assert len(errors) >= 4
-    assert all(error == "scan failed" for error in errors)
+    assert errors == ["scan failed"] * 5
     assert len(attempts) == 1
     row = ChunkRefReader.read(storage_dir, [_public_id("anchor")])[0]
     assert row is not None and row["document_key"] == "doc-a"

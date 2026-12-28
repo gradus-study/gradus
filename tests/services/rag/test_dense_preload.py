@@ -175,6 +175,7 @@ def _two_libraries(monkeypatch, tmp_path):
     return [directory for directory, _ in found]
 
 
+@pytest.mark.wall_clock
 def test_stopping_waits_for_the_library_being_read_and_skips_the_rest(monkeypatch, tmp_path):
     first, second = _two_libraries(monkeypatch, tmp_path)
     tried, finished = [], []
@@ -204,6 +205,7 @@ def test_stopping_waits_for_the_library_being_read_and_skips_the_rest(monkeypatc
     assert waited < preload.STOP_SECONDS
 
 
+@pytest.mark.wall_clock
 def test_a_preload_that_will_not_stop_is_given_up_after_the_limit(monkeypatch, tmp_path, caplog):
     _two_libraries(monkeypatch, tmp_path)
     reading, release = threading.Event(), threading.Event()

@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
@@ -345,6 +347,7 @@ def test_slow_concept_call_is_awaited_after_an_early_lane_finish(tmp_path: Path)
     assert "compactness k-cells" in result["retrieval"]["queries"]
 
 
+@pytest.mark.wall_clock
 def test_concept_call_past_its_timeout_fails_softly(tmp_path: Path) -> None:
     client = _SlowLLM(REPLY, 5.0)
     pipeline = _pipeline(

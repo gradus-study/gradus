@@ -159,6 +159,7 @@ def starts(caplog) -> int:
     return sum("jev_cooldown_started" in record.getMessage() for record in caplog.records)
 
 
+@pytest.mark.wall_clock
 def test_searches_wait_for_a_silent_jev_only_until_the_second_fault(search, jev, caplog):
     jev.mode = "hang"
 
@@ -178,6 +179,7 @@ def test_searches_wait_for_a_silent_jev_only_until_the_second_fault(search, jev,
     assert starts(caplog) == 1
 
 
+@pytest.mark.wall_clock
 def test_three_searches_at_once_wait_side_by_side_and_the_next_does_not_wait(search, jev, caplog):
     jev.mode = "hang"
 
@@ -209,6 +211,7 @@ def test_a_dropped_connection_counts_as_a_fault(jev):
     assert [client.cost for client, _error in results] == [None, None, 0.0]
 
 
+@pytest.mark.wall_clock
 def test_one_silent_figure_request_with_its_retry_starts_the_cooldown(jev):
     jev.mode = "hang"
 
