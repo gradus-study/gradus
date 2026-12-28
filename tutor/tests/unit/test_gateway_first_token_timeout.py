@@ -9,6 +9,7 @@ import asyncio
 import importlib
 import json
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -308,15 +309,23 @@ def test_timeout_logs_only_event_enum_and_elapsed_time(protocol, caplog):
 
     async def run():
         gateway = module.ModelGateway()
-        result = await _consume(gateway, protocol)(stream, "", stall_timeout=0.03)
-        return result, gateway.stream_timeout_log_fields()
+        return await _consume(gateway, protocol)(stream, "", stall_timeout=0.03)
 
-    result, fields = run_virtual(run())
+    result = run_virtual(run())
     assert result == ("", "stall")
-    assert fields["last_event_type"] == ("response.output_text.delta" if protocol == "responses" else "chat.delta")
-    assert fields["seconds_since_last_event"] == pytest.approx(0.03)
-    assert "last_event_type=" + fields["last_event_type"] in caplog.text
-    assert "seconds_since_last_event=" in caplog.text
+    records = [record for record in caplog.records if record.name == "teaching_manifold"]
+    assert len(records) == 2
+    timeout_record = next(record for record in records
+                          if record.getMessage().startswith("[stream_timeout]"))
+    expected_event_type = ("response.output_text.delta" if protocol == "responses" else "chat.delta")
+    match = re.fullmatch(
+        r"\[stream_timeout\] reason=stall last_event_type=(?P<event_type>\S+)"
+        r" seconds_since_last_event=(?P<seconds>\S+)",
+        timeout_record.getMessage(),
+    )
+    assert match
+    assert match["event_type"] == expected_event_type
+    assert float(match["seconds"]) == pytest.approx(0.03)
     assert "PRIVATE" not in caplog.text
 
 
