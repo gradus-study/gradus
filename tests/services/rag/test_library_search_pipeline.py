@@ -9,7 +9,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,7 +19,6 @@ from deeptutor.services.rag.factory import (
     LIBRARY_SEARCH_PROVIDER,
     get_pipeline,
     list_pipelines,
-    provider_uses_embedding_versions,
     version_matches_provider,
 )
 from deeptutor.services.rag.index_probe import (
@@ -81,12 +79,10 @@ class _LoopbackJev:
         self,
         *,
         failure_statuses: tuple[int, ...] = (),
-        first_request_delay: float = 0.0,
         score_content: Callable[[str], float] | None = None,
     ) -> None:
         self.requests: list[dict[str, Any]] = []
         self.failure_statuses = failure_statuses
-        self.first_request_delay = first_request_delay
         self.score_content = score_content
         owner = self
 
@@ -99,8 +95,6 @@ class _LoopbackJev:
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 owner.requests.append(body)
                 request_number = len(owner.requests)
-                if owner.first_request_delay and request_number == 1:
-                    time.sleep(owner.first_request_delay)
                 if owner.score_content is not None:
                     status = 200
                     payload = {
@@ -413,7 +407,6 @@ def _install_24_long_candidates(pipeline: LibrarySearchPipeline) -> None:
 def test_factory_registers_library_search_without_changing_default() -> None:
     assert LIBRARY_SEARCH_PROVIDER == "library_search"
     assert DEFAULT_PROVIDER == "library_search"
-    assert provider_uses_embedding_versions("library_search") is False
     assert version_matches_provider({"provider": "library_search", "signature": "library_search"}, "library_search")
     assert get_pipeline("library_search").__class__.__name__ == "LibrarySearchPipeline"
 
@@ -842,7 +835,7 @@ def test_document_keys_restrict_final_sources(tmp_path: Path) -> None:
 def test_search_timeout_returns_structured_timeout(tmp_path: Path) -> None:
     class SlowExpander:
         async def expand(self, *args, **kwargs):
-            await asyncio.sleep(1.0)
+            await asyncio.Event().wait()
             return ExpandedQueries(["conformal"], "fallback")
 
     pipeline, _kb_dir, _raw = _build(tmp_path, ["complex.pdf"])

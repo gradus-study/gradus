@@ -93,7 +93,7 @@ async def _run(tool: BaseTool, injected: dict[str, Any], store_path: Path) -> tu
     store = SQLiteSessionStore(store_path)
     session = await store.create_session("s")
     turn = await store.begin_turn(session["session_id"], "chat")
-    await store.append_turn_events(turn["id"], live)
+    await store.append_events(turn["id"], live)
     reopened = await SQLiteSessionStore(store_path).get_turn_events(turn["id"])
     assert outcome.failed_tool_call_ids == {"c1"}
     results = [event for event in live if event["type"] == "tool_result"]

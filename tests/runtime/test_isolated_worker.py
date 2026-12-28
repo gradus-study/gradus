@@ -74,7 +74,7 @@ process = psutil.Process()
 before = process.memory_info().rss
 for _ in range(3):
     result = run_in_isolated_process_sync(
-        "deeptutor.runtime.worker_tasks:test_allocate_bytes",
+        "tests._support.worker_tasks:allocate_bytes",
         64 * 1024 * 1024,
         timeout=10,
     )

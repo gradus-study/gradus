@@ -73,13 +73,6 @@ def verify_password(plain: str, hashed: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _load_users() -> dict[str, dict]:
-    """Read the local account projection without bootstrap credentials."""
-    from deeptutor.multi_user.identity import load_users
-
-    return load_users()
-
-
 def add_user(
     username: str,
     plain_password: str,
@@ -193,24 +186,6 @@ def set_about_me(username: str, about_me: dict[str, str]) -> dict[str, str] | No
 # ---------------------------------------------------------------------------
 # JWT
 # ---------------------------------------------------------------------------
-
-
-def create_token(
-    username: str,
-    role: str = "user",
-    user_id: str | None = None,
-    device_credential_id: str = "",
-    device_session_nonce: str = "",
-) -> str:
-    """Compatibility entry for local callers; account state supplies identity and role."""
-    if not user_id:
-        record = _load_users().get(username) or {}
-        user_id = str(record.get("id") or "")
-    return issue_session(
-        user_id,
-        device_credential_id=device_credential_id,
-        device_session_nonce=device_session_nonce,
-    )
 
 
 #: Renewal cannot carry one login past this; then the person signs in again.

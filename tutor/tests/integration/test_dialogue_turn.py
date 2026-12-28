@@ -40,6 +40,7 @@ from test_tm_bridge import (  # noqa: F401, I001
     model_backend,
     service_files,
 )
+from virtual_time import ManualClock
 
 from service.tm_service.contracts import TurnEvents  # noqa: E402
 import teaching_pipe  # noqa: E402
@@ -703,14 +704,17 @@ def test_a_message_without_text_is_answered_with_a_request_for_one(service_files
 # ── one time budget for the turn ──────────────────────────────────────────────────────
 
 
-def test_every_stage_gets_what_the_turn_has_left(service_files) -> None:  # noqa: F811
+def test_every_stage_gets_what_the_turn_has_left(service_files, monkeypatch) -> None:  # noqa: F811
+    clock = ManualClock().install(monkeypatch, dialogue_turn)
     seen: dict[str, float] = {}
     run_planner, write_turn = dialogue_turn.run_planner, dialogue_turn.write_turn
 
     async def planning(arm: Any, history: Any, latest: str, context: Any) -> Any:
         seen["planner"] = context.budget_seconds
-        await asyncio.sleep(1.0)
-        return await run_planner(arm, history, latest, context)
+        clock.advance(1.0)
+        planned = await run_planner(arm, history, latest, context)
+        clock.advance(planned.tool_wait_seconds)
+        return planned
 
     async def writing(arm: Any, request: Any, context: Any) -> Any:
         seen["writer"] = context.budget_seconds
@@ -723,17 +727,18 @@ def test_every_stage_gets_what_the_turn_has_left(service_files) -> None:  # noqa
             patches=(patch.object(dialogue_turn, "run_planner", planning),
                      patch.object(dialogue_turn, "write_turn", writing)))
         total = dialogue_turn.TURN_BUDGET_SECONDS
-        assert total - 65 < seen["planner"] <= total - dialogue_turn.WRITER_RESERVE_SECONDS
-        assert total - 10 < seen["writer"] <= total - 1.0
+        assert seen["planner"] == pytest.approx(total - dialogue_turn.WRITER_RESERVE_SECONDS)
+        assert seen["writer"] == pytest.approx(total - 1.0)
 
 
-def test_a_plan_finished_after_its_time_costs_the_writer_nothing(service_files) -> None:  # noqa: F811
+def test_a_plan_finished_after_its_time_costs_the_writer_nothing(service_files, monkeypatch) -> None:  # noqa: F811
+    clock = ManualClock().install(monkeypatch, dialogue_turn)
     seen: list[float] = []
     run_planner, write_turn = dialogue_turn.run_planner, dialogue_turn.write_turn
 
     async def planning(arm: Any, history: Any, latest: str, context: Any) -> Any:
         planned = await run_planner(arm, history, latest, dataclasses.replace(context, budget_seconds=None))
-        await asyncio.sleep(4.0)
+        clock.advance(4.0)
         return planned
 
     async def writing(arm: Any, request: Any, context: Any) -> Any:
@@ -746,13 +751,14 @@ def test_a_plan_finished_after_its_time_costs_the_writer_nothing(service_files) 
     assert turn.text and seen[0] > dialogue_turn.WRITER_RESERVE_SECONDS - 1.0
 
 
-def test_waiting_for_the_planner_tools_costs_the_writer_nothing(service_files) -> None:  # noqa: F811
+def test_waiting_for_the_planner_tools_costs_the_writer_nothing(service_files, monkeypatch) -> None:  # noqa: F811
+    clock = ManualClock().install(monkeypatch, dialogue_turn)
     seen: list[float] = []
     run_planner, write_turn = dialogue_turn.run_planner, dialogue_turn.write_turn
 
     async def planning(arm: Any, history: Any, latest: str, context: Any) -> Any:
         planned = await run_planner(arm, history, latest, dataclasses.replace(context, budget_seconds=None))
-        await asyncio.sleep(2.0)  # what the planner's searches took
+        clock.advance(2.0)
         return dataclasses.replace(planned, tool_wait_seconds=2.0)
 
     async def writing(arm: Any, request: Any, context: Any) -> Any:

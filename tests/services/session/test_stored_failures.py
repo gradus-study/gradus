@@ -18,6 +18,7 @@ from deeptutor.runtime.coordination import MemoryCoordinator
 from deeptutor.services.session.ports import adapt_session_store
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+from tests.services.session.runtime_test_helpers import turn_application_service
 from deeptutor.services.session.workspace_io import prune_snapshot
 from tests.app.test_turn_application_service import _service
 from tests.services.session.runtime_test_helpers import _configure_runtime
@@ -102,10 +103,11 @@ def test_a_reconnected_client_gets_the_replaced_events(seeded, shared_stream) ->
     store, _session, turn_id, _message = seeded
 
     async def replay() -> list[dict]:
-        subscriber = TurnRuntimeManager(store)
         if shared_stream:
-            subscriber, _registry = _service(store, MemoryCoordinator(lease_ttl_seconds=30), "w")
-        return [event async for event in subscriber.subscribe_turn(turn_id)]
+            service, _registry = _service(store, MemoryCoordinator(lease_ttl_seconds=30), "w")
+        else:
+            service = turn_application_service(TurnRuntimeManager(store))
+        return [event async for event in service.subscribe_turn(turn_id)]
 
     events = asyncio.run(replay())
     _check(events)
@@ -150,7 +152,8 @@ async def test_a_notice_written_today_reads_the_same_later(
         }
     )
     for _ in range(2):  # live, then from the store
-        events = [event async for event in runtime.subscribe_turn(turn["id"])]
+        service = turn_application_service(runtime)
+        events = [event async for event in service.subscribe_turn(turn["id"])]
         assert [e["content"] for e in events if e["type"] == "error"] == ["Choose a course first."]
 
 
@@ -272,7 +275,8 @@ async def test_a_tool_result_written_today_is_never_replaced(
         }
     )
     for _ in range(2):  # live, then from the store
-        events = [event async for event in runtime.subscribe_turn(turn["id"])]
+        service = turn_application_service(runtime)
+        events = [event async for event in service.subscribe_turn(turn["id"])]
         assert [e["content"] for e in events if e["type"] == "tool_result"] == [text]
 
 

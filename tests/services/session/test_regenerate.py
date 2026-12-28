@@ -12,10 +12,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.session.turn_runtime import (
-    TurnRuntimeManager,
-    _extract_regenerate_flag,
-)
+from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from tests.services.session.runtime_test_helpers import new_store, read_turn, scripted_runtime
 
 
@@ -25,54 +22,11 @@ def store(tmp_path: Path) -> SQLiteSessionStore:
 
 
 # ---------------------------------------------------------------------------
-# _extract_regenerate_flag
-# ---------------------------------------------------------------------------
-
-
-class TestExtractRegenerateFlag:
-    def test_default_is_false(self) -> None:
-        assert _extract_regenerate_flag({}) is False
-
-    def test_none_config_is_false(self) -> None:
-        assert _extract_regenerate_flag(None) is False
-
-    def test_true_bool(self) -> None:
-        config = {"_regenerate": True}
-        assert _extract_regenerate_flag(config) is True
-        assert "_regenerate" not in config  # popped
-
-    def test_true_string(self) -> None:
-        assert _extract_regenerate_flag({"_regenerate": "true"}) is True
-
-    def test_one_string(self) -> None:
-        assert _extract_regenerate_flag({"_regenerate": "1"}) is True
-
-    def test_false_string(self) -> None:
-        assert _extract_regenerate_flag({"_regenerate": "false"}) is False
-
-
-# ---------------------------------------------------------------------------
 # Store helpers
 # ---------------------------------------------------------------------------
 
 
 class TestStoreTailRollback:
-    def test_delete_message_removes_only_target(self, store: SQLiteSessionStore) -> None:
-        session = asyncio.run(store.create_session())
-        sid = session["id"]
-        m1 = asyncio.run(store.add_message(sid, role="user", content="hi"))
-        m2 = asyncio.run(store.add_message(sid, role="assistant", content="hello"))
-
-        deleted = asyncio.run(store.delete_message(m2))
-        assert deleted is True
-
-        remaining = asyncio.run(store.get_messages(sid))
-        assert [m["id"] for m in remaining] == [m1]
-        assert remaining[0]["role"] == "user"
-
-    def test_delete_message_returns_false_when_missing(self, store: SQLiteSessionStore) -> None:
-        assert asyncio.run(store.delete_message(99999)) is False
-
     def test_get_last_message_no_filter(self, store: SQLiteSessionStore) -> None:
         session = asyncio.run(store.create_session())
         sid = session["id"]

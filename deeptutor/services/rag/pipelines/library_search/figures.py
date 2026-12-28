@@ -156,18 +156,6 @@ class FigureCandidateBuilder:
         return tuple(dict.fromkeys(values))
 
     @staticmethod
-    def _nearest_label_rows(
-        rows: list[dict[str, Any]],
-        citing_page: int | None,
-    ) -> list[dict[str, Any]]:
-        """A reference matching several figures of one book keeps the
-        nearest adjacent-page group within 5 pages of the citing chunk. When no group is
-        that near, or the chunk has no page, the rows are kept unchanged (nothing is
-        deleted)."""
-        kept, _forceable = FigureCandidateBuilder._label_groups(rows, citing_page, None)
-        return kept
-
-    @staticmethod
     def _display_key(row: Mapping[str, Any]) -> LabelKey:
         labels = FigureLabelParser.references(str(row.get("figure_label") or ""))
         return (labels[0].kind, labels[0].label) if labels else ("", "")

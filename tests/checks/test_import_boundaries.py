@@ -298,7 +298,6 @@ def test_session_baseline_ignores_both_directions_and_reports_stale_edges():
             False,
         ),
         ("deeptutor.learning.new_module", "deeptutor.knowledge.new_internal", False),
-        ("deeptutor.learning.new_module", "deeptutor.textbook_struct.new_internal", False),
         ("deeptutor.learning.new_module", "deeptutor.services.parsing.new_internal", False),
         ("deeptutor.learning.new_module", "deeptutor.services.ocr_incremental.new_internal", False),
         ("deeptutor.learning.course_draft", "deeptutor.services.rag.new_internal", False),

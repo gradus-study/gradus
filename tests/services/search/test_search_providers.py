@@ -9,6 +9,8 @@ passed `proxies`) and Jina used to return every result it got.
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
 from typing import Any
 
 import pytest
@@ -84,6 +86,32 @@ def test_tavily_and_brave_already_carry_the_shared_knobs(calls) -> None:
     BraveProvider(api_key="k", proxy=PROXY).search("q", max_results=3)
     assert calls[-1]["params"]["count"] == 3
     assert calls[-1]["proxies"] == {"http": PROXY, "https": PROXY}
+
+
+def test_tavily_rejects_a_success_response_without_results(monkeypatch) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"answer": "synthetic"}')
+
+        def log_message(self, *_args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        monkeypatch.setattr(
+            TavilyProvider, "BASE_URL", f"http://127.0.0.1:{server.server_port}/search"
+        )
+        provider = TavilyProvider(api_key="synthetic")
+        with pytest.raises(ValueError, match="missing a results list"):
+            provider.search("q")
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 def test_jina_truncates_results_to_max_results(monkeypatch) -> None:

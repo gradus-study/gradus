@@ -160,12 +160,6 @@ class Pipe:
         emit_learning_events: bool = Field(True, description="每个正常完成的教学轮次发一条结构化 learning_event（move_executed，教学动作词表）；仅服务模式且请求声明接收时才会到达 DeepTutor。")
         status_feedback: bool = Field(True, description="面向学生的进度反馈（消息上方动态提示），与 debug 排错通道独立。")
 
-    class UserValves(BaseModel):
-        # 档位由会话侧 `[TM]{...}` 的结构化键承载，缺键 = 走 default 链路；这两个字段只为旧配置兼容读取
-        #   （见 _writer_id/_planner_id）。
-        writer_tier: str = Field("", description="[已降级为兼容项] 写作器档位改由会话侧 [TM]{...} 的 writer_tier 键承载（缺键=default）。")
-        planner_tier: str = Field("", description="[已降级为兼容项] 规划器档位改由会话侧 [TM]{...} 的 planner_tier 键承载（缺键=default）。")
-
     def _prompt_registry(self) -> PromptRegistry:
         """Prompt reader for this turn: ``valves.runtime_dir`` is authoritative."""
         return PromptRegistry(getattr(self.valves, "runtime_dir", "") or None)
@@ -350,10 +344,6 @@ class Pipe:
         故保持不变；解析服务另由 `self._reg` 承担。"""
         return tm.ModelRegistry.load(self.valves, _read_text).raw
 
-    def _key_for(self, provider: str) -> str:
-        """判分器之外的模型调用 key（gomodel 走 valve → env → registry fallback）。"""
-        return self._reg.key_for(provider)
-
     def _resolve_model(self, mid: str) -> Optional[Dict[str, Any]]:
         """按注册表 id 或底层 model 名匹配。"""
         return self._reg.resolve_model(mid)
@@ -387,41 +377,6 @@ class Pipe:
     def _pick_by_tier(self, role: str, tier: str, discipline: str = "") -> str:
         return self._reg.pick_by_tier(role, tier, discipline)
 
-    def _gen(self, ref) -> Dict[str, Any]:
-        return self._reg.gen(ref)
-
-    def _gen_for_model(self, mid: str) -> Dict[str, Any]:
-        return self._reg.gen_for_model(mid)
-
-    @staticmethod
-    def _apply_gen_responses(body: Dict[str, Any], gen: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        return tm.ModelRegistry.apply_gen_responses(body, gen)
-
-    @staticmethod
-    def _apply_gen_chatc(body: Dict[str, Any], gen: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        return tm.ModelRegistry.apply_gen_chatc(body, gen)
-
-    @staticmethod
-    def _uid_of(user) -> str:
-        """__user__ → uid（取不到给空串）。"""
-        try:
-            return str((user or {}).get("id") or "")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def _course_from_label(label: str) -> str:
-        """从回显的视野标签里取出纯课程名（“大学物理（physics，已学 1 节）”→“大学物理”）。
-
-        出词模型会把提示词里给的整行照抄回来（含学科/已学节数），直接拿去查注册表会 miss，
-        于是学科判不出、KB 限域静默回落到全库——这里统一剥掉括号补充说明。
-        """
-        s = (label or "").strip()
-        for sep in ("（", "("):
-            if sep in s:
-                s = s.split(sep)[0]
-        return s.strip()
-
     def _writer_id(self, user_valves, hint_model: str, discipline: str = "") -> str:
         # 请求里显式指定的模型优先（若已注册）
         hint = hint_model or ""
@@ -429,8 +384,8 @@ class Pipe:
             return hint
         if self.valves.writer_model:
             return self.valves.writer_model
-        # 档位三源优先级：会话侧 [TM]{...} 的 writer_tier（self._tier_override）
-        #   → UserValves.writer_tier（兼容旧配置）→ ""（= 注册表 default 链路）。
+        # 档位优先级：会话侧 [TM]{...} 的 writer_tier（self._tier_override）
+        #   → 宿主提供的 writer_tier → ""（= 注册表 default 链路）。
         tier = (getattr(self, "_tier_override", {}) or {}).get("writer", "") \
             or (getattr(user_valves, "writer_tier", "") if user_valves else "")
         pick = self._pick_by_tier("writer", tier or "standard", discipline)
@@ -451,7 +406,7 @@ class Pipe:
     def _planner_id(self, user_valves, complexity: str = "simple") -> str:
         if self.valves.planner_model:
             return self.valves.planner_model
-        # 同 _writer_id：会话侧 [TM] 键 → 旧 UserValves → ""（= default）
+        # 同 _writer_id：会话侧 [TM] 键 → 宿主提供的 planner_tier → ""（= default）
         tier = (getattr(self, "_tier_override", {}) or {}).get("planner", "") \
             or (getattr(user_valves, "planner_tier", "") if user_valves else "")
         pick = self._pick_by_tier("planner", tier if tier in ("simple", "complex") else complexity)
@@ -477,16 +432,7 @@ class Pipe:
     # ------------------------------------------------------------------ 模型调用
     # ------------------------------------------------------------------ 判分器
     # 判分器实现收拢在 `tm.infra.judge.JevClient`：provider 表来自 registry
-    #   的 `systemone` 块（默认 jev）。下面两个方法退化为
-    #   **兼容转发**（19 个调用点与签名不变；可增量迁到 `self._judge.score(...)`）。
-    #   换判定底座= 改 registry 的 `default_provider`，不改代码。
-    def _sysone_cfg(self) -> Tuple[str, str, str]:
-        """判分器 `(endpoint, key, model)`（兼容接口；实现见 JevClient.cfg）。"""
-        if self._judge is None:
-            return "", "", ""
-        _prov, ep, key, model = self._judge.cfg()
-        return ep, key, model
-
+    # 的 `systemone` 块（默认 jev）。
     def _sysone(self, state: str, questions: Dict[str, Any],
                 timeout: float = 0.0, *, max_state: Optional[int] = None,
                 deadline: Optional[float] = None) -> Optional[Dict[str, Any]]:

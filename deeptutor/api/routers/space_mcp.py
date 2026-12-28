@@ -82,6 +82,19 @@ class InstallPayload(BaseModel):
     secrets: dict[str, str] = Field(default_factory=dict)
 
 
+class SpaceMcpServersResponse(BaseModel):
+    """Server state plus per-account settings notices for the browser."""
+
+    servers: dict[str, MCPServerConfig]
+    status: list[dict[str, Any]]
+    configured_secrets: dict[str, list[str]]
+    oauth: dict[str, dict[str, bool]]
+    rejected: list[dict[str, str]]
+    settings_notice: str | None
+    deployment: dict[str, Any]
+    limits: dict[str, int]
+
+
 def _shared_names() -> set[str]:
     return set(load_mcp_config().servers)
 
@@ -90,8 +103,8 @@ def _refuse(exc: UserMcpError) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": exc.code, "message": str(exc)})
 
 
-@router.get("/servers")
-async def list_servers() -> dict[str, Any]:
+@router.get("/servers", response_model=SpaceMcpServersResponse)
+async def list_servers() -> SpaceMcpServersResponse:
     """This surface's servers, in the same shape the admin registry returns.
 
     ``servers`` + ``status`` deliberately mirror ``/settings/mcp`` so the two
@@ -99,7 +112,8 @@ async def list_servers() -> dict[str, Any]:
     response shape. Everything specific to this surface is additive.
     """
     owner = current_owner_id()
-    config, rejected = load_user_mcp_config(owner)
+    loaded = load_user_mcp_config(owner)
+    config = loaded.config
     manager = get_mcp_manager()
     # Warm both scopes before reporting status. Nothing else on this route would
     # connect them — ``ensure_scope`` otherwise runs only at turn time — so the
@@ -111,33 +125,29 @@ async def list_servers() -> dict[str, Any]:
             await asyncio.wait_for(warm, timeout=_STATUS_WARM_TIMEOUT_S)
         except Exception:
             logger.debug("MCP status warm-up did not finish for owner %s", owner, exc_info=True)
-    return {
-        "servers": {name: cfg.model_dump(mode="json") for name, cfg in config.servers.items()},
-        "status": manager.status(owner),
-        # Which credentials exist per server, never what they are.
-        "configured_secrets": {
+    return SpaceMcpServersResponse(
+        servers=config.servers,
+        status=manager.status(owner),
+        configured_secrets={
             name: sorted(configured_fields(owner, name)) for name in config.servers
         },
-        # Which OAuth-backed servers this account has authorized. Presence only —
-        # a token never leaves the backend.
-        "oauth": {
+        oauth={
             name: {"required": True, "authorized": oauth.oauth_state(owner, name).authorized}
             for name, cfg in config.servers.items()
             if cfg.auth == "oauth"
         },
-        "rejected": [{"name": row.name, "reason": row.reason} for row in rejected],
-        "deployment": {
-            # Read-only context: an account cannot edit these but should be able
-            # to see which tools it already has through them.
+        rejected=[{"name": row.name, "reason": row.reason} for row in loaded.rejected],
+        settings_notice=loaded.settings_notice,
+        deployment={
             "servers": sorted(_shared_names()),
             "status": manager.status(SHARED_OWNER),
         },
-        "limits": {"max_servers": MAX_SERVERS_PER_OWNER},
-    }
+        limits={"max_servers": MAX_SERVERS_PER_OWNER},
+    )
 
 
-@router.put("/servers/{name}")
-async def upsert_server(name: str, payload: ServerPayload) -> dict[str, Any]:
+@router.put("/servers/{name}", response_model=SpaceMcpServersResponse)
+async def upsert_server(name: str, payload: ServerPayload) -> SpaceMcpServersResponse:
     owner = current_owner_id()
     try:
         assert_name_available(name, shared_names=_shared_names())
@@ -155,8 +165,8 @@ async def upsert_server(name: str, payload: ServerPayload) -> dict[str, Any]:
     return await list_servers()
 
 
-@router.delete("/servers/{name}")
-async def remove_server(name: str) -> dict[str, Any]:
+@router.delete("/servers/{name}", response_model=SpaceMcpServersResponse)
+async def remove_server(name: str) -> SpaceMcpServersResponse:
     owner = current_owner_id()
     delete_user_server(owner, name)
     delete_secrets(owner, name)
@@ -176,7 +186,7 @@ async def authorize_server(name: str, request: Request) -> dict[str, Any]:
     ``needs_auth`` and waits for someone to click.
     """
     owner = current_owner_id()
-    config, _ = load_user_mcp_config(owner)
+    config = load_user_mcp_config(owner).config
     cfg = config.servers.get(name)
     if cfg is None:
         raise HTTPException(status_code=404, detail=t("mcp.server_missing", name=name))
@@ -295,7 +305,7 @@ async def get_catalog(
     limit: int = 30,
 ) -> dict[str, Any]:
     owner = current_owner_id()
-    installed = load_user_mcp_config(owner)[0].servers
+    installed = load_user_mcp_config(owner).config.servers
     # ``self_service_only`` on both calls: stdio entries are catalogued for the
     # deployment admin, and a category chip whose contents are all stdio would
     # open to an empty grid here.
@@ -318,8 +328,8 @@ async def get_catalog(
     }
 
 
-@router.post("/catalog/{entry_id}/install")
-async def install_catalog_entry(entry_id: str, payload: InstallPayload) -> dict[str, Any]:
+@router.post("/catalog/{entry_id}/install", response_model=SpaceMcpServersResponse)
+async def install_catalog_entry(entry_id: str, payload: InstallPayload) -> SpaceMcpServersResponse:
     owner = current_owner_id()
     entry = get_entry(entry_id)
     if entry is None:

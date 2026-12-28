@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Build the payload for the ``ask_user`` tool.
 
 The tool packages one-to-four structured questions into a payload that
@@ -93,10 +94,6 @@ class AskUserPayload:
             "intro": self.intro,
             "questions": [q.to_dict() for q in self.questions],
         }
-
-    @property
-    def question_ids(self) -> tuple[str, ...]:
-        return tuple(q.id for q in self.questions)
 
 
 def build_ask_user_payload(

@@ -14,10 +14,6 @@ from typing import Any
 
 SETTINGS_PRESETS_SCHEMA_VERSION = "deeptutor.settings-presets/v1"
 
-_DOCUMENT_PARSING_EXTENSION = "document-parsing"
-_ENABLED_TOOLS_EXTENSION = "tools"
-
-
 @dataclass(frozen=True, slots=True)
 class SettingsPreset:
     """One static preset and the draft payload it can stage."""
@@ -30,7 +26,6 @@ class SettingsPreset:
     prerequisites: tuple[str, ...]
     unlocked_features: tuple[str, ...]
     parser_engine: str
-    tools: tuple[str, ...]
 
     def public_dict(self) -> dict[str, Any]:
         """Return the wire shape without the implementation-only write payload."""
@@ -46,15 +41,6 @@ class SettingsPreset:
             "unlocked_features": list(self.unlocked_features),
         }
 
-    def draft_extensions(self) -> dict[str, dict[str, Any]]:
-        """Return payload shapes accepted by the existing draft apply flow."""
-
-        return {
-            _DOCUMENT_PARSING_EXTENSION: {"engine": self.parser_engine, "engines": {}},
-            _ENABLED_TOOLS_EXTENSION: {"enabled_tools": list(self.tools)},
-        }
-
-
 _PRESETS: tuple[SettingsPreset, ...] = (
     SettingsPreset(
         id="basic_text",
@@ -65,7 +51,6 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         prerequisites=("llm_profile",),
         unlocked_features=("core_chat", "reasoning"),
         parser_engine="text_only",
-        tools=("brainstorm", "reason"),
     ),
     SettingsPreset(
         id="local_multimodal",
@@ -76,7 +61,6 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         prerequisites=("llm_profile", "markdown_parser"),
         unlocked_features=("document_parsing",),
         parser_engine="text_only",
-        tools=("brainstorm", "reason"),
     ),
     SettingsPreset(
         id="university_study",
@@ -87,7 +71,6 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         prerequisites=("llm_profile", "markdown_parser", "search_profile"),
         unlocked_features=("document_parsing", "web_search", "paper_search", "reasoning"),
         parser_engine="text_only",
-        tools=("brainstorm", "web_search", "paper_search", "reason"),
     ),
 )
 

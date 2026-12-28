@@ -1,4 +1,4 @@
-from .journal import TurnEventJournal
+# Modified by the Gradus project, 2026.
 from .memory import MemoryCoordinator
 from .protocol import RuntimeCoordinator
 from .recovery import TurnRecoveryService
@@ -33,7 +33,6 @@ __all__ = [
     "TurnCommandKind",
     "TurnFailureCode",
     "TurnLease",
-    "TurnEventJournal",
     "TurnRecoveryService",
     "TurnStatus",
     "create_runtime_coordinator",

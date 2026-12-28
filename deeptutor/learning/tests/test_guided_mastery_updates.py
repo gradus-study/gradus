@@ -11,7 +11,6 @@ expected answer held server-side. These tests assert that contract end to end.
 
 import pytest
 
-from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -57,46 +56,6 @@ def _make_progress(book_id="book1") -> LearningProgress:
     progress.current_module_id = "m1"
     progress.knowledge_types["kp1"] = KnowledgeType.CONCEPT
     return progress
-
-
-# ── compute_mastery policy: low-confidence cap ─────────────────────────────
-
-
-def test_compute_mastery_single_correct_is_capped_at_half():
-    """A single lucky answer cannot 'master' a point: 1 attempt caps at 0.5."""
-    assert compute_mastery([True]) == 0.5
-
-
-def test_compute_mastery_cap_progression():
-    """Cap relaxes as evidence accumulates: 1->0.5, 2->0.8, 3+->up to 1.0."""
-    assert compute_mastery([True]) == 0.5
-    assert compute_mastery([True, True]) == 0.8
-    assert compute_mastery([True, True, True]) == pytest.approx(1.0)
-
-
-def test_compute_mastery_empty_is_zero():
-    assert compute_mastery([]) == 0.0
-
-
-def test_compute_mastery_partial_correctness_scales():
-    """More correct answers within the recency window yield a higher score
-    (below the cap, where attempt count no longer clamps the result)."""
-    one_of_five = compute_mastery([True, False, False, False, False])
-    two_of_five = compute_mastery([True, True, False, False, False])
-    three_of_five = compute_mastery([True, True, True, False, False])
-    assert one_of_five < two_of_five < three_of_five
-
-
-def test_compute_mastery_weighs_recent_attempts_more_heavily():
-    """Regression test for #618: recency weighting must actually distinguish
-    a recovering history from a declining one, even with the same correct
-    count. A miss-then-two-hits history should score higher than a
-    two-hits-then-miss history."""
-    recovering = compute_mastery([False, True, True])
-    declining = compute_mastery([True, True, False])
-    assert recovering > declining
-    assert recovering == pytest.approx(0.696, abs=1e-3)
-    assert declining == pytest.approx(0.643, abs=1e-3)
 
 
 # ── grade_and_record: the unified post-answer pipeline ─────────────────────

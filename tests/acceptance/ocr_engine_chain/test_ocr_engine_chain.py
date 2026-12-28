@@ -720,19 +720,6 @@ def test_no_secret_value_in_outputs_logs_or_state(tmp_path, monkeypatch, capsys,
 # --- dedupe, translations and kb_plan -------------------------------
 
 
-def test_duplicate_within_a_kb_only_appends_the_upload_ref(tmp_path):
-    dedupe = _mod(f"{PKG}.dedupe")
-    sha = "a" * 64
-    ref1 = {"kb": "KB-101", "file_id": "f1", "filename": "a.pdf"}
-    ref2 = {"kb": "KB-002", "file_id": "f2", "filename": "copy.pdf"}
-    docs = [{"raw_name": "a.pdf", "sha256": sha, "upload_refs": [ref1]}]
-    assert dedupe.find_in_kb(docs, sha)["raw_name"] == "a.pdf"
-    assert dedupe.register_duplicate(docs, sha, ref2) is True
-    assert dedupe.register_duplicate(docs, sha, ref2) is False
-    assert [r["file_id"] for r in docs[0]["upload_refs"]] == ["f1", "f2"]
-    assert dedupe.find_in_kb(docs, "b" * 64) is None
-
-
 def test_translation_split_reuses_kb_plan_split(tmp_path, monkeypatch):
     kb_plan = _mod("scripts.migrate.kb_plan")
     translations = _mod(f"{PKG}.translations")

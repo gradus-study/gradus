@@ -58,6 +58,15 @@ REPOSITORIES = {
         "teaching",
     ),
 }
+PURGE_SESSION_WRITERS = {
+    "mastery_learning_evidence",
+    "mastery_interactions",
+    "mastery_events",
+    "tm_misconception_evidence",
+    "tm_misconceptions",
+    "point_learning_records",
+    "point_learning_navigation_facts",
+}
 GENERIC_OPENERS = {
     "deeptutor/services/workspace/data_migration.py": {
         "_empty_scaffold",
@@ -458,6 +467,15 @@ def scan(source: str, path: str) -> list[Violation]:
             )
         )
 
+    def scope_name(node: ast.AST) -> str:
+        scope = node
+        names = []
+        while scope in parents:
+            scope = parents[scope]
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.append(scope.name)
+        return ".".join(reversed(names))
+
     for node in ast.walk(tree):
         if repository and isinstance(node, ast.ImportFrom):
             if node.module in {"deeptutor.learning.db", "deeptutor.learning.storage"} or (
@@ -570,7 +588,16 @@ def scan(source: str, path: str) -> list[Violation]:
                 re.I,
             ):
                 owner = REPOSITORIES.get(table)
-                if owner and path != f"deeptutor/learning/{owner}_repository.py":
+                purge_writer = (
+                    path == "deeptutor/learning/teaching_repository.py"
+                    and scope_name(node) == "TeachingRepository.purge_session"
+                    and table in PURGE_SESSION_WRITERS
+                )
+                if (
+                    owner
+                    and not purge_writer
+                    and path != f"deeptutor/learning/{owner}_repository.py"
+                ):
                     report(node, f"writer:{table}")
     return results
 

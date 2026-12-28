@@ -93,7 +93,8 @@ async def test_legacy_deleted_chats_migrate_to_archive_without_data_loss(tmp_pat
     await store.update_session_preferences("legacy", {"pinned": True})
     await store.add_message("legacy", "user", "Keep this message")
     before = await store.get_session("legacy")
-    await store.soft_delete_session("legacy")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='legacy'")
 
     store = SQLiteSessionStore(path)
     restored = await store.get_session("legacy")

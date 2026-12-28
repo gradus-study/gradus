@@ -6,7 +6,6 @@ Knowledge Base Manager
 Manages multiple knowledge bases and provides utilities for accessing them.
 """
 
-from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
 import hashlib
@@ -16,7 +15,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 from threading import RLock
 import time
 from typing import Any
@@ -44,11 +42,9 @@ from deeptutor.services.rag.factory import (
     WEKNORA_PROVIDER,
     has_ready_provider_index,
     normalize_provider_name,
-    provider_uses_embedding_versions,
 )
 from deeptutor.services.rag.index_probe import (
     inspect_kb_versions,
-    inspect_provider_version,
     provider_failure_summary,
 )
 from deeptutor.services.rag.linked_kb import (
@@ -126,31 +122,6 @@ def _detect_provider_from_versions(versions: list[dict[str, Any]]) -> str:
     return DEFAULT_PROVIDER
 
 
-# Cross-platform file locking. Writers no longer take locks — every JSON
-# write in this module goes through ``atomic_write_json`` (temp file +
-# ``os.replace``), so readers always see a complete previous or new file.
-@contextmanager
-def file_lock_shared(file_handle):
-    """Acquire a shared (read) lock on a file - cross-platform."""
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(file_handle.fileno(), msvcrt.LK_NBLCK, 1)
-        try:
-            yield
-        finally:
-            file_handle.seek(0)
-            msvcrt.locking(file_handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(file_handle.fileno(), fcntl.LOCK_SH)
-        try:
-            yield
-        finally:
-            fcntl.flock(file_handle.fileno(), fcntl.LOCK_UN)
-
-
 def _get_embedding_fingerprint() -> tuple[str, int] | None:
     """Return ``(model_name, dimension)`` of the active embedding config."""
     try:
@@ -163,23 +134,11 @@ def _get_embedding_fingerprint() -> tuple[str, int] | None:
 
 
 def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = None) -> bool:
-    """Reconcile per-KB embedding flags against the on-disk index versions.
-
-    For each KB we check the flat ``version-N`` directories (plus legacy
-    layouts) for a version matching the active embedding signature:
-
-    * Match found → clear ``needs_reindex`` and ``embedding_mismatch`` (the
-      user has switched back to a previously-indexed configuration).
-    * No match, but the KB has a stored ``embedding_model`` that differs
-      from the active fingerprint → set both flags so the UI surfaces a
-      "Re-index" CTA.
+    """Record index versions and clear mismatch flags for ready provider indexes.
 
     Returns ``True`` when any entry changed.
     """
     from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
-    from deeptutor.services.rag.index_versioning import (
-        find_matching_version,
-    )
 
     fp = _get_embedding_fingerprint()
     signature = signature_from_embedding_config()
@@ -206,81 +165,21 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
         if signature is None and not fp:
             continue
 
-        if not provider_uses_embedding_versions(provider):
-            kb_dir = (base_dir / kb_name) if base_dir is not None else None
-            if kb_dir is not None:
-                versions = inspect_kb_versions(kb_dir, provider)
-                kb_entry["index_versions"] = versions
-                if has_ready_provider_index(kb_dir, provider):
-                    mutated_local = False
-                    had_embedding_mismatch = bool(kb_entry.get("embedding_mismatch"))
-                    if kb_entry.get("embedding_mismatch"):
-                        kb_entry.pop("embedding_mismatch", None)
-                        mutated_local = True
-                    if had_embedding_mismatch and kb_entry.get("needs_reindex"):
-                        kb_entry["needs_reindex"] = False
-                        mutated_local = True
-                    if mutated_local:
-                        changed = True
-            continue
-
         kb_dir = (base_dir / kb_name) if base_dir is not None else None
-        matched = False
-        if kb_dir is not None and signature is not None:
-            matched_entry = find_matching_version(kb_dir, signature)
-            matched = (
-                matched_entry is not None
-                and inspect_provider_version(matched_entry, DEFAULT_PROVIDER).ready
-            )
-
-        if matched:
-            mutated_local = False
-            if kb_entry.get("needs_reindex"):
-                kb_entry["needs_reindex"] = False
-                mutated_local = True
-            if kb_entry.get("embedding_mismatch"):
-                kb_entry.pop("embedding_mismatch", None)
-                mutated_local = True
-            if mutated_local:
-                changed = True
-            # Refresh the surfaced version list either way so the UI sees
-            # accurate state.
-            if kb_dir is not None:
-                kb_entry["index_versions"] = inspect_kb_versions(kb_dir, provider)
-            continue
-
-        # No matching ready index version on disk.
-        stored_model = kb_entry.get("embedding_model")
-        # Empty/in-progress version dirs are created before indexing finishes.
-        # They should not mark a brand-new KB as needing re-index.
-        versions = []
-        has_ready_version = False
         if kb_dir is not None:
             versions = inspect_kb_versions(kb_dir, provider)
-            has_ready_version = any(bool(version.get("ready")) for version in versions)
             kb_entry["index_versions"] = versions
-
-        if not has_ready_version and not stored_model:
-            continue
-
-        current_model = fp[0] if fp else ""
-        current_dim = fp[1] if fp else 0
-        stored_dim = kb_entry.get("embedding_dim")
-        mismatch = (stored_model and stored_model != current_model) or (
-            stored_dim is not None and current_dim and stored_dim != current_dim
-        )
-        # If ready versions exist but none match active signature, that's also a mismatch.
-        if has_ready_version:
-            mismatch = True
-
-        if mismatch and not kb_entry.get("embedding_mismatch"):
-            kb_entry["embedding_mismatch"] = True
-            if not kb_entry.get("needs_reindex"):
-                kb_entry["needs_reindex"] = True
-            changed = True
-        elif not mismatch and kb_entry.get("embedding_mismatch"):
-            kb_entry.pop("embedding_mismatch", None)
-            changed = True
+            if has_ready_provider_index(kb_dir, provider):
+                mutated_local = False
+                had_embedding_mismatch = bool(kb_entry.get("embedding_mismatch"))
+                if kb_entry.get("embedding_mismatch"):
+                    kb_entry.pop("embedding_mismatch", None)
+                    mutated_local = True
+                if had_embedding_mismatch and kb_entry.get("needs_reindex"):
+                    kb_entry["needs_reindex"] = False
+                    mutated_local = True
+                if mutated_local:
+                    changed = True
 
     return changed
 
@@ -632,8 +531,9 @@ class KnowledgeBaseManager:
         try:
             self._save_config()
         except Exception as exc:
-            logger.error(
-                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}"
+            logger.log(
+                logging.WARNING if status == "ready" else logging.ERROR,
+                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}",
             )
             raise
 
@@ -1284,21 +1184,6 @@ class KnowledgeBaseManager:
         assert_raw_dir_allowed(self.base_dir, kb_dir)
         return kb_dir
 
-    def get_images_path(self, name: str | None = None) -> Path:
-        """Get images path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "images"
-
-    def get_content_list_path(self, name: str | None = None) -> Path:
-        """Get content list path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "content_list"
-
-    def get_raw_path(self, name: str | None = None) -> Path:
-        """Get raw documents path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "raw"
-
     def set_default(self, name: str):
         """Set default knowledge base using centralized config service."""
         if name not in self.list_knowledge_bases():
@@ -1645,34 +1530,12 @@ class KnowledgeBaseManager:
                 pass
 
         # Check rag_initialized from provider-owned real output, not metadata alone.
-        from deeptutor.services.rag.index_versioning import (
-            find_matching_version,
-        )
-
-        kb_probe_dir = kb_dir if dir_exists else None
         rag_initialized = has_ready_provider
 
         from deeptutor.services.rag.embedding_binding import entry_signature
 
         active_signature = entry_signature(kb_config)
-        if provider_uses_embedding_versions(rag_provider):
-            matched_entry = (
-                find_matching_version(kb_probe_dir, active_signature)
-                if (kb_probe_dir and active_signature)
-                else None
-            )
-            active_match = False
-            if matched_entry:
-                # Reuse the probe results already computed for ``index_versions``
-                # instead of probing the matched storage a second time — probing
-                # reads provider-owned files and can dominate KB listing costs.
-                matched_path = matched_entry.get("storage_path")
-                active_match = any(
-                    entry.get("storage_path") == matched_path and entry.get("ready")
-                    for entry in index_versions
-                )
-        else:
-            active_match = rag_initialized
+        active_match = rag_initialized
 
         if kb_config.get("embedding_status") in {"missing", "changed", "unconfigured"}:
             active_match = False
@@ -1914,29 +1777,6 @@ class KnowledgeBaseManager:
             atomic_write_json(metadata_file, metadata)
 
         return True
-
-    def scan_linked_folder(self, folder_path: str, provider: str = DEFAULT_PROVIDER) -> list[str]:
-        """
-        Scan a linked folder and return list of supported file paths.
-
-        Args:
-            folder_path: Path to folder
-            provider: RAG provider to determine supported extensions (default: library_search)
-
-        Returns:
-            List of file paths (as strings)
-        """
-        folder = Path(folder_path).expanduser().resolve()
-
-        if not folder.exists() or not folder.is_dir():
-            return []
-
-        files = [
-            str(file_path)
-            for file_path in FileTypeRouter.collect_supported_files(folder, recursive=True)
-        ]
-
-        return sorted(files)
 
     def detect_folder_changes(self, kb_name: str, folder_id: str) -> dict:
         """

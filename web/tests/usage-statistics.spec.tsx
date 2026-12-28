@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import React from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import UsageSettingsSection from '@/features/settings/sections/UsageSettingsSection'
 import UsageActivity from '@/features/settings/components/UsageActivity'
@@ -37,13 +37,17 @@ it('builds a Monday-first leap-year calendar without losing days', () => {
   expect(usageYear('nonsense', 2026)).toBe(2026)
   expect(usageYear('2027', 2026)).toBe(2026)
 })
-it('supports day selection and keyboard movement across weeks', () => {
+it('supports day selection and keyboard movement across weeks', async () => {
   render(<UsageActivity days={data.days} year={2024} activeDays={1} turns={3} />)
   const leap = screen.getByRole('button', {name: /2024-02-29 · 3 activities/})
   fireEvent.click(leap)
   expect(leap).toHaveAttribute('aria-pressed', 'true')
   fireEvent.keyDown(leap, {key: 'ArrowRight'})
   expect(screen.getByRole('button', {name: /2024-03-07/})).toHaveFocus()
+  // Keyboard focus shows the day's hint, whose layer loads lazily.
+  await waitFor(() =>
+    expect(document.querySelector('[role="tooltip"][data-side]')).toHaveTextContent(/2024-03-07/),
+  )
 })
 it('loads yearly totals and persists navigation in the URL', async () => {
   answers = [answer(data)]
@@ -63,18 +67,20 @@ it('shows errors and retries instead of presenting failure as zero usage', async
   expect(await screen.findByText('glm-test')).toBeVisible()
 })
 it('discards a late response after the requested year changes', async () => {
-  let finish: (data: UsageStatistics) => void = () => {}
-  answers = [() => new Promise(resolve => {finish = late => resolve(jsonResponse(late))}), answer({...data, year: 2023, models: []})]
+  let resolveLate!: (response: Response) => void
+  answers = [() => new Promise(resolve => {resolveLate = resolve}), answer({...data, year: 2023, models: []})]
   const view = render(<UsageSettingsSection />)
   mocks.search = 'year=2023'
   view.rerender(<UsageSettingsSection />)
   expect(await screen.findByText('No recorded model usage for this year.')).toBeVisible()
   expect(asked).toEqual(['2024', '2023'])
   // The late answer arrives and is read; the page keeps the year it asked for last.
+  const lateResponse = new Response(JSON.stringify(data), {headers: {'Content-Type': 'application/json'}})
+  const lateText = vi.spyOn(lateResponse, 'text')
   await act(async () => {
-    finish(data)
-    await new Promise(resolve => setTimeout(resolve, 10))
+    resolveLate(lateResponse)
   })
+  await waitFor(() => expect(lateText).toHaveBeenCalledOnce())
   expect(screen.queryByText('glm-test')).toBeNull()
   expect(screen.getByText('No recorded model usage for this year.')).toBeVisible()
 })

@@ -17,6 +17,7 @@ from deeptutor.app.service import TurnApplicationService
 from deeptutor.runtime.coordination import MemoryCoordinator
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+from tests.services.session.runtime_test_helpers import turn_application_service
 from tests.services.workspace.test_data_scope import account as account
 
 REPLAY_FIXTURE = Path(__file__).resolve().parents[3] / "web/tests/fixtures/replayed-log-lines.json"
@@ -55,7 +56,7 @@ async def test_session_reads_drop_stored_log_lines(tmp_path):
     views = {
         "messages": messages,
         "last": await store.get_last_message(session_id),
-        "path": await store.get_message_path(session_id, legacy),
+        "path": await store.get_messages_for_context(session_id, legacy),
         "events": await store.get_turn_events(turn_id),
         "trace": await store.get_message_trace(session_id, reply),
     }
@@ -99,7 +100,9 @@ async def test_replay_and_resume_blank_log_lines(tmp_path):
     _session_id, turn_id, _reply, _legacy = await _old_turn(store)
 
     for after in (0, 1, 2):
-        events = [e async for e in TurnRuntimeManager(store).subscribe_turn(turn_id, after)]
+        runtime = TurnRuntimeManager(store)
+        service = turn_application_service(runtime)
+        events = [e async for e in service.subscribe_turn(turn_id, after)]
         assert SECRET not in repr(events)
         assert [event["seq"] for event in events] == list(range(after + 1, 7))
 

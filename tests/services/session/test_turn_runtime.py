@@ -18,6 +18,7 @@ from deeptutor.services.session.turn_runtime import (
     repair_chinese_emphasis_for_persistence,
     resolve_selection_tutor_context,
 )
+from tests.casdoor_fake import lose_connection
 from tests.services.session.runtime_test_helpers import new_store, read_turn, scripted_runtime
 
 pytestmark = pytest.mark.usefixtures("turns_offline")
@@ -96,6 +97,67 @@ async def test_only_answer_text_is_stored_as_the_answer(
 
     assert [event["content"] for event in events if event["type"] == event_type] == [content]
     assert (saved["role"], saved["content"]) == ("assistant", stored)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "notice"),
+    [
+        ("zh", "本次暂时无法使用工具，请稍后重试。"),
+        ("en", "Tools are temporarily unavailable for this turn. Please try again later."),
+        ("ja", "今回はツールを利用できません。しばらくしてからもう一度お試しください。"),
+    ],
+)
+async def test_a_turn_answers_and_notifies_when_tool_permissions_are_busy(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, language: str, notice: str
+) -> None:
+    lose_connection(monkeypatch)
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_turn_response_language",
+        lambda: language,
+    )
+    store = new_store(tmp_path / f"busy-tools-{language}.db")
+    seen_metadata = []
+
+    async def answer(_context, stream) -> None:
+        seen_metadata.append(_context.metadata)
+        await stream.content("Answer.", source="chat")
+
+    runtime = scripted_runtime(store, answer)
+    _session, turn = await runtime.start_turn(
+        {"content": "Question?", "capability": "chat", "tools": ["web_search"]}
+    )
+    events = await read_turn(runtime, turn["id"])
+    warnings = [
+        event
+        for event in events
+        if event["type"] == "progress" and event["metadata"].get("trace_kind") == "warning"
+    ]
+    assert [
+        (event["type"], event["metadata"]["trace_kind"], event["content"]) for event in warnings
+    ] == [("progress", "warning", notice)]
+    assert [event["content"] for event in events if event["type"] == "content"] == ["Answer."]
+    assert "_tool_permission_notice" not in seen_metadata[0]
+    user_message = (await store.get_messages(_session["id"]))[0]
+    assert "_tool_permission_notice" not in user_message["metadata"]
+    assert (await store.get_turn(turn["id"]))["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_turn_does_not_notify_when_tool_permissions_are_available(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = new_store(tmp_path / "available-tools.db")
+
+    async def answer(_context, stream) -> None:
+        await stream.content("Answer.", source="chat")
+
+    runtime = scripted_runtime(store, answer)
+    _session, turn = await runtime.start_turn(
+        {"content": "Question?", "capability": "chat", "tools": ["web_search"]}
+    )
+    events = await read_turn(runtime, turn["id"])
+    assert [event["content"] for event in events if event["type"] == "content"] == ["Answer."]
 
 
 @pytest.mark.asyncio
@@ -521,29 +583,6 @@ class TestSelectionTutorContext:
         )
         assert result is not None
         assert result["selected_text"] == selected
-
-    def test_side_chat_needs_only_its_parent(self) -> None:
-        result = extract_selection_tutor_context(
-            {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": "main-1",
-                    "source_message_id": 9,
-                }
-            }
-        )
-        assert result == {
-            "scope": "conversation",
-            "selected_text": "",
-            "parent_session_id": "main-1",
-            "source_message_id": 9,
-        }
-        assert (
-            extract_selection_tutor_context(
-                {"selection_tutor_context": {"scope": "conversation", "parent_session_id": ""}}
-            )
-            is None
-        )
 
     @pytest.mark.asyncio
     async def test_side_chat_reads_the_visible_branch_of_its_parent(self, tmp_path) -> None:

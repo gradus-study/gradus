@@ -117,14 +117,6 @@ class SettingSpec:
     effect_detail: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def current_choice(self) -> SettingChoice | None:
-        current = self.read()
-        for choice in self.choices():
-            if choice.value == current:
-                return choice
-        return None
-
-
 # --------------------------------------------------------------------------
 # interface.json rows (personal scope)
 # --------------------------------------------------------------------------

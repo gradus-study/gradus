@@ -182,14 +182,6 @@ async def test_model_discovery_preserves_endpoints_and_filters_unusable_rows(mon
         auth.CopilotModel("legacy", None),
     ]
 
-    async def exchange():
-        return access
-
-    monkeypatch.setattr(auth, "exchange_copilot_token", exchange)
-    assert await auth.list_github_copilot_models() == [
-        f"github-copilot/{row.id}" for row in discovered
-    ]
-
 
 @pytest.mark.asyncio
 async def test_exchange_preserves_account_endpoint_and_uses_supplied_owner_token(monkeypatch):

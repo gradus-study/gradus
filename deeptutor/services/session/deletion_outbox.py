@@ -21,8 +21,6 @@ import time
 import uuid
 
 from deeptutor.services.session.events import (
-    DeletedSessionPage,
-    DeletionCursor,
     SessionDeleted,
     SessionEvent,
     SessionEventHandler,
@@ -245,31 +243,6 @@ class SQLiteSessionDeletionOutbox:
             "(user_id,workspace_id,event_id,session_id,occurred_at) VALUES (?,?,?,?,?)",
             (*self._scope_args, payload.event_id, payload.session_id, payload.occurred_at),
         )
-
-    @contextmanager
-    def deletion(self, payload: SessionDeleted) -> Iterator[None]:
-        """Bind enqueue and owner mutation to one transaction; deliver after commit."""
-        exclusion = (
-            self._session_exclusion(payload.session_id)
-            if self._session_exclusion is not None
-            else nullcontext()
-        )
-        with exclusion, self.maintenance():
-            with self._owner_connection() as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                self._local.connection = conn
-                self._local.payload = payload
-                try:
-                    self.record(conn, payload)
-                    yield
-                    if conn.execute(
-                        "SELECT 1 FROM sessions WHERE id=?", (payload.session_id,)
-                    ).fetchone():
-                        raise ValueError("Deletion transaction did not remove the session")
-                finally:
-                    self._local.connection = None
-                    self._local.payload = None
-        self.after_commit()
 
     def delete_session(
         self, session_id: str, *, recycled_only: bool = False, operation: str = "delete"
@@ -532,24 +505,6 @@ class SQLiteSessionDeletionOutbox:
                 ).fetchall()
             }
         return tuple(sid for sid in ids if sid not in present)
-
-    def deleted_sessions(
-        self, *, cursor: DeletionCursor | None = None, limit: int = 100
-    ) -> DeletedSessionPage:
-        """Return detached retained identities with a monotonic exclusive cursor."""
-        _limit(limit)
-        with self._owner_connection() as conn:
-            rows = conn.execute(
-                "SELECT sequence,event_id,user_id,workspace_id,session_id,occurred_at "
-                "FROM session_deletion_outbox WHERE user_id=? AND workspace_id=? "
-                "AND sequence>? ORDER BY sequence LIMIT ?",
-                (*self._scope_args, cursor.sequence if cursor else 0, limit + 1),
-            ).fetchall()
-        page = rows[:limit]
-        return DeletedSessionPage(
-            tuple(SessionDeleted(*row[1:]) for row in page),
-            DeletionCursor(page[-1][0]) if len(rows) > limit else None,
-        )
 
     def prune(self, *, before: str, limit: int = 100) -> int:
         """Prune old acknowledged rows; disabled consumers never block retention."""

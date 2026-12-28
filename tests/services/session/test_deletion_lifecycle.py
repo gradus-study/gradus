@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import Context, ContextVar
+from pathlib import Path
 import shutil
 import sqlite3
 import threading
@@ -11,6 +12,7 @@ import pytest
 
 from deeptutor.access.account import account_context, current_principal, registered_users
 from deeptutor.learning.storage import LearningStore
+from deeptutor.services.mcp.session_state import delete_loaded_tools
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import search_attachment_chunks
 from deeptutor.services.session import get_session_store
@@ -23,7 +25,7 @@ from deeptutor.services.session.deletion_lifecycle import (
     compose_session_deletions,
 )
 from deeptutor.services.session.deletion_outbox import deleted_event
-from deeptutor.services.session.events import SessionEvent
+from deeptutor.services.session.events import SessionDeleted, SessionEvent
 from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.workspace.context import workspace_context
@@ -32,6 +34,25 @@ from tests._support.lessons import Course, Pages
 from tests.services.workspace.test_data_scope import account as account
 
 DAY = 86400
+
+
+def recorded_deletions(store: SQLiteSessionStore) -> tuple[SessionDeleted, ...]:
+    with store._connect() as conn:
+        rows = conn.execute(
+            "SELECT event_id, user_id, workspace_id, session_id, occurred_at "
+            "FROM session_deletion_outbox ORDER BY sequence"
+        ).fetchall()
+    return tuple(SessionDeleted(*row) for row in rows)
+
+
+def test_loaded_tool_cleanup_ignores_empty_ids_and_unavailable_filesystem(account, monkeypatch):
+    delete_loaded_tools("")
+
+    def fail_unlink(_path, *, missing_ok=False):
+        raise OSError("filesystem unavailable")
+
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    delete_loaded_tools("session")
 
 
 def account_id() -> str:
@@ -161,7 +182,7 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
     assert await store.delete_session("s")
     assert remains("s") == (True, False)
     assert store.deletions.prune(before="9999") == 1
-    assert store.deletions.deleted_sessions().items == ()
+    assert recorded_deletions(store) == ()
     modules("enable", "mastery")
     assert file.record("long") is not None
     store.deletion_lifecycle.maintain()
@@ -255,7 +276,12 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
     for user_id, workspace_id, session_id, store in crashed:
         with account_context(user_id), workspace_context(workspace_id):
             assert remains(session_id) == (False, False)
-        assert delivered(store) == {"academic": 1, "attachments": 1, "attachment-parses": 1}
+        assert delivered(store) == {
+            "academic": 1,
+            "attachments": 1,
+            "attachment-parses": 1,
+            "task-board": 1,
+        }
 
 
 def test_transfer_records_source_event_after_verified_destination(tmp_path):
@@ -279,7 +305,7 @@ def test_transfer_records_source_event_after_verified_destination(tmp_path):
     )
     assert len(observed) == 1
     assert observed[0].workspace_id == source.deletions.scope.workspace_id
-    assert destination.deletions.deleted_sessions().items == ()
+    assert recorded_deletions(destination) == ()
 
 
 @pytest.mark.asyncio
@@ -334,14 +360,19 @@ async def test_course_binding_rollback_uses_the_deletion_event(account, failure_
     with pytest.raises(error, match=message):
         await course.conversation()
 
-    [event] = store.deletions.deleted_sessions().items
+    [event] = recorded_deletions(store)
     assert await store.list_sessions() == []
-    assert delivered(store) == {"academic": 1, "attachments": 1, "attachment-parses": 1}
+    assert delivered(store) == {
+        "academic": 1,
+        "attachments": 1,
+        "attachment-parses": 1,
+        "task-board": 1,
+    }
     assert store.deletions.pending(subscriber_id="academic") == ()
 
 
 @pytest.mark.asyncio
-async def test_task_links_are_removed_only_by_purge(account, modules):
+async def test_task_links_are_removed_by_ordinary_delete_and_purge(account, modules):
     from deeptutor.services.task_board import CreateCard, LinkTasks, get_task_board_store
 
     # The board belongs to no module, so this works without any of them.
@@ -354,9 +385,10 @@ async def test_task_links_are_removed_only_by_purge(account, modules):
         await store.create_session(session_id=session_id)
         board.link_tasks(session_id, LinkTasks(task_ids=[card.id]))
     assert await store.delete_session("ordinary")
-    assert await store.soft_delete_session("purged")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
     assert await store.hard_delete_session("purged")
-    assert {link.session_id for link in board.read().session_links} == {"ordinary"}
+    assert board.read().session_links == []
 
 
 def test_registry_rejects_conflicting_registration_and_foreign_payload(tmp_path):

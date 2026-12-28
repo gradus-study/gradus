@@ -1,6 +1,6 @@
 # search
 
-网页服务：搜网页、读网页、找论文、读 GitHub 仓库。别的块只用 `web_service_impl.py` 的 `WebServiceFacade`，类型在 `web_service.py`。工具不能直接导入搜索提供方，由 `pyproject.toml` 的 `tools-to-web-service` 检查。
+网页服务：搜网页、读网页、找论文、读 GitHub 仓库。别的块只用 `web_service_impl.py` 的 `WebServiceFacade`。工具不能直接导入搜索提供方，由 `pyproject.toml` 的 `tools-to-web-service` 检查。
 
 | 操作 | 输入和输出 |
 |---|---|

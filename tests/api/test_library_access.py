@@ -13,7 +13,7 @@ import pytest
 from deeptutor.access.casdoor_client import Denied
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
 
 
@@ -44,7 +44,7 @@ def library_api(make_user, monkeypatch):
 
     def call(user, method, path, **kwargs):
         account = users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         return client.request(
             method,
             "/api/knowledge-bases" + path,

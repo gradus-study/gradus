@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from deeptutor.core.errors import AccessError
+from deeptutor.services.i18n import t
 
 from .account import current_principal, principal_by_id
 from .entry import Action, Busy, Forbidden, Resource, ResourceType
@@ -70,7 +71,7 @@ def _project_models(name, args, kwargs, models):
     for row in rows:
         if all(row.get(key) == selection.get(key) for key in ("profile_id", "model_id")):
             return selection
-    raise Forbidden("Model selection denied")
+    raise Forbidden(t("model.selection_denied"))
 
 
 def _empty_selection(name, args, kwargs):
@@ -242,15 +243,18 @@ def _knowledge(backend, name, args, kwargs, *, in_scope=False):
         # Casdoor management check. A policy outage or ordinary user's denial
         # must never become an existence probe.
         principal = _principal()
-        if in_scope and backend.check(
-            principal, Action.manage, Resource(ResourceType.system, "*")
-        ).allowed:
+        if (
+            in_scope
+            and backend.check(principal, Action.manage, Resource(ResourceType.system, "*")).allowed
+        ):
             from .casdoor_client import Denied
             from .casdoor_resources import knowledge
 
             try:
                 knowledge(
-                    principal, action, Resource(ResourceType.knowledge_base, rid or ""),
+                    principal,
+                    action,
+                    Resource(ResourceType.knowledge_base, rid or ""),
                     administrative=True,
                 )
             except Denied as exc:
@@ -258,10 +262,13 @@ def _knowledge(backend, name, args, kwargs, *, in_scope=False):
                     raise AccessError(status_code=404, detail="Knowledge base not found") from None
         raise AccessError(status_code=403, detail="Knowledge base access denied") from None
     except AccessError as exc:
-        if (
-            name in {"resolve_kb_metadata", "resolve_kb_manifest", "resolve_kb_document_path"}
-            and exc.status_code in {403, 404, 503}
-        ):
+        if name in {
+            "resolve_kb_metadata",
+            "resolve_kb_manifest",
+            "resolve_kb_document_path",
+        } and exc.status_code in {403, 404, 503}:
+            if exc.status_code == 503 and name == "resolve_kb_document_path":
+                raise
             if exc.status_code == 503 and name == "resolve_kb_metadata":
                 from .knowledge import KB_METADATA_BUSY
 
@@ -290,7 +297,7 @@ async def adispatch(backend, module, name, args, kwargs):
         if name == "allowed_mcp_tools":
             return True, _shared_mcp(await backend.alist_visible(principal, ResourceType.mcp_tool))
         return True, await backend.atools(principal)
-    if module.endswith(".model_access") and name not in {"is_owner_bound", "owner_bound_bindings"}:
+    if module.endswith(".model_access") and name != "is_owner_bound":
         return True, await _amodels(backend, name, args, kwargs)
     return False, None
 
@@ -304,7 +311,7 @@ def dispatch(backend, module, name, args, kwargs):
         if name == "allowed_mcp_tools":
             return True, _shared_mcp(backend.list_visible(principal, ResourceType.mcp_tool))
         return True, backend.tools(principal)
-    if module.endswith(".model_access") and name not in {"is_owner_bound", "owner_bound_bindings"}:
+    if module.endswith(".model_access") and name != "is_owner_bound":
         return True, _models(backend, name, args, kwargs)
     if module.endswith(".knowledge_access") and name in {
         "resolve_kb",

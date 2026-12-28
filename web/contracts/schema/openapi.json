@@ -3356,7 +3356,7 @@
         "type": "object"
       },
       "DocumentParsingUpdate": {
-        "description": "Update the active parser and image-description preferences.",
+        "description": "Update the active document parser settings.",
         "properties": {
           "engine": {
             "anyOf": [
@@ -3383,27 +3383,6 @@
               }
             ],
             "title": "Engines"
-          },
-          "image_caption": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Caption"
-          },
-          "image_description_model": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ImageDescriptionModelSelection"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "title": "DocumentParsingUpdate",
@@ -4259,64 +4238,6 @@
         "title": "ExportDocxRequest",
         "type": "object"
       },
-      "FetchModelsPayload": {
-        "properties": {
-          "api_format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Format"
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Key"
-          },
-          "base_url": {
-            "default": "",
-            "title": "Base Url",
-            "type": "string"
-          },
-          "binding": {
-            "default": "",
-            "title": "Binding",
-            "type": "string"
-          },
-          "profile_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Profile Id"
-          },
-          "service": {
-            "default": "llm",
-            "enum": [
-              "llm",
-              "task"
-            ],
-            "title": "Service",
-            "type": "string"
-          }
-        },
-        "title": "FetchModelsPayload",
-        "type": "object"
-      },
       "FootprintDay": {
         "properties": {
           "date": {
@@ -4579,28 +4500,6 @@
           "name"
         ],
         "title": "ImaKnowledgeBaseSummary",
-        "type": "object"
-      },
-      "ImageDescriptionModelSelection": {
-        "additionalProperties": false,
-        "description": "Reference a configured vision model without changing the chat default.",
-        "properties": {
-          "model_id": {
-            "minLength": 1,
-            "title": "Model Id",
-            "type": "string"
-          },
-          "profile_id": {
-            "minLength": 1,
-            "title": "Profile Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "profile_id",
-          "model_id"
-        ],
-        "title": "ImageDescriptionModelSelection",
         "type": "object"
       },
       "ImportFromBookRequest": {
@@ -8627,6 +8526,91 @@
           }
         },
         "title": "SourceUpdate",
+        "type": "object"
+      },
+      "SpaceMcpServersResponse": {
+        "description": "Server state plus per-account settings notices for the browser.",
+        "properties": {
+          "configured_secrets": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Configured Secrets",
+            "type": "object"
+          },
+          "deployment": {
+            "additionalProperties": true,
+            "title": "Deployment",
+            "type": "object"
+          },
+          "limits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Limits",
+            "type": "object"
+          },
+          "oauth": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "boolean"
+              },
+              "type": "object"
+            },
+            "title": "Oauth",
+            "type": "object"
+          },
+          "rejected": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "servers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MCPServerConfig"
+            },
+            "title": "Servers",
+            "type": "object"
+          },
+          "settings_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Notice"
+          },
+          "status": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Status",
+            "type": "array"
+          }
+        },
+        "required": [
+          "servers",
+          "status",
+          "configured_secrets",
+          "oauth",
+          "rejected",
+          "settings_notice",
+          "deployment",
+          "limits"
+        ],
+        "title": "SpaceMcpServersResponse",
         "type": "object"
       },
       "StatusColors": {
@@ -34862,80 +34846,6 @@
         ]
       }
     },
-    "/api/settings/fetch-models": {
-      "post": {
-        "description": "List selectable model IDs using the provider's own authentication.\n\nThin HTTP surface over ``factory.fetch_models`` so the settings UI can\npopulate a model picker. Copilot uses the caller's owner-private CLI login,\nnot the profile's API key or base URL.",
-        "operationId": "fetch_models_from_provider_api_settings_fetch_models_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          },
-          {
-            "in": "cookie",
-            "name": "dt_token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dt Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FetchModelsPayload"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Fetch Models From Provider",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
     "/api/settings/language": {
       "put": {
         "operationId": "update_language_api_settings_language_put",
@@ -41176,9 +41086,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Install Catalog Entry Api Space Mcp Catalog  Entry Id  Install Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41348,9 +41256,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Servers Api Space Mcp Servers Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41424,9 +41330,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Remove Server Api Space Mcp Servers  Name  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41508,9 +41412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upsert Server Api Space Mcp Servers  Name  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },

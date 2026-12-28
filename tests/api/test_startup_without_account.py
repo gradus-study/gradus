@@ -12,7 +12,6 @@ from deeptutor.access.account import get_current_user_or_none, registered_users
 from deeptutor.api import main as api_main
 from tests.api.test_main_catalog_prebuild_lifespan import (
     FakeContainer,
-    FakeEventBus,
     FakeMcpManager,
     FakeSupervisor,
     _async_noop,
@@ -41,7 +40,6 @@ def test_app_lifespan_without_account(tmp_path, monkeypatch: pytest.MonkeyPatch)
         "deeptutor.modules.services.module_service_callbacks",
         lambda *_args, **_kwargs: [],
     )
-    monkeypatch.setattr("deeptutor.events.event_bus.get_event_bus", lambda: FakeEventBus())
     monkeypatch.setattr(
         "deeptutor.services.llm.get_llm_client",
         lambda config: SimpleNamespace(config=config),

@@ -189,7 +189,7 @@ describe("grouped mastery assessment", () => {
     render(<ChatMessageList messages={messages} isStreaming={false}
       onCopyAssistantMessage={async () => undefined} onRegenerateMessage={() => undefined}
       onAnswerMasteryQuestion={onAnswer} />);
-    expect(screen.getByRole("button", { name: /Matching description/ })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /Matching description/ })).toBeDisabled();
     expect(screen.getByText("First part already confirmed.")).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toBeEnabled();
     expect(document.body.textContent).not.toContain("PRIVATE_");
@@ -204,7 +204,7 @@ describe("grouped mastery assessment", () => {
     const onSubmit = vi.fn<(payload: UserReplyPayload) => boolean>(() => true);
     const props = { question: question(), answered: false, submittedAnswer: "", onSubmit };
     const { rerender } = render(<MasteryQuestionCard {...props} grade={null} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("textbox")).toBeDisabled();
     rerender(<MasteryQuestionCard {...props} grade={null} rejectionKey="rejected-1" />);
@@ -234,8 +234,9 @@ describe("grouped mastery assessment", () => {
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />;
     const { rerender } = render(conversation([partial]));
-    expect(screen.getByRole("textbox")).toBeEnabled();
-    await user.type(screen.getByRole("textbox"), "Keep this after rejection");
+    const textbox = await screen.findByRole("textbox");
+    expect(textbox).toBeEnabled();
+    await user.type(textbox, "Keep this after rejection");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     const rejection = { ...event({ mastery_answer_rejected: { question_id: "group-1" } }),
       turn_id: "retry-turn", seq: 2 };
@@ -249,7 +250,7 @@ describe("grouped mastery assessment", () => {
     const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(<MasteryQuestionCard question={question()} grade={null} answered={false}
       submittedAnswer="" onSubmit={onSubmit} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Retained answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("textbox")).toHaveValue("Retained answer");
@@ -299,7 +300,7 @@ describe("grouped mastery assessment", () => {
       parentMessageId: null, capability: "mastery_path", events: [event({ mastery_question: group })] }]}
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Callback answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
@@ -346,7 +347,7 @@ describe("grouped mastery assessment", () => {
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />;
     const { rerender } = render(conversation([]));
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Preserved despite rejection");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
@@ -384,7 +385,7 @@ describe("grouped mastery assessment", () => {
       parentMessageId: null, capability: "tm_mastery", events: [event({ mastery_question: group })] }]}
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "New identity answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
