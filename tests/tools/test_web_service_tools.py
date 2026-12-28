@@ -143,8 +143,10 @@ def test_web_search_says_which_setting_is_missing(provider):
     for resolved, message in [
         (ResolvedSearchConfig("brave", "brave", missing_credentials=True), "api_key is required"),
         (
-            ResolvedSearchConfig("exa", "exa", unsupported_provider=True, deprecated_provider=True),
-            "removed or deprecated",
+            ResolvedSearchConfig(
+                "unknown-search-engine", "unknown-search-engine", unsupported_provider=True
+            ),
+            "Unknown search provider",
         ),
         (ResolvedSearchConfig("zzz", "zzz", unsupported_provider=True), "Unknown search provider"),
     ]:

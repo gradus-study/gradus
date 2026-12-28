@@ -167,7 +167,6 @@ async def test_web_search_reports_enabled_but_not_configured(
             provider="none",
             requested_provider="none",
             unsupported_provider=False,
-            deprecated_provider=False,
             missing_credentials=False,
         ),
     )
