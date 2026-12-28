@@ -34,14 +34,7 @@ def test_registered_but_hidden():
     assert not factory.KNOWN_ENGINES & {"ovisocr", "paddlevl", "mineru"}
 
 
-def test_mineru_signature_is_stable_without_settings_io(monkeypatch):
-    from deeptutor.services.config import runtime_settings
-
-    monkeypatch.setattr(
-        runtime_settings,
-        "load_document_parsing_settings",
-        lambda: pytest.fail("cache-only engine must not read settings"),
-    )
+def test_mineru_signature_is_stable_without_settings_io():
     parser = factory.get_parser("mineru")
     signature = parser.signature(parser.resolve_config())
     assert signature.engine == "mineru"

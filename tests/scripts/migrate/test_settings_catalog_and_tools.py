@@ -135,3 +135,39 @@ def test_symlinked_settings_are_refused(tmp_path, capsys):
     assert "symbolic link" in capsys.readouterr().err
     assert path.is_symlink()
     assert not list(tmp_path.rglob("*.bak"))
+
+
+def test_document_parsing_files_are_printed_backed_up_and_deleted(tmp_path, capsys):
+    settings = PathService(workspace_root=tmp_path).get_settings_dir()
+    settings.mkdir(parents=True)
+    current = settings / "document_parsing.json"
+    legacy = settings / "mineru.json"
+    current.write_text(
+        json.dumps(
+            {
+                "engine": "text_only",
+                "auto_ocr_fallback": True,
+                "visual_assets_referenced_blocks_only": False,
+                "engines": {"text_only": {"api_token": "not printed"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy.write_text(json.dumps({"engine": "mineru", "auto_ocr_fallback": False}), encoding="utf-8")
+    originals = {path: path.read_bytes() for path in (current, legacy)}
+    args = ["--data-root", str(tmp_path)]
+
+    assert main(args) == 0
+    output = capsys.readouterr().out
+    assert '"auto_ocr_fallback": true' in output
+    assert '"visual_assets_referenced_blocks_only": false' in output
+    assert "not printed" not in output
+    assert current.exists() and legacy.exists()
+    assert main([*args, "--apply"]) == 0
+    assert not current.exists() and not legacy.exists()
+    for path, original in originals.items():
+        assert path.with_name(f"{path.name}.before-settings-migration.bak").read_bytes() == original
+
+    capsys.readouterr()
+    assert main([*args, "--apply"]) == 0
+    assert capsys.readouterr().out == "0 files changed\n"
