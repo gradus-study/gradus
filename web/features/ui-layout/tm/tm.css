@@ -499,7 +499,7 @@
 /* "My learning" and a course's page. One scroller per page; the
    header row is the chat page's (its slots go up into the top bar on a wide
    screen). Text is 2 sizes (sm, xs) plus the course name; 2 weights. */
-.tm-page-scroll { height: 100%; min-height: 0; overflow-y: hidden; scrollbar-gutter: stable; background: var(--background); color: var(--foreground); }
+.tm-page-scroll { height: 100%; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; background: var(--background); color: var(--foreground); }
 .tm-page { width: 100%; max-width: 920px; margin: 0 auto; padding: 8px 24px 64px; font-size: var(--font-size-sm); }
 @media (max-width: 767.98px) {
   .tm-page { padding: 4px 16px 96px; }

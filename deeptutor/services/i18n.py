@@ -227,7 +227,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "model.not_found": "This model is not available. Please choose another model or contact an administrator.",
         "model.too_long": "The content is longer than the model can handle. Please shorten it, or start a new conversation and try again.",
         "model.filtered": "The content did not pass the model provider's review. Please change it and try again.",
-        "model.unavailable": "Something went wrong.",
+        "model.unavailable": "Unable to reach the model provider. Please retry.",
         "model.interrupted": "The model provider interrupted this response. Please retry.",
         "model.other": "The model provider returned an error. Please retry or choose another model. (Reference: {reference})",
         "tool.github_failed": "GitHub could not be read. Please check the repository or number, or try again later.",
