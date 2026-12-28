@@ -192,7 +192,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     const settled = settleSavedRows(key, event);
     const assistantMessageId = Number(meta?.assistant_message_id);
     // A stopped stream can differ from the saved answer when stopping and saving overlap.
-    if (status !== "completed" &&
+    if (status === "cancelled" &&
         meta?.assistant_message_id != null && Number.isFinite(assistantMessageId)) {
       const sessionId = sessionOf(key)?.sessionId;
       if (sessionId) {
