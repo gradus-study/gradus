@@ -28,18 +28,6 @@ class Settings(BaseSettings):
     # LLM retry configuration
     retry: LLMRetryConfig = Field(default_factory=LLMRetryConfig)
 
-    # Deprecated: use retry instead
-    @property
-    def llm_retry(self):
-        import warnings
-
-        warnings.warn(
-            "settings.llm_retry is deprecated, use settings.retry instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.retry
-
     model_config = SettingsConfigDict(
         env_prefix="LLM_",
         env_nested_delimiter="__",

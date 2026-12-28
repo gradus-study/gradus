@@ -21,7 +21,10 @@ def server_settings(admin_settings, monkeypatch):
     monkeypatch.setenv("DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES", "1")
     service = get_runtime_settings_service()
     service.save_system({"backend_port": 8123, "frontend_port": 3999})
-    service.save_auth({"enabled": True, "cookie_secure": True})
+    service.path_for("auth").write_text(
+        json.dumps({"cookie_secure": True}),
+        encoding="utf-8",
+    )
     return admin_settings / "system.json"
 
 

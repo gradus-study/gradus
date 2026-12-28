@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 from threading import RLock
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import yaml
 
@@ -95,35 +95,3 @@ class ConfigManager:
                         os.remove(tmp_path)
                     except OSError:
                         pass
-
-    def get_env_info(self) -> Dict[str, str]:
-        return {"model": self._runtime_key_values().get("LLM_MODEL", "")}
-
-    def validate_required_env(self, keys: List[str]) -> Dict[str, List[str]]:
-        values = self._runtime_key_values()
-        missing = [key for key in keys if not values.get(key)]
-        return {"missing": missing}
-
-    def _runtime_key_values(self) -> Dict[str, str]:
-        from deeptutor.services.config.model_catalog import ModelCatalogService
-        from deeptutor.services.config.runtime_settings import RuntimeSettingsService
-
-        settings_dir = get_runtime_settings_dir(self.project_root)
-        catalog_service = ModelCatalogService(settings_dir / "model_catalog.json")
-        catalog = catalog_service.load()
-        llm_profile = catalog_service.get_active_profile(catalog, "llm") or {}
-        llm_model = catalog_service.get_active_model(catalog, "llm") or {}
-        system = RuntimeSettingsService.get_instance(settings_dir).load_system()
-        return {
-            "BACKEND_PORT": str(system["backend_port"]),
-            "FRONTEND_PORT": str(system["frontend_port"]),
-            "LLM_BINDING": str(llm_profile.get("binding") or ""),
-            "LLM_MODEL": str(llm_model.get("model") or ""),
-            "LLM_API_KEY": str(llm_profile.get("api_key") or ""),
-            "LLM_HOST": str(llm_profile.get("base_url") or ""),
-        }
-
-    @classmethod
-    def reset_for_tests(cls) -> None:
-        with cls._lock:
-            cls._instance = None

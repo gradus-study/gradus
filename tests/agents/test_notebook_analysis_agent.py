@@ -196,9 +196,9 @@ async def test_history_analysis_failure_is_shown_as_retryable_failed_turn(
 ):
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
     from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-    from deeptutor.services.settings.interface_settings import replace_ui_settings
+    from deeptutor.services.settings.interface_settings import update_ui_settings
 
-    replace_ui_settings({"response_language": "en"})
+    update_ui_settings({"response_language": "en"})
     responses = iter(["plan", '{"selected_record_ids": []}', "Context."])
     calls = 0
 
