@@ -13,13 +13,13 @@ CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
 
 def request_body():
-    return json.loads((CONTRACTS / "examples/tm.turn_request.v6/request.minimal.json").read_text())
+    return json.loads((CONTRACTS / "examples/tm.turn_request.v7/request.minimal.json").read_text())
 
 
 def test_retired_metadata_is_dropped_and_style_card_address_is_rejected():
     body = request_body()
     body["metadata"] = {"mastery_tier": "high", "explanation_prefs": {"secret": "old"}}
-    document = json.loads((CONTRACTS / "tm.turn_request.v6.json").read_text())
+    document = json.loads((CONTRACTS / "tm.turn_request.v7.json").read_text())
     schema = {**document, "$ref": "#/$defs/TurnRequest"}
     Draft202012Validator(schema).validate(body)
     parsed = TurnRequest.model_validate(body)

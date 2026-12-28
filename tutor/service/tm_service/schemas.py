@@ -22,7 +22,7 @@ class ChatMessage(BaseModel):
     content: Content
 
 
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v6"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v7"
 
 #: Length caps count code points.
 STYLE_DESCRIPTION_MAX = 400
@@ -107,8 +107,8 @@ class EarlierTurn(BaseModel):
 
 
 class TurnRequest(BaseModel):
-    # Contract version: only ``tm.turn_request.v6`` is accepted (HTTP 422 otherwise); older versions are removed.
-    schema_version: Literal["tm.turn_request.v6"]
+    # Contract version: only ``tm.turn_request.v7`` is accepted (HTTP 422 otherwise); older versions are removed.
+    schema_version: Literal["tm.turn_request.v7"]
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: UserIdentity

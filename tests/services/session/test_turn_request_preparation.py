@@ -127,7 +127,6 @@ async def test_an_ordinary_turn_that_names_a_course_path_remembers_it_and_its_mo
 async def test_every_kind_of_source_reaches_the_turn(runtime: RecordingRuntime) -> None:
     request = await runtime.send(
         knowledge_bases=["admin:kb:algebra", "user:kb:notes"],
-        book_references=[{"book_id": "book-1", "page_ids": ["p3", "p4"]}],
         history_references=["earlier"],
         question_notebook_references=[7],
         attachments=[
@@ -137,7 +136,6 @@ async def test_every_kind_of_source_reaches_the_turn(runtime: RecordingRuntime) 
         ],
     )
     assert request["knowledge_bases"] == ["admin:kb:algebra", "user:kb:notes"]
-    assert request["book_references"] == [{"book_id": "book-1", "page_ids": ["p3", "p4"]}]
     assert request["history_references"] == ["earlier"]
     assert request["question_notebook_references"] == [7]
     file, quote = request["attachments"]  # A file named twice is one file.
@@ -191,7 +189,6 @@ async def test_what_is_chosen_while_answering_again_wins_over_the_conversation(
     kept = {
         "skills": ["old"],
         "mcp": ["old"],
-        "book_references": [{"book_id": "old", "page_ids": []}],
         "mastery_path_id": "path-1",
         "mastery_session_mode": "study",
     }
@@ -200,7 +197,6 @@ async def test_what_is_chosen_while_answering_again_wins_over_the_conversation(
     chosen: dict[str, Any] = {
         "skills": ["new"],
         "mcp": [],
-        "book_references": [],
         "history_references": ["earlier"],
         "mastery_path_id": "",
         "mastery_session_mode": "review",
@@ -214,13 +210,12 @@ async def test_a_resend_repeats_whether_the_question_could_change_its_mode(
     runtime: RecordingRuntime, resent: bool, routed: bool | None
 ) -> None:
     sid = (await runtime.send())["session_id"]
-    snapshot = {"autoRoute": False, "bookReferences": [{"book_id": "old", "page_ids": ["p1"]}]}
+    snapshot = {"autoRoute": False}
     await runtime.store.add_message(sid, "user", "讲讲", metadata={"request_snapshot": snapshot})
     again = await runtime.finish(
         await runtime.regenerate_last_turn(sid, {"replay_snapshot": resent})
     )
     assert again.get("auto_route") is routed
-    assert again["book_references"] == [{"book_id": "old", "page_ids": ["p1"]}]
 
 
 @pytest.mark.parametrize("resent", [True, False])

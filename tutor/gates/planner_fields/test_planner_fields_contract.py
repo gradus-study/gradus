@@ -20,7 +20,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT.parent / "contracts"
 BLUEPRINT = CONTRACTS / "tm.blueprint.v2.json"
-TURN_V6 = CONTRACTS / "tm.turn_request.v6.json"
+TURN_V6 = CONTRACTS / "tm.turn_request.v7.json"
 TURN_V1 = CONTRACTS / "tm.turn_request.v1.json"
 SNAP_V3 = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
 SNAP_EXAMPLE = CONTRACTS / "examples" / "deeptutor.mastery_snapshot.v3" / "snapshot.mid_course.json"
@@ -100,7 +100,7 @@ def snapshot_v3(*, recent: int = 1, prerequisites: Any = None) -> dict:
 
 def v6_body(case: Any, *, deeptutor: Any = None, style_card: Any = None) -> dict:
     body = case._request(deeptutor=deeptutor)
-    body["schema_version"] = "tm.turn_request.v6"
+    body["schema_version"] = "tm.turn_request.v7"
     body["style_card"] = copy.deepcopy(EMPTY_CARD if style_card is None else style_card)
     return body
 
@@ -454,7 +454,7 @@ def test_v1_schemas_removed():
     assert not (CONTRACTS / "examples" / "tm.turn_request.v4").exists(), "v4 examples must be removed"
     assert not (CONTRACTS / "tm.turn_request.v5.json").exists(), "tm.turn_request.v5 must be removed"
     assert not (CONTRACTS / "examples" / "tm.turn_request.v5").exists(), "v5 examples must be removed"
-    assert TURN_V6.is_file(), "tm.turn_request.v6 must exist"
+    assert TURN_V6.is_file(), "tm.turn_request.v7 must exist"
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "export_contracts.py"), "--check"],
                           cwd=str(ROOT), capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -468,7 +468,7 @@ def test_contract_examples_validate():
         doc = json.loads(path.read_text(encoding="utf-8"))
         assert not schema_errors(BLUEPRINT, "blueprint", doc), path.name
 
-    turn_dir = CONTRACTS / "examples" / "tm.turn_request.v6"
+    turn_dir = CONTRACTS / "examples" / "tm.turn_request.v7"
     turns = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(turn_dir.glob("*.json"))]
     for doc in turns:
         assert not schema_errors(TURN_V6, "request", doc), doc.get("turn_id")
