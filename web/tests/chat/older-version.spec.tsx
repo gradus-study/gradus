@@ -30,6 +30,8 @@ vi.mock("next/navigation", async (importOriginal) => ({
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 
+afterEach(() => vi.useRealTimers());
+
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
 type Json = Record<string, unknown>;
@@ -185,6 +187,7 @@ it("does not send what the student has taken back meanwhile", async () => {
   const { input, write } = await backInOldVersion();
   await write("Go on");
   await screen.findByText(stopping);
+  // eslint-disable-next-line no-restricted-syntax -- The test must cross the 600 ms send/withdraw race; a real timer is required before the withdrawal can take effect.
   await new Promise((resolve) => setTimeout(resolve, 600));
   fireEvent.click(screen.getByText("Don't send yet", { selector: "[role=status] button" }));
   await confirmStop();

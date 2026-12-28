@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChatStateAdapterProvider,
@@ -12,6 +12,8 @@ import { initI18n } from "@/i18n/init";
 import { recordToasts } from "./helpers/toasts";
 
 initI18n("en");
+// eslint-disable-next-line no-restricted-properties -- The mock delivers these events on real zero-delay timers, and the client rejects events whose timestamps predate its real clock.
+const eventTimestamp = () => Date.now() / 1000;
 
 const transport = vi.hoisted(() => {
   type MockEvent = Record<string, unknown>;
@@ -64,7 +66,7 @@ const transport = vi.hoisted(() => {
           },
           turn_id: "turn-1273",
           seq: 1,
-          timestamp: Date.now() / 1000,
+          timestamp: eventTimestamp(),
         });
       }, 0);
       window.setTimeout(() => {
@@ -76,7 +78,7 @@ const transport = vi.hoisted(() => {
           metadata: { status: "completed" },
           turn_id: "turn-1273",
           seq: 2,
-          timestamp: Date.now() / 1000,
+          timestamp: eventTimestamp(),
         });
       }, 0);
     }
@@ -93,6 +95,10 @@ const transport = vi.hoisted(() => {
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
+
+afterEach(() => {
+  transport.MockUnifiedTurnClient.silent = false;
+});
 
 function Harness() {
   const chat = useChatStateAdapter();
