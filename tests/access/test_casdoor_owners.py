@@ -16,7 +16,7 @@ from deeptutor.access import entry, tools
 from deeptutor.access.account import Principal, account_context
 from deeptutor.access.casdoor_backend import CasdoorBackend
 from deeptutor.access.casdoor_client import Denied
-from deeptutor.access.casdoor_resources import listing_candidates, resolve
+from deeptutor.access.casdoor_resources import child, listing_candidates, resolve
 from deeptutor.access.casdoor_translation import Permission, encode
 from deeptutor.access.entry import Action, Forbidden, Resource, ResourceType
 from deeptutor.services.mcp.config import load_mcp_config, mcp_config_path
@@ -564,6 +564,21 @@ def test_reserved_shared_mcp_owner_never_bypasses_policy(mcp_servers):
         listing_candidates(principal, ResourceType.mcp_tool)
     with pytest.raises(Denied, match="owner_scope"):
         resolve(principal, Action.use, Resource(ResourceType.mcp_tool, "mcp_demo_read"))
+
+
+def test_resource_names_reject_slashes_and_redirected_storage(tmp_path: Path) -> None:
+    root = tmp_path / "libraries"
+    root.mkdir()
+
+    for name in ("数学/物理", "../outside", "first/../second", "first//second", "first\\second"):
+        with pytest.raises(Denied, match="resource_id"):
+            child(root, name)
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "redirect").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(Denied, match="owner_scope"):
+        child(root, "redirect")
 
 
 def test_knowledge_candidates_expose_only_listing_fields(owner_files):
