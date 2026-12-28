@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sqlite3
+import threading
 import time
 
 from pydantic import ValidationError
@@ -105,7 +106,7 @@ class TestSaveLoad:
 
     def test_repetition_state_roundtrip(self, store):
         lp = LearningProgress(book_id="book1")
-        state = RepetitionState(interval_index=2, next_review_at=time.time() + 86400)
+        state = RepetitionState(interval_index=2, next_review_at=1_700_000_000.0 + 86400)
         lp.repetition_states["kp1"] = state
         store.save(lp)
         loaded = store.load("book1")
@@ -126,13 +127,13 @@ class TestSaveLoad:
         )
         lp.repetition_states["kp1"] = RepetitionState(
             interval_index=1,
-            next_review_at=time.time() + 86400,
+            next_review_at=1_700_000_000.0 + 86400,
             stability=4.0,
             retrievability=0.8,
             desired_retention=0.9,
             review_count=2,
             lapse_count=1,
-            last_review_at=time.time(),
+            last_review_at=1_700_000_000.0,
         )
         store.save(lp)
         loaded = store.load("book1")
@@ -426,7 +427,6 @@ class TestSaveLoad:
     def test_updated_at_auto_updates(self, store):
         lp = LearningProgress(book_id="book1")
         old_updated = lp.updated_at
-        time.sleep(0.01)
         store.save(lp)
         loaded = store.load("book1")
         assert loaded.updated_at >= old_updated
@@ -469,11 +469,21 @@ class TestSaveLoad:
 
     def test_transaction_serializes_concurrent_mutations(self, store):
         store.save(LearningProgress(book_id="book1"))
+        entered_a = threading.Event()
+        entered_b = threading.Event()
 
         def update(key: str) -> None:
+            if key == "kp-b":
+                assert entered_a.wait(timeout=5)
+
             def mutate(tx):
+                if key == "kp-a":
+                    entered_a.set()
+                    # A serialized writer cannot enter until this transaction commits.
+                    entered_b.wait(timeout=0.2)
+                else:
+                    entered_b.set()
                 tx.progress.mastery_levels[key] = 0.5
-                time.sleep(0.02)
                 tx.touch()
                 tx.emit("mastery.changed", {"knowledge_point_id": key})
 

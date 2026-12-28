@@ -4,6 +4,8 @@
 import asyncio
 from io import BytesIO
 import os
+import threading
+from types import SimpleNamespace
 
 import pikepdf
 import pytest
@@ -106,23 +108,31 @@ async def test_without_a_fitting_version_the_file_is_sent_as_it_is(http, raw):
 
 async def test_an_index_finished_later_does_not_change_the_open_file(http, raw, monkeypatch):
     go = asyncio.Event()
+    finished = threading.Event()
     run = opening_index.run_in_isolated_process
+    store = opening_index._store
 
     async def slow(*args, **options):
         await go.wait()
         return await run(*args, **options)
 
+    def stored(*args):
+        store(*args)
+        finished.set()
+
+    async def no_wait(tasks, *, timeout):
+        return set(), set(tasks)
+
     monkeypatch.setattr(opening_index, "run_in_isolated_process", slow)
-    monkeypatch.setattr("deeptutor.api.routers.knowledge.OPENING_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(opening_index, "_store", stored)
+    monkeypatch.setattr(
+        opening_index, "asyncio", SimpleNamespace(**{**vars(asyncio), "wait": no_wait})
+    )
     early = await part(http, "latest", "0-0")
     assert "x-opening-index" not in early.headers
     go.set()
-    for _ in range(200):
-        if "x-opening-index" in (await part(http, "latest", "0-0")).headers:
-            break
-        await asyncio.sleep(0.02)
-    else:
-        pytest.fail("The index was not built")
+    assert await asyncio.to_thread(finished.wait, 10)
+    assert "x-opening-index" in (await part(http, "latest", "0-0")).headers
     # That reader has the plain address.
     plain = await http.get(BOOK, headers={"Range": "bytes=0-0"})
     assert plain.headers["content-range"] == f"bytes 0-0/{len(LARGE)}"

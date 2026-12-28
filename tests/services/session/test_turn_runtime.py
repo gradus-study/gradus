@@ -290,6 +290,47 @@ async def test_cards_and_tool_rows_are_stored_with_their_place_in_the_answer(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool_position", [25, 26, 50])
+async def test_tool_rows_keep_the_live_answer_offset_at_persistence_threshold(
+    tmp_path, tool_position: int
+) -> None:
+    """The 25th pending event is written to the store while it is being published."""
+    # The turn publishes one event of its own before the first answer chunk.
+    before = [f"chunk-{index}" for index in range(tool_position - 2)]
+    events = [StreamEvent(type=StreamEventType.CONTENT, content=chunk) for chunk in before]
+    events.extend(
+        [
+            StreamEvent(
+                type=StreamEventType.TOOL_CALL,
+                content="lookup",
+                metadata={"call_id": "c1"},
+            ),
+            StreamEvent(type=StreamEventType.CONTENT, content="after"),
+        ]
+    )
+    # A turn left waiting longer than 0.25 s has its pending events written by
+    # the background flush instead, which hides the threshold. The first turn in
+    # a process pays for imports, so it does not count.
+    await _answered_by(
+        new_store(tmp_path / "warm-up.db"),
+        [StreamEvent(type=StreamEventType.CONTENT, content="warm-up")],
+    )
+    store = new_store(tmp_path / f"threshold-{tool_position}.db")
+
+    live, saved, turn_id = await _answered_by(store, events)
+
+    live_tool = next(event for event in live if event["type"] == "tool_call")
+    assert live.index(live_tool) == tool_position - 1
+    persisted_tool = next(
+        event for event in await store.get_turn_events(turn_id) if event["type"] == "tool_call"
+    )
+    expected_offset = len("".join(before))
+    assert live_tool["metadata"]["assistant_content_offset"] == expected_offset
+    assert persisted_tool["metadata"]["assistant_content_offset"] == expected_offset
+    assert saved["content"] == "".join(before) + "after"
+
+
+@pytest.mark.asyncio
 async def test_plain_progress_is_stored_without_a_place_in_the_answer(tmp_path) -> None:
     store = new_store(tmp_path / "progress.db")
     _, _, turn_id = await _answered_by(

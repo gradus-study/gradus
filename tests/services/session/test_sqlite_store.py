@@ -135,7 +135,7 @@ def test_sqlite_store_migrates_legacy_chat_history_db(tmp_path: Path) -> None:
 
 def test_store_migrates_legacy_notebook_review_columns(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy-notebook.db"
-    now = time.time()
+    now = 1_700_000_000.0
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             """

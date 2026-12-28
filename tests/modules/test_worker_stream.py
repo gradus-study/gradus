@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from deeptutor.plugins.runtime import _WorkerClient
+from tests._support.timing import eventually
 
 
 def worker(tmp_path, source):
@@ -91,10 +92,7 @@ time.sleep(60)
 """,
     )
     task = asyncio.create_task(client.request_async("run_capability", {}))
-    async with asyncio.timeout(5):
-        # The file is there a moment before the number is in it.
-        while not (ready.exists() and ready.read_text()):
-            await asyncio.sleep(0.01)
+    await eventually(lambda: ready.exists() and bool(ready.read_text()))
     pid = int(ready.read_text())
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

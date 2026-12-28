@@ -2,7 +2,7 @@
 
 from contextlib import closing
 import sqlite3
-import time
+from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI, WebSocket
 from fastapi.responses import StreamingResponse
@@ -19,10 +19,13 @@ from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services import auth
 
 ORIGIN = "https://app.example"
+NOW = 4_100_000_000
 
 
 @pytest.fixture
 def account(make_user, monkeypatch):
+    monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: NOW))
+    monkeypatch.setattr(sessions, "time", SimpleNamespace(time=lambda: NOW))
     monkeypatch.setenv("CORS_ORIGIN", ORIGIN)
     monkeypatch.setenv("CORS_ORIGINS", "")
     return make_user("session-user", username="alice")
@@ -98,17 +101,17 @@ def test_fixed_expiry_and_session_expiry(account, monkeypatch):
     token = auth.issue_session(account.id)
     claims = _claims(token)
     assert claims["exp"] - claims["iat"] == 60
-    monkeypatch.setattr(auth.time, "time", lambda: claims["exp"] - 1)
+    monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: claims["exp"] - 1))
     assert auth.decode_token(token) is not None
     assert _claims(token)["exp"] == claims["exp"]
-    monkeypatch.setattr(auth.time, "time", lambda: claims["exp"])
+    monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: claims["exp"]))
     assert auth.decode_token(token) is None
 
 
 def test_session_state_expiry_and_missing_state_deny(account):
     token = auth.issue_session(account.id)
     with closing(sqlite3.connect(_db())) as conn, conn:
-        conn.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
+        conn.execute("UPDATE sessions SET expires_at = ?", (1,))
     assert auth.decode_token(token) is None
     with closing(sqlite3.connect(_db())) as conn, conn:
         conn.execute("DELETE FROM sessions")
@@ -142,8 +145,8 @@ def test_old_or_malformed_claims_denied_even_with_session_row(account, monkeypat
     sessions.register_session(
         token,
         user_id=account.id,
-        created_at=int(time.time()),
-        expires_at=int(time.time()) + 3600,
+        created_at=NOW,
+        expires_at=NOW + auth.session_ttl_seconds(),
     )
     assert auth.decode_token(token) is None
 

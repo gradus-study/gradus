@@ -718,61 +718,6 @@ class KnowledgeBaseManager:
 
         logger.info(f"Auto-registered KB '{name}' to kb_config.json")
 
-    def register_knowledge_base(self, name: str, description: str = "", set_default: bool = False):
-        """Register a knowledge base"""
-        name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
-        kb_dir = self.base_dir / name
-        if not kb_dir.exists():
-            raise ValueError(f"Knowledge base directory does not exist: {kb_dir}")
-
-        # Reload first so a flag written by another writer (the student-visibility
-        # toggle goes through the config service) is seen before the rebuild.
-        self.config = self._load_config()
-        if "knowledge_bases" not in self.config:
-            self.config["knowledge_bases"] = {}
-
-        entry: dict[str, Any] = {"path": name, "description": description}
-        # A re-registered library keeps its admin-set student visibility;
-        # rebuilding the entry wholesale must not silently re-share a hidden one.
-        previous = self.config["knowledge_bases"].get(name) or {}
-        if "visible_to_students" in previous:
-            entry["visible_to_students"] = previous["visible_to_students"]
-        self.config["knowledge_bases"][name] = entry
-
-        # Only set default if explicitly requested
-        if set_default:
-            self.set_default(name)
-
-        self._save_config()
-
-    def register_connected_entry(self, name: str, entry: dict) -> bool:
-        """Adopt an already-built connected-KB entry under this manager.
-
-        Every other ``register_*`` method builds a pointer entry from user
-        input. This one takes an entry that already exists elsewhere: a
-        connected KB has no ``<kb>/`` tree under ``base_dir``, so handing one
-        to a partner workspace means copying its ``kb_config.json`` row rather
-        than the folder that provisioning copies for an indexed KB.
-
-        Returns ``False`` when the name is already registered here, leaving
-        the existing entry untouched, so callers can provision idempotently.
-        """
-        name = (name or "").strip()
-        if not name:
-            raise ValueError("Knowledge base name is required.")
-        if not is_connected_kb(entry):
-            raise ValueError(f"Not a connected knowledge base entry: {name}")
-        _assert_move_id_available(self.base_dir, name)
-
-        self.config = self._load_config()
-        knowledge_bases = self.config.setdefault("knowledge_bases", {})
-        if name in knowledge_bases:
-            return False
-        knowledge_bases[name] = dict(entry)
-        self._save_config()
-        return True
-
     def register_obsidian_vault(self, name: str, vault_path: str, description: str = "") -> dict:
         """Register a connected Obsidian vault as a pointer-type KB.
 

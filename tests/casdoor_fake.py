@@ -29,7 +29,10 @@ def _published_libraries(root):
     Casdoor keeps answering when a catalog holds an entry that the server refuses.
     """
     catalog = root / "kb_config.json"
-    config = json.loads(catalog.read_text(encoding="utf-8")) if catalog.is_file() else {}
+    try:
+        config = json.loads(catalog.read_text(encoding="utf-8")) if catalog.is_file() else {}
+    except (OSError, ValueError):
+        config = {}
     rows = {
         name: entry
         for name, entry in config.get("knowledge_bases", {}).items()

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from datetime import datetime, timedelta
 
 from deeptutor.api.utils.task_id_manager import TaskIDManager
@@ -15,7 +16,7 @@ def test_generate_prunes_expired_completed_tasks() -> None:
     old_id = manager.generate_task_id("kb", "old")
     manager.update_task_status(old_id, "completed")
     manager._task_metadata[old_id]["finished_at"] = (
-        datetime.now() - timedelta(hours=25)
+        datetime(2020, 1, 2) - timedelta(hours=25)
     ).isoformat()
 
     manager.generate_task_id("kb", "new")
