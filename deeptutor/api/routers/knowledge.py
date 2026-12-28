@@ -46,7 +46,7 @@ from deeptutor.access.account import (
     set_current_user,
 )
 from deeptutor.access.casdoor_client import Denied, is_undecided
-from deeptutor.access.entry import require_create_library
+from deeptutor.access.entry import Busy, require_create_library
 from deeptutor.access.knowledge import (
     assert_writable,
     current_kb_base_dir,
@@ -99,6 +99,7 @@ from deeptutor.knowledge.unfinished import (
 from deeptutor.logging import PROCESS_LOG_PRIVATE_ATTR
 from deeptutor.services.config import PROJECT_ROOT
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
+from deeptutor.services.i18n import t
 from deeptutor.services.kb_visibility import KbRecordView, KnowledgeTaskScope
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.doc_weights import kb_config_entry
@@ -261,6 +262,10 @@ class LibraryAccessPayload(BaseModel):
 async def _require_library_creation() -> None:
     try:
         await asyncio.to_thread(require_create_library, current_principal())
+    except Busy as exc:
+        raise HTTPException(
+            status_code=503, detail=t("api.access_busy"), headers={"Retry-After": "1"}
+        ) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Library creation is not permitted") from exc
 
