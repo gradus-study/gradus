@@ -793,10 +793,6 @@ class LearningService:
         with self._store.transaction(book_id, create=True) as tx:
             return tx.progress
 
-    def init_modules(self, progress: LearningProgress, modules: list[LearningModule]) -> None:
-        """Initialize the runnable module set (replace semantics)."""
-        self.replace_modules(progress, modules)
-
     @staticmethod
     def _resolve_final_relations(
         applied: list[LearningModule],
@@ -902,10 +898,6 @@ class LearningService:
             for kp in mod.knowledge_points:
                 progress.knowledge_types[kp.id] = kp.type
 
-    def advance_stage(self, progress: LearningProgress, next_stage: LearningStage) -> None:
-        progress.current_stage = next_stage
-        progress.updated_at = time.time()
-
     def navigate_objective(
         self,
         book_id: str,
@@ -928,31 +920,6 @@ class LearningService:
 
         progress, _ = self._store.mutate(book_id, navigate)
         return progress
-
-    def switch_module(
-        self,
-        progress: LearningProgress,
-        module_id: str,
-        *,
-        session_id: str = "",
-        turn_id: str = "",
-    ) -> bool:
-        """Select a module's first point through a navigation fact on the current turn."""
-        module = next((m for m in progress.modules if m.id == module_id), None)
-        if module is None or not module.knowledge_points:
-            return False
-        updated = self.navigate_objective(
-            progress.book_id,
-            module.knowledge_points[0].id,
-            session_id=session_id,
-            turn_id=turn_id,
-        )
-        progress._point_records = updated._point_records
-        progress.version = updated.version
-        from deeptutor.learning.turn_focus import TurnFocusProjection
-
-        TurnFocusProjection.project_cursor(progress)
-        return True
 
     def record_quiz_attempt(self, progress: LearningProgress, attempt: QuizAttempt) -> None:
         if not attempt.is_correct and attempt.error_type is not None:

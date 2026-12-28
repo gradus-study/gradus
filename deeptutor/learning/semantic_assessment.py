@@ -203,10 +203,6 @@ def exact_with_reason(question, answer):
     return None, decision.reason or "parse_error"
 
 
-def exact_verdict(question, answer):
-    return exact_with_reason(question, answer)[0]
-
-
 async def exact_with_reason_async(question, answer):
     """``exact_with_reason`` off the event loop: the fill-in check may fork and wait up to its timeout."""
     return await asyncio.to_thread(exact_with_reason, question, answer)
