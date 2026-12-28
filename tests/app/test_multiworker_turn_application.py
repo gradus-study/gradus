@@ -17,6 +17,7 @@ from deeptutor.services.session.turns import executor
 from deeptutor.services.workspace.activity import data_activity
 from tests._support.chat import model_catalog
 from tests._support.model_server import serve_models
+from tests._support.timing import HeldAsyncioTimers
 from tests.services.workspace.test_data_scope import account as account
 
 # Each test owns its maintenance-lock database as well as its session database.
@@ -596,18 +597,21 @@ _EXECUTOR = "deeptutor.services.session.turns.executor"
 
 def _hold_answer(monkeypatch, store):
     """Keep the store busy with the answer; returns when it started and what lets it go on."""
-    started, go_on = asyncio.Event(), asyncio.Event()
+    started, go_on, saved = asyncio.Event(), asyncio.Event(), asyncio.Event()
     add_message = store.add_message
 
     async def held(*args, **kwargs):
         if kwargs.get("role") == "assistant":
             started.set()
             await go_on.wait()
-        return await add_message(*args, **kwargs)
+        result = await add_message(*args, **kwargs)
+        if kwargs.get("role") == "assistant":
+            saved.set()
+        return result
 
     # A database that is slow at exactly this write.
     monkeypatch.setattr(store, "add_message", held)
-    return started, go_on
+    return started, go_on, saved
 
 
 @pytest.mark.asyncio
@@ -660,59 +664,154 @@ async def test_a_turn_that_lost_its_lease_writes_nothing_more(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
-async def test_an_answer_that_is_slow_to_store_is_not_stored_again(
-    monkeypatch, two_workers, ends
+@pytest.mark.parametrize(
+    "moment",
+    ["before_save", "during_save_within_grace", "during_save_after_grace", "after_save"],
+)
+async def test_stopping_reports_the_message_actually_stored(
+    monkeypatch, two_workers, moment
 ) -> None:
-    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.05)
-    finish, gave_up = executor._finish_despite_cancellation, asyncio.Event()
+    started, go_on, saved = (
+        _hold_answer(monkeypatch, two_workers.runtime.store)
+        if moment != "before_save"
+        else (asyncio.Event(), asyncio.Event(), asyncio.Event())
+    )
+    model_ready, model_release = asyncio.Event(), asyncio.Event()
+    linked, allow_link = asyncio.Event(), asyncio.Event()
+    loop_clock = [asyncio.get_running_loop().time()]
+    two_workers.runtime._clock = lambda: loop_clock[0]
+    timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_GRACE_SECONDS)
+    cancel_timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_CANCEL_INTERVAL_SECONDS)
 
-    async def observed(*args):
-        try:
-            await finish(*args)
-        finally:
-            # From here on the turn only waits for the row; no slow machine may run out of that time.
-            monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 30)
-            gave_up.set()
+    class Engine(_AnswerEngine):
+        async def execute(self, context):
+            async for event in super().execute(context):
+                yield event
+            model_ready.set()
+            await model_release.wait()
 
-    # Only watched: the test needs the moment when waiting is given up.
-    monkeypatch.setattr(f"{_EXECUTOR}._finish_despite_cancellation", observed)
-    started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
+    monkeypatch.setattr(two_workers.runtime, "turn_engine", Engine())
+    if moment == "after_save":
+        link = two_workers.runtime.store.link_turn_message
+
+        async def held_link(*args, **kwargs):
+            linked.set()
+            await allow_link.wait()
+            return await link(*args, **kwargs)
+
+        monkeypatch.setattr(two_workers.runtime.store, "link_turn_message", held_link)
     session, turn = await two_workers.a.start_turn(_payload())
-    await asyncio.wait_for(started.wait(), timeout=3)
-    interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
-    await asyncio.wait_for(gave_up.wait(), timeout=3)
-    go_on.set()
-    await asyncio.wait_for(interruption, timeout=3)
+    received, subscriber = _collect(two_workers.b, turn["id"])
+    try:
+        await asyncio.wait_for(model_ready.wait(), timeout=30)
+        if moment != "before_save":
+            model_release.set()
+            await asyncio.wait_for(started.wait(), timeout=30)
+            if moment == "after_save":
+                go_on.set()
+        if moment == "after_save":
+            await asyncio.wait_for(linked.wait(), timeout=30)
+            interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], "cancelled"))
+            allow_link.set()
+        elif moment.startswith("during_save"):
+            interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], "cancelled"))
+            timer = await timers.next()
+            loop_clock[0] += executor._FINISH_GRACE_SECONDS
+            timers.fire(timer)
+            cancel_timer = await cancel_timers.next()
+            cancel_timers.fire(cancel_timer)
+            timer = await timers.next()
+            if moment == "during_save_within_grace":
+                go_on.set()
+                await asyncio.wait_for(saved.wait(), timeout=30)
+            else:
+                loop_clock[0] += executor._FINISH_GRACE_SECONDS
+                timers.fire(timer)
+        else:
+            interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], "cancelled"))
+
+        await asyncio.wait_for(interruption, timeout=3)
+        if moment == "during_save_after_grace":
+            done_event = next(event for event in received if event["type"] == "done")
+            assert done_event["metadata"]["assistant_message_pending"] is True
+            assert "assistant_message_id" not in done_event["metadata"]
+            go_on.set()
+            await asyncio.wait_for(saved.wait(), timeout=30)
+        await asyncio.wait_for(subscriber, timeout=30)
+    finally:
+        model_release.set()
+        go_on.set()
+        allow_link.set()
 
     messages, stored, events = await _stored(two_workers, session["id"], turn["id"])
     assert [row["role"] for row in messages] == ["user", "assistant"]
-    assert stored["status"] == ("failed" if ends == "shutdown" else "cancelled")
-    assert [event["type"] for event in events][-2:] == ["error", "done"]
-    assert events[-1]["metadata"]["assistant_message_id"] == messages[-1]["id"]
+    assert [row["content"] for row in messages] == ["hello", "An answer."]
+    assert stored["status"] == ("completed" if moment == "after_save" else "cancelled")
+    done_event = next(event for event in reversed(events) if event["type"] == "done")
+    received_done = next(event for event in reversed(received) if event["type"] == "done")
+    if moment == "during_save_after_grace":
+        saved_event = next(
+            event
+            for event in received
+            if event["type"] == "session_meta"
+            and event["metadata"].get("assistant_message_id") is not None
+        )
+        assert saved_event["metadata"]["assistant_message_id"] == messages[-1]["id"]
+        stored_saved_event = next(
+            event
+            for event in events
+            if event["type"] == "session_meta"
+            and event["metadata"].get("assistant_message_id") is not None
+        )
+        assert stored_saved_event["metadata"]["assistant_message_id"] == messages[-1]["id"]
+        assert done_event["metadata"]["assistant_message_pending"] is True
+        assert "assistant_message_id" not in done_event["metadata"]
+        assert received_done["metadata"]["assistant_message_pending"] is True
+    else:
+        assert done_event["metadata"]["assistant_message_id"] == messages[-1]["id"]
+        assert received_done["metadata"]["assistant_message_id"] == messages[-1]["id"]
 
 
 @pytest.mark.asyncio
-async def test_an_answer_stored_after_its_turn_ended_is_there_once(
-    monkeypatch, two_workers, caplog
-) -> None:
-    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.1)
-    started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
+async def test_stopping_finishes_when_the_assistant_save_never_completes(monkeypatch, two_workers) -> None:
+    started, go_on, _saved = _hold_answer(monkeypatch, two_workers.runtime.store)
+    loop_clock = [asyncio.get_running_loop().time()]
+    two_workers.runtime._clock = lambda: loop_clock[0]
+    timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_GRACE_SECONDS)
+    cancel_timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_CANCEL_INTERVAL_SECONDS)
     session, turn = await two_workers.a.start_turn(_payload())
-    await asyncio.wait_for(started.wait(), timeout=3)
-    await asyncio.wait_for(_interrupt(two_workers, turn["id"], "cancelled"), timeout=3)
-    messages, stored, _events = await _stored(two_workers, session["id"], turn["id"])
-    assert [row["role"] for row in messages] == ["user"]
-    assert stored["status"] == "cancelled"
-    assert "not storing it again" in caplog.text
+    received, subscriber = _collect(two_workers.b, turn["id"])
+    try:
+        await asyncio.wait_for(started.wait(), timeout=30)
+        interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], "cancelled"))
+        timer = await timers.next()
+        loop_clock[0] += executor._FINISH_GRACE_SECONDS
+        timers.fire(timer)
+        cancel_timer = await cancel_timers.next()
+        cancel_timers.fire(cancel_timer)
+        timer = await timers.next()
+        loop_clock[0] += executor._FINISH_GRACE_SECONDS
+        timers.fire(timer)
+        await asyncio.wait_for(interruption, timeout=3)
+        done_event = next(event for event in received if event["type"] == "done")
+        assert done_event["metadata"]["status"] == "cancelled"
+        assert done_event["metadata"]["assistant_message_pending"] is True
+        timer = await timers.next()
+        assert await two_workers.coordinator.is_tail_open(turn["id"])
+        closing = asyncio.create_task(two_workers.runtime.close())
+        await asyncio.sleep(0)
+        loop_clock[0] += executor._FINISH_GRACE_SECONDS
+        timers.fire(timer)
+        await asyncio.wait_for(closing, timeout=3)
+        assert not await two_workers.coordinator.is_tail_open(turn["id"])
+    finally:
+        go_on.set()
+        subscriber.cancel()
+        await asyncio.gather(subscriber, return_exceptions=True)
 
-    go_on.set()
-    for _ in range(100):
-        messages, _turn, _events = await _stored(two_workers, session["id"], turn["id"])
-        if len(messages) > 1:
-            break
-        await asyncio.sleep(0.01)
+    messages, stored, _events = await _stored(two_workers, session["id"], turn["id"])
     assert [row["role"] for row in messages] == ["user", "assistant"]
+    assert stored["status"] == "cancelled"
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,11 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
     events = []
     ready = asyncio.Event()
     execution = SimpleNamespace(
-        task=None, subscribers=[], shutdown_requested=False, cleanup_task=None
+        task=None,
+        subscribers=[],
+        shutdown_requested=False,
+        cleanup_task=None,
+        late_save_task=None,
     )
 
     async def run_turn():

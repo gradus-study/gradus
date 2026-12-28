@@ -96,7 +96,10 @@ def _mastery_mode_after_turn(context: Any) -> str:
 
 
 async def _finish_despite_cancellation(
-    execution: _TurnExecution, work: Coroutine[Any, Any, None]
+    execution: _TurnExecution,
+    work: Coroutine[Any, Any, None],
+    *,
+    clock: Callable[[], float] | None = None,
 ) -> None:
     """Await ``work``; a cancellation that arrives meanwhile is raised after it.
 
@@ -104,7 +107,7 @@ async def _finish_despite_cancellation(
     cannot hold up a shutdown. A turn that lost its lease may not write any
     more: its work is cancelled at once.
     """
-    clock = asyncio.get_running_loop().time
+    clock = clock or asyncio.get_running_loop().time
     task = asyncio.create_task(work)
     deadline: float | None = None
     while not task.done():
@@ -305,6 +308,8 @@ class TurnExecutor:
         seen_artifact_urls: set[str] = set()
         stream_done_sent = False
         answer_save: asyncio.Task[int | str] | None = None
+        late_answer_save_pending = False
+        late_save_terminal = asyncio.Event()
         llm_scope_token: Token[LLMConfig | None] | None = None
         reset_active_llm_selection: Callable[[Token[LLMConfig | None] | None], None] | None = None
         # One queue per turn for ``ask_user`` style pause-resume.
@@ -1339,7 +1344,7 @@ class TurnExecutor:
             # The answer is complete. A shutdown or a cancellation from here on
             # must not leave it saved without its turn being finished, nor have
             # the branch below save it again.
-            await _finish_despite_cancellation(execution, _finish_turn())
+            await _finish_despite_cancellation(execution, _finish_turn(), clock=self._clock)
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
@@ -1425,14 +1430,64 @@ class TurnExecutor:
             partial_content = _persisted_answer()
             answer_may_be_saved = False
             if answer_save is not None and assistant_message_id is None:
-                await asyncio.wait({answer_save}, timeout=_FINISH_GRACE_SECONDS)
                 if not answer_save.done():
-                    # It most likely still succeeds: a second copy is worse.
+                    await asyncio.wait({answer_save}, timeout=_FINISH_GRACE_SECONDS)
+                if not answer_save.done():
+                    late_answer_save_pending = True
+
+                    async def publish_late_saved_message() -> None:
+                        saved_id: int | str | None = None
+                        try:
+                            done, _pending = await asyncio.wait(
+                                {answer_save}, timeout=_FINISH_GRACE_SECONDS
+                            )
+                            if not done:
+                                logger.warning(
+                                    "Late assistant save did not finish for turn %s; "
+                                    "closing its event tail",
+                                    turn_id,
+                                )
+                            elif (
+                                not answer_save.cancelled()
+                                and answer_save.exception() is None
+                            ):
+                                saved_id = answer_save.result()
+                        except asyncio.CancelledError:
+                            saved_id = None
+                        except Exception:
+                            logger.warning(
+                                "Late assistant save failed for turn %s", turn_id, exc_info=True
+                            )
+                        try:
+                            await late_save_terminal.wait()
+                            if saved_id is not None and stream_done_sent:
+                                with contextlib.suppress(Exception):
+                                    await self.store.link_turn_message(turn_id, saved_id)
+                                await self._publish_live_event(
+                                    execution,
+                                    StreamEvent(
+                                        type=StreamEventType.SESSION_META,
+                                        source=capability_name,
+                                        metadata={"assistant_message_id": saved_id},
+                                    ),
+                                )
+                                await self._flush_buffered_events(execution)
+                        except Exception:
+                            logger.warning(
+                                "Could not announce late assistant save for turn %s",
+                                turn_id,
+                                exc_info=True,
+                            )
+                        finally:
+                            if execution.tail_opened:
+                                with contextlib.suppress(Exception):
+                                    await self._close_turn_tail(execution)
+                            async with self._lock:
+                                if self._executions.get(turn_id) is execution:
+                                    self._executions.pop(turn_id, None)
+
+                    execution.late_save_task = asyncio.create_task(publish_late_saved_message())
                     answer_may_be_saved = True
-                    logger.warning(
-                        "Turn %s ended while its answer was still being stored; not storing it again",
-                        turn_id,
-                    )
                 elif not answer_save.cancelled() and answer_save.exception() is None:
                     assistant_message_id = answer_save.result()
             if (
@@ -1502,13 +1557,21 @@ class TurnExecutor:
                             "status": terminal_status,
                             "error_code": failure_code,
                             "retryable": retryable,
+                            **(
+                                {"assistant_message_pending": True}
+                                if late_answer_save_pending
+                                else {}
+                            ),
                             **_persisted_ids(),
                         },
                     ),
                 )
                 stream_done_sent = True
+                late_save_terminal.set()
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
+            elif late_answer_save_pending:
+                late_save_terminal.set()
             raise
         except Exception as exc:
             if not course_turn_status and not execution.terminal_persisted:
@@ -1574,8 +1637,10 @@ class TurnExecutor:
                     await self._flush_buffered_events(execution)
         finally:
             # Every path above has flushed what it published.
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.shield(self._close_turn_tail(execution))
+            late_save_terminal.set()
+            if not late_answer_save_pending:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await asyncio.shield(self._close_turn_tail(execution))
             if usage_token is not None:
                 current_usage.reset(usage_token)
             if execution.flush_task is not None:
@@ -1598,7 +1663,8 @@ class TurnExecutor:
                         )
                     )
             async with self._lock:
-                self._executions.pop(turn_id, None)
+                if execution.late_save_task is None or execution.late_save_task.done():
+                    self._executions.pop(turn_id, None)
             await self._release_turn_lease(execution)
             # Release turn-owned references here and let Python's generational
             # GC manage ordinary chat allocations. A full gc.collect() in a

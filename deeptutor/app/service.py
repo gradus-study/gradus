@@ -281,8 +281,9 @@ class TurnApplicationService:
     @staticmethod
     def _done_has_tail(event: dict[str, Any]) -> bool:
         """Can more events follow this DONE?"""
-        status = str((event.get("metadata") or {}).get("status") or "completed")
-        return status == "completed"
+        metadata = event.get("metadata") or {}
+        status = str(metadata.get("status") or "completed")
+        return status == "completed" or bool(metadata.get("assistant_message_pending"))
 
     async def _is_owned(self, turn_id: str) -> bool:
         """Can a worker still publish events of this turn?"""
