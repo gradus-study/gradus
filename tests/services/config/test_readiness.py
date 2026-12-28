@@ -134,7 +134,7 @@ def test_task_reference_rejects_stale_provider_link() -> None:
 def test_selected_remote_parser_must_be_installed_ready_and_reachable() -> None:
     entries = [
         {"id": "tika", "name": "Tika", "available": True},
-        {"id": "docling", "name": "Docling", "available": False},
+        {"id": "example_parser", "name": "Example parser", "available": False},
     ]
 
     unreachable = document_parser_rows(
@@ -145,7 +145,7 @@ def test_selected_remote_parser_must_be_installed_ready_and_reachable() -> None:
     )
     unavailable = document_parser_rows(
         entries,
-        "docling",
+        "example_parser",
         {"tika": {"ready": True}},
     )
 
