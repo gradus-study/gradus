@@ -143,9 +143,6 @@ async def test_provider_api_preserves_other_services_and_restores_live_secret(
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(router, "get_model_catalog_service", lambda: store)
     monkeypatch.setattr(router, "_runtime_catalog_write", contextlib.nullcontext)
-    monkeypatch.setattr(
-        router, "reconcile_codex_catalog_update", lambda current, proposed: proposed
-    )
     profile = redact_catalog_secrets(current)["services"]["llm"]["profiles"][0]
     profile["models"][0]["model"] = "edited-model"
     result = await router.apply_provider_edit(

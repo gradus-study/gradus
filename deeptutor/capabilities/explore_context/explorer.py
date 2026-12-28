@@ -47,7 +47,6 @@ from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_token_limit_kwargs
 from deeptutor.services.llm import stream as llm_stream
-from deeptutor.services.llm.capabilities import threads_session_id
 from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.session.provider_response_state import normalize_provider_response_state
 
@@ -314,7 +313,6 @@ class ContextExplorer:
                     tool_schemas if not is_last else None,
                     chunk_meta,
                     stream,
-                    context.session_id,
                 )
                 total_out += result.output_chars
                 if not result.tool_calls:
@@ -386,7 +384,6 @@ class ContextExplorer:
         tool_schemas: list[dict[str, Any]] | None,
         chunk_meta: dict[str, Any],
         stream: StreamBus,
-        session_id: str,
     ) -> _CallResult:
         """One streamed LLM call. All output streams to the *thinking* channel
         (never CONTENT — that is the answer loop's channel); the returned text
@@ -403,8 +400,6 @@ class ContextExplorer:
                 reasoning_effort=self.reasoning_effort,
             ),
         }
-        if threads_session_id(self.binding):
-            kwargs["deeptutor_session_id"] = f"{session_id}:explore"
         if tool_schemas:
             kwargs["tools"] = tool_schemas
             kwargs["tool_choice"] = "auto"

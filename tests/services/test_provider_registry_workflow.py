@@ -503,57 +503,6 @@ def test_clear_legacy_context_alias_and_preserve_key_pool_on_rename(tmp_path):
     assert resolve_llm_runtime_config(result, service=store).context_window is None
 
 
-def test_managed_account_and_model_names_survive_catalog_refresh(tmp_path):
-    from deeptutor.services.codex_auth.contracts import CatalogSnapshot, CodexModel
-    from deeptutor.services.codex_auth.service import (
-        CODEX_PROFILE_ID,
-        reconcile_codex_catalog_update,
-        sync_codex_catalog,
-    )
-
-    store, catalog = fixture(tmp_path)
-    model = CodexModel(
-        slug="test-model",
-        display_name="Provider name",
-        priority=1,
-        visibility="list",
-        default_reasoning_level="medium",
-        supported_reasoning_levels=("medium", "high"),
-        supports_reasoning_summary=True,
-        supports_parallel_tool_calls=True,
-        use_responses_lite=False,
-        context_window=128000,
-    )
-    snapshot = CatalogSnapshot(
-        models=(model,),
-        source="live",
-        fetched_at=1000,
-        etag=None,
-        generation=1,
-        account_hash="account",
-    )
-    sync_codex_catalog(store, snapshot, account_id="account")
-    current = store.load()
-    proposed = deepcopy(current)
-    profile = next(
-        p for p in proposed["services"]["llm"]["profiles"] if p["id"] == CODEX_PROFILE_ID
-    )
-    profile["user_name"] = "My signed-in account"
-    profile["models"][0]["user_name"] = "My model label"
-    profile["models"][0]["context_window"] = "999999"
-    saved = store.save(reconcile_codex_catalog_update(current, proposed))
-    managed = next(p for p in saved["services"]["llm"]["profiles"] if p["id"] == CODEX_PROFILE_ID)
-    assert managed["name"] == "My signed-in account"
-    assert managed["models"][0]["name"] == "My model label"
-    assert managed["models"][0]["context_window"] == "128000"
-    sync_codex_catalog(store, snapshot, account_id="account")
-    managed = next(
-        p for p in store.load()["services"]["llm"]["profiles"] if p["id"] == CODEX_PROFILE_ID
-    )
-    assert managed["name"] == "My signed-in account"
-    assert managed["models"][0]["name"] == "My model label"
-
-
 @pytest.mark.parametrize("link", ["reference", "legacy_connection"])
 def test_manual_service_adapter_and_url_survive_save_and_reach_runtime(tmp_path, link):
     store, catalog = fixture(tmp_path)

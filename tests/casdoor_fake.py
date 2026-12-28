@@ -2,10 +2,11 @@
 
 from copy import deepcopy
 import json
-import time
+from types import SimpleNamespace
 
 import httpx
 
+from deeptutor.access import casdoor_client
 from deeptutor.access.casdoor_client import Deadline, Denied
 from deeptutor.access.grants import normalize_grant, validate_grant
 
@@ -45,10 +46,11 @@ def _published_libraries(root):
 
 
 class PatientDeadline(Deadline):
-    """A deadline with a minute on top of the real limit."""
+    """A deadline with a minute on top of the controlled limit."""
 
     def remaining(self, ceiling: float = 3) -> float:
-        left = self.ends + 60 - time.monotonic()
+        # Deadline.ends came from casdoor_client's clock, which install() or the test replaced.
+        left = self.ends + 60 - casdoor_client.time.monotonic()
         if left <= 0:
             raise Denied("deadline")
         return min(ceiling + 60, left)
@@ -221,6 +223,10 @@ def install(monkeypatch):
     monkeypatch.setattr(Config, "from_env", classmethod(lambda cls: config))
     # The stand-in answers from memory. On a busy machine the real limits of a few seconds would
     # fail tests that are about something else; tests of the limits set their own.
+    clock = SimpleNamespace(now=0.0)
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
+    monkeypatch.setattr(casdoor_client, "time", fake_time)
+    monkeypatch.setattr(casdoor_backend, "time", fake_time)
     monkeypatch.setattr(casdoor_client, "Deadline", PatientDeadline)
     monkeypatch.setattr(casdoor_backend, "Deadline", PatientDeadline)
     client = CasdoorClient(

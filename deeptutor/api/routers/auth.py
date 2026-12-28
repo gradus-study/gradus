@@ -75,8 +75,6 @@ from deeptutor.services.auth import (
     set_avatar,
     set_role,
 )
-from deeptutor.services.codex_auth.contracts import CodexAuthError
-from deeptutor.services.codex_auth.service import deliver_codex_oauth_callback
 
 logger = logging.getLogger(__name__)
 
@@ -793,35 +791,6 @@ async def require_admin(
 # ---------------------------------------------------------------------------
 # Public endpoints (no auth required)
 # ---------------------------------------------------------------------------
-
-
-@router.get("/openai-codex/callback")
-async def receive_codex_oauth_callback(
-    request: Request,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-) -> HTMLResponse:
-    headers = {"Cache-Control": "no-store"}
-    try:
-        callback_state = state if len(request.query_params.getlist("state")) == 1 else None
-        await deliver_codex_oauth_callback(code, callback_state, error)
-    except CodexAuthError as exc:
-        return HTMLResponse(
-            (
-                "<!doctype html><title>DeepTutor Codex</title>"
-                "<p>Authentication could not be received. Return to DeepTutor and try again.</p>"
-            ),
-            status_code=exc.http_status,
-            headers=headers,
-        )
-    return HTMLResponse(
-        (
-            "<!doctype html><title>DeepTutor Codex</title>"
-            "<p>Authentication received. You can return to DeepTutor.</p>"
-        ),
-        headers=headers,
-    )
 
 
 @router.get("/status", response_model=AuthStatusResponse)

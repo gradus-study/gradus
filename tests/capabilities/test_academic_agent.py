@@ -658,7 +658,6 @@ async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
 @pytest.mark.asyncio
 async def test_running_out_of_rounds_ends_with_a_plain_notice(monkeypatch):
     context = UnifiedContext(session_id="s1", user_message="hi", language="zh")
-    context.runtime.min_loop_rounds = 50
     script = [_call("list_courses", f"c{i}") for i in range(2)] + [_say("先做到这里。")]
     client, payload, events = await _run(monkeypatch, script, context, max_rounds=2)
     assert client.call_count == 3

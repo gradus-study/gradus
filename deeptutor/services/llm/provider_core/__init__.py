@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Services-layer provider runtime with lazy SDK-backed implementations."""
 
 from __future__ import annotations
@@ -10,24 +11,14 @@ from .base import GenerationSettings, LLMProvider, LLMResponse, ToolCallRequest
 if TYPE_CHECKING:
     from .anthropic_provider import AnthropicProvider
     from .azure_openai_provider import AzureOpenAIProvider
-    from .claude_code_provider import ClaudeCodeProvider
-    from .codebuddy_http_provider import CodeBuddyHTTPProvider
-    from .codebuddy_provider import CodeBuddyProvider
-    from .github_copilot_provider import GitHubCopilotProvider
-    from .openai_codex_provider import OpenAICodexProvider
     from .openai_compat_provider import OpenAICompatProvider
 
 __all__ = [
     "AnthropicProvider",
     "AzureOpenAIProvider",
-    "ClaudeCodeProvider",
-    "CodeBuddyHTTPProvider",
-    "CodeBuddyProvider",
     "GenerationSettings",
-    "GitHubCopilotProvider",
     "LLMProvider",
     "LLMResponse",
-    "OpenAICodexProvider",
     "OpenAICompatProvider",
     "ToolCallRequest",
 ]
@@ -36,11 +27,6 @@ __all__ = [
 _LAZY_TYPES = {
     "AnthropicProvider": ("anthropic_provider", "AnthropicProvider"),
     "AzureOpenAIProvider": ("azure_openai_provider", "AzureOpenAIProvider"),
-    "ClaudeCodeProvider": ("claude_code_provider", "ClaudeCodeProvider"),
-    "CodeBuddyHTTPProvider": ("codebuddy_http_provider", "CodeBuddyHTTPProvider"),
-    "CodeBuddyProvider": ("codebuddy_provider", "CodeBuddyProvider"),
-    "GitHubCopilotProvider": ("github_copilot_provider", "GitHubCopilotProvider"),
-    "OpenAICodexProvider": ("openai_codex_provider", "OpenAICodexProvider"),
     "OpenAICompatProvider": ("openai_compat_provider", "OpenAICompatProvider"),
 }
 
