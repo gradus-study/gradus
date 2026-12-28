@@ -100,9 +100,15 @@ def test_plans_checked_at_the_same_time_share_the_slots():
 @pytest.mark.parametrize("through", ["limit", "deadline"])
 def test_what_does_not_run_in_time_is_not_run_and_can_run_later(monkeypatch, through):
     clock = ManualClock().install(monkeypatch, pc)
+    # Both slots read the time before either check moves it, and neither returns before both
+    # have, so the clock stands at exactly 0.7 whichever thread the pool runs first.
+    started_together = threading.Barrier(pc.CHECKS_AT_ONCE, timeout=5)
+    finished_together = threading.Barrier(pc.CHECKS_AT_ONCE, timeout=5)
 
     def engine(*_args, **_kwargs):
+        started_together.wait()
         clock.advance(0.35)
+        finished_together.wait()
         return Result("成立", [])
 
     runner = pc.ClaimRunner(verify_fn=engine)
