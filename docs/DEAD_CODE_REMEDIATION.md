@@ -407,7 +407,7 @@
 - **`FN-18`**（22 项：11 项没有任何调用，11 项只有测试调用）
   - `deeptutor/knowledge/add_documents.py`：`_record_page_facts`（已删）
   - `deeptutor/knowledge/indexing_run.py`：`set_candidate_storage`（已删）、`source_receipts`（已删）、`verify_sources`†（已删）；测试：`tests/knowledge/test_indexing_run.py`
-  - `deeptutor/knowledge/manager.py`：`file_lock_shared`（已删）、`register_knowledge_base`（已删）、`register_connected_entry`（已删）、`get_images_path`（已删）、`get_content_list_path`（已删）、`get_raw_path`（已删）、`scan_linked_folder`（已删）；测试：`tests/_support/libraries.py`、`tests/acceptance/kb_record_visibility/test_kb_record_visibility.py`、`tests/acceptance/ocr_queue_visibility/test_ocr_queue_visibility.py`、`tests/access/test_library_publication.py` 等 21 个
+  - `deeptutor/knowledge/manager.py`：`file_lock_shared`（已删）、`register_knowledge_base`†（已删）、`register_connected_entry`†（已删）、`get_images_path`（已删）、`get_content_list_path`（已删）、`get_raw_path`（已删）、`scan_linked_folder`（已删）；测试：`tests/_support/libraries.py`、`tests/acceptance/kb_record_visibility/test_kb_record_visibility.py`、`tests/acceptance/ocr_queue_visibility/test_ocr_queue_visibility.py`、`tests/access/test_library_publication.py` 等 21 个
   - `deeptutor/knowledge/progress_tracker.py`：`set_callback`†（已删）、`remove_callback`†（已删）；测试改为检查持久化进度
   - `deeptutor/services/kb_catalog/books.py`：`reset_for_tests`×3†（已删）、`document_locations`†（已删）；测试：`tests/access/test_deleted_account_data.py`、`tests/api/test_kb_catalog_search.py`、`tests/api/test_library_path_access.py`、`tests/core/test_config_manager.py` 等 13 个
   - `deeptutor/services/parsing/service.py`：`supports`†（已删）；测试：`tests/services/parsing/test_parse_service.py`
