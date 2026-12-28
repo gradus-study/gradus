@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -576,8 +575,9 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
         with counter:
             active += 1
             max_active = max(max_active, active)
-        time.sleep(0.05)  # noqa: TID251 -- holds the first write open while the competing writer contends
         try:
+            load_started.set()
+            load_release.wait(timeout=2)
             return original_load(file_paths, kb_dir)
         finally:
             with counter:
@@ -585,6 +585,8 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
 
     pipeline._load_chunks = observed_load
     barrier = threading.Barrier(3)
+    load_started = threading.Event()
+    load_release = threading.Event()
     errors: list[BaseException] = []
 
     def add(name: str) -> None:
@@ -601,6 +603,8 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
     for thread in threads:
         thread.start()
     barrier.wait()
+    assert load_started.wait(timeout=2)
+    load_release.set()
     for thread in threads:
         thread.join()
 

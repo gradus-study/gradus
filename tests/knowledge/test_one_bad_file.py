@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 
 import pytest
 
@@ -251,8 +252,18 @@ def test_a_scan_sent_after_the_index_was_lost_is_not_taken_for_indexed(library):
     assert "scan.pdf" in [row.name for row in service.get_queue().list_files()]
 
 
-def rebuild_while_waiting(library, change) -> None:
+def rebuild_while_waiting(library, change, monkeypatch) -> None:
     """Rebuild the library while another task has it; ``change`` happens meanwhile."""
+
+    waiting_started = threading.Event()
+    original_start = IndexingRun._start
+
+    def observed_start(self, *args, **kwargs):
+        if self.task_id != "other":
+            waiting_started.set()
+        return original_start(self, *args, **kwargs)
+
+    monkeypatch.setattr(IndexingRun, "_start", observed_start)
 
     async def act():
         # A task started inside the run would count as part of it.
@@ -264,7 +275,7 @@ def rebuild_while_waiting(library, change) -> None:
                 ),
                 context=outside,
             )
-            await asyncio.sleep(0.7)  # noqa: TID251 -- the test must observe the task queued behind the held index lease
+            assert await asyncio.to_thread(waiting_started.wait, 2)
             assert not task.done()
             change()
             other.finish("completed")
@@ -274,7 +285,7 @@ def rebuild_while_waiting(library, change) -> None:
         asyncio.run(act())
 
 
-def test_a_file_that_arrives_while_a_rebuild_waits_is_in_the_new_index(library):
+def test_a_file_that_arrives_while_a_rebuild_waits_is_in_the_new_index(library, monkeypatch):
     library.upload(note_md=NOTE)
 
     def arrive():
@@ -284,7 +295,7 @@ def test_a_file_that_arrives_while_a_rebuild_waits_is_in_the_new_index(library):
         metadata["file_hashes"]["text.pdf"] = content_hash(library.folder / "raw" / "text.pdf")
         path.write_text(json.dumps(metadata))
 
-    rebuild_while_waiting(library, arrive)
+    rebuild_while_waiting(library, arrive, monkeypatch)
     assert library.found("Hann window") == {"text.pdf"}
     hashes = json.loads((library.folder / "metadata.json").read_text())["file_hashes"]
     assert set(hashes) == {"note.md", "text.pdf"}
@@ -310,8 +321,17 @@ def test_a_hash_is_kept_only_for_a_file_in_the_new_index(library, monkeypatch):
 
 
 @pytest.mark.parametrize("task", ["upload", "rebuild"])
-def test_a_library_deleted_while_a_task_waits_stays_deleted(library, task):
+def test_a_library_deleted_while_a_task_waits_stays_deleted(library, task, monkeypatch):
     library.upload(note_md=NOTE)
+    waiting_started = threading.Event()
+    original_start = IndexingRun._start
+
+    def observed_start(self, *args, **kwargs):
+        if self.task_id != "other":
+            waiting_started.set()
+        return original_start(self, *args, **kwargs)
+
+    monkeypatch.setattr(IndexingRun, "_start", observed_start)
 
     async def act():
         # A task started inside the run would count as part of it.
@@ -328,7 +348,7 @@ def test_a_library_deleted_while_a_task_waits_stays_deleted(library, task):
                     NAME, str(library.base), "task", "library_search", owner=get_current_user()
                 )
             waiting = asyncio.create_task(job, context=outside)
-            await asyncio.sleep(0.7)  # noqa: TID251 -- the test must observe the task queued behind the held index lease
+            assert await asyncio.to_thread(waiting_started.wait, 2)
             assert not waiting.done()
             other.finish("completed")
             account_kb_manager().delete_knowledge_base(NAME, confirm=True)

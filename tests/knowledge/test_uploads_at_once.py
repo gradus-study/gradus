@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import time
+import threading
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -33,6 +33,7 @@ from tests.knowledge.test_textless_files import library as library
 
 # The shared accounts replace it.
 create_task = knowledge.run_initialization_task
+_BUILD_RELEASE = threading.Event()
 
 
 @pytest.fixture(autouse=True)
@@ -40,10 +41,11 @@ def slow_reading(monkeypatch):
     load = FulltextIndex._load_chunks
 
     def slow(self, *args, **kwargs):
-        time.sleep(0.8)  # noqa: TID251 -- keeps the index build active while competing uploads arrive
+        _BUILD_RELEASE.wait(timeout=20)
         return load(self, *args, **kwargs)
 
     monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
+    _BUILD_RELEASE.clear()
     yield
 
 
@@ -56,6 +58,7 @@ def one_during_the_other(folder, first, second) -> None:
             while not any(folder.glob("version-*/.building.json")):
                 assert not running.done()
                 await asyncio.sleep(0)
+        _BUILD_RELEASE.set()
         await asyncio.gather(running, second)
 
     asyncio.run(act())

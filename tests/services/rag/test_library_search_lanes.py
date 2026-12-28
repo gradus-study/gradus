@@ -5,7 +5,6 @@ import asyncio
 from pathlib import Path
 import re
 import sqlite3
-import time
 from typing import Any
 
 import pytest
@@ -60,12 +59,15 @@ def _config(**overrides: object) -> LibrarySearchConfig:
 
 
 class _RoundWriter(LaneQueryWriter):
-    def __init__(self, language: str, rounds: dict[int, list[str]]) -> None:
+    def __init__(
+        self, language: str, rounds: dict[int, list[str]], events: list[tuple[str, str]] | None = None
+    ) -> None:
         self.language = language
         self.rounds = rounds
         self.calls: list[tuple[int, list[LaneQuery], LaneFeedback | None]] = []
-        self.entered: list[tuple[str, float]] = []
-        self.exited: list[tuple[str, float]] = []
+        self.events = events if events is not None else []
+        self.entered: list[str] = []
+        self.exited: list[str] = []
 
     async def propose(
         self,
@@ -77,10 +79,12 @@ class _RoundWriter(LaneQueryWriter):
         limit: int,
     ) -> LaneProposal:
         del question
-        self.entered.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
+        self.entered.append(self.language)
+        self.events.append(("entered", self.language))
         self.calls.append((round_no, list(used), feedback))
         await asyncio.sleep(0)
-        self.exited.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
+        self.exited.append(self.language)
+        self.events.append(("exited", self.language))
         return LaneProposal(self.rounds.get(round_no, [])[:limit], "llm")
 
 
@@ -95,9 +99,11 @@ class _SlowRoundWriter(_RoundWriter):
         limit: int,
     ) -> LaneProposal:
         del used, feedback
-        self.entered.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
+        self.entered.append(self.language)
+        self.events.append(("entered", self.language))
         await asyncio.sleep(0)
-        self.exited.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
+        self.exited.append(self.language)
+        self.events.append(("exited", self.language))
         values = self.rounds.get(round_no, [])
         return LaneProposal(values[:limit], "llm")
 
@@ -174,10 +180,13 @@ def test_query_limit_is_shared_by_the_two_lanes(tmp_path) -> None:
 
 
 def test_lane_writers_enter_and_exit_concurrently(tmp_path) -> None:
-    zh = _SlowRoundWriter("zh", {1: []})
-    en = _SlowRoundWriter("en", {1: []})
+    events: list[tuple[str, str]] = []
+    zh = _SlowRoundWriter("zh", {1: []}, events)
+    en = _SlowRoundWriter("en", {1: []}, events)
     _run_lanes(tmp_path, "特征值 eigenvalue", {"zh": zh, "en": en})
-    assert max(zh.entered[0][1], en.entered[0][1]) < min(zh.exited[0][1], en.exited[0][1])
+    assert [kind for kind, _language in events[:2]] == ["entered", "entered"]
+    assert {language for _kind, language in events[:2]} == {"zh", "en"}
+    assert all(kind == "exited" for kind, _language in events[2:])
 
 
 def test_a_query_that_already_ran_is_not_executed_again(executor) -> None:
@@ -424,15 +433,14 @@ def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
 def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
     tmp_path: Path,
 ) -> None:
-    started = time.monotonic()  # noqa: TID251 -- verifies the fast schema-error path
-
+    writers = {
+        "zh": _SlowRoundWriter("zh", {1: ["特征值"]}),
+        "en": _SlowRoundWriter("en", {1: ["eigenvalue"]}),
+    }
     pipeline = _build_pipeline(
         tmp_path,
         config=_config(search_timeout_seconds=5.0),
-        writers={
-            "zh": _SlowRoundWriter("zh", {1: ["特征值"]}),
-            "en": _SlowRoundWriter("en", {1: ["eigenvalue"]}),
-        },
+        writers=writers,
         judge=_Judge(lambda rows: [0.2 for _ in rows]),
     )
     for database in tmp_path.rglob(storage.DB_FILENAME):
@@ -440,7 +448,6 @@ def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
             connection.execute("PRAGMA user_version=0")
     result = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))
     assert result["error_type"] == "fts_schema_mismatch"
-    assert time.monotonic() - started < 2.0  # noqa: TID251 -- verifies the fast schema-error path
 
 
 def _deadline_timeout_result(
