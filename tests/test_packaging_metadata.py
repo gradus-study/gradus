@@ -40,7 +40,6 @@ def test_generated_source_dependency_files_are_current():
         ("core", "loguru>=0.7.3,<1.0.0"),
         ("core", "json-repair>=0.57.0,<1.0.0"),
         ("core", "pyte>=0.8.1"),
-        ("calendar", "croniter>=6.0.0,<7.0.0"),
         ("parsing", "pdfplumber>=0.11.0"),
         ("parsing", "reportlab>=4.0.0"),
     ],

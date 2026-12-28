@@ -1092,51 +1092,6 @@ def test_a_name_that_was_given_away_cannot_be_restored(ids):
 # --- in the running application ------------------------------------------------------------------
 
 
-def test_scheduled_jobs_and_recognition_records_go_with_the_data(
-    ids, monkeypatch, reset_ocr_service
-):
-    from deeptutor.services.cron import CronOwner, CronSchedule, get_cron_service, service
-
-    monkeypatch.setattr(service, "_service", None)
-    reset_ocr_service()
-    library_of(ids["alice"], "more")
-    jobs = get_cron_service()
-    for name in ("alice", "near"):
-        with account_context(ids[name]):
-            jobs.add_job(
-                name=name,
-                schedule=CronSchedule(kind="every", every_seconds=3600),
-                message="study",
-                owner=CronOwner(kind="chat", user_id=ids[name]),
-            )
-    # A library that is not there may be on a disk that is not mounted.
-    rows = [("alice", "notes"), ("alice", "more"), ("near", "notes"), ("near", "away")]
-    write_queue(
-        ocr_service.default_state_dir(),
-        [
-            {
-                "file_id": f"{name}-{kb}",
-                "kb_name": f"{name}-{kb}",
-                "kb_ref": kb,
-                "sha256": "a" * 64,
-                "name": "book.pdf",
-                "state": "ingested",
-                "base_dir": str(home(ids[name]) / "knowledge_bases"),
-            }
-            for name, kb in rows
-        ],
-    )
-    assert delete(ids)
-    expire(ids["alice"])
-    try:
-        check(api_main._forget_scheduled_jobs, api_main._forget_recognition_records)
-        left = [row.file_id for row in ocr_service.get_queue().list_files()]
-    finally:
-        reset_ocr_service()
-    assert [job.name for job in jobs.list_jobs()] == ["near"]
-    assert left == ["near-notes", "near-away"]
-
-
 def test_the_background_work_checks_at_once_and_then_every_day(ids, monkeypatch):
     assert delete(ids)
     expire(ids["alice"])
@@ -1164,9 +1119,6 @@ def test_the_background_work_checks_at_once_and_then_every_day(ids, monkeypatch)
 
 
 def test_the_application_checks_when_it_starts(ids, monkeypatch, reset_ocr_service):
-    from deeptutor.services.cron import service
-
-    monkeypatch.setattr(service, "_service", None)
     reset_ocr_service()
     _patch_lifespan_dependencies(monkeypatch)
     monkeypatch.setattr(api_main, "module_enabled", lambda name: False)

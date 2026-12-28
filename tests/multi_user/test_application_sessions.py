@@ -426,8 +426,6 @@ def test_all_production_ws_upgrades_use_session_and_origin_guard(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/api/calendar/stream"),
-        ("GET", "/api/task-board/events"),
         ("GET", "/api/knowledge-bases/tasks/example/stream"),
         ("GET", "/api/settings/tests/llm/example/events"),
     ],

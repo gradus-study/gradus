@@ -35,10 +35,6 @@ class TurnCommandKind(StrEnum):
     USER_INPUT = "user_input"
 
 
-class BackgroundCommandKind(StrEnum):
-    CRON_RELOAD = "cron_reload"
-
-
 @dataclass(frozen=True, slots=True)
 class TurnLease:
     turn_id: str
@@ -104,7 +100,6 @@ class BackgroundCommand:
 
 __all__ = [
     "BackgroundCommand",
-    "BackgroundCommandKind",
     "LeaderLease",
     "TurnCommand",
     "TurnCommandKind",

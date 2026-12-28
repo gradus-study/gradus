@@ -344,7 +344,7 @@ def test_the_github_tool_belongs_to_administrators(site, monkeypatch, user, allo
         )
         result = asyncio.run(registry.execute("github", query_type="api", target="user/repos"))
     assert ("github" in tools) is allowed
-    assert {"web_fetch", "ask_user", "cron"} <= set(tools)
+    assert {"web_fetch", "ask_user"} <= set(tools)
     assert result.success is allowed
     assert len(ran) == int(allowed)
     assert ("private repositories" in result.content) is allowed
