@@ -14,6 +14,7 @@ import { activeWorkspaceId } from "../workspace";
 
 export type SessionRuntimeStatus =
   "idle" | "running" | "completed" | "failed" | "cancelled" | "rejected";
+export type LastTurnOutcome = "completed" | "failed" | "stopped" | "interrupted";
 
 export type HistoryReferencePayload = string[];
 
@@ -171,6 +172,7 @@ export interface ChatState {
   /** True when the last turn ended in a failure (not a user cancel) and
    *  the session is no longer streaming. Drives the Resend affordance. */
   lastTurnFailed: boolean;
+  lastTurnOutcome: LastTurnOutcome;
   /** True when the tail of the transcript is a user row the server never
    *  accepted (#1594). Drives the composer-adjacent error banner; the
    *  error must not render as an assistant reply. */
@@ -337,6 +339,7 @@ export function createSessionEntry(
     updatedAt: Date.now(),
     selectedBranches: {},
     lastTurnFailed: false,
+    lastTurnOutcome: "completed",
     submissionFailed: false,
     submissionNeedsReview: false,
     submissionNotSaved: false,

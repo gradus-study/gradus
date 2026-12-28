@@ -947,9 +947,16 @@ export default function ChatWorkspace() {
       setReplyAnnouncement(t("Generating…"));
     } else if (wasStreamingRef.current) {
       wasStreamingRef.current = false;
-      setReplyAnnouncement(t("shell.chat.replyDone"));
+      const key = state.lastTurnOutcome === "interrupted"
+        ? "shell.chat.replyInterrupted"
+        : state.lastTurnOutcome === "failed"
+          ? "shell.chat.replyFailed"
+          : state.lastTurnOutcome === "stopped"
+            ? "shell.chat.replyStopped"
+            : "shell.chat.replyDone";
+      setReplyAnnouncement(t(key));
     }
-  }, [state.isStreaming, t]);
+  }, [state.isStreaming, state.lastTurnOutcome, t]);
   // Gradus composer: the mode is the conversation's. A
   // conversation not yet started switches in place — same page, same header
   // and composer, no navigation; a started one keeps its mode.

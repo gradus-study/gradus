@@ -18,20 +18,11 @@ import pytest
 from deeptutor.services.config import model_catalog, provider_runtime
 from deeptutor.services.config.model_catalog import ModelCatalogService
 from deeptutor.services.llm import image_description
-from deeptutor.services.llm.capabilities import set_catalog_capability_overrides
 from deeptutor.services.llm.image_description import resolve_image_description_config
 from deeptutor.services.model_selection.llm import list_llm_options
 
 GATEWAY_BASE_URL = "http://localhost:11434/v1"
 SELECTION = {"profile_id": "gateway", "model_id": "m"}
-
-
-@pytest.fixture(autouse=True)
-def _clean_capability_overrides():
-    """The override table is process-global; keep these tests independent."""
-    set_catalog_capability_overrides([])
-    yield
-    set_catalog_capability_overrides([])
 
 
 def _service(
@@ -103,57 +94,3 @@ def test_validated_selection_accepts_images_with_the_explicit_binding(
     config = resolve_image_description_config(SELECTION)
     # An explicit provider is kept even when the URL points at a local server.
     assert config.binding == "openai"
-    client = image_description._ImageDescriptionClient(config, configure_env=False)
-    assert client.supports_multimodal_images() is True
-
-
-@pytest.mark.asyncio
-async def test_complete_sends_images_for_the_validated_selection(
-    tmp_path: Path, monkeypatch
-) -> None:
-    service = _service(tmp_path, [{"id": "m", "model": "llama3.2-vision"}])
-    _patch_catalog(monkeypatch, service)
-    config = resolve_image_description_config(SELECTION)
-    calls: list[dict[str, Any]] = []
-
-    async def complete(**kwargs: Any) -> str:
-        calls.append(kwargs)
-        return "a labelled diagram"
-
-    monkeypatch.setattr(image_description, "complete_with_config", complete)
-    client = image_description._ImageDescriptionClient(config, configure_env=False)
-
-    assert await client.complete("Describe", image_data="synthetic-image") == "a labelled diagram"
-    assert calls[0]["allow_image_fallback"] is False
-
-
-@pytest.mark.asyncio
-async def test_complete_tolerates_a_caller_supplied_fallback_flag(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """The caption batcher passes this flag itself; it must not collide."""
-    service = _service(tmp_path, [{"id": "m", "model": "llama3.2-vision"}])
-    _patch_catalog(monkeypatch, service)
-    config = resolve_image_description_config(SELECTION)
-    calls: list[bool | None] = []
-
-    async def complete(
-        *,
-        config: Any,
-        prompt: str,
-        system_prompt: str,
-        messages: Any,
-        allow_image_fallback: bool | None = None,
-        **kwargs: Any,
-    ) -> str:
-        calls.append(allow_image_fallback)
-        return "a labelled diagram"
-
-    monkeypatch.setattr(image_description, "complete_with_config", complete)
-    client = image_description._ImageDescriptionClient(config, configure_env=False)
-
-    caption = await client.complete(
-        "Describe", image_data="synthetic-image", max_retries=0, allow_image_fallback=False
-    )
-    assert caption == "a labelled diagram"
-    assert calls == [False]

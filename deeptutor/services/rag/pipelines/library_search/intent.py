@@ -109,10 +109,6 @@ class RetrievalIntent:
             required_types=tuple(required_types),
         )
 
-    @property
-    def is_unconstrained(self) -> bool:
-        return not self.required_types
-
     def to_public(self) -> dict[str, Any]:
         return {
             "intent_id": self.intent_id,

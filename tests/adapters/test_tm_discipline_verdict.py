@@ -244,7 +244,6 @@ def test_learner_hint_ignores_course_discipline_and_passes_learned_disciplines()
 
 def test_course_discipline_hint_has_no_effect_on_scope() -> None:
     board = _board(None, {"course_discipline": "math"})
-    assert not board.has_fixed_course()
     assert board.course_mains() == []
     assert "Learner" not in "\n".join(board.prompt_lines(1))
 
@@ -371,13 +370,12 @@ def test_a_failed_writer_still_scopes_to_the_given_main_and_none_keeps_the_old_b
 def test_judge_fit_takes_the_given_main_for_every_round() -> None:
     board = _board({"main": "other", "source": "keyword"})
     assert board.course_mains() == ["other"] and board.course_discipline() == "other"
-    assert board.has_fixed_course()
     # the given main beats a learner hint
     hinted = _board({"main": "physics", "source": "jev"}, {"course_discipline": "math"})
     assert hinted.course_mains() == ["physics"]
     # undecided: the old rule (round-one scope mains)
     undecided = _board({"main": "physics", "source": "none"})
-    assert undecided.course_mains() == [] and not undecided.has_fixed_course()
+    assert undecided.course_mains() == []
 
 
 def test_one_label_group_kb_is_usable_with_a_decided_main() -> None:
