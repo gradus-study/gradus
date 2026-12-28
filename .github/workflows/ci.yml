@@ -519,13 +519,22 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
+          seed="${{ github.run_id }}"
+          {
+            echo "### Vitest order"
+            echo
+            echo "- shuffle seed: \`$seed\`"
+            echo "- shard: \`${SHARD}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           report=(--reporter=default --reporter=junit --outputFile="$RUNNER_TEMP/vitest.xml")
           if [ "$DIFF_COVERAGE" = true ]; then
             npm run test:unit -- --coverage --coverage.reporter=json \
-              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" "${report[@]}"
+              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" \
+              --sequence.shuffle --sequence.seed="$seed" "${report[@]}"
             cp "$RUNNER_TEMP/web-coverage/coverage-final.json" "$RUNNER_TEMP/web.${{ strategy.job-index }}.json"
           else
-            npm run test:unit -- --shard="$SHARD" "${report[@]}"
+            npm run test:unit -- --shard="$SHARD" \
+              --sequence.shuffle --sequence.seed="$seed" "${report[@]}"
           fi
       - name: Skipped tests
         if: always()

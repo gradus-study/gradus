@@ -25,7 +25,7 @@ from deeptutor.services.session.deletion_lifecycle import (
     compose_session_deletions,
 )
 from deeptutor.services.session.deletion_outbox import deleted_event
-from deeptutor.services.session.events import SessionEvent
+from deeptutor.services.session.events import SessionDeleted, SessionEvent
 from deeptutor.services.session.ports import transfer_sessions
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.workspace.context import workspace_context
@@ -34,6 +34,15 @@ from tests._support.lessons import Course, Pages
 from tests.services.workspace.test_data_scope import account as account
 
 DAY = 86400
+
+
+def recorded_deletions(store: SQLiteSessionStore) -> tuple[SessionDeleted, ...]:
+    with store._connect() as conn:
+        rows = conn.execute(
+            "SELECT event_id, user_id, workspace_id, session_id, occurred_at "
+            "FROM session_deletion_outbox ORDER BY sequence"
+        ).fetchall()
+    return tuple(SessionDeleted(*row) for row in rows)
 
 
 def test_loaded_tool_cleanup_ignores_empty_ids_and_unavailable_filesystem(account, monkeypatch):
@@ -173,7 +182,7 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
     assert await store.delete_session("s")
     assert remains("s") == (True, False)
     assert store.deletions.prune(before="9999") == 1
-    assert store.deletions.deleted_sessions().items == ()
+    assert recorded_deletions(store) == ()
     modules("enable", "mastery")
     assert file.record("long") is not None
     store.deletion_lifecycle.maintain()
@@ -296,7 +305,7 @@ def test_transfer_records_source_event_after_verified_destination(tmp_path):
     )
     assert len(observed) == 1
     assert observed[0].workspace_id == source.deletions.scope.workspace_id
-    assert destination.deletions.deleted_sessions().items == ()
+    assert recorded_deletions(destination) == ()
 
 
 @pytest.mark.asyncio
@@ -351,7 +360,7 @@ async def test_course_binding_rollback_uses_the_deletion_event(account, failure_
     with pytest.raises(error, match=message):
         await course.conversation()
 
-    [event] = store.deletions.deleted_sessions().items
+    [event] = recorded_deletions(store)
     assert await store.list_sessions() == []
     assert delivered(store) == {
         "academic": 1,
@@ -376,7 +385,8 @@ async def test_task_links_are_removed_by_ordinary_delete_and_purge(account, modu
         await store.create_session(session_id=session_id)
         board.link_tasks(session_id, LinkTasks(task_ids=[card.id]))
     assert await store.delete_session("ordinary")
-    assert await store.soft_delete_session("purged")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
     assert await store.hard_delete_session("purged")
     assert board.read().session_links == []
 

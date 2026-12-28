@@ -9,6 +9,7 @@ from deeptutor.services.llm.exceptions import LLMAPIError
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from tests.services.session.runtime_test_helpers import _configure_runtime
+from tests.services.session.runtime_test_helpers import turn_application_service
 
 _PAYLOAD = {
     "type": "start_turn",
@@ -49,7 +50,8 @@ async def test_a_crashed_turn_shows_and_stores_the_kind(runtime, monkeypatch, er
 
     monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", Broken)
     _session, turn = await runtime.start_turn(dict(_PAYLOAD))
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
     failure = next(event for event in events if event["type"] == "error")
     stored = await runtime.store.get_turn(turn["id"])
     assert failure["content"].startswith(shown)
