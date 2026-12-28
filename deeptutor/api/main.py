@@ -246,15 +246,6 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to initialize LLM client at startup: {e}")
 
-    try:
-        from deeptutor.events.event_bus import get_event_bus
-
-        event_bus = get_event_bus()
-        await event_bus.start()
-        logger.info("EventBus started")
-    except Exception as e:
-        logger.warning(f"Failed to start EventBus: {e}")
-
     from deeptutor.runtime.coordination import BackgroundCommandKind
 
     async def _handle_background_command(command) -> None:
@@ -447,17 +438,6 @@ async def _application_lifespan(app: FastAPI):
         logger.info("Agentic LLM client pool closed")
     except Exception as e:
         logger.warning(f"Failed to close agentic LLM client pool: {e}")
-
-    # Stop EventBus
-    try:
-        from deeptutor.events.event_bus import get_event_bus
-
-        event_bus = get_event_bus()
-        await event_bus.stop()
-        logger.info("EventBus stopped")
-    except Exception as e:
-        logger.warning(f"Failed to stop EventBus: {e}")
-
 
 from deeptutor.api.session_renewal import SessionRenewalMiddleware  # noqa: E402
 from deeptutor.api.stream_guard import StreamGuardMiddleware  # noqa: E402
