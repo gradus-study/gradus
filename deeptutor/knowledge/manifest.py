@@ -156,7 +156,8 @@ def iter_kb_documents(root: Path) -> Iterator[Path]:
     ``.obsidian/``) are OS/editor bookkeeping rather than anything the user
     added, and a manifest that counts ``.DS_Store`` as a document is simply
     wrong — so they are skipped at every level. Symlinked directories are not
-    followed, so a linked folder pointing into itself cannot loop.
+    followed, so a linked folder pointing into itself cannot loop. File symlinks
+    are included only when their target is a regular file inside this root.
 
     This is the canonical definition of "a document in a KB":
     :meth:`KnowledgeBaseManager.get_info`'s ``raw_documents`` statistic reads it
@@ -165,6 +166,7 @@ def iter_kb_documents(root: Path) -> Iterator[Path]:
     """
     if not root.is_dir():
         return
+    resolved_root = root.resolve()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         current = Path(dirpath)
@@ -172,7 +174,9 @@ def iter_kb_documents(root: Path) -> Iterator[Path]:
             if filename.startswith("."):
                 continue
             path = current / filename
-            if path.is_file():
+            if path.is_file() and (
+                not path.is_symlink() or path.resolve().is_relative_to(resolved_root)
+            ):
                 yield path
 
 

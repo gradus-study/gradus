@@ -9,7 +9,7 @@ import { expect, vi } from "vitest";
 import type { SessionDetail, SessionMessage } from "@/core/turn/session-message";
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { invalidateAuthStatusCache } from "@/lib/auth";
+import { fetchAuthStatus, invalidateAuthStatusCache } from "@/lib/auth";
 import { invalidateClientCache } from "@/core/client-cache";
 import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import type { SessionSummary } from "@/lib/session-api";
@@ -374,6 +374,10 @@ export async function openChat(sessionId?: string, search = "") {
   window.history.replaceState(null, "", `${sessionId ? `/chat/${sessionId}` : "/chat"}${search}`);
   const view = render(<ChatPage />);
   await waitForComposerEditor();
+  // SessionViewerPanel uses the same cached request after it loads; settle it under act first.
+  await act(async () => {
+    await fetchAuthStatus();
+  });
   await settle();
   return view;
 }

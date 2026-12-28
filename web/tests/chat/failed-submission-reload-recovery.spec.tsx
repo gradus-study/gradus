@@ -7,11 +7,17 @@ import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { GIVE_UP_MS, Harness, cleanupRecovery, completedServerSession, readMessages, seedUnsentSubmission, setupRecovery } from "./helpers/failed-submission-recovery";
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 vi.mock("@/core/turn/UnifiedTurnClient", () => recoveryTurnClientMock());
 vi.mock("@/core/turn/file-uploads", () => recoveryUploadsMock());
 vi.mock("@/lib/session-api", () => recoverySessionApiMock());
-beforeEach(setupRecovery);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  setupRecovery();
+});
 afterEach(cleanupRecovery);
+afterEach(() => vi.useRealTimers());
 
 it("resubscribes a parked ask_user turn on load so its card survives a reload", async () => {
   fixture.session = {
@@ -103,7 +109,7 @@ it("never discards a saved server message through the local recovery action", as
 
 it("leaves unowned legacy drafts quarantined across session reloads", async () => {
   const legacy = JSON.stringify({
-    s1: { content: "legacy unsent", capability: "chat", requestSnapshot: {}, savedAt: Date.now() },
+    s1: { content: "legacy unsent", capability: "chat", requestSnapshot: {}, savedAt: NOW },
   });
   localStorage.setItem("deeptutor.failedSubmissions", legacy);
   fixture.session = completedServerSession();
