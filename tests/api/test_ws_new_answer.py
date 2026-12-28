@@ -241,7 +241,10 @@ async def test_the_old_answer_stays_when_the_model_is_no_longer_allowed(
     refusal = await chat.regenerate_refusal(turn, **overrides, llm_selection=OTHER_MODEL)
 
     assert refusal["error_code"] == "regenerate_rejected"
-    assert refusal["message"] == "Model selection denied"
+    assert (
+        refusal["message"]
+        == "This model is not available to your account. Please choose another model or contact an administrator."
+    )
     assert await _rows(chat, turn.session_id) == before
     assert before[-1] == (turn.answer_id, "assistant", "4")
     assert await chat.store.get_active_turn(turn.session_id) is None

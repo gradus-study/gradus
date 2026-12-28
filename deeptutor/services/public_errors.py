@@ -100,6 +100,10 @@ def _reference_for(exc: BaseException) -> str:
 
 def error_text(exc: BaseException, *, language: str | None = None) -> str:
     """The text to show for ``exc``."""
+    from deeptutor.services.model_selection.granted import LLMNotGranted
+
+    if isinstance(exc, LLMNotGranted):
+        return t("model.no_model", language=language)
     own = _own_text(exc)
     if own:
         lesson = _TM_FAILURE.fullmatch(own)

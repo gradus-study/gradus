@@ -446,14 +446,20 @@ class TurnRequestPreparer:
         # so that a turn never falls through to the site's default model.
         from deeptutor.access.entry import Busy
         from deeptutor.services.i18n import t
-        from deeptutor.services.model_selection.granted import agranted_llm_selection
+        from deeptutor.services.model_selection.granted import LLMNotGranted, agranted_llm_selection
 
         try:
             llm_selection = await agranted_llm_selection(llm_selection) or {}
         except Busy as exc:
             raise RuntimeError(t("api.access_busy")) from exc
+        except LLMNotGranted as exc:
+            raise RuntimeError(
+                t("model.no_model", language=str(payload.get("language") or "en"))
+            ) from exc
         except PermissionError as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise RuntimeError(
+                t("model.selection_denied", language=str(payload.get("language") or "en"))
+            ) from exc
         if llm_selection:
             from deeptutor.multi_user.personal_models import merge_personal_llm_profiles
             from deeptutor.services.config import get_model_catalog_service
@@ -610,7 +616,11 @@ class TurnRequestPreparer:
                         session_id=session["id"],
                         parent_session_id=parent_session_id,
                     )
-                except (LookupError, ValueError) as exc:
+                except LookupError as exc:
+                    raise RuntimeError(
+                        t("turn.parent_missing", language=str(payload.get("language") or "en"))
+                    ) from exc
+                except ValueError as exc:
                     raise RuntimeError(str(exc)) from exc
                 parent_preferences = parent_session.get("preferences") or {}
                 if "workspace_id" in parent_preferences:
