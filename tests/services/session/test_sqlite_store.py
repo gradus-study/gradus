@@ -66,6 +66,19 @@ async def test_submission_reservation_and_admission_are_atomic_across_workers(tm
 
 
 @pytest.mark.asyncio
+async def test_has_turns_distinguishes_an_empty_session_from_a_started_turn(tmp_path: Path) -> None:
+    store = SQLiteSessionStore(tmp_path / "turns.db")
+    session = await store.create_session()
+
+    assert await store.has_turns(session["id"]) is False
+
+    turn = await store.begin_turn(session["id"], capability="chat")
+    await store.transition_turn(turn["id"], "failed")
+
+    assert await store.has_turns(session["id"]) is True
+
+
+@pytest.mark.asyncio
 async def test_submission_identity_does_not_cross_accounts_or_workspaces(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

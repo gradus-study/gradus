@@ -209,7 +209,7 @@ class TurnRequestPreparer:
             if created_for_request:
                 try:
                     messages = await self.store.get_messages(session["id"])
-                    if not messages and await self.store.get_active_turn(session["id"]) is None:
+                    if not messages and not await self.store.has_turns(session["id"]):
                         await self.store.delete_session(session["id"])
                 except Exception:
                     logger.warning(

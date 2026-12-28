@@ -1811,6 +1811,19 @@ class SQLiteSessionStore:
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         return await self._run(self._get_active_turn_sync, session_id)
 
+    def _has_turns_sync(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM turns WHERE session_id = ? LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                is not None
+            )
+
+    async def has_turns(self, session_id: str) -> bool:
+        return await self._run(self._has_turns_sync, session_id)
+
     def _list_active_turns_sync(self, session_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
