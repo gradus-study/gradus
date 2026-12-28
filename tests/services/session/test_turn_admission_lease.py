@@ -199,6 +199,63 @@ async def test_real_runner_stops_admission_heartbeat(tmp_path, monkeypatch, outc
 
 
 @pytest.mark.asyncio
+async def test_lease_release_that_fails_before_done_is_retried_after_teardown(
+    tmp_path, monkeypatch
+):
+    coordinator = MemoryCoordinator()
+    store = SQLiteSessionStore(tmp_path / "retry.db")
+    runtime = TurnRuntimeManager(store, coordinator=coordinator, owner_id="worker")
+
+    async def build(**kwargs):
+        return SimpleNamespace(
+            conversation_history=[],
+            conversation_summary="",
+            context_text="",
+            token_count=0,
+            budget=0,
+        )
+
+    async def execute(context):
+        yield StreamEvent(type=StreamEventType.CONTENT, source="chat", content="answer")
+        yield StreamEvent(type=StreamEventType.DONE, source="chat")
+
+    async def noop(**kwargs):
+        pass
+
+    release_turn = coordinator.release_turn
+    attempts = []
+
+    async def release_once_unavailable(lease):
+        attempts.append(lease.turn_id)
+        if len(attempts) == 1:
+            raise ConnectionError("coordinator briefly unavailable")
+        return await release_turn(lease)
+
+    monkeypatch.setattr(coordinator, "release_turn", release_once_unavailable)
+    monkeypatch.setattr(
+        runtime, "_create_context_builder", lambda **kwargs: SimpleNamespace(build=build)
+    )
+    monkeypatch.setattr(runtime.turn_engine, "execute", execute)
+    monkeypatch.setattr(runtime, "_maybe_generate_session_title", noop)
+    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
+    try:
+        _, turn = await runtime.start_turn(
+            {"content": "hello", "capability": "chat", "language": "en"}
+        )
+        execution = runtime._executions[turn["id"]]
+        await execution.task
+        await asyncio.sleep(0)
+        assert execution.cleanup_task is not None
+        await asyncio.wait_for(execution.cleanup_task, HANG_GUARD_S)
+        assert (await store.get_turn(turn["id"]))["status"] == "completed"
+        assert attempts == [turn["id"], turn["id"]]
+        assert await coordinator.get_lease(turn["id"]) is None
+    finally:
+        await runtime.close()
+        await coordinator.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "outcome", ["cancel_before_start", "cancelled", "failed", "completed", "preparation"]
 )

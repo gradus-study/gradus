@@ -1544,7 +1544,6 @@ class TurnExecutor:
                 )
             if transitioned:
                 await self._open_turn_tail(execution)
-                await self._release_turn_lease(execution)
                 await self._publish_live_event(
                     execution,
                     StreamEvent(
@@ -1662,7 +1661,6 @@ class TurnExecutor:
             async with self._lock:
                 if execution.late_save_task is None or execution.late_save_task.done():
                     self._executions.pop(turn_id, None)
-            await self._release_turn_lease(execution)
             # Release turn-owned references here and let Python's generational
             # GC manage ordinary chat allocations. A full gc.collect() in a
             # worker thread still holds the GIL and delays this turn's DONE

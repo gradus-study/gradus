@@ -551,6 +551,69 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
     await runtime_b.close()
 
 
+@pytest.mark.asyncio
+async def test_remote_cancel_returns_only_after_owner_teardown(tmp_path, monkeypatch) -> None:
+    waiting = asyncio.Event()
+
+    class Engine:
+        async def execute(self, context):
+            yield StreamEvent(
+                type=StreamEventType.WAIT_FOR_INPUT,
+                source="chat",
+                content="Continue?",
+            )
+            waiting.set()
+            await context.runtime.wait_for_user_reply()
+
+    coordinator = MemoryCoordinator(lease_ttl_seconds=5)
+    path = tmp_path / "shared.sqlite3"
+    store_a = SQLiteSessionStore(path)
+    store_b = SQLiteSessionStore(path)
+    runtime_a = TurnRuntimeManager(
+        store_a, coordinator=coordinator, owner_id="worker-a", turn_engine=Engine()
+    )
+    runtime_b = TurnRuntimeManager(
+        store_b, coordinator=coordinator, owner_id="worker-b", turn_engine=Engine()
+    )
+    app_a = _application(store_a, runtime_a, coordinator)
+    app_b = _application(store_b, runtime_b, coordinator)
+
+    _session, turn = await app_a.start_turn(_payload())
+    await asyncio.wait_for(waiting.wait(), timeout=10)
+
+    # Hold the owner in its teardown, after DONE, so the old order (lease
+    # released before DONE) shows up every run instead of by chance.
+    tail_closing = asyncio.Event()
+    allow_tail_close = asyncio.Event()
+    close_tail = coordinator.close_tail
+
+    async def hold_tail_close(turn_id):
+        tail_closing.set()
+        await allow_tail_close.wait()
+        await close_tail(turn_id)
+
+    monkeypatch.setattr(coordinator, "close_tail", hold_tail_close)
+    cancel = asyncio.create_task(
+        app_b.cancel_turn_and_wait(
+            turn["id"], command_id="cancel-held-teardown-from-b", timeout_seconds=3
+        )
+    )
+    await asyncio.wait_for(tail_closing.wait(), timeout=3)
+    persisted = await store_b.get_turn(turn["id"])
+    assert persisted is not None
+    assert persisted["status"] == "cancelled"
+    assert await coordinator.get_lease(turn["id"]) is not None
+    assert turn["id"] in runtime_a._executions
+    assert not cancel.done()
+
+    allow_tail_close.set()
+    assert await cancel
+    assert turn["id"] not in runtime_a._executions
+    assert await coordinator.get_lease(turn["id"]) is None
+    await runtime_a.close()
+    await runtime_b.close()
+
+
 async def _interrupt(two_workers, turn_id: str, ends: str) -> None:
     task = two_workers.runtime._executions[turn_id].task
     if ends == "shutdown":
@@ -816,6 +879,14 @@ async def test_stopping_reports_the_message_actually_stored(
             done_event = next(event for event in received if event["type"] == "done")
             assert done_event["metadata"]["assistant_message_pending"] is True
             assert "assistant_message_id" not in done_event["metadata"]
+            # The late save is still running, yet the session is free for the
+            # student's next message.
+            execution = two_workers.runtime._executions[turn["id"]]
+            assert execution.late_save_task is not None
+            assert not execution.late_save_task.done()
+            assert execution.cleanup_task is not None
+            await asyncio.wait_for(execution.cleanup_task, timeout=3)
+            assert await two_workers.coordinator.get_lease(turn["id"]) is None
             go_on.set()
             await asyncio.wait_for(saved.wait(), timeout=30)
         await asyncio.wait_for(subscriber, timeout=30)
