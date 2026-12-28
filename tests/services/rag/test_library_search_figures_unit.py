@@ -409,8 +409,27 @@ class TestFigures:
                     raise
                 raise AssertionError("deadline should cancel this request")
 
+        class ImmediateTimeout:
+            async def __aenter__(self):
+                self.task = asyncio.current_task()
+                asyncio.get_running_loop().call_soon(self.task.cancel)
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                if exc_type is asyncio.CancelledError:
+                    self.task.uncancel()
+                    raise TimeoutError from exc
+                return False
+
+        class AsyncioWithImmediateTimeout:
+            def __getattr__(self, name):
+                return getattr(asyncio, name)
+
+            def timeout(self, _delay):
+                return ImmediateTimeout()
+
         now = 100.0
         self._fake_clock(monkeypatch, now)
+        monkeypatch.setattr(lanes_module, "asyncio", AsyncioWithImmediateTimeout())
         judge = SlowJudge()
         ledger = JudgeLedger(judge, request_budget=48)
         result = asyncio.run(

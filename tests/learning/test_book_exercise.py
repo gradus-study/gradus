@@ -10,10 +10,12 @@ import asyncio
 from dataclasses import dataclass, field
 import json
 import random
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from deeptutor.learning import book_exercise
 from deeptutor.learning.book_exercise import (
     AnswerShape,
     BookExerciseConfig,
@@ -312,20 +314,20 @@ class TestStuckAndRacingIndexes:
         )
         return picker, stale
 
-    def test_a_failed_index_is_retried_only_after_the_retry_period(self):
-        import time
-
-        picker, stale = self._picker("failed", time.time() - 60)
+    def test_a_failed_index_is_retried_only_after_the_retry_period(self, monkeypatch):
+        now = 1_700_000_000.0
+        monkeypatch.setattr(book_exercise, "time", SimpleNamespace(time=lambda: now))
+        picker, stale = self._picker("failed", now - 60)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == []
-        picker, stale = self._picker("failed", time.time() - 2 * 3600)
+        picker, stale = self._picker("failed", now - 2 * 3600)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == ["src-kb-a"]
 
-    def test_a_build_left_running_past_the_timeout_is_redone(self):
-        import time
-
-        picker, stale = self._picker("building", time.time() - 60)
+    def test_a_build_left_running_past_the_timeout_is_redone(self, monkeypatch):
+        now = 1_700_000_000.0
+        monkeypatch.setattr(book_exercise, "time", SimpleNamespace(time=lambda: now))
+        picker, stale = self._picker("building", now - 60)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == []
-        picker, stale = self._picker("building", time.time() - 3 * 3600)
+        picker, stale = self._picker("building", now - 3 * 3600)
         assert _reason(picker) == BookExercisePicker.INDEX_NOT_READY and stale == ["src-kb-a"]
 
     def test_a_rebuild_between_the_choice_and_the_problem_read_poses_nothing(self):

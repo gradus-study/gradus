@@ -39,6 +39,7 @@ checked means attached as a topic source.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -966,7 +967,6 @@ class CourseDraft:
 
     @staticmethod
     def _jev_lock(path_id: str) -> Any:
-        import asyncio
         import weakref
 
         if CourseDraft._JEV_LOCKS is None:
@@ -980,8 +980,6 @@ class CourseDraft:
 
     @staticmethod
     async def _ensure_jev_locked(store: Any, path_id: str) -> str:
-        import asyncio
-
         from deeptutor.learning import fill_blank_jev
 
         failed_at = CourseDraft._JEV_FAILED_AT.get(path_id)

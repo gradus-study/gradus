@@ -9,11 +9,17 @@ import { recordToasts } from "@/tests/helpers/toasts";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { BootstrapDraft, GIVE_UP_MS, Harness, PersistentProviderRoutes, cleanupRecovery, completedServerSession, readMessages, seedUnsentSubmission, setupRecovery } from "./helpers/failed-submission-recovery";
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000;
 vi.mock("@/core/turn/UnifiedTurnClient", () => recoveryTurnClientMock());
 vi.mock("@/core/turn/file-uploads", () => recoveryUploadsMock());
 vi.mock("@/lib/session-api", () => recoverySessionApiMock());
-beforeEach(setupRecovery);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
+  setupRecovery();
+});
 afterEach(cleanupRecovery);
+afterEach(() => vi.useRealTimers());
 
 it("Stop before admission cannot erase another tab's newer same-ID retry", async () => {
   vi.useFakeTimers();
@@ -93,7 +99,7 @@ it("shows a first question that is refused while a second new conversation is op
   await act(async () => {
     emit?.({
       type: "error", source: "transport", stage: "", content: "Turn rejected",
-      timestamp: Date.now() / 1000,
+      timestamp: NOW,
       metadata: { reason: "start_turn_rejected", turn_terminal: true, status: "failed" },
     });
   });
@@ -110,7 +116,7 @@ it("keeps a start_turn_rejected submission as an unsent user row across reload",
   await act(async () => {
     fixture.emit?.({
       type: "error", source: "transport", stage: "", content: "Turn rejected",
-      timestamp: Date.now() / 1000,
+      timestamp: NOW,
       metadata: { reason: "start_turn_rejected", turn_terminal: true, status: "failed" },
     });
   });
@@ -215,7 +221,7 @@ it("a later successful send clears only its own record", async () => {
     await act(async () => {
       fixture.emit?.({
         type: "done", source: "chat", stage: "responding", content: "",
-        turn_id: "second-turn", seq: 2, timestamp: Date.now() / 1000,
+        turn_id: "second-turn", seq: 2, timestamp: NOW,
         metadata: { status: "completed", user_message_id: 3, assistant_message_id: 4 },
       });
     });
@@ -239,7 +245,7 @@ it("moves an older failed draft message into the server session after a later se
     await act(async () => {
       fixture.emit?.({
         type: "session", source: "chat", stage: "", content: "",
-        turn_id: "second-draft-turn", seq: 0, timestamp: Date.now() / 1000,
+        turn_id: "second-draft-turn", seq: 0, timestamp: NOW,
         metadata: { session_id: "new-session", turn_id: "second-draft-turn" },
       });
     });
@@ -248,7 +254,7 @@ it("moves an older failed draft message into the server session after a later se
     await act(async () => {
       fixture.emit?.({
         type: "done", source: "chat", stage: "responding", content: "",
-        turn_id: "second-draft-turn", seq: 1, timestamp: Date.now() / 1000,
+        turn_id: "second-draft-turn", seq: 1, timestamp: NOW,
         metadata: { status: "completed", user_message_id: 3, assistant_message_id: 4 },
       });
     });

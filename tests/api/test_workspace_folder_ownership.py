@@ -2,16 +2,15 @@
 """No account registers, opens or sees another account's workspace folder."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
-import time
+import threading
 from types import SimpleNamespace
-import uuid
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -22,7 +21,6 @@ from deeptutor.access.account import account_context
 from deeptutor.api.routers import workspace
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from tests._support.auth import signed_session_token
 from deeptutor.services.rag.linked_kb import LINK_ROOTS_ENV, STORED_PATH_DENIED
 from deeptutor.services.workspace import (
     ContentWorkspaceService,
@@ -32,6 +30,7 @@ from deeptutor.services.workspace import (
 from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
 from deeptutor.services.workspace.ownership import FOLDER_REFUSED
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 SETTINGS = "/api/settings/workspace"
 SECRET = "alice's private notes"
@@ -76,9 +75,13 @@ def lab(make_user, monkeypatch, tmp_path):
         listing = call(user, "GET", SETTINGS + "/registrations").json()["workspaces"]
         return {row["path"]: row for row in listing if row["kind"] == "workspace"}
 
+    record_number = 0
+
     def old_record(user, path, *, created_at, archived=False):
+        nonlocal record_number
         """Write a registration the way a release without the check left it."""
-        workspace_id = f"ws_{uuid.uuid4().hex}"
+        workspace_id = f"ws_{record_number:032x}"
+        record_number += 1
         with account_context(user):
             service = get_content_workspace_service()
             service.list_workspaces()
@@ -285,15 +288,20 @@ def test_registered_folder_replaced_by_a_link_is_closed(owned):
 
 
 def test_two_accounts_racing_for_one_folder(lab, monkeypatch):
-    save = ContentWorkspaceService._save_registration
+    from deeptutor.services.workspace import catalog
 
-    def slow(self, row):
-        # Hold the gap between the check and the write open for the other request.
-        time.sleep(0.1)
-        return save(self, row)
+    lock = catalog.registration_lock
+    barrier = threading.Barrier(2)
 
-    monkeypatch.setattr(ContentWorkspaceService, "_save_registration", slow)
+    @contextmanager
+    def simultaneous():
+        barrier.wait(timeout=5)
+        with lock():
+            yield
+
+    monkeypatch.setattr(catalog, "registration_lock", simultaneous)
     for turn in range(3):
+        barrier = threading.Barrier(2)
         folder = lab.allowed / f"race-{turn}"
         (folder / "inner").mkdir(parents=True)
         with ThreadPoolExecutor(2) as pool:
@@ -374,7 +382,7 @@ def linking(owned):
 
 def _link(lab, user, path):
     routes = {
-        "connect-obsidian": {"name": f"vault-{uuid.uuid4().hex[:6]}", "vault_path": str(path)},
+        "connect-obsidian": {"name": f"vault-{path.name}", "vault_path": str(path)},
         "connect-folder": {"name": "linked", "folder_path": str(path)},
         "probe-folder": {"folder_path": str(path)},
         "mine/link-folder": {"folder_path": str(path)},
