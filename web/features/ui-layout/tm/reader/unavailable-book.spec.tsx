@@ -164,7 +164,7 @@ describe('a book that is there but fails', () => {
     fireEvent.error(image)
     expect(await screen.findByText('Failed to load image.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(screen.getByAltText('Page 7 of 12')).toBeInTheDocument())
+    expect(await screen.findByAltText('Page 7 of 12')).toBeInTheDocument()
     expect(screen.queryByText('Failed to load image.')).toBeNull()
   })
 })
