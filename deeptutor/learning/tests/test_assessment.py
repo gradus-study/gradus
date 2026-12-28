@@ -76,13 +76,6 @@ def _mastery_record(**overrides) -> AssessmentRecord:
     return AssessmentRecord(**values)
 
 
-def test_assessment_id_is_derived_identity() -> None:
-    record = _mastery_record()
-    same = _mastery_record()
-    assert record.assessment_id == same.assessment_id
-    assert len(record.assessment_id) == 40  # sha1 hex
-
-
 def test_record_round_trip_persists_all_phase2_fields(store: SQLiteSessionStore) -> None:
     session = asyncio.run(store.create_session(title="S", session_id="session-1"))
     assert "id" in session

@@ -200,17 +200,6 @@ class AssessmentRecord(BaseModel):
         return self
 
     @property
-    def assessment_id(self) -> str:
-        """Audit id derived from the notebook unique key — not a second identity."""
-        owner = (
-            self.session_id
-            if self.origin_type == "conversation"
-            else f"{self.origin_type}:{self.origin_ref}"
-        )
-        raw = f"{owner}|{self.turn_id}|{self.question_id}"
-        return sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
-
-    @property
     def attempt_identity(self) -> str:
         """Idempotency key for one immutable submission.
 
