@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from .summary_client import SessionSummaryClient
 
 #: Session ids under this prefix are reserved for records that belong to no conversation
-#: (facts written by the academic-tables migration). The session store refuses to create them, so no
-#: conversation deletion or turn void can ever name one.
+#: (cursor facts an earlier one-off migration wrote). The session store refuses to create them, so
+#: no conversation deletion or turn void can ever name one.
 RESERVED_SESSION_ID_PREFIX = "migration:"
 
 #: Starts the ``document_key`` retrieval gives a file the student sent, before its attachment ID.

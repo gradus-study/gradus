@@ -41,7 +41,7 @@
 | `PY-07` | 证据 / 资料目录 | `deeptutor/services/kb_catalog/page_count_backfill.py`（521L） | 新增 | 一次性历史回填模块，生产与脚本均 0 引用 | 头部注释已写明为一次性 `bib.page_count` / `has_text_layer` 回填工具，仅剩 `test_doc_meta_invariants.py`、`test_page_count_backfill.py` 及 `doc_meta_page_count.py` 注释提及 | 确认线上历史库回填已完成，删除模块、更新注释并清理 `test_page_count_backfill.py`（按需迁出通用不变量用例） | P1 | 待清理 |
 | `PY-08` | 证据 / `library_search` 检索 | `deeptutor/services/rag/pipelines/library_search/citation.py`（225L）、`gate.py`（158L）、`window_rescore.py`（227L）、`type_index.py`（225L） | 新增 | 实验或旧阶段遗留，运行时 0 导入 | 前 3 文件全仓生产与脚本 0 导入；`type_index.py` 虽在 `config.py` 残留 `DEEPTUTOR_LIBRARY_SEARCH_TYPE_INDEX` 常量，但仅被 `scripts/build_type_index.py` 使用，运行时从未加载 | 确认 `library_search` 不再启用这 4 个实验环节后删除模块、`scripts/build_type_index.py`、`config.py` 残留常量及对应单测 | P1 | 已完成 |
 | `PY-09` | 证据 / RAG 评估套件 | `deeptutor/services/rag/eval/` 下 6 个模块（`dataset.py` 244L、`diff.py` 312L、`matching.py` 219L、`metrics.py` 213L、`report.py` 111L、`runner.py` 309L，共 1,408L） | 上游 | 生产 0 引用，孤立评估子包 | 仅包内互相导入及 `eval/__init__.py` 导出，对应 `tests/services/rag/eval/` 下 7 个测试文件；`scripts/measure_dense_retrieval.py` 自建局部 `load_dataset` 也未导入该包 | 若不再使用上游 RAG 评估框架，整体移除 `deeptutor/services/rag/eval/` 及 `tests/services/rag/eval/`；若保留离线基准则迁出 `deeptutor/` 到 `scripts/` | P1 | 已完成 |
-| `PY-10` | 学务 / 账号与会话 / 共享服务 | `deeptutor/learning/course_upgrade.py`（117L）、`deeptutor/services/session/legacy_academic_tables.py`（108L）、`deeptutor/utils/math_delimiters.py`（233L） | 新增 | 生产 0 引用，仅被一次性迁移脚本导入 | `deeptutor/learning/course_upgrade.py` 与 `math_delimiters.py` 已随迁移脚本删除；`legacy_academic_tables.py` 待账号与会话的后续 PR | 确认线上对应数据迁移全部完成后，随表 4 中的迁移脚本一并移除并删对应单测 | P2 | 待清理 |
+| `PY-10` | 学务 / 账号与会话 / 共享服务 | `deeptutor/learning/course_upgrade.py`（117L）、`deeptutor/services/session/legacy_academic_tables.py`（108L）、`deeptutor/utils/math_delimiters.py`（233L） | 新增 | 生产 0 引用，仅被一次性迁移脚本导入 | 三个模块都已随对应迁移脚本删除 | 确认线上对应数据迁移全部完成后，随表 4 中的迁移脚本一并移除并删对应单测 | P2 | 已完成 |
 | `PY-11` | 讲解 | `tutor/plugin/tm/services/typesetter.py`（365L） | 新增 | 讲解运行时与脚本均 0 导入 | 仅被 `tutor/tests/unit/test_typesetter.py` 与 `test_presentation.py`（L193）导入，未接入 `dialogue_turn`、`presentation` 或 `PluginModules.load` | 确认讲解写作管线已由 `presentation.py` 替代该排版器后，删除 `typesetter.py`、`test_typesetter.py` 及 `test_presentation.py` 中对应引用，跑通 `tutor/` 全量单测 | P1 | 已完成 |
 | `PY-12` | 学务 | `deeptutor/learning/mastery.py`（40L） | 上游 | 生产 0 引用，仅 1 个测试导入 | `compute_mastery` 只被 `deeptutor/learning/tests/test_guided_mastery_updates.py` 导入，学务不调用它（附录 E 已判定按死代码处理） | 删除模块，删掉或改写只测它的用例，学务测试通过 | P1 | 已完成 |
 | `PY-13` | 证据 / 教材章节重建 | `deeptutor/textbook_struct/` 整个包（4 文件 / 437L：`chapter_rebuild.py` 276L、`page_headers.py` 100L、`column_blacklist.py` 41L、`__init__.py` 20L） | 上游 | 孤立死岛（包内互引 + 测试） | 生产代码和脚本都不导入，只被 `tests/textbook_struct/` 的两个测试导入；`deeptutor/modules/manifests/parsing.json` 的打包路径、`contexts.yml` 和 `pyproject.toml` 的导入检查合约还登记着它 | 删除整个包和 `tests/textbook_struct/`，同步去掉 `parsing.json`、`contexts.yml`、`pyproject.toml` 里的登记，`lint-imports` 和后端测试通过 | P1 | 已完成 |
@@ -215,7 +215,6 @@
 | `PY-09` | `deeptutor/services/rag/eval/report.py` | 111 | 上游 | 包内互引 / 见 `tests/services/rag/eval/` | `tests/services/rag/eval/test_eval_report.py` |
 | `PY-09` | `deeptutor/services/rag/eval/runner.py` | 309 | 上游 | 包内互引 / 1+ | `tests/services/rag/eval/test_eval_runner.py` |
 | `PY-10` | `deeptutor/learning/course_upgrade.py` | 117 | 新增 | 0（仅 `scripts/course_upgrade.py` 等）/ 1 | `deeptutor/learning/tests/test_course_identity.py` |
-| `PY-10` | `deeptutor/services/session/legacy_academic_tables.py` | 108 | 新增 | 0（仅 `scripts/migrate/academic_tables.py`）/ 1 | 对应迁移测试已随脚本删除；模块留待账号与会话后续 PR |
 | `PY-11` | `tutor/plugin/tm/services/typesetter.py` | 365 | 新增 | 0 / 2 | `tutor/tests/unit/test_typesetter.py`、`test_presentation.py` |
 | `PY-12` | `deeptutor/learning/mastery.py` | 40 | 上游 | 0 / 1 | `deeptutor/learning/tests/test_guided_mastery_updates.py` |
 | `PY-13` | `deeptutor/textbook_struct/chapter_rebuild.py` | 276 | 上游 | 0（仅包内）/ 2 | `tests/textbook_struct/test_chapter_rebuild.py`、`test_page_headers.py` |
@@ -527,7 +526,7 @@
 
 #### F.4 周报里没有列进本清单的部分
 
-- **业务代码到不了的模块（37 个）：** 25 个已按表 1 删掉；`legacy_academic_tables.py`（`PY-10`），`page_count_backfill.py`（`PY-07`），`attachment_parsing.py`、`conversation_cleanup.py`（`PY-06`，其中 `ConversationCleanup.abandon_turn_cards` 也在这一项里），`learning/qbank/practice.py`、`service.py`（`RET-04`）已有条目；新增的是 `PY-12`、`PY-13`（3 个文件）、`PY-14`。
+- **业务代码到不了的模块（37 个）：** 25 个已按表 1 删掉；`page_count_backfill.py`（`PY-07`），`attachment_parsing.py`、`conversation_cleanup.py`（`PY-06`，其中 `ConversationCleanup.abandon_turn_cards` 也在这一项里），`learning/qbank/practice.py`、`service.py`（`RET-04`）已有条目；新增的是 `PY-12`、`PY-13`（3 个文件）、`PY-14`。
 - **vulture 的未用变量和属性（594、112）：** 模型和数据类的字段按名字读，工具认不出，检查本身也不收这两类。
 - **重复代码（`web/` 113 处，后端 30 处）：** 不是没人调用，要逐对判断哪份是正本、调用方改到哪份，另开一张单处理；落在表 5 要退场的子系统里的，随该子系统删掉。
 - **knip 的未用导出和类型（466、710）：** 导出了但别的文件不用，不等于代码没人调用；前端门禁已拦新增，存量另议。
