@@ -88,6 +88,7 @@ def _fresh_search_chain_state(monkeypatch: pytest.MonkeyPatch) -> None:
     quota.PAUSES = quota.Pauses()
     fake_time = SimpleNamespace(monotonic=lambda: 1000.0)
     monkeypatch.setattr(web_fallback, "time", fake_time)
+    monkeypatch.setattr(retrieval_search_v5_runtime, "time", fake_time)
     yield
     quota.PAUSES = previous
 
