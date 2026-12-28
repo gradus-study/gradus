@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { Suspense, useEffect } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -27,7 +28,11 @@ function ScopeCanonicalizer() {
       rememberWorkspaceId(named)
       return
     }
-    router.replace(scopedUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`))
+    window.history.replaceState(
+      null,
+      '',
+      scopedUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`),
+    )
   }, [named, pathname, router])
   useEffect(() => {
     const remembered = activeWorkspaceId()

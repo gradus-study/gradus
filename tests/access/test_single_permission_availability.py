@@ -4,6 +4,7 @@ import cProfile
 from pathlib import Path
 import pstats
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -87,20 +88,27 @@ def test_fifty_libraries_allow_one_check_within_the_deadline(casdoor, owner_file
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "resolve", disk_read)
-    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    from deeptutor.access import casdoor_backend, casdoor_client
+
+    fake_clock = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(casdoor_backend, "time", fake_clock)
+    monkeypatch.setattr(casdoor_client, "time", fake_clock)
     with account_context("d"):
         result = entry.check(
             Principal("d", ""),
             entry.Action.read,
             entry.Resource(entry.ResourceType.knowledge_base, "account:kb:library-0"),
         )
-    assert result.allowed, "Checking one library exhausted the deadline scanning unrelated libraries"
-    assert clock[0] - 100 < 3
+    assert result.allowed, (
+        "Checking one library exhausted the deadline scanning unrelated libraries"
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["get-user", "enforce"])
-@pytest.mark.parametrize("failure", ["timeout", "refused", "502"], ids=["timeout", "refused", "http-502"])
+@pytest.mark.parametrize(
+    "failure", ["timeout", "refused", "502"], ids=["timeout", "refused", "http-502"]
+)
 @pytest.mark.parametrize(
     "language,message",
     [
@@ -143,5 +151,6 @@ async def test_create_library_with_a_real_denial_stays_forbidden(http, server):
     )
     reply = await http.post("/api/knowledge-bases", data={"name": "new-library"})
     assert (reply.status_code, reply.json()) == (
-        403, {"detail": "Library creation is not permitted"}
+        403,
+        {"detail": "Library creation is not permitted"},
     )

@@ -9,7 +9,7 @@ import hashlib
 import json
 import sqlite3
 import threading
-import time
+from types import SimpleNamespace
 
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
@@ -28,10 +28,13 @@ from deeptutor.services import auth
 
 ORIGIN = "https://app.example"
 DAY = 86400
+NOW = 4_100_000_000
 
 
 @pytest.fixture
 def account(make_user, monkeypatch):
+    monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: NOW))
+    monkeypatch.setattr(sessions, "time", SimpleNamespace(time=lambda: NOW))
     monkeypatch.setenv("CORS_ORIGIN", ORIGIN)
     monkeypatch.setenv("CORS_ORIGINS", "")
     monkeypatch.setenv("GRADUS_SESSION_TTL_SECONDS", str(30 * DAY))
@@ -40,11 +43,12 @@ def account(make_user, monkeypatch):
 
 @pytest.fixture
 def later(monkeypatch):
-    """Move the clock forward from now."""
-    start = time.time()
+    """Move the clock forward from a fixed test instant."""
+    start = NOW
 
     def move(seconds: float) -> None:
-        monkeypatch.setattr(time, "time", lambda: start + seconds)
+        monkeypatch.setattr(auth, "time", SimpleNamespace(time=lambda: start + seconds))
+        monkeypatch.setattr(sessions, "time", SimpleNamespace(time=lambda: start + seconds))
 
     return move
 
@@ -211,9 +215,10 @@ def test_a_change_during_renewal_wins(account, later, monkeypatch, change):
     assert sessions.active_session(sessions.token_digest(issued[0])) is None
 
 
-def test_the_device_binding_is_kept_and_its_revocation_ends_both(account, later):
+def test_the_device_binding_is_kept_and_its_revocation_ends_both(account, later, monkeypatch):
     later(16 * DAY)
-    now = datetime.now(timezone.utc)
+    now = datetime.fromtimestamp(NOW + 16 * DAY, timezone.utc)
+    monkeypatch.setattr(device_credentials, "utc_now", lambda: now)
     nonce = "synthetic-device-nonce"
     device_credentials._write_records(
         [
