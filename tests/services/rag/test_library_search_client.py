@@ -24,13 +24,55 @@ def example(name: str, stem: str) -> dict:
 @pytest.mark.asyncio
 async def test_search_rejects_service_503() -> None:
     def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503, json={"schema_version": "lib.error.v1"})
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "write failed"}}
+        )
 
     client = LibrarySearchClient(
         "http://library-search.test", "token", transport=httpx.MockTransport(respond)
     )
-    with pytest.raises(LibrarySearchServiceError, match="search_http_503"):
+    with pytest.raises(LibrarySearchServiceError, match="search_http_503_storage_unavailable"):
         await client.search(example("search", "request.basic"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation", "request_name", "response_name"),
+    [
+        ("add_document", "request.basic", "response.queued"),
+        ("remove_document", "request.library", "response.removed"),
+        ("move_document", "request.basic", "response.moved"),
+    ],
+)
+async def test_document_writes_validate_requests_and_responses(
+    operation: str, request_name: str, response_name: str
+) -> None:
+    expected = example(operation, response_name)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await getattr(client, operation)(example(operation, request_name))
+    assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_add_document_503_is_a_write_failure() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "write failed"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError, match="add_document_http_503_storage_unavailable"
+    ):
+        await client.add_document(example("add_document", "request.basic"))
 
 
 @pytest.mark.asyncio

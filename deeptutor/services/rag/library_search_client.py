@@ -19,8 +19,11 @@ class LibrarySearchServiceError(RuntimeError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMAS = {
     name: json.loads((_ROOT / "contracts" / f"lib.{name}.v1.json").read_text(encoding="utf-8"))
-    for name in ("search", "rerank")
+    for name in ("search", "rerank", "add_document", "remove_document", "move_document")
 }
+_ERROR_SCHEMA = json.loads(
+    (_ROOT / "contracts" / "lib.error.v1.json").read_text(encoding="utf-8")
+)
 
 
 def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
@@ -65,7 +68,29 @@ class LibrarySearchClient:
                     headers={"Authorization": f"Bearer {self.token}"},
                 )
             if response.is_error:
-                raise LibrarySearchServiceError(f"{operation}_http_{response.status_code}")
+                try:
+                    error_body = response.json()
+                except (ValueError, TypeError):
+                    raise LibrarySearchServiceError(
+                        f"{operation}_http_{response.status_code}_invalid_error"
+                    ) from None
+                errors = list(
+                    Draft202012Validator(
+                        {
+                            "$defs": _ERROR_SCHEMA["$defs"],
+                            "$ref": f"#/$defs/{_ERROR_SCHEMA['x-roles']['envelope']}",
+                        }
+                    ).iter_errors(error_body)
+                )
+                if errors:
+                    raise LibrarySearchServiceError(
+                        f"{operation}_http_{response.status_code}_invalid_error"
+                    )
+                error = error_body["error"]
+                raise LibrarySearchServiceError(
+                    f"{operation}_http_{response.status_code}_{error['code']}: "
+                    f"{error['message']}"
+                )
             body = response.json()
         except LibrarySearchServiceError:
             raise
@@ -78,6 +103,15 @@ class LibrarySearchClient:
 
     async def rerank(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("rerank", payload)
+
+    async def add_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("add_document", payload)
+
+    async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("remove_document", payload)
+
+    async def move_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("move_document", payload)
 
 
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
