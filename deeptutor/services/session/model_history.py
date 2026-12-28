@@ -121,9 +121,18 @@ def model_turn(row: dict[str, Any]) -> dict[str, Any] | None:
     )
 
 
-def _joins_user(row: dict[str, Any]) -> bool:
-    """A reply that belongs with its question: a model turn, or a learning-mode reply (no model turn)."""
-    return model_turn(row) is not None or row.get("capability") == TUTOR_CAPABILITY
+def _joins_user(row: dict[str, Any], previous: dict[str, Any] | None = None) -> bool:
+    """A reply belongs with its question when its turn is complete or explicitly interrupted."""
+    return (
+        model_turn(row) is not None
+        or row.get("capability") == TUTOR_CAPABILITY
+        or (
+            row.get("turn_status") in {"failed", "cancelled"}
+            and previous is not None
+            and row.get("parent_message_id") is not None
+            and str(row["parent_message_id"]) == str(previous.get("id"))
+        )
+    )
 
 
 def history_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -132,9 +141,9 @@ def history_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     for row in rows:
         if (
             row.get("role") == "assistant"
-            and _joins_user(row)
             and groups
             and groups[-1][-1].get("role") == "user"
+            and _joins_user(row, groups[-1][-1])
         ):
             groups[-1].append(row)
         else:

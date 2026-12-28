@@ -7,11 +7,17 @@ import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmission, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { cleanupRecovery, GIVE_UP_MS, Harness, readMessages, setupRecovery } from "./helpers/failed-submission-recovery";
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 vi.mock("@/core/turn/UnifiedTurnClient", () => recoveryTurnClientMock());
 vi.mock("@/core/turn/file-uploads", () => recoveryUploadsMock());
 vi.mock("@/lib/session-api", () => recoverySessionApiMock());
-beforeEach(setupRecovery);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  setupRecovery();
+});
 afterEach(cleanupRecovery);
+afterEach(() => vi.useRealTimers());
 
 it("falls back to localStorage text when sessionStorage is unavailable", () => {
   const localSetItem = localStorage.setItem.bind(localStorage);
@@ -40,7 +46,7 @@ it("falls back to localStorage text when sessionStorage is unavailable", () => {
 it("preserves unowned legacy fallback data without exposing it to the current account", () => {
   const old = {
     submissionId: "old-map", content: "Stale map text", capability: "chat",
-    requestSnapshot: { content: "Stale map text" }, savedAt: Date.now(),
+    requestSnapshot: { content: "Stale map text" }, savedAt: NOW,
   };
   localStorage.setItem("deeptutor.failedSubmissions", JSON.stringify({ s1: [old] }));
   sessionStorage.setItem("deeptutor.failedSubmissions.fallback.s1", "[]");
@@ -54,6 +60,8 @@ it("preserves unowned legacy fallback data without exposing it to the current ac
 });
 
 it("saves to localStorage when the sessionStorage getter itself throws", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
     throw new DOMException("Unavailable", "SecurityError");
   });
@@ -68,7 +76,7 @@ it("prunes expired records across sessions before falling back on quota", () => 
   localStorage.setItem(staleKey, JSON.stringify({
     submissionId: "stale", content: "Old attachment", capability: "chat",
     requestSnapshot: { content: "Old attachment", attachment: "A".repeat(10_000) },
-    savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
+    savedAt: NOW - 8 * 24 * 60 * 60 * 1000,
   }));
   const localSetItem = localStorage.setItem.bind(localStorage);
   vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
@@ -249,7 +257,7 @@ it("preserves an interleaved write from another tab while storing and clearing",
       localSetItem("deeptutor.failedSubmissions.owner.single-user.record.s2:tab-b", JSON.stringify({
         submissionId: "tab-b", content: "Tab B pending", capability: "chat",
         requestSnapshot: { content: "Tab B pending", language: "en" },
-        savedAt: Date.now(),
+          savedAt: NOW,
       }));
     }
     localSetItem(key, value);
@@ -269,7 +277,7 @@ it("preserves an interleaved write from another tab while storing and clearing",
       localSetItem("deeptutor.failedSubmissions.owner.single-user.record.s2:tab-c", JSON.stringify({
         submissionId: "tab-c", content: "Tab C pending", capability: "chat",
         requestSnapshot: { content: "Tab C pending", language: "en" },
-        savedAt: Date.now(),
+          savedAt: NOW,
       }));
     }
     localRemoveItem(key);

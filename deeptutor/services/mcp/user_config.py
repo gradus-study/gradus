@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A user's own MCP servers.
 
 The deployment's servers live in one admin-owned ``mcp.json``
@@ -32,6 +33,7 @@ from pathlib import Path
 import re
 import stat
 
+from deeptutor.services.i18n import t
 from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
 from deeptutor.services.mcp.network import approved_private_origin, validate_mcp_url
 
@@ -67,6 +69,20 @@ class RejectedServer:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class UserMcpConfigLoad:
+    """Server entries and a file notice, retaining read errors for access metadata.
+
+    Metadata callers must still fail closed when account settings cannot be read.
+    The settings page can show the notice alongside an empty server list.
+    """
+
+    config: MCPConfig
+    rejected: list[RejectedServer]
+    settings_notice: str | None = None
+    read_error: OSError | UnicodeError | None = None
+
+
 def user_mcp_path(owner_id: str) -> Path:
     from deeptutor.multi_user.paths import SYSTEM_ROOT
 
@@ -77,26 +93,28 @@ def user_mcp_path(owner_id: str) -> Path:
     return root / f"{safe}.json"
 
 
-def load_user_mcp_config(owner_id: str) -> tuple[MCPConfig, list[RejectedServer]]:
+def load_user_mcp_config(owner_id: str) -> UserMcpConfigLoad:
     """Read *owner_id*'s servers, dropping any that must not be connected.
 
-    Returns the connectable config plus one :class:`RejectedServer` per entry
-    that was dropped, so the UI can explain the omission instead of silently
-    showing fewer servers than the file contains.
+    Returns connectable entries, rejected server entries, and a separate notice
+    when the settings file itself could not be read.
     """
     path = user_mcp_path(owner_id)
     if not path.exists():
-        return MCPConfig(), []
+        return UserMcpConfigLoad(MCPConfig(), [])
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError) as exc:
         logger.warning("Unreadable per-user MCP config %s; treating as empty", path)
-        return MCPConfig(), []
+        return UserMcpConfigLoad(MCPConfig(), [], t("mcp.settings_unreadable"), read_error=exc)
+    except json.JSONDecodeError:
+        logger.warning("Unreadable per-user MCP config %s; treating as empty", path)
+        return UserMcpConfigLoad(MCPConfig(), [], t("mcp.settings_unreadable"))
     try:
         stored = MCPConfig.model_validate(raw)
     except Exception:
         logger.warning("Invalid per-user MCP config %s; treating as empty", path)
-        return MCPConfig(), []
+        return UserMcpConfigLoad(MCPConfig(), [])
 
     servers: dict[str, MCPServerConfig] = {}
     rejected: list[RejectedServer] = []
@@ -115,7 +133,7 @@ def load_user_mcp_config(owner_id: str) -> tuple[MCPConfig, list[RejectedServer]
             )
             continue
         servers[name] = cfg
-    return MCPConfig(servers=servers), rejected
+    return UserMcpConfigLoad(MCPConfig(servers=servers), rejected)
 
 
 def save_user_server(owner_id: str, name: str, cfg: MCPServerConfig) -> MCPConfig:
@@ -230,6 +248,7 @@ __all__ = [
     "MAX_SERVERS_PER_OWNER",
     "USER_MCP_DIRNAME",
     "RejectedServer",
+    "UserMcpConfigLoad",
     "UserMcpError",
     "assert_name_available",
     "delete_user_server",

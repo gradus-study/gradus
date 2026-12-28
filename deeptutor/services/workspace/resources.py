@@ -127,7 +127,10 @@ def mcp_metadata_candidates(
             shared = MCPConfig()
     else:
         shared = load_mcp_config()
-    owned, _ = load_user_mcp_config(owner_id)
+    loaded = load_user_mcp_config(owner_id)
+    if loaded.read_error is not None:
+        raise loaded.read_error
+    owned = loaded.config
     return [
         {"id": f"{source}:{name}", "name": name, "source": source, "available": cfg.enabled}
         for source, config in (("deployment", shared), ("account", owned))

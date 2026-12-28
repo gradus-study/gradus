@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Reading position around PDF scroll and page boundaries.
-import { fireEvent } from '@testing-library/react'
+import { fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ReaderCatalogToc } from '@/lib/reader'
@@ -93,25 +93,23 @@ describe('switching the view of a PDF book', () => {
     const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     const frames: FrameRequestCallback[] = []
     const nextFrame = window.requestAnimationFrame
-    const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
     const committed = new MutationObserver(() => {
       committed.disconnect()
       // A page counts as painted two frames after its bitmap is done.
-      while (frames.length) frames.shift()!(performance.now())
+      while (frames.length) frames.shift()!(0)
       vi.stubGlobal('requestAnimationFrame', nextFrame)
     })
     environment.IS_REACT_ACT_ENVIRONMENT = false
     try {
       vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
       paint()
-      await pause(60)
-      expect(frames).not.toHaveLength(0)
+      await waitFor(() => expect(frames).not.toHaveLength(0))
       committed.observe(document.body, { subtree: true, childList: true, attributes: true })
       arrive({
         pageCount: PAGES,
         chapters: [{ id: 'c1', title: 'One', startPage: 1, endPage: PAGES, sections: [] }],
       } as unknown as ReaderCatalogToc)
-      await pause(400)
+      await waitFor(() => expect(scroller()).toBeNull())
     } finally {
       environment.IS_REACT_ACT_ENVIRONMENT = true
     }
