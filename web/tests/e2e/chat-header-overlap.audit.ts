@@ -5,6 +5,35 @@ import { answers, ask, scenario, wholeAnswer } from "./fixtures/chat";
 const main = (page: Page) => page.getByRole("main");
 const titleButton = (page: Page, title: string) => main(page).getByRole("button", { name: title, exact: true });
 const titleField = (page: Page) => page.getByRole("textbox", { name: "Session title" });
+const headerActions = ["Find in this conversation", "Note", "Activity", "Conversation actions"];
+
+async function giveAccountCourses(page: Page): Promise<void> {
+  await page.route(/\/api\/courses(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        courses: [
+          {
+            course_id: "course-header-audit",
+            discipline: "mathematics",
+            discipline_sub: "",
+            canonical_name: "Algebra",
+            aliases: [],
+            path_id: "path-header-audit",
+            path_status: "final",
+            kind: "course",
+            books: [],
+            status: "active",
+            origin: "student",
+            revision: 1,
+            created_at: 0,
+            updated_at: 0,
+            outline_prompted_at: null,
+          },
+        ],
+      },
+    }),
+  );
+}
 
 /** A conversation, which the app names "About SCENARIO". Returns that title. */
 async function converse(page: Page, name: string): Promise<string> {
@@ -29,11 +58,49 @@ test("a long title never covers the buttons beside it, and they all stay on the 
     // The layout settles after a resize, so each comparison is repeated until it holds.
     await expect(async () => {
       const box = (await shown.boundingBox())!;
-      for (const name of ["Find in this conversation", "Note", "Activity", "Conversation actions"]) {
+      for (const name of headerActions) {
         const button = main(page).getByRole("button", { name, exact: true });
         await expect(button).toBeInViewport({ ratio: 1 });
         const beside = (await button.boundingBox())!;
         expect(box.x + box.width, `title and ${name} at ${width}px`).toBeLessThanOrEqual(beside.x);
+      }
+    }).toPass({ timeout: 5_000 });
+  }
+});
+
+test("an account with courses keeps the chat title readable and its four actions on one row", async ({ page }) => {
+  await giveAccountCourses(page);
+  const title = await converse(page, scenario("courses-header"));
+  const long = "A Long English Chat Title That Must Stay Readable";
+  await titleButton(page, title).dblclick();
+  await titleField(page).fill(long);
+  await titleField(page).press("Enter");
+
+  for (const width of [320, 390, 820, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const shown = titleButton(page, long);
+    await expect(shown).toBeVisible();
+    await expect(async () => {
+      const titleBox = (await shown.boundingBox())!;
+      const picker = main(page).locator("[data-course-entry]");
+      await expect(picker).toBeVisible();
+      const pickerBox = (await picker.boundingBox())!;
+      const firstAction = main(page).getByRole("button", { name: headerActions[0], exact: true });
+      const firstActionBox = (await firstAction.boundingBox())!;
+      expect(pickerBox.x + pickerBox.width, `course picker and actions at ${width}px`).toBeLessThanOrEqual(firstActionBox.x);
+      for (const name of headerActions) {
+        const action = main(page).getByRole("button", { name, exact: true });
+        await expect(action).toBeInViewport({ ratio: 1 });
+        const actionBox = (await action.boundingBox())!;
+        expect(titleBox.x + titleBox.width, `title and ${name} at ${width}px`).toBeLessThanOrEqual(actionBox.x);
+        if (width === 820) {
+          expect(Math.abs(titleBox.y - actionBox.y), `${name} stays on the title row at ${width}px`).toBeLessThanOrEqual(1);
+        }
+      }
+      if (width <= 390) {
+        const titleText = shown.locator("span.truncate");
+        const textBox = (await titleText.boundingBox())!;
+        expect(textBox.width, `the title keeps room for several characters at ${width}px`).toBeGreaterThanOrEqual(48);
       }
     }).toPass({ timeout: 5_000 });
   }
