@@ -13,7 +13,6 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import logging
-import math
 import os
 from pathlib import Path
 import re
@@ -21,7 +20,6 @@ import tempfile
 from typing import Any, Iterator, Mapping
 import warnings
 
-from deeptutor.services.parsing.types import ParsedDocument
 from deeptutor.services.rag.visual_asset_index import (
     VisualAssetIndex,
     VisualAssetIndexCache,
@@ -39,8 +37,6 @@ MAX_MODEL_IMAGES = 2
 MAX_IMAGE_PIXELS = 30_000_000
 logger = logging.getLogger(__name__)
 _ID_RE = re.compile(r"^[0-9a-f]{64}$")
-_MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
-_REFERENCED_ASSET_BLOCK_TYPES = frozenset({"image", "chart", "table"})
 _MIME_EXT = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -209,173 +205,6 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _managed_source(kb_dir: Path, source: Path) -> bool:
-    return source.resolve().is_relative_to((kb_dir / "raw").resolve())
-
-
-def _visual_assets_referenced_blocks_only() -> bool:
-    from deeptutor.services.config.runtime_settings import load_document_parsing_settings
-
-    try:
-        settings = load_document_parsing_settings()
-    except Exception as exc:
-        logger.warning(
-            "Cannot read visual asset filtering settings; using referenced blocks only: %s",
-            exc,
-        )
-        return True
-    return bool(settings.get("visual_assets_referenced_blocks_only", True))
-
-
-def _text(value: Any) -> str:
-    if isinstance(value, str):
-        return value.strip()
-    if isinstance(value, list):
-        return " ".join(filter(None, (_text(item) for item in value))).strip()
-    return ""
-
-
-BlockIndex = dict[str, tuple[int, dict[str, Any]]]
-
-
-def _index_blocks(
-    blocks: list[dict[str, Any]] | None,
-) -> tuple[BlockIndex, set[str]]:
-    """Resolve each block image path once and collect visual block references."""
-    indexed: BlockIndex = {}
-    referenced: set[str] = set()
-    for index, block in enumerate(blocks or []):
-        if not isinstance(block, dict):
-            continue
-        raw = str(block.get("img_path") or block.get("path") or "")
-        if not raw:
-            continue
-        asset_key = str(Path(raw).resolve())
-        indexed.setdefault(asset_key, (index, block))
-        if str(block.get("type") or "").strip().lower() in _REFERENCED_ASSET_BLOCK_TYPES:
-            referenced.add(asset_key)
-    return indexed, referenced
-
-
-def _block_details(
-    blocks: list[dict[str, Any]] | None, block_index: BlockIndex, asset_key: str
-) -> tuple[str, str, int | None, int | None, list[float] | None, str]:
-    if not blocks:
-        return "", "", None, None, None, ""
-    matched = block_index.get(asset_key)
-    if matched is None:
-        return "", "", None, None, None, ""
-    index, block = matched
-    caption = _text(
-        block.get("caption")
-        or block.get("image_caption")
-        or block.get("chart_caption")
-        or block.get("table_caption")
-        or block.get("captions")
-    )
-    context = _text(block.get("text") or block.get("content"))
-    if not context:
-        neighbors = blocks[max(0, index - 1) : index] + blocks[index + 1 : index + 2]
-        context = " ".join(
-            _text(item.get("text") or item.get("content"))
-            for item in neighbors
-            if isinstance(item, dict)
-        ).strip()
-    has_page_index = block.get("page_idx") is not None
-    page_raw = block.get("page_idx") if has_page_index else block.get("page")
-    try:
-        page_value = int(page_raw) if page_raw is not None else None
-    except (ValueError, TypeError):
-        page_value = None
-    page_index = page_value if has_page_index else None
-    page_number = (
-        (page_value + 1 if has_page_index else page_value) if page_value is not None else None
-    )
-    raw_bbox = block.get("bbox")
-    try:
-        bbox = (
-            [float(value) for value in raw_bbox[:4]]
-            if isinstance(raw_bbox, (list, tuple)) and len(raw_bbox) >= 4
-            else None
-        )
-    except (ValueError, TypeError):
-        bbox = None
-    return caption[:500], context[:500], page_index, page_number, bbox, f"blocks.json#/{index}"
-
-
-class _PageRects:
-    """Rotated, cropbox-based PDF page sizes in points, cached per source."""
-
-    def __init__(self, source: Path) -> None:
-        self._source = source
-        self._opened = False
-        self._sizes: list[tuple[float, float]] = []
-        self._doc_sizes: dict[int, tuple[float, float] | None] = {}
-
-    def size(self, page_index: int | None) -> tuple[float, float] | None:
-        if page_index is None or page_index < 0:
-            return None
-        if page_index in self._doc_sizes:
-            return self._doc_sizes[page_index]
-        result: tuple[float, float] | None = None
-        try:
-            from deeptutor.utils import pdf_backend
-
-            if not self._opened:
-                self._opened = True
-                self._sizes = pdf_backend.page_sizes(self._source)
-            if page_index < len(self._sizes):
-                result = self._sizes[page_index]
-        except Exception:  # noqa: BLE001 - not a PDF, encrypted or broken: the bbox keeps its parser unit
-            result = None
-        self._doc_sizes[page_index] = result
-        return result
-
-
-def _bbox_with_space(
-    engine: Any,
-    bbox: list[float] | None,
-    page_index: int | None,
-    rects: _PageRects,
-) -> tuple[list[float] | None, str | None]:
-    """The visual's bbox and its unit.
-
-    MinerU boxes are norm1000 of the page; they become PDF points (``pdf_pt``, the unit of the tm_blocks
-    path) when the source is an openable PDF with a valid page, otherwise they stay ``norm1000``. The unit
-    of any other engine's box is unknown: ``None`` and ``None``."""
-    if bbox is None or str(engine or "").strip().lower() != "mineru":
-        return None, None
-    if not all(math.isfinite(value) for value in bbox[:4]):
-        return None, None  # NaN / inf: no usable box
-    size = rects.size(page_index)
-    if size is None:
-        return bbox, "norm1000"
-    width, height = size
-    x0, y0, x1, y1 = bbox[:4]
-    scaled = [x0 * width / 1000.0, y0 * height / 1000.0, x1 * width / 1000.0, y1 * height / 1000.0]
-    scaled = [
-        min(max(scaled[0], 0.0), width),
-        min(max(scaled[1], 0.0), height),
-        min(max(scaled[2], 0.0), width),
-        min(max(scaled[3], 0.0), height),
-    ]
-    return [round(value, 3) for value in scaled], "pdf_pt"
-
-
-def _markdown_details(markdown: str, asset: Path) -> tuple[str, str, str]:
-    for match in _MARKDOWN_IMAGE_RE.finditer(markdown):
-        if Path(match.group(2).split("?", 1)[0]).name != asset.name:
-            continue
-        excerpt = markdown[max(0, match.start() - 250) : min(len(markdown), match.end() + 250)]
-        excerpt = _MARKDOWN_IMAGE_RE.sub(" ", excerpt)
-        return (
-            match.group(1).strip()[:500],
-            " ".join(excerpt.split())[:500],
-            f"markdown:{match.start()}",
-        )
-    return "", "", ""
-
-
 @dataclass(frozen=True)
 class VisualAssetCandidate:
     path: Path
@@ -386,104 +215,6 @@ class VisualAssetCandidate:
     #: Digest of the ingest file when the candidate was collected; publish
     #: re-checks it so an already-encoded candidate still rejects a stale input.
     input_sha256: str = ""
-
-
-def collect_visual_assets(
-    parsed: ParsedDocument, source: Path, kb_dir: Path
-) -> list[VisualAssetCandidate]:
-    """Normalize extracted PDF/EPUB images with provenance and byte identity."""
-    asset_dir = parsed.asset_dir
-    if asset_dir is None or asset_dir.is_symlink() or not asset_dir.is_dir():
-        return []
-    source_key = source_key_for(kb_dir, source)
-    source_hash = _sha256_file(source)
-    managed_source = _managed_source(kb_dir, source)
-    block_index, referenced_assets = _index_blocks(parsed.blocks)
-    # Structured parsers can emit formula crops and other image files that no
-    # visual block owns. With block metadata available, keep only assets
-    # referenced by an image, chart, or table block. Parsers without block
-    # metadata retain their markdown/parser-emitted behavior.
-    referenced_blocks_only = parsed.blocks is not None and _visual_assets_referenced_blocks_only()
-    candidates: list[VisualAssetCandidate] = []
-    rects = _PageRects(source)
-    for path in sorted(asset_dir.iterdir()):
-        asset_key = str(path.resolve())
-        block_match = block_index.get(asset_key)
-        if referenced_blocks_only and asset_key not in referenced_assets:
-            continue
-        try:
-            loaded = _image_bytes(path)
-        except OSError:
-            logger.warning(
-                "Unable to read parser asset %s; coverage report will record it", path.name
-            )
-            continue
-        if loaded is None:
-            continue
-        source_image, source_mime = loaded
-        block = block_match[1] if block_match is not None else None
-        kind = str(block.get("type") or "image") if block is not None else "image"
-        image, mime, lossless = StoredImage.normalize(source_image, source_mime, kind)
-        # The id is a reference key, not an integrity check: derive it from the
-        # ingest bytes so a Pillow/libwebp upgrade cannot rename existing assets.
-        input_hash = sha256(source_image).hexdigest()
-        image_hash = sha256(image).hexdigest()
-        caption, context, page_index, page_number, bbox, locator = _block_details(
-            parsed.blocks, block_index, asset_key
-        )
-        bbox, bbox_space = _bbox_with_space(parsed.engine, bbox, page_index, rects)
-        md_caption, md_context, md_locator = _markdown_details(parsed.markdown, path)
-        caption = caption or md_caption
-        context = context or md_context
-        locator = locator or md_locator or f"asset:{path.name}"
-        asset_id = sha256(
-            f"{source_key}\0{source_hash}\0{parsed.parser_signature}\0{locator}\0{input_hash}".encode()
-        ).hexdigest()
-        record = {
-            "asset_id": asset_id,
-            "source_document_id": source_hash,
-            "source_path": source_key,
-            "managed_source": managed_source,
-            "parser_engine": parsed.engine,
-            "parser_signature": parsed.parser_signature,
-            "source_hash": parsed.source_hash,
-            "source_locator": locator,
-            "page_index": page_index,
-            "page_number": page_number,
-            "bbox": bbox,
-            "bbox_space": bbox_space,
-            "caption": caption,
-            "context": context,
-            # Ingest-byte identity: the question's pixels survived re-encoding
-            # if this digest still matches, whatever Pillow/libwebp produce.
-            "input_sha256": input_hash,
-            "image_sha256": image_hash,
-            "mime_type": mime,
-            "size": len(image),
-        }
-        record.update(StoredImage.manifest_fields(mime, lossless))
-        from deeptutor.services.rag.source_visuals import figure_labels
-
-        record["figure_labels"] = figure_labels(caption)
-        if block is not None:
-            record.update(
-                {
-                    "kind": kind,
-                    "section": _text(block.get("section") or block.get("section_title")),
-                    "group_id": str(block.get("group_id") or block.get("figure_id") or ""),
-                    "table_html": _text(block.get("table_body") or block.get("table_html")),
-                    "notes": _text(block.get("notes") or block.get("table_footnote")),
-                }
-            )
-        candidates.append(
-            VisualAssetCandidate(
-                path=path,
-                record=record,
-                data=image,
-                input_sha256=input_hash,
-            )
-        )
-    return candidates
 
 
 class VisualAssetStore:

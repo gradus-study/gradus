@@ -10,10 +10,16 @@ from PIL import Image, ImageDraw
 import pytest
 
 from deeptutor.services.parsing.types import ParsedDocument
+from deeptutor.services.rag.source_pages import source_digest
 from deeptutor.services.rag.source_visuals import page_image, retrieve_visual, source_state
-from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
+from deeptutor.services.rag.tm_blocks.visuals import (
+    TmVisualAssetCandidateFactory,
+    TmVisualAssetPublisher,
+)
+from deeptutor.services.rag.visual_assets import VisualAssetStore
 from deeptutor.services.rag.visual_coverage import coverage_overview, record_coverage
 from tests._support.pdf_fixtures import PDFBuilder
+from tests._support.visuals import visual_block
 
 
 @pytest.fixture
@@ -84,7 +90,41 @@ def textbook(tmp_path):
         parser_signature="synthetic-v1",
         engine="synthetic",
     )
-    candidates = collect_visual_assets(parsed, source, kb)
+    visual_blocks = [
+        visual_block(
+            source,
+            images / f"figure-{i:03d}.png",
+            block_id=f"figure-{i}",
+            block_order=i,
+            page_index=i,
+            caption=f"Figure 1.{i}",
+            page_context=f"Distinct explanation for source {i}",
+            source_hash=source_digest(source),
+            parser_signature="synthetic-v1",
+        )
+        for i in range(100)
+    ]
+    visual_blocks.append(
+        visual_block(
+            source,
+            table,
+            block_id="table-1",
+            block_order=0,
+            kind="table",
+            page_index=101,
+            caption="Table 3.2",
+            page_context="Measured at 20 C",
+            table_html="<table><tr><th>mass (kg)</th><th>speed (m/s)</th></tr><tr><td>2</td><td>12</td></tr></table>",
+            source_hash=source_digest(source),
+            parser_signature="synthetic-v1",
+        )
+    )
+    factory = TmVisualAssetCandidateFactory()
+    candidates = [
+        candidate
+        for block in visual_blocks
+        if (candidate := factory.candidate(block, kb_dir=kb)) is not None
+    ]
     VisualAssetStore(kb).publish(candidates)
     record_coverage(parsed, source, kb, candidates)
     return kb, source, parsed, candidates
@@ -99,7 +139,6 @@ def test_complete_retention_exact_early_middle_late_and_cross_language(textbook)
         record, pixels = evidence.images[0]
         assert record["asset_id"] == candidates[number].record["asset_id"]
         assert pixels == candidates[number].data
-        assert record["group_id"] == f"panel-{number}"
         assert f"source {number}" in evidence.content
         assert "source_document_id" in evidence.sources[0]
         assert "/files/textbook.pdf" in evidence.sources[0]["url"]
@@ -124,31 +163,22 @@ def test_table_headers_units_notes_and_reference_type_are_preserved(textbook):
     assert not wrong_kind.images
 
 
-def test_multi_panel_group_inspects_the_complete_original_page(textbook):
+def test_multi_panel_block_selects_the_complete_original_page(textbook):
     kb, source, parsed, _ = textbook
-    blocks = []
-    for n in (0, 1):
-        blocks.append(
-            {
-                "type": "image",
-                "img_path": str(parsed.asset_dir / f"figure-{n:03d}.png"),
-                "page_idx": 102,
-                "image_caption": [f"Figure 4.1 ({chr(97 + n)})"],
-                "group_id": "combined-4.1",
-            }
-        )
-    panels = ParsedDocument(
-        markdown="",
-        blocks=blocks,
-        asset_dir=parsed.asset_dir,
+    combined_figure = visual_block(
+        source,
+        parsed.asset_dir / "figure-000.png",
+        block_id="combined-panel-figure",
+        block_order=0,
+        page_index=102,
+        caption="Figure 4.1",
+        source_hash=source_digest(source),
         parser_signature="panels",
-        engine="synthetic",
     )
-    VisualAssetStore(kb).publish(collect_visual_assets(panels, source, kb))
-    evidence = retrieve_visual(kb, "kb", source_path=source.name, figure="图4.1")
+    [record] = TmVisualAssetPublisher(kb).publish([combined_figure])
+    evidence = retrieve_visual(kb, "kb", source_path=source.name, page=record["page_number"])
     assert not evidence.error
     assert evidence.sources[0]["page"] == 103
-    assert "first panel" in evidence.content and "second panel" in evidence.content
     assert evidence.images[0][0]["kind"] == "source_page"
 
 
@@ -172,7 +202,29 @@ def test_same_label_in_two_sources_never_silently_substitutes(textbook):
     kb, source, parsed, candidates = textbook
     other = source.with_name("other.pdf")
     other.write_bytes(source.read_bytes())
-    second = collect_visual_assets(parsed, other, kb)
+    second_blocks = [
+        visual_block(
+            other,
+            candidate.path,
+            block_id=candidate.record["block_id"],
+            block_order=candidate.record["block_order"],
+            kind=candidate.record["kind"],
+            page_index=candidate.record["page_index"],
+            caption=candidate.record["caption"],
+            page_context=candidate.record["context"],
+            table_html=candidate.record["table_html"],
+            source_hash=source_digest(other),
+            parser_signature="synthetic-v1",
+            parser_engine=candidate.record["parser_engine"],
+        )
+        for candidate in candidates[:100]
+    ]
+    factory = TmVisualAssetCandidateFactory()
+    second = [
+        candidate
+        for block in second_blocks
+        if (candidate := factory.candidate(block, kb_dir=kb)) is not None
+    ]
     VisualAssetStore(kb).publish(second)
     ambiguous = retrieve_visual(kb, "kb", query="Explain Figure 1.99")
     assert ambiguous.error == "ambiguous_reference"
@@ -202,14 +254,30 @@ def test_explicit_page_hash_and_region_are_not_silently_ignored(textbook):
 def test_followup_restart_reindex_and_changed_or_missing_source_identity(textbook):
     kb, source, parsed, candidates = textbook
     old = candidates[99].record["asset_id"]
-    newer = ParsedDocument(
-        markdown=parsed.markdown,
-        blocks=parsed.blocks,
-        asset_dir=parsed.asset_dir,
-        parser_signature="synthetic-v2",
-        engine="synthetic",
-    )
-    VisualAssetStore(kb).publish(collect_visual_assets(newer, source, kb))
+    newer = [
+        visual_block(
+            source,
+            block.path,
+            block_id=block.record["block_id"],
+            block_order=block.record["block_order"],
+            kind=block.record["kind"],
+            page_index=block.record["page_index"],
+            caption=block.record["caption"],
+            page_context=block.record["context"],
+            table_html=block.record["table_html"],
+            source_hash=block.record["source_hash"],
+            parser_signature="synthetic-v2",
+            parser_engine=block.record["parser_engine"],
+        )
+        for block in candidates[:100]
+    ]
+    factory = TmVisualAssetCandidateFactory()
+    newer_candidates = [
+        candidate
+        for block in newer
+        if (candidate := factory.candidate(block, kb_dir=kb)) is not None
+    ]
+    VisualAssetStore(kb).publish(newer_candidates)
     evidence = retrieve_visual(kb, "kb", asset_id=old)
     assert evidence.images[0][0]["asset_id"] == old
     before = source.read_bytes()

@@ -408,10 +408,8 @@ def test_extract_pages_order_and_atomic_failure(sample, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("encrypted", [False, True])
-def test_unreadable_facts_and_visual_sizes(sample, tmp_path, encrypted):
-    from deeptutor.services.parsing.types import ParsedDocument
+def test_unreadable_pdf_facts_are_empty(sample, tmp_path, encrypted):
     from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount, PdfFacts
-    from deeptutor.services.rag.visual_assets import collect_visual_assets
 
     source = tmp_path / "unreadable.pdf"
     if encrypted:
@@ -423,24 +421,6 @@ def test_unreadable_facts_and_visual_sizes(sample, tmp_path, encrypted):
         pdf.page_count(source)
 
     assert DocMetaPageCount.pdf_facts(source) == PdfFacts()
-    assets = tmp_path / "images"
-    assets.mkdir()
-    image = assets / "figure.png"
-    Image.new("RGB", (2, 2), "red").save(image)
-    parsed = ParsedDocument(
-        markdown="![figure](images/figure.png)",
-        engine="mineru",
-        parser_signature="synthetic",
-        source_hash="synthetic",
-        asset_dir=assets,
-        blocks=[
-            {"type": "image", "img_path": str(image), "page_idx": 0, "bbox": [10, 20, 100, 200]}
-        ],
-    )
-    candidates = collect_visual_assets(parsed, source, tmp_path)
-    assert len(candidates) == 1
-    assert candidates[0].record["bbox"] == [10, 20, 100, 200]
-    assert candidates[0].record["bbox_space"] == "norm1000"
 
 
 def test_bib_backend_metadata_and_partial_text(sample, tmp_path, monkeypatch, local_pdf_process):
