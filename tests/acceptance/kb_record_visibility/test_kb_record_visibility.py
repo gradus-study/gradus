@@ -124,6 +124,7 @@ class TestKbRecordVisibility:
         try:
             admin_manager = knowledge_access.admin_kb_manager()
             create_library(admin_manager, SHARED)
+            admin_manager.config = admin_manager._load_config()
             shared_dir = admin_manager.base_dir / SHARED
             (shared_dir / "raw" / "book.pdf").write_bytes(b"%PDF-1.4\n")
             (shared_dir / "version-1").mkdir()
@@ -140,11 +141,13 @@ class TestKbRecordVisibility:
                         "status": "error",
                         "last_error": "Traceback: /srv/secret/admin/secret.pdf",
                         "last_error_at": "2026-11-18T00:00:00",
-                        "vault_path": "/srv/secret/vault",
                         "db_path": "/srv/secret/db.sqlite",
                         "server_url": "http://127.0.0.1:9099",
                     }
                 )
+            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = (
+                "/srv/secret/vault"
+            )
             admin_manager.config["knowledge_bases"][SHARED]["visible_to_students"] = True
             admin_manager._save_config()
             shared_tracker = ProgressTracker(SHARED, admin_manager.base_dir)
@@ -164,6 +167,7 @@ class TestKbRecordVisibility:
         try:
             owner_manager = knowledge_access.current_kb_manager()
             create_library(owner_manager, OWN)
+            owner_manager.config = owner_manager._load_config()
             entry = owner_manager.config["knowledge_bases"][OWN]
             entry["last_error"] = "Traceback: /srv/secret/owner/secret.pdf"
             # No embedding precheck on the upload/reindex routes under test.
