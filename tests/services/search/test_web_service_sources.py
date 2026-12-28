@@ -27,6 +27,16 @@ ZOTERO = {"zotero": {"user_id": SecretStr("42"), "api_key": SecretStr("SEKRET")}
 TIMEOUTS = [httpx.ReadTimeout("x"), httpx.ConnectTimeout("x"), TimeoutError()]
 
 
+async def _fake_delay(seconds: float) -> None:
+    loop = asyncio.get_running_loop()
+    reached = loop.create_future()
+    handle = loop.call_later(seconds, reached.set_result, None)
+    try:
+        await reached
+    finally:
+        handle.cancel()
+
+
 def fetch(service, **query):
     return asyncio.run(service.fetch(FetchQuery(**query)))
 
@@ -1037,7 +1047,7 @@ def slowly(respond, seconds):
     """Answer like ``respond`` after ``seconds(request)`` of fake time."""
 
     async def handler(request):
-        await asyncio.sleep(seconds(request))
+        await _fake_delay(seconds(request))
         return respond(request)
 
     return handler
@@ -1098,7 +1108,7 @@ def stuck_reader(monkeypatch):
     from deeptutor.services.search import page_reader
 
     async def stuck(*_args, **_kwargs):
-        await asyncio.sleep(1000)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(page_reader, "fetch_url_as_markdown", stuck)
 

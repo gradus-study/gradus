@@ -57,7 +57,6 @@ async def test_watchdog_dumps_while_loop_is_blocked_and_stops() -> None:
         # must arrive before the loop gets a chance to process its heartbeat.
         assert dumped.wait(2.0)
         assert len(records) == 1
-        await asyncio.sleep(0.03)
     finally:
         watchdog.stop()
         logger.removeHandler(handler)
