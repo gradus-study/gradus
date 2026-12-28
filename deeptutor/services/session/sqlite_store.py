@@ -3185,7 +3185,7 @@ class SQLiteSessionStore:
                 row = conn.execute(
                     """
                     SELECT m.id, m.role, m.content, m.events_json, m.metadata_json, m.capability,
-                           m.parent_message_id, t.id AS turn_id
+                           m.parent_message_id, t.id AS turn_id, t.status AS turn_status
                     FROM messages AS m
                     LEFT JOIN turns AS t ON t.assistant_message_id = m.id
                     WHERE m.id = ? AND m.session_id = ?
@@ -3212,6 +3212,8 @@ class SQLiteSessionStore:
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                         "capability": row["capability"] or "",
+                        "parent_message_id": row["parent_message_id"],
+                        "turn_status": row["turn_status"],
                     }
                 )
         chain.reverse()
