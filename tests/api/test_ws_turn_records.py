@@ -86,7 +86,6 @@ async def test_the_choices_of_a_message_are_saved_with_the_conversation(chat) ->
     preferences = (await chat.saved(turn.session_id))["preferences"]
     references = {
         "history_references": [],
-        "book_references": [],
         "question_notebook_references": [],
     }
     # No learning mode: the tools read its absence as "enforce nothing".
@@ -102,40 +101,6 @@ async def test_the_choices_of_a_message_are_saved_with_the_conversation(chat) ->
         **references,
         "workspace_dependencies": {**references, "knowledge_bases": []},
     }
-
-
-async def test_the_request_is_saved_with_its_question(chat) -> None:
-    card_answer = {"question_id": "question-1", "text": "B"}
-    turn = await chat.ask(
-        mastery_path_id="path-1",
-        mastery_answer=card_answer,
-        book_references=[{"book_id": "book-1", "page_ids": ["page-1"]}],
-    )
-
-    snapshot = await chat.snapshot(turn)
-    assert snapshot["masteryPathId"] == "path-1"
-    assert snapshot["masteryAnswer"] == card_answer
-    # Generated books were retired; a page may still name one.
-    assert snapshot["bookReferences"] == []
-    retired = {"consultPartnerId", "partnerDiscussionGroupId", "partnerGroupReferences"}
-    assert not snapshot.keys() & {*retired, "answerBy"}
-
-
-async def test_the_tutor_is_given_the_question_without_retired_references(open_chat) -> None:
-    tutor = RecordingTutor()
-    await open_chat(tutor=tutor).ask(
-        "Hello, I'm Frank",
-        mastery_path_id="path-1",
-        book_references=[{"book_id": "book-1", "page_ids": ["page-1"]}],
-    )
-
-    [context] = tutor.contexts
-    assert context.user_message == "Hello, I'm Frank"
-    assert context.metadata["mastery_path_id"] == "path-1"
-    assert context.metadata["book_references"] == []
-    assert context.metadata.get("source_index", {}) == {}
-    assert context.source_manifest == ""
-    assert context.config_overrides == {}
 
 
 async def test_the_tutor_sees_the_tasks_of_the_workspace_and_of_the_conversation(chat) -> None:

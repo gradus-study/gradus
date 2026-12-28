@@ -78,7 +78,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     attachments: input.attachments ?? [],
     history_references: input.historyReferences ?? [],
     question_notebook_references: input.questionNotebookReferences ?? [],
-    book_references: input.bookReferences ?? [],
     memory_references: [],
     skills: input.skills ?? [],
     mcp: input.mcp ?? [],
