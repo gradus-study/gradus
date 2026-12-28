@@ -161,11 +161,13 @@ async def test_idle_cleanup_never_interrupts_a_waiting_peer(client, monkeypatch)
     await host.entered.wait()
     process = client._process
     await client.run(Host(), CONFIG)
-    idle_handles[0]._run()
-    idle_handles[0].cancel()
+    # The finished peer must not start the idle countdown while another turn still waits.
+    assert idle_handles == []
     assert process is not None and process.returncode is None
     gate.set()
     assert (await waiting)["rounds"] == 1
+    assert len(idle_handles) == 1
+    idle_handles[0].cancel()
 
 
 @pytest.mark.asyncio
