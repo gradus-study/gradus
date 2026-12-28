@@ -1489,34 +1489,6 @@ def _passage(row: Sequence[Any]) -> dict[str, Any]:
     }
 
 
-def read_passages(
-    db_path: Path,
-    document_keys: Sequence[str],
-    *,
-    wanted: Callable[[str], bool],
-    limit: int,
-) -> tuple[list[dict[str, Any]], int]:
-    """The first ``limit`` passages with a ``wanted`` text, and how many more of them there are."""
-    connection = connect_database(db_path)
-    try:
-        assert_current_schema(connection)
-        texts = connection.execute(
-            "SELECT id, content FROM chunks "
-            "WHERE document_key IN (SELECT value FROM json_each(?)) ORDER BY id",
-            (json.dumps(list(document_keys)),),
-        )
-        ids = [row_id for row_id, text in texts if wanted(text)]
-        # The other columns take most of the time, so they are read for the chosen passages only.
-        rows = connection.execute(
-            f"SELECT {_PASSAGE_COLUMNS} FROM chunks "
-            "WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
-            (json.dumps(ids[:limit]),),
-        ).fetchall()
-        return [_passage(row) for row in rows], len(ids[limit:])
-    finally:
-        connection.close()
-
-
 def adjacent_chunks(
     db_path: Path,
     anchors: Iterable[dict[str, Any]],
