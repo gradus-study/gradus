@@ -51,7 +51,13 @@ app = FastAPI(lifespan=lifespan)
 @app.exception_handler(RequestValidationError)
 async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """Return invalid requests using the published error codes without echoing input."""
-    unsupported_version = any(error["loc"] == ("body", "schema_version") for error in exc.errors())
+    version_errors = [error for error in exc.errors() if error["loc"] == ("body", "schema_version")]
+    missing_version = any(error["type"] == "missing" for error in version_errors)
+    unsupported_version = bool(version_errors) and not missing_version
+    if missing_version:
+        return error_response(
+            400, "bad_request", "The request does not match the current contract."
+        )
     code = "unsupported_schema_version" if unsupported_version else "bad_request"
     return error_response(400, code, "The request does not match the current contract.")
 

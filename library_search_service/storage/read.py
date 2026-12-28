@@ -352,8 +352,6 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                     + ("<= ?" if item.direction == "backward" else ">= ?")
                 )
                 params.append(item.start_ordinal + 1)
-            if item.passage_kinds:
-                clauses.append("0")
             if item.section_contains:
                 clauses.append(
                     "("
@@ -480,12 +478,10 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                     bbox = None
                 visual = {
                     "asset_id": row["asset_id"],
-                    "chunk_id": None,
                     "caption": row["caption"],
                     "page_index": row["page_index"],
                     "page": row["page"],
                     "block_id": row["block_id"],
-                    "block_text": None,
                     "source_digest": row["source_digest"],
                     "file_name": row["file_name"],
                     "parser_signature": row["parser_signature"],
@@ -509,9 +505,7 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                         "weak_candidate": bool(row["weak_candidate"]),
                     },
                 }
-                visuals.append(
-                    ReadVisualBlock(chunk_id=None, document_key=row["document_key"], visual=visual)
-                )
+                visuals.append(ReadVisualBlock(document_key=row["document_key"], visual=visual))
             return ReadResponse(
                 passages=[],
                 visual_blocks=visuals,

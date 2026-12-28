@@ -110,6 +110,16 @@ async def test_invalid_status_payload_is_rejected(client: httpx.AsyncClient) -> 
     assert ErrorEnvelope.model_validate(response.json()).error.code == "unsupported_schema_version"
 
 
+async def test_read_without_schema_version_is_bad_request(client: httpx.AsyncClient) -> None:
+    response = await client.post(
+        "/internal/lib/read",
+        json={"kind": "documents", "limit": 1},
+        headers={"Authorization": "Bearer synthetic-service-token"},
+    )
+    assert response.status_code == 400
+    assert ErrorEnvelope.model_validate(response.json()).error.code == "bad_request"
+
+
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
@@ -204,6 +214,7 @@ async def test_read_passages_adjacent_and_document_fields(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "passages",
             "library_id": "shared",
             "limit": 10,
@@ -235,7 +246,12 @@ async def test_read_passages_adjacent_and_document_fields(
     unlabelled = await client.post(
         "/internal/lib/read",
         headers={"Authorization": "Bearer synthetic-service-token"},
-        json={"kind": "passages", "limit": 2, "chunk_ids": ["p-a"]},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 2,
+            "chunk_ids": ["p-a"],
+        },
     )
     assert unlabelled.status_code == 200
     assert unlabelled.json()["passages"][0]["passage"]["chunk_id"] == "p-a"
@@ -254,7 +270,12 @@ async def test_read_passages_adjacent_and_document_fields(
     across_labels = await client.post(
         "/internal/lib/read",
         headers={"Authorization": "Bearer synthetic-service-token"},
-        json={"kind": "passages", "limit": 4, "chunk_ids": ["p-z", "p-b"]},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 4,
+            "chunk_ids": ["p-z", "p-b"],
+        },
     )
     assert [row["passage"]["chunk_id"] for row in across_labels.json()["passages"]] == [
         "p-z",
@@ -292,7 +313,12 @@ async def test_read_document_passages_text_and_visual_blocks(
         )
     store.close()
     headers = {"Authorization": "Bearer synthetic-service-token"}
-    base = {"library_id": "shared", "document_key": "doc-a", "limit": 10}
+    base = {
+        "schema_version": "lib.read.v1",
+        "library_id": "shared",
+        "document_key": "doc-a",
+        "limit": 10,
+    }
     scanned = await client.post(
         "/internal/lib/read",
         headers=headers,
@@ -314,17 +340,12 @@ async def test_read_document_passages_text_and_visual_blocks(
         },
     )
     assert [row["passage"]["chunk_id"] for row in page.json()["passages"]] == ["p-a"]
-    no_kind = await client.post(
+    all_kinds = await client.post(
         "/internal/lib/read",
         headers=headers,
-        json={
-            **base,
-            "kind": "document_passages",
-            "source_digest": "v1",
-            "passage_kinds": ["synthetic-kind"],
-        },
+        json={**base, "kind": "document_passages", "source_digest": "v1"},
     )
-    assert no_kind.json()["passages"] == []
+    assert [row["passage"]["chunk_id"] for row in all_kinds.json()["passages"]] == ["p-a"]
     text = await client.post(
         "/internal/lib/read",
         headers=headers,
@@ -336,6 +357,7 @@ async def test_read_document_passages_text_and_visual_blocks(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "visual_blocks",
             "library_id": "shared",
             "limit": 10,
@@ -349,7 +371,6 @@ async def test_read_document_passages_text_and_visual_blocks(
         {"kind": "figure", "label_key": "1", "label_display": "Fig. 1", "occurrence": 0}
     ]
     assert block["extras"]["bound_caption"] == "Bound"
-    assert block["chunk_id"] is None
     store = LibraryRegistry(tmp_path).open("shared")
     with store.transaction() as connection:
         connection.execute("UPDATE visual_blocks SET bbox_json='not-json' WHERE asset_id='asset-a'")
@@ -359,6 +380,7 @@ async def test_read_document_passages_text_and_visual_blocks(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "visual_blocks",
             "library_id": "shared",
             "limit": 1,
@@ -375,7 +397,7 @@ async def test_read_document_passages_text_and_visual_blocks(
     unscoped_visual = await client.post(
         "/internal/lib/read",
         headers=headers,
-        json={"kind": "visual_blocks", "limit": 10},
+        json={"schema_version": "lib.read.v1", "kind": "visual_blocks", "limit": 10},
     )
     assert [row["visual"]["asset_id"] for row in unscoped_visual.json()["visual_blocks"]] == [
         "asset-a"
@@ -392,6 +414,7 @@ async def test_document_registered_without_text_returns_document_not_found(
         "/internal/lib/read",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_text",
             "library_id": "shared",
             "document_key": "empty-doc",
@@ -423,6 +446,7 @@ async def test_document_text_reads_one_selected_source_version(
         "/internal/lib/read",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_text",
             "library_id": "shared",
             "document_key": "doc-a",
@@ -456,6 +480,7 @@ async def test_read_auth_ownership_and_documents_inventory(
             )
     store.close()
     payload = {
+        "schema_version": "lib.read.v1",
         "kind": "document_text",
         "library_id": "owner",
         "document_key": "other",
@@ -473,7 +498,12 @@ async def test_read_auth_ownership_and_documents_inventory(
     assert wrong_owner.json()["error"]["code"] == "document_not_found"
     inventory = await client.post(
         "/internal/lib/read",
-        json={"kind": "documents", "library_id": "owner", "limit": 10},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "owner",
+            "limit": 10,
+        },
         headers={"Authorization": "Bearer synthetic-service-token"},
     )
     assert inventory.status_code == 200
@@ -498,7 +528,12 @@ async def test_documents_read_empty_and_missing_labels(
 
     empty = await client.post(
         "/internal/lib/read",
-        json={"kind": "documents", "library_id": "empty", "limit": 10},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "empty",
+            "limit": 10,
+        },
         headers=headers,
     )
     assert empty.status_code == 200
@@ -507,7 +542,12 @@ async def test_documents_read_empty_and_missing_labels(
 
     missing = await client.post(
         "/internal/lib/read",
-        json={"kind": "documents", "library_id": "missing", "limit": 10},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "documents",
+            "library_id": "missing",
+            "limit": 10,
+        },
         headers=headers,
     )
     assert missing.status_code == 404
@@ -534,7 +574,7 @@ async def test_documents_read_by_key_without_label_and_wrong_label_ownership(
 
     unlabelled = await client.post(
         "/internal/lib/read",
-        json={"kind": "documents", "limit": 10},
+        json={"schema_version": "lib.read.v1", "kind": "documents", "limit": 10},
         headers=headers,
     )
     assert unlabelled.status_code == 200
@@ -545,6 +585,7 @@ async def test_documents_read_by_key_without_label_and_wrong_label_ownership(
     wrong_label = await client.post(
         "/internal/lib/read",
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_passages",
             "library_id": "wrong",
             "document_key": "doc-a",
@@ -574,6 +615,7 @@ async def test_label_mismatch_for_existing_passage_is_not_disclosed(
     store.close()
     headers = {"Authorization": "Bearer synthetic-service-token"}
     payload = {
+        "schema_version": "lib.read.v1",
         "kind": "passages",
         "library_id": "different",
         "limit": 2,
@@ -597,6 +639,7 @@ async def test_read_empty_and_missing_libraries_and_missing_passages(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "passages",
             "library_id": "empty",
             "limit": 4,
@@ -611,6 +654,7 @@ async def test_read_empty_and_missing_libraries_and_missing_passages(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "passages",
             "library_id": "empty",
             "limit": 4,
@@ -623,7 +667,12 @@ async def test_read_empty_and_missing_libraries_and_missing_passages(
     unscoped = await client.post(
         "/internal/lib/read",
         headers=headers,
-        json={"kind": "passages", "limit": 2, "chunk_ids": ["unknown"]},
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "passages",
+            "limit": 2,
+            "chunk_ids": ["unknown"],
+        },
     )
     assert unscoped.status_code == 200
     assert unscoped.json()["missing_chunk_ids"] == ["unknown"]
@@ -654,6 +703,7 @@ async def test_document_passage_filters_direction_and_unknown_version(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_passages",
             "library_id": "shared",
             "document_key": "doc-a",
@@ -671,6 +721,7 @@ async def test_document_passage_filters_direction_and_unknown_version(
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_passages",
             "library_id": "shared",
             "document_key": "doc-a",
@@ -690,6 +741,7 @@ async def test_read_invalid_fields_and_unknown_document_text_are_contract_errors
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "passages",
             "limit": 2,
             "chunk_ids": ["p"],
@@ -704,6 +756,7 @@ async def test_read_invalid_fields_and_unknown_document_text_are_contract_errors
         "/internal/lib/read",
         headers=headers,
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_text",
             "library_id": "shared",
             "document_key": "unknown",
@@ -733,6 +786,7 @@ async def test_unlabelled_document_read_and_text_page_bounds(
         "/internal/lib/read",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
+            "schema_version": "lib.read.v1",
             "kind": "document_text",
             "document_key": "doc-a",
             "limit": 3,
