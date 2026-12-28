@@ -48,7 +48,8 @@ class PatientDeadline(Deadline):
     """A deadline with a minute on top of the real limit."""
 
     def remaining(self, ceiling: float = 3) -> float:
-        left = self.ends + 60 - time.monotonic()
+        # Deadline.ends was set from casdoor_client's time.monotonic(); compare on that same clock.
+        left = self.ends + 60 - time.monotonic()  # noqa: TID251 -- must match the clock Deadline.ends came from
         if left <= 0:
             raise Denied("deadline")
         return min(ceiling + 60, left)

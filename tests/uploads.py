@@ -35,7 +35,8 @@ def upload(name: str, filename: str, mime_type: str, data: bytes) -> dict[str, A
         mime_type=mime_type,
         size_bytes=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
-        expires_at=time.time() + 3600,
+        # UnsentUploads checks expiry against its own time.time(); the record has to be on that clock.
+        expires_at=time.time() + 3600,  # noqa: TID251 -- must match the clock unsent_uploads compares with
     )
     uploads._directory.mkdir(parents=True, exist_ok=True)
     (uploads._directory / found.upload_id).write_bytes(data)
