@@ -44,16 +44,11 @@ def _scan(tmp_path, job_name, changed, depth=None):
     subprocess.run([*git, "add", "."], cwd=origin, check=True)
     subprocess.run([*git, "commit", "-qm", "change"], cwd=origin, check=True)
     clone = tmp_path / "clone"
+    # actions/checkout reads fetch-depth 0 as the whole history.
+    effective_depth = depth or configured_depth
+    history = ["--depth", str(effective_depth)] if effective_depth else []
     subprocess.run(
-        [
-            "git",
-            "clone",
-            "-q",
-            "--depth",
-            str(depth or configured_depth),
-            origin.as_uri(),
-            str(clone),
-        ],
+        ["git", "clone", "-q", *history, origin.as_uri(), str(clone)],
         check=True,
     )
     # Node is the external boundary here; its file-list reader has separate CLI tests.
