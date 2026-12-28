@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from deeptutor.services.parsing.signature import ParserSignature
@@ -13,7 +14,7 @@ def test_hash_changes_with_params_version_and_engine() -> None:
     base = ParserSignature.build("mineru", "2.0", {"mode": "local"})
     assert base.hash() != ParserSignature.build("mineru", "2.0", {"mode": "cloud"}).hash()
     assert base.hash() != ParserSignature.build("mineru", "2.1", {"mode": "local"}).hash()
-    assert base.hash() != ParserSignature.build("docling", "2.0", {"mode": "local"}).hash()
+    assert base.hash() != ParserSignature.build("example_parser", "2.0", {"mode": "local"}).hash()
 
 
 def test_hash_is_short_hex() -> None:

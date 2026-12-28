@@ -1,8 +1,8 @@
 # Modified by the Gradus project, 2026.
 """Tests for the unified LearningService pipeline.
 
-Covers module replacement (replace_modules / init_modules both have replace
-semantics and purge stale per-KP state), the per-objective Elo mastery policy,
+Covers module replacement (replace_modules replaces the module set
+and purges stale per-KP state), the per-objective Elo mastery policy,
 and the fail-closed grade_and_record pipeline that
 records an attempt, recomputes mastery, advances the spaced-repetition state,
 rebuilds the review queue, and persists.
@@ -76,7 +76,7 @@ def _make_named_module(mod_id: str, points: list[tuple[str, str]]) -> LearningMo
     )
 
 
-# ── replace_modules / init_modules (replace semantics) ────────────────────
+# ── replace_modules (replace semantics) ────────────────────
 
 
 class TestReplaceModules:
@@ -190,32 +190,6 @@ class TestReplaceModules:
             "test_m1_kp0",
             "test_m2_kp0",
         }
-
-    def test_init_modules_replaces_existing_modules(self, tmp_path: Path):
-        store = LearningStore(root=tmp_path)
-        service = LearningService(store)
-        progress = LearningProgress(book_id="test")
-
-        service.init_modules(progress, [_make_module("m1", ["kp1"])])
-        assert len(progress.modules) == 1
-        service.init_modules(progress, [_make_module("m2", ["kp2"])])
-        assert [m.id for m in progress.modules] == ["m2"]
-        assert "kp1" not in progress.knowledge_types
-        assert "kp2" in progress.knowledge_types
-
-    def test_init_modules_matches_replace_semantics(self, tmp_path: Path):
-        """init_modules is a thin alias for replace_modules."""
-        store = LearningStore(root=tmp_path)
-        service = LearningService(store)
-        progress = LearningProgress(book_id="test")
-
-        service.init_modules(progress, [_make_module("m1", ["kp1"]), _make_module("m2", ["kp2"])])
-        progress.mastery_levels["kp1"] = 0.8
-
-        service.init_modules(progress, [_make_module("m3", ["kp3"])])
-        assert [m.id for m in progress.modules] == ["m3"]
-        assert "kp1" not in progress.mastery_levels
-        assert "kp3" in progress.knowledge_types
 
     def test_replace_removes_old_modules(self, tmp_path: Path):
         store = LearningStore(root=tmp_path)
