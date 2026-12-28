@@ -7,11 +7,17 @@ import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { readFailedSubmission, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { GIVE_UP_MS, Harness, cleanupRecovery, completedServerSession, readMessages, readStoredKeys, seedUnsentSubmission, setupRecovery } from "./helpers/failed-submission-recovery";
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000;
 vi.mock("@/core/turn/UnifiedTurnClient", () => recoveryTurnClientMock());
 vi.mock("@/core/turn/file-uploads", () => recoveryUploadsMock());
 vi.mock("@/lib/session-api", () => recoverySessionApiMock());
-beforeEach(setupRecovery);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
+  setupRecovery();
+});
 afterEach(cleanupRecovery);
+afterEach(() => vi.useRealTimers());
 
 it("tracks attachment-only submissions with a stable identity for resend", async () => {
   fixture.connected = true;
@@ -144,7 +150,7 @@ it("restores the unsent submission after a reload and resends it on retry", asyn
       content: "",
       turn_id: "turn-retry",
       seq: 2,
-      timestamp: Date.now() / 1000,
+      timestamp: NOW,
       metadata: {
         status: "completed",
         user_message_id: 3,
@@ -334,12 +340,12 @@ it("restores a failed first message in a draft and can retry after reload", asyn
     await act(async () => {
       fixture.emit?.({
         type: "session", source: "chat", stage: "", content: "",
-        turn_id: "draft-retry", seq: 0, timestamp: Date.now() / 1000,
+        turn_id: "draft-retry", seq: 0, timestamp: NOW,
         metadata: { session_id: "new-session", turn_id: "draft-retry" },
       });
       fixture.emit?.({
         type: "done", source: "chat", stage: "responding", content: "",
-        turn_id: "draft-retry", seq: 1, timestamp: Date.now() / 1000,
+        turn_id: "draft-retry", seq: 1, timestamp: NOW,
         metadata: { status: "completed", user_message_id: 1, assistant_message_id: 2 },
       });
     });

@@ -54,6 +54,9 @@ if (matches.length) throw new Error('Unclosed math must not match');
 parentPort.postMessage(elapsed);`,
       { eval: true, workerData: { source: regex.source, flags: regex.flags, input } }
     )
+    // The worker deadline must use a real wall clock: fake timers would not
+    // terminate a catastrophic regex running outside Vitest's event loop.
+    // eslint-disable-next-line no-restricted-syntax -- real worker deadline is the security property under test
     const timer = setTimeout(() => {
       void worker.terminate()
       reject(new Error('Math regex exceeded the 2 second worker deadline'))
@@ -119,10 +122,13 @@ describe('linear math span scanner', () => {
     )
   })
 
-  it.each(adversarial)('scans an unclosed span within 50 ms: %s', input => {
-    const start = performance.now()
-    input.replace(scanner, span => span)
-    expect(performance.now() - start).toBeLessThan(50)
+  it.each(adversarial)('does not match an unclosed span: %s', input => {
+    const matches: string[] = []
+    input.replace(scanner, span => {
+      matches.push(span)
+      return span
+    })
+    expect(matches).toEqual([])
   })
 
   it('does not treat an escaped dollar as a closing delimiter', () => {
