@@ -546,7 +546,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
    step out of view (the heading stays for screen readers) and its actions
    move up here. Detail pages keep their title, which is their content;
    their actions still come up. */
-.dt-page-bar { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 8px 16px 8px 12px; flex-shrink: 0; }
+.dt-page-bar { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 8px 8px 8px 12px; flex-shrink: 0; }
 @media (max-width: 767px) { .dt-page-bar { display: none; } }
 .dt-crumb {
   display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 100%; padding: 0 9px;
@@ -593,7 +593,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 @media (max-width: 1099px) { .dt-bar-tab > svg { display: none; } }
 .dt-page-bar-meta { display: flex; min-width: 0; align-items: center; gap: 6px; margin-left: 6px; }
 .dt-page-bar-meta:empty, .dt-page-bar-actions:empty { display: none; }
-.dt-page-bar-actions { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; margin-left: auto; }
+.dt-page-bar-actions { display: flex; min-width: 0; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 2px; margin-left: auto; }
 .dt-page-bar-actions > * { max-width: 100%; }
 /* Whatever a page hands up reads as one toolbar: the same 30px row as the
    crumbs, no borders or shadows, muted text that fills on hover. The page's
