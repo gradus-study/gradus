@@ -449,13 +449,6 @@ def _read_projection(progress, *, now: float | None = None):
     return projected
 
 
-def _next_step_payload(store: LearningStore, path_id: str, progress) -> dict:
-    interaction = (
-        store.get_active_interaction(path_id) if progress.pending_question is not None else None
-    )
-    return _next_step_from_interaction(progress, interaction)
-
-
 def _next_step_from_interaction(
     progress: LearningProgress,
     interaction: MasteryInteraction | None,
