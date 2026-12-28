@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import re
 import threading
-import time
 
 import httpx
 import pytest
@@ -27,6 +26,7 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     TmRetrievalService,
 )
 from deeptutor.multi_user.models import KnowledgeResource
+from deeptutor.services.rag.pipelines.library_search import web_fallback
 from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
 )
@@ -351,7 +351,7 @@ def test_web_unknown_exception_is_contained(
             alternate_query=None,
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 1,
+            deadline_at=web_fallback.time.monotonic() + 1,
         )
     )
 
@@ -387,7 +387,7 @@ def test_web_diagnostics_include_scores_queries_and_truncated_titles(
             alternate_query=None,
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 5,
+            deadline_at=web_fallback.time.monotonic() + 5,
         )
     )
 
@@ -418,7 +418,7 @@ def test_web_search_provider_timeout_stops_without_second_call(
             alternate_query="second",
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 2,
+            deadline_at=web_fallback.time.monotonic() + 2,
         )
     )
 
@@ -445,7 +445,7 @@ def test_web_search_that_cannot_start_in_time_stops_without_second_call(
                 alternate_query="second",
                 intent=None,
                 queries=[],
-                deadline_at=time.monotonic() + 0.5,
+                deadline_at=web_fallback.time.monotonic() + 0.5,
             )
         finally:
             released.set()
@@ -475,7 +475,7 @@ def test_web_judge_timeout_uses_deadline(
             alternate_query=None,
             intent=None,
             queries=[],
-            deadline_at=time.monotonic() + 0.5,
+            deadline_at=web_fallback.time.monotonic() + 0.5,
         )
     )
 
@@ -547,7 +547,10 @@ def _service_and_request(
     else:
         _write_config(tmp_path, {name: {}})
     secret = "synthetic-contract-secret-0123456789"
-    clock = time.time
+
+    def clock():
+        return 2_000_000_000.0
+
     grant = RetrievalGrantSigner(secret, clock=clock).issue(
         "test-admin",
         "",
@@ -613,7 +616,10 @@ def test_grant_textbook_routes_when_request_mentions_only_untagged_kb(
     )
     searcher = _StaticSearcher(_qgate_result("passed", sources=1))
     secret = "synthetic-grant-routing-secret"
-    clock = time.time
+
+    def clock():
+        return 2_000_000_000.0
+
     grant = RetrievalGrantSigner(secret, clock=clock).issue(
         "test-admin",
         "",
@@ -660,7 +666,10 @@ def test_inaccessible_explicit_kb_does_not_use_textbook_from_grant(
     _write_config(tmp_path, {"route_textbook": {"purpose": "textbook"}})
     searcher = _StaticSearcher(_qgate_result("passed", sources=1))
     secret = "synthetic-explicit-access-secret"
-    clock = time.time
+
+    def clock():
+        return 2_000_000_000.0
+
     grant = RetrievalGrantSigner(secret, clock=clock).issue(
         "test-admin",
         "",
@@ -764,9 +773,13 @@ def test_explicit_kb_access_loss_is_forbidden_before_web(
         reader = make_user("reader")
         request.user_id = reader.id
         request.kb_names = ["admin:kb:book"]
-        request.grant = RetrievalGrantSigner("synthetic-contract-secret-0123456789").issue(
-            reader.id, "", ["admin:kb:book"], request.turn_id, 300
-        )
+
+        def clock():
+            return 2_000_000_000.0
+
+        request.grant = RetrievalGrantSigner(
+            "synthetic-contract-secret-0123456789", clock=clock
+        ).issue(reader.id, "", ["admin:kb:book"], request.turn_id, 300)
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
     with account_context(request.user_id), pytest.raises(RetrievalHttpError) as caught:
         asyncio.run(service.handle(request))
@@ -1064,7 +1077,7 @@ class _WebRetryHarness:
                 queries=variants
                 if variants is not None
                 else ["please tell me about the thing", "thing"],
-                deadline_at=time.monotonic() + remaining,
+                deadline_at=web_fallback.time.monotonic() + remaining,
                 exclude_chunk_ids=held,
             )
         )
