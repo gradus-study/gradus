@@ -215,7 +215,6 @@
 | `PY-09` | `deeptutor/services/rag/eval/report.py` | 111 | 上游 | 包内互引 / 见 `tests/services/rag/eval/` | `tests/services/rag/eval/test_eval_report.py` |
 | `PY-09` | `deeptutor/services/rag/eval/runner.py` | 309 | 上游 | 包内互引 / 1+ | `tests/services/rag/eval/test_eval_runner.py` |
 | `PY-10` | `deeptutor/learning/course_upgrade.py` | 117 | 新增 | 0（仅 `scripts/course_upgrade.py` 等）/ 1 | `deeptutor/learning/tests/test_course_identity.py` |
-| `PY-10` | `deeptutor/services/session/legacy_academic_tables.py` | 108 | 新增 | 0（仅 `scripts/migrate/academic_tables.py`）/ 1 | 对应迁移测试已随脚本删除；模块留待账号与会话后续 PR |
 | `PY-10` | `deeptutor/utils/math_delimiters.py` | 233 | 新增 | 0（仅 `scripts/migrate/double_backslash.py`）/ 1 | `tests/utils/test_math_delimiters.py` |
 | `PY-11` | `tutor/plugin/tm/services/typesetter.py` | 365 | 新增 | 0 / 2 | `tutor/tests/unit/test_typesetter.py`、`test_presentation.py` |
 | `PY-12` | `deeptutor/learning/mastery.py` | 40 | 上游 | 0 / 1 | `deeptutor/learning/tests/test_guided_mastery_updates.py` |
@@ -528,7 +527,7 @@
 
 #### F.4 周报里没有列进本清单的部分
 
-- **业务代码到不了的模块（37 个）：** 25 个已按表 1 删掉；`legacy_academic_tables.py`、`math_delimiters.py`（`PY-10`），`page_count_backfill.py`（`PY-07`），`attachment_parsing.py`、`conversation_cleanup.py`（`PY-06`，其中 `ConversationCleanup.abandon_turn_cards` 也在这一项里），`learning/qbank/practice.py`、`service.py`（`RET-04`）已有条目；新增的是 `PY-12`、`PY-13`（3 个文件）、`PY-14`。
+- **业务代码到不了的模块（37 个）：** 25 个已按表 1 删掉；`math_delimiters.py`（`PY-10`），`page_count_backfill.py`（`PY-07`），`attachment_parsing.py`、`conversation_cleanup.py`（`PY-06`，其中 `ConversationCleanup.abandon_turn_cards` 也在这一项里），`learning/qbank/practice.py`、`service.py`（`RET-04`）已有条目；新增的是 `PY-12`、`PY-13`（3 个文件）、`PY-14`。
 - **vulture 的未用变量和属性（594、112）：** 模型和数据类的字段按名字读，工具认不出，检查本身也不收这两类。
 - **重复代码（`web/` 113 处，后端 30 处）：** 不是没人调用，要逐对判断哪份是正本、调用方改到哪份，另开一张单处理；落在表 5 要退场的子系统里的，随该子系统删掉。
 - **knip 的未用导出和类型（466、710）：** 导出了但别的文件不用，不等于代码没人调用；前端门禁已拦新增，存量另议。
