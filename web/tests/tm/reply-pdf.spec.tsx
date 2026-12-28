@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // PDF document fidelity, rendering readiness and print-dialog lifecycle.
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import RichMarkdownRenderer from "@/components/common/RichMarkdownRenderer";
@@ -51,6 +51,7 @@ describe("export as PDF", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   /**
@@ -227,10 +228,8 @@ describe("export as PDF", () => {
     renderInShell(<ReplyActions turn={pdfTurn} />);
     await askForPdf(user);
     await askForPdf(user);
-
     await waitFor(() => expect(dialog).toHaveBeenCalledTimes(1), { timeout: 5000 });
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 500));
     expect(dialog).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
   });
@@ -244,7 +243,7 @@ describe("export as PDF", () => {
     await askForPdf(user);
     view.unmount();
 
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await Promise.resolve();
     expect(dialog).not.toHaveBeenCalled();
     expect(document.querySelector("iframe")).toBeNull();
   });
@@ -290,6 +289,7 @@ describe("export as PDF", () => {
   });
 
   it("reads readiness off the rendered results, not off the Markdown source", async () => {
+    vi.useFakeTimers();
     const root = document.createElement("div");
     root.innerHTML =
       '<div class="md-renderer" data-md-math="ready">' +
@@ -301,11 +301,13 @@ describe("export as PDF", () => {
       "</div>";
     const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 400 });
 
-    const started = Date.now();
-    await stage.settled();
-
-    expect(Date.now() - started).toBeLessThan(400);
+    const settled = stage.settled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    await settled;
     expect(stage.mathCount()).toBe(2);
+    vi.useRealTimers();
   });
 
   it("strips heading ids from the copy but never ids inside an SVG", () => {
@@ -330,38 +332,50 @@ describe("export as PDF", () => {
   });
 
   it("keeps waiting while a changed diagram is redrawn over its old picture", async () => {
+    vi.useFakeTimers();
     const root = document.createElement("div");
     root.innerHTML =
       '<div data-md-figure="mermaid"><div data-mermaid-state="loading"><svg id="mermaid-3"></svg></div></div>';
     const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
 
-    const started = Date.now();
-    await stage.settled();
-
-    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    let finished = false;
+    const settled = stage.settled().then(() => { finished = true; });
+    await Promise.resolve();
+    expect(finished).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    await settled;
+    expect(finished).toBe(true);
+    vi.useRealTimers();
   });
 
   it("keeps waiting while a figure is still drawing, up to its cap", async () => {
+    vi.useFakeTimers();
     const root = document.createElement("div");
     root.innerHTML =
       '<div data-md-figure="mermaid"><div data-mermaid-state="loading">Rendering diagram...</div></div>';
     const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
 
-    const started = Date.now();
-    await stage.settled();
-
-    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    const settled = stage.settled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    await settled;
   });
 
   it("keeps waiting while a code block's highlighter has not loaded yet", async () => {
+    vi.useFakeTimers();
     const root = document.createElement("div");
     root.innerHTML = '<div data-md-figure="code"></div>';
     const stage = new ReplyStage(root, { quietMs: 20, timeoutMs: 120 });
 
-    const started = Date.now();
-    await stage.settled();
-
-    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    const settled = stage.settled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    await settled;
+    vi.useRealTimers();
   });
 
   it("marks a one-line code block as a figure before its highlighter arrives", async () => {

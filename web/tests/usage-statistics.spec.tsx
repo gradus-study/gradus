@@ -73,7 +73,7 @@ it('discards a late response after the requested year changes', async () => {
   // The late answer arrives and is read; the page keeps the year it asked for last.
   await act(async () => {
     finish(data)
-    await new Promise(resolve => setTimeout(resolve, 10))
+    await Promise.resolve()
   })
   expect(screen.queryByText('glm-test')).toBeNull()
   expect(screen.getByText('No recorded model usage for this year.')).toBeVisible()

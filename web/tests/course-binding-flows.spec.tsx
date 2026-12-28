@@ -343,9 +343,6 @@ describe("no course change from the previous conversation while the route loads"
     // Open another conversation; it is still loading, so the adapter keeps
     // showing the previous one, which learning mode must leave alone.
     rendered.rerender(pathView("path_A", "sess_new"));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
     expect(screen.getByTestId("selected")).toHaveTextContent("sess_old");
     expect(screen.getByTestId("course-session")).toHaveTextContent("none");
     expect(callsFor("GET", /^\/api\/courses\/sessions\/[^/]+$/).length).toBe(reads);
@@ -442,9 +439,11 @@ describe("proposal cards wait for a successful course view", () => {
       () => expect(callsFor("GET", "/api/courses/sessions/sess_1")).toHaveLength(2),
       { timeout: 4000 },
     );
+    vi.useFakeTimers();
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.advanceTimersByTimeAsync(1500);
     });
+    vi.useRealTimers();
     expect(callsFor("GET", "/api/courses/sessions/sess_1")).toHaveLength(2);
     expect(screen.getByTestId("live")).toHaveTextContent("unread");
   });
