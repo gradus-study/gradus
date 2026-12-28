@@ -154,12 +154,13 @@ async def test_idle_stream_revocation(account, monkeypatch, kind, operation):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["websocket", "http"])
+@pytest.mark.wall_clock
 async def test_independent_expiry_timer(account, monkeypatch, kind):
     monkeypatch.setenv("GRADUS_SESSION_TTL_SECONDS", "1")
     monkeypatch.setattr(streams, "RECHECK_SECONDS", 3600)
     # Expiry is whole seconds (int(now) + TTL), so a session issued late in a second
     # expires before the handshake; start just after a boundary to leave it ~1 s.
-    await asyncio.sleep(1 - time.time() % 1)
+    await asyncio.sleep(1 - time.time() % 1)  # noqa: TID251 -- verifies real JWT expiry at a second boundary
     token = auth.issue_session(account.id)
     cleaned = asyncio.Event()
     connection = Connection(

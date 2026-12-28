@@ -8,6 +8,7 @@ import hashlib
 import logging
 import sqlite3
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from cryptography.hazmat.primitives import serialization
@@ -60,6 +61,7 @@ class Provider:
         }
         self.claims = {}
         self.alg = "RS256"
+        self.now = lambda: time.time()  # noqa: TID251 -- jose validates the signed token against system time
         self.calls = []
         self.code_exchanges = 0
         self.down = False
@@ -117,7 +119,7 @@ class Provider:
         self.code_exchanges += 1
         if self.token_error:
             return httpx.Response(400, json={"error": "invalid_grant"})
-        now = int(time.time())
+        now = int(self.now())
         claims = {
             "iss": ISSUER,
             "sub": self.user_id,
@@ -279,8 +281,16 @@ def test_signing_in_as_someone_else_is_not_undone_by_a_late_answer(setup, make_u
     assert complete(client, provider).status_code == 303
     first_token = client.cookies.get("dt_token")
     second = make_user("second-gradus-id", username="bob")
-    start = time.time()
-    monkeypatch.setattr(time, "time", lambda: start + 16 * 86400)
+    start = jwt.get_unverified_claims(first_token)["iat"]
+    now = [start + 16 * 86400]
+    fake_clock = SimpleNamespace(time=lambda: now[0])
+    monkeypatch.setattr(auth, "time", fake_clock)
+    monkeypatch.setattr(oidc, "time", fake_clock)
+    monkeypatch.setattr(oidc_state, "time", fake_clock)
+    provider.now = lambda: now[0]
+    from deeptutor.multi_user import application_sessions
+
+    monkeypatch.setattr(application_sessions, "time", fake_clock)
 
     def sign_in_from_another_tab():
         provider.user_id = provider.account["id"] = second.id

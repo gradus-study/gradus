@@ -4,14 +4,14 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import threading
-import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
 import pytest_asyncio
 
 from deeptutor.access import casdoor_backend
-from deeptutor.access.casdoor_client import BoundedReads, Deadline
+from deeptutor.access.casdoor_client import BoundedReads
 from tests._knowledge_router_import import import_knowledge_router
 from tests.access.test_casdoor import client as client
 from tests.access.test_casdoor import server as server
@@ -106,8 +106,17 @@ async def test_a_burst_of_file_requests_waits_for_access_slots(http, monkeypatch
     """More requests at once than local read slots are queued, not turned into errors."""
     caplog.set_level("INFO", logger="deeptutor.access.casdoor_backend")
     # The queue behind one slot can outlast the real limits on a busy machine.
-    monkeypatch.setattr("deeptutor.access.casdoor_client.SLOT_WAIT_SECONDS", 60)
-    monkeypatch.setattr(casdoor_backend, "Deadline", lambda: Deadline(time.monotonic() + 60))
+    from deeptutor.access import casdoor_client
+
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(casdoor_client, "time", clock)
+    monkeypatch.setattr(casdoor_backend, "time", clock)
+    monkeypatch.setattr(
+        casdoor_client,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "sleep": lambda _: asyncio.sleep(0)}),
+    )
     reads = BoundedReads(1)
     monkeypatch.setattr(casdoor_backend, "LOCAL_READS", reads)
     try:
@@ -138,7 +147,18 @@ def test_concurrent_first_callers_share_one_library_manager(casdoor, owner_files
 
 @pytest.mark.asyncio
 async def test_access_slots_that_stay_busy_refuse_with_a_retryable_status(http, monkeypatch):
-    monkeypatch.setattr("deeptutor.access.casdoor_client.SLOT_WAIT_SECONDS", 0.05)
+    from deeptutor.access import casdoor_client
+
+    now = [0.0]
+    monkeypatch.setattr(casdoor_client, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    async def advance(delay):
+        now[0] += delay
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(
+        casdoor_client, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": advance})
+    )
     reads = BoundedReads(1)
     monkeypatch.setattr(casdoor_backend, "LOCAL_READS", reads)
     release = threading.Event()
@@ -158,13 +178,16 @@ async def test_access_slots_that_stay_busy_refuse_with_a_retryable_status(http, 
 @pytest.mark.asyncio
 async def test_waits_that_use_up_the_deadline_refuse_with_a_retryable_status(http, monkeypatch):
     """Each wait is short enough; together they outlast the operation."""
+    from deeptutor.access import casdoor_client
+
     real = casdoor_backend.LOCAL_READS.run
-    monkeypatch.setattr(
-        casdoor_backend, "Deadline", lambda: Deadline(ends=time.monotonic() + 0.2)
-    )
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(casdoor_client, "time", clock)
+    monkeypatch.setattr(casdoor_backend, "time", clock)
 
     def queued(deadline, function, *args):
-        time.sleep(0.12)
+        now[0] += 1.6
         return real(deadline, function, *args)
 
     monkeypatch.setattr(casdoor_backend.LOCAL_READS, "run", queued)
