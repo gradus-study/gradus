@@ -16,9 +16,9 @@ def reset_ocr_service(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
         # Cleared directly, not through monkeypatch, so that teardown cannot restore a closed
         # descriptor for the next test to close again.
         leader_fd = service._leader_fd
+        service._leader_fd = None
         if leader_fd is not None:
             os.close(leader_fd)
-            service._leader_fd = None
 
     def reset() -> None:
         release_leader()
