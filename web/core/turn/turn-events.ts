@@ -128,7 +128,20 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
       mastery_session_mode?: string;
       tm_course?: unknown;
       tm_course_proposal_update?: unknown;
+      assistant_message_id?: number | string | null;
     } | undefined;
+    const assistantMessageId = Number(meta?.assistant_message_id);
+    if (meta?.assistant_message_id != null && Number.isFinite(assistantMessageId)) {
+      settleSavedRows(key, event);
+      const sessionId = sessionOf(key)?.sessionId;
+      if (sessionId) {
+        reader.read(sessionId, {
+          revalidate: true,
+          transcriptOnly: true,
+          revealMessageId: assistantMessageId,
+        }).catch(() => {});
+      }
+    }
     if (meta && "tm_course" in meta) {
       dispatch({ type: "SET_TM_COURSE", key, course: sessionCourseMetaOf(meta.tm_course) });
     }
@@ -159,6 +172,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     const meta = event.metadata as {
       status?: string;
       user_message_id?: number | string | null;
+      assistant_message_id?: number | string | null;
     } | undefined;
     const status = String(meta?.status || "completed");
     // Only this message is known to have arrived. Earlier unsent ones keep their copies.
@@ -175,7 +189,22 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     // Without the saved ids a message cannot be edited, nor its versions switched. Reading the
     // whole conversation for them would redraw all of it after every turn, so that is only for a
     // server that does not report them.
-    if (settleSavedRows(key, event) || status !== "completed") return;
+    const settled = settleSavedRows(key, event);
+    const assistantMessageId = Number(meta?.assistant_message_id);
+    // A stopped stream can differ from the saved answer when stopping and saving overlap.
+    if (status !== "completed" &&
+        meta?.assistant_message_id != null && Number.isFinite(assistantMessageId)) {
+      const sessionId = sessionOf(key)?.sessionId;
+      if (sessionId) {
+        reader.read(sessionId, {
+          revalidate: true,
+          transcriptOnly: true,
+          revealMessageId: assistantMessageId,
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (settled || status !== "completed") return;
     const sessionId = sessionOf(key)?.sessionId;
     // Failing to is no harm: what is on screen stays usable.
     if (sessionId) {
