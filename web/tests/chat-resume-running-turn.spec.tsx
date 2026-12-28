@@ -4,7 +4,7 @@
 // stage the turn has reached. The server side (subscribe_turn replay) already
 // exists; this drives the real adapter and message list against a fake socket.
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
 import { ChatMessageList } from '@/features/chat/messages'
@@ -12,6 +12,7 @@ import { initI18n } from '@/i18n/init'
 
 initI18n('en')
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000
 const fixture = vi.hoisted(() => ({
   sent: [] as Array<Record<string, unknown>>,
   emit: undefined as undefined | ((event: Record<string, unknown>) => void),
@@ -92,7 +93,7 @@ function runningSession(capability: 'chat' | 'tm_mastery', withEarlierAnswer: bo
     session_id: 's1',
     title: 'Chat',
     created_at: 1,
-    updated_at: Date.now() / 1000,
+    updated_at: NOW,
     status: 'running',
     active_turns: [{ turn_id: 'turn-live', status: 'running' }],
     preferences: { capability },
@@ -108,7 +109,7 @@ function progress(seq: number, stage: string, content = 'A description in any la
     content,
     turn_id: 'turn-live',
     seq,
-    timestamp: Date.now() / 1000,
+    timestamp: NOW,
     metadata: { tm_event: 'status', tm_done: false },
   }
 }
@@ -142,11 +143,14 @@ async function load() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW * 1000)
   localStorage.clear()
   sessionStorage.clear()
   fixture.sent = []
   fixture.emit = undefined
 })
+afterEach(() => vi.useRealTimers())
 
 for (const capability of ['chat', 'tm_mastery'] as const) {
   it(`resumes a running ${capability} turn with the generating row before any event arrives`, async () => {
@@ -179,7 +183,7 @@ for (const capability of ['chat', 'tm_mastery'] as const) {
         content: 'A limit is ',
         turn_id: 'turn-live',
         seq: 2,
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
         metadata: {},
       })
       fixture.emit?.({
@@ -189,7 +193,7 @@ for (const capability of ['chat', 'tm_mastery'] as const) {
         content: 'a value.',
         turn_id: 'turn-live',
         seq: 3,
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
         metadata: {},
       })
     })
@@ -204,7 +208,7 @@ for (const capability of ['chat', 'tm_mastery'] as const) {
         content: '',
         turn_id: 'turn-live',
         seq: 4,
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
         metadata: { status: 'completed', user_message_id: 1, assistant_message_id: 2 },
       })
     })
