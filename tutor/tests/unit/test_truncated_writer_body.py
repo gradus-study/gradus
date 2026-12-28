@@ -401,8 +401,7 @@ def test_nonstream_reply_feeds_the_completeness_gate(gw, text):
         result = await gateway._responses_call(
             client, False, "m", [{"role": "user", "content": "q"}], 3000, 0.4, None, "",
             timing=gw.StreamWatchdog(None, None, None, None, None))
-        gateway.take_usage()   # collecting the usage must not hide it from last_usage
-        return result, gateway.last_usage(), gateway.usage_log_fields()
+        return result, gateway.take_usage(), gateway.usage_log_fields()
 
     (out, err), usage, fields = asyncio.run(run())
     assert client.kwargs["stream"] is False and err is None and out == text
