@@ -2,6 +2,7 @@
 import nextConfig from "eslint-config-next";
 import i18nPlugin from "./eslint/i18n-plugin.mjs";
 import testingLibrary from "eslint-plugin-testing-library";
+import disableReason from "./eslint/disable-reason-plugin.mjs";
 
 const config = [
   ...nextConfig,
@@ -59,6 +60,7 @@ const config = [
     ],
     plugins: {
       "testing-library": testingLibrary,
+      "test-determinism": disableReason,
     },
     rules: {
       "testing-library/await-async-queries": "error",
@@ -70,6 +72,49 @@ const config = [
       "testing-library/prefer-find-by": "error",
       "testing-library/prefer-presence-queries": "error",
       "testing-library/no-render-in-lifecycle": "error",
+      // The changed-line gate enables these; full lint must tolerate untouched debt.
+      "test-determinism/require-disable-reason": process.env.GRADUS_TEST_DETERMINISM
+        ? "error"
+        : "off",
+      "no-restricted-syntax": [
+        process.env.GRADUS_TEST_DETERMINISM ? "error" : "off",
+        {
+          selector:
+            "Program:not(:has(CallExpression[callee.object.name='vi'][callee.property.name='useFakeTimers'])) CallExpression[arguments.length>=2]:matches([callee.name='setTimeout'], [callee.object.name=/^(window|globalThis)$/][callee.property.name='setTimeout']):not([arguments.1.type='Literal'][arguments.1.value=0])",
+          message:
+            "Use vi.useFakeTimers; wait for conditions with findBy* or waitFor instead of real delays.",
+        },
+        {
+          selector:
+            "CallExpression:matches([callee.name='setInterval'], [callee.object.name=/^(window|globalThis)$/][callee.property.name='setInterval'])",
+          message:
+            "Use vi.useFakeTimers and advance timers; wait for conditions with findBy* or waitFor.",
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+          message:
+            "Use vi.useFakeTimers and vi.setSystemTime, or construct Date with a fixed value.",
+        },
+      ],
+      "no-restricted-properties": [
+        process.env.GRADUS_TEST_DETERMINISM ? "error" : "off",
+        {
+          object: "Date",
+          property: "now",
+          message: "Use vi.useFakeTimers and vi.setSystemTime, or a fixed timestamp.",
+        },
+        { object: "Math", property: "random", message: "Use a fixed value for randomness." },
+        {
+          object: "performance",
+          property: "now",
+          message: "Use vi.useFakeTimers and vi.setSystemTime, or a fixed clock value.",
+        },
+        {
+          object: "crypto",
+          property: "randomUUID",
+          message: "Use a fixed UUID value for randomness.",
+        },
+      ],
     },
   },
   {
