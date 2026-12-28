@@ -390,12 +390,8 @@ class DocumentAdder:
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
-        # library_search audits raw/ coverage after every add_documents call.
-        # Sending the whole staged list in one call keeps folder sync at one
-        # version (#2173) and lets multi-file library_search batches satisfy
-        # coverage in a single transaction. A single file stays on the per-file
-        # path, and a batch that throws falls back there so one bad file does
-        # not discard the others.
+        # The library search service writes a batch atomically from the caller's perspective.
+        # Retrying its failed batch one file at a time could publish only part of it.
         if len(new_files) > 1:
             return await self._process_provider_batch(new_files)
         return await self._process_provider_files_one_by_one(new_files)
@@ -449,6 +445,8 @@ class DocumentAdder:
         except LibraryDeletedError:
             raise
         except Exception as exc:
+            if self.rag_provider == "library_search":
+                raise
             logger.warning(
                 "%s batch of %d file(s) failed (%s); retrying one file at a time",
                 self.rag_provider,
@@ -500,11 +498,7 @@ class DocumentAdder:
     async def _process_provider_files_one_by_one(
         self, new_files: List[Path]
     ) -> DocumentIndexResult:
-        """Index each staged file with its own provider call.
-
-        FTS providers use it for a single file, and as the fallback when a
-        multi-file publish throws.
-        """
+        """Index each staged file with its own provider call."""
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         processed_files: list[Path] = []
         failures: list[DocumentIndexFailure] = []

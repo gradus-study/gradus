@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import hmac
+import sqlite3
 from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, Request
@@ -85,6 +86,11 @@ app = FastAPI(lifespan=lifespan)
 @app.exception_handler(StorageUnavailable)
 async def storage_failure(_request: Request, _exc: StorageUnavailable) -> JSONResponse:
     return error_response(503, "storage_unavailable", "Library storage is unavailable.")
+
+
+@app.exception_handler(sqlite3.IntegrityError)
+async def write_conflict(_request: Request, _exc: sqlite3.IntegrityError) -> JSONResponse:
+    return error_response(409, "operation_conflict", "The write conflicts with stored data.")
 
 
 @app.exception_handler(FileNotFoundError)

@@ -299,7 +299,7 @@ def _build(
         judge=FakeJudge(lambda _q, rows: [2.0 for _ in rows]),
         fts_pipeline=fts,
     )
-    assert asyncio.run(pipeline.initialize(kb_name, [str(path) for path in paths]))
+    assert asyncio.run(fts.initialize(kb_name, [str(path) for path in paths]))
     return pipeline, base / kb_name, raw
 
 
@@ -640,87 +640,6 @@ def test_successful_llm_query_expansion_marks_generation_llm() -> None:
     assert en.queries == ["eigenvalue spectrum", "linear operator"]
 
 
-def test_add_delete_and_remove_document_delegate_to_real_fulltext_index(tmp_path: Path) -> None:
-    pipeline, kb_dir, raw = _build(tmp_path, ["complex.pdf"])
-    guide = raw / "guide.md"
-    guide.write_text("# Detail\n\nGamma content.", encoding="utf-8")
-    assert asyncio.run(pipeline.add_documents("books", [str(guide)]))
-    added = asyncio.run(pipeline.search("Gamma", "books"))
-    assert added["sources"]
-    assert added["sources"][0]["document_key"] == "guide.md"
-
-    assert asyncio.run(pipeline.remove_document("books", "guide.md"))
-    with sqlite3.connect(kb_dir / "version-1" / "fulltext_index.sqlite3") as connection:
-        keys = {row[0] for row in connection.execute("SELECT DISTINCT document_key FROM chunks")}
-    assert keys == {"complex.pdf"}
-
-    assert asyncio.run(pipeline.delete("books"))
-    assert not kb_dir.exists()
-
-
-def test_add_documents_partial_coverage_rolls_back_ready_index(tmp_path: Path) -> None:
-    pipeline, kb_dir, raw = _build(tmp_path, ["complex.pdf"])
-    db_path = kb_dir / "version-1" / "fulltext_index.sqlite3"
-    guide = raw / "guide.md"
-    guide.write_text("# Detail\n\nGamma content.", encoding="utf-8")
-    pipeline._fts._replace_index_documents = lambda *_args, **_kwargs: None
-
-    with pytest.raises(LibrarySearchCoverageError) as exc_info:
-        asyncio.run(pipeline.add_documents("books", [str(guide)]))
-
-    assert exc_info.value.coverage["status"] == "partial"
-    assert exc_info.value.rolled_back is True
-    with sqlite3.connect(db_path) as connection:
-        keys = {row[0] for row in connection.execute("SELECT DISTINCT document_key FROM chunks")}
-    assert keys == {"complex.pdf"}
-
-
-def test_add_documents_false_cleans_ready_index_backup(tmp_path: Path) -> None:
-    pipeline, _kb_dir, raw = _build(tmp_path, ["complex.pdf"])
-    guide = raw / "guide.md"
-    guide.write_text("# Detail\n\nGamma content.", encoding="utf-8")
-    backups: list[object] = []
-    original_backup = pipeline._backup_ready_index
-
-    def recording_backup(kb_name: str):
-        backup = original_backup(kb_name)
-        assert backup is not None
-        backups.append(backup[2])
-        return backup
-
-    class FailingFts:
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            return False
-
-    pipeline._backup_ready_index = recording_backup
-    pipeline._fts = FailingFts()
-
-    assert asyncio.run(pipeline.add_documents("books", [str(guide)])) is False
-    assert backups
-    assert all(not Path(backup.name).exists() for backup in backups)
-
-
-def test_initialize_ignores_a_file_it_was_not_given(tmp_path: Path) -> None:
-    base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    first = raw / "a.md"
-    first.write_text("# A\n\nalpha", encoding="utf-8")
-    second = raw / "b.md"
-    second.write_text("# B\n\nbeta", encoding="utf-8")
-    pipeline = LibrarySearchPipeline(str(base), config=_config())
-
-    assert asyncio.run(pipeline.initialize("books", [str(first)]))
-    assert audit_kb_coverage(base / "books")["missing_document_keys"] == ["b.md"]
-
-    # One that it was given must be in the index.
-    pipeline._fts._replace_index_documents = lambda *_args, **_kwargs: None
-    with pytest.raises(LibrarySearchCoverageError) as exc_info:
-        asyncio.run(pipeline.initialize("books", [str(first)]))
-    assert exc_info.value.coverage["missing_document_keys"] == ["a.md"]
-    assert not (base / "books" / "version-2").exists()
-
-
 def test_unsupported_raw_file_does_not_block_the_search(tmp_path: Path) -> None:
     pipeline, _kb_dir, raw = _build(tmp_path, ["complex.pdf"])
     (raw / "table.csv").write_text("x,y\n1,2\n", encoding="utf-8")
@@ -867,7 +786,9 @@ def test_cancellation_propagates(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def test_rag_service_initializes_library_search_without_embedding(tmp_path: Path, monkeypatch) -> None:
+def test_rag_service_initializes_library_search_without_embedding(
+    tmp_path: Path, monkeypatch, library_search
+) -> None:
     import deeptutor.services.embedding.client as embedding_client
     import deeptutor.services.rag.embedding_binding as embedding_binding
 
@@ -888,9 +809,25 @@ def test_rag_service_initializes_library_search_without_embedding(tmp_path: Path
     service = RAGService(kb_base_dir=str(base), provider="library_search")
 
     assert asyncio.run(service.initialize("books", [str(source)]))
-    version = latest_ready_provider_version(base / "books", "library_search")
-    assert version is not None
-    assert version["provider"] == "library_search"
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
+    results = asyncio.run(
+        LibrarySearchClient(library_search.url, library_search.token).search(
+            {
+                "schema_version": "lib.search.v1",
+                "library_ids": ["books"],
+                "plan": {
+                    "question": "Gamma",
+                    "keyword_queries": [
+                        {"query": "Gamma", "lane": "test", "recall_count": 10}
+                    ],
+                    "candidate_cap": 10,
+                },
+                "limit": 10,
+            }
+        )
+    )
+    assert results["results"][0]["passage"]["text"].endswith("Gamma content.")
 
 
 def test_rag_service_searches_real_fts_without_resolving_embedding(

@@ -254,14 +254,14 @@ class OwnLibraries:
         from deeptutor.services.rag.library_search_client import (
             LibrarySearchServiceError,
             project_passage,
+            service_document_key,
+            service_library_id,
         )
         from deeptutor.services.rag.library_search_client import from_env as library_search_client
 
-        from .search import _service_library_id
-
         payload = {
             "schema_version": "lib.search.v1",
-            "library_ids": [_service_library_id(library.ref) for library in self._opened],
+            "library_ids": [service_library_id(library.ref) for library in self._opened],
             "plan": {
                 "question": texts[0] if texts else "",
                 "keyword_queries": [
@@ -270,7 +270,9 @@ class OwnLibraries:
                         "lane": f"own-{index}",
                         "recall_count": _PER_QUERY,
                         "document_keys": [
-                            key for library in self._opened for key in library.documents
+                            service_document_key(service_library_id(library.ref), key)
+                            for library in self._opened
+                            for key in library.documents
                         ],
                         "document_weights": {},
                     }
@@ -291,7 +293,11 @@ class OwnLibraries:
                 "candidate_cap": OWN_RERANK_POOL,
                 "additional_chunk_ids": list(dict.fromkeys(additional_chunk_ids)),
             },
-            "document_keys": [key for library in self._opened for key in library.documents],
+            "document_keys": [
+                service_document_key(service_library_id(library.ref), key)
+                for library in self._opened
+                for key in library.documents
+            ],
             "exclude_chunk_ids": list(exclude_chunk_ids),
             "exclude_content_hashes": list(exclude_content_hashes),
             "limit": OWN_POOL * len(self._opened) * 2,
@@ -305,11 +311,18 @@ class OwnLibraries:
             return []
         if response.get("degradations"):
             result.failure = "search_failed"
-        by_label = {_service_library_id(library.ref): library for library in self._opened}
+        by_label = {service_library_id(library.ref): library for library in self._opened}
         groups: dict[str, list[dict[str, Any]]] = {}
         for value in response["results"]:
             library = by_label[value["library_id"]]
             row = project_passage(value, library_ref=library.ref)
+            local_keys = {
+                service_document_key(service_library_id(library.ref), key): key
+                for key in library.documents
+            }
+            row["document_key"] = local_keys.get(
+                row["service_document_key"], row["document_key"]
+            )
             if is_held(row):
                 result.held = True
                 continue

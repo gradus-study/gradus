@@ -17,7 +17,7 @@ import pytest_asyncio
 
 from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.core.errors import AccessError
-from deeptutor.knowledge.add_documents import DocumentAdder, remove_raw_document
+from deeptutor.knowledge.add_documents import DocumentAdder, add_documents, remove_raw_document
 from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.knowledge.staging import content_hash
 from deeptutor.services.rag.attachment_library import save_attachment_to_library, saved_material
@@ -27,6 +27,146 @@ from deeptutor.services.session.attachments import get_attachment_store, resolve
 from tests._support.libraries import create_library
 
 PERSONAL = "account:kb:personal"
+
+
+async def _service_search(service, query: str) -> list[dict]:
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
+    client = LibrarySearchClient(service.url, service.token)
+    result = await client.search(
+        {
+            "schema_version": "lib.search.v1",
+            "library_ids": ["personal"],
+            "plan": {
+                "question": query,
+                "keyword_queries": [
+                    {"query": query, "lane": "test", "recall_count": 20}
+                ],
+                "candidate_cap": 20,
+            },
+            "limit": 20,
+        }
+    )
+    return result["results"]
+
+
+@pytest.mark.asyncio
+async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
+    library, library_search, tmp_path
+):
+    from uuid import UUID
+
+    from deeptutor.api.routers.knowledge import delete_kb_file
+
+    manager, kb_dir = library
+    source = tmp_path / "notes.txt"
+    source.write_text("violet-orbit synthetic upload", encoding="utf-8")
+    assert await add_documents("personal", [str(source)], str(manager.base_dir)) == 1
+
+    found = await _service_search(library_search, "violet-orbit")
+    assert [row["passage"]["text"] for row in found] == ["violet-orbit synthetic upload"]
+    UUID(found[0]["document_key"])
+    UUID(found[0]["passage"]["chunk_id"])
+
+    outcome = await delete_kb_file("personal", "notes.txt")
+    assert outcome["status"] == "ok"
+    assert not (kb_dir / "raw" / "notes.txt").exists()
+    assert await _service_search(library_search, "violet-orbit") == []
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_coverage_writes_no_documents(library, library_search, tmp_path):
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+    from deeptutor.services.rag.pipelines.library_search.coverage import (
+        LibrarySearchCoverageError,
+    )
+
+    manager, _kb_dir = library
+    readable = tmp_path / "readable.md"
+    unreadable = tmp_path / "broken.docx"
+    readable.write_text("amber-comet synthetic passage", encoding="utf-8")
+    unreadable.write_bytes(b"not a document archive")
+
+    with pytest.raises(LibrarySearchCoverageError, match="did not cover"):
+        await add_documents(
+            "personal",
+            [str(readable), str(unreadable)],
+            str(manager.base_dir),
+        )
+
+    try:
+        results = await _service_search(library_search, "amber-comet")
+    except LibrarySearchServiceError as exc:
+        assert "search_http_404_library_not_found" in str(exc)
+    else:
+        assert results == []
+
+
+@pytest.mark.asyncio
+async def test_mid_batch_service_failure_compensates_the_first_document(
+    library, library_search, tmp_path
+):
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchClient,
+        LibrarySearchServiceError,
+        service_chunk_id,
+        service_document_key,
+    )
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
+
+    manager, _kb_dir = library
+    first = tmp_path / "first.md"
+    second = tmp_path / "second.md"
+    first.write_text("cobalt-planet first passage", encoding="utf-8")
+    second.write_text("cobalt-moon second passage", encoding="utf-8")
+    service_doc = service_document_key("personal", "second.md")
+    chunk = service_chunk_id(service_doc, FulltextIndex._source_digest(second), 0)
+    client = LibrarySearchClient(library_search.url, library_search.token)
+    await client.add_document(
+        {
+            "schema_version": "lib.add_document.v1",
+            "library_id": "personal",
+            "document_key": "11111111-1111-4111-8111-111111111111",
+            "vector_enabled": False,
+            "passages": [
+                {
+                    "chunk_id": chunk,
+                    "text": "reserved synthetic chunk",
+                    "page_index": None,
+                    "source_digest": "synthetic-reservation",
+                    "file_name": "reservation.md",
+                    "page": None,
+                    "page_label": None,
+                    "locator_kind": "section",
+                    "block_ids": [],
+                    "page_source": None,
+                    "alignment_score": None,
+                    "alignment_method": None,
+                    "reference_text": "reserved synthetic chunk",
+                    "section": None,
+                    "ordinal": 0,
+                    "metadata": {},
+                }
+            ],
+        }
+    )
+
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="add_document_http_409_operation_conflict",
+    ):
+        await add_documents(
+            "personal",
+            [str(first), str(second)],
+            str(manager.base_dir),
+        )
+
+    assert await _service_search(library_search, "cobalt-planet") == []
+    assert [row["passage"]["text"] for row in await _service_search(library_search, "reserved")] == [
+        "reserved synthetic chunk"
+    ]
 
 
 @pytest_asyncio.fixture

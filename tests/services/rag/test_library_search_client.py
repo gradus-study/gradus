@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -11,6 +12,9 @@ from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
     project_passage,
     rerank_rows,
+    service_chunk_id,
+    service_document_key,
+    service_library_id,
 )
 
 ROOT = Path(__file__).parents[3]
@@ -21,6 +25,17 @@ def test_project_passage_preserves_visual_asset_ids() -> None:
     value["visual_asset_ids"] = ["asset-first", "asset-second"]
     row = project_passage(value, library_ref="shared-book")
     assert row["visual_asset_ids"] == ["asset-first", "asset-second"]
+
+
+def test_service_ids_are_stable_uuids_for_backend_document_keys() -> None:
+    label = service_library_id("资料库 one")
+    document = service_document_key(label, "folder/notes.md")
+    chunk = service_chunk_id(document, "synthetic-digest", 2)
+    assert label.startswith("kb-")
+    assert UUID(document)
+    assert UUID(chunk)
+    assert service_document_key(label, "folder/notes.md") == document
+    assert service_chunk_id(document, "synthetic-digest", 2) == chunk
 
 
 def test_library_search_source_uses_first_visual_in_layout_order() -> None:
@@ -66,7 +81,6 @@ async def test_search_rejects_service_503() -> None:
     [
         ("add_document", "request.basic", "response.queued"),
         ("remove_document", "request.library", "response.removed"),
-        ("move_document", "request.basic", "response.moved"),
     ],
 )
 async def test_document_writes_validate_requests_and_responses(

@@ -224,6 +224,7 @@ def audit_kb_coverage(
     *,
     storage_dir: str | Path | None = None,
     expected: Collection[str] | None = None,
+    prepared_document_keys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Compare raw supported documents with the newest fulltext_index chunk inventory.
 
@@ -254,7 +255,9 @@ def audit_kb_coverage(
     audited_storage = (
         Path(storage_dir) if storage_dir is not None else _fulltext_index_storage(root)
     )
-    if audited_storage is None:
+    if prepared_document_keys is not None:
+        index_keys = {str(key) for key in prepared_document_keys}
+    elif audited_storage is None:
         return _cov(
             "missing_index",
             storage_dir=None,
@@ -263,27 +266,27 @@ def audit_kb_coverage(
             missing=supported,
             detail="No ready fulltext_index SQLite index was found for this knowledge base.",
         )
-
-    try:
-        index_keys = _indexed_documents(audited_storage)
-    except storage.FtsSchemaMismatch as exc:
-        return _cov(
-            "schema_mismatch",
-            storage_dir=audited_storage,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail=str(exc),
-        )
-    except (storage.FtsStorageError, sqlite3.Error) as exc:
-        return _cov(
-            "unsupported_layout",
-            storage_dir=audited_storage,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail=f"The full-text index could not be audited: {type(exc).__name__}",
-        )
+    else:
+        try:
+            index_keys = _indexed_documents(audited_storage)
+        except storage.FtsSchemaMismatch as exc:
+            return _cov(
+                "schema_mismatch",
+                storage_dir=audited_storage,
+                source_documents=len(supported),
+                unsupported=unsupported,
+                missing=supported,
+                detail=str(exc),
+            )
+        except (storage.FtsStorageError, sqlite3.Error) as exc:
+            return _cov(
+                "unsupported_layout",
+                storage_dir=audited_storage,
+                source_documents=len(supported),
+                unsupported=unsupported,
+                missing=supported,
+                detail=f"The full-text index could not be audited: {type(exc).__name__}",
+            )
 
     source_keys = set(supported)
     covered = source_keys & index_keys

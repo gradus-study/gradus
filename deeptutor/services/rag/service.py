@@ -13,7 +13,13 @@ from typing import Any, Dict, List, Optional
 from deeptutor.runtime.home import get_runtime_data_root
 
 from .embedding_binding import with_kb_embedding
-from .factory import DEFAULT_PROVIDER, get_pipeline, list_pipelines, normalize_provider_name
+from .factory import (
+    DEFAULT_PROVIDER,
+    LIBRARY_SEARCH_PROVIDER,
+    get_pipeline,
+    list_pipelines,
+    normalize_provider_name,
+)
 from .provider_binding import resolve_bound_provider
 
 DEFAULT_KB_BASE_DIR = str(get_runtime_data_root() / "knowledge_bases")
@@ -94,7 +100,7 @@ class RAGService:
             provider=provider,
             wait=True,
         ) as run:
-            if method == "add_documents":
+            if method == "add_documents" and provider != LIBRARY_SEARCH_PROVIDER:
                 await asyncio.to_thread(require_index_for_adding, run.kb_dir, provider)
             file_paths = run.sources
             receipt_callback = kwargs.get("indexed_file_callback")
@@ -119,6 +125,9 @@ class RAGService:
                 run.check()
             if not success:
                 return False
+            if provider == LIBRARY_SEARCH_PROVIDER:
+                run.finish("completed", version="library_search_service")
+                return True
             version = latest_ready_provider_version(run.kb_dir, provider)
             if version is None:
                 raise RuntimeError("Index output did not pass the provider readiness check.")

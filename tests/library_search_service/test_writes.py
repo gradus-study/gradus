@@ -128,6 +128,7 @@ async def add(client, document, text=None, *, label="shared", enabled=True, chun
     response = await client.post(
         "/internal/lib/add_document",
         json={
+            "schema_version": "lib.add_document.v1",
             "library_id": label,
             "document_key": document,
             "vector_enabled": enabled,
@@ -142,6 +143,7 @@ async def search(client, label="shared"):
     response = await client.post(
         "/internal/lib/search",
         json={
+            "schema_version": "lib.search.v1",
             "library_ids": [label],
             "limit": 100,
             "plan": {
@@ -213,6 +215,7 @@ async def test_add_replace_remove_and_move_keep_other_vectors_searchable(writes,
     moved = await client.post(
         "/internal/lib/move_document",
         json={
+            "schema_version": "lib.move_document.v1",
             "source_library_id": "shared",
             "target_library_id": "target",
             "document_key": "new",
@@ -228,7 +231,12 @@ async def test_add_replace_remove_and_move_keep_other_vectors_searchable(writes,
     await add(client, "keep")
     await app.state.backfill.close()
     removed = await client.post(
-        "/internal/lib/remove_document", json={"library_id": "shared", "document_key": "old"}
+        "/internal/lib/remove_document",
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "shared",
+            "document_key": "old",
+        },
     )
     assert removed.json()["removed"] is True
     assert [row[0] for row in vector_rows(tmp_path)] == ["keep"]
@@ -251,6 +259,23 @@ async def test_add_replace_remove_and_move_keep_other_vectors_searchable(writes,
     assert (await search(client))["results"][0]["vector_rank"] == 1
 
 
+async def test_duplicate_chunk_id_returns_operation_conflict(writes):
+    client, _ = writes
+    await add(client, "first", label="shared", chunk="globally-used-chunk")
+    response = await client.post(
+        "/internal/lib/add_document",
+        json={
+            "schema_version": "lib.add_document.v1",
+            "library_id": "shared",
+            "document_key": "second",
+            "vector_enabled": False,
+            "passages": [_passage("globally-used-chunk", "another passage")],
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "operation_conflict"
+
+
 async def test_remove_maximum_internal_id_then_add_never_recalls_deleted_vector(writes, tmp_path):
     client, _ = writes
     await add(client, "keep")
@@ -259,7 +284,11 @@ async def test_remove_maximum_internal_id_then_add_never_recalls_deleted_vector(
     old_rows = dict(vector_rows(tmp_path))
     removed = await client.post(
         "/internal/lib/remove_document",
-        json={"library_id": "shared", "document_key": "maximum"},
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "shared",
+            "document_key": "maximum",
+        },
     )
     assert removed.json()["passage_count"] == 1
     assert "maximum" not in dict(vector_rows(tmp_path))
@@ -312,7 +341,10 @@ async def test_corrupt_quantizer_does_not_reject_fulltext_write(writes, tmp_path
     assert (await add(client, "pending"))["passage_count"] == 1
     await app.state.backfill.close()
     assert "Vector backfill failed for library shared: ValueError" in caplog.text
-    response = await client.post("/internal/lib/status", json={"library_ids": ["shared"]})
+    response = await client.post(
+        "/internal/lib/status",
+        json={"schema_version": "lib.status.v1", "library_ids": ["shared"]},
+    )
     library = response.json()["libraries"][0]
     assert library["document_count"] == 1
     assert library["vector_state"] == "corrupt"
@@ -370,7 +402,11 @@ async def test_write_supersedes_blocked_embedding_snapshot(writes, tmp_path, ope
         if operation == "remove":
             response = await client.post(
                 "/internal/lib/remove_document",
-                json={"library_id": "shared", "document_key": "changing"},
+                json={
+                    "schema_version": "lib.remove_document.v1",
+                    "library_id": "shared",
+                    "document_key": "changing",
+                },
             )
             assert response.json()["removed"] is True
         else:
@@ -401,6 +437,7 @@ async def test_move_into_existing_quantizer_backfills_only_moved_passage(writes,
         response = await client.post(
             "/internal/lib/move_document",
             json={
+                "schema_version": "lib.move_document.v1",
                 "source_library_id": "source",
                 "target_library_id": "target",
                 "document_key": "source",
@@ -439,7 +476,12 @@ async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_fig
     finally:
         store.close()
     response = await client.post(
-        "/internal/lib/remove_document", json={"library_id": "shared", "document_key": None}
+        "/internal/lib/remove_document",
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "shared",
+            "document_key": None,
+        },
     )
     assert response.json() == {
         "schema_version": "lib.remove_document.v1",
@@ -447,7 +489,12 @@ async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_fig
         "passage_count": 1,
     }
     response = await client.post(
-        "/internal/lib/remove_document", json={"library_id": "shared", "document_key": None}
+        "/internal/lib/remove_document",
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "shared",
+            "document_key": None,
+        },
     )
     assert response.json()["removed"] is False
     store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
@@ -520,7 +567,10 @@ async def process_client(configuration):
                 while True:
                     assert process.returncode is None
                     try:
-                        response = await client.post("/internal/lib/status", json={})
+                        response = await client.post(
+                            "/internal/lib/status",
+                            json={"schema_version": "lib.status.v1", "library_ids": []},
+                        )
                         if (
                             response.status_code == 200
                             and response.json()["service_state"] == "ready"
@@ -548,7 +598,10 @@ async def test_process_exit_during_backfill_resumes_consistent_text_and_vectors(
     async with process_client(configuration) as (client, _):
         async with asyncio.timeout(15):
             while True:
-                response = await client.post("/internal/lib/status", json={})
+                response = await client.post(
+                    "/internal/lib/status",
+                    json={"schema_version": "lib.status.v1", "library_ids": []},
+                )
                 library = response.json()["libraries"][0]
                 if library["vector_documents_complete"] == 1:
                     result = await search(client)

@@ -6,7 +6,9 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
 from typing import Any
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 from jsonschema import Draft202012Validator
@@ -19,7 +21,7 @@ class LibrarySearchServiceError(RuntimeError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMAS = {
     name: json.loads((_ROOT / "contracts" / f"lib.{name}.v1.json").read_text(encoding="utf-8"))
-    for name in ("search", "rerank", "add_document", "remove_document", "move_document")
+    for name in ("search", "rerank", "add_document", "remove_document")
 }
 _ERROR_SCHEMA = json.loads(
     (_ROOT / "contracts" / "lib.error.v1.json").read_text(encoding="utf-8")
@@ -110,10 +112,6 @@ class LibrarySearchClient:
     async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("remove_document", payload)
 
-    async def move_document(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self._post("move_document", payload)
-
-
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
     import os
 
@@ -124,14 +122,33 @@ def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
     return LibrarySearchClient(url, token, timeout=timeout)
 
 
+def service_library_id(value: str) -> str:
+    """Map a display name to the stable opaque label accepted by the service."""
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value):
+        return value
+    import hashlib
+
+    return "kb-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
+
+
+def service_document_key(library_id: str, document_key: str) -> str:
+    """Give a backend-local document key a stable service-wide UUID."""
+    return str(uuid5(NAMESPACE_URL, f"gradus:library:{library_id}\0{document_key}"))
+
+
+def service_chunk_id(document_key: str, source_digest: str, ordinal: int) -> str:
+    """Give a parsed passage a stable UUID within its document version."""
+    return str(uuid5(NAMESPACE_URL, f"gradus:passage:{document_key}\0{source_digest}\0{ordinal}"))
+
+
 def passage_payload(row: dict[str, Any], *, library_id: str) -> dict[str, Any]:
     """Project a backend candidate into the passage contract."""
     return {
         "library_id": library_id,
-        "document_key": str(row.get("document_key") or ""),
+        "document_key": str(row.get("service_document_key") or row.get("document_key") or ""),
         "visual_asset_ids": [str(value) for value in row.get("visual_asset_ids") or []],
         "passage": {
-            "chunk_id": str(row.get("chunk_id") or ""),
+            "chunk_id": str(row.get("service_chunk_id") or row.get("chunk_id") or ""),
             "text": str(row.get("text") or row.get("content") or ""),
             "page_index": row.get("page_index"),
             "source_digest": str(row.get("source_digest") or "unknown"),
@@ -162,7 +179,9 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
         "content": passage["text"],
         "text": passage["text"],
         "chunk_id": passage["chunk_id"],
-        "document_key": value["document_key"],
+        "document_key": passage.get("source_document_key", value["document_key"]),
+        "service_document_key": value["document_key"],
+        "service_chunk_id": passage["chunk_id"],
         "score": value["match_score"],
         "keyword_rank": value["keyword_rank"],
         "vector_rank": value["vector_rank"],
@@ -178,6 +197,8 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
     }
     if passage.get("metadata"):
         row.update(passage["metadata"])
+    if passage.get("metadata", {}).get("source_document_key"):
+        row["document_key"] = passage["metadata"]["source_document_key"]
     return row
 
 

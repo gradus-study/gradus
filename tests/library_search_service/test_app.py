@@ -40,7 +40,7 @@ async def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                 while True:
                     response = await value.post(
                         "/internal/lib/status",
-                        json={},
+                        json={"schema_version": "lib.status.v1", "library_ids": []},
                         headers={"Authorization": "Bearer synthetic-service-token"},
                     )
                     if response.json()["service_state"] == "ready":
@@ -54,7 +54,11 @@ async def test_health_is_public_and_status_requires_bearer(client: httpx.AsyncCl
     assert health.json() == {"status": "ok"}
 
     for headers in ({}, {"Authorization": "Bearer wrong-token"}):
-        response = await client.post("/internal/lib/status", json={}, headers=headers)
+        response = await client.post(
+            "/internal/lib/status",
+            json={"schema_version": "lib.status.v1", "library_ids": []},
+            headers=headers,
+        )
         assert response.status_code == 401
         assert ErrorEnvelope.model_validate(response.json()).error.code == "unauthorized"
 
@@ -310,6 +314,7 @@ async def test_document_writes_are_atomic_and_move_preserves_settings(
     added = await client.post(
         "/internal/lib/add_document",
         json={
+            "schema_version": "lib.add_document.v1",
             "library_id": "source",
             "document_key": "doc-a",
             "vector_enabled": False,
@@ -323,6 +328,7 @@ async def test_document_writes_are_atomic_and_move_preserves_settings(
     moved = await client.post(
         "/internal/lib/move_document",
         json={
+            "schema_version": "lib.move_document.v1",
             "source_library_id": "source",
             "target_library_id": "target",
             "document_key": "doc-a",
@@ -334,7 +340,11 @@ async def test_document_writes_are_atomic_and_move_preserves_settings(
 
     removed = await client.post(
         "/internal/lib/remove_document",
-        json={"library_id": "target", "document_key": "doc-a"},
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "target",
+            "document_key": "doc-a",
+        },
         headers=headers,
     )
     assert removed.status_code == 200
@@ -389,6 +399,7 @@ async def test_concurrent_adds_coalesce_one_http_backfill(
             headers = {"Authorization": "Bearer synthetic-service-token"}
             payloads = [
                 {
+                    "schema_version": "lib.add_document.v1",
                     "library_id": "shared",
                     "document_key": f"doc-{index}",
                     "vector_enabled": True,
