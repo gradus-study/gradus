@@ -284,7 +284,7 @@ describe("Compose tab ownership", () => {
   it("moves the Compose tab to a follow-up without pulling the caret back to main", async () => {
     const viewerRef = createRef<SessionViewerPanelHandle>();
     // Finish the harness panel's mount animation independently of whether
-    // an earlier test has already loaded the lazy editor chunk.
+    // The inline editor is mounted even while the Compose tab owns focus.
     vi.useFakeTimers({
       toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
     });
