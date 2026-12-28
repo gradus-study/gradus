@@ -1,38 +1,9 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Signed synthetic application sessions for authenticated tests."""
+"""Application sessions for authenticated tests, issued by the product's own session issuer."""
 
-import os
-import secrets
-import time
-
-from jose import jwt
-
-from deeptutor.multi_user.application_sessions import register_session
-from deeptutor.multi_user.identity import get_session_generation
-from deeptutor.services.auth import SESSION_AUDIENCE, SESSION_ISSUER, session_ttl_seconds
+from deeptutor.services.auth import issue_session
 
 
 def signed_session_token(user_id: str) -> str:
-    """Sign and register a token that the application auth verifier accepts."""
-    now = int(time.time())
-    claims = {
-        "sub": user_id,
-        "iss": SESSION_ISSUER,
-        "aud": SESSION_AUDIENCE,
-        "iat": now,
-        "exp": now + session_ttl_seconds(),
-        "jti": secrets.token_urlsafe(32),
-    }
-    token = jwt.encode(
-        claims,
-        os.environ["GRADUS_SESSION_SIGNING_KEY"],
-        algorithm="HS256",
-    )
-    register_session(
-        token,
-        user_id=user_id,
-        created_at=now,
-        expires_at=claims["exp"],
-        session_generation=get_session_generation(user_id),
-    )
-    return token
+    """Issue and register a session token the application auth verifier accepts."""
+    return issue_session(user_id)
