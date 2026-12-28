@@ -9,30 +9,19 @@ from typing import Any
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.adapters.tm_service.learning_draft_contract import (
-    LearningRecordRequest,
-    LearningRecordResponse,
-    MasterySnapshotV3,
-)
+from deeptutor.adapters.tm_service.learning_draft_contract import MasterySnapshotV3
 from tests.contracts.helpers import CONTRACTS, errors, load_schema
 from tests.contracts.learning_draft_examples import build_learning_draft_examples
 
 SNAPSHOT = "deeptutor.mastery_snapshot.v3"
-RECORD = "dt.learning_record.v1"
 EXAMPLES = build_learning_draft_examples()
 MODELS = {
     (SNAPSHOT, "snapshot"): MasterySnapshotV3,
-    (RECORD, "request"): LearningRecordRequest,
-    (RECORD, "response"): LearningRecordResponse,
 }
 
 
 def _snapshot() -> dict[str, Any]:
     return deepcopy(EXAMPLES[f"{SNAPSHOT}/snapshot.mid_course.json"])
-
-
-def _response() -> dict[str, Any]:
-    return deepcopy(EXAMPLES[f"{RECORD}/response.mixed.json"])
 
 
 def _reject(schema: str, role: str, payload: dict[str, Any]) -> None:
@@ -66,21 +55,16 @@ def test_snapshot_collection_maxima_are_accepted() -> None:
     MasterySnapshotV3.model_validate(payload)
 
 
-@pytest.mark.parametrize("location", ["current", "previous", "record"])
+@pytest.mark.parametrize("location", ["current", "previous"])
 def test_turn_relation_is_closed(location: str) -> None:
-    if location == "record":
-        payload = _response()
-        payload["entries"][1]["relation"] = "off_syllabus"
-        _reject(RECORD, "response", payload)
-    else:
-        payload = _snapshot()
-        turn = (
-            payload["current"]["recent_turns"][0]
-            if location == "current"
-            else payload["previous"]["last_turn"]
-        )
-        turn["relation"] = "off_syllabus"
-        _reject(SNAPSHOT, "snapshot", payload)
+    payload = _snapshot()
+    turn = (
+        payload["current"]["recent_turns"][0]
+        if location == "current"
+        else payload["previous"]["last_turn"]
+    )
+    turn["relation"] = "off_syllabus"
+    _reject(SNAPSHOT, "snapshot", payload)
 
 
 @pytest.mark.parametrize("location", ["current", "prerequisite"])
@@ -90,26 +74,6 @@ def test_mastery_level_is_a_nullable_probability(location: str, level: Any) -> N
     point = payload["current"] if location == "current" else payload["prerequisites"][0]
     point["mastery"]["level"] = level
     _reject(SNAPSHOT, "snapshot", payload)
-
-
-def test_unknown_entry_kind_is_rejected() -> None:
-    payload = _response()
-    payload["entries"][0]["kind"] = "progress"
-    _reject(RECORD, "response", payload)
-
-
-@pytest.mark.parametrize("limit", [0, 51, True, 1.5, "20"])
-def test_record_limit_is_strict_and_bounded(limit: Any) -> None:
-    payload = deepcopy(EXAMPLES[f"{RECORD}/request.basic.json"])
-    payload["limit"] = limit
-    _reject(RECORD, "request", payload)
-
-
-def test_record_limit_defaults_to_twenty() -> None:
-    payload = deepcopy(EXAMPLES[f"{RECORD}/request.basic.json"])
-    del payload["limit"]
-    assert LearningRecordRequest.model_validate(payload).limit == 20
-    assert errors(CONTRACTS / f"{RECORD}.json", "request", payload) == []
 
 
 @pytest.mark.parametrize("field", ["current", "prerequisites", "previous"])
@@ -166,7 +130,7 @@ def test_point_fields_are_exact_and_closed() -> None:
     _reject(SNAPSHOT, "snapshot", payload)
 
 
-def test_snapshot_envelope_and_record_objects_have_no_compatibility_fields() -> None:
+def test_snapshot_envelope_has_no_compatibility_fields() -> None:
     snapshot = load_schema(CONTRACTS / f"{SNAPSHOT}.json")["$defs"]["MasterySnapshotV3"]
     assert set(snapshot["properties"]) == {
         "schema",
@@ -184,59 +148,15 @@ def test_snapshot_envelope_and_record_objects_have_no_compatibility_fields() -> 
         "review_due",
     }
     assert snapshot["additionalProperties"] is False
-    definitions = load_schema(CONTRACTS / f"{RECORD}.json")["$defs"]
-    expected = {
-        "LearningRecordRequest": {"schema_version", "grant", "kp_id", "limit"},
-        "LearningRecordResponse": {"schema_version", "kp_id", "entries"},
-        "LearningRecordExplanationTurn": {
-            "kind",
-            "turn_id",
-            "session_id",
-            "at",
-            "relation",
-            "coverage",
-            "learner_said",
-            "taught",
-        },
-        "LearningRecordAttempt": {
-            "kind",
-            "turn_id",
-            "session_id",
-            "at",
-            "question_id",
-            "result",
-            "scored",
-        },
-    }
-    assert set(definitions) == set(expected)
-    for name, fields in expected.items():
-        assert set(definitions[name]["properties"]) == fields
-        assert definitions[name]["additionalProperties"] is False
-
-
 @pytest.mark.parametrize("field,value", [("coverage", "all"), ("at", "yesterday")])
 def test_explanation_turn_fields_are_typed(field: str, value: Any) -> None:
     payload = _snapshot()
     payload["current"]["recent_turns"][0][field] = value
     _reject(SNAPSHOT, "snapshot", payload)
-
-
-@pytest.mark.parametrize("field,value", [("result", "passed"), ("scored", "true")])
-def test_attempt_fields_are_typed(field: str, value: Any) -> None:
-    payload = _response()
-    payload["entries"][0][field] = value
-    _reject(RECORD, "response", payload)
-
-
 def test_synthetic_examples_show_required_boundaries_and_ordering() -> None:
     payload = _snapshot()
     turns = payload["current"]["recent_turns"]
     assert len(turns) == 3 and len(payload["prerequisites"]) == 2
     assert [turn["at"] for turn in turns] == sorted(turn["at"] for turn in turns)
-    entries = _response()["entries"]
-    assert {entry["kind"] for entry in entries} == {"explanation_turn", "attempt"}
-    assert [entry["at"] for entry in entries] == sorted(
-        (entry["at"] for entry in entries), reverse=True
-    )
     assert EXAMPLES[f"{SNAPSHOT}/snapshot.first_point.json"]["previous"] is None
     assert EXAMPLES[f"{SNAPSHOT}/snapshot.off_cursor.json"]["current"] is None

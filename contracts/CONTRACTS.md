@@ -29,7 +29,6 @@
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
-| `dt.learning_record.v1` | 查一个知识点的学习记录 | 学务 | 讲解有读取方法，还没有地方调用 |
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
 | `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
@@ -58,7 +57,6 @@
 | `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
 | `POST /internal/tm/source/text` | `dt.source_text.v2` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
-| `POST /internal/tm/learning/record` | `dt.learning_record.v1` |
 | `POST /internal/tm/learning/about_me` | `dt.about_me.v1` |
 
 每个请求都要两样东西：请求头里的 Bearer 令牌 `TM_RETRIEVAL_TOKEN`，证明是讲解在调用；请求里的 `grant`，由后端每轮签发，写明是哪个学生、哪个工作区、哪一轮、能用哪些共享资料库。`grant` 对讲解不透明，原样带回。没有配置凭据时，这组接口不会挂上。
@@ -79,9 +77,9 @@
 | 401 | `unauthorized` | Bearer 令牌缺失或不对 |
 | 403 | `grant_invalid`、`grant_expired` | 授权无效、过期或和请求对不上 |
 | 403 | `kb_forbidden` | 资料库不许用 |
-| 404 | `session_source_not_found` | 会话原文、学习记录、“关于我”：没有，或者无权看。两种情况不区分，以免泄露别人有什么 |
+| 404 | `session_source_not_found` | 会话原文、“关于我”：没有，或者无权看。两种情况不区分，以免泄露别人有什么 |
 | 409 | `kb_purpose_ambiguous`、`kb_provider_unsupported` | 标为课本的资料库不止一个，或类型不支持 |
-| 500 | `retrieval_failed`、`session_source_failed`、`learning_record_failed`、`about_me_failed` | 意外出错 |
+| 500 | `retrieval_failed`、`session_source_failed`、`about_me_failed` | 意外出错 |
 
 讲解不能把出错当成“没有材料”。请求本身有效、只是没查成时，不走这张表，由找材料和读全文各自的结论说明。
 
@@ -280,14 +278,6 @@
 - `archive_id` 是 `hs-tutor-<消息编号>`。会话由 `grant` 里的轮次决定，不能另外指定。
 - 按页返回，`offset`、`next_offset` 和 `total_chars` 按字符数，不是字节。`next_offset` 为空是最后一页，`offset` 不能到或超过 `total_chars`。
 - 学习记录里的 `turn_id` 不能直接当 `archive_id` 用，所以还不能从学习记录打开当时的原文，只能看那一条里的两句摘要。
-
-### 查学习记录
-
-`dt.learning_record.v1`。按知识点查，新的在前。
-
-- `explanation_turn` 是讲过的一轮，`attempt` 是答过的一道题。
-- `scored` 为真，才影响掌握程度：要是独立作答，并且判分没有标为不计分。题目作废的也列出，但 `scored` 为假。
-- 知识点不在这一轮课程的大纲里、这一轮没有课程，或无权看，都返回同一个 404。
 
 ### 查“关于我”
 

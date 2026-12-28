@@ -110,26 +110,4 @@ def build_learning_draft_examples() -> dict[str, Any]:
             "path_id": "SYNTH-path",
             "status": "unavailable",
         },
-        "dt.learning_record.v1/request.basic.json": {
-            "schema_version": "dt.learning_record.v1",
-            "grant": "SYNTH-opaque-per-turn-grant",
-            "kp_id": "SYNTH-kp-3",
-            "limit": 20,
-        },
-        "dt.learning_record.v1/response.mixed.json": {
-            "schema_version": "dt.learning_record.v1",
-            "kp_id": "SYNTH-kp-3",
-            "entries": [
-                {
-                    "kind": "attempt",
-                    "turn_id": "SYNTH-turn-6",
-                    "session_id": "SYNTH-session-b",
-                    "at": 2_000_000_300,
-                    "question_id": "SYNTH-question-1",
-                    "result": "partial",
-                    "scored": True,
-                },
-                *[{"kind": "explanation_turn", **deepcopy(turn)} for turn in reversed(turns)],
-            ],
-        },
     }
