@@ -264,7 +264,7 @@ def rebuild_while_waiting(library, change) -> None:
                 ),
                 context=outside,
             )
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(0.7)  # noqa: TID251 -- the test must observe the task queued behind the held index lease
             assert not task.done()
             change()
             other.finish("completed")
@@ -328,7 +328,7 @@ def test_a_library_deleted_while_a_task_waits_stays_deleted(library, task):
                     NAME, str(library.base), "task", "library_search", owner=get_current_user()
                 )
             waiting = asyncio.create_task(job, context=outside)
-            await asyncio.sleep(0.7)
+            await asyncio.sleep(0.7)  # noqa: TID251 -- the test must observe the task queued behind the held index lease
             assert not waiting.done()
             other.finish("completed")
             account_kb_manager().delete_knowledge_base(NAME, confirm=True)

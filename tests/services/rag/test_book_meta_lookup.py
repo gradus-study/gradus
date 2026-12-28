@@ -136,9 +136,9 @@ def test_documents_without_identifiers_cost_nothing(tmp_path):
 
 # ---------------------------------------------------------------- identifier checks and record matching
 import json  # noqa: E402
+from pathlib import Path  # noqa: E402
 import runpy  # noqa: E402
 import sys  # noqa: E402
-from pathlib import Path  # noqa: E402
 from urllib.parse import unquote  # noqa: E402
 
 C = "9787543000179"
@@ -251,14 +251,14 @@ def test_retry_after_over_cap_trips_breaker_without_sleeping(_offline):
 
 
 def test_retry_after_http_date_parsed(_offline):
-    from email.utils import format_datetime
     from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
 
-    when = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=20), usegmt=True)
+    when = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=20), usegmt=True)  # noqa: TID251 -- HTTP-date Retry-After is relative to the real wall clock
     answers = iter([httpx.Response(429, headers={"retry-after": when}), httpx.Response(200, json={})])
     _ol(lambda req: next(answers)).lookup_isbn(A)
     assert any(10 <= s <= 21 for s in _offline)
-    far = format_datetime(datetime.now(timezone.utc) + timedelta(hours=2), usegmt=True)
+    far = format_datetime(datetime.now(timezone.utc) + timedelta(hours=2), usegmt=True)  # noqa: TID251 -- HTTP-date Retry-After is relative to the real wall clock
     ol = _ol(lambda req: httpx.Response(429, headers={"retry-after": far}))
     with pytest.raises(ml.LookupFailed):
         ol.lookup_isbn(A)

@@ -57,13 +57,22 @@ def library(tmp_path):
 
 @pytest.fixture
 def reads(monkeypatch):
-    """Every read of all passages; a slow one, so that two loads can overlap."""
-    calls = []
+    """Every read of all passages, with a gate for deterministic overlap tests."""
+    class Calls(list):
+        def __init__(self) -> None:
+            super().__init__()
+            self.hold = False
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+    calls = Calls()
     real = dense.fingerprint
 
     def counted(connection):
         calls.append(1)
-        time.sleep(0.2)
+        if calls.hold:
+            calls.entered.set()
+            assert calls.release.wait(5), "the test did not release the controlled fingerprint"
         return real(connection)
 
     monkeypatch.setattr(dense, "fingerprint", counted)
@@ -83,17 +92,18 @@ def test_after_the_preload_a_search_finds_the_index_loaded(library, reads):
 
 def test_a_search_during_the_preload_waits_for_it_instead_of_reading_again(library, reads):
     base, directory = library
-    searched = []
+    reads.hold = True
     preloading = threading.Thread(target=preload.preload, args=(base, threading.Event()))
     preloading.start()
-    deadline = time.monotonic() + 5
-    while not reads and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert reads, "the preload never began to load the index"
-
-    searched.append(dense.load_index(directory))
+    assert reads.entered.wait(5), "the preload never began to load the index"
+    searched = []
+    searching = threading.Thread(target=lambda: searched.append(dense.load_index(directory)))
+    searching.start()
+    reads.release.set()
+    searching.join(timeout=5)
     preloading.join()
 
+    assert not searching.is_alive()
     assert len(reads) == 1
     assert searched[0] is dense.load_index(directory)
 
@@ -174,7 +184,6 @@ def test_stopping_waits_for_the_library_being_read_and_skips_the_rest(monkeypatc
         tried.append(directory)
         reading.set()
         stop.wait(5)
-        time.sleep(0.1)  # the rest of the library, after the stop was asked for
         finished.append(directory)
         return 0
 
@@ -183,9 +192,9 @@ def test_stopping_waits_for_the_library_being_read_and_skips_the_rest(monkeypatc
     async def run():
         running = preload.start(tmp_path)
         assert await asyncio.to_thread(reading.wait, 5)
-        began = time.monotonic()
+        began = time.monotonic()  # noqa: TID251 -- verifies the actual stop deadline
         await running.stop()
-        return time.monotonic() - began, list(finished), running.task.done()
+        return time.monotonic() - began, list(finished), running.task.done()  # noqa: TID251 -- verifies the actual stop deadline
 
     waited, finished_at_stop, done = asyncio.run(run())
 
@@ -209,9 +218,9 @@ def test_a_preload_that_will_not_stop_is_given_up_after_the_limit(monkeypatch, t
     async def run():
         running = preload.start(tmp_path)
         assert await asyncio.to_thread(reading.wait, 5)
-        began = time.monotonic()
+        began = time.monotonic()  # noqa: TID251 -- verifies the actual stop timeout
         await running.stop(timeout=0.2)
-        waited = time.monotonic() - began
+        waited = time.monotonic() - began  # noqa: TID251 -- verifies the actual stop timeout
         release.set()
         return waited
 

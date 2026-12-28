@@ -40,10 +40,11 @@ def slow_reading(monkeypatch):
     load = FulltextIndex._load_chunks
 
     def slow(self, *args, **kwargs):
-        time.sleep(0.8)
+        time.sleep(0.8)  # noqa: TID251 -- keeps the index build active while competing uploads arrive
         return load(self, *args, **kwargs)
 
     monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
+    yield
 
 
 def one_during_the_other(folder, first, second) -> None:
@@ -54,7 +55,7 @@ def one_during_the_other(folder, first, second) -> None:
         async with asyncio.timeout(20):
             while not any(folder.glob("version-*/.building.json")):
                 assert not running.done()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         await asyncio.gather(running, second)
 
     asyncio.run(act())
@@ -156,7 +157,7 @@ def test_the_upload_page_takes_a_file_for_a_library_that_is_being_rebuilt(
         task = asyncio.create_task(rebuild(library))
         async with asyncio.timeout(20):
             while not any(library.folder.glob("version-*/.building.json")):
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         code = await asyncio.to_thread(send)
         await task
         return code

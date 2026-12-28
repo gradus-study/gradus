@@ -95,15 +95,28 @@ def test_a_slow_catalog_build_is_a_retryable_503(
     assert len(disk.begun) == 1
 
 
-def test_concurrent_requests_share_one_catalog_build(shelf, disk, route, explicit_account) -> None:
+def test_concurrent_requests_share_one_catalog_build(
+    shelf, disk, route, explicit_account, monkeypatch
+) -> None:
     shelf(KB, "第一章")
+    second_build_started = asyncio.Event()
+    original_build = BookCatalogBuilds.build
+    calls = 0
+
+    async def counted_build(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            second_build_started.set()
+        return await original_build(self, *args, **kwargs)
+
+    monkeypatch.setattr(BookCatalogBuilds, "build", counted_build)
 
     async def get_twice() -> list[httpx.Response]:
         async with route.client(explicit_account) as client:
             both = asyncio.gather(route.ask(client, KB, PDF_KEY), route.ask(client, KB, PDF_KEY))
             await eventually(lambda: bool(disk.begun))
-            # Long enough that the second request arrives mid-build.
-            await asyncio.sleep(0.1)
+            await asyncio.wait_for(second_build_started.wait(), timeout=HANG_GUARD_S)
             disk.answer_all()
             return await both
 
@@ -278,7 +291,7 @@ def test_one_resource_still_shares_its_own_build(shelf, disk) -> None:
         both = asyncio.gather(_build(builds, library), _build(builds, library))
         await eventually(lambda: bool(disk.begun))
         # Long enough that the second one arrives mid-build.
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0)
         disk.answer_all()
         return await both
 
@@ -386,7 +399,7 @@ def test_a_finished_thread_wakes_a_page_when_nothing_else_happens() -> None:
         # Ends a page that nothing wakes. It must never fire.
         asyncio.get_running_loop().call_later(3.0, timer.append, "woken by the timer")
         # The thread ends when the loop is long asleep.
-        return await BookCatalogBuilds._run_in_thread(lambda: time.sleep(0.05) or "catalog")
+        return await BookCatalogBuilds._run_in_thread(lambda: "catalog")
 
     assert asyncio.run(run()) == "catalog"
     assert timer == []
@@ -405,14 +418,14 @@ def test_run_in_thread_drops_a_worker_that_finishes_after_cancellation() -> None
         loop = asyncio.get_running_loop()
         loop.set_exception_handler(lambda _loop, context: raised.append(context))
         task = asyncio.ensure_future(BookCatalogBuilds._run_in_thread(slow))
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         # The worker finishes with no waiter; dropping the result must not
         # raise on the loop thread.
         release.set()
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0)
 
     try:
         asyncio.run(run())

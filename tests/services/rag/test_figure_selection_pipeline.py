@@ -816,7 +816,7 @@ def _fresh_cache(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     def counting(cls, connection):
         scans.append(1)
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: TID251 -- holds the cache scan open so all concurrent callers contend on it
         return original(cls, connection)
 
     monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(counting))
@@ -929,7 +929,7 @@ def test_scan_failure_reaches_every_waiter_and_next_call_retries(
         attempts.append(1)
         if len(attempts) == 1:
             started.set()
-            time.sleep(0.2)
+            time.sleep(0.2)  # noqa: TID251 -- holds the failed scan open until the waiter threads arrive
             raise RuntimeError("scan failed")
         return original(cls, connection)
 

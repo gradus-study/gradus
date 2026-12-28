@@ -144,15 +144,15 @@ async def web_judgment():
 
 
 async def timed(awaitable):
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- verifies real cooldown latency
     result = await awaitable
-    return result, time.monotonic() - started
+    return result, time.monotonic() - started  # noqa: TID251 -- verifies real cooldown latency
 
 
 async def received(jev, count):
     async with asyncio.timeout(20):
         while jev.received < count:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 def starts(caplog) -> int:
@@ -328,7 +328,7 @@ def test_a_slow_trickle_cannot_stretch_an_attempt_beyond_its_limit(monkeypatch):
             while True:
                 writer.write(b" ")
                 await writer.drain()
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.1)  # noqa: TID251 -- bytes must arrive slowly enough to exercise the real HTTP read timeout
         except (OSError, asyncio.IncompleteReadError):
             pass
         finally:

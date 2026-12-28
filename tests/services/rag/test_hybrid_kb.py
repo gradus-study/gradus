@@ -222,7 +222,7 @@ async def test_retry_exhaustion_sanitized(monkeypatch, status, attempts):
 
 
 def test_retry_after_http_date_and_invalid():
-    date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=10), usegmt=True)
+    date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=10), usegmt=True)  # noqa: TID251 -- HTTP-date Retry-After is relative to the real wall clock
     assert retry_after(httpx.Response(429, headers={"Retry-After": date})) >= 8
     for raw in ("junk", "-2", "nan"):
         assert retry_after(httpx.Response(429, headers={"Retry-After": raw})) == 0

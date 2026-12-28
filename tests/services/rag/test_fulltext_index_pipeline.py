@@ -576,7 +576,7 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
         with counter:
             active += 1
             max_active = max(max_active, active)
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: TID251 -- holds the first write open while the competing writer contends
         try:
             return original_load(file_paths, kb_dir)
         finally:

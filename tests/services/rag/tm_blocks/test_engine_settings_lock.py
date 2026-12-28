@@ -36,11 +36,11 @@ publish = engine_config.atomic_write_json
 
 def gated(path, payload):
     ready.write_text("ready", encoding="utf-8")
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 30  # noqa: TID251 -- bounds the child-process filesystem handshake
     while not gate.exists():
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline:  # noqa: TID251 -- bounds the child-process filesystem handshake
             raise SystemExit("the parent never opened the gate")
-        time.sleep(0.01)
+        time.sleep(0.01)  # noqa: TID251 -- polls a cross-process filesystem handshake
     publish(path, payload)
 
 
@@ -66,11 +66,11 @@ def test_a_chain_save_keeps_a_key_written_by_another_process(tmp_path: Path):
         text=True,
     )
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 30  # noqa: TID251 -- bounds the child-process filesystem handshake
         while not ready.exists():
             assert child.poll() is None, child.stderr.read()
-            assert time.monotonic() < deadline, "the child never reached its write"
-            time.sleep(0.01)
+            assert time.monotonic() < deadline, "the child never reached its write"  # noqa: TID251 -- bounds the child-process filesystem handshake
+            time.sleep(0.01)  # noqa: TID251 -- polls a cross-process filesystem handshake
 
         # The child has loaded its snapshot and is now waiting with the file lock held.
         outcome: dict[str, bool] = {}
@@ -86,11 +86,11 @@ def test_a_chain_save_keeps_a_key_written_by_another_process(tmp_path: Path):
 
         worker = threading.Thread(target=other_worker)
         worker.start()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 30  # noqa: TID251 -- bounds the child-process filesystem handshake
         while "attempting" not in outcome:
-            assert time.monotonic() < deadline, "the second writer never reached the lock"
-            time.sleep(0.01)
-        time.sleep(0.2)
+            assert time.monotonic() < deadline, "the second writer never reached the lock"  # noqa: TID251 -- bounds the child-process filesystem handshake
+            time.sleep(0.01)  # noqa: TID251 -- polls for the second process to reach the lock
+        time.sleep(0.2)  # noqa: TID251 -- gives the worker time to attempt the held cross-process lock
         worker.join(timeout=1.0)
         assert "locked" not in outcome and not outcome.get("done"), (
             "the chain save did not hold the cross-process lock"

@@ -77,10 +77,10 @@ class _RoundWriter(LaneQueryWriter):
         limit: int,
     ) -> LaneProposal:
         del question
-        self.entered.append((self.language, time.monotonic()))
+        self.entered.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
         self.calls.append((round_no, list(used), feedback))
-        await asyncio.sleep(0.03)
-        self.exited.append((self.language, time.monotonic()))
+        await asyncio.sleep(0)
+        self.exited.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
         return LaneProposal(self.rounds.get(round_no, [])[:limit], "llm")
 
 
@@ -95,9 +95,9 @@ class _SlowRoundWriter(_RoundWriter):
         limit: int,
     ) -> LaneProposal:
         del used, feedback
-        self.entered.append((self.language, time.monotonic()))
-        await asyncio.sleep(0.06)
-        self.exited.append((self.language, time.monotonic()))
+        self.entered.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
+        await asyncio.sleep(0)
+        self.exited.append((self.language, time.monotonic()))  # noqa: TID251 -- verifies concurrent lane overlap
         values = self.rounds.get(round_no, [])
         return LaneProposal(values[:limit], "llm")
 
@@ -424,7 +424,7 @@ def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
 def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
     tmp_path: Path,
 ) -> None:
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- verifies the fast schema-error path
 
     pipeline = _build_pipeline(
         tmp_path,
@@ -440,7 +440,7 @@ def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
             connection.execute("PRAGMA user_version=0")
     result = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))
     assert result["error_type"] == "fts_schema_mismatch"
-    assert time.monotonic() - started < 2.0
+    assert time.monotonic() - started < 2.0  # noqa: TID251 -- verifies the fast schema-error path
 
 
 def _deadline_timeout_result(
@@ -462,7 +462,7 @@ def _deadline_timeout_result(
             intent: RetrievalIntent | None = None,
         ) -> LaneProposal:
             del question, used, feedback, limit, intent
-            await asyncio.sleep(0.03)
+            await asyncio.sleep(0)
             return LaneProposal(
                 ["特征值"] if round_no == 1 else [],
                 "llm",
@@ -480,7 +480,7 @@ def _deadline_timeout_result(
             intent: RetrievalIntent | None = None,
         ) -> LaneProposal:
             del question, round_no, used, feedback, limit, intent
-            await asyncio.sleep(10)
+            await asyncio.Event().wait()
             return LaneProposal()
 
     class TypedJudge(_Judge):

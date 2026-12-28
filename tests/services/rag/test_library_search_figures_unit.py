@@ -379,7 +379,7 @@ class TestFigures:
             ).select_figures(
                 [object()],
                 query="q",
-                deadline=time.monotonic() - 1,
+                deadline=time.monotonic() - 1,  # noqa: TID251 -- supplies an expired real deadline
             )
         )
         assert result.reason == "deadline"
@@ -391,7 +391,7 @@ class TestFigures:
 
             async def select_figures(self, *_args, **_kwargs):
                 self.figure_requests_issued += 1
-                await asyncio.sleep(1)
+                await asyncio.Event().wait()
                 raise AssertionError("deadline should cancel this request")
 
         ledger = JudgeLedger(SlowJudge(), request_budget=48)
@@ -399,7 +399,7 @@ class TestFigures:
             ledger.select_figures(
                 [object()],
                 query="q",
-                deadline=time.monotonic() + 0.05,
+                deadline=time.monotonic() + 0.05,  # noqa: TID251 -- exercises cancellation at a real deadline
             )
         )
         assert result.reason == "unavailable"
@@ -411,14 +411,14 @@ class TestFigures:
 
             async def select_figures(self, *_args, **_kwargs):
                 self.figure_requests_issued += 1
-                await asyncio.sleep(60)
+                await asyncio.Event().wait()
 
         async def run() -> None:
             ledger = JudgeLedger(BlockingJudge(), request_budget=48)
             task = asyncio.create_task(
                 ledger.select_figures([object()], query="q")
             )
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
             task.cancel()
             with self.assert_raises_cancelled():
                 await task
@@ -465,7 +465,7 @@ class TestFigures:
                 sources=[],
                 ledger=JudgeLedger(object(), request_budget=48),
                 config=LibrarySearchConfig(),
-                deadline=time.monotonic() - 1,
+                deadline=time.monotonic() - 1,  # noqa: TID251 -- supplies an expired real deadline
             )
         )
         assert result["figures"] == []
@@ -496,7 +496,7 @@ class TestFigures:
         )
 
         def slow_candidates(*_args):
-            time.sleep(0.05)
+            time.sleep(0.05)  # noqa: TID251 -- this test checks real deadline expiry during candidate building
             return FigureCandidateSet(
                 candidates=(candidate,),
                 candidate_count=1,
@@ -510,7 +510,7 @@ class TestFigures:
                 sources=[],
                 ledger=JudgeLedger(object(), request_budget=48),
                 config=LibrarySearchConfig(),
-                deadline=time.monotonic() + 1.01,
+                deadline=time.monotonic() + 1.01,  # noqa: TID251 -- exercises deadline expiry during candidate building
             )
         )
         assert result["figures"] == []

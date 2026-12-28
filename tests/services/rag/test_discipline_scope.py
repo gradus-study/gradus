@@ -236,15 +236,21 @@ def test_board_waits_for_both_lanes_and_applies_the_union_once():
         order = []
 
         async def lane(language, scope, delay):
-            await asyncio.sleep(delay)
+            if delay:
+                await release_other.wait()
             board.post(1, language, scope)
+            if language == "en":
+                release_other.set()
             order.append(("posted", language))
             await board.settle(1)
             order.append(("settled", language))
 
+        release_other = asyncio.Event()
+        other = asyncio.create_task(lane("zh", LaneScope((), ("signal",), "z"), 0.05))
+        await asyncio.sleep(0)
         await asyncio.gather(
             lane("en", LaneScope(("math",), (), "e"), 0.0),
-            lane("zh", LaneScope((), ("signal",), "z"), 0.05),
+            other,
         )
         return applied, order, board
 
@@ -276,18 +282,18 @@ def test_settle_gives_up_early_when_a_lane_is_cancelled_before_it_posts():
         board.begin_round(1, ["en", "zh"])
 
         async def cancelled_lane():
-            await asyncio.sleep(10)
+            await asyncio.Event().wait()
             board.post(1, "zh", LaneScope(("physics",)))
 
         task = asyncio.create_task(cancelled_lane())
         task.cancel()  # cancelled before its first step: it never posts
         board.post(1, "en", LaneScope(("math",)))
-        started = time.monotonic()
+        started = time.monotonic()  # noqa: TID251 -- this wall-clock case checks an actual deadline
         deadline = started + 0.8
         scope = await board.settle(1, deadline)
-        elapsed = time.monotonic() - started
+        elapsed = time.monotonic() - started  # noqa: TID251 -- this wall-clock case checks an actual deadline
         await asyncio.gather(task, return_exceptions=True)
-        return scope, elapsed, deadline, time.monotonic()
+        return scope, elapsed, deadline, time.monotonic()  # noqa: TID251 -- this wall-clock case checks an actual deadline
 
     scope, elapsed, deadline, finished = asyncio.run(go())
     assert scope.main == ("math",)  # the posted lane's scope is the round's scope
@@ -302,7 +308,7 @@ def test_settle_without_a_deadline_still_waits_for_the_other_lane():
         board.post(1, "en", LaneScope(("math",)))
 
         async def post_later():
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
             board.post(1, "zh", LaneScope((), ("signal",)))
 
         task = asyncio.create_task(post_later())
@@ -320,7 +326,7 @@ def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scop
         board = ScopeBoard(_catalog(), on_scope=applied.append)
         board.begin_round(1, ["en", "zh"])
         board.post(1, "en", LaneScope(("math",)))
-        scope = await board.settle(1, time.monotonic() + 0.05)
+        scope = await board.settle(1, time.monotonic() + 0.05)  # noqa: TID251 -- this test checks an actual deadline
         board.post(1, "zh", LaneScope((), ("signal",)))
         return scope, applied, board
 

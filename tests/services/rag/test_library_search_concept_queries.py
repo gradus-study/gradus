@@ -328,7 +328,7 @@ class _SlowLLM(_LLM):
         self.delay = delay
 
     async def complete(self, prompt: str, **kwargs: Any) -> str:
-        await asyncio.sleep(self.delay)
+        await asyncio.sleep(self.delay)  # noqa: TID251 -- these tests exercise real query deadlines and completion latency
         return await super().complete(prompt, **kwargs)
 
 
@@ -355,9 +355,9 @@ def test_concept_call_past_its_timeout_fails_softly(tmp_path: Path) -> None:
     )
     import time as _time
 
-    started = _time.monotonic()
+    started = _time.monotonic()  # noqa: TID251 -- measures the real query timeout bound
     result = asyncio.run(pipeline.search("alpha compare", "kb", intent=COMPARE))
-    assert _time.monotonic() - started < 3.0
+    assert _time.monotonic() - started < 3.0  # noqa: TID251 -- measures the real query timeout bound
     assert result["retrieval"]["concept_plan"]["status"] == "failed"
     assert result["retrieval"]["concept_plan"]["llm_calls"] == 1
     assert result["sources"]
