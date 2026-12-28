@@ -5,7 +5,6 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
-import time
 from typing import Any, Dict, List
 
 import dialogue_tool_protocol
@@ -47,7 +46,6 @@ class LocalTeachingBackend:
         self.model_error = False
         self.model_error_echo_auth = False
         self.echoed_model_errors = 0
-        self.delay = 0.0
         self.requests: List[Dict[str, Any]] = []
         self._lock = threading.Lock()
         backend = self
@@ -71,8 +69,6 @@ class LocalTeachingBackend:
                             "authorization": self.headers.get("authorization", ""),
                         }
                     )
-                if backend.delay:
-                    time.sleep(backend.delay)
                 if self.path == "/decisions":
                     payload = {"answers": _judge_answers(body.get("questions") or {})}
                     self._json(200, payload)
