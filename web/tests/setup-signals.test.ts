@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -5,7 +6,7 @@ import {
   collectAppliedSettingIds,
   extractSetupCredential,
 } from "../lib/setup-signals";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 function toolResult(
   toolMetadata: Record<string, unknown>,

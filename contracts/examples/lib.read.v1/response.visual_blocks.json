@@ -12,7 +12,6 @@
   "truncated": false,
   "visual_blocks": [
     {
-      "chunk_id": "chunk-synthetic-001",
       "document_key": "document-synthetic",
       "visual": {
         "asset_id": "asset-synthetic-001",
@@ -24,9 +23,7 @@
         ],
         "block_id": "block-synthetic-001",
         "block_order": 0,
-        "block_text": "Synthetic diagram block.",
         "caption": "Synthetic figure caption.",
-        "chunk_id": "chunk-synthetic-001",
         "extras": {
           "bind_caption_block_id": "caption-1",
           "bind_gap": null,

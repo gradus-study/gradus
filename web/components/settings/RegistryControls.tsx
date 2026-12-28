@@ -5,7 +5,7 @@ import Tooltip from "@/shared/ui/Tooltip";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Loader2, Pencil, PlugZap, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import type { Discovery } from "@/lib/provider-registry";
 import { useOutsideClick } from "@/hooks/use-outside-click";
 import {

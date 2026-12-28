@@ -26,12 +26,8 @@ import {
   type RagProviderSummary,
 } from "@/features/knowledge/api/catalog";
 import { connectLightRagServer as connectLightRagServerApi } from "@/features/knowledge/api/engines";
-import { uploadKnowledgeBaseFiles as uploadKbApi } from "@/features/knowledge/api/files";
-import {
-  linkFolder as linkFolderApi,
-  syncLinkedFolder as syncLinkedFolderApi,
-  unlinkFolder as unlinkFolderApi,
-} from "@/features/knowledge/api/folders";
+import { uploadKnowledgeBaseFiles as uploadKbApi } from "@/features/knowledge/api/client";
+import { linkFolder as linkFolderApi, syncLinkedFolder as syncLinkedFolderApi, unlinkFolder as unlinkFolderApi } from "@/features/knowledge/api/client";
 import type {
   LinkedFolderInfo,
   SyncFolderResponse,

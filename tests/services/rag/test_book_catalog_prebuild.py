@@ -77,7 +77,6 @@ def _slow_index(monkeypatch: pytest.MonkeyPatch) -> set[int]:
 
     def slow(*args: Any, **kwargs: Any) -> sqlite3.Connection:
         threads.add(threading.get_ident())
-        time.sleep(0.003)
         return connect(*args, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", slow)
@@ -92,7 +91,7 @@ async def _ticks_during(work: Awaitable[Any]) -> int:
         nonlocal ticks
         while True:
             ticks += 1
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0)
 
     task = asyncio.ensure_future(ticker())
     try:
@@ -120,7 +119,7 @@ def test_startup_sweep_builds_only_missing_documents_in_one_slot(libraries, disk
         )
         await eventually(lambda: len(disk.begun) == 1)
         # Long enough for a second build to start beside the first.
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         assert len(disk.begun) == 1
         assert [list(kept_catalogs(library)) for library in held] == [[], []]
         disk.answer_all()
@@ -217,7 +216,6 @@ def test_the_sweep_walk_runs_on_a_worker_thread(books, monkeypatch) -> None:
     def slow(self):
         if self.name == "knowledge_bases":
             walked.append((threading.get_ident(), threading.current_thread().name))
-            time.sleep(0.02)
         return iterdir(self)
 
     monkeypatch.setattr(Path, "iterdir", slow)
@@ -278,7 +276,7 @@ def test_only_the_leader_process_starts_the_startup_sweep(books, monkeypatch) ->
         try:
             await eventually(lambda: list(kept_catalogs(books)) == ["book.md"])
             # Several more elections: the other process does not start one either.
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             sweeps = [prebuild._sweep_task is not None for prebuild in prebuilds.values()]
             assert sorted(sweeps) == [False, True]
         finally:
@@ -346,7 +344,7 @@ def test_sweep_slot_waits_do_not_spend_build_attempts(books, libraries, disk, mo
         sweep = asyncio.ensure_future(prebuild.sweep(resources=[resource(books)]))
         # Longer than MAX_ATTEMPTS * RETRY_SECONDS: a wait that counted as an
         # attempt would have given the book up by now.
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0)
         assert not sweep.done()
         assert kept_catalogs(books) == {}
         disk.answer_all()

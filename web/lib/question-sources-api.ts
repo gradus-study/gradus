@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { apiFetch, apiUrl } from "./api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 
 /**
  * Question-source admin client (`/api/question-bank`, administrator only).

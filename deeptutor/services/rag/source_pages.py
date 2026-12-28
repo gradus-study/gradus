@@ -13,11 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SOURCE_SCHEMA_VERSION = 1
 CATALOG_FILENAME = "source_pages.json"
-# Compatibility helpers retained for frozen audit scripts. New conversion
-# logic lives in ``tm_blocks``.
-_PAGE_FURNITURE_TYPES = frozenset(
-    {"header", "footer", "page_header", "page_footer", "page_number"}
-)
 
 
 class SourcePageError(ValueError):
@@ -46,8 +41,16 @@ def source_digest(path: Path) -> str:
 
 def resolve_source(ref: SourceRef) -> Path:
     from deeptutor.access.knowledge import resolve_kb_document_path
+    from deeptutor.core.errors import AccessError
 
-    path = resolve_kb_document_path(ref.kb_ref, ref.document_key)
+    try:
+        path = resolve_kb_document_path(ref.kb_ref, ref.document_key)
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise SourcePageError(
+                "The selected PDF is temporarily unavailable. Please try again later."
+            ) from exc
+        raise SourcePageError("The selected PDF is unavailable or access was revoked.") from exc
     if path is None or path.suffix.lower() != ".pdf":
         raise SourcePageError("The selected PDF is unavailable or access was revoked.")
     if source_digest(path) != ref.source_digest:
@@ -59,11 +62,19 @@ def resolve_source(ref: SourceRef) -> Path:
 
 def render_source_page(ref: SourceRef) -> bytes:
     from deeptutor.access.knowledge import resolve_for_rag
+    from deeptutor.core.errors import AccessError
     from deeptutor.services.rag.source_visuals import page_image
 
     # Authorize through the same source resolver as existing lesson snapshots.
     resolve_source(ref)
-    resource = resolve_for_rag(ref.kb_ref)
+    try:
+        resource = resolve_for_rag(ref.kb_ref)
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise SourcePageError(
+                "The selected PDF is temporarily unavailable. Please try again later."
+            ) from exc
+        raise SourcePageError("The selected PDF is unavailable or access was revoked.") from exc
     if resource is None:
         raise SourcePageError("The selected PDF is unavailable or access was revoked.")
     try:
@@ -104,11 +115,6 @@ def public_source(ref: SourceRef) -> dict[str, Any]:
         "preview_url": preview_url(ref),
         "source_ref": ref.model_dump(),
     }
-
-
-def _is_page_furniture(block: dict[str, Any]) -> bool:
-    """True for MinerU page-chrome blocks that must not become chunks."""
-    return str(block.get("type") or "").strip().lower() in _PAGE_FURNITURE_TYPES
 
 
 def _list_item_pieces(value: Any) -> list[str]:

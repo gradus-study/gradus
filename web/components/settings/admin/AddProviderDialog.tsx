@@ -10,7 +10,7 @@ import { CodexOAuthCard } from "@/components/settings/CodexOAuthCard";
 import { CodeBuddyAuthCard } from "@/components/settings/CodeBuddyAuthCard";
 import { inputClass } from "@/components/settings/shared";
 import { formatProviderLabel } from "@/lib/provider-branding";
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 import type {
   ApiFormat,
   ProviderServiceOverrides,

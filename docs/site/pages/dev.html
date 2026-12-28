@@ -53,8 +53,7 @@ cd {{app}}
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements/full.txt -r requirements/dev.txt -c deploy/prod/constraints.txt
-pip install -e . --no-deps
-pip install ruff==0.17.3</code></pre>
+pip install -e . --no-deps</code></pre>
 <p class="note">不要漏掉 <code>-c deploy/prod/constraints.txt</code>。它把版本固定成和 CI 一样，否则导出的接口文件会不同，CI 不通过。</p>
 <h3>提交前跑</h3>
 <p>先跑和改动有关的测试，例如学务：</p>

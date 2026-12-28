@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
-import uuid
 
 from fastapi import FastAPI
 import httpx
@@ -163,7 +162,7 @@ async def test_send_from_an_unrefreshed_page_keeps_every_taught_point(talk: Conv
     assert (await talk.row(turn_id))["parent_message_id"] == before[-1]["id"]
     # The page compares this with the parent it named and reloads the middle turns.
     assert talk.done(turn_id)["parent_message_id"] == before[-1]["id"]
-    path = await talk.env.turns.store.get_message_path(talk.sid, after[-1]["id"])
+    path = await talk.env.turns.store.get_messages_for_context(talk.sid, after[-1]["id"])
     assert [m["id"] for m in path] == [m["id"] for m in after]
 
 
@@ -265,7 +264,7 @@ async def test_send_while_the_other_page_is_generating_is_refused_and_can_be_res
 async def test_rewording_an_unsent_message_continues_after_the_newest_turn(talk: Conversation):
     before = await talk.messages()
     receipt = await talk.service.replace_submission(
-        f"never-arrived-{uuid.uuid4().hex}",
+        "never-arrived-stale-page-send",
         talk.command("没发出去的话，改了再发", parent_message_id=before[1]["id"]),
         start=True,
     )
@@ -328,7 +327,7 @@ async def assert_continues_after(talk: Conversation, turn_id: str, newest: int) 
     history = [m["content"] for m in talk.env.turns.contexts[turn_id].conversation_history]
     assert "继续1" in history
     rows = await talk.messages()
-    path = await talk.env.turns.store.get_message_path(talk.sid, rows[-1]["id"])
+    path = await talk.env.turns.store.get_messages_for_context(talk.sid, rows[-1]["id"])
     assert path[0]["id"] == rows[0]["id"], "the new turn is reachable from the first message"
 
 
@@ -437,7 +436,7 @@ async def test_a_turn_that_did_not_finish_reports_what_it_saved(talk: Conversati
         turn_id = await talk.start("会被停掉", parent_message_id=before[1]["id"])
         async with asyncio.timeout(30):
             while turn_id not in talk.env.turns.contexts:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         assert await talk.service.cancel_turn_and_wait(turn_id)
         talk.env.turns.gate = None
     else:
@@ -657,7 +656,7 @@ async def test_rewording_an_unsent_edit_is_refused_until_the_page_has_caught_up(
         refused = await page.post(
             "/api/sessions/submission-replacement",
             json={
-                "original_submission_id": f"never-arrived-{uuid.uuid4().hex}",
+                "original_submission_id": "never-arrived-http-submission",
                 "request": reworded,
             },
         )

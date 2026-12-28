@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 # Shared with SkillService/PersonaService's own slug rule so a name accepted
 # here is guaranteed to be accepted by the service that ultimately writes it.
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9\- _]{0,31}$")
 _FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n?", re.DOTALL)
 
 _MAX_DESCRIPTION_CHARS = 300
@@ -71,10 +70,8 @@ def _validate_tags(raw: Any) -> list[str]:
     seen: set[str] = set()
     for item in raw:
         candidate = str(item or "").strip().lower()
-        if not candidate or not _TAG_RE.match(candidate):
-            # Mirrors SkillService's own tag normalization: a malformed tag
-            # is dropped rather than failing the whole draft.
-            continue
+        # SkillService validates the final imported package so all skill
+        # writing paths use the same rule and localized error.
         if candidate in seen:
             continue
         seen.add(candidate)

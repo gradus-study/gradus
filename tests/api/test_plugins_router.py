@@ -553,9 +553,9 @@ def test_every_mutating_plugin_route_rejects_a_real_ordinary_account(
     registry = _registry(tmp_path)
     _use_registry(monkeypatch, registry)
     make_user("ordinary-plugin-user", username="ordinary-plugin-user", role="user")
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
 
-    token = create_token("ordinary-plugin-user", "user", "ordinary-plugin-user")
+    token = signed_session_token("ordinary-plugin-user")
     headers = {"Authorization": f"Bearer {token}"}
     before = registry.state_snapshot()
     base = "/api/plugins/org.deeptutor.learning_echo"

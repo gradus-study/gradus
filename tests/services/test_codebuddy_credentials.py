@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for reading the shared CodeBuddy login state."""
 
 from __future__ import annotations
@@ -6,7 +7,7 @@ import base64
 import gzip
 import json
 from pathlib import Path
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,11 +17,15 @@ from deeptutor.services.codebuddy_credentials import (
     OVERSEAS_ENDPOINT,
     CodeBuddyAuthUnavailable,
     CodeBuddyCredentials,
-    cached_model_catalog,
     load_credentials,
     refresh_credentials,
     resolve_api_base,
 )
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(codebuddy_credentials, "time", SimpleNamespace(time=lambda: 1_999_996_400))
 
 
 def _write_auth_file(tmp_path: Path, monkeypatch, **auth_overrides) -> Path:
@@ -28,8 +33,8 @@ def _write_auth_file(tmp_path: Path, monkeypatch, **auth_overrides) -> Path:
         "accessToken": "access-token",
         "refreshToken": "refresh-token",
         "tokenType": "Bearer",
-        "expiresAt": int((time.time() + 3600) * 1000),
-        "refreshExpiresAt": int((time.time() + 30 * 24 * 3600) * 1000),
+        "expiresAt": 2_000_000_000_000,
+        "refreshExpiresAt": 2_002_592_000_000,
         "domain": "www.codebuddy.cn",
     }
     auth.update(auth_overrides)
@@ -43,7 +48,7 @@ def _write_auth_file(tmp_path: Path, monkeypatch, **auth_overrides) -> Path:
 
 
 def test_load_credentials_parses_session(tmp_path, monkeypatch) -> None:
-    expires_at_ms = int((time.time() + 3600) * 1000)
+    expires_at_ms = 2_000_000_000_000
     _write_auth_file(tmp_path, monkeypatch, expiresAt=expires_at_ms)
 
     credentials = load_credentials()
@@ -84,13 +89,12 @@ def test_resolve_api_base_honours_env_overrides(monkeypatch) -> None:
     assert resolve_api_base("www.codebuddy.ai") == INTERNAL_ENDPOINT + "/v2"
 
 
-def test_cached_model_catalog_reads_cli_cache(tmp_path, monkeypatch) -> None:
+def test_resolve_api_base_reads_cli_cache(tmp_path, monkeypatch) -> None:
     config = {"endpoint": INTERNAL_ENDPOINT, "models": [{"id": "default"}, {"id": "glm-5.2"}]}
     blob = base64.b64encode(gzip.compress(json.dumps(config).encode())).decode()
     (tmp_path / "entry_abc.info").write_text(json.dumps(blob), encoding="utf-8")
     monkeypatch.setattr(codebuddy_credentials, "_local_storage_dir", lambda: tmp_path)
 
-    assert cached_model_catalog() == ["default", "glm-5.2"]
     assert resolve_api_base("www.codebuddy.ai") == INTERNAL_ENDPOINT + "/v2"
 
 
@@ -99,7 +103,7 @@ def test_expired_session_without_refresh_token_is_reported(tmp_path, monkeypatch
         tmp_path,
         monkeypatch,
         refreshToken="",
-        expiresAt=int((time.time() - 60) * 1000),
+        expiresAt=1,
     )
 
     credentials = load_credentials()

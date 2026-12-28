@@ -1,5 +1,6 @@
+// Modified by the Gradus project, 2026.
 import { scopedUrl } from '@/lib/workspace-scope'
-import { apiFetch, apiUrl } from '@/lib/api'
+import { apiFetch, apiUrl } from '@/core/http/client'
 import type { NotebookEntry } from '@/lib/notebook-api'
 
 const ROOT = '/api/question-notebook/practice'

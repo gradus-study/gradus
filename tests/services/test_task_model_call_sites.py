@@ -113,8 +113,11 @@ class _Store:
             {"role": "assistant", "content": "It composes derivatives."},
         ]
 
-    async def update_session_title(self, session_id: str, title: str) -> None:
+    async def update_session_title(
+        self, session_id: str, title: str, *, only_if_unnamed: bool = False
+    ) -> bool:
         self.title = title
+        return True
 
 
 class _Runtime:

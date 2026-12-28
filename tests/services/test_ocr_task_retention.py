@@ -9,7 +9,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 
@@ -33,6 +32,7 @@ from deeptutor.services.rag.attachments import _scope
 from deeptutor.services.session.events import SessionDeleted, SessionScope
 from deeptutor.services.storage.attachment_store import LocalDiskAttachmentStore
 from deeptutor.utils import pdf_backend
+from tests._support.timing import eventually
 from tests.services.test_ocr_attachment_provider import (
     FakeGradusOcr,
     finish,
@@ -42,6 +42,23 @@ from tests.services.test_ocr_attachment_provider import (
 )
 
 DAY = 86400.0
+NOW = 1_700_000_000.0
+
+
+def task_event(service, name: str, key: str) -> threading.Event:
+    return getattr(service, name).setdefault(key, threading.Event())
+
+
+def observe_calls(transport) -> threading.Event:
+    called = threading.Event()
+
+    class Calls(list):
+        def append(self, value):
+            super().append(value)
+            called.set()
+
+    transport.calls = Calls(transport.calls)
+    return called
 
 
 @pytest.fixture
@@ -54,6 +71,16 @@ def student(tmp_path, monkeypatch):
     monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: store)
     transport = FakeGradusOcr()
     service = provider(paths.get_user_root() / "ocr", transport)
+    service._test_work_finished = {}
+    work = service._work
+
+    def tracked_work(key):
+        try:
+            work(key)
+        finally:
+            task_event(service, "_test_work_finished", key).set()
+
+    service._work = tracked_work
     monkeypatch.setattr("deeptutor.services.ocr.get_ocr_service", lambda: service)
     return service
 
@@ -66,10 +93,15 @@ async def send(session: str, content: bytes, *, wait: bool = True) -> dict:
     status = await submit_attachment_parse(
         session, "doc", filename="scan.pdf", content=content, media_type="application/pdf"
     )
-    async with asyncio.timeout(30):
-        while wait and status["state"] not in {"parsed", "failed"}:
-            await asyncio.sleep(0.01)
-            status = await refresh_attachment_parse(session, "doc")
+    if wait and status["state"] not in {"parsed", "failed"}:
+        service = ocr.get_ocr_service()
+        key = service._key(status["request_id"], attachments._scope(session, "doc"))
+        finished = task_event(service, "_test_work_finished", key)
+        async with asyncio.timeout(30):
+            while status["state"] not in {"parsed", "failed"}:
+                assert await asyncio.to_thread(finished.wait, 30)
+                finished.clear()
+                status = await refresh_attachment_parse(session, "doc")
     return status
 
 
@@ -96,10 +128,10 @@ def change(service, scope: str, *, age_days=None, expires_in_days=None) -> None:
             db.execute(
                 "UPDATE task_retention SET created_at=? "
                 "WHERE key IN (SELECT key FROM tasks WHERE scope=?)",
-                (time.time() - age_days * DAY, scope),
+                (NOW - age_days * DAY, scope),
             )
         if expires_in_days is not None:
-            at = datetime.now(timezone.utc) + timedelta(days=expires_in_days)
+            at = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=expires_in_days)
             db.execute(
                 "UPDATE tasks SET snapshot=json_set(snapshot, '$.expires_at', ?) WHERE scope=?",
                 (at.isoformat(), scope),
@@ -150,19 +182,18 @@ async def test_a_deletion_interrupted_before_ocr_is_finished_on_redelivery(stude
 async def test_a_running_conversion_of_a_deleted_conversation_removes_itself(student):
     transport = student.transport
     transport.gate.clear()
+    started = observe_calls(transport)
     status = await send("gone", scan(), wait=False)
-    async with asyncio.timeout(10):
-        while not transport.calls:
-            await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(started.wait, 10)
     try:
         delete("gone")
         # The worker still needs its rows for the accounting.
         assert tasks(student) == {_scope("gone", "doc")}
     finally:
         transport.gate.set()
-    async with asyncio.timeout(10):
-        while tasks(student):
-            await asyncio.sleep(0.01)
+    key = student._key(status["request_id"], attachments._scope("gone", "doc"))
+    assert await asyncio.to_thread(task_event(student, "_test_work_finished", key).wait, 10)
+    assert tasks(student) == set()
     assert student.accounting.ledger.entries()[0]["actual_usd"] == 0.03
     with sqlite3.connect(student.root / "tasks.sqlite") as db:
         assert db.execute("SELECT count(*) FROM assets").fetchone()[0] == 0
@@ -221,9 +252,7 @@ async def test_a_task_accepted_while_its_conversation_is_deleted_goes(student, m
     await send("gone", scan(), wait=False)
     accepted.set()
     await asyncio.to_thread(deletion.join)
-    async with asyncio.timeout(20):
-        while tasks(student):
-            await asyncio.sleep(0.01)
+    await eventually(lambda: not tasks(student))
     assert student.transport.calls == [] and attachment_parse_status("gone", "doc") is None
 
 
@@ -258,7 +287,7 @@ async def test_a_busy_database_postpones_and_loses_nothing(student, monkeypatch,
 
 @pytest.mark.asyncio
 async def test_the_sweep_removes_only_tasks_nobody_needs(student):
-    now = time.time()
+    now = NOW
     names = ("expired", "inactive", "new-in-inactive", "active", "unsettled")
     for session in names:
         await send(session, scan(1024 * 1024))
@@ -303,7 +332,7 @@ async def test_a_result_nobody_took_is_stored_before_its_task_goes(student, aske
     change(student, _scope("away", "doc"), age_days=8, expires_in_days=-1)
     with attachments._database() as db:
         db.execute("UPDATE attachment_jobs SET snapshot=json_set(snapshot, '$.started_at', 1)")
-    options = {"activity_lookup": lambda _sid: time.time()}
+    options = {"now": NOW, "activity_lookup": lambda _sid: NOW}
     assert remove_unneeded_ocr_tasks(**options) == 0
     if asked == "by nobody":
         assert await take_finished_ocr_results() == 1
@@ -332,9 +361,9 @@ async def test_a_registry_created_again_proves_nothing(student):
     change(student, _scope("s", "doc"), age_days=5)
     next(student.root.parents[1].rglob("chat_attachments.sqlite")).unlink()
     assert attachment_parse_status("s", "doc") is None  # Creates an empty one.
-    assert find_unneeded_ocr_tasks().tasks == {}
+    assert find_unneeded_ocr_tasks(now=NOW).tasks == {}
     delete("other")  # A conversation was deleted here, so having no attachment is a fact.
-    assert list(find_unneeded_ocr_tasks().tasks.values()) == ["without_owner"]
+    assert list(find_unneeded_ocr_tasks(now=NOW).tasks.values()) == ["without_owner"]
 
 
 @pytest.mark.asyncio
@@ -348,18 +377,21 @@ async def test_missing_records_do_not_make_tasks_ownerless(student, monkeypatch)
 @pytest.mark.asyncio
 async def test_a_running_task_survives_the_sweep(student):
     student.transport.gate.clear()
+    started = observe_calls(student.transport)
     await send("old", scan(), wait=False)
-    async with asyncio.timeout(10):
-        while not student.transport.calls:
-            await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(started.wait, 10)
     change(student, _scope("old", "doc"), age_days=40)
     try:
-        assert remove_unneeded_ocr_tasks(activity_lookup=lambda _sid: 0.0) == 0
+        assert remove_unneeded_ocr_tasks(
+            now=NOW, activity_lookup=lambda _sid: 0.0
+        ) == 0
     finally:
         student.transport.gate.set()
-    async with asyncio.timeout(10):
-        while (await refresh_attachment_parse("old", "doc"))["state"] != "parsed":
-            await asyncio.sleep(0.01)
+    request_id = attachment_parse_status("old", "doc")["request_id"]
+    key = student._key(request_id, _scope("old", "doc"))
+    assert await asyncio.to_thread(task_event(student, "_test_work_finished", key).wait, 10)
+    status = await refresh_attachment_parse("old", "doc")
+    assert status["state"] == "parsed"
 
 
 @pytest.mark.asyncio
@@ -389,7 +421,9 @@ retention.discard_tasks(root, keys)
     done = subprocess.run([sys.executable, "-c", script, str(student.root)], timeout=60)
     assert done.returncode == 9
     assert len(tasks(student)) == 2
-    assert remove_unneeded_ocr_tasks(activity_lookup=lambda _sid: time.time()) == 2
+    assert remove_unneeded_ocr_tasks(
+        now=NOW, activity_lookup=lambda _sid: NOW
+    ) == 2
     with sqlite3.connect(student.root / "tasks.sqlite") as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.execute("SELECT count(*) FROM assets").fetchone()[0] == 0
@@ -404,7 +438,9 @@ def earlier_release(root, *, finished: int = 6) -> None:
             prepared BLOB, snapshot TEXT NOT NULL)""")
         db.execute("CREATE TABLE assets (key TEXT, ref TEXT, content BLOB, PRIMARY KEY(key, ref))")
         for index in range(finished):
-            at = datetime.now(timezone.utc) + timedelta(days=-1 if index else 3)
+            at = datetime.fromtimestamp(NOW, timezone.utc) + timedelta(
+                days=-1 if index else 3
+            )
             db.execute(
                 "INSERT INTO tasks VALUES (?, ?, 'f', '{}', ?, NULL, ?)",
                 (
@@ -429,13 +465,13 @@ def test_a_file_from_the_previous_release_is_shortened(student):
     for path in (stray, root / "spend.json.lock"):
         os.utime(path, (1, 1))
 
-    found = find_unneeded_ocr_tasks()
+    found = find_unneeded_ocr_tasks(now=NOW)
     assert list(found.tasks.values()) == ["expired"] * 5
     with sqlite3.connect(root / "tasks.sqlite") as db:
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert names == {"tasks", "assets"}  # The preview wrote nothing.
 
-    assert remove_unneeded_ocr_tasks() == 5
+    assert remove_unneeded_ocr_tasks(now=NOW) == 5
     assert (root / "tasks.sqlite").stat().st_size < before / 4
     assert not stray.exists() and (root / "spend.json.lock").exists()
     # The previous release can still write after a rollback.

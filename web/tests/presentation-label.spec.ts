@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from 'vitest'
-import { hasCjk, labelPlainText, labelTokens } from '@/lib/presentation/label'
-import { nodeText } from '@/lib/presentation/types'
+import { hasCjk, labelPlainText, labelTokens } from '@/core/answer/presentation/label'
+import { nodeText } from '@/core/answer/presentation/types'
 
 describe('directive label inline markup', () => {
   it('turns book-title emphasis into an emphasis token, not literal asterisks', () => {

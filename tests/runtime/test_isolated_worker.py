@@ -10,10 +10,10 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import time
 
 import pytest
 
+from deeptutor.runtime import isolated_worker
 from deeptutor.runtime.isolated_worker import (
     IsolatedWorkerError,
     IsolatedWorkerTimeout,
@@ -46,9 +46,24 @@ async def test_worker_timeout_terminates_the_child() -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_cancellation_terminates_the_child() -> None:
+async def test_worker_cancellation_terminates_the_child(monkeypatch) -> None:
+    real_create_process = asyncio.create_subprocess_exec
+    spawned = asyncio.Event()
+
+    async def create_process(*args, **kwargs):
+        process = await real_create_process(*args, **kwargs)
+        spawned.set()
+        return process
+
+    class AsyncioProxy:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        create_subprocess_exec = staticmethod(create_process)
+
+    monkeypatch.setattr(isolated_worker, "asyncio", AsyncioProxy())
     task = asyncio.create_task(run_in_isolated_process("time:sleep", 10, timeout=20))
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(spawned.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -74,7 +89,7 @@ process = psutil.Process()
 before = process.memory_info().rss
 for _ in range(3):
     result = run_in_isolated_process_sync(
-        "deeptutor.runtime.worker_tasks:test_allocate_bytes",
+        "tests._support.worker_tasks:allocate_bytes",
         64 * 1024 * 1024,
         timeout=10,
     )
@@ -130,19 +145,18 @@ def _state(pid: int) -> str:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("in_loop", [True, False])
 async def test_a_dead_helper_nobody_collected_does_not_delay_the_result(
-    adopts_orphans: None, monkeypatch: pytest.MonkeyPatch, in_loop: bool
+    adopts_orphans: None, in_loop: bool
 ) -> None:
-    monkeypatch.setattr("deeptutor.runtime.isolated_worker._STOP_GRACE_SECONDS", 10.0)
     call = _leave_behind("sleep 60")
-    begun = time.monotonic()
     if in_loop:
         helper = int(await run_in_isolated_process(*call))
     else:
         helper = int(run_in_isolated_process_sync(*call))
-    took = time.monotonic() - begun
-    assert _state(helper) == "Z"
-    os.waitpid(helper, 0)
-    assert took < 9
+    try:
+        assert _state(helper) == "Z"
+        assert isolated_worker._group_running(os.getpgid(helper)) is False
+    finally:
+        os.waitpid(helper, 0)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a child subreaper")

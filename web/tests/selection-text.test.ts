@@ -6,7 +6,7 @@ import {
   normalizeSelectedText,
   wrapLatexSource,
 } from "../lib/selection-text";
-import { quoteAttachment, quoteText } from "../lib/quote-attachments";
+import { quoteAttachment, quoteText } from "@/core/turn/quote-attachments";
 import { responderFromPreferences, sideChatTurnConfig } from "../lib/side-chat";
 
 test("normalizes selected chat text without flattening paragraphs", () => {

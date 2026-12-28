@@ -20,6 +20,7 @@ from deeptutor.access.skills import (
     aassigned_skill_infos,
 )
 from deeptutor.multi_user.skill_access import assigned_skill_detail
+from deeptutor.services.i18n import t
 from deeptutor.services.skill import get_skill_service as get_account_skill_service
 from deeptutor.services.skill.service import (
     InvalidSkillNameError,
@@ -40,6 +41,14 @@ def get_skill_service():
 
 
 router = APIRouter()
+
+
+def _invalid_tag_error(exc: InvalidTagError) -> HTTPException:
+    key = "skill.empty_tag" if not exc.tag else "skill.invalid_tag"
+    return HTTPException(
+        status_code=400,
+        detail=t(key, tag=exc.tag),
+    )
 
 
 class CreateSkillRequest(BaseModel):
@@ -81,7 +90,7 @@ async def create_tag(payload: CreateTagRequest) -> dict[str, str]:
     except TagExistsError as exc:
         raise HTTPException(status_code=409, detail=f"Tag already exists: {exc}")
     except InvalidTagError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _invalid_tag_error(exc)
     return {"name": tag}
 
 
@@ -95,7 +104,7 @@ async def rename_tag(tag: str, payload: RenameTagRequest) -> dict[str, str]:
     except TagExistsError as exc:
         raise HTTPException(status_code=409, detail=f"Tag already exists: {exc}")
     except InvalidTagError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _invalid_tag_error(exc)
     return {"name": new_tag}
 
 
@@ -107,7 +116,7 @@ async def delete_tag(tag: str) -> dict[str, str]:
     except TagNotFoundError:
         raise HTTPException(status_code=404, detail=f"Tag not found: {tag}")
     except InvalidTagError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _invalid_tag_error(exc)
     return {"status": "deleted", "name": tag}
 
 
@@ -172,7 +181,7 @@ async def create_skill(payload: CreateSkillRequest) -> dict[str, object]:
     except InvalidSkillNameError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except InvalidTagError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _invalid_tag_error(exc)
 
 
 @router.put("/{name}")
@@ -196,7 +205,7 @@ async def update_skill(name: str, payload: UpdateSkillRequest) -> dict[str, obje
     except InvalidSkillNameError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except InvalidTagError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise _invalid_tag_error(exc)
 
 
 @router.delete("/{name}")

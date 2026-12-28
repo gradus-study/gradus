@@ -1,5 +1,6 @@
-import { apiFetch, apiUrl } from "@/lib/api";
-import { withClientCache } from "@/lib/client-cache";
+// Modified by the Gradus project, 2026.
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { withClientCache } from "@/core/client-cache";
 
 import {
   parseCapabilityCatalogPayload,

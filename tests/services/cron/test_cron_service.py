@@ -14,6 +14,7 @@ import pytest
 
 pytestmark = pytest.mark.usefixtures("explicit_account")
 from deeptutor.services.cron import repository as cron_repository
+from deeptutor.services.cron import service as cron_module
 from deeptutor.services.cron.service import (
     CronOwner,
     CronSchedule,
@@ -24,7 +25,14 @@ from deeptutor.services.cron.service import (
 
 
 def _now_ms() -> int:
-    return int(time.time() * 1000)
+    return 1_700_000_000_000
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    now = [_now_ms()]
+    monkeypatch.setattr(cron_module, "_now_ms", lambda: now[0])
+    return now
 
 
 def _chat_owner(user_id: str = "test-admin") -> CronOwner:
@@ -279,11 +287,13 @@ class TestSchedulerLoop:
         assert service.repository.list_payloads() == [legacy]
 
     @pytest.mark.asyncio
-    async def test_due_job_fires_and_one_shot_is_removed(self, tmp_path):
+    async def test_due_job_fires_and_one_shot_is_removed(self, tmp_path, clock):
         fired: list[str] = []
+        fired_event = asyncio.Event()
 
         async def on_job(job):
             fired.append(job.id)
+            fired_event.set()
             return "ok", None
 
         service = CronService(store_path=tmp_path / "jobs.json", on_job=on_job)
@@ -295,10 +305,9 @@ class TestSchedulerLoop:
         )
         await service.start()
         try:
-            for _ in range(40):
-                if fired:
-                    break
-                await asyncio.sleep(0.05)
+            clock[0] += 150
+            service._wake.set()
+            await asyncio.wait_for(fired_event.wait(), timeout=5)
         finally:
             await service.stop()
         assert fired == [job.id]

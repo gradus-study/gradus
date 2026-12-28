@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACADEMIC_METADATA } from './fixtures/academic-metadata'
 
 const api = vi.hoisted(() => ({ fetch: vi.fn() }))
-vi.mock('@/lib/api', () => ({ apiFetch: api.fetch, apiUrl: (path: string) => path }))
+vi.mock('@/core/http/client', () => ({ apiFetch: api.fetch, apiUrl: (path: string) => path }))
 
 beforeEach(() => {
   vi.resetModules()

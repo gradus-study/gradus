@@ -139,10 +139,9 @@ async def test_unbind_during_a_running_turn_returns_409(course_env: CourseEnv) -
     env.turns.gate = asyncio.Event()
     entered = env.turns.entered
     _sid, running = await env.turns.start(sid, "再问一次线性代数")
-    for _ in range(100):
-        if env.turns.entered > entered:
-            break
-        await asyncio.sleep(0.03)
+    async with asyncio.timeout(10):
+        while env.turns.entered <= entered:
+            await asyncio.sleep(0)
     try:
         response = await env.api.post(f"/api/courses/sessions/{sid}/unbind")
         assert response.status_code == 409, response.text

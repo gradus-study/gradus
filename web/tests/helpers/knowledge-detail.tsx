@@ -1,8 +1,12 @@
 import { KnowledgeCatalog } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { initI18n } from "@/i18n/init";
+import { installViewport } from "./viewport";
 import { rawBook, rawCatalog, rawLibrary } from "../knowledge-fixtures";
 
 export const device = { desktop: true };
+
+// The page reads the screen width through the real useDevice.
+installViewport(() => !device.desktop);
 
 initI18n("en");
 
@@ -52,14 +56,3 @@ export function ownCatalog() {
   );
 }
 
-export function deviceModule() {
-  return {
-    useDevice: () => ({
-      device: device.desktop ? "desktop" : "mobile",
-      isMobile: !device.desktop,
-      isTablet: false,
-      isDesktop: device.desktop,
-      isCompact: !device.desktop,
-    }),
-  };
-}

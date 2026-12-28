@@ -13,6 +13,90 @@ from tests.capabilities.test_mastery_question_groups import group, leaf
 pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "message"),
+    [
+        (
+            {"supported": False, "citations": [{"index": 0, "quote": "alpha and beta"}]},
+            "The selected source does not support this exact question and answer key.",
+        ),
+        (
+            {"supported": True, "citations": []},
+            "The selected source does not support this exact question and answer key.",
+        ),
+        (
+            {"supported": True, "citations": [{"index": 0, "quote": "<table> \n\t </table>"}]},
+            "Question support quote is absent from the source.",
+        ),
+    ],
+    ids=["unsupported", "missing-citations", "normalized-empty-citation"],
+)
+async def test_source_binding_refuses_unusable_model_support(service, monkeypatch, reply, message):
+    from deeptutor.learning import semantic_assessment as semantic
+
+    progress = service.store.load("p")
+    progress.lesson_evidence["kp1"] = _source_packet("alpha and beta")
+    prepare_sources(service, progress)
+
+    async def support(*args, **kwargs):
+        return reply
+
+    model_reply(monkeypatch, support=support)
+    question = leaf()
+    with pytest.raises(semantic.AssessmentUnavailable) as error:
+        await semantic.bind_question(service.store, progress, question)
+    assert str(error.value) == message
+    assert "assessment_contract" not in question.source_evidence
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply_id", ["q1", "other-question"], ids=["matching-id", "wrong-id"])
+async def test_semantic_judgment_requires_the_requested_question_id(service, monkeypatch, reply_id):
+    from deeptutor.learning import semantic_assessment as semantic
+    from deeptutor.services.llm import factory
+
+    async def complete(**kwargs):
+        items = json.loads(kwargs["messages"][1]["content"])
+        assert items[0]["question_id"] == "q1"
+        return json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "question_id": reply_id,
+                        "result": "correct",
+                        "confidence": 0.99,
+                        "feedback": "Synthetic feedback",
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr(factory, "complete_with_config", complete)
+    question = leaf()
+    items = [
+        {
+            **semantic.question_contract(question),
+            "answer": "Synthetic answer",
+            "source_evidence": {},
+        }
+    ]
+    if reply_id == "q1":
+        result = await semantic.judge_answers(None, items)
+        assert {key: value.model_dump() for key, value in result.items()} == {
+            "q1": {
+                "result": "correct",
+                "confidence": 0.99,
+                "feedback": "Synthetic feedback",
+                "judge": None,
+            }
+        }
+    else:
+        with pytest.raises(semantic.AssessmentUnavailable) as error:
+            await semantic.judge_answers(None, items)
+        assert str(error.value) == "Invalid assessment response; retry. No grade was saved."
+
+
 def model_reply(monkeypatch, *, judge=None, support=None):
     """Return provider JSON while exercising source authorization and response parsing."""
     from deeptutor.services.llm import factory

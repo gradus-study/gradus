@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-from types import SimpleNamespace
-
 import pytest
 
-from tm.services.conversation_context import (
-    attach_session_context,
-    history_math,
-    recent_pairs,
-)
+from tm.services.conversation_context import history_math
 from tm.services.math_delimiters import (
     normalize_double_delimiters,
     open_math_delimiters,
 )
 from tm.services.presentation import normalize
-
-
-class _ContextOwner:
-    def __init__(self):
-        self.valves = SimpleNamespace(runtime_dir=str(Path(__file__).resolve().parents[2] / "plugin" / "runtime"))
-
-    def _log(self, *args, **kwargs):
-        pass
-
 
 # ── formulas left open at the end of a draft ─────────────────────────────
 
@@ -66,16 +50,6 @@ def test_history_math_writes_pairs_as_dollars_and_keeps_orphans():
     assert history_math("无公式") == "无公式"
     once = history_math("见\n\n\\\\[\nA=B\n\\\\]\n\n完")
     assert "$$\nA=B\n$$" in once and history_math(once) == once
-
-
-def test_recent_turns_are_carried_with_dollar_math():
-    contract = {"user_text": "now"}
-    attach_session_context(_ContextOwner(), contract, [
-        {"role": "user", "content": "什么是 \\(\\lambda\\)？"},
-        {"role": "assistant", "content": "特征值 \\\\(\\lambda\\\\) 满足 \\\\(A\\mathbf{u}=\\lambda\\mathbf{u}\\\\)。"},
-        {"role": "user", "content": "now"},
-    ], [])
-    assert recent_pairs(contract) == [("什么是 $\\lambda$？", "特征值 $\\lambda$ 满足 $A\\mathbf{u}=\\lambda\\mathbf{u}$。")]
 
 
 # ── code fences and nested structures ───────────────────────────────────────────────

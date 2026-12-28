@@ -2,11 +2,14 @@ import json
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from scripts.checks.diff_coverage import (
     FileCoverage,
     _diff,
     added_lines,
     changed_sources,
+    comment_only_lines,
     evaluate_block,
     json_report_files,
     lcov_report_files,
@@ -24,6 +27,12 @@ def _result(executed: int):
     lines = frozenset(range(1, 201))
     return evaluate_block(
         {path: set(lines)}, {path: FileCoverage(lines, frozenset(range(1, executed + 1)))}
+    )
+
+
+def _write_comment_lines(reports: Path, block: str, *paths: str):
+    (reports / f"comment-only-lines-{block}.json").write_text(
+        json.dumps({path: [] for path in paths}), encoding="utf-8"
     )
 
 
@@ -56,6 +65,94 @@ def test_library_search_contract_sources_use_backend_coverage():
     assert source_block("library_search_service/contracts.py") == "backend"
     assert source_block("library_search_service/export_contracts.py") == "backend"
     assert source_block("tests/contracts/test_library_search_contract.py") is None
+
+
+def test_run_removes_comment_lines_before_vitest_statement_mapping(tmp_path, capsys):
+    root = tmp_path / "repo"
+    source = root / "web" / "core.ts"
+    source.parent.mkdir(parents=True)
+    source.write_text("export function example() {\n  // explanation\n}\n", encoding="utf-8")
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "add", "."], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=root, check=True)
+    source.write_text(
+        "export function example() {\n  // updated explanation\n}\n", encoding="utf-8"
+    )
+    report_dir = tmp_path / "reports"
+    report_dir.mkdir()
+    (report_dir / "web.0.json").write_text(
+        json.dumps(
+            {
+                "web/core.ts": {
+                    "path": "web/core.ts",
+                    "statementMap": {"0": {"start": {"line": 1}, "end": {"line": 3}}},
+                    "s": {"0": 0},
+                },
+                "web/other.ts": {
+                    "path": "web/other.ts",
+                    "statementMap": {"0": {"start": {"line": 1}, "end": {"line": 1}}},
+                    "s": {"0": 1},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (report_dir / "web-node.lcov").write_text(
+        "SF:web/core.ts\nDA:2,0\nend_of_record\nSF:web/other.ts\nDA:1,1\nend_of_record\n",
+        encoding="utf-8",
+    )
+    comment_report = report_dir / "comment-only-lines-web.json"
+    comment_report.write_text(json.dumps({"web/core.ts": [2]}), encoding="utf-8")
+
+    assert run("HEAD", report_dir, root=root) == 0
+    assert "改动行中没有可执行行" in capsys.readouterr().out
+
+    comment_report.write_text(json.dumps({"web/core.ts": []}), encoding="utf-8")
+
+    assert run("HEAD", report_dir, root=root) == 1
+    assert "`web/core.ts` 未覆盖行：2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line", [1.5, 1.0, "2", True, None, 0, -1])
+def test_comment_line_report_rejects_non_positive_integer_line_numbers(tmp_path, line):
+    (tmp_path / "comment-only-lines-web.json").write_text(
+        json.dumps({"web/core.ts": [line]}), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="注释行必须是正整数"):
+        comment_only_lines(tmp_path, "web", {"web/core.ts": {2}}, tmp_path)
+
+
+def test_comment_line_report_is_required_and_must_list_each_changed_file(tmp_path):
+    changed = {"web/core.ts": {4}}
+
+    with pytest.raises(OSError, match="comment-only-lines-web.json"):
+        comment_only_lines(tmp_path, "web", changed, tmp_path)
+
+    (tmp_path / "comment-only-lines-web.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="web/core.ts"):
+        comment_only_lines(tmp_path, "web", changed, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("block", "path"),
+    [("web", "web/core.ts"), ("chat-engine", "packages/chat-engine/src/core.ts")],
+)
+def test_run_fails_with_a_read_error_when_comment_report_is_missing(tmp_path, capsys, block, path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base", "--allow-empty"], cwd=root, check=True)
+    source = root / path
+    source.parent.mkdir(parents=True)
+    source.write_text("export const value = 1;\n", encoding="utf-8")
+
+    assert run("HEAD", tmp_path, root=root) == 1
+    output = capsys.readouterr().out
+    assert f"{block}：TypeScript 注释行扫描结果无法读取" in output
+    assert f"comment-only-lines-{block}.json" in output
 
 
 def test_missing_report_file_is_not_treated_as_covered_or_skipped():
@@ -166,6 +263,22 @@ def test_added_exclusion_marker_requires_a_same_line_reason():
 @@ -0,0 +1,2 @@
 +value = 1  # pragma: no cover
 +other = 2  # pragma: no cover -- interpreter-only fallback
+"""
+    _, markers = changed_sources(diff)
+
+    assert marker_problems(markers) == [
+        "deeptutor/example.py:1：覆盖排除标记必须在同一行用 `--` 写明原因。"
+    ]
+
+
+@pytest.mark.parametrize("suffix", ["age", "ing", "age_note"])
+def test_coverage_prefix_suffixes_require_a_reason(suffix):
+    diff = f"""diff --git a/deeptutor/example.py b/deeptutor/example.py
+--- a/deeptutor/example.py
++++ b/deeptutor/example.py
+@@ -0,0 +1,2 @@
++value = 1  # pragma: no cover{suffix}
++other = 2  # pragma: no cover{suffix} -- interpreter-only fallback
 """
     _, markers = changed_sources(diff)
 
@@ -318,6 +431,7 @@ def test_a_changed_web_file_without_statements_is_measured_and_skipped(tmp_path,
     (reports / "web-node.lcov").write_text(
         "SF:web/other.ts\nDA:1,1\nend_of_record\n", encoding="utf-8"
     )
+    _write_comment_lines(reports, "web", "web/core.ts")
 
     assert run("HEAD", reports, root=root) == 0
     assert "改动行中没有可执行行" in capsys.readouterr().out
@@ -457,6 +571,7 @@ def test_web_coverage_fails_when_either_required_report_is_missing_or_has_no_hit
     }
     vitest.write_text(json.dumps(document), encoding="utf-8")
     node.write_text("SF:web/core.ts\nDA:1,0\nend_of_record\n", encoding="utf-8")
+    _write_comment_lines(reports, "web", "web/core.ts")
 
     assert run("HEAD", reports, root=root) == 1
     output = capsys.readouterr().out
@@ -517,6 +632,7 @@ def test_conversation_line_hit_by_node_passes_and_new_unhit_branch_fails(tmp_pat
         "SF:web/core/turn/conversation.ts\nDA:140,1\nDA:141,1\nend_of_record\n",
         encoding="utf-8",
     )
+    _write_comment_lines(reports, "web", "web/core/turn/conversation.ts")
 
     lines = source.splitlines()
     lines[139] += " // coverage drill"
@@ -661,6 +777,7 @@ def test_a_report_without_a_single_hit_is_a_broken_measurement(tmp_path, capsys)
     lcov = reports / "chat-engine.lcov"
 
     lcov.write_text("SF:src/a.ts\nDA:1,0\nend_of_record\n", encoding="utf-8")
+    _write_comment_lines(reports, "chat-engine", "packages/chat-engine/src/a.ts")
     assert run("HEAD", reports, root=root) == 1
     assert "测量出了问题" in capsys.readouterr().out
 

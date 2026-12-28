@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 from deeptutor.services.session.deletion_outbox import deleted_event
-from deeptutor.services.session.events import SessionEvent, SessionScope
+from deeptutor.services.session.events import SessionDeleted, SessionEvent, SessionScope
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
 
@@ -16,6 +16,15 @@ def _store(tmp_path, *, workspace="one"):
     return SQLiteSessionStore(
         tmp_path / f"{workspace}.db", session_scope=SessionScope("learner", workspace)
     )
+
+
+def _recorded_deletions(store) -> tuple[SessionDeleted, ...]:
+    with store._connect() as conn:
+        rows = conn.execute(
+            "SELECT event_id, user_id, workspace_id, session_id, occurred_at "
+            "FROM session_deletion_outbox ORDER BY sequence"
+        ).fetchall()
+    return tuple(SessionDeleted(*row) for row in rows)
 
 
 def _subscribe(
@@ -37,7 +46,8 @@ def test_failure_after_delete_rolls_back_transcript_and_outbox(tmp_path, purge):
     store = _store(tmp_path)
     store._create_session_sync(session_id="s")
     if purge:
-        store._soft_delete_session_sync("s")
+        with store._connect() as conn:
+            conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='s'")
     with store._connect() as conn:
         conn.executescript("""
             CREATE TRIGGER forced_failure AFTER DELETE ON sessions BEGIN
@@ -49,7 +59,7 @@ def test_failure_after_delete_rolls_back_transcript_and_outbox(tmp_path, purge):
     with pytest.raises(sqlite3.IntegrityError, match="forced failure after delete"):
         store.deletions.delete_session("s", recycled_only=purge)
     assert store._get_session_sync("s") is not None
-    assert store.deletions.deleted_sessions().items == ()
+    assert _recorded_deletions(store) == ()
     with store._connect() as conn:
         assert conn.execute("SELECT count(*) FROM session_deleted_ids").fetchone()[0] == 0
 
@@ -95,9 +105,10 @@ def test_prune_skips_blocked_rows_and_limits_deletions_not_candidates(tmp_path, 
         if sid == "ordinary":
             store._delete_session_sync(sid)
         else:
-            store._soft_delete_session_sync(sid)
+            with store._connect() as conn:
+                conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (sid,))
             store._hard_delete_session_sync(sid)
-    for event in store.deletions.deleted_sessions().items:
+    for event in _recorded_deletions(store):
         if event.session_id.startswith("acked"):
             store.deletions.acknowledge(event_id=event.event_id, subscriber_id="academic")
 
@@ -106,7 +117,7 @@ def test_prune_skips_blocked_rows_and_limits_deletions_not_candidates(tmp_path, 
 
     monkeypatch.setattr(store.deletions, "_matches_operation", unexpected)
     assert store.deletions.prune(before="9999", limit=2) == 2
-    assert [e.session_id for e in store.deletions.deleted_sessions().items] == [
+    assert [e.session_id for e in _recorded_deletions(store)] == [
         "blocked-1",
         "blocked-2",
         "acked-2",
@@ -119,7 +130,7 @@ def test_restart_delivers_pending_with_original_identity(tmp_path):
     first = _store(tmp_path)
     first._create_session_sync(session_id="s")
     first._delete_session_sync("s")
-    event = first.deletions.deleted_sessions().items[0]
+    event = _recorded_deletions(first)[0]
     restarted = _store(tmp_path)
     effects = []
     _subscribe(restarted, effects.append)
@@ -146,11 +157,12 @@ def test_disabled_consumer_does_not_block_pruning_and_reenable_reconciles(tmp_pa
     )
     for sid in references:
         store._create_session_sync(session_id=sid)
-    store._soft_delete_session_sync("recycled")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='recycled'")
     store._delete_session_sync("s")
     assert effects == []
     assert store.deletions.prune(before="9999") == 1
-    assert store.deletions.deleted_sessions().items == ()
+    assert _recorded_deletions(store) == ()
     store.deletions.set_consumer_enabled(subscriber_id="academic", enabled=True)
     assert effects == ["s"]
     assert references == {"live", "recycled"}
@@ -206,7 +218,7 @@ def test_scope_isolation_and_foreign_payload_rejected(tmp_path):
     one._delete_session_sync("same-id")
     assert len(calls[0]) == 1 and calls[1] == []
     assert two._get_session_sync("same-id") is not None
-    assert two.deletions.deleted_sessions().items == ()
+    assert _recorded_deletions(two) == ()
     with pytest.raises(ValueError, match="Foreign"):
         two.deletions.registry.dispatch(SessionEvent.deleted, calls[0][0], subscriber_id="academic")
     with one._connect() as conn, pytest.raises(ValueError, match="Foreign"):
@@ -228,25 +240,20 @@ def test_purge_only_routing_survives_retention_and_reenable(tmp_path):
         store._create_session_sync(session_id=sid)
     store._delete_session_sync("ordinary")
     assert not store._hard_delete_session_sync("purged")
-    store._soft_delete_session_sync("purged")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
     assert store._hard_delete_session_sync("purged")
     assert store.deletions.prune(before="9999") == 2
     store.deletions.set_consumer_enabled(subscriber_id="task-board", enabled=True)
     assert remaining == {"ordinary"}
 
 
-def test_paging_and_bounds_and_permanent_id_reservation(tmp_path):
+def test_permanent_id_reservation_after_retention(tmp_path):
     store = _store(tmp_path)
     for sid in ("a", "b", "c"):
         store._create_session_sync(session_id=sid)
         store._delete_session_sync(sid)
-    first = store.deletions.deleted_sessions(limit=2)
-    second = store.deletions.deleted_sessions(cursor=first.next_cursor, limit=2)
-    assert [e.session_id for e in (*first.items, *second.items)] == ["a", "b", "c"]
-    assert second.next_cursor is None
-    for limit in (0, 1001):
-        with pytest.raises(ValueError):
-            store.deletions.deleted_sessions(limit=limit)
+    assert [event.session_id for event in _recorded_deletions(store)] == ["a", "b", "c"]
     store.deletions.prune(before="9999")
     with pytest.raises(ValueError, match="cannot be reused"):
         store._create_session_sync(session_id="a")
@@ -258,29 +265,6 @@ def test_same_event_identity_replay_and_conflict(tmp_path):
     with store._connect() as conn:
         store.deletions.record(conn, event)
         store.deletions.record(conn, event)
-    assert store.deletions.deleted_sessions().items == (event,)
+    assert _recorded_deletions(store) == (event,)
     with store._connect() as conn, pytest.raises(ValueError, match="Conflicting"):
         store.deletions.record(conn, replace(event, occurred_at="different"))
-
-
-def test_deletion_context_binds_owner_mutation_and_notifies_only_after_commit(tmp_path):
-    store = _store(tmp_path)
-    store._create_session_sync(session_id="s")
-    effects = []
-    _subscribe(store, effects.append)
-    event = deleted_event(store.deletions.scope, "s")
-    with pytest.raises(ValueError, match="did not remove"):
-        with store.deletions.deletion(event):
-            pass
-    assert store.deletions.deleted_sessions().items == ()
-    with pytest.raises(RuntimeError, match="forced after delete"):
-        with store.deletions.deletion(event):
-            assert store._delete_session_sync("s")
-            assert not effects
-            raise RuntimeError("forced after delete")
-    assert store._get_session_sync("s") is not None
-    assert not store.deletions.deleted_sessions().items
-    with store.deletions.deletion(event):
-        assert store._delete_session_sync("s")
-        assert not effects
-    assert effects == [event]

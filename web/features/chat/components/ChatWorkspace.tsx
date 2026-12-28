@@ -15,7 +15,7 @@ import {
 } from "@/features/ui-layout/tm/composer/useGradusTurn";
 import { useLeaveCourse } from "@/features/ui-layout/tm/course/course-choices";
 import { learningChatRequest, readerPageRoute } from "@/lib/learning-routes";
-import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { MASTERY_WORKSPACE_MODE } from "@/core/turn/workspace-mode";
 import {
   learningDraftConfiguration,
   useLearningMode,
@@ -34,7 +34,7 @@ import {
 import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
-import { onRecoveryPrincipalChange, pageAccountChanges } from "@/lib/recovery-principal";
+import { onRecoveryPrincipalChange, pageAccountChanges } from "@/core/account/recovery-principal";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
 import { isGrantedLibraryRef, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveWithinChat, navigateTask, scopedUrl } from "@/lib/workspace-scope";
@@ -133,12 +133,12 @@ import {
   type MessageAttachment,
   type MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
-import { buildVisiblePath } from "@/lib/message-branches";
+import { buildVisiblePath } from "@/core/turn/message-branches";
 import { useAppShell } from "@/context/AppShellContext";
 
 import type { PrefillInput, SendAsMessage } from "@/components/chat/home/ChatComposer";
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { selectAttachmentProcessing } from "@/features/chat/selectors/attachment-processing";
 import {
   ATTACHMENT_ERROR_MS,
@@ -210,13 +210,13 @@ import { personaLabel } from "@/lib/persona-display";
 import {
   isQuoteAttachment,
   quoteAttachment,
-} from "@/lib/quote-attachments";
+} from "@/core/turn/quote-attachments";
 import type { SideChatResponder } from "@/lib/side-chat";
 import QueuedMessages from "@/features/chat/components/QueuedMessages";
 import SelectionActions, {
   type SelectionAnchor,
 } from "@/features/chat/components/SelectionActions";
-import { shouldReturnToChatAfterResearch } from "@/lib/deep-research-report";
+import { shouldReturnToChatAfterResearch } from "@/core/turn/research";
 
 // The Gradus layout's reference panels (one chunk, loaded with the page's
 // first render in that layout; they stay mounted so a selection survives a close).
@@ -947,9 +947,16 @@ export default function ChatWorkspace() {
       setReplyAnnouncement(t("Generating…"));
     } else if (wasStreamingRef.current) {
       wasStreamingRef.current = false;
-      setReplyAnnouncement(t("shell.chat.replyDone"));
+      const key = state.lastTurnOutcome === "interrupted"
+        ? "shell.chat.replyInterrupted"
+        : state.lastTurnOutcome === "failed"
+          ? "shell.chat.replyFailed"
+          : state.lastTurnOutcome === "stopped"
+            ? "shell.chat.replyStopped"
+            : "shell.chat.replyDone";
+      setReplyAnnouncement(t(key));
     }
-  }, [state.isStreaming, t]);
+  }, [state.isStreaming, state.lastTurnOutcome, t]);
   // Gradus composer: the mode is the conversation's. A
   // conversation not yet started switches in place — same page, same header
   // and composer, no navigation; a started one keeps its mode.
@@ -2955,7 +2962,7 @@ export default function ChatWorkspace() {
             {/* 「聊天 / this conversation」 and the conversation's actions go
                 up into the page bar; without one (phones, the classic layout)
                 they stay in this row, which is then all that is left of it. */}
-            <div className="dt-chat-head mx-auto flex w-full max-w-[960px] flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-6 pt-3 pb-0">
+            <div className="dt-chat-head mx-auto flex w-full max-w-[960px] flex-nowrap items-center gap-2 px-3 pt-3 pb-0 sm:px-6">
               <PageBarSlot name="instance" className="group/title min-w-0 flex flex-1 items-center gap-2">
                 {titleInBar ? (
                   sessionTitleEditing ? (

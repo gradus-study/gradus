@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Messages the learner sends while a turn runs are read at the next step."""
 
 from __future__ import annotations
@@ -122,7 +123,7 @@ def test_a_reloaded_turn_keeps_what_the_learner_sent_mid_way(tmp_path) -> None:
         },
     }
     asyncio.run(
-        store.append_turn_events(
+        store.append_events(
             turn["id"],
             [
                 {"type": "progress", "content": "", "metadata": {"trace_kind": "call_status"}},

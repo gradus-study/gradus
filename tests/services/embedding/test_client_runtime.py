@@ -120,6 +120,9 @@ async def test_embedding_client_batches_requests(embedding_http) -> None:
 async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
     monkeypatch,
 ) -> None:
+    both_entered = asyncio.Event()
+    release = asyncio.Event()
+
     class _NonBlockingOnlyLock:
         def __init__(self) -> None:
             self._lock = threading.Lock()
@@ -139,8 +142,10 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
         async def embed(self, request):
             type(self).in_flight += 1
             type(self).max_in_flight = max(type(self).max_in_flight, type(self).in_flight)
+            if type(self).in_flight == 2:
+                both_entered.set()
             try:
-                await asyncio.sleep(0.02)
+                await release.wait()
                 return await super().embed(request)
             finally:
                 type(self).in_flight -= 1
@@ -161,14 +166,16 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
         await asyncio.sleep(0)
         heartbeat.set()
 
-    first, second, _ = await asyncio.wait_for(
-        asyncio.gather(
-            client.embed(["first"]),
-            client.embed(["second"]),
-            mark_loop_responsive(),
-        ),
-        timeout=1.0,
+    calls = asyncio.gather(
+        client.embed(["first"]),
+        client.embed(["second"]),
+        mark_loop_responsive(),
     )
+    try:
+        await asyncio.wait_for(both_entered.wait(), timeout=1.0)
+    finally:
+        release.set()
+        first, second, _ = await calls
 
     assert heartbeat.is_set()
     assert len(first) == len(second) == 1
@@ -177,8 +184,8 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("multimodal", [False, True])
-async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, multimodal):
+@pytest.mark.wall_clock
+async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch):
     entered = asyncio.Event()
     release = asyncio.Event()
     starts = []
@@ -194,8 +201,7 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
             if len(starts) == 2:
                 entered.set()
             await release.wait()
-            items = request.contents or request.texts
-            return type("Resp", (), {"embeddings": [[0.1, 0.2] for _ in items]})()
+            return type("Resp", (), {"embeddings": [[0.1, 0.2] for _ in request.texts]})()
 
     monkeypatch.setattr(
         "deeptutor.services.embedding.client._resolve_adapter_class", lambda _: Adapter
@@ -207,11 +213,7 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
     first_client = EmbeddingClient(config)
     second_client = EmbeddingClient(config)
     first = asyncio.create_task(first_client.embed(["text"]))
-    second = asyncio.create_task(
-        second_client.embed_contents([{"image": "data:image/png;base64,test"}])
-        if multimodal
-        else second_client.embed(["other"])
-    )
+    second = asyncio.create_task(second_client.embed(["other"]))
     try:
         # Both requests must start before either HTTP response is released.
         await asyncio.wait_for(entered.wait(), timeout=1)
@@ -224,11 +226,12 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.wall_clock
 async def test_cancelled_spacing_wait_releases_cross_thread_lock(monkeypatch):
     from time import monotonic
 
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", threading.Lock())
-    monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", monotonic())
+    monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", monotonic())  # noqa: TID251 -- The client's function-local monotonic import has no replaceable module clock.
     client = EmbeddingClient(_build_config("openai"))
     client.config.batch_delay = 60
     waiting = asyncio.create_task(client._wait_for_request_slot())
@@ -517,38 +520,7 @@ async def test_embed_progress_callback_failure_logged_and_not_fatal(caplog, embe
     assert any("progress sink offline" in r.getMessage() for r in warnings)
 
 
-@pytest.mark.asyncio
-async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
-    caplog, embedding_http
-) -> None:
-    def _broken_callback(completed: int, total: int) -> None:
-        raise RuntimeError("progress sink offline")
-
-    requests, set_response, answer = embedding_http
-    set_response(answer)
-    config = _build_config(
-        "openai",
-        model="Qwen/Qwen3-VL-Embedding-8B",
-        base_url="https://api.openai.com/v1/embeddings",
-    )
-    client = EmbeddingClient(config)
-
-    with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
-        vectors = await client.embed_contents(
-            [{"text": "a"}, {"text": "b"}, {"text": "c"}],
-            progress_callback=_broken_callback,
-        )
-
-    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
-    assert [json.loads(request.content)["input"] for request in requests] == [
-        [{"text": "a"}, {"text": "b"}],
-        [{"text": "c"}],
-    ]
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("progress callback" in r.getMessage() for r in warnings)
-    assert any("progress sink offline" in r.getMessage() for r in warnings)
-
-
+@pytest.mark.wall_clock
 def test_embedding_spacing_shared_across_thread_event_loops(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from time import monotonic
@@ -560,13 +532,12 @@ def test_embedding_spacing_shared_across_thread_event_loops(monkeypatch):
     class Adapter(_FakeAdapter):
         async def embed(self, request):
             with starts_guard:
-                starts.append(monotonic())
+                starts.append(monotonic())  # noqa: TID251 -- Verify real cross-thread spacing against the client's function-local monotonic import.
                 if len(starts) == 2:
                     requests_started.set()
-            deadline = monotonic() + 2
-            while not requests_started.is_set():
-                assert monotonic() < deadline, "HTTP calls serialized across thread loops"
-                await asyncio.sleep(0.005)
+            assert await asyncio.to_thread(requests_started.wait, 2), (
+                "HTTP calls serialized across thread loops"
+            )
             return await super().embed(request)
 
     monkeypatch.setattr(

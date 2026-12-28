@@ -5,17 +5,13 @@ import {
   KnowledgeCatalog,
   LibraryPermissions,
 } from "@/features/ui-layout/tm/knowledge/catalog-model";
-import { decodeReaderBookId, encodeReaderBookId } from "@/lib/reader/book-id";
-import { CitationResolver } from "@/lib/reader/citation-targets";
-import { ExistingApiReaderDataSource } from "@/lib/reader/existing-api";
+import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
+import { CitationResolver } from "@/core/answer/citation-targets";
+import { ExistingApiReaderDataSource } from "@/core/reading/library-book";
 
 import { rawBook, rawCatalog } from "./knowledge-fixtures";
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  apiFetch,
-}));
 vi.mock("@/core/http/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/core/http/client")>()),
   apiFetch,

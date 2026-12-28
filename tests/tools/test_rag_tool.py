@@ -83,13 +83,6 @@ class TestRAGServiceClassHelpers:
             "weknora",
         }
 
-    def test_has_provider_default_true(self) -> None:
-        assert RAGService.has_provider(DEFAULT_PROVIDER) is True
-
-    def test_has_provider_unknown_false(self) -> None:
-        assert RAGService.has_provider("nonexistent") is False
-        assert RAGService.has_provider("") is False
-
     def test_get_current_provider_collapses_unknown_env(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

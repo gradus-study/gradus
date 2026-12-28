@@ -17,8 +17,8 @@ from fastapi.testclient import TestClient
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+from tests._support.clock import SimClock
 
 
 class Runner:

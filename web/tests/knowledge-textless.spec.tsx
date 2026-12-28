@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
 
 import KbDocumentList from "@/components/knowledge/KbDocumentList";
-import { listKnowledgeBaseFiles } from "@/features/knowledge/api/files";
+import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { KnowledgeCatalog, LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-model";
@@ -22,8 +22,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
   useParams: () => ({}),
 }));
-vi.mock("@/features/knowledge/api/files", async (original) => ({
-  ...(await original<typeof import("@/features/knowledge/api/files")>()),
+vi.mock("@/features/knowledge/api/client", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/client")>()),
   listKnowledgeBaseFiles: vi.fn(),
 }));
 
@@ -214,6 +214,8 @@ it("says that a file is still being read, and asks again until it has been", asy
 it("asks again after a minute, since a file is marked only once it has been read", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
+    const now = Date.UTC(2026, 0, 2, 3, 4, 5);
+    vi.setSystemTime(now);
     vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([{ name: "scan.pdf", type: "file" }]);
     const snapshot = () =>
       KnowledgeCatalog.fromResponse(
@@ -230,10 +232,10 @@ it("asks again after a minute, since a file is marked only once it has been read
     vi.mocked(listKnowledgeBaseFiles).mockResolvedValue([
       { name: "scan.pdf", type: "file", textless: true },
     ]);
-    vi.setSystemTime(Date.now() + 50_000);
+    vi.setSystemTime(now + 50_000);
     await act(async () => rerender({ catalog: snapshot() }));
     expect(listKnowledgeBaseFiles).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(Date.now() + 11_000);
+    vi.setSystemTime(now + 61_000);
     await act(async () => rerender({ catalog: snapshot() }));
     expect(listKnowledgeBaseFiles).toHaveBeenCalledTimes(2);
     expect(result.current?.items[0].textless).toBe(true);

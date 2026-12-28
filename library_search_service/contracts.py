@@ -64,25 +64,19 @@ class PassageInput(ContractModel):
         description="Passage order within its document, used for adjacent-passage reads."
     )
     metadata: dict[str, str | int | float | bool | None] = Field(
-        description="Opaque searchable metadata such as passage kind; it contains no file path."
+        description="Opaque searchable metadata; it contains no file path."
     )
 
 
 class FigureInput(ContractModel):
-    """A figure/table reference associated with an indexed passage."""
+    """A stored figure/table located by document version and layout block."""
 
     asset_id: StrictStr = Field(min_length=1, description="Stable visual asset identifier.")
-    chunk_id: StrictStr | None = Field(
-        description="Passage identifier associated with this figure or table, when available."
-    )
     caption: StrictStr = Field(description="Extracted figure or table caption.")
     page_index: StrictInt | None = Field(description="Zero-based physical page index, when known.")
     page: StrictInt | None = Field(description="Printed page number, when known.")
     block_id: StrictStr | None = Field(
         description="Identifier of the source layout block, when known."
-    )
-    block_text: StrictStr | None = Field(
-        description="Text of the layout block associated with the visual."
     )
     source_digest: StrictStr = Field(description="Source document version fingerprint.")
     file_name: StrictStr = Field(
@@ -284,7 +278,6 @@ class SearchRequest(PageRange):
     """Execute one backend search plan over explicitly authorized libraries."""
 
     schema_version: Literal["lib.search.v1"] = Field(
-        default="lib.search.v1",
         description="Identifies the exact search request/response contract version.",
     )
     library_ids: list[OpaqueLibraryId] = Field(
@@ -338,6 +331,9 @@ class RankedPassage(ContractModel):
     library_id: OpaqueLibraryId = Field(description="Opaque identifier of the source library.")
     document_key: StrictStr = Field(description="Globally unique stable document identifier.")
     passage: PassageInput = Field(description="Passage text and source location.")
+    visual_asset_ids: list[StrictStr] = Field(
+        description="Asset ids of stored visuals in the same document and source version whose layout block_id is among the passage's block_ids, in block_order; empty when none. Permission filtering belongs to the backend."
+    )
     keyword_rank: Annotated[StrictInt, Field(ge=1)] | None = Field(
         description="One-based full-text rank; null when not recalled by keyword search."
     )
@@ -389,7 +385,6 @@ class RerankRequest(ContractModel):
     """Rerank supplied passages without performing retrieval."""
 
     schema_version: Literal["lib.rerank.v1"] = Field(
-        default="lib.rerank.v1",
         description="Identifies the exact rerank request/response contract version.",
     )
     query: StrictStr = Field(
@@ -417,7 +412,6 @@ class AddDocumentRequest(ContractModel):
     """Atomically add or replace one document and its full-text passages."""
 
     schema_version: Literal["lib.add_document.v1"] = Field(
-        default="lib.add_document.v1",
         description="Identifies the exact add-document contract version.",
     )
     library_id: OpaqueLibraryId = Field(
@@ -459,7 +453,6 @@ class RemoveDocumentRequest(ContractModel):
     """Remove a document or every document in one library in a single storage transaction."""
 
     schema_version: Literal["lib.remove_document.v1"] = Field(
-        default="lib.remove_document.v1",
         description="Identifies the exact removal contract version.",
     )
     library_id: OpaqueLibraryId = Field(
@@ -489,7 +482,6 @@ class MoveDocumentRequest(ContractModel):
     """Atomically move a document and its indexed data to another library label."""
 
     schema_version: Literal["lib.move_document.v1"] = Field(
-        default="lib.move_document.v1",
         description="Identifies the exact move-document contract version.",
     )
     document_key: StrictStr = Field(
@@ -524,7 +516,7 @@ class RebuildRequest(ContractModel):
     """Rebuild the single vector index associated with a library label."""
 
     schema_version: Literal["lib.rebuild.v1"] = Field(
-        default="lib.rebuild.v1", description="Identifies the exact rebuild contract version."
+        description="Identifies the exact rebuild contract version."
     )
     library_id: OpaqueLibraryId = Field(description="Opaque library identifier to rebuild.")
 
@@ -602,7 +594,7 @@ class StatusRequest(ContractModel):
     """Read status for all libraries or a selected subset."""
 
     schema_version: Literal["lib.status.v1"] = Field(
-        default="lib.status.v1", description="Identifies the exact status contract version."
+        description="Identifies the exact status contract version."
     )
     library_ids: list[OpaqueLibraryId] = Field(
         default_factory=list,
@@ -643,7 +635,7 @@ class ReadBase(ContractModel):
     """Common routing fields for a bounded, service-owned read."""
 
     schema_version: Literal["lib.read.v1"] = Field(
-        default="lib.read.v1", description="Identifies the exact read contract version."
+        description="Identifies the exact read contract version."
     )
     library_id: OpaqueLibraryId | None = Field(
         default=None,
@@ -680,11 +672,6 @@ class DocumentPassagesRead(ReadBase, PageRange):
     )
     direction: Literal["forward", "backward"] = Field(
         default="forward", description="Ascending or descending ordinal order."
-    )
-    passage_kinds: list[StrictStr] = Field(
-        default_factory=list,
-        max_length=20,
-        description="Optional exact filters on passage metadata.kind; empty means every kind.",
     )
     section_contains: list[StrictStr] = Field(
         default_factory=list,
@@ -792,9 +779,8 @@ class ReadPassage(ContractModel):
 
 
 class ReadVisualBlock(ContractModel):
-    """Figure or table block linked to a document or passage."""
+    """Figure or table block linked to its owning document."""
 
-    chunk_id: StrictStr | None = Field(description="Related passage identifier, when available.")
     document_key: StrictStr = Field(description="Document owning the visual block.")
     visual: FigureInput = Field(description="Figure/table caption and source layout location.")
 

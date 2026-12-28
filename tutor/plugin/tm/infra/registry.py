@@ -1,7 +1,6 @@
 """模型注册表：`model_registry.json` 的**唯一**读取/解析入口。
 
-从 `teaching_pipe.Pipe` 抽出（原 `_load_registry` / `_key_for` / `_resolve_model` /
-`_provider_of` / `_pick_by_tier` / `_gen` / `_gen_for_model` / `_apply_gen_*` 八个方法）。
+模型注册表的读取、解析与生成参数应用集中在这里；模型档位选择仍由 `Pipe` 负责。
 
 覆盖三件事：
 1. **来源优先级**：`Valves.registry_json`（热改，免同步容器文件）> `model_registry_path` 文件。
@@ -52,18 +51,31 @@ def _default_read_text(path: str) -> str:
         return ""
 
 
+def load_model_capabilities(capabilities_path: str) -> Dict[str, Any]:
+    """Load and validate the deployment's model capability table."""
+    path = Path(capabilities_path or Path(__file__).resolve().parents[2] / "runtime" / "model_capabilities.json")
+    try:
+        capabilities = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"model capabilities file {path} could not be read as JSON: {exc}"
+        ) from exc
+    if not isinstance(capabilities, dict):
+        raise RuntimeError(
+            f"model capabilities file {path} must be a JSON object, got "
+            f"{type(capabilities).__name__}"
+        )
+    return capabilities
+
+
 def model_has_vision(capabilities_path: str, model: str) -> bool:
     """Whether the capabilities file says the model accepts pictures; unlisted means no.
 
     ``model`` is the name sent to the gateway (a registry entry's ``model``), so a deployment whose
     gateway uses other names lists those in its own file. An empty path reads the bundled file.
     """
-    path = Path(capabilities_path or Path(__file__).resolve().parents[2] / "runtime" / "model_capabilities.json")
-    try:
-        capabilities = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    entry = capabilities.get(model) if isinstance(capabilities, dict) else None
+    capabilities = load_model_capabilities(capabilities_path)
+    entry = capabilities.get(model)
     return isinstance(entry, dict) and bool(entry.get("vision"))
 
 

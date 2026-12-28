@@ -280,6 +280,11 @@
 @media (max-width: 767.98px) {
   .tm-course-chip-root > .tm-course-chip { max-width: theme("spacing.32"); }
 }
+@media (max-width: 639.98px) {
+  .tm-course-chip-root > .tm-course-chip {
+    width: theme("spacing.8"); max-width: theme("spacing.8"); justify-content: center; padding: 0;
+  }
+}
 .dt-popover.tm-course-menu {
   position: fixed; z-index: 80; max-height: min(theme("spacing.96"), 60vh); overflow-y: auto; box-shadow: var(--shadow-lg);
 }

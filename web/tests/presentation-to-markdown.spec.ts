@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { expect, it } from 'vitest'
-import { presentationToMarkdown } from '@/lib/presentation/to-markdown'
+import { presentationToMarkdown } from '@/core/answer/presentation/to-markdown'
 
 it('turns references into a numbered section and cites into [n]', () => {
   const out = presentationToMarkdown(

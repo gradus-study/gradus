@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import type { ReaderPage, ReaderPageRef } from "./types";
+import type { ReaderPage, ReaderPageRef } from "@/core/reading/types";
 
 /** One image the reader can open in its lightbox, in book order. */
 export interface ReaderGalleryImage {

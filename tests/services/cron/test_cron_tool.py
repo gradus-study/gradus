@@ -15,6 +15,7 @@ def cron_service(tmp_path, monkeypatch):
     import deeptutor.services.cron.service as service_mod
     import deeptutor.tools.cron_tool as tool_mod
 
+    monkeypatch.setattr(service_mod, "_now_ms", lambda: 1_700_000_000_000)
     service = CronService(store_path=tmp_path / "jobs.json")
     monkeypatch.setattr(service_mod, "_service", service)
     monkeypatch.setattr(tool_mod, "get_cron_service", lambda: service)
@@ -78,9 +79,9 @@ class TestCronTool:
         assert cancelled.ok, cancelled.text
 
     def test_schedule_at_parses_iso(self, cron_service):
-        from datetime import datetime, timedelta
+        from datetime import datetime, timezone
 
-        at = (datetime.now().astimezone() + timedelta(hours=1)).isoformat()
+        at = datetime(2030, 1, 1, tzinfo=timezone.utc).isoformat()
         outcome = run_cron_action(
             {"action": "schedule", "message": "remind me", "at": at, "_cron_owner": CHAT_OWNER}
         )

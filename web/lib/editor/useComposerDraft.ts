@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { onRecoveryPrincipalChange, recoveryPrincipal } from "@/lib/recovery-principal";
+import { onRecoveryPrincipalChange, recoveryPrincipal } from "@/core/account/recovery-principal";
 import { ComposerDraftStore, mergeDraftText, type ComposerDraft } from "./composerDraft";
 import type { EditorSelection } from "./editorSelection";
 

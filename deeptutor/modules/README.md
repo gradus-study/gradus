@@ -1,6 +1,6 @@
 # modules
 
-后端按功能分成几个包，可以单独构建成 wheel。这里登记每个包有什么，并负责装卸和开关。
+Gradus 只发布完整镜像。这里按功能登记后端模块的内容、依赖和开关。
 
 `manifests/*.json` 是唯一的清单。每份写明这个包的代码路径、依赖、能力、工具、接口、权限要求、页面入口和后台服务。路径重叠时，更长的优先。
 
@@ -23,13 +23,9 @@
 - 装卸前先停掉后端。运行中的后端占着环境锁，装卸要独占它。直接用 `pip` 装卸绕过了这把锁。
 - 安装失败会撤掉这次新装的包。卸载只删代码，用户的数据和共用的依赖都保留。
 
-## 构建和检查
+## 检查
 
 ```bash
 python scripts/sync_module_requirements.py --check
 python -m pytest tests/modules tests/test_packaging_metadata.py
-python scripts/build_modules.py --output dist/modules
-python scripts/check_module_install.py --wheelhouse dist/modules --extended
 ```
-
-最后一条会建一个临时环境，试装、运行、卸载和重装。CI 只构建 wheel，不跑这一条，改了装卸逻辑要自己跑。

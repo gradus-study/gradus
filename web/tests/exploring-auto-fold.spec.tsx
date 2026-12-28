@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 
 import { extractMessageSegments } from "@/core/turn/message-segments";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { TraceFlow } from "@/features/chat/trace/TracePresentation";
 import { initI18n } from "@/i18n/init";
 

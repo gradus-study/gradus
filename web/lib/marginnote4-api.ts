@@ -1,4 +1,5 @@
-import { apiFetch, apiUrl } from "@/lib/api";
+// Modified by the Gradus project, 2026.
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { readErrorDetail } from "@/features/knowledge/api/catalog";
 
 /**

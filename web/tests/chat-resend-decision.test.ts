@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decideFailedTurnReplay, isFailedTurnVisible } from "../lib/chat-resend";
+import { decideFailedTurnReplay, isFailedTurnVisible } from "@/core/turn/chat-resend";
 
 test("a saved mastery answer with a worker_lost turn remains retryable after reload", () => {
   const user = {

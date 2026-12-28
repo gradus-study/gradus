@@ -18,7 +18,9 @@ import pytest
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
+from deeptutor.app.service import TurnApplicationService
 from deeptutor.runtime.registry.capability_registry import CapabilityRegistry
+from deeptutor.runtime.coordination import MemoryCoordinator
 from deeptutor.runtime.turn_engine import TurnEngine
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
@@ -30,6 +32,16 @@ Script = Callable[[UnifiedContext, Any], Awaitable[None]]
 
 async def _noop_async(*_args, **_kwargs):
     return None
+
+
+def turn_application_service(runtime: TurnRuntimeManager) -> TurnApplicationService:
+    """Use the product subscription API around a test's already configured runtime."""
+    coordinator = runtime.coordinator or MemoryCoordinator()
+    return TurnApplicationService(
+        SimpleNamespace(get=lambda: runtime.store),
+        SimpleNamespace(get=lambda _store: runtime),
+        coordinator,
+    )
 
 
 def _fake_persona_service() -> SimpleNamespace:
@@ -90,7 +102,9 @@ async def _run_turn(runtime: TurnRuntimeManager, payload: dict) -> tuple[dict, d
             **payload,
         }
     )
-    async for _event in runtime.subscribe_turn(turn["id"], after_seq=0):
+    async for _event in turn_application_service(runtime).subscribe_turn(
+        turn["id"], after_seq=0
+    ):
         pass
     detail = await runtime.store.get_session(session["id"])
     assert detail is not None
@@ -166,10 +180,12 @@ class LiveReader:
     def __init__(self, runtime: TurnRuntimeManager, turn_id: str) -> None:
         self.events: list[dict[str, Any]] = []
         self._changed = asyncio.Event()
-        self.task = asyncio.create_task(self._read(runtime, turn_id))
+        self.task = asyncio.create_task(
+            self._read(turn_application_service(runtime), turn_id)
+        )
 
-    async def _read(self, runtime: TurnRuntimeManager, turn_id: str) -> None:
-        async for event in runtime.subscribe_turn(turn_id, after_seq=0):
+    async def _read(self, service: TurnApplicationService, turn_id: str) -> None:
+        async for event in service.subscribe_turn(turn_id, after_seq=0):
             self.events.append(event)
             self._changed.set()
 

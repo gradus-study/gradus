@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { isAppLanguage } from "@/i18n/languages";
 import {
   resolveResponseLanguage,
@@ -12,7 +12,7 @@ import {
   type AppLanguage,
 } from "@/context/app-shell-storage";
 import { collectAppliedSettingIds } from "@/lib/setup-signals";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /**
  * Re-read UI preferences after the assistant changes them from within chat.

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { initI18n } from '@/i18n/init'
 import { rememberPageGeometry } from '@/lib/reader'
-import type { ReaderPage } from '@/lib/reader/types'
+import type { ReaderPage } from '@/core/reading/types'
 import { ReaderPageView } from './ReaderPageView'
 
 initI18n('en')

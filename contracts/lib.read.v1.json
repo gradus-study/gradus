@@ -103,18 +103,8 @@
           "description": "Inclusive physical page lower bound.",
           "title": "Page Index Start"
         },
-        "passage_kinds": {
-          "description": "Optional exact filters on passage metadata.kind; empty means every kind.",
-          "items": {
-            "type": "string"
-          },
-          "maxItems": 20,
-          "title": "Passage Kinds",
-          "type": "array"
-        },
         "schema_version": {
           "const": "lib.read.v1",
-          "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
@@ -166,6 +156,7 @@
         }
       },
       "required": [
+        "schema_version",
         "limit",
         "kind",
         "document_key"
@@ -249,13 +240,13 @@
         },
         "schema_version": {
           "const": "lib.read.v1",
-          "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "limit",
         "kind",
         "document_key",
@@ -335,13 +326,13 @@
         },
         "schema_version": {
           "const": "lib.read.v1",
-          "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "limit",
         "kind"
       ],
@@ -350,7 +341,7 @@
     },
     "FigureInput": {
       "additionalProperties": false,
-      "description": "A figure/table reference associated with an indexed passage.",
+      "description": "A stored figure/table located by document version and layout block.",
       "properties": {
         "asset_id": {
           "description": "Stable visual asset identifier.",
@@ -391,34 +382,10 @@
           "title": "Block Order",
           "type": "integer"
         },
-        "block_text": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Text of the layout block associated with the visual.",
-          "title": "Block Text"
-        },
         "caption": {
           "description": "Extracted figure or table caption.",
           "title": "Caption",
           "type": "string"
-        },
-        "chunk_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Passage identifier associated with this figure or table, when available.",
-          "title": "Chunk Id"
         },
         "extras": {
           "$ref": "#/$defs/VisualExtras",
@@ -517,12 +484,10 @@
       },
       "required": [
         "asset_id",
-        "chunk_id",
         "caption",
         "page_index",
         "page",
         "block_id",
-        "block_text",
         "source_digest",
         "file_name",
         "parser_signature",
@@ -616,7 +581,7 @@
               }
             ]
           },
-          "description": "Opaque searchable metadata such as passage kind; it contains no file path.",
+          "description": "Opaque searchable metadata; it contains no file path.",
           "title": "Metadata",
           "type": "object"
         },
@@ -775,13 +740,13 @@
         },
         "schema_version": {
           "const": "lib.read.v1",
-          "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "limit",
         "kind",
         "chunk_ids"
@@ -982,20 +947,8 @@
     },
     "ReadVisualBlock": {
       "additionalProperties": false,
-      "description": "Figure or table block linked to a document or passage.",
+      "description": "Figure or table block linked to its owning document.",
       "properties": {
-        "chunk_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Related passage identifier, when available.",
-          "title": "Chunk Id"
-        },
         "document_key": {
           "description": "Document owning the visual block.",
           "title": "Document Key",
@@ -1007,7 +960,6 @@
         }
       },
       "required": [
-        "chunk_id",
         "document_key",
         "visual"
       ],
@@ -1108,13 +1060,13 @@
         },
         "schema_version": {
           "const": "lib.read.v1",
-          "default": "lib.read.v1",
           "description": "Identifies the exact read contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "limit",
         "kind"
       ],

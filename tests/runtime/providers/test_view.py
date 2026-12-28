@@ -41,15 +41,15 @@ class _FakeManager:
         self.started = 0
         self.scopes: dict[str, list[_McpTool]] = {}
         self.scope_calls: list[str] = []
-        self.scope_delay = 0.0
+        self.scope_gate: asyncio.Event | None = None
 
     async def ensure_started(self) -> None:
         self.started += 1
 
     async def ensure_scope(self, owner: str) -> list[_McpTool]:
         self.scope_calls.append(owner)
-        if self.scope_delay:
-            await asyncio.sleep(self.scope_delay)
+        if self.scope_gate is not None:
+            await self.scope_gate.wait()
         return self.scopes.get(owner, [])
 
 
@@ -218,16 +218,21 @@ async def test_a_slow_personal_server_costs_only_its_own_tools(
     hanging, so the scope connect is bounded and the turn proceeds without it.
     """
     from deeptutor.runtime.providers import view as view_module
+    from tests._support.timing import HeldAsyncioTimers
 
-    monkeypatch.setattr(view_module, "_OWNER_SCOPE_TIMEOUT_S", 0.01)
+    timers = HeldAsyncioTimers(monkeypatch, view_module._OWNER_SCOPE_TIMEOUT_S)
     _grant(monkeypatch, None)
-    _stub_providers.scope_delay = 1.0
+    _stub_providers.scope_gate = asyncio.Event()
     _stub_providers.scopes["u_ada"] = [_McpTool("mcp_slow_thing", "slow")]
 
-    view = await build_tool_view(
-        base_registry=registry,
-        scope=ToolScope(owner_id="u_ada", session_id="s"),
+    pending = asyncio.create_task(
+        build_tool_view(
+            base_registry=registry,
+            scope=ToolScope(owner_id="u_ada", session_id="s"),
+        )
     )
+    timers.fire(await timers.next())
+    view = await asyncio.wait_for(pending, timeout=5)
 
     assert not any(t.name == "mcp_slow_thing" for t in view.pool)
     # The deployment's tools still made it — the turn is not degraded further.
