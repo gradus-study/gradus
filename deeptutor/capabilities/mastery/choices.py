@@ -256,7 +256,7 @@ async def recover_options_from_turn(
             if not has_option_bodies(recovered):
                 continue
             prompt = _normalized_prompt(str(item.get("prompt") or ""))
-            if prompt == target or prompt.startswith(target) or target.startswith(prompt):
+            if prompt == target:
                 return recovered
     return {}
 
