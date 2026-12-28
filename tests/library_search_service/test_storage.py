@@ -31,6 +31,11 @@ from library_search_service.storage.vectors import (
     search,
     store_vector_parameters,
 )
+from scripts.migrate.backfill_library_registry import (
+    backfill_registry,
+    restore_registry,
+)
+from scripts.migrate.backfill_library_registry import main as backfill_main
 from scripts.migrate.import_library_vectors import _apply_import_id_plan, import_vectors
 from scripts.migrate.import_library_vectors import main as import_main
 
@@ -691,6 +696,87 @@ def test_import_cli_rejects_missing_database_and_direct_entrypoint_runs(
         )
     assert entrypoint.value.code == 0
     assert json.loads(capsys.readouterr().out)["dry_run"] is True
+
+
+def test_registry_backfill_is_dry_run_idempotent_and_restorable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    version, registry = _single_export(tmp_path)
+    import_vectors(version, registry, "library", dry_run=False)
+    metadata = tmp_path / "backend" / "metadata.json"
+    original = b'{\n  "purpose": "textbook",\n  "custom": "kept"\n}\n'
+    metadata.parent.mkdir()
+    metadata.write_bytes(original)
+
+    preview = backfill_registry(tmp_path, "library", metadata, dry_run=True)
+    assert preview == {"documents": 1, "written": False, "dry_run": True}
+    assert '"library_search_label": "library"' in capsys.readouterr().out
+    assert metadata.read_bytes() == original
+    assert not metadata.with_name("metadata.json.lss05-backup").exists()
+
+    first = backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    committed = metadata.read_bytes()
+    second = backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    assert first["written"] is True
+    assert second["written"] is False
+    assert metadata.with_name("metadata.json.lss05-backup").read_bytes() == original
+    assert json.loads(committed)["library_search_documents"] == {
+        "doc-a": {
+            "document_id": deterministic_import_id("library", "document", "doc-a"),
+            "path": "doc-a",
+        }
+    }
+
+    restore_registry(metadata)
+    assert metadata.read_bytes() == original
+    backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["backfill_library_registry.py", "--metadata", str(metadata), "--restore"],
+    )
+    assert backfill_main() == 0
+    assert metadata.read_bytes() == original
+    assert json.loads(capsys.readouterr().out) == {"restored": True}
+
+
+def test_registry_backfill_failure_can_be_retried_without_partial_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    version, registry = _single_export(tmp_path)
+    import_vectors(version, registry, "library", dry_run=False)
+    metadata = tmp_path / "backend" / "metadata.json"
+    original = b'{"purpose":"textbook"}'
+    metadata.parent.mkdir()
+    metadata.write_bytes(original)
+    uninterrupted = tmp_path / "control" / "metadata.json"
+    uninterrupted.parent.mkdir()
+    uninterrupted.write_bytes(original)
+    backfill_registry(tmp_path, "library", uninterrupted, dry_run=False)
+
+    replace = os.replace
+    replacements = 0
+
+    def fail_metadata_publication(source: str | bytes, target: str | bytes) -> None:
+        nonlocal replacements
+        replacements += 1
+        if replacements == 2:
+            raise OSError("Injected metadata publication failure.")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", fail_metadata_publication)
+    with pytest.raises(OSError, match="Injected metadata publication failure"):
+        backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    assert metadata.read_bytes() == original
+    assert metadata.with_name("metadata.json.lss05-backup").read_bytes() == original
+    monkeypatch.setattr(os, "replace", replace)
+    backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    expected = metadata.read_bytes()
+    backfill_registry(tmp_path, "library", metadata, dry_run=False)
+    assert metadata.read_bytes() == expected
+    assert expected == uninterrupted.read_bytes()
 
 
 def _exit_during_move(root: str, failed_stage: str) -> None:

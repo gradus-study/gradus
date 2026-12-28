@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import sqlite3
 from uuid import uuid4
 
 import pytest
@@ -12,6 +14,7 @@ from deeptutor.knowledge.document_registry import (
     remove_library_document,
 )
 from deeptutor.services.rag.library_search_client import LibrarySearchClient
+from scripts.migrate.backfill_library_registry import backfill_registry, restore_registry
 
 
 @pytest.mark.asyncio
@@ -89,3 +92,149 @@ async def test_registered_document_id_is_used_by_real_service_across_path_move(
     )
     remove_library_document(metadata, document_id)
     assert document_id not in document_registry(metadata)
+
+
+@pytest.mark.asyncio
+async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
+    library_search_service, tmp_path
+) -> None:
+    label = "backfill-integration"
+    metadata = tmp_path / "metadata.json"
+    original = b'{"purpose":"textbook","custom":"kept"}'
+    metadata.write_bytes(original)
+    client = LibrarySearchClient(library_search_service.url, library_search_service.token)
+    old_document_key = "raw/old-import-name.pdf"
+    imported_id = str(uuid4())
+    imported_chunk = "00000000-0000-4000-8000-000000000101"
+    await client.add_document(
+        {
+            "schema_version": "lib.add_document.v1",
+            "library_id": label,
+            "document_key": imported_id,
+            "vector_enabled": False,
+            "figures": [],
+            "passages": [
+                {
+                    "chunk_id": imported_chunk,
+                    "text": "Synthetic imported passage about registry lookup.",
+                    "page_index": 0,
+                    "source_digest": "imported-digest",
+                    "file_name": "imported.pdf",
+                    "page": 1,
+                    "page_label": "1",
+                    "locator_kind": "page",
+                    "block_ids": [],
+                    "page_source": "parsed",
+                    "alignment_score": None,
+                    "alignment_method": None,
+                    "reference_text": "",
+                    "section": None,
+                    "ordinal": 0,
+                    "metadata": {},
+                }
+            ],
+        }
+    )
+    store_root = Path(library_search_service.environment["LIBRARY_SEARCH_DATA_DIR"])
+    with sqlite3.connect(store_root / "service-row-ids.sqlite3") as connection:
+        connection.execute(
+            """CREATE TABLE library_id_map (
+                   library_label TEXT NOT NULL,
+                   entity_kind TEXT NOT NULL,
+                   old_id TEXT NOT NULL,
+                   new_id TEXT NOT NULL
+               )"""
+        )
+        connection.execute(
+            "INSERT INTO library_id_map VALUES (?, 'document', ?, ?)",
+            (label, old_document_key, imported_id),
+        )
+    preview = backfill_registry(
+        store_root,
+        label,
+        metadata,
+        dry_run=True,
+    )
+    assert preview["documents"] == 1
+    assert metadata.read_bytes() == original
+    backfill_registry(
+        store_root,
+        label,
+        metadata,
+        dry_run=False,
+    )
+    imported_bytes = metadata.read_bytes()
+    backfill_registry(
+        store_root,
+        label,
+        metadata,
+        dry_run=False,
+    )
+    assert metadata.read_bytes() == imported_bytes
+
+    imported_registry = document_registry(metadata)
+    assert imported_registry[imported_id]["path"] == "raw/old-import-name.pdf"
+    new_label, uploaded_id = register_library_document(metadata, "new-upload.pdf")
+    assert new_label == label
+    assert uploaded_id != imported_id
+    await client.add_document(
+        {
+            "schema_version": "lib.add_document.v1",
+            "library_id": label,
+            "document_key": uploaded_id,
+            "vector_enabled": False,
+            "figures": [],
+            "passages": [
+                {
+                    "chunk_id": "00000000-0000-4000-8000-000000000102",
+                    "text": "Synthetic newly uploaded passage about registry lookup.",
+                    "page_index": 0,
+                    "source_digest": "uploaded-digest",
+                    "file_name": "new-upload.pdf",
+                    "page": 1,
+                    "page_label": "1",
+                    "locator_kind": "page",
+                    "block_ids": [],
+                    "page_source": "parsed",
+                    "alignment_score": None,
+                    "alignment_method": None,
+                    "reference_text": "",
+                    "section": None,
+                    "ordinal": 0,
+                    "metadata": {},
+                }
+            ],
+        }
+    )
+    response = await client.search(
+        {
+            "schema_version": "lib.search.v1",
+            "library_ids": [label],
+            "plan": {
+                "question": "registry lookup",
+                "keyword_queries": [
+                    {
+                        "query": "registry lookup",
+                        "lane": "test",
+                        "recall_count": 5,
+                        "document_keys": None,
+                        "document_weights": {},
+                    }
+                ],
+                "vector_mode": "disabled",
+                "candidate_cap": 5,
+            },
+            "exclude_chunk_ids": [],
+            "exclude_document_keys": [],
+            "exclude_content_hashes": [],
+            "exclude_pages": {},
+            "limit": 5,
+        }
+    )
+    resolved = {
+        document_registry(metadata)[row["document_key"]]["path"]
+        for row in response["results"]
+    }
+    assert resolved == {"raw/old-import-name.pdf", "new-upload.pdf"}
+    restore_registry(metadata)
+    assert metadata.read_bytes() == original
