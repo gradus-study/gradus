@@ -17,10 +17,10 @@ class LLMNotGranted(PermissionError):
 
     public_text = property(str)
 
-    def __init__(self) -> None:
-        super().__init__(
-            "No LLM model is assigned to your account. Please contact an administrator."
-        )
+    def __init__(self, language: str | None = None) -> None:
+        from deeptutor.services.i18n import t
+
+        super().__init__(t("model.no_model", language=language))
 
 
 async def agranted_llm_selection(selection: dict[str, Any] | None) -> dict[str, Any] | None:

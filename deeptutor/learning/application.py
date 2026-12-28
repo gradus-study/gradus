@@ -2310,16 +2310,6 @@ class _PathOperations:
             with self._db.transaction(connection=conn, mode="IMMEDIATE"):
                 return PathRepository(conn).delete_review_strategy(template_id)
 
-
-
-
-
-
-
-
-
-
-
     def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> MasteryTopic:
         path_id = self._validate_id(metadata.path_id)
         normalized = metadata.model_copy(deep=True)
@@ -3873,8 +3863,6 @@ class LearningApplication(
                 paths.strip_legacy_cursor(cursor.path_id, cursor.state_json)
             if bookref_pinned:
                 CourseSchema.record(conn, CourseSchema.BOOKREF_PIN_PASS)
-
-
 
     def turn_course_id(self, session_id: str, turn_id: str) -> str:
         """The course a recorded turn ran in, or ``""`` when the turn has none or is unknown."""
