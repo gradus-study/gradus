@@ -286,28 +286,6 @@ def adopt_configured_dirs(runner: object) -> list[str]:
     return adopted
 
 
-def reset_for_tests() -> None:
-    global _queue, _runner, _ticker, _state_dir, _leader_fd, _review, _ledger, _credentials
-    global _inflight, _credentials_task, _bib_task, _bib_inflight, _deleted_materials
-    with _lock:
-        _deleted_materials = None
-        _bib_task = None
-        _bib_inflight = None
-        _queue = None
-        _runner = UnconfiguredRunner()
-        _ticker = None
-        _state_dir = None
-        _review = None
-        _ledger = None
-        _credentials = None
-        _inflight = None
-        _credentials_task = None
-        _stop.clear()
-        if _leader_fd is not None:
-            os.close(_leader_fd)
-            _leader_fd = None
-
-
 def try_become_leader(state_dir: Path) -> bool:
     """Take the non-blocking ticker lock; it is held for the process lifetime."""
     global _leader_fd
