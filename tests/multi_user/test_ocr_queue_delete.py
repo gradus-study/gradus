@@ -92,11 +92,11 @@ class FakePipeline:
 
 
 @pytest.fixture
-def env(mu_isolated_root, make_user, seed_user, monkeypatch):
+def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     state_dir = ocr_service.default_state_dir()
 
     accounts = {"admin": seed_user("admin", role="admin")}
@@ -170,7 +170,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
         staged=staged,
         pipeline=pipeline,
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
 
 
 async def request(env, user, method: str, path: str, **kwargs):

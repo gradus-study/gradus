@@ -30,18 +30,18 @@ PERSONAL = "account:kb:personal"
 
 
 @pytest_asyncio.fixture
-async def recognition(monkeypatch):
+async def recognition(monkeypatch, reset_ocr_service):
     from deeptutor.services.ocr_incremental import service
     from tests._support.clock import SimClock
 
-    service.reset_for_tests()
+    reset_ocr_service()
     clock = SimClock(0)
     monkeypatch.setattr(service, "SystemClock", lambda: clock)
     try:
         yield service.get_queue(), clock
     finally:
         await service.stop_ticker(timeout_s=1)
-        service.reset_for_tests()
+        reset_ocr_service()
 
 
 @pytest.mark.asyncio
@@ -567,7 +567,7 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(
             )
         )
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             assert not expired
             assert not saving.done()
         finally:

@@ -94,7 +94,7 @@ def test_concurrent_processes_lose_no_rows(tmp_path):
     assert len(q.list_files("kb")) == 16
 
 
-def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path):
+def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path, reset_ocr_service):
     (tmp_path / "state").mkdir()
     code = textwrap.dedent(
         """
@@ -114,13 +114,13 @@ def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path):
     )
     try:
         assert proc.stdout.readline().strip() == "held"
-        service.reset_for_tests()
+        reset_ocr_service()
         assert service.try_become_leader(tmp_path / "state") is False
     finally:
         proc.kill()
         proc.wait()
     assert service.try_become_leader(tmp_path / "state") is True
-    service.reset_for_tests()
+    reset_ocr_service()
 
 
 # -- rule 5/6/7: attempts, back-off, dispatch persistence ----------------------------
@@ -386,7 +386,7 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 # -- rule 4: ticker dispatches recovered rows without a new upload ---------------------
 
 
-def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
+def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path, reset_ocr_service):
     state = tmp_path / "state"
     q0 = IncrementalQueue(state, clock=SystemClock(), runner=_crash_runner(), window_s=0.1)
     fid = q0.enqueue("kb", pdf(tmp_path / "a.pdf", "a")).file_id
@@ -414,7 +414,7 @@ def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
     try:
         assert asyncio.run(drive()) is True
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert len(runner.calls) == 1
 
 

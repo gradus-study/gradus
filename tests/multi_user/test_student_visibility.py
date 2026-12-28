@@ -85,11 +85,11 @@ def set_flag(name: str, value: bool) -> None:
 
 
 @pytest.fixture
-def env(mu_isolated_root, make_user, seed_user, monkeypatch):
+def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     import deeptutor.api.routers.auth as auth_router
     from deeptutor.multi_user import paths as mu_paths
 
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
 
     accounts = {"admin": seed_user("admin", role="admin")}
     accounts["alice"] = seed_user("alice")
@@ -133,7 +133,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
         admin=admin,
         alice_id=accounts["alice"]["id"],
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
 
 
 async def request(env, user, method: str, path: str, **kwargs):

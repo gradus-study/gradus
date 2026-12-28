@@ -21,9 +21,6 @@ from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.session import get_session_store
 from deeptutor.services.workspace import get_content_workspace_service
-from tests.adapters.test_tm_mastery_adapter import (
-    _patch_event_bus,  # noqa: F401 - the real bus stays bound to the loop of one test
-)
 from tests.adapters.test_tm_source_attachment import world  # noqa: F401 - a fixture
 from tests.agents.chat.test_agent_loop import _collect_bus_events, _ScriptedChatClient
 from tests.capabilities.test_academic_agent import _call, _model, _say  # noqa: F401 - a fixture

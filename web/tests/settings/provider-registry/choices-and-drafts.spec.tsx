@@ -45,7 +45,8 @@ it("uses live service metadata while manual choices survive reprobes and credent
 it("preserves typed add model input when the catalog gains another model", async () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm&provider=llm%3Alegacy");
   await mountHarness("llm");
-  fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "custom-unsaved" } });
+  // The add panel named in the URL opens from an effect after the settings load.
+  fireEvent.change(await screen.findByLabelText("Model ID"), { target: { value: "custom-unsaved" } });
   registryTest.live.services.llm.profiles[0].models.push({ id: "arrived", name: "Arrived", model: "arrived" });
   await act(async () => {
     await registryTest.settingsState.reloadSettings();

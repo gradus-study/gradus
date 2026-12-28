@@ -70,7 +70,7 @@ def _inline_threads(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture()
-def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reset_ocr_service):
     engines_file = tmp_path / "ocr_engines.json"
     credentials_file = tmp_path / "ocr_credentials.json"
     secrets_file = tmp_path / "ocr_secrets.json"
@@ -86,7 +86,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         cred_router.OcrCredentialsRouter, "get_credential_registry", staticmethod(lambda: registry)
     )
     monkeypatch.setattr(service, "get_credential_registry", lambda: registry)
-    service.reset_for_tests()
+    reset_ocr_service()
     app = FastAPI()
     app.include_router(cred_router.router)
     app.include_router(engines_router.router)
@@ -98,7 +98,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         secrets_file=secrets_file,
         incremental_file=incremental_file,
     )
-    service.reset_for_tests()
+    reset_ocr_service()
 
 
 def _as_non_admin(monkeypatch: pytest.MonkeyPatch) -> None:

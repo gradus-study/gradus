@@ -9,7 +9,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -80,12 +79,10 @@ class _LoopbackJev:
         self,
         *,
         failure_statuses: tuple[int, ...] = (),
-        first_request_delay: float = 0.0,
         score_content: Callable[[str], float] | None = None,
     ) -> None:
         self.requests: list[dict[str, Any]] = []
         self.failure_statuses = failure_statuses
-        self.first_request_delay = first_request_delay
         self.score_content = score_content
         owner = self
 
@@ -98,8 +95,6 @@ class _LoopbackJev:
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 owner.requests.append(body)
                 request_number = len(owner.requests)
-                if owner.first_request_delay and request_number == 1:
-                    time.sleep(owner.first_request_delay)
                 if owner.score_content is not None:
                     status = 200
                     payload = {
@@ -840,7 +835,7 @@ def test_document_keys_restrict_final_sources(tmp_path: Path) -> None:
 def test_search_timeout_returns_structured_timeout(tmp_path: Path) -> None:
     class SlowExpander:
         async def expand(self, *args, **kwargs):
-            await asyncio.sleep(1.0)
+            await asyncio.Event().wait()
             return ExpandedQueries(["conformal"], "fallback")
 
     pipeline, _kb_dir, _raw = _build(tmp_path, ["complex.pdf"])
