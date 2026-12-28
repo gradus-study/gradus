@@ -86,14 +86,6 @@ class FakeSupervisor:
             await callback()
 
 
-class FakeEventBus:
-    async def start(self) -> None:
-        return None
-
-    async def stop(self) -> None:
-        return None
-
-
 class FakeMcpManager:
     async def shutdown(self) -> None:
         return None
@@ -114,10 +106,6 @@ def _patch_lifespan_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "deeptutor.modules.services.module_service_callbacks",
         lambda *_args, **_kwargs: [],
-    )
-    monkeypatch.setattr(
-        "deeptutor.events.event_bus.get_event_bus",
-        lambda: FakeEventBus(),
     )
     monkeypatch.setattr(
         "deeptutor.services.llm.get_llm_client",

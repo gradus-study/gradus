@@ -642,7 +642,7 @@ def test_daily_check_skips_ok_and_logs_needs_replacement_without_expiry(tmp_path
     assert len(messages) == 1 and "PADDLE_OCR_TOKEN" in messages[0]
 
 
-def test_ensure_ticker_refuses_while_stopped_work_is_in_flight():
+def test_ensure_ticker_refuses_while_stopped_work_is_in_flight(reset_ocr_service):
     import asyncio
     import concurrent.futures
 
@@ -661,12 +661,12 @@ def test_ensure_ticker_refuses_while_stopped_work_is_in_flight():
     try:
         stopped, ticker = asyncio.run(scenario())
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert stopped is True and ticker is None
     del concurrent
 
 
-def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
+def test_retries_run_while_batches_are_due(tmp_path, monkeypatch, reset_ocr_service):
     import asyncio
 
     from deeptutor.services.ocr_incremental import service
@@ -702,7 +702,7 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
     try:
         asyncio.run(drive())
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert calls, "retries must not be starved by due batches"
     assert service.RETRIES_EVERY_S == 60.0
 

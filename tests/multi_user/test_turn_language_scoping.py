@@ -172,10 +172,10 @@ async def test_authenticated_transport_resolves_saved_or_admission_language(
     payload = {"content": "请帮我制定学习计划", "language": "fr", "auto_route": False}
     try:
         if transport == "http":
-            from deeptutor.api.main import request_language_context
+            from deeptutor.api.main import RequestLanguageContextMiddleware
 
             app = FastAPI()
-            app.middleware("http")(request_language_context)
+            app.add_middleware(RequestLanguageContextMiddleware)
             app.include_router(
                 sessions.router, prefix="/api/sessions", dependencies=[Depends(auth.require_auth)]
             )

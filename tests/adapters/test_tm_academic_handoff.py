@@ -23,7 +23,6 @@ from deeptutor.services.llm.metrics import CallMeasurement
 from tests.adapters.test_tm_mastery_adapter import _context as _turn_context
 from tests.adapters.test_tm_mastery_adapter import (
     _orchestrator,
-    _patch_event_bus,  # noqa: F401
     _user,
 )
 from tests.agents.chat.test_agent_loop import _llm_chunk, _ScriptedChatClient

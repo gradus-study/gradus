@@ -902,28 +902,6 @@ async def _resolve_side_chat_context(
     return resolved
 
 
-def _extract_persist_user_message(config: dict[str, Any] | None) -> bool:
-    if not isinstance(config, dict):
-        return True
-    raw = config.pop("_persist_user_message", True)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() not in {"false", "0", "no"}
-    return bool(raw)
-
-
-def _extract_regenerate_flag(config: dict[str, Any] | None) -> bool:
-    if not isinstance(config, dict):
-        return False
-    raw = config.pop("_regenerate", False)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() in {"true", "1", "yes"}
-    return bool(raw)
-
-
 def format_followup_question_context(context: dict[str, Any], language: str = "en") -> str:
     options = context.get("options") or {}
     option_lines = []
@@ -1141,12 +1119,7 @@ SELECTION_TUTOR_MAX_CHARS = 12_000
 def extract_selection_tutor_context(
     config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """Remove and normalize context for the Little Tutor side thread.
-
-    Two scopes share the thread: ``selection`` tutors one passage the learner
-    selected, ``conversation`` is a side chat about the whole parent
-    conversation and needs only that parent.
-    """
+    """Remove and normalize the selected passage for a Little Tutor thread."""
     if not isinstance(config, dict):
         return None
     raw = config.pop("selection_tutor_context", None)
@@ -1157,22 +1130,6 @@ def extract_selection_tutor_context(
     source_message_id = _coerce_leaf_message_id(raw.get("source_message_id"))
     quoted_supplied = "quoted_message_id" in raw
     quoted_message_id = _coerce_quoted_message_id(raw.get("quoted_message_id"))
-
-    if str(raw.get("scope", "") or "").strip() == "conversation":
-        if not parent_session_id:
-            return None
-        conversation: dict[str, Any] = {
-            "scope": "conversation",
-            "selected_text": "",
-            "parent_session_id": parent_session_id,
-        }
-        # The tip of the branch the learner is looking at; edit branches they
-        # moved away from are not part of what they are asking about.
-        if source_message_id is not None:
-            conversation["source_message_id"] = source_message_id
-        if quoted_supplied:
-            conversation["quoted_message_id"] = quoted_message_id
-        return conversation
 
     selected_text = _clip_text(
         str(raw.get("selected_text", "") or "").strip(),

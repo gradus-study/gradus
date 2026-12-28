@@ -1264,10 +1264,6 @@ class TurnRequestPreparer:
             if overrides.get("mcp") is not None
             else preferences.get("mcp") or []
         )
-        from deeptutor.services.settings.interface_settings import get_turn_response_language
-
-        language = get_turn_response_language()
-
         config: dict[str, Any] = dict(overrides.get("config") or {})
         consultation_fields = {}
         snapshot_config = snapshot.get("config") or {}
@@ -1306,7 +1302,6 @@ class TurnRequestPreparer:
             "knowledge_bases": knowledge_bases,
             "skills": skills,
             "mcp": mcp,
-            "language": language,
             "history_references": list(
                 overrides.get("history_references")
                 if overrides.get("history_references") is not None

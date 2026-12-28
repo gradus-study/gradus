@@ -15,11 +15,9 @@ import logging
 from typing import Any, AsyncIterator
 import uuid
 
-from deeptutor.capabilities.protocol import AGENT_OUTPUT, EVENT_METADATA
 from deeptutor.core.capability_protocol import TurnCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
-from deeptutor.events.event_bus import Event, EventType, get_event_bus
 from deeptutor.runtime.registry.capability_registry import get_capability_registry
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
@@ -30,33 +28,10 @@ from deeptutor.services.public_errors import error_text
 logger = logging.getLogger(__name__)
 
 
-def completion_event_fields(context: UnifiedContext, cap_name: str) -> tuple[str, dict[str, Any]]:
-    """Build CAPABILITY_COMPLETE ``agent_output`` + metadata.
-
-    Capabilities publish through ``context.capability_output``. The two legacy
-    metadata keys remain readable for one major version.
-    ``capability``, ``session_id`` and ``turn_id`` always win so consumers can
-    rely on those keys.
-
-    Only that explicit sub-dict is forwarded, never ``context.metadata`` whole.
-    Only the explicit output dict is forwarded, never compatibility metadata.
-    """
-    meta = context.metadata or {}
-    agent_output = str(context.capability_output.agent_output or meta.get(AGENT_OUTPUT) or "")
-    published = context.capability_output.event_metadata or meta.get(EVENT_METADATA)
-    extras = dict(published) if isinstance(published, dict) else {}
-    return agent_output, {
-        **extras,
-        "capability": cap_name,
-        "session_id": context.session_id,
-        "turn_id": str(meta.get("turn_id") or ""),
-    }
-
-
 class ChatOrchestrator:
     """
     Routes a ``UnifiedContext`` to the correct capability, manages
-    the ``StreamBus`` lifecycle, and publishes completion events.
+    the ``StreamBus`` lifecycle.
     """
 
     def __init__(self, capability_registry=None) -> None:  # noqa: ANN001
@@ -262,25 +237,6 @@ class ChatOrchestrator:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
-
-        await self._publish_completion(context, cap_name)
-
-    async def _publish_completion(self, context: UnifiedContext, cap_name: str) -> None:
-        """Publish CAPABILITY_COMPLETE to the global EventBus."""
-        try:
-            bus = get_event_bus()
-            agent_output, metadata = completion_event_fields(context, cap_name)
-            await bus.publish(
-                Event(
-                    type=EventType.CAPABILITY_COMPLETE,
-                    task_id=str(context.metadata.get("turn_id") or context.session_id),
-                    user_input=context.user_message,
-                    agent_output=agent_output,
-                    metadata=metadata,
-                )
-            )
-        except Exception:
-            logger.debug("EventBus publish failed (may not be running)", exc_info=True)
 
     def list_tools(self) -> list[str]:
         return self._tool_registry.list_tools()

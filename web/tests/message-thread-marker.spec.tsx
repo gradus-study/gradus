@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -96,10 +97,14 @@ it("keeps the row when deletion fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(onDelete).toHaveBeenCalled());
+  // The confirmation closes once the rejected delete has been handled, which
+  // can commit after the call itself is observed.
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull(),
+  );
   expect(
     screen.getByRole("button", { name: "Open tutor thread: Thread a" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 });
 
 it("disables deletion while the thread is answering", () => {
