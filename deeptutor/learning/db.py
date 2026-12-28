@@ -419,38 +419,6 @@ class LearningDatabase:
             ("point_learning_records_v1", time.time()),
         )
 
-    #: Retired coordination receipts; nothing reads or writes them.
-    RETIRED_TABLES = ("turn_admissions",)
-
-    @classmethod
-    def retired_tables(cls, conn: sqlite3.Connection) -> tuple[str, ...]:
-        """Retired tables still present in this database."""
-        present = {
-            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
-        return tuple(name for name in cls.RETIRED_TABLES if name in present)
-
-    @classmethod
-    def drop_retired_tables(cls, conn: sqlite3.Connection) -> int:
-        """Drop the retired tables inside the caller's transaction; returns how many went."""
-        dropped = cls.retired_tables(conn)
-        for name in dropped:
-            conn.execute(f'DROP TABLE "{name}"')  # nosec B608 - fixed internal table names
-        return len(dropped)
-
-    @staticmethod
-    def migration_applied(conn: sqlite3.Connection, name: str) -> bool:
-        table = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mastery_schema_migrations'"
-        ).fetchone()
-        return (
-            table is not None
-            and conn.execute(
-                "SELECT 1 FROM mastery_schema_migrations WHERE name=?", (name,)
-            ).fetchone()
-            is not None
-        )
-
     @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
         """Bring an existing database onto the one-path-per-conversation rule.
@@ -744,10 +712,6 @@ class CourseSchema:
 
     IDENTITY_MIGRATION = "tm_course_identity_v1"
     BOOKREF_PIN_MIGRATION = "tm_course_bookref_pin_v1"
-    #: Completion of the pin pass itself, recorded by the offline academic-tables migration after it ran
-    #: over the session database of the same user data directory. Kept apart from the migration
-    #: marker, which the frozen gates g13/g16 expect after initialization alone.
-    BOOKREF_PIN_PASS = "tm_course_bookref_pin_v1_pass"
     TABLES = (
         "tm_courses",
         "tm_course_aliases",
@@ -898,7 +862,7 @@ class CourseSchema:
         conn.executescript(cls.DDL)
         now = time.time()
         cls.record(conn, cls.IDENTITY_MIGRATION, now)
-        # The pin pass itself is tracked by BOOKREF_PIN_PASS (the academic-tables migration script).
+        # Gates g13 and g16 expect this marker right after initialization.
         cls.record(conn, cls.BOOKREF_PIN_MIGRATION, now)
 
     @classmethod
