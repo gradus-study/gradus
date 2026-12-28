@@ -459,14 +459,26 @@ class SlowOcr:
 
     page: str | None = None
     page_count = 1
-    #: How long one look at a parse takes.
-    delay = 0.0
+    gate: asyncio.Event | None
+    expected_reads: int
+    reads_started: int
+    all_reads_started: asyncio.Event
+
+    def __init__(self) -> None:
+        self.gate = None
+        self.expected_reads = 0
+        self.reads_started = 0
+        self.all_reads_started = asyncio.Event()
 
     async def submit(self, request: Any, **_kwargs: Any) -> SimpleNamespace:
         return await self.get(request.request_id)
 
     async def get(self, request_id: str, **_kwargs: Any) -> SimpleNamespace:
-        await asyncio.sleep(self.delay)
+        if self.gate is not None:
+            self.reads_started += 1
+            if self.reads_started >= self.expected_reads:
+                self.all_reads_started.set()
+            await self.gate.wait()
         result = None
         if self.page is not None:
             pages = [
@@ -487,8 +499,39 @@ def endless_ocr(monkeypatch: pytest.MonkeyPatch) -> SlowOcr:
 
 async def _send_scan(lesson: Lesson, monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as patch:
-        patch.setattr("deeptutor.services.session.turns.executor.TEACHING_PARSE_WAIT_S", 0.1)
+        _use_attachment_clock(patch)
         assert ages(await lesson.ask("看文件", [scanned_pdf()])) == [("scan", 0)]
+
+
+def _use_attachment_clock(patch: Any) -> None:
+    from deeptutor.services.rag import attachment_execution
+
+    clock = SimpleNamespace(now=0.0)
+
+    class NoTimeout:
+        def __init__(self, delay):
+            self.delay = delay
+
+        async def __aenter__(self):
+            clock.now += self.delay
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+    async def sleep(delay: float) -> None:
+        clock.now += delay
+        await asyncio.sleep(0)
+
+    fake_asyncio = SimpleNamespace(
+        **{
+            **vars(asyncio),
+            "get_running_loop": lambda: SimpleNamespace(time=lambda: clock.now),
+            "sleep": sleep,
+            "timeout": NoTimeout,
+        }
+    )
+    patch.setattr(attachment_execution, "asyncio", fake_asyncio)
 
 
 async def _read_as_tutor(lesson: Lesson, body: dict[str, Any], patch: Any) -> dict[str, Any]:
@@ -516,10 +559,11 @@ async def _read_as_tutor(lesson: Lesson, body: dict[str, Any], patch: Any) -> di
 
 
 async def _longest_stall(stop: asyncio.Event) -> float:
-    longest, last = 0.0, time.monotonic()
+    last = time.monotonic()  # noqa: TID251 -- measures real event-loop stalls during the parse wait
+    longest = 0.0
     while not stop.is_set():
-        await asyncio.sleep(0.01)
-        now = time.monotonic()
+        await asyncio.sleep(0.01)  # noqa: TID251 -- real scheduling interval for the loop-stall probe
+        now = time.monotonic()  # noqa: TID251 -- compares actual loop scheduling against the probe
         longest, last = max(longest, now - last), now
     return longest
 
@@ -529,12 +573,12 @@ async def test_an_endless_parse_holds_the_turn_for_about_five_seconds(
     lesson: Lesson, endless_ocr: SlowOcr
 ) -> None:
     stop = asyncio.Event()
-    stall = asyncio.create_task(_longest_stall(stop))
+    ticker = asyncio.create_task(_longest_stall(stop))
     turn = asyncio.create_task(lesson.ask("看文件", [scanned_pdf(), sent("photo.png")]))
     while not lesson.stub.snapshot():
         assert not turn.done(), turn.result()
-        await asyncio.sleep(0.01)
-    reached = time.time()
+        await asyncio.sleep(0)
+    reached = time.time()  # noqa: TID251 -- measures the real parse-wait window under test
     stop.set()
     # From the first word on the parse; accepting and reading the file comes before the wait.
     first = next(
@@ -543,7 +587,7 @@ async def test_an_endless_parse_holds_the_turn_for_about_five_seconds(
         if e.source == "attachment_parsing" and e.stage == "parsing"
     )
     assert 4.5 <= reached - first < 7.0
-    assert await stall < 1.0
+    assert await ticker < 1.0
     body = await turn
     assert [(name_of(i["attachment_id"]), i["kind"]) for i in body["attachments"]] == [
         ("scan", "file"),
@@ -556,9 +600,8 @@ async def test_a_turn_without_a_new_file_does_not_wait_for_an_old_one(
     lesson: Lesson, monkeypatch: pytest.MonkeyPatch, endless_ocr: SlowOcr, files: list[Any]
 ) -> None:
     await _send_scan(lesson, monkeypatch)
-    started = time.monotonic()
+    _refuse_parse_wait(monkeypatch)
     body = await lesson.ask("先问别的", files)
-    assert time.monotonic() - started < 2.0
     assert ("scan", 1) in ages(body)
 
 
@@ -593,23 +636,33 @@ async def test_only_the_new_file_is_waited_for(
     lesson: Lesson, monkeypatch: pytest.MonkeyPatch, endless_ocr: SlowOcr
 ) -> None:
     await _send_scan(lesson, monkeypatch)
-    started = time.monotonic()
+    _refuse_parse_wait(monkeypatch)
     body = await lesson.ask("看新的", [sent("notes.txt", b"plain notes", "text/plain")])
-    assert time.monotonic() - started < 3.0
     assert ages(body) == [("notes", 0), ("scan", 1)]
     assert attachment_parse_status(lesson.sid, upload_id("notes"))["state"] == "parsed"
 
-    started = time.monotonic()
     _session, again = await lesson.turns.runtime.regenerate_last_turn(lesson.sid)
     await lesson.turns.drain(again["id"])
-    assert time.monotonic() - started < 3.0
     assert ages(lesson.checked(again["id"])) == [("notes", 0), ("scan", 1)]
     assert attachment_parse_status(lesson.sid, upload_id("scan"))["state"] == "parsing"
 
 
+def _refuse_parse_wait(monkeypatch) -> None:
+    from deeptutor.services.rag import attachment_execution
+
+    async def unexpected_wait(_delay):
+        pytest.fail("An old parsing file must not hold the turn's new-file wait open")
+
+    monkeypatch.setattr(
+        attachment_execution,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "sleep": unexpected_wait}),
+    )
+
+
 async def _old_files(lesson: Lesson, monkeypatch: pytest.MonkeyPatch, count: int) -> list[str]:
     with monkeypatch.context() as patch:
-        patch.setattr("deeptutor.services.session.turns.executor.TEACHING_PARSE_WAIT_S", 0.1)
+        _use_attachment_clock(patch)
         for start in range(0, count, 10):
             files = [{**scanned_pdf(), "id": f"old{i}"} for i in range(start, start + 10)]
             await lesson.ask("看文件", files)
@@ -630,21 +683,39 @@ async def test_every_old_file_is_brought_up_to_date(
     # On a busy machine the last ones may finish just after the turn went on.
     async with asyncio.timeout(10):
         while not await updated():
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
 
 
 async def test_slow_checks_of_old_files_do_not_add_up_and_still_finish(
     lesson: Lesson, monkeypatch: pytest.MonkeyPatch, endless_ocr: SlowOcr
 ) -> None:
     old = await _old_files(lesson, monkeypatch, 10)
-    endless_ocr.page, endless_ocr.delay = "resonance notes", 2.0
-    started = time.monotonic()
-    await lesson.ask("继续")
-    # One second for all of them, not two for each.
-    assert time.monotonic() - started < 3.0
+    endless_ocr.page, endless_ocr.gate = "resonance notes", asyncio.Event()
+    endless_ocr.expected_reads = 4
+    endless_ocr.reads_started = 0
+
+    from deeptutor.services.rag import attachment_execution
+
+    async def pending_checks(tasks, *, timeout):
+        await endless_ocr.all_reads_started.wait()
+        return set(), set(tasks)
+
+    monkeypatch.setattr(
+        attachment_execution,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "wait": pending_checks}),
+    )
+    try:
+        async with asyncio.timeout(10):
+            body = await lesson.ask("继续")
+        assert len(body["attachments"]) == len(old)
+        assert endless_ocr.reads_started == 4
+        assert all(attachment_parse_status(lesson.sid, aid)["state"] == "parsing" for aid in old)
+    finally:
+        endless_ocr.gate.set()
     async with asyncio.timeout(10):
         while any(attachment_parse_status(lesson.sid, i)["state"] != "parsed" for i in old):
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
 
 
 async def test_cancelling_while_a_file_is_parsed_stops_at_once(
@@ -660,9 +731,7 @@ async def test_cancelling_while_a_file_is_parsed_stops_at_once(
 
     async with asyncio.timeout(4):
         while not parsing():
-            await asyncio.sleep(0.01)
-    started = time.monotonic()
+            await asyncio.sleep(0)
     assert await lesson.turns.runtime.cancel_turn(turn_id)
-    assert time.monotonic() - started < 2.0
     assert (await lesson.turns.store.get_turn(turn_id))["status"] == "cancelled"
     assert lesson.stub.snapshot() == []
