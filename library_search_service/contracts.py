@@ -151,8 +151,137 @@ class PageRange(ContractModel):
         return self
 
 
+SearchWeight = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+RecallCount = Annotated[StrictInt, Field(ge=1, le=100)]
+CandidateCap = Annotated[StrictInt, Field(ge=1, le=300)]
+
+
+class KeywordQuery(ContractModel):
+    """One backend-written full-text/BM25 recall list, in fusion order."""
+
+    query: StrictStr = Field(min_length=1, max_length=8000, description="Keyword search text.")
+    lane: StrictStr = Field(
+        min_length=1,
+        max_length=128,
+        description="Opaque backend label for a language lane or concept round; no service policy.",
+    )
+    weight: SearchWeight = Field(
+        default=1.0,
+        description="Finite positive RRF vote multiplier, weight/(60+rank); today every list uses 1.",
+    )
+    recall_count: RecallCount = Field(
+        default=100, description="Per-query AND-first, OR-fill BM25 top-k, before row exclusions."
+    )
+    document_keys: list[StrictStr] | None = Field(
+        default=None,
+        max_length=100,
+        description="Query-specific document scope intersected with the request allow-list; null inherits it, empty recalls nothing.",
+    )
+    document_weights: dict[StrictStr, SearchWeight] = Field(
+        default_factory=dict,
+        max_length=100,
+        description="Per-document BM25 multipliers applied before this query's top-k cut; omitted keys use 1, not a document filter.",
+    )
+
+
+class DisciplineBackfill(ContractModel):
+    """Optional wide recall after the in-scope keyword pool has been fused."""
+
+    minimum_candidates: Annotated[StrictInt, Field(ge=1, le=1000)] = Field(
+        default=100,
+        description="Run only below this in-scope pool size; select at most the deficit before exclusions.",
+    )
+    queries: list[KeywordQuery] = Field(
+        min_length=1,
+        description="Wide queries in backend execution order, with their original document weights; query scopes are normally null.",
+    )
+    ordering: Literal["phase_normalized"] = Field(
+        default="phase_normalized",
+        description="Normalize BM25 within each query with AND above OR, sort by descending normalized score, zero-based rank, row key, query text; deduplicate before filling the deficit.",
+    )
+
+
+class SearchPlan(ContractModel):
+    """Backend-owned recall inputs for one merged pool and one final ranking stage."""
+
+    question: StrictStr = Field(
+        min_length=1,
+        max_length=8000,
+        description="Original question, embedded once for dense recall and used unchanged for the single final rerank stage.",
+    )
+    keyword_queries: list[KeywordQuery] = Field(
+        min_length=1,
+        description="Ordered recall lists, including repeated queries when they cast separate votes; the service never writes queries.",
+    )
+    vector_recall_count: RecallCount = Field(
+        default=100,
+        description="One dense top-k on the original question across eligible documents; vector-disabled documents never participate.",
+    )
+    vector_mode: Literal["eligible_documents", "disabled"] = Field(
+        default="eligible_documents",
+        description="Whether this plan performs the one dense recall; own-library plans set disabled because their documents have vectors disabled.",
+    )
+    reserved_chunk_ids: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Ordered locator hits already selected by the backend's position/figure reservation; retained through the keyword candidate cut unless excluded.",
+    )
+    in_scope_document_keys: list[StrictStr] | None = Field(
+        default=None,
+        max_length=100,
+        description="Final discipline scope for backfill and dense-hit marking; null means no discipline preference.",
+    )
+    backfill: DisciplineBackfill | None = Field(
+        default=None,
+        description="Optional discipline backfill appended after primary keyword fusion; outside-scope rows always follow in-scope rows at the rerank cut and final sort.",
+    )
+    keyword_candidate_cap: RecallCount = Field(
+        default=100, description="Primary keyword RRF cut before appending discipline backfill."
+    )
+    fusion_candidate_cap: Annotated[StrictInt, Field(ge=1, le=200)] = Field(
+        default=200,
+        description="Keyword/dense RRF cut before stable discipline ordering and dedup.",
+    )
+    candidate_cap: CandidateCap = Field(
+        default=50,
+        description="Final candidate cap before the one rerank stage; today 50 for hybrid, up to 300 for keyword_groups (transport may batch).",
+    )
+    secondary_document_keys: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Documents whose rerank scores are weighted for ordering.",
+    )
+    secondary_weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description="Multiply secondary-document scores only for ordering within each discipline layer; return the original match_score.",
+    )
+    merge_mode: Literal["hybrid", "keyword_groups"] = Field(
+        default="hybrid",
+        description="hybrid uses keyword/dense RRF and same-document/page text dedup; keyword_groups uses library-major keyword RRF, groups equal text across files and expands copies after ranking, without dense recall.",
+    )
+    keyword_group_cap: RecallCount = Field(
+        default=20,
+        description="For keyword_groups only: maximum distinct keyword text groups before adding other-language groups.",
+    )
+    additional_chunk_ids: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=300,
+        description="For keyword_groups only: backend-selected other-language passages in read order; append unmatched normalized-text groups up to candidate_cap, and drop unscored groups with no keyword match.",
+    )
+
+
+class ExcludedPageRange(PageRange):
+    """A closed physical page interval excluded for one document."""
+
+    page_index_start: StrictInt = Field(ge=0, description="Inclusive excluded physical page start.")
+    page_index_end: StrictInt = Field(ge=0, description="Inclusive excluded physical page end.")
+
+
 class SearchRequest(PageRange):
-    """Search one or more explicitly named libraries and return ranked passages."""
+    """Execute one backend search plan over explicitly authorized libraries."""
 
     schema_version: Literal["lib.search.v1"] = Field(
         default="lib.search.v1",
@@ -163,7 +292,7 @@ class SearchRequest(PageRange):
         max_length=50,
         description="Opaque library identifiers selected and authorized by the backend.",
     )
-    query: StrictStr = Field(min_length=1, max_length=8000, description="Search text.")
+    plan: SearchPlan = Field(description="Complete recall, merge and final ranking plan.")
     document_keys: list[StrictStr] = Field(
         default_factory=list,
         max_length=100,
@@ -173,6 +302,30 @@ class SearchRequest(PageRange):
         default_factory=list,
         max_length=500,
         description="Passage identifiers excluded from results.",
+    )
+    exclude_document_keys: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Hard document exclusions applied to every recall source.",
+    )
+    required_document_keys: list[StrictStr] | None = Field(
+        default=None,
+        max_length=100,
+        description="Additional hard row-scope allow-list; null imposes no extra restriction, empty excludes every row.",
+    )
+    page_document_key: StrictStr | None = Field(
+        default=None,
+        description="When present, page bounds accept only this document; unknown page mappings are outside any bounded range.",
+    )
+    exclude_pages: dict[StrictStr, list[ExcludedPageRange]] = Field(
+        default_factory=dict,
+        max_length=100,
+        description="Per-document physical page exclusions; unknown page mappings in those documents are excluded too.",
+    )
+    exclude_content_hashes: list[StrictStr] = Field(
+        default_factory=list,
+        max_length=500,
+        description="Backend-provided SHA-1 hashes of NFKC, whitespace-free, case-folded held text, including held passages outside the searched libraries; exclude their copies too.",
     )
     limit: Annotated[StrictInt, Field(ge=1, le=100)] = Field(
         description="Maximum number of ranked passages."
