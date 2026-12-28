@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the voice (TTS/STT) service layer.
 
 Covers Markdown cleaning, the OpenAI-compatible adapters' wire shape, the
@@ -770,24 +771,30 @@ def test_invalid_speech_timeouts_are_rejected(value) -> None:
 
 
 @pytest.mark.asyncio
-async def test_synthesis_deadline_cancels_an_active_stream() -> None:
+async def test_synthesis_deadline_cancels_an_active_stream(monkeypatch) -> None:
     """The whole synthesis is bounded even if audio chunks keep arriving."""
+    from tests._support.timing import HeldAsyncioTimers
+
+    config = TTSConfig(model="test")
+    timers = HeldAsyncioTimers(monkeypatch, config.request_timeout)
+    started = asyncio.Event()
 
     class SlowAdapter:
         cancelled = False
 
         async def synthesize(self, text, config):
             try:
-                while True:
-                    await asyncio.sleep(0.005)
+                started.set()
+                await asyncio.Event().wait()
             finally:
                 self.cancelled = True
 
     adapter = SlowAdapter()
+    pending = asyncio.create_task(synthesize_with_timeout(adapter, "Hello", config))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    timers.fire(await timers.next())
     with pytest.raises(VoiceProviderTimeout, match="Request timeout"):
-        await synthesize_with_timeout(
-            adapter, "Hello", TTSConfig(model="test", request_timeout=0.02)
-        )
+        await asyncio.wait_for(pending, timeout=5)
     assert adapter.cancelled
 
 
