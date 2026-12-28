@@ -8361,10 +8361,15 @@ export interface components {
     };
     /** CourseBook */
     readonly CourseBook: {
+      /** Available */
+      readonly available?: boolean | null;
       /** Document Key */
       readonly document_key: string;
       /** Kb Name */
       readonly kb_name?: string | null;
+      /** Unavailable Reason */
+      readonly unavailable_reason?:
+        ("revoked" | "deleted" | "unresolved") | null;
       /**
        * Unresolved
        * @default false

@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
-import uuid
 
 import pytest
 
@@ -23,7 +24,9 @@ async def test_four_workers_complete_one_thousand_turns_without_conflicts(tmp_pa
     if not redis_url:
         pytest.skip("DEEPTUTOR_TEST_REDIS_URL is not configured")
 
-    prefix = f"deeptutor-stress-{uuid.uuid4().hex}"
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    suffix = hashlib.sha256(f"{os.getpid()}-{worker}".encode()).hexdigest()[:16]
+    prefix = f"deeptutor-stress-{suffix}"
     coordinators = [
         RedisCoordinator(
             redis_url,

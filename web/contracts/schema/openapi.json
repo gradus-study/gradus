@@ -2563,6 +2563,17 @@
       },
       "CourseBook": {
         "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
           "document_key": {
             "title": "Document Key",
             "type": "string"
@@ -2577,6 +2588,22 @@
               }
             ],
             "title": "Kb Name"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "deleted",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           },
           "unresolved": {
             "default": false,

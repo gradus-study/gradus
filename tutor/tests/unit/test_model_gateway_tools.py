@@ -216,9 +216,10 @@ def test_chat_tools_preserves_calls_and_tool_result_messages():
     asyncio.run(run())
 
 
-def test_mixed_text_stream_delivers_pending_function_call_after_text_done(monkeypatch):
-    monkeypatch.setattr("tm.infra.model_gateway._STREAM_USAGE_GRACE_SECONDS", 0.01)
+def test_mixed_text_stream_delivers_pending_function_call_after_text_done():
     seen = []
+    waiting = asyncio.Event()
+    release = asyncio.Event()
     message = {"type": "message", "id": "msg", "role": "assistant",
                "content": [{"type": "output_text", "text": "Checking."}]}
 
@@ -233,7 +234,8 @@ def test_mixed_text_stream_delivers_pending_function_call_after_text_done(monkey
             yield sse({"type": "response.output_item.added", "output_index": 1,
                        "item": {**item(0), "arguments": ""}})
             yield sse({"type": "response.output_item.done", "output_index": 0, "item": message})
-            await asyncio.sleep(0.03)
+            waiting.set()
+            await release.wait()
             assert seen == []
             yield sse({"type": "response.function_call_arguments.done", "item_id": "fc0",
                        "arguments": item(0)["arguments"]})
@@ -248,9 +250,29 @@ def test_mixed_text_stream_delivers_pending_function_call_after_text_done(monkey
     stream = Stream()
     gateway = ModelGateway(transport=httpx2.MockTransport(lambda request: httpx2.Response(
         200, headers={"content-type": "text/event-stream"}, stream=stream)))
-    reply, error = asyncio.run(gateway.responses_tools(
-        "http://stub/v1", "key", "m", [], 100, 0.2, 5, instructions="static", tools=[],
-        on_tool_call=seen.append))
+    async def run():
+        task = asyncio.create_task(
+            gateway.responses_tools(
+                "http://stub/v1",
+                "key",
+                "m",
+                [],
+                100,
+                0.2,
+                5,
+                instructions="static",
+                tools=[],
+                on_tool_call=seen.append,
+            )
+        )
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            assert seen == []
+        finally:
+            release.set()
+        return await task
+
+    reply, error = asyncio.run(run())
     assert error is None
     assert reply["output"] == [message, item(0)]
     assert reply["tool_calls"] == seen and len(seen) == 1
