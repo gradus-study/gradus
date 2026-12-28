@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import threading
 from typing import Any
@@ -66,3 +67,6 @@ async def only_one_catalog_worker() -> None:
         return sum(thread.name == "book-catalog-worker" for thread in threading.enumerate())
 
     await eventually(lambda: workers() == 1)
+    # The worker schedules its loop callback before exiting; yielding lets that
+    # already-enqueued callback run before callers inspect the handed-off result.
+    await asyncio.sleep(0)

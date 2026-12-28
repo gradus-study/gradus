@@ -12,7 +12,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from types import SimpleNamespace
 import zipfile
 
 import pytest
@@ -24,6 +26,7 @@ from deeptutor.services.practice import importing
 from deeptutor.utils import document_extractor as de
 from deeptutor.utils import pdf_backend, process_limits
 from deeptutor.utils.pdf_backend import _pool
+from tests._support.timing import HANG_GUARD_S, eventually
 from tests.attachments import stored
 
 needs_posix = pytest.mark.skipif(os.name != "posix", reason="memory limits need POSIX")
@@ -340,8 +343,10 @@ async def test_cancelling_or_timing_out_also_stops_processes_the_reader_started(
     )
     await started("3131.5")
     call.cancel()
+    # The guard is shorter than the 45 s conversion limit: a stop that only lands at that limit fails here.
     with pytest.raises(asyncio.CancelledError):
-        await call
+        async with asyncio.timeout(HANG_GUARD_S):
+            await call
     assert running("3131.5") == []
 
     with pytest.raises(iw.IsolatedWorkerTimeout):
@@ -434,23 +439,42 @@ async def test_office_conversion_checks_archives_shares_slots_and_stops(
     with pytest.raises(office_preview.OfficePreviewInvalid, match="unusual way"):
         await render(workbook(a__xml=bytes(2 * MB)), "a.xlsx", tmp_path / "cache")
 
-    held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
+    slots = iw._WORKER_SLOTS
+    waiting = threading.Event()
+
+    class ObservedSlots:
+        def acquire(self, blocking: bool = True) -> bool:
+            acquired = slots.acquire(blocking=blocking)
+            if not acquired:
+                waiting.set()
+            return acquired
+
+        def release(self) -> None:
+            slots.release()
+
+        @property
+        def _value(self) -> int:
+            return slots._value
+
+    observed = ObservedSlots()
+    monkeypatch.setattr(iw, "_WORKER_SLOTS", observed)
+    held = [observed.acquire(blocking=False) for _ in range(2)]
     try:
         call = asyncio.create_task(render(OLD_SLIDES, "a.ppt", tmp_path / "cache"))
-        await asyncio.sleep(0.2)  # noqa: TID251 -- verifies work is held before releasing the slots
+        assert await asyncio.to_thread(waiting.wait, HANG_GUARD_S)
         assert running("3434.5") == []
     finally:
         for taken in held:
             if taken:
-                iw._WORKER_SLOTS.release()
+                observed.release()
     async with asyncio.timeout(20):
         while not running("3434.5"):
             await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess readiness has no event source
     call.cancel()
-    cancelled = time.perf_counter()
+    # The guard is shorter than the 45 s conversion limit: a stop that only lands at that limit fails here.
     with pytest.raises(asyncio.CancelledError):
-        await call
-    assert time.perf_counter() - cancelled < 10  # not only at the 45 s conversion limit
+        async with asyncio.timeout(HANG_GUARD_S):
+            await call
     assert running("3434.5") == []
     assert iw._WORKER_SLOTS._value == iw.MAX_CONCURRENT_ISOLATED_WORKERS
 
@@ -532,15 +556,53 @@ async def test_a_file_that_never_got_its_turn_is_not_called_slow(no_free_reader)
 
 
 @pytest.mark.asyncio
-async def test_queueing_counts_as_the_reason_only_when_it_took_most_of_the_time() -> None:
-    held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
-    call = asyncio.create_task(iw.run_in_isolated_process("time:sleep", 30, timeout=30, wait=1.0))
-    await asyncio.sleep(0.8)  # noqa: TID251 -- measures the real queueing boundary before release
-    for taken in held:
-        if taken:
-            iw._WORKER_SLOTS.release()
-    with pytest.raises(iw.IsolatedWorkerBusy):
-        await call
+async def test_queueing_counts_as_the_reason_only_when_it_took_most_of_the_time(monkeypatch) -> None:
+    class FakeTime:
+        now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+    class ObservedSlots:
+        def __init__(self, slots) -> None:
+            self.slots = slots
+            self.waiting = threading.Event()
+
+        def acquire(self, blocking: bool = True) -> bool:
+            acquired = self.slots.acquire(blocking=blocking)
+            if not acquired:
+                self.waiting.set()
+            return acquired
+
+        def release(self) -> None:
+            self.slots.release()
+
+    clock = FakeTime()
+    monkeypatch.setattr(iw, "time", SimpleNamespace(monotonic=clock.monotonic))
+
+    async def queued_call(queued: float) -> type[BaseException]:
+        slots = ObservedSlots(iw._WORKER_SLOTS)
+        monkeypatch.setattr(iw, "_WORKER_SLOTS", slots)
+        held = [slots.acquire(blocking=False) for _ in range(2)]
+        call = asyncio.create_task(
+            iw.run_in_isolated_process("time:sleep", 30, timeout=30, wait=1.0)
+        )
+        assert await asyncio.to_thread(slots.waiting.wait, HANG_GUARD_S)
+        clock.now = queued
+        for taken in held:
+            if taken:
+                slots.release()
+        try:
+            await call
+        except iw.IsolatedWorkerTimeout as exc:
+            return type(exc)
+        raise AssertionError("the long-running child should hit the remaining deadline")
+
+    assert await queued_call(0.49) is iw.IsolatedWorkerTimeout
+    clock.now = 0.0
+    assert await queued_call(0.5) is iw.IsolatedWorkerTimeout
+    clock.now = 0.0
+    assert await queued_call(0.51) is iw.IsolatedWorkerBusy
     with pytest.raises(iw.IsolatedWorkerTimeout) as slow:
         await iw.run_in_isolated_process("time:sleep", 30, timeout=0.5, wait=0.5)
     assert not isinstance(slow.value, iw.IsolatedWorkerBusy)
@@ -700,8 +762,7 @@ async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypat
         assert left.exists()
         os.utime(left, (0, 0))  # The minute that makes it old enough has passed.
         async with asyncio.timeout(10):
-            while left.exists():
-                await asyncio.sleep(0.05)  # noqa: TID251 -- real cleanup worker has no event source
+            await eventually(lambda: not left.exists())
     # Stopping the service does not wait for the second cleanup.
     monkeypatch.setattr(iw, "_SECOND_CLEANUP_SECONDS", 60)
     async with api_main.lifespan(FastAPI()):
