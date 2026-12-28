@@ -129,14 +129,14 @@ def write_queue(state_dir: Path, keys: dict[str, str], rows: list[dict]) -> None
 
 
 @pytest.fixture
-def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
+def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import (
         admin_kb_manager,
         current_kb_base_dir,
     )
 
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     state_dir = ocr_service.default_state_dir()
 
     accounts = {"admin": seed_user("admin", role="admin")}
@@ -296,7 +296,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
         root=admin_root,
         tmp=Path(mu_isolated_root),
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
 
 
 async def get(catalog, user, **params):
@@ -540,7 +540,9 @@ async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
 
 
 @pytest.mark.asyncio
-async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(catalog) -> None:
+async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(
+    catalog, reset_ocr_service
+) -> None:
     raw = catalog.root / "shared-x" / "raw"
     copies = ["again.pdf", "folder/again.pdf", "folder/deep/other.pdf", "zoo.pdf"]
     for name in copies:
@@ -579,7 +581,7 @@ async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(c
             for i, sha, n, st, at in rows
         ],
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     listed = await assert_same_rows(catalog, catalog.admin)
     # One upload belongs to one file, the first the listing meets.
     states = {name: listed[name]["ocr"]["state"] for name in copies}
@@ -629,7 +631,9 @@ async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None
 
 
 @pytest.mark.asyncio
-async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(catalog) -> None:
+async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(
+    catalog, reset_ocr_service
+) -> None:
     uploads = {"x/a.pdf": (SHA_QUEUED, 1.0), "y/a.pdf": (SHA_PRIVATE, 5.0)}
     write_queue(
         catalog.state_dir,
@@ -646,7 +650,7 @@ async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(ca
             for key, (sha, at) in uploads.items()
         ],
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     for key, (sha, _at) in uploads.items():
         reply = await presence(catalog, catalog.admin, kb="admin:kb:shared-x", document_key=key)
         assert reply.json()["book"]["sha256"] == sha

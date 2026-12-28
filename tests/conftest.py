@@ -27,6 +27,7 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
+from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 
 #: Operator overrides that runtime settings read from the process environment, the
 #: tm-service connection, and provider keys, whose presence turns on outside calls
