@@ -7,7 +7,6 @@ import json
 
 import pytest
 
-from deeptutor.access.knowledge import current_kb_manager
 from deeptutor.services.persona import get_persona_service
 from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor
 
@@ -110,48 +109,6 @@ async def test_a_persona_lasts_until_the_learner_returns_to_the_default(chat) ->
 
 def _system(request) -> str:
     return json.dumps(request["messages"][0]["content"])
-
-
-@pytest.fixture
-def paul(tmp_path, monkeypatch) -> None:
-    """An agent connected as "paul". Its command-line program is replaced by a script."""
-    said = {"type": "item.completed", "item": {"type": "agent_message", "text": "Paul here"}}
-    program = tmp_path / "bin" / "codex"
-    program.parent.mkdir()
-    program.write_text(f"#!/bin/sh\necho '{json.dumps(said)}'\n")
-    program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(program.parent), prepend=":")
-    current_kb_manager().register_subagent_connection("paul", "codex")
-
-
-async def _answers(chat, session_id: str) -> list[str]:
-    rows = (await chat.saved(session_id))["messages"]
-    return [row["content"] for row in rows if row["role"] == "assistant"]
-
-
-@pytest.mark.usefixtures("paul")
-async def test_a_conversation_handed_to_an_agent_is_kept_until_it_is_handed_back(chat) -> None:
-    """The page restates who answers with every message; a message without it is for the tutor."""
-    handed = await chat.ask(answer_by="subagent:paul")
-    assert (await chat.saved(handed.session_id))["preferences"]["answer_by"] == "subagent:paul"
-    assert (await chat.snapshot(handed))["answerBy"] == "subagent:paul"
-    assert chat.model.requests == []
-
-    back = await chat.ask(session_id=handed.session_id)
-
-    assert (await chat.saved(handed.session_id))["preferences"]["answer_by"] == ""
-    assert "answerBy" not in await chat.snapshot(back)
-    assert await _answers(chat, handed.session_id) == ["Paul here", "ok"]
-
-
-@pytest.mark.usefixtures("paul")
-async def test_a_new_answer_comes_from_whoever_gave_the_old_one(chat) -> None:
-    turn = await chat.ask(answer_by="subagent:paul")
-
-    await chat.regenerate(turn)
-
-    assert await _answers(chat, turn.session_id) == ["Paul here"]
-    assert chat.model.requests == []
 
 
 @pytest.mark.parametrize(

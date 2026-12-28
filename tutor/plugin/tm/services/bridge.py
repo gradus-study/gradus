@@ -445,6 +445,9 @@ class BridgeOutcome:
 #: What the planner reads when a search looked at no file of the conversation, and why where that is known.
 ALL_GIVEN_WHOLE = "The files sent in this conversation are not searched: each is short enough to be given to you whole."
 NO_FILE_SEARCHED = "None of the files sent in this conversation was searched."
+SHARED_MATERIALS_UNREADABLE = (
+    "Shared materials could not be read right now; the student's own materials were still searched."
+)
 
 #: Notes that change what a planner may conclude from a search, and the sentence it reads for each.
 #: One sentence stands for one limit, so it has to stay true when searches are merged. Every other
@@ -478,6 +481,8 @@ _SEARCH_LIMITS = tuple((re.compile(pattern), text) for pattern, text in (
      "Some of the student's own material was not searched, and asking again this turn will not reach it."),
     (r"Textbook routing completed without a selected knowledge base\.",
      "No reference books were searched."),
+    (r"shared_libraries_unreadable",
+     SHARED_MATERIALS_UNREADABLE),
     # A web search that ran and found nothing usable is an ordinary miss, not a limit.
     (r"Web supplement failed: (?:deadline|web_search_failed|judge_unavailable|engines_degraded);",
      "A web search did not finish."),
@@ -510,6 +515,8 @@ def search_limits(notes: Any) -> list[str]:
                                         for note in notes):
         # A file that was not read was not given either.
         found[ALL_GIVEN_WHOLE] = NO_FILE_SEARCHED
+    if SHARED_MATERIALS_UNREADABLE in found:
+        found.pop("No reference books were searched.", None)
     return list(found.values())
 
 

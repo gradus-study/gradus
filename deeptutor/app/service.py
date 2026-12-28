@@ -189,7 +189,6 @@ class TurnApplicationService:
             session["id"],
             {
                 "history_references": list(payload.get("history_references") or []),
-                "book_references": list(payload.get("book_references") or []),
                 "question_notebook_references": list(
                     payload.get("question_notebook_references") or []
                 ),
@@ -202,7 +201,6 @@ class TurnApplicationService:
         dependencies = {}
         for key in (
             "history_references",
-            "book_references",
             "question_notebook_references",
             "knowledge_bases",
         ):
@@ -281,8 +279,9 @@ class TurnApplicationService:
     @staticmethod
     def _done_has_tail(event: dict[str, Any]) -> bool:
         """Can more events follow this DONE?"""
-        status = str((event.get("metadata") or {}).get("status") or "completed")
-        return status == "completed"
+        metadata = event.get("metadata") or {}
+        status = str(metadata.get("status") or "completed")
+        return status == "completed" or bool(metadata.get("assistant_message_pending"))
 
     async def _is_owned(self, turn_id: str) -> bool:
         """Can a worker still publish events of this turn?"""

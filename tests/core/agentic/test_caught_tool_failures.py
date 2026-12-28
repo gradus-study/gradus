@@ -21,7 +21,6 @@ import pytest
 from deeptutor.capabilities.ima import tools as ima_tools
 from deeptutor.capabilities.marginnote4 import tools as marginnote_tools
 from deeptutor.capabilities.obsidian import tools as obsidian_tools
-from deeptutor.capabilities.subagent.tools import ConsultSubagentTool
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.tool_protocol import BaseTool, ToolResult
 from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
@@ -37,7 +36,6 @@ from deeptutor.services.rag.pipelines.ima.envelope import ImaAPIError
 from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend, RunnerSidecarBackend
 from deeptutor.services.sandbox.spec import ExecRequest, ExecResult
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.subagent.codex import CodexBackend
 from deeptutor.tools import question_bank, research_tools
 from deeptutor.tools.builtin import GithubTool, QuestionBankTool, RAGTool
 from deeptutor.tools.exec_tool import ExecTool
@@ -253,17 +251,6 @@ def _github(monkeypatch, _tmp: Path):
     return GithubTool(), {"query_type": "repo", "target": "a/b"}, "没能从 GitHub 读到内容"
 
 
-def _agent(monkeypatch, _tmp: Path):
-    async def broken(*_args, **_kwargs):
-        raise RuntimeError(_RAW)
-        yield
-
-    monkeypatch.setattr("deeptutor.services.subagent.codex.stream_process_lines", broken)
-    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda _kind: CodexBackend())
-    spec = {"kind": "codex", "name": "x", "budget": 3, "state": {}}
-    return ConsultSubagentTool(), {"question": "q", "_subagent": spec}, "服务器出错了，请重试。"
-
-
 _CASES = {
     "exec": _exec,
     "mcp call": _mcp_call,
@@ -288,7 +275,6 @@ _CASES = {
     "question bank": _question_bank,
     "research": _research,
     "github": _github,
-    "agent": _agent,
 }
 
 

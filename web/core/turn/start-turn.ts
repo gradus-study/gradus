@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/features/chat/model/start-turn.ts.
 import type {
-  BookReference,
   LLMSelection,
   MasteryCardAnswer,
   MasteryCardSkip,
@@ -23,7 +22,6 @@ export interface StartTurnInput {
   attachments?: StartTurnCommand["attachments"];
   historyReferences?: string[];
   questionNotebookReferences?: number[];
-  bookReferences?: BookReference[];
   skills?: string[];
   mcp?: string[];
   persona?: string | null;

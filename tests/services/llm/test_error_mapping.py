@@ -107,11 +107,11 @@ def test_map_error_falls_back_to_api_error() -> None:
 def test_map_error_preserves_structured_transport_error() -> None:
     error = LLMProviderTransportError("provider connection failed")
 
-    mapped = map_error(error, provider="openai_codex")
+    mapped = map_error(error, provider="anthropic")
 
     assert mapped is error
-    assert mapped.provider == "openai_codex"
-    assert str(mapped) == "[openai_codex] provider connection failed"
+    assert mapped.provider == "anthropic"
+    assert str(mapped) == "[anthropic] provider connection failed"
     assert mapped.message == "provider connection failed"
     assert mapped.error_code == "provider_transport"
     assert mapped.retryable is True

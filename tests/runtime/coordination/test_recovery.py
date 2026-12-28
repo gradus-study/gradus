@@ -2,20 +2,30 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from deeptutor.runtime.coordination import MemoryCoordinator
+from deeptutor.runtime.coordination import memory as memory_module
 from deeptutor.runtime.coordination.recovery import TurnRecoveryService
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
 
 @pytest.mark.asyncio
-async def test_recovery_preserves_pending_events_and_marks_retryable_failure(tmp_path) -> None:
+async def test_recovery_preserves_pending_events_and_marks_retryable_failure(
+    tmp_path, monkeypatch
+) -> None:
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(
+        memory_module,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
     repository = SQLiteSessionStore(tmp_path / "turns.db")
     session = await repository.ensure_session(None)
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.01)
+    coordinator = MemoryCoordinator()
     lease = await coordinator.acquire_turn("turn-a", session["id"], "worker-a")
     assert lease is not None
     await repository.begin_turn(
@@ -26,7 +36,7 @@ async def test_recovery_preserves_pending_events_and_marks_retryable_failure(tmp
         fencing_token=lease.fencing_token,
     )
     await coordinator.publish_event(lease.turn_id, {"type": "content", "content": "survives"})
-    await asyncio.sleep(0.02)
+    now[0] += coordinator.lease_ttl_seconds + 1
 
     recovery = TurnRecoveryService(coordinator, repository)
     assert await recovery.recover_once() == 1
@@ -156,11 +166,19 @@ async def test_recovery_does_not_publish_failure_if_terminal_transition_loses(
 
 
 @pytest.mark.asyncio
-async def test_wrong_user_repository_does_not_acknowledge_expired_turn(tmp_path) -> None:
+async def test_wrong_user_repository_does_not_acknowledge_expired_turn(
+    tmp_path, monkeypatch
+) -> None:
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(
+        memory_module,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
     owner_repository = SQLiteSessionStore(tmp_path / "owner.db")
     other_repository = SQLiteSessionStore(tmp_path / "other.db")
     session = await owner_repository.ensure_session(None)
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.01)
+    coordinator = MemoryCoordinator()
     lease = await coordinator.acquire_turn("turn-scoped", session["id"], "worker-a")
     assert lease is not None
     await owner_repository.begin_turn(
@@ -170,7 +188,7 @@ async def test_wrong_user_repository_does_not_acknowledge_expired_turn(tmp_path)
         owner_id=lease.owner_id,
         fencing_token=lease.fencing_token,
     )
-    await asyncio.sleep(0.02)
+    now[0] += coordinator.lease_ttl_seconds + 1
 
     assert await TurnRecoveryService(coordinator, other_repository).recover_once() == 0
     assert await coordinator.list_expired_turn_ids() == [lease.turn_id]

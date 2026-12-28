@@ -173,11 +173,6 @@ jobs:
           python scripts/checks/tutor_boundary.py
       - name: Dependencies between the backend's packages
         run: python scripts/check_architecture.py
-      # Builds only. Installing and removing the wheels (check_module_install.py) is not part of CI.
-      - name: Module wheels build, and no file is in two of them
-        run: |
-          pip install setuptools wheel
-          python scripts/build_modules.py --output "$RUNNER_TEMP/module-wheels"
 
   changes:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

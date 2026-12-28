@@ -121,7 +121,6 @@ async def build_inventory(
     current_turn_ordinal: int,
     fresh_attachment_records: Sequence[dict[str, Any]],
     fresh_book_context_text: str,
-    fresh_book_references: Sequence[dict[str, Any]],
     fresh_history_session_ids: Sequence[Any],
     fresh_question_entry_ids: Sequence[Any],
     language: str = "en",
@@ -138,7 +137,6 @@ async def build_inventory(
         inv,
         current_turn_ordinal=current_turn_ordinal,
         attachment_records=fresh_attachment_records,
-        book_references=fresh_book_references,
     )
     # History + question entries are async (per-id store fetches), keep them
     # in a separate phase so the sync fresh additions don't block.
@@ -250,11 +248,8 @@ def _add_fresh(
     *,
     current_turn_ordinal: int,
     attachment_records: Sequence[dict[str, Any]],
-    book_references: Sequence[dict[str, Any]],
 ) -> None:
-    """Add resolved sources and unavailable rows for retired generated books."""
-    _add_removed_books(inv, book_references, fresh=True, turn_ordinal=current_turn_ordinal)
-
+    """Add sources resolved from the current turn."""
 
     for record in attachment_records:
         if str(record.get("type", "")).lower() == "image":

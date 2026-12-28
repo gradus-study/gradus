@@ -13,7 +13,12 @@ import pytest
 
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from tests.services.session.runtime_test_helpers import new_store, read_turn, scripted_runtime
+from tests.services.session.runtime_test_helpers import (
+    LiveReader,
+    new_store,
+    read_turn,
+    scripted_runtime,
+)
 
 
 @pytest.fixture
@@ -208,18 +213,57 @@ async def test_regenerate_preserves_generated_or_manual_title(
     session, first = await runtime.start_turn(
         {"content": "What is stable?", "capability": "chat", "tools": []}
     )
+    # The title is written after DONE by the turn's own task, so wait for that task.
+    first_task = runtime._executions[first["id"]].task
     await read_turn(runtime, first["id"])
+    await asyncio.wait_for(first_task, timeout=10)
     if rename_before_regenerate:
         await runtime.store.update_session_title(session["id"], "Manual title")
 
     _session, regenerated = await runtime.regenerate_last_turn(session["id"])
+    regenerated_task = runtime._executions[regenerated["id"]].task
     regenerated_events = await read_turn(runtime, regenerated["id"])
+    await asyncio.wait_for(regenerated_task, timeout=10)
 
     stored_session = await runtime.store.get_session(session["id"])
     assert stored_session["title"] == (
         "Manual title" if rename_before_regenerate else "Generated title"
     )
     assert not any(event["type"] == "session_meta" for event in regenerated_events)
+
+
+@pytest.mark.asyncio
+async def test_a_rename_while_the_title_is_being_written_is_kept(tmp_path, monkeypatch) -> None:
+    async def tutor(_context, stream) -> None:
+        await stream.content("A stable answer.", source="chat")
+
+    title_requested = asyncio.Event()
+    release_title = asyncio.Event()
+
+    async def title_stream(**_kwargs):
+        title_requested.set()
+        await release_title.wait()
+        yield "Generated title"
+
+    monkeypatch.setattr("deeptutor.services.llm.stream", title_stream)
+    runtime = scripted_runtime(new_store(tmp_path / "rename-during-title.db"), tutor)
+
+    session, turn = await runtime.start_turn(
+        {"content": "What is stable?", "capability": "chat", "tools": []}
+    )
+    # The page stops reading at DONE; the title is written after it, by the turn's own task.
+    turn_task = runtime._executions[turn["id"]].task
+    page = LiveReader(runtime, turn["id"])
+    await page.until("done")
+    await asyncio.wait_for(title_requested.wait(), timeout=10)
+    await runtime.store.update_session_title(session["id"], "Manual title")
+    release_title.set()
+    events = await page.finished()
+    await asyncio.wait_for(turn_task, timeout=10)
+
+    stored_session = await runtime.store.get_session(session["id"])
+    assert stored_session["title"] == "Manual title"
+    assert not any(event["type"] == "session_meta" for event in events)
 
 
 @pytest.mark.asyncio

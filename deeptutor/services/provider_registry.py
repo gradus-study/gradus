@@ -32,7 +32,7 @@ class ProviderSpec:
     display_name: str = ""
 
     # Which provider implementation to use:
-    # "openai_compat" | "anthropic" | "azure_openai" | "openai_codex" | "github_copilot" | "codebuddy"
+    # "openai_compat" | "anthropic" | "azure_openai"
     backend: str = "openai_compat"
 
     env_extras: tuple[tuple[str, str], ...] = ()
@@ -49,7 +49,6 @@ class ProviderSpec:
     # Bare model-id families too short or generic for substring-based vendor
     # detection. See ``_matches_model_family`` for what a family covers.
     model_id_families: tuple[str, ...] = ()
-    is_oauth: bool = False
     is_direct: bool = False
     thinking_style: str = ""
     # Substring patterns (case-insensitive) marking models whose native
@@ -72,8 +71,6 @@ class ProviderSpec:
 
     @property
     def mode(self) -> str:
-        if self.is_oauth:
-            return "oauth"
         if self.is_direct:
             return "direct"
         if self.is_gateway:
@@ -83,13 +80,9 @@ class ProviderSpec:
         return "standard"
 
     @property
-    def auth_mode(self) -> str:
-        return "oauth" if self.is_oauth else "api_key"
-
-    @property
     def supports_wire_api_selection(self) -> bool:
         """Whether profiles may select an OpenAI wire protocol explicitly."""
-        return self.backend == "openai_compat" and not self.is_oauth
+        return self.backend == "openai_compat"
 
     @property
     def is_legacy(self) -> bool:
@@ -99,14 +92,12 @@ class ProviderSpec:
     def api_formats(self) -> tuple[str, ...]:
         """API formats a profile on this provider may choose between.
 
-        Empty means the format is fixed by the backend (OAuth vendors, Azure)
+        Empty means the format is fixed by the backend (Azure)
         and the UI has nothing to offer. Anthropic-backed vendors speak only
         Anthropic Messages. OpenAI-compatible vendors get the OpenAI pair, plus
         Anthropic Messages when the vendor is known to serve it too or when
         the endpoint is user-supplied and could be anything.
         """
-        if self.is_oauth or self.backend in {"azure_openai", "openai_codex", "github_copilot"}:
-            return ()
         if self.backend == "anthropic":
             return ("anthropic",)
         if self.backend != "openai_compat":
@@ -146,13 +137,6 @@ PROVIDER_ALIASES = {
     "volcengineCodingPlan": "volcengine_coding_plan",
     "bytepluscodingplan": "byteplus_coding_plan",
     "byteplusCodingPlan": "byteplus_coding_plan",
-    "github-copilot": "github_copilot",
-    "openai-codex": "openai_codex",
-    "codebuddy-code": "codebuddy",
-    "codebuddy_code": "codebuddy",
-    "workbuddy": "codebuddy",
-    "claude-code": "claude_code",
-    "claudecode": "claude_code",
     "lm-studio": "lm_studio",
     "atlas": "atlascloud",
     "atlas_cloud": "atlascloud",
@@ -485,46 +469,6 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         model_overrides=_OPENAI_REASONING_OVERRIDES,
     ),
     ProviderSpec(
-        name="openai_codex",
-        keywords=("openai-codex",),
-        env_key="",
-        display_name="OpenAI Codex",
-        backend="openai_codex",
-        is_oauth=True,
-        default_api_base="https://chatgpt.com/backend-api",
-    ),
-    ProviderSpec(
-        name="github_copilot",
-        keywords=("github_copilot", "copilot"),
-        env_key="",
-        display_name="GitHub Copilot",
-        backend="github_copilot",
-        is_oauth=True,
-        default_api_base="https://api.githubcopilot.com",
-        strip_model_prefix=True,
-        supports_max_completion_tokens=True,
-    ),
-    ProviderSpec(
-        name="codebuddy",
-        keywords=("codebuddy", "workbuddy"),
-        env_key="CODEBUDDY_API_KEY",
-        display_name="CodeBuddy/WorkBuddy",
-        backend="codebuddy",
-        is_oauth=True,
-        strip_model_prefix=True,
-        supports_stream_options=False,
-    ),
-    ProviderSpec(
-        name="claude_code",
-        keywords=("claude-code", "claude_code"),
-        env_key="",
-        display_name="Claude Code (subscription)",
-        backend="claude_code",
-        is_oauth=True,
-        strip_model_prefix=True,
-        supports_stream_options=False,
-    ),
-    ProviderSpec(
         name="deepseek",
         keywords=("deepseek",),
         env_key="DEEPSEEK_API_KEY",
@@ -799,7 +743,7 @@ def api_format_for_provider(
 ) -> ApiFormat:
     """Clamp a requested format to what *provider* can actually speak.
 
-    A vendor with no choice (OAuth, Azure, Anthropic-only) always resolves to
+    A vendor with no choice (Azure, Anthropic-only) always resolves to
     its own default, so a stray value in a hand-edited file cannot route an
     Anthropic key at an OpenAI SDK.
     """
