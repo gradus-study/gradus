@@ -495,9 +495,11 @@ class TurnApplicationService:
                 break
             await asyncio.sleep(self._CANCEL_WAIT_INTERVAL_SECONDS)
         if released:
-            # Lease release happens just before the owner's activity guard
-            # exits. Leave one polling interval so deletion does not race that
-            # final unwind.
+            # A cancelled turn keeps its lease until its owner has torn it
+            # down. A turn that completed or failed on its own just before the
+            # cancel arrived released its lease before DONE, so its next turn
+            # can be admitted at once; give that owner one more interval to
+            # finish unwinding.
             await asyncio.sleep(self._CANCEL_WAIT_INTERVAL_SECONDS)
         return released
 
