@@ -24,8 +24,8 @@ import {
   runningTurn,
   type Json,
 } from "./helpers/chat-page";
-import type { StreamEvent } from "@/features/chat/model/protocol";
-import { storeFailedSubmission } from "@/lib/failed-submissions";
+import type { StreamEvent } from "@/core/turn/protocol";
+import { storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { subscribeNotifications } from "@/lib/notifications";
 import type { SessionSummary } from "@/lib/session-api";
 import { replaceComposerText } from "@/tests/helpers/composer-editor";

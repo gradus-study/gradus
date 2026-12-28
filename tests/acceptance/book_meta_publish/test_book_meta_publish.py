@@ -31,13 +31,15 @@ import copy
 import importlib
 import json
 import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
-from pathlib import Path
 
 import httpx
 import pytest
+
+from tests._support.network import offline_network_guard
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -68,17 +70,8 @@ def _cell(value=None, source=None, confidence=None):
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    attempts: list = []
-
-    def _blocked(*args, **kwargs):
-        attempts.append((args, kwargs))
-        raise OSError("network blocked by the BOOK-META-D gate")
-
-    monkeypatch.setattr(socket.socket, "connect", _blocked)
-    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
-    monkeypatch.setattr(socket, "create_connection", _blocked)
-    monkeypatch.setattr(socket, "getaddrinfo", _blocked)
-    yield attempts
+    with offline_network_guard(monkeypatch, message="network blocked by the BOOK-META-D gate") as attempts:
+        yield attempts
     assert attempts == [], f"real network was attempted: {attempts!r}"
 
 

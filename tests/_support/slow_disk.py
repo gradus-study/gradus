@@ -67,4 +67,6 @@ async def only_one_catalog_worker() -> None:
         return sum(thread.name == "book-catalog-worker" for thread in threading.enumerate())
 
     await eventually(lambda: workers() == 1)
-    await asyncio.sleep(0.02)
+    # The worker schedules its loop callback before exiting; yielding lets that
+    # already-enqueued callback run before callers inspect the handed-off result.
+    await asyncio.sleep(0)

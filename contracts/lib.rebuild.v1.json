@@ -14,13 +14,13 @@
         },
         "schema_version": {
           "const": "lib.rebuild.v1",
-          "default": "lib.rebuild.v1",
           "description": "Identifies the exact rebuild contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
       "required": [
+        "schema_version",
         "library_id"
       ],
       "title": "RebuildRequest",

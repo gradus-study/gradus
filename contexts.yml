@@ -38,7 +38,6 @@ contexts:
       - deeptutor/learning/lesson_evidence.py
       - deeptutor/services/kb_catalog/**
       - deeptutor/knowledge/**
-      - deeptutor/textbook_struct/**
       - deeptutor/services/parsing/**
       - deeptutor/services/ocr_incremental/**
   讲解:

@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import AppShell from "@/components/layout/AppShell";
 import { useKeyboardViewport } from "@/hooks/useKeyboardViewport";
+import { installViewport } from "./helpers/viewport";
 
 const deviceState = { mobile: true };
 
@@ -13,15 +14,8 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/chat" }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: deviceState.mobile ? "mobile" : "desktop",
-    isMobile: deviceState.mobile,
-    isTablet: false,
-    isDesktop: !deviceState.mobile,
-    isCompact: deviceState.mobile,
-  }),
-}));
+// The screen width, read through the real useDevice.
+installViewport(() => deviceState.mobile);
 
 type Listener = () => void;
 

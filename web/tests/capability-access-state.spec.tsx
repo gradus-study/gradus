@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   listLLMOptions: vi.fn(),
 }));
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: mocks.apiFetch,
   apiUrl: (path: string) => path,
 }));
@@ -352,7 +352,7 @@ describe("capability access loading state", () => {
 
   it.each([[0, 800], [1, 1_200]])("does not come back together with other pages (%s)", async (random, waitMs) => {
     vi.useFakeTimers();
-    vi.mocked(Math.random).mockReturnValue(random);
+    vi.spyOn(Math, "random").mockReturnValue(random);
     mocks.listLLMOptions.mockRejectedValue(undecided());
     renderGate();
     await act(async () => {

@@ -69,7 +69,9 @@ describe('PathTitle', () => {
 
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onRename).toHaveBeenCalledWith('Real Analysis'))
-    expect(screen.queryByRole('textbox', { name: 'Topic name' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Topic name' })).toBeNull(),
+    )
   })
 })
 
@@ -102,9 +104,7 @@ describe('mastery topic page', () => {
     fireEvent.change(input, { target: { value: 'Linear Algebra' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: 'Linear Algebra' })).toBeInTheDocument()
-    )
+    expect(await screen.findByRole('heading', { name: 'Linear Algebra' })).toBeInTheDocument()
     expect(fetcher.calls.some(call => call.method === 'PATCH')).toBe(true)
   })
 })

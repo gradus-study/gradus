@@ -10,7 +10,12 @@ from pydantic import ValidationError
 import pytest
 
 from library_search_service import export_contracts
-from library_search_service.contracts import SCHEMA_MODELS, ReadRequest, SearchRequest
+from library_search_service.contracts import (
+    SCHEMA_MODELS,
+    ReadRequest,
+    SearchRequest,
+    SearchResponse,
+)
 from library_search_service.export_contracts import build_examples, build_schema_documents, render
 from tests.contracts.examples_builder import example_files
 from tests.contracts.helpers import CONTRACTS, errors, example
@@ -50,6 +55,47 @@ def test_schemas_cover_each_degradation_and_success_shape() -> None:
         assert errors(CONTRACTS / schema, role, sample) == [], name
         model = SCHEMA_MODELS[schema][0 if role in {"request", "envelope"} else 1]
         model.model_validate(sample)
+
+
+@pytest.mark.parametrize("name", [name for name in build_examples() if "/request." in name])
+def test_each_request_requires_an_explicit_schema_version(name: str) -> None:
+    body = build_examples()[name]
+    schema = name.split("/", 1)[0] + ".json"
+    model = SCHEMA_MODELS[schema][0]
+    model.model_validate(body)
+    assert errors(CONTRACTS / schema, "request", body) == []
+
+    body.pop("schema_version")
+
+    with pytest.raises(ValidationError) as exc:
+        model.model_validate(body)
+    assert any(
+        error["loc"][-1] == "schema_version" and error["type"] == "missing"
+        for error in exc.value.errors()
+    )
+    assert errors(CONTRACTS / schema, "request", body)
+
+
+def test_search_hits_include_visual_ids_or_an_explicit_empty_list() -> None:
+    body = example("lib.search.v1", "response.ready.json")
+
+    response = SearchResponse.model_validate(body)
+
+    assert errors(CONTRACTS / "lib.search.v1.json", "response", body) == []
+    assert response.results[0].visual_asset_ids == ["asset-synthetic-001"]
+    assert response.results[1].visual_asset_ids == []
+
+
+@pytest.mark.parametrize("hit_index", [0, 1])
+def test_search_rejects_hits_without_visual_asset_ids(hit_index: int) -> None:
+    body = example("lib.search.v1", "response.ready.json")
+    body["results"][hit_index].pop("visual_asset_ids")
+
+    with pytest.raises(ValidationError, match="visual_asset_ids"):
+        SearchResponse.model_validate(body)
+    assert errors(CONTRACTS / "lib.search.v1.json", "response", body) == [
+        "'visual_asset_ids' is a required property"
+    ]
 
 
 def test_service_failure_categories_are_distinct_from_soft_degradation() -> None:
@@ -142,7 +188,6 @@ def test_document_inventory_lists_source_versions_without_parse_identity() -> No
 
 def test_document_passages_expose_server_side_exercise_filters() -> None:
     body = example("lib.read.v1", "request.document_passages.json")
-    assert body["passage_kinds"] == ["exercise"]
     assert body["section_contains"] == ["Exercise"]
     assert body["text_prefix_contains"] == ["Exercise"]
     assert errors(CONTRACTS / "lib.read.v1.json", "request", body) == []
@@ -153,7 +198,8 @@ def test_document_passages_expose_server_side_exercise_filters() -> None:
     [
         ("visual_blocks", "document_keys", ["document-synthetic"] * 101),
         ("visual_blocks", "labels", [{"kind": "figure", "label_key": "1"}] * 101),
-        ("document_passages", "passage_kinds", ["exercise"] * 21),
+        ("document_passages", "section_contains", ["Exercise"] * 21),
+        ("document_passages", "text_prefix_contains", ["Exercise"] * 21),
     ],
 )
 def test_read_filter_lists_have_bounded_lengths(kind: str, field: str, value: list[object]) -> None:
@@ -186,7 +232,12 @@ def test_backend_exporter_leaves_other_providers_examples_alone() -> None:
     "library_id", ["..", ".", "\x00", "with space", "C:evil", "a/b", "a\\b", "", "a" * 129]
 )
 def test_library_identifier_rejects_non_whitelisted_values(library_id: str) -> None:
-    body = {"library_id": library_id, "kind": "documents", "limit": 10}
+    body = {
+        "schema_version": "lib.read.v1",
+        "library_id": library_id,
+        "kind": "documents",
+        "limit": 10,
+    }
     assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
     with pytest.raises(ValidationError, match="library_id"):
         ReadRequest.model_validate(body)
@@ -194,7 +245,12 @@ def test_library_identifier_rejects_non_whitelisted_values(library_id: str) -> N
 
 @pytest.mark.parametrize("library_id", ["a", "library-synthetic", "A_12", "a" * 128])
 def test_library_identifier_accepts_service_ids(library_id: str) -> None:
-    body = {"library_id": library_id, "kind": "documents", "limit": 10}
+    body = {
+        "schema_version": "lib.read.v1",
+        "library_id": library_id,
+        "kind": "documents",
+        "limit": 10,
+    }
     assert not errors(CONTRACTS / "lib.read.v1.json", "request", body)
     assert ReadRequest.model_validate(body).root.library_id == library_id
 
@@ -253,6 +309,7 @@ def test_keyword_library_is_intentional_and_does_not_queue_vectors() -> None:
 
 def test_read_variants_reject_missing_keys_and_unrelated_fields() -> None:
     body = {
+        "schema_version": "lib.read.v1",
         "library_id": "library-synthetic",
         "kind": "document_text",
         "limit": 1,
@@ -274,7 +331,12 @@ def test_reversed_page_range_is_rejected_at_request_validation(kind: str) -> Non
         body = example("lib.search.v1", "request.basic.json")
     else:
         model = ReadRequest
-        body = {"library_id": "library-synthetic", "kind": kind, "limit": 10}
+        body = {
+            "schema_version": "lib.read.v1",
+            "library_id": "library-synthetic",
+            "kind": kind,
+            "limit": 10,
+        }
         if kind != "visual_blocks":
             body["document_key"] = "document-synthetic"
         if kind == "document_text":
@@ -398,6 +460,7 @@ def test_read_contract_preserves_fields_needed_by_existing_consumers() -> None:
     assert visual["visual"]["extras"]["front_matter"] is False
     request = ReadRequest.model_validate(
         {
+            "schema_version": "lib.read.v1",
             "library_id": "library-synthetic",
             "kind": "document_passages",
             "document_key": "document-synthetic",

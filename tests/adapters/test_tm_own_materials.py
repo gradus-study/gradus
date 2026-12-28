@@ -14,7 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
-import time
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -36,6 +36,7 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     LibrarySearchKbSearcher,
     TmRetrievalService,
 )
+from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
@@ -46,6 +47,7 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
 )
 from deeptutor.services.session import get_session_store
 from deeptutor.services.workspace import get_content_workspace_service
+from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_figures_endpoint import FigureChoice, _candidate
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
 from tests.adapters.test_tm_search_material_kind import Reranker
@@ -219,35 +221,49 @@ def scores(**values: float) -> Callable[[str], float]:
     return lambda text: next((value for word, value in values.items() if word in text), 0.05)
 
 
-def timed(world, **overrides) -> tuple[dict, float]:
-    """The answer and the time to it, without the wait for abandoned threads at the loop's end."""
-    taken = []
-    handle = world.service.handle
-
-    async def measured(request):
-        started = time.monotonic()
-        response = await handle(request)
-        taken.append(time.monotonic() - started)
-        return response
-
-    world.service.handle = measured
-    try:
-        return world.ask(**overrides), taken[0]
-    finally:
-        world.service.handle = handle
-
-
-def slow_reads(monkeypatch, folder: str, seconds: float) -> None:
-    """The disk under one library is slow; the others answer at once."""
+def slow_reads(monkeypatch, folder: str) -> threading.Event:
+    """Hold one library's read until the test releases it; the others answer at once."""
     read = LibrarySearchPipeline._fts_queries
+    release = threading.Event()
+    started = threading.Event()
+    blocked = set()
+    run_apart = own_libraries.run_apart
+
+    def observed(call, *args):
+        task = run_apart(call, *args)
+        if (
+            call.__qualname__.endswith("_recall.<locals>.read")
+            and folder in args[0].directory.parts
+        ):
+            blocked.add(task)
+        return task
+
+    class AsyncioWithReadDeadline:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            tasks = set(aws)
+            pending = tasks & blocked
+            if not pending:
+                return await asyncio.wait(tasks, timeout=timeout, return_when=return_when)
+            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+            healthy = tasks - pending
+            if healthy:
+                await asyncio.gather(*healthy)
+            return healthy, pending
 
     def slowly(self, directory, **kwargs):
         if folder in directory.parts:
-            time.sleep(seconds)
+            started.set()
+            assert release.wait(HANG_GUARD_S)
         return read(self, directory, **kwargs)
 
     # Only this step knows the folder; SQLite reads the file outside Python.
     monkeypatch.setattr(LibrarySearchPipeline, "_fts_queries", slowly)
+    monkeypatch.setattr(own_libraries, "run_apart", observed)
+    monkeypatch.setattr(own_libraries, "asyncio", AsyncioWithReadDeadline())
+    return release
 
 
 def break_index(library: Library) -> None:
@@ -292,6 +308,21 @@ def test_own_materials_and_the_textbook_are_answered_together(world):
     }
     assert "kb_name" not in response and response["notes"] == []
     world.web.assert_not_awaited()
+
+
+def test_corrupt_shared_catalogue_keeps_own_materials_and_reports_it(world):
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    world.textbook({"book.md": TEXTBOOK})
+    world.own("bob", "notes", {"lecture.md": LECTURE})
+    grant = world.grant()
+    (get_admin_path_service().get_knowledge_bases_root() / "kb_config.json").write_text(
+        "{invalid", encoding="utf-8"
+    )
+    response = world.ask(grant=grant)
+
+    assert found(response) == [("own_material", "lecture.md")]
+    assert "shared_libraries_unreadable" in response["notes"]
 
 
 def test_a_library_made_during_the_turn_is_found_with_the_same_grant(world):

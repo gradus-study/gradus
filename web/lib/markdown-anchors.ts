@@ -10,7 +10,7 @@
 import {
   citationAnchorIdFor,
   safeDecodeURIComponent,
-} from "@/lib/markdown-display";
+} from "@/core/answer/markdown-display";
 
 const EMPHASIS_CLASS = "citation-entry-emphasis";
 const EMPHASIS_MS = 2000;

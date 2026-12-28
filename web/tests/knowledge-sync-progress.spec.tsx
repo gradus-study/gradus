@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useKnowledgeBases } from "@/hooks/useKnowledgeBases";
@@ -26,7 +27,8 @@ vi.mock("@/features/knowledge/api/catalog", async (original) => ({
   },
 }));
 
-vi.mock("@/features/knowledge/api/folders", () => ({
+vi.mock("@/features/knowledge/api/client", async (original) => ({
+  ...(await original<typeof import("@/features/knowledge/api/client")>()),
   linkFolder: vi.fn(),
   listLinkedFolders: vi.fn(),
   syncLinkedFolder: fixture.sync,

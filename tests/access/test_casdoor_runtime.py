@@ -100,12 +100,25 @@ async def test_student_turn_awaits_model_and_tool_checks(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("en", "You do not have any available models yet. Please contact an administrator."),
+        ("zh", "你还没有可用的模型，请联系管理员。"),
+        ("ja", "利用できるモデルがまだありません。管理者に連絡してください。"),
+    ],
+)
 async def test_student_turn_without_assigned_model_is_refused(
-    casdoor, client, tmp_path, monkeypatch
+    casdoor, client, tmp_path, monkeypatch, language, expected
 ):
     try:
-        with account_context("d"), pytest.raises(RuntimeError, match="No LLM model"):
-            await _start_student_turn(tmp_path, monkeypatch, {})
+        monkeypatch.setattr(
+            "deeptutor.services.settings.interface_settings.get_turn_response_language",
+            lambda: language,
+        )
+        with account_context("d"), pytest.raises(RuntimeError) as refused:
+            await _start_student_turn(tmp_path, monkeypatch, {"language": language})
+        assert str(refused.value) == expected
     finally:
         await client.aclose()
 
@@ -160,6 +173,34 @@ def test_casdoor_knowledge_listing_matches_legacy(casdoor, monkeypatch, user_id)
             ("user:kb:own", "own", "user", False, False),
         ]
         assert casdoor_names == {"visible"}
+
+
+def test_casdoor_knowledge_listing_omits_a_refused_shared_library(casdoor, server):
+    from deeptutor.access import knowledge
+    from deeptutor.access.casdoor_translation import Permission, encode
+    from deeptutor.access.entry import ResourceType
+
+    server.policies["permissions"] = [
+        row
+        for row in server.policies["permissions"]
+        if not (
+            encode(ResourceType.knowledge_base, "admin:kb:visible") in row.get("resources", [])
+            and row.get("effect") == "Allow"
+        )
+    ]
+    server.policies["permissions"].append(
+        Permission(
+            "gradus/learner",
+            encode(ResourceType.knowledge_base, "admin:kb:visible"),
+            ("read",),
+            effect="Deny",
+        ).object()
+    )
+
+    with account_context("d"):
+        rows = knowledge.list_visible_knowledge_bases()
+
+    assert {row["id"] for row in rows} == {"user:kb:own"}
 
 
 @pytest.mark.asyncio

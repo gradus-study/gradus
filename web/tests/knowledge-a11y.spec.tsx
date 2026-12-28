@@ -14,17 +14,11 @@ import { KnowledgeBookRow } from "@/features/ui-layout/tm/knowledge/KnowledgeBoo
 import { initI18n } from "@/i18n/init";
 
 import { rawBook, rawCatalog, rawLibrary } from "./knowledge-fixtures";
+import { installViewport } from "./helpers/viewport";
 
 const device = vi.hoisted(() => ({ desktop: false }));
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: device.desktop ? "desktop" : "mobile",
-    isMobile: !device.desktop,
-    isTablet: false,
-    isDesktop: device.desktop,
-    isCompact: !device.desktop,
-  }),
-}));
+// The screen width, read through the real useDevice.
+installViewport(() => !device.desktop);
 
 initI18n("en");
 

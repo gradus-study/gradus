@@ -9,12 +9,11 @@ import {
   KnowledgeCatalog, LibraryPermissions,
 } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeBookDetail } from "@/features/ui-layout/tm/knowledge/KnowledgeBookDetail";
-import { decodeReaderBookId, encodeReaderBookId } from "@/lib/reader/book-id";
+import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
 import { readerPageRoute } from "@/lib/learning-routes";
 import { rawBook, rawCatalog, rawLibrary } from "./knowledge-fixtures";
 import { device } from "./helpers/knowledge-detail";
 
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-detail")).deviceModule());
 
 describe("KnowledgeBookDetail", () => {
   beforeEach(() => {

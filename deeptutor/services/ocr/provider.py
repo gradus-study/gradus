@@ -506,14 +506,17 @@ class SqliteOcrService:
                 pages = self._translate(key, pages_pdf, indices, records)
                 result = OcrResult(count, pages, reading.receipt())
                 if status not in {"ok", "partial"} or len(records) < len(indices):
-                    code = {
-                        "cost_refused": "quota_exceeded",
-                        "budget_exhausted": "quota_exceeded",
-                        "auth_failed": "dependency_unavailable",
-                        "unavailable": "dependency_unavailable",
-                        "timeout": "timeout",
-                    }.get(status, "recognition_failed")
-                    failure = OcrFailure(code, "OCR could not complete this document.", True)
+                    if reading.refused is not None and len(records) < len(indices):
+                        failure = reading.refused.failure
+                    else:
+                        code = {
+                            "cost_refused": "quota_exceeded",
+                            "budget_exhausted": "quota_exceeded",
+                            "auth_failed": "dependency_unavailable",
+                            "unavailable": "dependency_unavailable",
+                            "timeout": "timeout",
+                        }.get(status, "recognition_failed")
+                        failure = OcrFailure(code, "OCR could not complete this document.", True)
         except OcrError as exc:
             failure = exc.failure
         except sqlite3.OperationalError as exc:

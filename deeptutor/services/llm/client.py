@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Client
 ==========
@@ -10,71 +11,9 @@ Note: This is a legacy interface. Prefer using the factory functions directly:
 
 from collections.abc import Awaitable, Callable
 import logging
-from typing import Any, cast
+from typing import cast
 
-from .capabilities import supports_vision
 from .config import LLMConfig, get_llm_config
-
-
-def build_model_func_for_config(
-    config: LLMConfig,
-    *,
-    allow_multimodal: bool,
-) -> Callable[..., object]:
-    """Build a model callable owned solely by one resolved configuration."""
-    from . import factory
-
-    def _resolve_messages(
-        prompt: str,
-        system_prompt: str | None,
-        history_messages: list[dict[str, object]] | None,
-        messages: list[dict[str, object]] | None,
-    ) -> list[dict[str, Any]] | None:
-        if messages:
-            return cast(list[dict[str, Any]], messages)
-        if not history_messages:
-            return None
-
-        full_messages: list[dict[str, Any]] = []
-        if system_prompt and not (history_messages and history_messages[0].get("role") == "system"):
-            full_messages.append({"role": "system", "content": system_prompt})
-        full_messages.extend(cast(list[dict[str, Any]], history_messages))
-        if prompt:
-            full_messages.append({"role": "user", "content": prompt})
-        return full_messages or None
-
-    async def model_func(
-        prompt: str,
-        system_prompt: str | None = None,
-        history_messages: list[dict[str, object]] | None = None,
-        image_data: str | None = None,
-        messages: list[dict[str, object]] | None = None,
-        **kwargs: object,
-    ) -> str:
-        payload_kwargs: dict[str, object] = dict(kwargs)
-        for alias in ("history_messages", "messages", "prompt", "system_prompt"):
-            payload_kwargs.pop(alias, None)
-
-        default_system_prompt = system_prompt or "You are a helpful assistant."
-        resolved_messages = _resolve_messages(
-            prompt,
-            default_system_prompt,
-            history_messages,
-            messages,
-        )
-        if allow_multimodal and image_data is not None:
-            payload_kwargs["image_data"] = image_data
-
-        factory_complete = cast(Callable[..., Awaitable[str]], factory.complete_with_config)
-        return await factory_complete(
-            config=config,
-            prompt=prompt,
-            system_prompt=default_system_prompt,
-            messages=resolved_messages,
-            **payload_kwargs,
-        )
-
-    return model_func
 
 
 class LLMClient:
@@ -184,29 +123,6 @@ class LLMClient:
             "LLMClient.complete_sync() cannot be called from a running event loop. "
             "Use `await llm.complete(...)` instead."
         )
-
-    def get_model_func(self) -> Callable[..., object]:
-        """
-        Get an async callable compatible with generic llm_model_func hooks.
-
-        Returns:
-            Callable that can be used as llm_model_func
-        """
-        return build_model_func_for_config(self.config, allow_multimodal=False)
-
-    def get_vision_model_func(self) -> Callable[..., object]:
-        """
-        Get an async callable compatible with vision_model_func hooks.
-
-        Returns:
-            Callable that can be used as vision_model_func
-        """
-        return build_model_func_for_config(self.config, allow_multimodal=True)
-
-    def supports_multimodal_images(self) -> bool:
-        """Return whether the configured LLM can accept image input."""
-        return supports_vision(getattr(self.config, "binding", "openai"), self.config.model)
-
 
 _client: LLMClient | None = None
 

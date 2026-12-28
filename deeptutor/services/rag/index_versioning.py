@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -15,7 +14,6 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 VERSION_PREFIX = "version-"
-LEGACY_VERSION_DIRNAME = "index_versions"
 META_FILENAME = "meta.json"
 
 _VERSION_RE = re.compile(r"^version-(\d+)$")
@@ -40,11 +38,6 @@ class EmbeddingSignature:
             fields["role_semantics"] = role_semantics
         canonical = json.dumps(fields, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
-
-
-def kb_versions_dir(kb_dir: Path) -> Path:
-    """Return the legacy nested versions directory."""
-    return kb_dir / LEGACY_VERSION_DIRNAME
 
 
 def _is_storage_ready(storage_dir: Path) -> bool:
@@ -134,89 +127,6 @@ def _find_flat_version_by_signature(
         if ready_only and not entry.get("ready"):
             continue
         return entry
-    return None
-
-
-def _latest_ready_flat_version(kb_dir: Path) -> Optional[dict[str, Any]]:
-    for entry in list_kb_versions(kb_dir):
-        if entry.get("layout") == "flat" and entry.get("ready"):
-            return entry
-    return None
-
-
-def read_version_meta(kb_dir: Path, sig_hash: str) -> Optional[dict[str, Any]]:
-    """Read metadata for a matching signature from any supported layout."""
-    for entry in list_kb_versions(kb_dir):
-        if entry.get("signature") == sig_hash:
-            return entry
-    return None
-
-
-def find_matching_version(kb_dir: Path, signature: EmbeddingSignature) -> Optional[dict[str, Any]]:
-    """Return a ready flat version whose signature matches ``signature``."""
-    target = signature.hash()
-    matches = [
-        entry
-        for entry in list_kb_versions(kb_dir)
-        if entry.get("signature") == target and entry.get("ready")
-    ]
-    if not matches:
-        return None
-    flat_matches = [entry for entry in matches if entry.get("layout") == "flat"]
-    return flat_matches[0] if flat_matches else matches[0]
-
-
-def version_dir_for_signature(kb_dir: Path, sig_hash: str) -> Path:
-    """Return the existing flat version dir for a signature, or the next flat dir."""
-    entry = _find_flat_version_by_signature(kb_dir, sig_hash, ready_only=False)
-    if entry:
-        return Path(str(entry["version_path"]))
-    return _next_flat_version_dir(kb_dir)
-
-
-def storage_dir_for_signature(kb_dir: Path, sig_hash: str) -> Path:
-    """Return a storage dir for a signature in any supported layout.
-
-    This helper is kept for backward-compatible imports. New write paths should
-    use ``resolve_storage_dir_for_write``.
-    """
-    for entry in list_kb_versions(kb_dir):
-        if entry.get("signature") == sig_hash:
-            return Path(str(entry["storage_path"]))
-    return version_dir_for_signature(kb_dir, sig_hash)
-
-
-def write_version_meta(
-    kb_dir: Path, signature: EmbeddingSignature, storage_dir: Path | None = None
-) -> None:
-    """Persist embedding metadata next to a provider store."""
-    target = storage_dir or resolve_storage_dir_for_write(kb_dir, signature)
-    target.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {
-        "version": target.name,
-        "signature": signature.hash(),
-        **asdict(signature),
-        "layout": "flat" if target.parent == kb_dir else "nested_legacy",
-        "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z",
-    }
-    from deeptutor.services.file_io import atomic_write_json
-
-    atomic_write_json(target / META_FILENAME, payload)
-
-
-def resolve_storage_dir_for_read(
-    kb_dir: Path, signature: Optional[EmbeddingSignature]
-) -> Optional[Path]:
-    """Return the storage dir to read for the active embedding signature."""
-    if signature is not None:
-        match = find_matching_version(kb_dir, signature)
-        if match:
-            return Path(str(match["storage_path"]))
-    else:
-        latest_flat = _latest_ready_flat_version(kb_dir)
-        if latest_flat:
-            return Path(str(latest_flat["storage_path"]))
-
     return None
 
 

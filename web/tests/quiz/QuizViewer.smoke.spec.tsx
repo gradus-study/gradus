@@ -7,21 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import QuizViewer from "@/components/quiz/QuizViewer";
-import { UnreadablePhotoError } from "@/lib/photo-upload";
 import type { QuizQuestion } from "@/lib/quiz-types";
 import type { QuizJudgeRequest } from "@/lib/quiz-judge";
 import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
+import { decoded, decodePhotos } from "@/tests/helpers/photo-decoder";
 
 initI18n("en");
-
-const mocks = vi.hoisted(() => ({
-  preparePhoto: vi.fn(),
-}));
-
-vi.mock("@/core/composer/photos", async (original) => ({
-  ...(await original<typeof import("@/core/composer/photos")>()),
-  preparePhoto: mocks.preparePhoto,
-}));
 
 class FakeJudgeWebSocket {
   static instances: FakeJudgeWebSocket[] = [];
@@ -108,7 +99,6 @@ function renderViewer(questions: QuizQuestion[], props: {
 let fetchCalls: RecordedFetch[] = [];
 
 beforeEach(() => {
-  mocks.preparePhoto.mockReset();
   FakeJudgeWebSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeJudgeWebSocket);
 
@@ -392,25 +382,23 @@ describe("QuizViewer smoke", () => {
   });
 
   it("sends the shrunk photos, names one it cannot open and says when all are too large", async () => {
-    URL.createObjectURL = () => "blob:photo";
+    // The browser decodes a.heic but cannot open b.heic.
+    decodePhotos(800, 600, ["b.heic"]);
     const user = userEvent.setup({ applyAccept: false });
     const { container } = renderViewer([shortAnswerQuestion]);
-    let finish = () => {};
-    mocks.preparePhoto.mockImplementation(async (file: File) => {
-      if (file.name === "b.heic") throw new UnreadablePhotoError(file.name);
-      await new Promise<void>((resolve) => (finish = resolve));
-      return new File(["small"], "a.jpg", { type: "image/jpeg" });
-    });
+    // A JPEG the server could read, but over the 1 MB a judged photo may take as it is.
+    const big = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "c.jpg", { type: "image/jpeg" });
+    Object.defineProperty(big, "size", { value: 2 * 1024 * 1024 });
     await user.upload(container.querySelector<HTMLInputElement>("input[type=file]")!, [
       new File(["a huge photo"], "a.heic"),
       new File(["odd"], "b.heic", { type: "image/heic" }),
+      big,
     ]);
     // Text typed meanwhile stays, and the answer waits for its photos.
     await user.type(screen.getByPlaceholderText("Type your answer..."), "see photo");
     expect(screen.getByRole("button", { name: /Check Answer/ })).toBeDisabled();
-    await act(async () => finish());
+    await decoded(3);
     expect(await screen.findByRole("alert")).toHaveTextContent("cannot open b.heic");
-    expect(mocks.preparePhoto).toHaveBeenCalledWith(expect.any(File), 1024 * 1024);
 
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     await user.click(screen.getByRole("button", { name: /AI Judge/ }));
@@ -421,6 +409,7 @@ describe("QuizViewer smoke", () => {
     expect(payload.user_answer).toBe("see photo");
     expect(payload.user_answer_images).toEqual([
       { base64: btoa("small"), url: null, filename: "a.jpg", mime_type: "image/jpeg" },
+      { base64: btoa("small"), url: null, filename: "c.jpg", mime_type: "image/jpeg" },
     ]);
     const tooLarge = "The photos are too large together. Press Retry, remove some and try again.";
     act(() => socket.receive({ type: "error", content: tooLarge }));

@@ -91,7 +91,9 @@ def score(item: BookItem, query: str) -> int:
         ("lecture-notes", book(file_name="lecture-notes.pdf"), True),
     ],
 )
-def test_metadata_search_matches_normalised_terms(query: str, item: BookItem, expected: bool) -> None:
+def test_metadata_search_matches_normalised_terms(
+    query: str, item: BookItem, expected: bool
+) -> None:
     assert bool(score(item, query)) is expected
 
 
@@ -103,7 +105,9 @@ def test_relevance_order_is_stable_and_weighted() -> None:
     filename = book(title="Notes", file_name="calculus.pdf")
     terms = CatalogText.terms("calculus")
 
-    scores = [CatalogSearch.score(item, terms) for item in (exact, prefix, contains, author, filename)]
+    scores = [
+        CatalogSearch.score(item, terms) for item in (exact, prefix, contains, author, filename)
+    ]
     assert scores == sorted(scores, reverse=True)
     assert len(set(scores)) == len(scores)
     assert CatalogSearch.score(exact, CatalogText.terms("9787040123456")) > CatalogSearch.score(
@@ -183,19 +187,15 @@ def test_indexed_flag_is_tri_state() -> None:
 
 
 def test_missing_or_corrupt_doc_meta_reads_as_empty(tmp_path: Path) -> None:
-    DocMetaStore.reset_for_tests()
     kb = tmp_path / "kb"
     kb.mkdir()
-    try:
-        assert DocMetaStore.entries(kb) == {}
-        (kb / "doc_meta.json").write_text("{not json", encoding="utf-8")
-        assert DocMetaStore.entries(kb) == {}
-        (kb / "doc_meta.json").write_text(
-            '{"a.pdf": {"bib": {"title": "T"}}, "junk": 1}', encoding="utf-8"
-        )
-        assert DocMetaStore.entries(kb) == {"a.pdf": {"bib": {"title": "T"}}}
-    finally:
-        DocMetaStore.reset_for_tests()
+    assert DocMetaStore.entries(kb) == {}
+    (kb / "doc_meta.json").write_text("{not json", encoding="utf-8")
+    assert DocMetaStore.entries(kb) == {}
+    (kb / "doc_meta.json").write_text(
+        '{"a.pdf": {"bib": {"title": "T"}}, "junk": 1}', encoding="utf-8"
+    )
+    assert DocMetaStore.entries(kb) == {"a.pdf": {"bib": {"title": "T"}}}
 
 
 def test_excluded_rows_win_by_sha_and_by_file_name() -> None:
@@ -214,8 +214,12 @@ def test_excluded_rows_win_by_sha_and_by_file_name() -> None:
 
 def test_title_and_author_fallbacks() -> None:
     library = LibraryRow(
-        kb_id="admin:kb:x", name="x", source="admin", read_only=False,
-        available=True, base_dir=Path("/tmp"),
+        kb_id="admin:kb:x",
+        name="x",
+        source="admin",
+        read_only=False,
+        available=True,
+        base_dir=Path("/tmp"),
     )
     no_bib = catalog()._item(
         library,
@@ -265,8 +269,12 @@ def test_title_and_author_fallbacks() -> None:
 
 def test_library_counts_skip_excluded_rows() -> None:
     library = LibraryRow(
-        kb_id="admin:kb:x", name="x", source="admin", read_only=False,
-        available=True, base_dir=Path("/tmp"),
+        kb_id="admin:kb:x",
+        name="x",
+        source="admin",
+        read_only=False,
+        available=True,
+        base_dir=Path("/tmp"),
     )
     counted = BookCatalog._with_counts(
         library,

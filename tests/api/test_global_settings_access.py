@@ -13,10 +13,10 @@ import pytest
 from deeptutor.api.routers import capabilities_settings, marginnote4, subagents, system
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
 from deeptutor.services.path_service import PathService
 from deeptutor.services.subagent.types import ConsultResult, DetectResult
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 KB = "/api/knowledge-bases"
 STUDENTS = ("alice", "bob")
@@ -152,7 +152,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
 
     def call(user, method, path, **kwargs):
         account = users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         return client.request(method, path, headers={"Authorization": "Bearer " + token}, **kwargs)
 
     def state():
@@ -477,7 +477,7 @@ def test_only_writers_manage_marginnote_devices(site, monkeypatch):
 
     def call(user, method, path, library, **kwargs):
         account = site.users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token, "X-MN4-KB": library}
         return site.client.request(method, root + path, headers=headers, **kwargs)
 
@@ -517,10 +517,11 @@ def test_github_sync_uses_the_site_token_only_for_admin_libraries(
     from deeptutor.services.github_source.client import GitHubClient
 
     monkeypatch.setenv("GITHUB_TOKEN", "site-github-token")
+    from tests._support.libraries import create_library
+
     for owner in ("alice", "operator"):
         manager = _manager(site.users[owner])
-        (manager.base_dir / "k" / "raw").mkdir(parents=True)
-        manager.register_knowledge_base("k")
+        create_library(manager, "k")
         manager.add_github_source("k", "org/private", "main", "", "*.md")
     sent = []
 

@@ -97,10 +97,9 @@ async def test_remote_worker_subscribes_and_cancels_owner_turn(tmp_path) -> None
             received.append(event)
 
     subscriber = asyncio.create_task(collect())
-    for _ in range(100):
-        if any(event["type"] == "content" for event in received):
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(10):
+        while not any(event["type"] == "content" for event in received):
+            await asyncio.sleep(0)
     assert await app_b.cancel_turn(turn["id"], command_id="cancel-from-b") is True
     await asyncio.wait_for(subscriber, timeout=3)
 
@@ -166,19 +165,49 @@ def _types_from_done(events: list[dict]) -> list[str]:
     return types[types.index("done") :]
 
 
+def _observe_done_wait(
+    coordinator, monkeypatch, received: list[list[dict]], count: int, *, require_done=True
+):
+    waiting = asyncio.Event()
+    original = coordinator.wait_for_events
+    observed = 0
+
+    async def wait_for_events(turn_id, after_seq, *, timeout=1.0):
+        nonlocal observed
+        if observed < count and (
+            not require_done
+            or all(any(event.get("type") == "done" for event in events) for events in received)
+        ):
+            observed += 1
+            if observed == count:
+                waiting.set()
+        await original(turn_id, after_seq, timeout=timeout)
+
+    monkeypatch.setattr(coordinator, "wait_for_events", wait_for_events)
+    return waiting
+
+
 @pytest.mark.asyncio
-async def test_a_late_title_reaches_every_subscriber(two_workers, held_title) -> None:
+async def test_a_late_title_reaches_every_subscriber(two_workers, held_title, monkeypatch) -> None:
     _session, turn = await two_workers.a.start_turn(_payload())
+    received_lists: list[list[dict]] = []
+    waiting = _observe_done_wait(two_workers.coordinator, monkeypatch, received_lists, 2)
     subscribers = [_collect(app, turn["id"]) for app in (two_workers.a, two_workers.b)]
+    received_lists.extend(received for received, _task in subscribers)
     await asyncio.wait_for(held_title.asked.wait(), timeout=3)
-    # Longer than a subscriber waits between two looks at the turn.
-    await asyncio.sleep(0.7)
+    await asyncio.wait_for(waiting.wait(), timeout=3)
     for received, _task in subscribers:
         assert _types_from_done(received) == ["done"]
     done_seq = subscribers[0][0][-1]["seq"]
     # A page that lost its connection after DONE and is back before the title.
-    subscribers.append(_collect(two_workers.b, turn["id"], done_seq))
-    await asyncio.sleep(0.05)
+    reconnect_lists: list[list[dict]] = [[]]
+    reconnect_waiting = _observe_done_wait(
+        two_workers.coordinator, monkeypatch, reconnect_lists, 1, require_done=False
+    )
+    reconnect = _collect(two_workers.b, turn["id"], done_seq)
+    reconnect_lists[0] = reconnect[0]
+    subscribers.append(reconnect)
+    await asyncio.wait_for(reconnect_waiting.wait(), timeout=3)
     held_title.may_finish.set()
 
     await asyncio.wait_for(asyncio.gather(*(task for _, task in subscribers)), timeout=2)
@@ -192,10 +221,31 @@ async def test_a_late_title_reaches_every_subscriber(two_workers, held_title) ->
 
 
 @pytest.mark.asyncio
-async def test_the_tail_of_a_lost_worker_closes_by_itself(two_workers, held_title) -> None:
-    two_workers.coordinator.tail_ttl_seconds = 0.6
+async def test_the_tail_of_a_lost_worker_closes_by_itself(
+    two_workers, held_title, monkeypatch
+) -> None:
+    from deeptutor.app import service as application_service
+    from deeptutor.runtime.coordination import memory
+
+    now = [100.0]
+    fake_time = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0])
+    monkeypatch.setattr(memory, "time", fake_time)
+    monkeypatch.setattr(
+        application_service,
+        "time",
+        SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0]),
+    )
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
+    original_wait = two_workers.coordinator.wait_for_events
+
+    async def advance_past_tail(turn_id, after_seq, *, timeout=1.0):
+        if any(event.get("type") == "done" for event in received):
+            now[0] += memory.MemoryCoordinator.tail_ttl_seconds + 1
+            return
+        await original_wait(turn_id, after_seq, timeout=timeout)
+
+    monkeypatch.setattr(two_workers.coordinator, "wait_for_events", advance_past_tail)
     await asyncio.wait_for(held_title.asked.wait(), timeout=3)
     # Nobody closes it.
     await asyncio.wait_for(subscriber, timeout=2)
@@ -206,6 +256,19 @@ async def test_the_tail_of_a_lost_worker_closes_by_itself(two_workers, held_titl
 @pytest.mark.parametrize("ends", ["failed", "cancelled"])
 async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_workers, ends) -> None:
     running = asyncio.Event()
+    released_event = asyncio.Event()
+    inspected = asyncio.Event()
+    from deeptutor.app import service as application_service
+
+    async def observe_terminal_wait(_delay):
+        inspected.set()
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(
+        application_service,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "sleep": observe_terminal_wait}),
+    )
 
     class Engine:
         async def execute(self, _context):
@@ -220,8 +283,8 @@ async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_worker
 
     async def slow_release(lease):
         released = await release(lease)
-        # Longer than a subscriber waits between two looks at the turn.
-        await asyncio.sleep(0.7)
+        released_event.set()
+        await inspected.wait()
         return released
 
     # A coordinator that answers slowly; the one in memory answers at once.
@@ -232,6 +295,7 @@ async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_worker
     task = two_workers.runtime._executions[turn["id"]].task
     if ends == "cancelled":
         assert await two_workers.a.cancel_turn(turn["id"]) is True
+    await asyncio.wait_for(released_event.wait(), timeout=3)
     await asyncio.wait_for(subscriber, timeout=4)
 
     assert [event["type"] for event in received].count("error") == 1
@@ -318,7 +382,7 @@ async def test_the_stream_ends_at_once_when_the_title_is_lost(
     publish = runtime._publish_live_event
 
     # The database or the stream fails only for the title; no outside boundary tells it apart.
-    async def lost_title(*_args):
+    async def lost_title(*_args, **_kwargs):
         raise RuntimeError("no title")
 
     async def lost_event(execution, event):
@@ -392,11 +456,12 @@ async def test_remote_worker_reply_reaches_owner_waiter(tmp_path, held_title) ->
 
     _session, turn = await app_a.start_turn(_payload())
     await asyncio.wait_for(waiting.wait(), timeout=10)
-    for _ in range(100):
-        active = await app_b.check_active_turn(turn["session_id"])
-        if active and active["status"] == "waiting_input":
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(10):
+        while True:
+            active = await app_b.check_active_turn(turn["session_id"])
+            if active and active["status"] == "waiting_input":
+                break
+            await asyncio.sleep(0)
     assert active is not None
     assert active["status"] == "waiting_input"
 
@@ -407,10 +472,9 @@ async def test_remote_worker_reply_reaches_owner_waiter(tmp_path, held_title) ->
             received.append(event)
 
     subscriber = asyncio.create_task(collect())
-    for _ in range(100):
-        if any(event["type"] == "wait_for_input" for event in received):
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(10):
+        while not any(event["type"] == "wait_for_input" for event in received):
+            await asyncio.sleep(0)
     assert any(event["type"] == "wait_for_input" for event in received)
     assert await app_b.submit_user_reply(turn["id"], "yes", command_id="reply-from-b") is True
     await asyncio.wait_for(held_title.asked.wait(), timeout=3)
@@ -454,11 +518,12 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(tmp_path) -> None:
 
     _session, turn = await app_a.start_turn(_payload())
     await asyncio.wait_for(waiting.wait(), timeout=10)
-    for _ in range(100):
-        active = await app_b.check_active_turn(turn["session_id"])
-        if active and active["status"] == "waiting_input":
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(10):
+        while True:
+            active = await app_b.check_active_turn(turn["session_id"])
+            if active and active["status"] == "waiting_input":
+                break
+            await asyncio.sleep(0)
     assert active is not None
     assert active["status"] == "waiting_input"
 
@@ -554,8 +619,14 @@ async def test_a_complete_answer_is_finished_when_its_saving_is_interrupted(
     monkeypatch.setattr(owner, name, held)
     session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(reached.wait(), timeout=3)
-    interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
-    await asyncio.sleep(0.05)
+    interrupting = asyncio.Event()
+
+    async def interrupt() -> None:
+        interrupting.set()
+        await _interrupt(two_workers, turn["id"], ends)
+
+    interruption = asyncio.create_task(interrupt())
+    await asyncio.wait_for(interrupting.wait(), timeout=3)
     go_on.set()
     await asyncio.wait_for(interruption, timeout=3)
 
@@ -707,11 +778,12 @@ async def test_an_answer_stored_after_its_turn_ended_is_there_once(
     assert "not storing it again" in caplog.text
 
     go_on.set()
-    for _ in range(100):
-        messages, _turn, _events = await _stored(two_workers, session["id"], turn["id"])
-        if len(messages) > 1:
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(10):
+        while True:
+            messages, _turn, _events = await _stored(two_workers, session["id"], turn["id"])
+            if len(messages) > 1:
+                break
+            await asyncio.sleep(0)
     assert [row["role"] for row in messages] == ["user", "assistant"]
 
 

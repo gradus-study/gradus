@@ -2,9 +2,9 @@
 // Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useState } from 'react'
-import { readClientCache, withClientCache } from '@/lib/client-cache'
+import { readClientCache, withClientCache } from '@/core/client-cache'
 import { usePathname } from 'next/navigation'
-import { apiFetch, apiUrl } from '@/lib/api'
+import { apiFetch, apiUrl } from '@/core/http/client'
 import { subscribeSessionChanges } from '@/lib/session-events'
 import type { LearningKind, LearningSources } from '@/lib/learning-dashboard'
 

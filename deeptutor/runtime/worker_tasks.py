@@ -47,17 +47,4 @@ def extract_document_to_markdown(
     Path(output_path).write_text(text, encoding="utf-8")
 
 
-
-
-def test_allocate_bytes(size: int) -> int:
-    """Small deterministic task used by the parent-memory regression test."""
-
-    payload = bytearray(size)
-    for offset in range(0, size, 4096):
-        payload[offset] = 1
-    if payload:
-        payload[-1] = 1
-    return len(payload)
-
-
 __all__ = ["extract_document_text", "extract_document_to_markdown"]

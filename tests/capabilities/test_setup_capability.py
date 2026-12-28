@@ -56,9 +56,9 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     one would write the developer's real configuration.
     """
     from deeptutor.services.config import model_catalog, runtime_settings
+    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
     from deeptutor.services.path_service import PathService
     from deeptutor.services.settings import interface_settings
-    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 
     user_root = tmp_path / "user"
     global_settings = tmp_path / "global" / "settings"
@@ -554,7 +554,7 @@ async def test_a_hung_endpoint_cannot_hang_the_turn(
 
     async def _never_answers(*args: Any, **kwargs: Any) -> str:
         seen.update(kwargs)
-        await asyncio.sleep(3600)
+        await asyncio.Future()
         return "unreachable"
 
     import deeptutor.services.llm as llm_module

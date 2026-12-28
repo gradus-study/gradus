@@ -1,9 +1,9 @@
 // Modified by the Gradus project, 2026.
-import { clearFailedSubmission } from "@/lib/failed-submissions";
+import { clearFailedSubmission } from "@/core/turn/failed-submissions";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
-import { apiFetch, apiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
 import { expectJson } from "@/core/turn/conversation-server";
 import type { SessionDetail, SessionPreferences } from "@/core/turn/session-message";
 

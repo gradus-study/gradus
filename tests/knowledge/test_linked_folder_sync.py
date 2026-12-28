@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Persistence of linked-folder sync state (``metadata.json``).
 
 ``update_folder_sync_state()`` used to mutate the loaded metadata dict and
@@ -16,15 +17,15 @@ from pathlib import Path
 from deeptutor.api.routers.knowledge import LinkedFolderInfo
 from deeptutor.knowledge import manager as manager_module
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests._support.libraries import create_library
 
 
 def _manager_with_linked_folder(tmp_path: Path) -> tuple[KnowledgeBaseManager, Path, str, Path]:
     """A registered KB with one linked folder containing one markdown file."""
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
 
+    create_library(manager, "kb")
     kb_dir = manager.base_dir / "kb"
-    kb_dir.mkdir()
-    manager.register_knowledge_base("kb")
 
     source = tmp_path / "notes"
     source.mkdir()
@@ -143,7 +144,7 @@ def test_unlink_removes_only_the_source_registration(tmp_path: Path) -> None:
     kb_dir = manager.base_dir / "kb"
     raw_file = kb_dir / "raw" / "note.md"
     index_marker = kb_dir / "version-1" / "index.marker"
-    raw_file.parent.mkdir(parents=True)
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
     index_marker.parent.mkdir(parents=True)
     raw_file.write_text("imported", encoding="utf-8")
     index_marker.write_text("index", encoding="utf-8")

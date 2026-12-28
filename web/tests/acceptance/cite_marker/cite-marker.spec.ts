@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { normalizeMarkdownForDisplay } from "@/lib/markdown-display";
+import { normalizeMarkdownForDisplay } from "@/core/answer/markdown-display";
 
 const REF_TAIL = "\n\n### 参考与引用\n[1] 甲书。\n[2] 乙书。";
 

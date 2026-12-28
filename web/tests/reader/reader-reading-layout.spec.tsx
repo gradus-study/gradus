@@ -101,12 +101,14 @@ describe("reader surface", () => {
     // A touch tap shows the hint for a few seconds. It must not leave the
     // pointer-origin flag set: pointerleave is ignored for touch, so that flag
     // would otherwise suppress the next Tab focus.
-    fireEvent.pointerDown(trigger, { pointerType: "touch" });
-    fireEvent.pointerUp(trigger, { pointerType: "touch" });
-    fireEvent.click(trigger);
+    await act(async () => {
+      fireEvent.pointerDown(trigger, { pointerType: "touch" });
+      fireEvent.pointerUp(trigger, { pointerType: "touch" });
+      fireEvent.click(trigger);
+    });
     // The tap activated the mode toggle, so its label is now the original one;
     // what matters is that the touch hint is open and dismissible.
-    expect(visualTooltip()).toHaveTextContent(ORIGINAL_LABEL);
+    await waitFor(() => expect(visualTooltip()).toHaveTextContent(ORIGINAL_LABEL));
     fireEvent.keyDown(wrapper, { key: "Escape" });
     expect(visualTooltip()).toBeNull();
 

@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { fetchList } from "@/core/http/try-again";
 
-import { apiFetch, apiUrl } from "./api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import type { CourseProposal } from "../core/turn/course-proposals";
 import type { CreateTopicInput, MapModule, MasteryTopic, ModuleInit } from "./learning-api";
 import type { components } from "../contracts/generated/api";

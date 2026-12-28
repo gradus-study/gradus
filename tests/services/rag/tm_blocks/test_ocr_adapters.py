@@ -455,14 +455,6 @@ def test_default_order_is_ovis_paddle_mineru_and_engine_goes_first(tmp_path):
     assert OcrAdapterRegistry.engine_order() == ("ovisocr", "paddlevl", "mineru")
     assert OcrAdapterRegistry.engine_order("mineru") == ("mineru", "ovisocr", "paddlevl")
     assert OcrAdapterRegistry.engine_order("bogus") == ("ovisocr", "paddlevl", "mineru")
-    assert OcrAdapterRegistry.ordered_filenames() == (
-        "ovisocr@3.json",
-        "paddlevl@3.json",
-        "mineru@2.json",
-    )
-    assert OcrAdapterRegistry.ordered_filenames("paddlevl")[0] == "paddlevl@3.json"
-
-
 def test_current_engine_adapter_preferred(tmp_path):
     TreeCatalogBuilder._heading_cache.clear()
     _seed(tmp_path, "mineru@2.json", "From Mineru")

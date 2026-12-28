@@ -8,10 +8,7 @@ import { Code2, Copy, Check, ExternalLink, Maximize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
 import { prepareIframeHtml } from "@/lib/iframe-html";
-import {
-  type VisualizeCanvasResult,
-  type VisualizeResult,
-} from "@/lib/visualize-types";
+import { type SavedVisual as VisualizeCanvasResult, type SavedVisual as VisualizeResult } from "@/core/turn/saved-visual";
 import "./svg-theme.css";
 
 const Geogebra = dynamic(() => import("@/components/Geogebra"), {

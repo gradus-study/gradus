@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { MessageCirclePlus, Route } from 'lucide-react';
 import { useTranslation } from 'react-i18next'
-import { apiFetch, apiUrl } from '@/lib/api'
+import { apiFetch, apiUrl } from '@/core/http/client'
 import { scopedUrl } from '@/lib/workspace-scope'
 import { learningChatRoute } from '@/lib/learning-routes'
 import {

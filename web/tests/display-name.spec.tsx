@@ -48,8 +48,8 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
+vi.mock("@/core/http/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/http/client")>()),
   apiFetch: async (url: string, init?: RequestInit) => {
     if (url.includes("/api/auth/profile/display-name")) {
       if (backend.putFailure !== null) {

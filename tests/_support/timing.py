@@ -17,12 +17,44 @@ from deeptutor.runtime.coordination.types import LeaderLease, TurnLease
 HANG_GUARD_S = 30.0
 
 
+class HeldAsyncioTimers:
+    """Let a test fire a selected timeout only once the competing work is ready."""
+
+    def __init__(self, monkeypatch: Any, seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        call_at = loop.call_at
+        self.pending: asyncio.Queue[asyncio.TimerHandle] = asyncio.Queue()
+
+        def held(when, callback, *args, context=None):
+            if abs(when - loop.time() - seconds) > 0.01:
+                return call_at(when, callback, *args, context=context)
+            handle = asyncio.TimerHandle(when, callback, args, loop, context=context)
+            self.pending.put_nowait(handle)
+            return handle
+
+        monkeypatch.setattr(loop, "call_at", held)
+
+    async def next(self) -> asyncio.TimerHandle:
+        """Return the next active timer, ignoring waits that already completed."""
+        while True:
+            timer = await self.pending.get()
+            if not timer.cancelled():
+                return timer
+
+    @staticmethod
+    def fire(timer: asyncio.TimerHandle) -> None:
+        """Run the timer callback at its boundary, without waiting for wall time."""
+        assert not timer.cancelled()
+        timer._run()
+        timer.cancel()
+
+
 async def eventually(condition: Callable[[], bool]) -> None:
     """Yield to the loop until ``condition`` holds."""
 
     async def poll() -> None:
         while not condition():
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0.005)  # noqa: TID251 -- generic polling helper has no event source
 
     await asyncio.wait_for(poll(), HANG_GUARD_S)
 

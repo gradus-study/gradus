@@ -14,7 +14,7 @@ import type { CourseMap } from "@/lib/course-map-api";
 import type { MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
 import { initI18n } from "@/i18n/init";
 import {

@@ -3,12 +3,15 @@
 
 import { describe, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
-import { decodeReaderBookId, encodeReaderBookId } from "@/lib/reader/book-id";
+import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
 import { knowledgeBookRoute } from "@/lib/resource-routes";
+import { installViewport } from "./helpers/viewport";
 
 vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-route")).deviceModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
+
+// A wide screen, read through the real useDevice.
+installViewport(() => false);
 
 describe("the catalogue link a reader builds", () => {
   it("carries the name and document key the reader book id already holds", () => {

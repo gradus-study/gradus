@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 from urllib.parse import unquote
 
 from .casdoor_client import Denied
 from .casdoor_translation import encode
 from .entry import Action, Resource, ResourceType
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -185,12 +188,13 @@ def _usable_paths(root: Path, entry: dict) -> dict:
     A subagent also loses its backend: without a folder it would run in the
     server process's own one.
     """
+    linked_paths = ("external_path", "vault_path", "db_path", "cwd")
+    if not any(entry.get(key) for key in linked_paths):
+        return entry
     from deeptutor.services.rag.linked_kb import stored_path_allowed
 
     refused = {
-        key
-        for key in ("external_path", "vault_path", "db_path", "cwd")
-        if entry.get(key) and not stored_path_allowed(root, entry[key])
+        key for key in linked_paths if entry.get(key) and not stored_path_allowed(root, entry[key])
     }
     if "cwd" in refused:
         refused.add("agent_kind")
@@ -262,26 +266,31 @@ def knowledge(principal, action, resource, administrative=False):
                 continue
             raise
         entries = config["knowledge_bases"]
-        available = {}
-        for key, entry in entries.items():
-            directory = child(root, key)
-            if not isinstance(entry, dict):
-                raise Denied("owner_catalog")
-            if is_connected_kb(entry) or directory.is_dir():
-                available[key] = entry
         name = rid
+        directory = child(root, name)
         # An id names one library, and a library may itself be called "default". Only a bare
         # word that no library bears stands for the default one.
         if (
             source is None
             and rid.lower() in DEFAULT_KB_ALIASES
             and rid.lower() not in {key.lower() for key in entries}
-            and available
+            and entries
         ):
-            default = config.get("defaults", {}).get("default_kb")
-            name = default if default in available else sorted(available)[0]
-        child(root, name)
-        if name not in available:
+            available = {}
+            for key, entry in entries.items():
+                key_path = child(root, key)
+                if not isinstance(entry, dict):
+                    raise Denied("owner_catalog")
+                if is_connected_kb(entry) or key_path.is_dir():
+                    available[key] = entry
+            if available:
+                default = config.get("defaults", {}).get("default_kb")
+                name = default if default in available else sorted(available)[0]
+                directory = child(root, name)
+        library = entries.get(name)
+        if not isinstance(library, dict):
+            continue
+        if not is_connected_kb(library) and not directory.is_dir():
             continue
         canonical = qualify(owner, "kb", name, workspace) if label == "user" else f"admin:kb:{name}"
         if administrative and label == "user" and not workspace and not foreign:
@@ -289,7 +298,7 @@ def knowledge(principal, action, resource, administrative=False):
         value = KnowledgeResource(
             id=canonical, name=name, base_dir=root, source=label,
             assigned=label == "admin" or foreign, read_only=label == "admin" or foreign,
-            metadata=_usable_paths(root, available[name]),
+            metadata=_usable_paths(root, library),
         )
         return OwnerPlan(
             canonical, owned=label == "user" and not foreign,
@@ -318,6 +327,7 @@ class KnowledgeScope:
     administrative: bool
     shared: tuple[str, ...]
     granted: tuple[GrantedLibrary, ...] = ()
+    shared_unreadable: bool = False
 
 
 def granted_library_names(principal, resources, administrative=False):
@@ -359,11 +369,16 @@ def knowledge_scope_candidates(principal, administrative=False):
     own, _ = owner_paths(principal, administrative)
     root = contained(own.workspace_root, own.get_knowledge_bases_root())
     if administrative:
-        return root, ()
+        return root, (), False
     shared_root = contained(
         paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
     )
-    return root, tuple(sorted(KnowledgeBaseManager.metadata_candidates(shared_root)))
+    try:
+        shared = KnowledgeBaseManager.metadata_candidates(shared_root)
+    except (OSError, ValueError) as exc:
+        logger.warning("Shared knowledge catalog is unavailable: %s", type(exc).__name__)
+        return root, (), True
+    return root, tuple(sorted(shared)), False
 
 
 def model_rows(principal, administrative=False):

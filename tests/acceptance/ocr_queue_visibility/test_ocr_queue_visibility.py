@@ -148,11 +148,12 @@ class TestOcrQueueVisibility:
     @pytest.fixture
     def own_key(self, users, knowledge_router_importable, queue, review_store):
         """The student's own library (``ocr_mode: modal_batch``) and its queue key."""
+        from tests._support.libraries import create_library
+
         token = set_current_user(users["student"])
         try:
             manager = knowledge_access.current_kb_manager()
-            (manager.base_dir / OWN / "raw").mkdir(parents=True)
-            manager.register_knowledge_base(OWN, description=OWN)
+            create_library(manager, OWN)
             manager.config["knowledge_bases"][OWN]["ocr_mode"] = "modal_batch"
             manager._save_config()
             scope = queue_router.resolve_queue_scope(OWN)
@@ -181,9 +182,10 @@ class TestOcrQueueVisibility:
 
         token = set_current_user(users["admin"])
         try:
+            from tests._support.libraries import create_library
+
             for name in (SHARED, SECRET):
-                (knowledge_access.admin_kb_base_dir() / name / "raw").mkdir(parents=True)
-                knowledge_access.admin_kb_manager().register_knowledge_base(name, description=name)
+                create_library(knowledge_access.admin_kb_manager(), name)
             # Hide secret-books from the default-read set; shared-books keeps
             # the default (visible). The student has no explicit grant for either.
             admin_manager = knowledge_access.admin_kb_manager()

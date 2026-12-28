@@ -22,7 +22,6 @@ reason = "They hold the samples that the checks must reject."
 [[standing_text]]
 paths = [
     "deeptutor/services/llm/config.py",
-    "tests/api/test_sessions_truncation.py",
     "tests/core/test_record_streamed_usage.py",
     "tests/services/embedding/test_send_dimensions.py",
     "tests/services/llm/test_config_module.py",

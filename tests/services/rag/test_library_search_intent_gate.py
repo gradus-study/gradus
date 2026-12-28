@@ -12,7 +12,6 @@ import pytest
 from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
 from deeptutor.services.rag.pipelines.library_search.chunk_types import (
     ChunkIdentity,
-    ChunkTypeCache,
 )
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
@@ -292,12 +291,3 @@ def test_llm_query_prompt_intent_line_and_legacy_prompt() -> None:
     assert "Intent:" not in legacy
     intent_line = "Intent: Explain the definition; required chunk types: 定义"
     assert typed == f"{legacy}\n{intent_line}"
-
-
-def test_cache_identity_change_causes_a_fresh_type_judgment(tmp_path: Path) -> None:
-    cache = ChunkTypeCache(tmp_path, judge_model="judge")
-    original = _row("same text")
-    cache.put_many({ChunkIdentity.of(original): ChunkType.DEFINITION})
-    changed = _row("same text")
-    changed["content"] = "same text changed"
-    assert cache.get_many([ChunkIdentity.of(changed)]) == {}

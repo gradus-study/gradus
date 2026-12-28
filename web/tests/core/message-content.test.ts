@@ -17,6 +17,10 @@ test("a missing old message opens as empty text", () => {
   assert.equal(normalizeMessageContent(null), "");
 });
 
+test("null content parts are omitted from a message preview", () => {
+  assert.equal(normalizeMessageContent([null, { type: "text", text: "Kept" }]), "Kept");
+});
+
 test("only a quiz hand-off sent for the student is hidden from the questions", () => {
   assert.equal(isSyntheticUserMessage({
     role: "user",

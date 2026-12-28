@@ -7,7 +7,7 @@ import {
   sessionRoute,
 } from "../lib/mastery-session";
 import type { SessionSummary } from "../lib/session-api";
-import { workspaceActionNeedsConfiguration } from "../lib/workspace-mode";
+import { workspaceActionNeedsConfiguration } from "@/core/turn/workspace-mode";
 
 function session(preferences: SessionSummary["preferences"]): SessionSummary {
   return {

@@ -130,6 +130,8 @@ SLOTS = {
     (BELOW[0], MIDDLE): Slot(138, 263, 138, 203, (145, 237), "l", 84),
     (BELOW[1], MIDDLE): Slot(240, 263, 240, 203, (247, 237), "l", 72),
     (BELOW[1], BELOW[0]): Slot(207, 305, 153, 305, (180, 296), "m", 54),
+    # Outside the evidence-to-interface line; its words sit between that line and explanation.
+    (ABOVE, BELOW[1]): Slot(344, 71, 344, 263, (328, 168), "r", 48),
 }
 
 
@@ -209,7 +211,8 @@ def asked(domain: dict) -> list[Handover]:
     return [
         Handover(ABOVE, MIDDLE, h.gives, h.undone or passes_on[h.taker])
         for h in handed
-        if h.giver == ABOVE and h.taker in passes_on
+        # A module drawn in its own box already has its own arrow from the interface.
+        if h.giver == ABOVE and h.taker in passes_on and h.taker not in BELOW
     ]
 
 

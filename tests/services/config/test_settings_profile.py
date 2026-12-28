@@ -53,15 +53,21 @@ def _configured_service(tmp_path) -> RuntimeSettingsService:
             "chat_attachment_max_file_mb": 40,
         }
     )
-    service.save_auth({"enabled": True, "cookie_secure": True})
-    service.save_integrations(
-        {
-            "turn_coordination": {
-                "backend": "redis",
-                "redis_url": "redis://redis.example.test:6379",
-                "key_prefix": "university",
-            },
-        }
+    service.path_for("auth").write_text(
+        json.dumps({"enabled": True, "cookie_secure": True}),
+        encoding="utf-8",
+    )
+    service.path_for("integrations").write_text(
+        json.dumps(
+            {
+                "turn_coordination": {
+                    "backend": "redis",
+                    "redis_url": "redis://redis.example.test:6379",
+                    "key_prefix": "university",
+                }
+            }
+        ),
+        encoding="utf-8",
     )
     service.save_document_parsing(
         {

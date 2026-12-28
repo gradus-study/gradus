@@ -151,11 +151,6 @@ async def acurrent_kb_manager() -> KnowledgeBaseManager:
     """Await :func:`current_kb_manager` without a synchronous check on the event loop."""
 
 
-@_awaitable(account_kb_manager)
-async def aaccount_kb_manager() -> KnowledgeBaseManager:
-    """Await :func:`account_kb_manager` without a synchronous check on the event loop."""
-
-
 def single_access_decision() -> AbstractContextManager[None]:
     """Resolve storage scope and library as one decision, without repeated remote questions.
 
@@ -192,6 +187,14 @@ def list_knowledge_bases_in_scope() -> list[dict[str, Any]]:
     from .casdoor_adapters import knowledge_scope_rows
 
     return knowledge_scope_rows(backend)
+
+
+def list_knowledge_bases_in_scope_with_status() -> tuple[list[dict[str, Any]], bool]:
+    """List the current scope and whether the shared catalog was unreadable."""
+    from .casdoor_adapters import knowledge_scope_rows_with_status
+    from .entry import _casdoor
+
+    return knowledge_scope_rows_with_status(_casdoor())
 
 
 def split_kb_reference(value: str) -> tuple[str | None, str]:

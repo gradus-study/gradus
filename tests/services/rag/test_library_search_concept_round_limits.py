@@ -22,10 +22,6 @@ from deeptutor.adapters.tm_service.retrieval_service import (
     KbSearchPort,
     TmRetrievalService,
 )
-from deeptutor.services.rag.pipelines.library_search.concept_rounds import (
-    ConceptRewriter,
-    ConceptRoundLimits,
-)
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeUnavailable
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline

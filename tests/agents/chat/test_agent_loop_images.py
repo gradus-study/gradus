@@ -278,7 +278,7 @@ async def test_context_guard_counts_the_tool_schemas_each_request_carries(
         return pipeline, client.calls
 
     pipeline, [_first, last] = await requests()
-    messages = pipeline._estimate_messages_tokens(last["messages"])
+    messages = sum(pipeline._request_message_tokens(msg) for msg in last["messages"])
     schemas = pipeline._tool_schema_tokens(last["tools"])
     assert schemas > 500
     # The messages alone always fit into the window; with the schemas only one of the two does.

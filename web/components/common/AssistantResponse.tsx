@@ -4,18 +4,18 @@
 import { Fragment, memo, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { useTutorPresentation } from "./presentation/PresentationContext";
-import { isPlainPresentationText } from "@/lib/presentation/types";
+import { isPlainPresentationText } from "@/core/answer/presentation/types";
 
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import ModelThinkingCard from "@/components/common/ModelThinkingCard";
 import { useReaderTabOpener } from "@/context/ReaderTabContext";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import {
   hasVisibleMarkdownContent,
   repairChineseEmphasis,
   repairMalformedStrongEmphasis,
   stripArtifactAnnotations,
-} from "@/lib/markdown-display";
+} from "@/core/answer/markdown-display";
 import { CitationResolver } from "@/lib/reader";
 import { parseModelThinkingSegments } from "@/lib/think-segments";
 import { useSmoothStreamText } from "@/hooks/useSmoothStreamText";

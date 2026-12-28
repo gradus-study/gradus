@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 // Synthetic events and card states shared by message segment tests.
-import type { StreamEvent } from "../../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 export function event(
   type: StreamEvent["type"],

@@ -32,7 +32,7 @@ import {
   assignSessionsToAgents,
   readImportMeta,
 } from "@/lib/chat-import/attribution";
-import { normalizeMessageContent, truncateText } from "@/lib/message-content";
+import { normalizeMessageContent, truncateText } from "@/core/turn/message-content";
 import { displaySessionTitle } from "@/lib/session-title";
 import Tooltip from "@/shared/ui/Tooltip";
 

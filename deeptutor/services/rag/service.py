@@ -261,22 +261,6 @@ class RAGService:
             return True
         return False
 
-    async def smart_retrieve(
-        self,
-        context: str,
-        kb_name: str,
-        query_hints: Optional[List[str]] = None,
-        max_queries: int = 3,
-    ) -> Dict[str, Any]:
-        from .smart_retriever import SmartRetriever
-
-        return await SmartRetriever(self.search).retrieve(
-            context=context,
-            kb_name=kb_name,
-            query_hints=query_hints,
-            max_queries=max_queries,
-        )
-
     @staticmethod
     def list_providers() -> List[Dict[str, str]]:
         return list_pipelines()
@@ -286,8 +270,3 @@ class RAGService:
         # Global default; per-KB selection happens in ``_resolve_provider``.
         return normalize_provider_name(os.getenv("RAG_PROVIDER"))
 
-    @staticmethod
-    def has_provider(name: str) -> bool:
-        from .factory import KNOWN_PROVIDERS
-
-        return (name or "").strip().lower() in KNOWN_PROVIDERS

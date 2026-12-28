@@ -9,7 +9,6 @@ from typing import Any, Dict
 import pytest
 
 from deeptutor.services.rag.service import RAGService
-from deeptutor.services.rag.smart_retriever import SmartRetriever
 
 
 class _FakePipeline:
@@ -141,47 +140,6 @@ async def test_add_documents_delegates_to_pipeline(fake_service) -> None:
 
 
 @pytest.mark.asyncio
-async def test_smart_retrieve_aggregates_passages_with_query_hints(
-    fake_service,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service, pipeline = fake_service
-    pipeline.search_result = {"answer": "PASSAGE", "content": "PASSAGE", "provider": "x"}
-
-    async def _fake_aggregate(_self, _ctx, passages):
-        return "AGG:" + "|".join(passages)
-
-    monkeypatch.setattr(SmartRetriever, "_aggregate", _fake_aggregate, raising=True)
-
-    out = await service.smart_retrieve(
-        context="anything",
-        kb_name="kb",
-        query_hints=["q1", "q2"],
-    )
-    assert out["answer"].startswith("AGG:")
-    assert out["answer"].count("PASSAGE") == 2
-    assert len(out["sources"]) == 2
-    queries = [c["query"] for c in pipeline.calls if c["op"] == "search"]
-    assert queries == ["q1", "q2"]
-
-
-@pytest.mark.asyncio
-async def test_smart_retrieve_returns_empty_when_no_passages(
-    fake_service,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    service, pipeline = fake_service
-    pipeline.search_result = {"answer": "", "content": "", "provider": "x"}
-
-    out = await service.smart_retrieve(
-        context="anything",
-        kb_name="kb",
-        query_hints=["q"],
-    )
-    assert out == {"answer": "", "sources": []}
-
-
-@pytest.mark.asyncio
 async def test_delete_removes_kb_directory_when_pipeline_lacks_delete(tmp_path) -> None:
     """Fallback path: delete the KB dir directly if the pipeline does not implement delete."""
     kb_dir = tmp_path / "demo"
@@ -200,28 +158,3 @@ async def test_delete_removes_kb_directory_when_pipeline_lacks_delete(tmp_path) 
 
     assert await service.delete(kb_name="demo") is True
     assert not kb_dir.exists()
-
-
-@pytest.mark.asyncio
-async def test_generate_queries_strips_list_markers_not_leading_numbers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The LLM returns a numbered list; only the list marker should be removed.
-    # A query that itself begins with a number ("2024 ...", "5G ...") must keep
-    # it — lstrip("0123456789.-) ") ate those because it is a char set, not a
-    # prefix.
-    import deeptutor.services.llm as llm_module
-
-    async def _fake_complete(_prompt: str, *, system_prompt: str | None = None) -> str:
-        return "1. 2024 budget forecast\n2. 5G network rollout\n- climate policy"
-
-    monkeypatch.setattr(llm_module, "complete", _fake_complete, raising=True)
-
-    async def _unused_search(**_kwargs: object) -> dict:
-        return {}
-
-    retriever = SmartRetriever(search=_unused_search)
-
-    queries = await retriever._generate_queries("some context", 3)
-
-    assert queries == ["2024 budget forecast", "5G network rollout", "climate policy"]

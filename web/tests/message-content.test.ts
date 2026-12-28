@@ -1,6 +1,7 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMessageContent, truncateText } from "../lib/message-content";
+import { normalizeMessageContent, truncateText } from "@/core/turn/message-content";
 
 test("normalizeMessageContent joins multimodal content parts", () => {
   assert.equal(
