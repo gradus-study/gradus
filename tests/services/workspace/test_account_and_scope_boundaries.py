@@ -17,7 +17,6 @@ from tests.services.workspace.test_data_scope import account as account
 async def test_cron_reminder_runs_in_the_workspace_it_was_scheduled_from(account, monkeypatch):
     from deeptutor.access.account import get_current_user
     from deeptutor.core.stream import StreamEvent, StreamEventType
-    from deeptutor.multi_user import paths
     from deeptutor.runtime import turn_engine
     from deeptutor.services.cron import executor
     from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
@@ -32,7 +31,6 @@ async def test_cron_reminder_runs_in_the_workspace_it_was_scheduled_from(account
                 type=StreamEventType.RESULT, source="chat", metadata={"response": "Time to study"}
             )
 
-    monkeypatch.setattr(paths, "local_admin_user", get_current_user)
     monkeypatch.setattr(turn_engine, "get_turn_engine", lambda: Engine())
     monkeypatch.setattr(executor, "_maybe_send_desktop_notification", lambda *_: _noop())
     job = CronJob(

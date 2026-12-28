@@ -7,9 +7,7 @@ from contextvars import Token as _CtxToken
 import csv
 from dataclasses import replace
 import io
-import ipaddress
 import logging
-import os
 import re
 import secrets
 import sqlite3
@@ -64,11 +62,6 @@ from deeptutor.multi_user.identity import (
     UserStoreUnavailable,
     get_user_by_id,
 )
-from deeptutor.multi_user.session_handoff import (
-    HandoffError,
-    canonical_host,
-    is_loopback_host,
-)
 from deeptutor.services.auth import (
     TokenPayload,
     add_user,
@@ -76,7 +69,6 @@ from deeptutor.services.auth import (
     delete_user,
     get_about_me,
     get_user_info,
-    issue_session,
     list_users,
     session_ttl_seconds,
     set_about_me,
@@ -95,29 +87,6 @@ AUTH_COOKIE_NAME = _COOKIE_NAME
 _USER_IMPORT_MAX_BYTES = 2 * 1024 * 1024
 _USER_IMPORT_MAX_ROWS = 500
 _USER_BATCH_MAX_ROWS = 500
-_FRONTEND_HOST_HEADER = "x-deeptutor-frontend-host"
-_AUTH_RUNTIME_SETTINGS = load_auth_settings()
-PRIVATE_LOGIN_HOSTS = frozenset(
-    str(host).lower().rstrip(".") for host in _AUTH_RUNTIME_SETTINGS.get("private_login_hosts", [])
-)
-
-
-# Only a frontend proxy on an explicitly trusted peer may assert the browser
-# host. Never derive this identity from Host or X-Forwarded-* on a direct API call.
-# The frontend's incoming Host is meaningful only when its public ingress
-# rejects forged private hosts and direct access to its raw listener.
-def _trusted_proxy_ips() -> frozenset[str]:
-    raw = os.environ.get("AUTH_TRUSTED_FRONTEND_PROXY_IPS", "127.0.0.1,::1")
-    trusted: set[str] = set()
-    for item in raw.split(","):
-        try:
-            trusted.add(str(ipaddress.ip_address(item.strip())))
-        except ValueError:
-            continue
-    return frozenset(trusted)
-
-
-TRUSTED_FRONTEND_PROXY_IPS = _trusted_proxy_ips()
 
 
 def _cookie_attrs(request: Request) -> dict:
@@ -160,51 +129,6 @@ def _check_cookie_origin(request: Request, authorization: str | None, cookie: st
             origin = None
     if not browser_origin_allowed(origin):
         raise HTTPException(status_code=403, detail="Request Origin is not allowed")
-
-
-def _issue_application_session(user_id: str, **device_binding: str) -> str:
-    try:
-        return issue_session(user_id, **device_binding)
-    except Unauthenticated as exc:
-        raise HTTPException(
-            status_code=401,
-            detail="Account or device session is no longer active",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-    except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
-        raise HTTPException(status_code=503, detail="Application sessions are unavailable") from exc
-
-
-def _request_frontend_host(request: Request) -> str:
-    peer = request.client.host if request.client else ""
-    try:
-        peer_ip = str(ipaddress.ip_address(peer))
-    except ValueError:
-        return ""
-    if peer_ip not in TRUSTED_FRONTEND_PROXY_IPS:
-        return ""
-    raw = request.headers.get(_FRONTEND_HOST_HEADER, "")
-    try:
-        return canonical_host(raw)
-    except HandoffError:
-        return ""
-
-
-def _require_private_frontend(request: Request) -> None:
-    """Restrict credential endpoints only when private hosts are configured."""
-
-    if not PRIVATE_LOGIN_HOSTS:
-        return
-    host = _request_frontend_host(request)
-    if is_loopback_host(host) or host in PRIVATE_LOGIN_HOSTS:
-        return
-    logger.warning(
-        "Credential endpoint refused for non-private frontend host policy",
-    )
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Sign-in is only available from a private DeepTutor origin",
-    )
 
 
 def _no_store(response: Response) -> None:
@@ -363,29 +287,6 @@ def oidc_logout_callback(request: Request) -> Response:
 # ---------------------------------------------------------------------------
 
 
-class LoginRequest(BaseModel):
-    """Payload for the POST /login endpoint."""
-
-    username: str
-    password: str
-
-
-class DeviceLoginRequest(BaseModel):
-    """Payload for the built-in device-credential login endpoint."""
-
-    pairing_code: str = Field(min_length=8, max_length=128)
-    pin: str = Field(min_length=6, max_length=6)
-
-
-class DeviceCredentialCreateRequest(BaseModel):
-    """Admin payload for issuing a local ordinary-user device credential."""
-
-    user_id: str = Field(min_length=1, max_length=64)
-    device_name: str = Field(min_length=1, max_length=80)
-    expires_in_days: int = Field(ge=1, le=365)
-    daily_limit_minutes: int = Field(ge=5, le=1440)
-
-
 class RegisterRequest(BaseModel):
     """Payload for the POST /register endpoint."""
 
@@ -419,24 +320,6 @@ class RegisterRequest(BaseModel):
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
         return v
-
-
-class SessionHandoffCreateRequest(BaseModel):
-    """Private request that starts a one-time public handoff."""
-
-    public_origin: str = Field(min_length=8, max_length=2048)
-
-
-class SessionHandoffExchangeRequest(BaseModel):
-    """Public request that trades a pairing code for a JWE ticket."""
-
-    code: str = Field(min_length=16, max_length=256)
-
-
-class SessionHandoffCompleteRequest(BaseModel):
-    """Public request that trades a JWE ticket for the normal cookie."""
-
-    ticket: str = Field(min_length=32, max_length=8192)
 
 
 class ChangePasswordRequest(BaseModel):
