@@ -120,7 +120,7 @@ def material(tmp_path, monkeypatch):
     parsed = SimpleNamespace(
         blocks=[],
         markdown="Unlocated parser summary",
-        engine="markitdown",
+        engine="example_parser",
         parser_signature="test-v1",
     )
     documents = build_pdf_documents(path, parsed, raw.parent)
