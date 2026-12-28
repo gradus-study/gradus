@@ -27,6 +27,7 @@ import pytest
 
 from deeptutor.api.routers import knowledge as knowledge_router
 from deeptutor.knowledge.add_documents import DocumentAdder
+from tests._support.timing import HANG_GUARD_S
 from tests.rag_fixtures import seed_ready_fts
 
 
@@ -61,29 +62,31 @@ async def test_event_loop_keeps_serving_while_an_upload_is_written(
 
     def _blocking_save(*_args: Any, **_kwargs: Any) -> tuple[list[str], list[str]]:
         started.set()
-        release.wait(timeout=5)
+        assert release.wait(timeout=HANG_GUARD_S)
         return ([], [])
 
     monkeypatch.setattr(knowledge_router, "_save_uploaded_files", _blocking_save)
 
-    ticks = 0
+    request = asyncio.Event()
+    served = asyncio.Event()
 
     async def _other_request_traffic() -> None:
-        nonlocal ticks
-        while True:
-            ticks += 1
-            await asyncio.sleep(0.005)
+        await request.wait()
+        assert not release.is_set()
+        served.set()
 
     heartbeat = asyncio.create_task(_other_request_traffic())
     save = asyncio.create_task(knowledge_router._save_uploaded_files_off_loop([], tmp_path))
     try:
-        await asyncio.to_thread(started.wait, 5)
-        ticks_at_start = ticks
-        await asyncio.sleep(0.05)
-        assert ticks > ticks_at_start, "the event loop stalled while the upload was written"
+        assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
+        request.set()
+        async with asyncio.timeout(HANG_GUARD_S):
+            await served.wait()
+        assert not save.done(), "unrelated work must run before the write finishes"
     finally:
         release.set()
         heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
         await save
 
 
@@ -99,7 +102,9 @@ def test_recording_an_indexed_file_hash_runs_on_a_worker_thread(
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "library_search", "signature": "library_search", "version": "version-1"}),
+        json.dumps(
+            {"provider": "library_search", "signature": "library_search", "version": "version-1"}
+        ),
         encoding="utf-8",
     )
     seed_ready_fts(version_dir)

@@ -11,9 +11,7 @@
       ],
       "block_id": "block-synthetic-001",
       "block_order": 0,
-      "block_text": "Synthetic diagram block.",
       "caption": "Synthetic figure caption.",
-      "chunk_id": "chunk-synthetic-001",
       "extras": {
         "bind_caption_block_id": "caption-1",
         "bind_gap": null,
@@ -56,9 +54,7 @@
       "chunk_id": "chunk-synthetic-001",
       "file_name": "synthetic.pdf",
       "locator_kind": "page",
-      "metadata": {
-        "kind": "theorem"
-      },
+      "metadata": {},
       "ordinal": 0,
       "page": 11,
       "page_index": 10,

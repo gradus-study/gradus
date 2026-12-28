@@ -61,8 +61,6 @@ async def _search(owner: str, base_dir: str) -> list[dict[str, Any]]:
         retrieve_meta=meta,
         trace_meta=meta,
     )
-    # Forwarded records were scheduled on this loop; let them land.
-    await asyncio.sleep(0.05)
     await stream.close()
     await collector
     assert outcome["success"], outcome

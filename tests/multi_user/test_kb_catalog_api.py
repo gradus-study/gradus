@@ -21,6 +21,7 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
+from tests._support.libraries import create_library
 from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_CALCULUS = "1" * 64
@@ -80,12 +81,13 @@ class UserInstaller:
 
 def make_kb(root: Path, name: str) -> Path:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from tests._support.libraries import create_library
 
     kb = root / name
+    manager = KnowledgeBaseManager(base_dir=root)
+    create_library(manager, name)
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     seed_ready_library_search_version(kb)
-    manager = KnowledgeBaseManager(base_dir=root)
-    manager.register_knowledge_base(name)
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
     return kb
@@ -1049,12 +1051,12 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
     from deeptutor.services.ocr_incremental import kb_hashes
 
     shared = catalog.root / "shared-bulk"
-    (shared / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_library_search_version(shared)
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=catalog.root)
-    manager.register_knowledge_base("shared-bulk")
+    create_library(manager, "shared-bulk")
+    (shared / "raw").mkdir(parents=True, exist_ok=True)
+    seed_ready_library_search_version(shared)
     manager.config["knowledge_bases"]["shared-bulk"]["visible_to_students"] = True
     manager._save_config()
     entries = {}

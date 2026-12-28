@@ -104,9 +104,10 @@ def test_list_keeps_a_library_whose_record_cannot_be_read() -> None:
 
 def test_list_returns_registered_libraries_and_the_selected_default() -> None:
     manager = knowledge_router_module.current_kb_manager()
+    from tests._support.libraries import create_library
+
     for name in ("kb-a", "kb-b", "kb-c"):
-        (manager.base_dir / name).mkdir(parents=True)
-        manager.register_knowledge_base(name)
+        create_library(manager, name)
     manager.set_default("kb-b")
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.get("/api/knowledge-bases")

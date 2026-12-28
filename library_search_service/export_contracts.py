@@ -63,12 +63,13 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "reference_text": "See synthetic figure 1.",
         "section": "Synthetic section",
         "ordinal": 0,
-        "metadata": {"kind": "theorem"},
+        "metadata": {},
     }
     ranked = {
         "library_id": "library-synthetic",
         "document_key": "document-synthetic",
         "passage": passage,
+        "visual_asset_ids": ["asset-synthetic-001"],
         "keyword_rank": 1,
         "vector_rank": 2,
         "match_score": 0.82,
@@ -178,12 +179,10 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "figures": [
                 {
                     "asset_id": "asset-synthetic-001",
-                    "chunk_id": "chunk-synthetic-001",
                     "caption": "Synthetic figure caption.",
                     "page_index": 10,
                     "page": 11,
                     "block_id": "block-synthetic-001",
-                    "block_text": "Synthetic diagram block.",
                     "source_digest": "digest-synthetic-v1",
                     "file_name": "synthetic.pdf",
                     "parser_signature": "parser-synthetic",
@@ -301,7 +300,6 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "start_ordinal": 0,
             "limit": 100,
             "direction": "forward",
-            "passage_kinds": ["exercise"],
             "section_contains": ["Exercise"],
             "text_prefix_contains": ["Exercise"],
         },
@@ -382,15 +380,23 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "results": [{**ranked, "vector_rank": None if state == "disabled" else 2}],
             "degradations": [],
         }
-    examples["lib.search.v1/response.backfilling.json"]["results"].append(
-        {
-            **ranked,
-            "passage": {**passage, "chunk_id": "chunk-synthetic-002", "ordinal": 1},
-            "keyword_rank": 2,
-            "vector_rank": None,
-            "match_score": 0.7,
-        }
-    )
+    for state in ("ready", "backfilling"):
+        examples[f"lib.search.v1/response.{state}.json"]["results"].append(
+            {
+                **ranked,
+                "passage": {
+                    **passage,
+                    "chunk_id": "chunk-synthetic-002",
+                    "ordinal": 1,
+                    "block_ids": ["block-synthetic-002"],
+                    "reference_text": "",
+                },
+                "visual_asset_ids": [],
+                "keyword_rank": 2,
+                "vector_rank": None,
+                "match_score": 0.7,
+            }
+        )
     examples["lib.status.v1/response.disabled.json"] = {
         **examples["lib.status.v1/response.loading.json"],
         "service_state": "ready",
@@ -435,7 +441,6 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "visual_blocks": [
             {
                 "document_key": "document-synthetic",
-                "chunk_id": "chunk-synthetic-001",
                 "visual": examples["lib.add_document.v1/request.basic.json"]["figures"][0],
             }
         ],
@@ -451,9 +456,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 "versions": [
                     {
                         "source_digest": "digest-synthetic-v1",
-                        "engine": "synthetic-ocr",
-                        "parser_signature": "parser-synthetic",
-                        "current": True,
+                        "passage_count": 12,
                     }
                 ],
             }

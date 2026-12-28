@@ -39,6 +39,7 @@ checked means attached as a topic source.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -966,7 +967,6 @@ class CourseDraft:
 
     @staticmethod
     def _jev_lock(path_id: str) -> Any:
-        import asyncio
         import weakref
 
         if CourseDraft._JEV_LOCKS is None:
@@ -980,8 +980,6 @@ class CourseDraft:
 
     @staticmethod
     async def _ensure_jev_locked(store: Any, path_id: str) -> str:
-        import asyncio
-
         from deeptutor.learning import fill_blank_jev
 
         failed_at = CourseDraft._JEV_FAILED_AT.get(path_id)
@@ -1193,6 +1191,7 @@ class CourseDraft:
     @staticmethod
     def build_draft(store: Any, path_id: str) -> dict[str, Any]:
         """The draft card payload: outline, grouped candidates, attached sources, course."""
+        from deeptutor.learning.course_books import CourseBookAvailability
         from deeptutor.learning.policy import map_summary
 
         CourseDraft.retry_pending_attach(store, path_id)
@@ -1202,6 +1201,22 @@ class CourseDraft:
         latest = versions[-1] if versions else None
         present = [group for group in GROUP_ORDER if any(c["group"] == group for c in candidates)]
         present += sorted({c["group"] for c in candidates} - set(present))
+        references = [
+            (book.get("kb_name"), book.get("document_key"))
+            for book in (course.books if course is not None else [])
+        ]
+        for source in getattr(topic, "sources", []) or []:
+            if source.kind.value not in {"file", "book", "knowledge_base"}:
+                continue
+            raw_kb = str((getattr(source, "metadata", None) or {}).get("kb_name") or "")
+            owner = next((c for c in candidates if SourceRules.matches(c, source)), None)
+            references.append(
+                (
+                    owner["kb_ref"] if owner else raw_kb,
+                    None if source.kind.value == "knowledge_base" else source.source_id,
+                )
+            )
+        availability = CourseBookAvailability(references)
         attached = []
         for source in getattr(topic, "sources", []) or []:
             if source.kind.value == "goal":
@@ -1217,7 +1232,14 @@ class CourseDraft:
                     "kb_name": owner["kb_name"] if owner else SourceRules.strip_prefix(raw_kb),
                     "label": source.label,
                     "candidate_id": owner["id"] if owner else None,
-                    "available": bool(source.available),
+                    **(
+                        availability.status(
+                            owner["kb_ref"] if owner else raw_kb,
+                            None if source.kind.value == "knowledge_base" else source.source_id,
+                        )
+                        if source.kind.value in {"file", "book", "knowledge_base"}
+                        else {"available": bool(source.available)}
+                    ),
                 }
             )
         return {
@@ -1230,7 +1252,7 @@ class CourseDraft:
                 "canonical_name": course.canonical_name,
                 "discipline": course.discipline,
                 "path_status": course.path_status,
-                "books": list(course.books),
+                "books": availability.books(course.books),
                 "revision": course.revision,
             },
             "outline": map_summary(progress).get("modules", []),

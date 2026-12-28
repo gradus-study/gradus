@@ -13,6 +13,12 @@ import pytest
 
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+from tests.services.session.runtime_test_helpers import (
+    LiveReader,
+    new_store,
+    read_turn,
+    scripted_runtime,
+)
 
 
 @pytest.fixture
@@ -142,3 +148,170 @@ class TestRegenerateLastTurn:
         with pytest.raises(RuntimeError) as exc:
             asyncio.run(runtime.regenerate_last_turn(sid))
         assert str(exc.value) == "regenerate_busy"
+
+
+@pytest.mark.asyncio
+async def test_failed_first_answer_gets_a_title_after_successful_regeneration(
+    tmp_path, monkeypatch
+) -> None:
+    calls = 0
+
+    async def tutor(_context, stream) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await stream.content("The first attempt started.", source="chat")
+            raise RuntimeError("synthetic model failure")
+        await stream.content("The successful answer explains the topic.", source="chat")
+
+    async def title_stream(**_kwargs):
+        yield "Successful answer"
+
+    monkeypatch.setattr("deeptutor.services.llm.stream", title_stream)
+    runtime = scripted_runtime(new_store(tmp_path / "title.db"), tutor)
+
+    session, failed = await runtime.start_turn(
+        {"content": "Explain the topic.", "capability": "chat", "tools": []}
+    )
+    failed_events = await read_turn(runtime, failed["id"])
+    failed_done = next(event for event in failed_events if event["type"] == "done")
+    assert failed_done["metadata"]["status"] == "failed"
+
+    _session, regenerated = await runtime.regenerate_last_turn(session["id"])
+    regenerated_events = await read_turn(runtime, regenerated["id"])
+
+    stored_session = await runtime.store.get_session(session["id"])
+    assert stored_session["title"] == "Successful answer"
+    assert any(
+        event["type"] == "session_meta" and event["metadata"]["title"] == "Successful answer"
+        for event in regenerated_events
+    )
+    assistant_messages = [
+        message
+        for message in await runtime.store.get_messages(session["id"])
+        if message["role"] == "assistant"
+    ]
+    assert [message["content"] for message in assistant_messages] == [
+        "The successful answer explains the topic."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rename_before_regenerate", [False, True])
+async def test_regenerate_preserves_generated_or_manual_title(
+    tmp_path, monkeypatch, rename_before_regenerate: bool
+) -> None:
+    async def tutor(_context, stream) -> None:
+        await stream.content("A stable answer.", source="chat")
+
+    async def title_stream(**_kwargs):
+        yield "Generated title"
+
+    monkeypatch.setattr("deeptutor.services.llm.stream", title_stream)
+    runtime = scripted_runtime(new_store(tmp_path / f"title-{rename_before_regenerate}.db"), tutor)
+
+    session, first = await runtime.start_turn(
+        {"content": "What is stable?", "capability": "chat", "tools": []}
+    )
+    # The title is written after DONE by the turn's own task, so wait for that task.
+    first_task = runtime._executions[first["id"]].task
+    await read_turn(runtime, first["id"])
+    await asyncio.wait_for(first_task, timeout=10)
+    if rename_before_regenerate:
+        await runtime.store.update_session_title(session["id"], "Manual title")
+
+    _session, regenerated = await runtime.regenerate_last_turn(session["id"])
+    regenerated_task = runtime._executions[regenerated["id"]].task
+    regenerated_events = await read_turn(runtime, regenerated["id"])
+    await asyncio.wait_for(regenerated_task, timeout=10)
+
+    stored_session = await runtime.store.get_session(session["id"])
+    assert stored_session["title"] == (
+        "Manual title" if rename_before_regenerate else "Generated title"
+    )
+    assert not any(event["type"] == "session_meta" for event in regenerated_events)
+
+
+@pytest.mark.asyncio
+async def test_a_rename_while_the_title_is_being_written_is_kept(tmp_path, monkeypatch) -> None:
+    async def tutor(_context, stream) -> None:
+        await stream.content("A stable answer.", source="chat")
+
+    title_requested = asyncio.Event()
+    release_title = asyncio.Event()
+
+    async def title_stream(**_kwargs):
+        title_requested.set()
+        await release_title.wait()
+        yield "Generated title"
+
+    monkeypatch.setattr("deeptutor.services.llm.stream", title_stream)
+    runtime = scripted_runtime(new_store(tmp_path / "rename-during-title.db"), tutor)
+
+    session, turn = await runtime.start_turn(
+        {"content": "What is stable?", "capability": "chat", "tools": []}
+    )
+    # The page stops reading at DONE; the title is written after it, by the turn's own task.
+    turn_task = runtime._executions[turn["id"]].task
+    page = LiveReader(runtime, turn["id"])
+    await page.until("done")
+    await asyncio.wait_for(title_requested.wait(), timeout=10)
+    await runtime.store.update_session_title(session["id"], "Manual title")
+    release_title.set()
+    events = await page.finished()
+    await asyncio.wait_for(turn_task, timeout=10)
+
+    stored_session = await runtime.store.get_session(session["id"])
+    assert stored_session["title"] == "Manual title"
+    assert not any(event["type"] == "session_meta" for event in events)
+
+
+@pytest.mark.asyncio
+async def test_edit_and_side_conversations_are_named_after_their_first_answer(
+    tmp_path, monkeypatch
+) -> None:
+    async def tutor(_context, stream) -> None:
+        await stream.content("A synthetic answer.", source="chat")
+
+    async def title_stream(**_kwargs):
+        yield "Conversation title"
+
+    monkeypatch.setattr("deeptutor.services.llm.stream", title_stream)
+
+    edit_store = new_store(tmp_path / "edit.db")
+    edit_runtime = scripted_runtime(edit_store, tutor)
+    edit_session = await edit_store.create_session()
+    old_question = await edit_store.add_message(edit_session["id"], "user", "Old question")
+    _session, edited = await edit_runtime.start_turn(
+        {
+            "content": "Edited question",
+            "session_id": edit_session["id"],
+            "capability": "chat",
+            "tools": [],
+            "parent_message_id": None,
+            "edited_message_id": old_question,
+        }
+    )
+    await read_turn(edit_runtime, edited["id"])
+    assert (await edit_store.get_session(edit_session["id"]))["title"] == "Conversation title"
+
+    side_store = new_store(tmp_path / "side.db")
+    side_runtime = scripted_runtime(side_store, tutor)
+    parent = await side_store.create_session()
+    source = await side_store.add_message(parent["id"], "assistant", "Parent answer")
+    side_session, side_turn = await side_runtime.start_turn(
+        {
+            "content": "Question about the parent answer",
+            "capability": "chat",
+            "tools": [],
+            "config": {
+                "selection_tutor_context": {
+                    "scope": "conversation",
+                    "parent_session_id": parent["id"],
+                    "source_message_id": source,
+                }
+            },
+        }
+    )
+    await read_turn(side_runtime, side_turn["id"])
+    assert (await side_store.get_session(side_session["id"]))["title"] == "Conversation title"

@@ -107,7 +107,9 @@ class LibraryStore:
             if not read_only:
                 mode = str(connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower()
                 if mode != "delete":
-                    raise sqlite3.DatabaseError("Rollback journal mode is required.")
+                    raise sqlite3.DatabaseError(  # pragma: no cover -- SQLite refused its requested journal mode.
+                        "Rollback journal mode is required."
+                    )
                 connection.execute("PRAGMA synchronous=FULL")
                 _ensure_schema(connection, root)
         except BaseException:
@@ -321,15 +323,6 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
         );
         """
     )
-    passage_columns = {
-        str(row[1]) for row in connection.execute("PRAGMA table_info(library_passages)")
-    }
-    added_pending_column = "vector_pending" not in passage_columns
-    if added_pending_column:
-        connection.execute(
-            """ALTER TABLE library_passages ADD COLUMN vector_pending INTEGER NOT NULL
-               DEFAULT 0 CHECK(vector_pending IN (0, 1))"""
-        )
     connection.execute(
         """INSERT OR IGNORE INTO library_documents(document_key, vector_enabled)
            SELECT DISTINCT c.document_key, 1 FROM chunks AS c
@@ -363,29 +356,7 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
                 content_fingerprint(str(content)),
             ),
         )
-    if added_pending_column:
-        _mark_incomplete_passages_pending(connection)
     connection.commit()
-
-
-def _mark_incomplete_passages_pending(connection: sqlite3.Connection) -> None:
-    """Queue enabled passages whose stored code cannot represent current text."""
-    rows = connection.execute(
-        """SELECT p.row_id, p.content_fingerprint, c.content, v.content_fingerprint
-           FROM library_passages AS p
-           JOIN chunks AS c ON c.id=p.internal_chunk_id
-           JOIN library_documents AS d ON d.document_key=p.document_key
-           LEFT JOIN library_vectors AS v
-             ON v.row_id=p.row_id AND v.chunk_id=p.chunk_id
-           WHERE d.vector_enabled=1"""
-    ).fetchall()
-    for row_id, stored_fingerprint, content, vector_fingerprint in rows:
-        current = content_fingerprint(str(content))
-        if stored_fingerprint != current or vector_fingerprint != current:
-            connection.execute(
-                "UPDATE library_passages SET vector_pending=1 WHERE row_id=?",
-                (row_id,),
-            )
 
 
 class LibraryRegistry:
@@ -583,6 +554,7 @@ def _move_lock(root: Path) -> Iterator[None]:
 def _recover_move_targets(root: Path) -> None:
     catalog = root / "service-row-ids.sqlite3"
     if not catalog.is_file():
+        # A fresh service directory has no interrupted move to recover.
         return
     connection = sqlite3.connect(catalog, isolation_level=None)
     try:
@@ -703,7 +675,10 @@ def _move_document(
         source.connection.execute(f"ATTACH DATABASE ? AS {alias}", (str(target.path),))
         mode = str(source.connection.execute(f"PRAGMA {alias}.journal_mode").fetchone()[0]).lower()
         if mode == "wal":
-            raise sqlite3.DatabaseError("Attached destination must use rollback journal mode.")
+            # SQLite cannot atomically commit attached files while either uses WAL.
+            raise sqlite3.DatabaseError(  # pragma: no cover -- the registry forces DELETE before ATTACH.
+                "Attached destination must use rollback journal mode."
+            )
         source.connection.execute(f"PRAGMA {alias}.synchronous=FULL")
         with source.transaction() as connection:
             doc = connection.execute(

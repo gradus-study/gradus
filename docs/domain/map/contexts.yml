@@ -75,8 +75,8 @@ contexts:
     名称: 证据
     子域: 支撑
     at: [515, 116]
-    职责: 管课本、学生的资料和题库，记住每个账号读到哪一页。资料库检索服务是证据内部的一部分，负责资料库的检索、写入和读取。讲解或学务说要什么，它找出来，注明出处。它不看学生学得怎么样，也不判断材料够不够用
-    边界依据: evidence.md
+    职责: 管课本、学生的资料（包括对话里发的文件）和题库，记住每个账号读到哪一页。讲解或学务说要什么，它找出来，注明出处。资料库检索是它里面一个单独的服务，负责资料库的检索、写入和读取。不看学生学得怎么样，也不判断材料够不够用
+    边界依据: evidence.md；资料库检索服务还没有，对话附件还不是资料库
     通用语言: 已定
     pack: app deeptutor/services/rag/AGENTS.md
     一句话: 课本、资料和题库，找材料注明出处
@@ -151,10 +151,10 @@ contexts:
   - id: accounts
     名称: 账号
     子域: 通用
-    at: [515, 208]
+    at: [440, 208]
     一句话: 你是谁，说过什么：账号、“关于我”和对话记录
-    职责: 管“你是谁”：账号、登录凭证和“关于我”（怎么称呼，和一段自由文字）。对话记录和工作区也归它，不单独成一块；工作区应该每个对话一份。账号有变化、对话被删除时，它发通知
-    边界依据: conversation-account.md；学生还没有填“关于我”的页面，工作区还没有按对话分开
+    职责: 管“你是谁”：账号、登录凭证和“关于我”（怎么称呼，和一段自由文字）。对话记录和工作区也归它，不单独成一块；工作区应该每个对话一份。消息里只存附件的引用，文件归证据。账号有变化、对话被删除时，它发通知
+    边界依据: conversation-account.md；学生还没有填“关于我”的页面，工作区还没有按对话分开，附件原文件还存在对话记录这里
     通用语言: 已定
     owned_as: 账号与会话
     架构里叫: [对话记录, 账号与权限]
@@ -194,7 +194,7 @@ contexts:
   - id: gateway
     名称: 模型网关
     子域: 通用
-    at: [364, 254]
+    at: [213, 231]
     一句话: 把模型调用转给各家供应商
     职责: 把模型调用转给各家供应商，包括向量化（把文字变成可以比较的数字）和重排（给查到的结果排序）。线上的模型调用都应该经过它。它用 OpenAI 的接口格式，现在用的是 GoModel，可以换掉
     边界依据: shared-services.md；现在只有讲解的调用和后端的向量化、重排走它。后端其他的模型调用按自己的设置连接，判断材料是否对口的模型直接经 OpenRouter 调用，可视化自己配模型
@@ -296,7 +296,7 @@ relations:
     gives: 书目和题
     up: OHS/PL
     down: 客户
-    what: 证据给学务书目、题库里的题和查到的材料。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库
+    what: 证据给学务书目、题库里的题和查到的材料。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库。计划中：学务要学生发的原文件，也向证据要；现在还从对话记录取
     rules: evidence.md
   - from: explanation
     to: ui
@@ -327,7 +327,7 @@ relations:
     giver: ui
     up: OHS/PL
     down: 遵奉者
-    what: 学生说的话和发的文件，界面都交给对话记录。对话记录存下来，开始这一轮。接口由对话记录定，界面照着用
+    what: 学生说的话和附件的引用，界面交给对话记录。对话记录存下来，开始这一轮。接口由对话记录定，界面照着用。文件本身怎么传，见证据和界面之间的关系
     rules: ui.md、conversation-account.md
   - from: accounts
     to: explanation
@@ -345,13 +345,22 @@ relations:
     down: ACL
     what: 学务读“关于我”原文，转给讲解；“关于我”改了，账号会发通知，学务还没有接。学务可以帮忙起草，学生确认后由账号保存。对话记录开讲前先问学务这一轮属于哪门课；删掉或重来一轮时通知学务，学务据此更新记录
     rules: conversation-account.md、academic.md
+  - from: evidence
+    to: ui
+    gives: 上传文件
+    giver: ui
+    undone: true
+    up: OHS/PL
+    down: 遵奉者
+    what: 计划中：学生选中的文件，界面直接传给证据，放进这个账号的“未发送”库，证据交回附件引用；界面再把引用随消息交给对话记录。接口由证据定，界面照着用。现在文件还传给对话记录
+    rules: ui.md、evidence.md
   - from: accounts
     to: evidence
-    gives: 学生的文件
+    gives: 所属对话
     tells: 对话删了
     up: OHS/PL
     down: ACL
-    what: 对话记录把学生发的文件交给证据，由证据读出文字。对话被删除时通知证据，证据清掉读出的文字
+    what: 对话被删除时通知证据。计划中：学生的文件由证据存放，消息里只存证据给的附件引用；发送时对话记录告诉证据文件属于哪个对话，证据把它从账号的“未发送”库移进这个对话的附件库，工作区每轮生成的文件也交给证据放进这个库；删对话时证据删掉这个库。现在原文件还存在对话记录这里，由对话记录把文件交给证据读出文字，删对话时证据只清掉读出的文字
     rules: conversation-account.md、evidence.md
   - from: accounts
     to: viz_entry
@@ -604,6 +613,10 @@ deviations:
     label: 复习记录还存在对话的库里
     still: [app/deeptutor/services/session/sqlite_store.py, initialize_practice]
     what: 复习记录归学务，却存在对话记录的数据库里，表也由对话记录启动时建。学务直接查对话的表，对话记录也直接查复习的表
+  - between: [evidence, accounts]
+    label: 附件还存在对话记录这里
+    still: [app/deeptutor/services/rag/attachment_library.py, from deeptutor.services.session import get_session_store]
+    what: 附件原文件和传了没发的文件还存在对话记录那里，证据翻对话的消息找附件、判断是谁的；删对话时两边各删各的。按规则，附件应该放在证据的对话附件库里，消息只存引用
   - between: [evidence, explanation]
     label: 证据还建议要不要画图
     still: [contracts/dt.retrieval_figures.v4.json, viz_suggested]
@@ -675,7 +688,8 @@ flows:
       - from: accounts
         to: evidence
         gives: 笔记文件
-        what: 证据读出笔记里的文字，留着等人来要
+        what: 笔记在这个对话的附件库里。证据读出里面的文字，留着等人来要
+        undone: 原文件还存在对话记录这里，由对话记录交给证据读
       - from: accounts
         to: explanation
         gives: 这一轮
@@ -692,11 +706,11 @@ flows:
         what: 学务要看笔记写了什么，向证据要读好的文字
         undone: 已经写好，默认还没打开
         still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
-      - from: accounts
+      - from: evidence
         to: academic
         gives: 原文件
-        what: 转 Word 要照原样，学务从对话记录取学生发的原文件。只收 .md 和 .txt，别的格式先写成 Markdown 再转
-        undone: 已经写好，默认还没打开
+        what: 转 Word 要照原样，学务向证据要学生发的原文件。只收 .md 和 .txt，别的格式先写成 Markdown 再转
+        undone: 已经写好，默认还没打开；现在学务还从对话记录取原文件
         still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
       - from: academic
         to: academic
@@ -729,7 +743,8 @@ flows:
       - from: accounts
         to: evidence
         gives: 对话删了
-        what: 证据清掉从附件里读出的文字。学生存进“我的资料”的不动
+        what: 证据删掉这段对话的附件库：原文件、读出的文字和索引。已移进“我的资料”的不动
+        undone: 现在原文件由对话记录自己删，证据只清掉读出的文字
       - from: accounts
         to: accounts
         gives: 没收到就再发

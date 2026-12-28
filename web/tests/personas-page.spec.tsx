@@ -85,10 +85,18 @@ beforeEach(() => {
 });
 
 it("titles the page 人设 and never shows the generated id", async () => {
+  let resolveList!: (items: Array<typeof builtIn | typeof mine>) => void;
+  api.list.mockReturnValueOnce(
+    new Promise<Array<typeof builtIn | typeof mine>>((resolve) => {
+      resolveList = resolve;
+    }),
+  );
   render(<PersonasSection />);
 
   expect(await screen.findByRole("heading", { level: 1, name: "人设" })).toBeInTheDocument();
-  expect(screen.getByText("错题陪练")).toBeInTheDocument();
+  expect(screen.queryByText("错题陪练")).not.toBeInTheDocument();
+  resolveList([builtIn, mine]);
+  expect(await screen.findByText("错题陪练")).toBeInTheDocument();
   // Built-in presets are shown with their Chinese name, not the slug.
   expect(screen.getByText("启发式导师")).toBeInTheDocument();
   expect(screen.queryByText("teacher")).not.toBeInTheDocument();

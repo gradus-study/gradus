@@ -575,6 +575,7 @@ async def test_cancelled_void_keeps_exclusion_until_worker_finishes(env, monkeyp
     original = hooks.void_turn
     entered, release = threading.Event(), threading.Event()
     acquired = asyncio.Event()
+    attempting = asyncio.Event()
 
     def pause(event):
         entered.set()
@@ -585,6 +586,7 @@ async def test_cancelled_void_keeps_exclusion_until_worker_finishes(env, monkeyp
     task = asyncio.create_task(env.turns.runtime.regenerate_last_turn(bound["session_id"]))
 
     async def contender():
+        attempting.set()
         async with lifecycle.exclusion(bound["session_id"]):
             acquired.set()
 
@@ -593,7 +595,10 @@ async def test_cancelled_void_keeps_exclusion_until_worker_finishes(env, monkeyp
         assert await asyncio.to_thread(entered.wait, 5)
         task.cancel()
         waiting = asyncio.create_task(contender())
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(attempting.wait(), 5)
+        assert not task.done(), (
+            "Cancellation must wait for the write worker before releasing exclusion"
+        )
         assert not acquired.is_set()
     finally:
         release.set()

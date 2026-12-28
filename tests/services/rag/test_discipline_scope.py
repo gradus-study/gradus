@@ -293,7 +293,13 @@ def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
 
         async def wait_for(self, awaitable, timeout):
             timeouts.append(timeout)
-            return await asyncio.wait_for(awaitable, timeout=timeout)
+            task = asyncio.ensure_future(awaitable)
+            await asyncio.sleep(0)
+            if task.done():
+                return task.result()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise TimeoutError
 
     monkeypatch.setattr(scope_module, "asyncio", AsyncioWithRecordedWaitFor())
 

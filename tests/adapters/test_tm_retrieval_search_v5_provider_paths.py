@@ -117,13 +117,14 @@ def test_slow_optional_figures_are_cancelled_before_text_deadline(harness, tmp_p
     pipeline, _, _ = _build(tmp_path, ["complex.pdf", "linear.pdf"], kb_name="kb-a")
     pipeline._config = replace(pipeline._config, search_timeout_seconds=1.0)
     cancelled = []
+    never = asyncio.Event()
 
     async def measured(query, directory, fts, keep, **kwargs):
         return [dict(row, score=0.8) for row in fts], None
 
     async def slow_figures(**kwargs):
         try:
-            await asyncio.sleep(10)
+            await never.wait()
         finally:
             cancelled.append(True)
 

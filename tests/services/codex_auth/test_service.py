@@ -1034,11 +1034,8 @@ async def test_dynamic_catalog_login_and_refresh_keep_selection_and_skip_npm_on_
         )
         started = await service.start_login()
         callback.complete(started["authorize_url"])
-        # Real HTTP mocks need more loop turns than the existing fake catalog.
-        for _ in range(100):
-            if service.public_status()["operation_state"] in {"completed", "failed"}:
-                break
-            await asyncio.sleep(0.01)
+        status = await _wait_until_terminal(service)
+        assert status["operation_state"] in {"completed", "failed"}
         assert service.public_status()["operation_state"] == "completed"
         assert _selection(model_catalog.load()) == original_selection
         assert store.load_catalog_cache()["client_version"] == "1.0.1"

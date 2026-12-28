@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 import re
 import shutil
-import time
+import threading
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -26,6 +28,7 @@ from deeptutor.services.rag.hybrid.config import HybridConfig
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 from deeptutor.services.session import get_session_store
+from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_retrieval_endpoint import _ticket
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
 from tests.contracts.helpers import CONTRACTS, errors
@@ -34,6 +37,47 @@ from tests.services.rag.long_attachment import CROSS_QUESTIONS, store_attachment
 API_ROOT = "https://provider.example/v1"
 QUESTION = "什么是频谱泄漏"
 OFF_TOPIC = "光合作用是怎么进行的"
+
+
+class _ImmediateTimeout:
+    async def __aenter__(self):
+        self.task = asyncio.current_task()
+        asyncio.get_running_loop().call_soon(self.task.cancel)
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        if exc_type is asyncio.CancelledError:
+            self.task.uncancel()
+            raise TimeoutError from exc
+        return False
+
+
+class _AsyncioWithSelectedImmediateTimeouts:
+    """Keep asyncio intact while firing selected reranker request deadlines on demand."""
+
+    def __init__(self, immediate_calls: set[int], *, exhaust_budget: bool = False) -> None:
+        self._immediate_calls = immediate_calls
+        self._calls = 0
+        self._exhaust_budget = exhaust_budget
+        self._now = 1000.0
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    def get_running_loop(self):
+        if self._exhaust_budget:
+            return SimpleNamespace(time=lambda: self._now)
+        return asyncio.get_running_loop()
+
+    def timeout_at(self, deadline):
+        self._calls += 1
+        if self._calls in self._immediate_calls:
+            if self._exhaust_budget:
+                self._now += student_content_search.RANKING_SECONDS
+            return _ImmediateTimeout()
+        if self._exhaust_budget:
+            deadline = asyncio.get_running_loop().time() + deadline - self._now
+        return asyncio.timeout_at(deadline)
 
 
 async def send(session_id, *names, turn_id=None, parent=None):
@@ -314,15 +358,17 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
 def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypatch, problem, code):
     reranker = Reranker(monkeypatch, status=400)
     if problem == "slow":
-        monkeypatch.setattr(student_content_search, "RANKING_SECONDS", 0.05)
 
         async def slow(*_args):
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
 
         monkeypatch.setattr(reranker.client, "rerank", slow)
-    started = time.monotonic()
+        monkeypatch.setattr(
+            hybrid,
+            "asyncio",
+            _AsyncioWithSelectedImmediateTimeouts({1}),
+        )
     response = ask(nothing_else)
-    assert time.monotonic() - started < 5
     assert outcome(response) == ("weak", "match_unmeasured")
     assert response["sources"][0]["page"] == 1
     assert f"部分检索不可用:{code}" in response["notes"]
@@ -438,20 +484,23 @@ def test_a_failed_request_costs_only_its_own_passages(
 ):
     manual(120, target=target)
     reranker = Reranker(monkeypatch, kalman)
-    monkeypatch.setattr(student_content_search, "RANKING_SECONDS", 0.5)
     rerank = reranker.client.rerank
 
     async def second_fails(query, rows):
         if any("Section 60 " in row["text"] for row in rows):
             if problem == "slow":
-                await asyncio.sleep(30)
+                await asyncio.Event().wait()
             raise hybrid.HybridUnavailable("hybrid_request_failed")
         return await rerank(query, rows)
 
     monkeypatch.setattr(reranker.client, "rerank", second_fails)
-    started = time.monotonic()
+    if problem == "slow":
+        monkeypatch.setattr(
+            hybrid,
+            "asyncio",
+            _AsyncioWithSelectedImmediateTimeouts({2}),
+        )
     response = ask(nothing_else, query=CROSS)
-    assert time.monotonic() - started < 5
     assert response["outcome"] == result
     assert all(row["score"] is not None for row in response["sources"])
     # The tutor service knows this sentence from its own searches.
@@ -472,58 +521,70 @@ def test_requests_for_one_question_run_one_at_a_time(nothing_else, monkeypatch):
     manual(300, target=290)
     reranker = Reranker(monkeypatch, kalman)
     rerank, running, most = reranker.client.rerank, 0, 0
+    started, release = threading.Event(), threading.Event()
 
     async def counted(query, rows):
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await asyncio.sleep(0.01)
+        asyncio.get_running_loop().call_soon(started.set)
+        # The shared harness replaces asyncio.to_thread with an inline stand-in.
+        assert await asyncio.threads.to_thread(release.wait, HANG_GUARD_S)
         running -= 1
         return await rerank(query, rows)
 
     monkeypatch.setattr(reranker.client, "rerank", counted)
-    assert ask(nothing_else, query=CROSS)["outcome"] == "results"
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(ask, nothing_else, query=CROSS)
+        assert started.wait(HANG_GUARD_S)
+        release.set()
+        assert pending.result()["outcome"] == "results"
     assert (len(reranker.requests), most) == (6, 1)
 
 
 def hang(monkeypatch, reranker, *sections):
     """Requests with one of these sections never answer."""
     rerank = reranker.client.rerank
+    attempted = []
 
     async def hanging(query, rows):
+        attempted.append(rows)
         if any(f"Section {i} " in row["text"] for i in sections for row in rows):
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         return await rerank(query, rows)
 
     monkeypatch.setattr(reranker.client, "rerank", hanging)
+    return attempted
 
 
-@pytest.mark.wall_clock
 def test_a_request_that_hangs_leaves_the_next_ones_their_time(nothing_else, monkeypatch):
     manual(120, target=70)
     reranker = Reranker(monkeypatch, kalman)
     hang(monkeypatch, reranker, 0)
-    monkeypatch.setattr(hybrid, "REQUEST_SECONDS", 0.1, raising=False)
-    monkeypatch.setattr(student_content_search, "RANKING_SECONDS", 2.0)
-    started = time.monotonic()
+    monkeypatch.setattr(
+        hybrid,
+        "asyncio",
+        _AsyncioWithSelectedImmediateTimeouts({1}),
+    )
     response = ask(nothing_else, query=CROSS)
-    assert time.monotonic() - started < 1.5
     assert (outcome(response), response["sources"][0]["page"]) == (("results", "retrieved"), 71)
     assert response["notes"] == ["部分检索不可用:search_timeout"]
 
 
-@pytest.mark.wall_clock
 def test_scores_from_before_the_time_limit_are_kept(nothing_else, monkeypatch):
     """Every later request hangs. The step ends in time and says that not all was compared."""
     manual(200, target=5)
     reranker = Reranker(monkeypatch, kalman)
-    hang(monkeypatch, reranker, 60, 110, 160)
-    monkeypatch.setattr(student_content_search, "RANKING_SECONDS", 0.5)
-    started = time.monotonic()
+    attempted = hang(monkeypatch, reranker, 60, 110, 160)
+    monkeypatch.setattr(
+        hybrid,
+        "asyncio",
+        _AsyncioWithSelectedImmediateTimeouts({2, 3, 4}, exhaust_budget=True),
+    )
     response = ask(nothing_else, query=CROSS)
-    assert time.monotonic() - started < 2
     assert (outcome(response), response["sources"][0]["page"]) == (("results", "retrieved"), 6)
     assert response["notes"] == ["部分检索不可用:search_timeout"]
+    assert len(attempted) == 2
 
 
 def test_a_long_file_in_the_question_language_takes_one_request(nothing_else, monkeypatch):

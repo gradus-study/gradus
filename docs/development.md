@@ -15,11 +15,19 @@ python -m pip install ruff==0.17.3
 ```
 
 - 不要漏掉 `-c deploy/prod/constraints.txt`：它固定成 CI 和镜像用的版本。FastAPI 新一点，导出的接口文件就会不同，CI 不通过。
-- 可选依赖用 `python scripts/install_extras.py <名字>` 装。它装失败也不会报错退出，输出里有 `pip exited` 就再跑一次。不要把功能包的 wheel 装在源码环境上，会分不清用的是哪份代码。
+- 可选依赖用 `python scripts/install_extras.py <名字>` 装。它装失败也不会报错退出，输出里有 `pip exited` 就再跑一次。
 
 ## 登录和启动
 
 必须登录才能用。`python scripts/dev_setup.py` 用 Docker 起一个本地 Casdoor，建好账号 `dev`，把设置写进 `.env.local`，再打印启动命令。密码是其中的 `GRADUS_DEV_PASSWORD`。换端口、清空重来见 [deploy/local](../deploy/local/README.md)。
+
+本地 Casdoor 的数据库保存在 compose 创建的 `casdoor-data` 卷中。浏览器测试或其他本地验证结束后，使用当前工作树的 `.env.local` 清理账号和数据：
+
+```bash
+docker compose --env-file .env.local -f deploy/local/compose.yaml down -v
+```
+
+如果本机使用 Podman，把命令中的 `docker` 换成 `podman`。`dev_setup.py` 会按工作树路径设置独立的 `COMPOSE_PROJECT_NAME`，因此只会删除这一套本地 Casdoor 卷。
 
 ```bash
 # 终端 1：后端，端口 8001；加 DEEPTUTOR_DEV_RELOAD=1 会在改代码后自动重启

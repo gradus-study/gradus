@@ -83,16 +83,17 @@ def explicit_account(make_user, monkeypatch):
 @pytest.fixture
 def casdoor_kbs(explicit_account, synthetic_casdoor):
     """Register only the synthetic libraries requested by a feature test."""
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.multi_user import paths
+    from tests._support.libraries import create_library
     from tests.casdoor_fake import load_grant, save_grant
 
     def register(*names):
         root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
+        from deeptutor.knowledge.manager import KnowledgeBaseManager
+
         manager = KnowledgeBaseManager(base_dir=str(root))
         for name in names:
-            (root / name).mkdir(parents=True, exist_ok=True)
-            manager.register_knowledge_base(name)
+            create_library(manager, name)
         grant = load_grant(explicit_account.id)
         grant["knowledge_bases"] += [{"resource_id": f"admin:kb:{name}"} for name in names]
         save_grant(explicit_account.id, grant)
@@ -121,6 +122,20 @@ def casdoor_models(synthetic_casdoor, mu_isolated_root):
         path.write_text(json.dumps(catalog), encoding="utf-8")
 
     return publish
+
+
+@pytest.fixture(autouse=True)
+def _fresh_stream_registry(monkeypatch):
+    """Keep other requests' leases out of each test's cleanup assertions.
+
+    Do not clear leases during a test: stream cleanup tests must still detect
+    leases left behind by their own requests.
+    """
+    from deeptutor.access import streams
+
+    registry = streams.StreamRegistry()
+    monkeypatch.setattr(streams, "registry", registry)
+    monkeypatch.setattr("deeptutor.api.stream_guard.registry", registry)
 
 
 @pytest.fixture(autouse=True)
