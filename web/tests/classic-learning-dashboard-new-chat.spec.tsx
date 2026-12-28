@@ -9,7 +9,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiUrl: (url: string) => url,
   apiFetch: vi.fn(async () => ({ ok: false, json: async () => ({}) })),
 }))

@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from deeptutor.app.contracts import TurnRequest
+from deeptutor.core.turn_request import TurnRequest
 from deeptutor.services.session.event_preview import TracePreviewContract
 
 from .turn_protocol import (

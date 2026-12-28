@@ -24,13 +24,11 @@ dependencies = [
     "aiohttp>=3.9.4",
     "httpx>=0.27.0",
     "requests>=2.32.2",
-    "nest_asyncio>=1.5.8",
     "tenacity>=8.0.0",
     "pydantic>=2.1.0",
     "pydantic-settings>=2.0.0",
     "packaging>=24.2",
     "jsonschema>=4.20.0,<5.0.0",
-    "aiosqlite>=0.19.0",
     "markdown-it-py>=3.0.0,<5.0.0",
     "pyte>=0.8.1",
     "mcp>=1.26.0,<2.0.0",
@@ -50,9 +48,7 @@ tm_mastery = "deeptutor.adapters.tm_service.capability:TmMasteryCapability"
 # Optional modules own their code and dependencies. Full is an installation profile.
 edge-tts = ["edge-tts>=7.0,<8.0"]
 server = ["deeptutor-server=={version}"]
-rag-rerank = ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"]
-guard = ["fastapi-guard>=8.1.1,<9.0.0"]
-dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
+dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "pytest-randomly==5.1.0", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "ruff==0.17.3", "pylint==4.2.1; python_version < '3.15'", "deptry==0.25.1; python_version < '3.15'", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
 all = ["deeptutor[full,dev]=={version}"]
 providers = ["deeptutor-providers=={version}"]
 questions = ["deeptutor-questions=={version}"]
@@ -234,6 +230,9 @@ split-on-trailing-comma = true
 # Ruff per-file-ignores
 # ============================================
 [tool.ruff.lint.per-file-ignores]
+# The diff-only test_determinism.py gate selects TID251 explicitly; normal Ruff leaves legacy
+# findings alone. The negated glob keeps the API policy inside the three backend test trees.
+"!{tests,tutor/tests,deeptutor/learning/tests}/**" = ["TID251"]
 # Allow longer lines in test files
 # F401: Allow unused imports for availability checks in tests
 "**/test_*.py" = ["E501", "PLR2004", "F401"]
@@ -241,6 +240,40 @@ split-on-trailing-comma = true
 # A test that takes a pytest fixture as an argument redefines the imported fixture.
 "tests/**" = ["F811"]
 "tutor/tests/**" = ["F811"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "Wait for a condition or event instead of real time."
+"asyncio.sleep".msg = "Wait for a condition or event; only sleep(0) may yield to the loop."
+"time.time".msg = "Use a fixed time or a fake clock."
+"time.monotonic".msg = "Use a fixed time or a fake clock."
+"datetime.datetime.now".msg = "Use a fixed time or a fake clock."
+"datetime.datetime.utcnow".msg = "Use a fixed time or a fake clock."
+"datetime.date.today".msg = "Use a fixed date or a fake clock."
+"uuid.uuid4".msg = "Use a fixed UUID or a seeded random.Random(n)."
+"random.seed".msg = "Use a local seeded random.Random(n)."
+"random.getstate".msg = "Use a local seeded random.Random(n)."
+"random.setstate".msg = "Use a local seeded random.Random(n)."
+"random.randbytes".msg = "Use a local seeded random.Random(n)."
+"random.randrange".msg = "Use a local seeded random.Random(n)."
+"random.randint".msg = "Use a local seeded random.Random(n)."
+"random.getrandbits".msg = "Use a local seeded random.Random(n)."
+"random.choice".msg = "Use a local seeded random.Random(n)."
+"random.choices".msg = "Use a local seeded random.Random(n)."
+"random.shuffle".msg = "Use a local seeded random.Random(n)."
+"random.sample".msg = "Use a local seeded random.Random(n)."
+"random.random".msg = "Use a local seeded random.Random(n)."
+"random.uniform".msg = "Use a local seeded random.Random(n)."
+"random.triangular".msg = "Use a local seeded random.Random(n)."
+"random.betavariate".msg = "Use a local seeded random.Random(n)."
+"random.binomialvariate".msg = "Use a local seeded random.Random(n)."
+"random.expovariate".msg = "Use a local seeded random.Random(n)."
+"random.gammavariate".msg = "Use a local seeded random.Random(n)."
+"random.gauss".msg = "Use a local seeded random.Random(n)."
+"random.lognormvariate".msg = "Use a local seeded random.Random(n)."
+"random.normalvariate".msg = "Use a local seeded random.Random(n)."
+"random.vonmisesvariate".msg = "Use a local seeded random.Random(n)."
+"random.paretovariate".msg = "Use a local seeded random.Random(n)."
+"random.weibullvariate".msg = "Use a local seeded random.Random(n)."
 
 # ============================================
 # Ruff mccabe complexity
@@ -270,7 +303,9 @@ ignore_decorators = [
 ]
 
 # ============================================
-# Pytest configuration
+# deptry: unused and undeclared dependencies, for the weekly dead-code report
+# (scripts/checks/dead_code_report.py adds every module's requirements as dependencies)
+# =====================================# Pytest configuration
 # ============================================
 [tool.pytest.ini_options]
 testpaths = ["tests", "deeptutor/learning/tests"]
@@ -393,7 +428,7 @@ source_modules = [
     "deeptutor.adapters.tm_service", "deeptutor.learning",
     "deeptutor.capabilities.mastery", "deeptutor.capabilities.academic", "deeptutor.services.practice",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
 ]
 forbidden_modules = ["deeptutor.multi_user.notes"]
@@ -473,7 +508,7 @@ excluded_sources = [
 ]
 forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
     "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint",
@@ -510,7 +545,7 @@ forbidden_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
     "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
@@ -544,7 +579,7 @@ source_modules = [
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
     "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
     "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
     "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
@@ -595,7 +630,7 @@ source_modules = [
     "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
     "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
-    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
+    "deeptutor.knowledge", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
     "deeptutor.adapters.tm_service.retrieval_service", "deeptutor.adapters.tm_service.retrieval_endpoint",
     "deeptutor.adapters.tm_service.retrieval_grant", "deeptutor.adapters.tm_service.retrieval_scope",
     "deeptutor.adapters.tm_service.retrieval_settings", "deeptutor.adapters.tm_service.retrieval_purpose",
@@ -643,7 +678,6 @@ source_modules = [
     "deeptutor.services.rag",
     "deeptutor.services.kb_catalog",
     "deeptutor.knowledge",
-    "deeptutor.textbook_struct",
     "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental",
     "deeptutor.tools.rag_tool",

@@ -5,8 +5,8 @@ import {
   plainTextPreview,
   turnAnchorKey,
 } from "@/lib/chat-outline";
-import { buildDeepResearchMerge } from "@/lib/deep-research-report";
-import { buildVisiblePath } from "@/lib/message-branches";
+import { buildDeepResearchMerge } from "@/core/turn/research";
+import { buildVisiblePath } from "@/core/turn/message-branches";
 
 export type SearchableTranscriptCue = { text: string }
 

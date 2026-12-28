@@ -104,7 +104,7 @@ def test_delivery_order_backward_jump_and_void(world):
     later = request(world, [point("kp-0", coverage="partial")], turn="later", navigation="return")
     assert app.ingest(later).status == "ok"
     assert app.ingest(replace(earlier, occurred_at=9999999999)).status == "ok"
-    assert TurnFocusProjection.cursor_id(app.load(course.path_id)) == "kp-0"
+    assert TurnFocusProjection.derive_cursor(app.load(course.path_id)) == "kp-0"
     app.void_turn(
         TurnVoided(
             event_id="void-later",
@@ -116,7 +116,7 @@ def test_delivery_order_backward_jump_and_void(world):
             message_ids=(),
         )
     )
-    assert TurnFocusProjection.cursor_id(app.load(course.path_id)) == "kp-3"
+    assert TurnFocusProjection.derive_cursor(app.load(course.path_id)) == "kp-3"
     with app._database.connect(initialize=False) as conn:
         assert (
             conn.execute("SELECT COUNT(*) FROM point_learning_navigation_facts").fetchone()[0] == 0

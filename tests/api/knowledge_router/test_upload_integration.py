@@ -1,14 +1,82 @@
 """A small text upload uses the real parser, index and book inventory."""
 
+import hashlib
 import json
 
 from fastapi.testclient import TestClient
+import pytest
 
-from deeptutor.access.account import get_current_user
+from deeptutor.access.account import account_context, get_current_user
 from deeptutor.access.knowledge import current_kb_manager
 from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
 from tests.account_fixtures import auth_headers
 from tests.api.knowledge_router.support import _build_app
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_created_id_opens_lists_books_and_accepts_upload(make_user, role):
+    from deeptutor.api.routers.auth import require_auth
+    from deeptutor.api.routers.kb_catalog import router as catalog_router
+    from tests.api.knowledge_router.support import knowledge_router_module
+
+    user = make_user("creator", role=role)
+    from fastapi import Depends, FastAPI
+
+    app = FastAPI()
+    app.include_router(
+        knowledge_router_module.router, prefix="/api", dependencies=[Depends(require_auth)]
+    )
+    app.include_router(
+        catalog_router, prefix="/api/kb-catalog", dependencies=[Depends(require_auth)]
+    )
+    with account_context(user.id), TestClient(app, headers=auth_headers()) as client:
+        created = client.post(
+            "/api/knowledge-bases",
+            data={"name": "created", "rag_provider": "library_search"},
+        )
+        assert created.status_code == 200, created.text
+        library_id = created.json()["id"]
+        expected_id = "admin:kb:created" if role == "admin" else "user:kb:created"
+        assert library_id == expected_id
+        listed = client.get("/api/knowledge-bases").json()
+        assert library_id in [row["id"] for row in listed], listed
+        opened = client.get(f"/api/knowledge-bases/{library_id}")
+        assert opened.status_code == 200, opened.text
+        books = client.get("/api/kb-catalog/books", params={"kb": library_id})
+        assert books.status_code == 200, books.text
+        assert books.json()["items"] == []
+        uploaded = client.post(
+            f"/api/knowledge-bases/{library_id}/upload",
+            files=[("files", ("note.txt", b"Copper conducts heat.", "text/plain"))],
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        assert uploaded.json()["files"] == ["note.txt"]
+        books = client.get("/api/kb-catalog/books", params={"kb": library_id})
+        assert books.status_code == 200, books.text
+        assert [book["document_key"] for book in books.json()["items"]] == ["note.txt"]
+        public_id = "admin:kb:created" if role == "admin" else f"account:{user.id}:kb:created"
+        expected_book_id = hashlib.sha256(f"{public_id}\0note.txt".encode()).hexdigest()[:16]
+        book = books.json()["items"][0]
+        assert book["kb_id"] == public_id
+        assert book["book_id"] == expected_book_id
+
+        opened = client.get(
+            "/api/kb-catalog/book",
+            params={"kb": library_id, "document_key": "note.txt"},
+        )
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["book"]["book_id"] == expected_book_id
+        saved = client.put(
+            "/api/kb-catalog/book/position",
+            params={"kb": library_id, "document_key": "note.txt"},
+            json={"page": 1, "read_at": 1000.0},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"page": 1, "read_at": 1000.0}
+        assert client.get(
+            "/api/kb-catalog/book",
+            params={"kb": library_id, "document_key": "note.txt"},
+        ).json()["position"] == {"page": 1, "read_at": 1000.0}
 
 
 def test_text_upload_finishes_indexing_and_appears_in_book_catalog():

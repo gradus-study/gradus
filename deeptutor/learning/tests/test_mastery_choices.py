@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for the choice-question data contract
 (:mod:`deeptutor.capabilities.mastery.choices`).
 
@@ -330,6 +331,55 @@ async def test_recover_options_from_turn_ignores_non_matching_prompt():
         ]
     )
     assert await recover_options_from_turn(store, "turn_1", "Different prompt") == {}
+
+
+@pytest.mark.asyncio
+async def test_recover_options_from_turn_requires_the_same_question_stem(tmp_path):
+    from deeptutor.runtime.stream_bus import StreamBus
+    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+    from deeptutor.tools.builtin import AskUserTool
+
+    store = SQLiteSessionStore(tmp_path / "choice-recovery.db")
+    session = await store.create_session("Choice recovery")
+    turn = await store.create_turn(session["id"])
+    cards = [
+        {
+            "questions": [
+                {
+                    "prompt": "Which?",
+                    "options": [
+                        {"label": "A", "description": "First answer"},
+                        {"label": "B", "description": "Second answer"},
+                    ],
+                }
+            ]
+        },
+        {
+            "questions": [
+                {
+                    "prompt": "Which river is the longest?",
+                    "options": [
+                        {"label": "A", "description": "The Nile"},
+                        {"label": "B", "description": "The Amazon"},
+                    ],
+                }
+            ]
+        },
+    ]
+    events = []
+    for card in cards:
+        result = await AskUserTool().execute(**card)
+        assert result.pause_for_user is not None
+        stream = StreamBus()
+        await stream.tool_call("ask_user", card, metadata={"tool_name": "ask_user"})
+        await stream.close()
+        events.extend([event.to_dict() async for event in stream.subscribe()])
+    await store.append_events(turn["id"], events)
+
+    assert await recover_options_from_turn(store, turn["id"], "Which?") == {
+        "A": "First answer",
+        "B": "Second answer",
+    }
 
 
 @pytest.mark.asyncio

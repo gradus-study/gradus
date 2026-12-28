@@ -186,7 +186,9 @@ class SkillImportError(Exception):
 
 
 class InvalidTagError(Exception):
-    pass
+    def __init__(self, tag: Any) -> None:
+        self.tag = str(tag or "").strip()
+        super().__init__(self.tag)
 
 
 class TagNotFoundError(Exception):
@@ -258,11 +260,9 @@ class SkillService:
     def _normalize_tag(raw: Any) -> str:
         candidate = str(raw or "").strip().lower()
         if not candidate:
-            raise InvalidTagError("Tag name must not be empty.")
+            raise InvalidTagError(raw)
         if not _TAG_RE.match(candidate):
-            raise InvalidTagError(
-                "Tag must match ^[a-z0-9][a-z0-9- _]{0,31}$ (letters/digits/dash/space/underscore)."
-            )
+            raise InvalidTagError(raw)
         return candidate
 
     @staticmethod
@@ -537,11 +537,6 @@ class SkillService:
             "Follow the playbooks below. They override generic defaults.\n\n"
             + "\n\n---\n\n".join(parts)
         )
-
-    def load_always_for_context(self) -> str:
-        """Eagerly render skills marked ``always: true`` (and available)."""
-        names = [e.name for e in self.summary_entries() if e.always and e.available]
-        return self.load_for_context(names)
 
     # ── public write API (user layer only) ──────────────────────────────
 
@@ -847,10 +842,7 @@ class SkillService:
             return []
         cleaned: list[str] = []
         for raw in tags:
-            try:
-                cleaned.append(self._normalize_tag(raw))
-            except InvalidTagError:
-                continue
+            cleaned.append(self._normalize_tag(raw))
         return self._dedupe_tags(cleaned)
 
     def _merge_tags_into_vocab(self, new_tags: list[str]) -> None:

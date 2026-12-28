@@ -4,7 +4,7 @@
 import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import {
   KnowledgeCatalog, LibraryPermissions,
 } from "@/features/ui-layout/tm/knowledge/catalog-model";

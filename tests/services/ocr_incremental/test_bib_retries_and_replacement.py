@@ -15,11 +15,11 @@ import httpx
 import pytest
 
 from deeptutor.services.ocr_incremental import bib, config
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.ingest import IngestJob, write_doc_meta
 from deeptutor.services.ocr_incremental.steps import ProductionSteps
 from deeptutor.services.rag import book_meta_lookup as lk
 from deeptutor.services.rag.book_meta_publish import doc_meta_lock
+from tests._support.clock import SimClock
 from tests._support.timing import HANG_GUARD_S, eventually
 
 ISBN = "9787111000013"

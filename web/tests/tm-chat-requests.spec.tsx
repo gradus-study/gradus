@@ -10,8 +10,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from '@/features/chat/ChatStateAdapter'
 import { initI18n } from '@/i18n/init'
-import { invalidateClientCache } from '@/lib/client-cache'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { invalidateClientCache } from '@/core/client-cache'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import { jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
 initI18n('en')

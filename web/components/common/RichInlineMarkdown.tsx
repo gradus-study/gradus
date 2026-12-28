@@ -1,10 +1,11 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import "katex/dist/katex.min.css";
 import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { processLatexContent } from "@/lib/latex";
+import { processLatexContent } from "@/core/answer/latex";
 
 type Plugins = {
   remarkMath?: unknown;

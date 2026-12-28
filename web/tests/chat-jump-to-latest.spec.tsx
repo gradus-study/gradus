@@ -19,7 +19,7 @@ function flushLayout() {
     resizes.forEach((callback) => callback());
     const pending = [...frames.values()];
     frames.clear();
-    pending.forEach((callback) => callback(performance.now()));
+    pending.forEach((callback) => callback(0));
   });
 }
 

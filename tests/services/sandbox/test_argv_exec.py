@@ -45,22 +45,15 @@ HOSTILE_ARGS = [
 ]
 
 
-def test_of_argv_derives_the_shell_form() -> None:
-    request = ExecRequest.of_argv(["/bin/echo", "a b", "c;d"])
-    assert request.argv == ("/bin/echo", "a b", "c;d")
-    assert request.command == shlex.join(["/bin/echo", "a b", "c;d"])
+def request_for_argv(argv: list[str], **kwargs: object) -> ExecRequest:
+    return ExecRequest(command=shlex.join(argv), argv=tuple(argv), **kwargs)
 
 
 def test_the_two_spellings_cannot_be_made_to_disagree() -> None:
     """Setting one and forgetting the other would run different things on
     different runner images — silently, and only during a rolling deploy."""
-    with pytest.raises(ValueError, match="of_argv"):
+    with pytest.raises(ValueError, match="same arguments"):
         ExecRequest(command="echo hello", argv=("echo", "goodbye"))
-
-
-def test_an_empty_vector_is_refused() -> None:
-    with pytest.raises(ValueError):
-        ExecRequest.of_argv([])
 
 
 def test_a_plain_shell_request_still_works() -> None:
@@ -73,7 +66,7 @@ def test_a_plain_shell_request_still_works() -> None:
 
 def test_bwrap_execs_the_vector_with_no_shell_between() -> None:
     backend = BwrapBackend()
-    argv = backend._build_argv(ExecRequest.of_argv(["/app/bin/tool", "sub", "; rm -rf /"]))
+    argv = backend._build_argv(request_for_argv(["/app/bin/tool", "sub", "; rm -rf /"]))
 
     assert "/bin/sh" not in argv
     assert argv[-3:] == ["/app/bin/tool", "sub", "; rm -rf /"]
@@ -118,7 +111,7 @@ def test_the_sidecar_sends_both_spellings() -> None:
     original = backends_module.httpx.AsyncClient
     backends_module.httpx.AsyncClient = lambda **_kwargs: _Client()  # type: ignore[assignment]
     try:
-        asyncio.run(backend.exec(ExecRequest.of_argv(["/bin/echo", "a b"])))
+        asyncio.run(backend.exec(request_for_argv(["/bin/echo", "a b"])))
     finally:
         backends_module.httpx.AsyncClient = original  # type: ignore[assignment]
 
@@ -130,7 +123,7 @@ def test_the_sidecar_sends_both_spellings() -> None:
 def test_the_local_backend_passes_a_hostile_argument_through_untouched(argument: str) -> None:
     """The argument arrives as data. Nothing expands, splits, or executes."""
     backend = RestrictedSubprocessBackend()
-    request = ExecRequest.of_argv(
+    request = request_for_argv(
         ["/usr/bin/env", "python3", "-c", "import sys; print(sys.argv[1], end='')", argument]
     )
     result = asyncio.run(backend.exec(request))
@@ -143,7 +136,7 @@ def test_the_local_backend_passes_a_hostile_argument_through_untouched(argument:
 def test_the_shell_fallback_is_quoted_well_enough_to_be_equivalent(argument: str) -> None:
     """The compatibility path has to be *correct*, not merely present: on an old
     runner image this string is what actually executes."""
-    request = ExecRequest.of_argv(
+    request = request_for_argv(
         ["/usr/bin/env", "python3", "-c", "import sys; print(sys.argv[1], end='')", argument]
     )
     # Exactly what a pre-argv runner does with the payload: shell out to it.

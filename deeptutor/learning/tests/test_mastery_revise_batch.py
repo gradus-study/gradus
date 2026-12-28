@@ -14,8 +14,8 @@ import json
 
 import pytest
 
+from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 from deeptutor.learning.storage import LearningStore
-from deeptutor.tools.mastery_tool import MasteryBuildTool, MasteryReviseTool
 
 
 @pytest.fixture

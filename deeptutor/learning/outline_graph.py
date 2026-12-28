@@ -91,9 +91,6 @@ class OutlineGraph:
 
     #: Codes listed per path; the rest is only counted.
     MAX_REASONS = 20
-    #: ``conclusion`` length bound of the snapshot contract.
-    MAX_CONCLUSION = 120
-
     @staticmethod
     def points(modules: Iterable[LearningModule]) -> list[KnowledgePoint]:
         return [point for module in modules for point in module.knowledge_points]
@@ -122,22 +119,6 @@ class OutlineGraph:
         if cls._has_cycle(points):
             codes.append("requires_cycle")
         return list(dict.fromkeys(codes))[: cls.MAX_REASONS]
-
-    @classmethod
-    def next_needs(cls, points: list[KnowledgePoint]) -> dict[str, list[dict[str, str]]]:
-        """What each node's successors need from it, derived from their ``requires``.
-
-        A successor ``Y`` of ``X`` is a node with ``X`` in its ``requires``. The conclusion is the name of
-        ``X`` (what ``Y`` relies on), cut to the contract length. A node nobody requires maps to ``[]``.
-        """
-        needs: dict[str, list[dict[str, str]]] = {point.id: [] for point in points}
-        names = {point.id: point.name for point in points}
-        for successor in points:
-            for ref in cls.requires(successor):
-                if ref in needs and ref != successor.id:
-                    conclusion = (names[ref].strip() or ref)[: cls.MAX_CONCLUSION]
-                    needs[ref].append({"kp_id": successor.id, "conclusion": conclusion})
-        return needs
 
     @classmethod
     def _has_cycle(cls, points: list[KnowledgePoint]) -> bool:

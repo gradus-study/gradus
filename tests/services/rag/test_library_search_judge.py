@@ -5,14 +5,13 @@ import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search import jev_client
+from deeptutor.services.jev.client import JevClient, JevTransportError
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.judge import (
     JevJudge,
@@ -28,7 +27,9 @@ class _Stub:
         self.requests: list[dict[str, Any]] = []
         self.responses: list[tuple[int, Any]] = []
         self.responder = None
-        self.delay = 0.0
+        self.hold_response = False
+        self.response_started = threading.Event()
+        self.release_response = threading.Event()
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -50,8 +51,9 @@ class _Stub:
                         "raw": raw,
                     }
                 )
-                if stub.delay:
-                    time.sleep(stub.delay)
+                if stub.hold_response:
+                    stub.response_started.set()
+                    stub.release_response.wait(5)
                 if stub.responder is not None:
                     status, payload = stub.responder(body)
                 else:
@@ -100,7 +102,7 @@ def _fast_backoff(monkeypatch):
     async def no_sleep(_attempt: int, _delays: Any) -> None:
         return None
 
-    monkeypatch.setattr(jev_client.JevClient, "_retry_pause", staticmethod(no_sleep))
+    monkeypatch.setattr(JevClient, "_retry_pause", staticmethod(no_sleep))
 
 
 def _config(stub: _Stub, **overrides: Any) -> LibrarySearchConfig:
@@ -243,13 +245,16 @@ def test_malformed_json_is_not_retried(stub) -> None:
 
 
 def test_timeout_is_bounded_and_safe(stub) -> None:
-    stub.delay = 0.15
+    stub.hold_response = True
     judge = JevJudge(
         _config(stub, judge_timeout_seconds=0.02),
         environ={"TEST_JEV_KEY": KEY},
     )
-    with pytest.raises(JudgeUnavailable) as exc_info:
-        asyncio.run(judge.score("q", ["candidate"]))
+    try:
+        with pytest.raises(JudgeUnavailable) as exc_info:
+            asyncio.run(judge.score("q", ["candidate"]))
+    finally:
+        stub.release_response.set()
     # A slow machine may not deliver every attempt to the stub, so count what the client made.
     assert exc_info.value.requests_used == 3
     assert "timed out" in str(exc_info.value)
@@ -293,9 +298,9 @@ def test_figure_transport_failure_is_incomplete_unpriced_and_unavailable(monkeyp
     """A dead transport ends the figure batch the way the old client did: no verdict, no cost."""
 
     async def failing_post(_client, *_args: Any, **_kwargs: Any) -> None:
-        raise jev_client.JevTransportError("transport", 1)
+        raise JevTransportError("transport", 1)
 
-    monkeypatch.setattr(jev_client.JevClient, "post", failing_post)
+    monkeypatch.setattr(JevClient, "post", failing_post)
     judge = JevJudge(
         LibrarySearchConfig(
             jev_url="http://127.0.0.1:9/decisions",

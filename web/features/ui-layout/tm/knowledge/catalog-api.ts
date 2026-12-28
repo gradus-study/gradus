@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
 import { fetchList } from "@/core/http/try-again";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 
 import type { CatalogQuery, CatalogResponsePayload } from "./catalog-model";
 

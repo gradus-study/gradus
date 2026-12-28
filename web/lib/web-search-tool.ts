@@ -2,7 +2,7 @@
 import { fetchList } from "@/core/http/try-again";
 import { studentToolsOf, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
 
-import { apiUrl } from "./api";
+import { apiUrl } from "@/core/http/client";
 
 export { applyWebSearchSwitch, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
 

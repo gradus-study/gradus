@@ -7,8 +7,7 @@ import { ReaderTabProvider } from "@/context/ReaderTabContext";
 import { readerPageRoute } from "@/lib/learning-routes";
 import { encodeReaderBookId } from "@/lib/reader";
 import { render, screen } from "@testing-library/react";
-import { clickAndKeepDefault } from "./helpers/chat-source-citations";
-import { ReaderTabBridge } from "./helpers/chat-workspace-smoke";
+import { ReaderTabBridge, clickAndKeepDefault } from "./helpers/chat-source-citations";
 
 
 describe('ReaderTabBridge book citations', () => {

@@ -3,7 +3,7 @@
 
 import Markdown from '@/components/common/MarkdownRenderer'
 import { practiceMarkdown } from '@/lib/practice-content'
-import { randomUuid } from '@/lib/random-uuid'
+import { randomUuid } from '@/core/random-uuid'
 import { useEffect, useRef, useState } from 'react'
 import { usePracticeShortcuts } from '@/hooks/usePracticeShortcuts'
 import { useTranslation } from 'react-i18next'

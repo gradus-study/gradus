@@ -41,7 +41,7 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
-import { isPhotoFile, preparePhoto, UnreadablePhotoError } from "@/lib/photo-upload";
+import { isPhotoFile, preparePhoto, UnreadablePhotoError } from "@/core/composer/photos";
 import { type QuizQuestion } from "@/lib/quiz-types";
 import CategoryMenu from "@/components/space/question-bank/CategoryMenu";
 import {
@@ -54,10 +54,10 @@ import {
   type NotebookCategory,
 } from "@/lib/notebook-api";
 import { recordQuizResults } from "@/lib/session-api";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 import Tooltip from "@/shared/ui/Tooltip";
 
-import { randomUuid } from "@/lib/random-uuid";
+import { randomUuid } from "@/core/random-uuid";
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one so
  *  ``<img src>`` works regardless of the API/frontend port pairing. */

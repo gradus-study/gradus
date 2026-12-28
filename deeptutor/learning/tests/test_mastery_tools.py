@@ -11,12 +11,7 @@ import json
 import pytest
 
 from deeptutor.access.account import get_current_user
-from deeptutor.learning.models import InteractionStatus, PendingQuestion
-from deeptutor.learning.storage import LearningStore
-from deeptutor.learning.tests.quiz_registration import register_quiz
-from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-from deeptutor.services.workspace.context import current_workspace_id
-from deeptutor.tools.mastery_tool import (
+from deeptutor.capabilities.mastery.tools import (
     MasteryBuildTool,
     MasteryGradeTool,
     MasteryLeaveTool,
@@ -25,6 +20,11 @@ from deeptutor.tools.mastery_tool import (
     MasteryStatusTool,
     MasterySwitchTool,
 )
+from deeptutor.learning.models import InteractionStatus, PendingQuestion
+from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
+from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+from deeptutor.services.workspace.context import current_workspace_id
 
 
 def tool_payload(result):
@@ -1534,7 +1534,7 @@ async def test_build_keeps_the_module_objective(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_rewrites_a_waypoint_and_resets_only_its_progress(path_id):
-    from deeptutor.tools.mastery_tool import MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryReviseTool
 
     built = json.loads((await _build_with_objective(path_id)).content)
     module = built["map"]["modules"][0]
@@ -1568,7 +1568,7 @@ async def test_revise_rewrites_a_waypoint_and_resets_only_its_progress(path_id):
 
 @pytest.mark.asyncio
 async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
-    from deeptutor.tools.mastery_tool import MasteryBuildTool
+    from deeptutor.capabilities.mastery.tools import MasteryBuildTool
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
@@ -1603,7 +1603,7 @@ async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_rewrites_edges_across_modules(path_id):
-    from deeptutor.tools.mastery_tool import MasteryBuildTool, MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
@@ -1644,7 +1644,7 @@ async def test_revise_rewrites_edges_across_modules(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_remove_reports_every_dependent_across_modules(path_id):
-    from deeptutor.tools.mastery_tool import MasteryBuildTool, MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
@@ -1681,7 +1681,7 @@ async def test_revise_remove_reports_every_dependent_across_modules(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
-    from deeptutor.tools.mastery_tool import MasteryBuildTool, MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryBuildTool, MasteryReviseTool
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
@@ -1726,7 +1726,7 @@ async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_adds_and_removes_within_one_module(path_id):
-    from deeptutor.tools.mastery_tool import MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryReviseTool
 
     built = json.loads((await _build_with_objective(path_id)).content)
     module = built["map"]["modules"][0]
@@ -1745,7 +1745,7 @@ async def test_revise_adds_and_removes_within_one_module(path_id):
 @pytest.mark.asyncio
 async def test_revise_refuses_to_erase_a_mastered_waypoint(path_id):
     """Proven work is the one thing a passing dislike must not delete."""
-    from deeptutor.tools.mastery_tool import MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryReviseTool
 
     built = json.loads((await _build_with_objective(path_id)).content)
     module = built["map"]["modules"][0]
@@ -1769,7 +1769,7 @@ async def test_revise_refuses_to_erase_a_mastered_waypoint(path_id):
 
 @pytest.mark.asyncio
 async def test_revise_rejects_an_unknown_module_by_listing_the_real_ones(path_id):
-    from deeptutor.tools.mastery_tool import MasteryReviseTool
+    from deeptutor.capabilities.mastery.tools import MasteryReviseTool
 
     await _build_with_objective(path_id)
     result = await MasteryReviseTool().execute(
@@ -1788,7 +1788,7 @@ async def test_revise_rejects_an_unknown_module_by_listing_the_real_ones(path_id
 async def test_status_asks_for_intake_until_the_learner_has_been_asked(path_id):
     """A goal nobody has been asked about must say so, not quietly design a
     route for an average learner who does not exist."""
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     before = tool_payload(await MasteryStatusTool().execute(_mastery_path_id=path_id))
     assert before["intake_needed"] is True
@@ -1809,7 +1809,7 @@ async def test_status_asks_for_intake_until_the_learner_has_been_asked(path_id):
 async def test_the_profile_travels_with_every_status_call_not_just_the_first(path_id):
     """The failure intake exists to prevent is being forgotten by the thirtieth
     knowledge point — so the profile rides on the built path's status too."""
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     await MasteryProfileTool().execute(
         _mastery_path_id=path_id, preferences="中文讲解，术语保留英文"
@@ -1824,7 +1824,7 @@ async def test_the_profile_travels_with_every_status_call_not_just_the_first(pat
 
 @pytest.mark.asyncio
 async def test_a_correction_merges_instead_of_wiping_the_other_answers(path_id):
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     profile = MasteryProfileTool()
     await profile.execute(
@@ -1852,7 +1852,7 @@ async def test_a_correction_merges_instead_of_wiping_the_other_answers(path_id):
 
 @pytest.mark.asyncio
 async def test_teach_first_preference_persists_and_changes_next_step(path_id):
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     profile = MasteryProfileTool()
     selected = await profile.execute(_mastery_path_id=path_id, teaching_strategy="teach_first")
@@ -1874,7 +1874,7 @@ async def test_teach_first_preference_persists_and_changes_next_step(path_id):
 async def test_resending_an_unchanged_answer_reports_no_new_information(path_id):
     """Re-sending what is already on file must not read back as the learner
     having said something new."""
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     profile = MasteryProfileTool()
     await profile.execute(_mastery_path_id=path_id, target_level="能自己实现一遍")
@@ -1886,7 +1886,7 @@ async def test_resending_an_unchanged_answer_reports_no_new_information(path_id)
 
 @pytest.mark.asyncio
 async def test_an_empty_profile_call_is_refused_with_the_fields_it_wanted(path_id):
-    from deeptutor.tools.mastery_tool import MasteryProfileTool
+    from deeptutor.capabilities.mastery.tools import MasteryProfileTool
 
     result = await MasteryProfileTool().execute(_mastery_path_id=path_id)
     assert result.success is False

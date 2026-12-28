@@ -528,21 +528,6 @@ def _grant_rows(user_id, grant, default_rows, shared_rows=()):
     return result
 
 
-def _same_grant(left, right):
-    def clean(value):
-        if isinstance(value, dict):
-            return {
-                key: clean(item)
-                for key, item in value.items()
-                if key not in {"available", "source", "access"}
-            }
-        if isinstance(value, list):
-            return [clean(item) for item in value]
-        return value
-
-    return clean(left) == clean(right)
-
-
 @contextmanager
 def _save_lock(user_id, *, scope="user"):
     # The turn coordinator has only expiring turn/leader leases, no mutex API.

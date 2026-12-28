@@ -7,7 +7,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +17,6 @@ from deeptutor.services.rag.factory import (
     get_pipeline,
     list_pipelines,
     normalize_provider_name,
-    provider_uses_embedding_versions,
 )
 from deeptutor.services.rag.index_probe import inspect_provider_index
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
@@ -113,7 +111,6 @@ def test_the_fulltext_index_is_not_an_engine_of_its_own(tmp_path: Path) -> None:
     assert get_pipeline("fulltext_index", kb_base_dir=str(tmp_path)).__class__.__name__ == (
         "LibrarySearchPipeline"
     )
-    assert provider_uses_embedding_versions("library_search") is False
 
 
 def test_tokenizer_uses_chinese_bigrams_and_lowercase_words() -> None:
@@ -576,8 +573,9 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
         with counter:
             active += 1
             max_active = max(max_active, active)
-        time.sleep(0.05)
         try:
+            load_started.set()
+            load_release.wait(timeout=2)
             return original_load(file_paths, kb_dir)
         finally:
             with counter:
@@ -585,6 +583,8 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
 
     pipeline._load_chunks = observed_load
     barrier = threading.Barrier(3)
+    load_started = threading.Event()
+    load_release = threading.Event()
     errors: list[BaseException] = []
 
     def add(name: str) -> None:
@@ -601,6 +601,8 @@ def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
     for thread in threads:
         thread.start()
     barrier.wait()
+    assert load_started.wait(timeout=2)
+    load_release.set()
     for thread in threads:
         thread.join()
 

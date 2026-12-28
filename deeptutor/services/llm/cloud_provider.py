@@ -1,25 +1,23 @@
-"""Model discovery for hosted OpenAI-compatible and Anthropic endpoints.
+# Modified by the Gradus project, 2026.
+"""HTTP probe helpers and deprecated hosted-provider call shims.
 
 Chat traffic goes through :mod:`deeptutor.services.llm.factory` and the
-``provider_core`` classes; this module only lists what an endpoint serves.
+``provider_core`` classes; settings probes share the HTTP helpers here.
 ``complete`` / ``stream`` remain as deprecated shims for out-of-tree callers.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator
 import logging
 import threading
-from typing import Any, cast
+from typing import Any
 import warnings
 
 import aiohttp
 
 from deeptutor.services.config import load_system_settings
 from deeptutor.services.provider_registry import effective_backend, find_by_name
-
-from .minimax_models import prioritize_model_names
-from .utils import build_auth_headers, collect_model_names
 
 logger = logging.getLogger(__name__)
 
@@ -63,59 +61,6 @@ def _auth_binding(binding: str, api_format: str) -> str:
     return binding
 
 
-async def fetch_models(
-    base_url: str,
-    api_key: str | None = None,
-    binding: str = "openai",
-    api_format: str = "auto",
-) -> list[str]:
-    """
-    Fetch available models from cloud provider.
-
-    Args:
-        base_url: API endpoint URL
-        api_key: API key
-        binding: Provider type (openai, anthropic)
-        api_format: The profile's API format; decides the auth header style
-
-    Returns:
-        List of available model names
-    """
-    binding = binding.lower()
-    base_url = base_url.rstrip("/")
-
-    # Build headers using unified utility
-    headers = build_auth_headers(api_key, _auth_binding(binding, api_format))
-    # Remove Content-Type for GET request
-    headers.pop("Content-Type", None)
-
-    timeout = aiohttp.ClientTimeout(total=30)
-    connector = _get_aiohttp_connector()
-    async with aiohttp.ClientSession(
-        timeout=timeout, connector=connector, trust_env=True
-    ) as session:
-        try:
-            url = f"{base_url}/models"
-            async with session.get(url, headers=headers) as resp:
-                if resp.status == 200:
-                    payload = await resp.json()
-                    if isinstance(payload, Mapping):
-                        mapping = cast(Mapping[str, object], payload)
-                        items = mapping.get("data")
-                        if isinstance(items, list):
-                            return prioritize_model_names(
-                                collect_model_names(cast(list[object], items)), binding
-                            )
-                    elif isinstance(payload, list):
-                        return prioritize_model_names(
-                            collect_model_names(cast(list[object], payload)), binding
-                        )
-            return []
-        except Exception as e:
-            logger.error("Error fetching models from %s: %s", base_url, e)
-            return []
-
-
 def _warn_deprecated(name: str) -> None:
     warnings.warn(
         f"deeptutor.services.llm.cloud_provider.{name} is deprecated; "
@@ -145,5 +90,4 @@ async def stream(prompt: str, **kwargs: Any) -> AsyncGenerator[str, None]:
 __all__ = [
     "complete",
     "stream",
-    "fetch_models",
 ]

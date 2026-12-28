@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for ``ask_user`` payload building.
 
 Covers the v3 schema (option = ``{label, description}``, ``header``,
@@ -103,7 +104,7 @@ def test_v2_multiple_questions_assigned_default_ids() -> None:
     )
     assert err is None
     assert payload is not None
-    assert payload.question_ids == ("q1", "q2", "q3")
+    assert tuple(q["id"] for q in payload.to_dict()["questions"]) == ("q1", "q2", "q3")
 
 
 def test_v2_respects_explicit_ids() -> None:
@@ -114,7 +115,7 @@ def test_v2_respects_explicit_ids() -> None:
         ]
     )
     assert payload is not None
-    assert payload.question_ids == ("scope", "depth")
+    assert tuple(q["id"] for q in payload.to_dict()["questions"]) == ("scope", "depth")
 
 
 def test_v2_disambiguates_duplicate_ids() -> None:
@@ -125,7 +126,7 @@ def test_v2_disambiguates_duplicate_ids() -> None:
         ]
     )
     assert payload is not None
-    assert payload.question_ids == ("x", "x_2")
+    assert tuple(q["id"] for q in payload.to_dict()["questions"]) == ("x", "x_2")
 
 
 def test_v2_caps_question_count() -> None:

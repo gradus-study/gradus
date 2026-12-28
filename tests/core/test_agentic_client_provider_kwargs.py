@@ -723,7 +723,6 @@ async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> Non
 
     await asyncio.sleep(0)
     # The product's bounded client pool retains two clients; the third build evicts the first.
-    assert agentic_client.agentic_client_pool_size() == 2
     assert [client.is_closed() for client in clients] == [True, True, False, False]
     await agentic_client.close_agentic_client_pool()
 

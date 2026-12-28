@@ -2,10 +2,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import AppShell, { useSidebarDrawer } from '@/components/layout/AppShell'
+import { installViewport } from './helpers/viewport'
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/chat' }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@/hooks/useDevice', () => ({ useDevice: () => ({ isMobile: true }) }))
+// A phone-width screen, read through the real useDevice.
+installViewport(() => true)
 
 function Drawer() {
   const drawer = useSidebarDrawer()

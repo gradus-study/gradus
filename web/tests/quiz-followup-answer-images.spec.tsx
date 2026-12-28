@@ -54,10 +54,10 @@ const input: SendMessageInput = {
 beforeEach(() => {
   fixture.sent = []
   fixture.upload.mockReset().mockResolvedValue({ upload_id: 'a1' })
-  page = renderHook(useFollowup, { wrapper: QuizFollowupProvider }).result
 })
 
 it('uploads the pictures of the answer before the first message', async () => {
+  page = renderHook(useFollowup, { wrapper: QuizFollowupProvider }).result
   await act(async () => page.current.controller.sendMessage(input))
   expect(fixture.sent[0].attachments).toEqual([
     { type: 'upload', upload_id: 'a1' },
@@ -72,6 +72,7 @@ it('uploads the pictures of the answer before the first message', async () => {
 })
 
 it('gives the message back when a picture does not arrive', async () => {
+  page = renderHook(useFollowup, { wrapper: QuizFollowupProvider }).result
   fixture.upload.mockRejectedValue(new Error('offline'))
   await act(async () => page.current.controller.sendMessage(input))
   expect(fixture.sent).toEqual([])
@@ -84,6 +85,7 @@ it('gives the message back when a picture does not arrive', async () => {
 })
 
 it('gives a refused message back without the file that is gone', async () => {
+  page = renderHook(useFollowup, { wrapper: QuizFollowupProvider }).result
   await act(async () => page.current.controller.sendMessage(input))
   await act(async () =>
     fixture.emit({
@@ -94,5 +96,8 @@ it('gives a refused message back without the file that is gone', async () => {
       },
     })
   )
-  expect(page.current.thread).toMatchObject({ messages: [], returned: { content: 'why?', attachments: [] } })
+  expect(page.current.thread).toMatchObject({
+    messages: [],
+    returned: { content: 'why?', attachments: [] },
+  })
 })

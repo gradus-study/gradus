@@ -17,7 +17,7 @@ import tempfile
 import threading
 from typing import Any, Literal, get_args
 
-from deeptutor.response_languages import SUPPORTED_RESPONSE_LANGUAGES
+from deeptutor.core.response_languages import SUPPORTED_RESPONSE_LANGUAGES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
@@ -431,12 +431,6 @@ def update_ui_settings(patch: Mapping[str, Any]) -> dict[str, Any]:
         return stored
 
     return atomic_update(_interface_settings_file(), _mutate)
-
-
-def replace_ui_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
-    """Replace the stored settings wholesale (reset, and full-document saves)."""
-    payload = dict(settings)
-    return atomic_update(_interface_settings_file(), lambda _stored: payload)
 
 
 def set_ui_setting(key: str, value: Any) -> dict[str, Any]:

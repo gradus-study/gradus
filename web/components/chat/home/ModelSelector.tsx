@@ -9,7 +9,7 @@ import { useOutsideClick } from "@/hooks/use-outside-click";
 import Tooltip from "@/shared/ui/Tooltip";
 import ToolbarLabel from "./ToolbarLabel";
 import ModelVendorIcon from "@/components/common/ModelVendorIcon";
-import type { LLMSelection } from "@/features/chat/model/protocol";
+import type { LLMSelection } from "@/core/turn/protocol";
 import {
   llmSelectionKey,
   sameLLMSelection,

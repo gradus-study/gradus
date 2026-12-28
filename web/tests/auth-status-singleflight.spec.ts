@@ -5,7 +5,7 @@ import {
   fetchAuthStatus,
   invalidateAuthStatusCache,
 } from "@/lib/auth";
-import { recoveryPrincipal } from "@/lib/recovery-principal";
+import { recoveryPrincipal } from "@/core/account/recovery-principal";
 
 describe("fetchAuthStatus single-flight cache", () => {
   afterEach(() => {

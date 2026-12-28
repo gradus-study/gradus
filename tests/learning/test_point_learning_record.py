@@ -14,7 +14,13 @@ from deeptutor.learning.application import LearningApplication
 from deeptutor.learning.course_store import BindingDraft
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.learning_ingest import IngestRequest
-from deeptutor.learning.models import KnowledgePoint, LearningModule
+from deeptutor.learning.models import (
+    InteractionStatus,
+    KnowledgePoint,
+    LearningModule,
+    MasteryInteraction,
+    PendingQuestion,
+)
 from deeptutor.learning.point_learning import PointLearningPageExpired
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
@@ -116,7 +122,106 @@ def state(world, kp="kp-0"):
     return world[2].read_point_learning_states(world[1].course_id, [kp])[kp].state
 
 
-def session_reader(tmp_path, session=None, turns=()):
+@pytest.mark.parametrize(
+    "coverage, before_state", [("partial", "in_progress"), ("complete", "taught")]
+)
+def test_deleting_a_session_revokes_its_records_but_keeps_mastery(world, coverage, before_state):
+    app, course, service = world
+    app.ingest(request(world, [point(coverage=coverage)], session="deleted", navigation="next"))
+    app.ingest(
+        request(world, [point("kp-1", coverage="complete")], session="survivor", turn="other-turn")
+    )
+    progress = app.load(course.path_id)
+    progress.mastery_levels["kp-0"] = 0.75
+    app.save(progress)
+    before_mastery = app.load(course.path_id).mastery_levels.copy()
+    assert (
+        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == before_state
+    )
+    with app.transaction(course.path_id) as tx:
+        tx.put_interaction(
+            MasteryInteraction(
+                interaction_id="interaction",
+                path_id=course.path_id,
+                question=PendingQuestion(question_id="question", knowledge_point_id="kp-0"),
+                status=InteractionStatus.GRADED,
+                session_id="deleted",
+                turn_id="turn-0",
+                user_answer="A learner answer",
+                result={"result": "correct", "independent": True},
+            )
+        )
+        tx.record_module_preview({"preview_id": "kept-preview"}, session_id="deleted")
+    with app._db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE tm_turn_records
+            SET deterministic_json = 'A question was asked', gist = 'A fact was taught',
+                verbatim_json = 'A question was asked'
+            WHERE session_id = 'deleted'
+            """
+        )
+
+    app.detach_session(
+        "deleted",
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+    )
+
+    assert (
+        service.read_point_learning_states(course.course_id, ["kp-0"])["kp-0"].state == "untaught"
+    )
+    assert service.read_point_learning_states(course.course_id, ["kp-1"])["kp-1"].state == "taught"
+    assert app.load(course.path_id).mastery_levels == before_mastery
+    with app._db.connect() as conn:
+        records = conn.execute(
+            "SELECT learner_said, taught FROM point_learning_records WHERE session_id = ?",
+            ("deleted",),
+        ).fetchall()
+        assert records == []
+        interaction = conn.execute(
+            "SELECT user_answer, status, result_json FROM mastery_interactions WHERE interaction_id = ?",
+            ("interaction",),
+        ).fetchone()
+        assert interaction["user_answer"] == "[deleted]"
+        assert interaction["status"] == "graded"
+        assert json.loads(interaction["result_json"]) == {"result": "correct", "independent": True}
+        navigation = conn.execute(
+            "SELECT note FROM point_learning_navigation_facts WHERE session_id = ?",
+            ("deleted",),
+        ).fetchone()
+        assert navigation is None
+        event_rows = conn.execute(
+            """
+            SELECT event_type, payload_json
+            FROM mastery_events
+            WHERE session_id = ?
+            """,
+            ("deleted",),
+        ).fetchall()
+        assert event_rows and {row["event_type"] for row in event_rows} == {
+            "progress.turn_focus",
+            "progress.turn_focus_revoked",
+            "path.modules_previewed",
+        }
+        assert all(
+            "A question was asked" not in row["payload_json"]
+            and "A fact was taught" not in row["payload_json"]
+            for row in event_rows
+        )
+        assert [
+            json.loads(row["payload_json"])
+            for row in event_rows
+            if row["event_type"] == "path.modules_previewed"
+        ] == [{"preview_id": "kept-preview"}]
+        turn = conn.execute(
+            "SELECT deterministic_json, gist, verbatim_json FROM tm_turn_records WHERE session_id = ?",
+            ("deleted",),
+        ).fetchone()
+        assert turn is None
+
+
+def session_reader(tmp_path, session=None, turns=(), *, turn_session=None, turn_status="completed"):
     """Seed synthetic legacy identities in a real isolated session database."""
     from deeptutor.services.session.port_adapters import AsyncSessionReader
     from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
@@ -126,11 +231,15 @@ def session_reader(tmp_path, session=None, turns=()):
         tmp_path / f"sessions-{uuid4().hex}.sqlite3",
         session_scope=SessionScope(get_current_user().id, current_workspace_id()),
     )
-    seed_session(store.db_path, session, turns)
+    if turn_session is not None and turn_session != session:
+        seed_session(store.db_path, session)
+        seed_session(store.db_path, turn_session, turns, status=turn_status)
+    else:
+        seed_session(store.db_path, session, turns, status=turn_status)
     return AsyncSessionReader(SQLiteSessionReader(store.db_path))
 
 
-def seed_session(path, session, turns=()):
+def seed_session(path, session, turns=(), *, status="completed"):
     with sqlite3.connect(path) as conn:
         if session:
             conn.execute(
@@ -139,9 +248,8 @@ def seed_session(path, session, turns=()):
             )
         for turn in turns:
             conn.execute(
-                "INSERT INTO turns(id,session_id,status,created_at,updated_at) "
-                "VALUES (?,?,'completed',1,1)",
-                (turn, session),
+                "INSERT INTO turns(id,session_id,status,created_at,updated_at) VALUES (?,?,?,1,1)",
+                (turn, session, status),
             )
 
 
@@ -814,7 +922,6 @@ async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owne
         workspace_b: reader_for("s-other-workspace", "t-other-workspace"),
     }
     scope_a = {"user_id": get_current_user().id}
-    scope_b = {"user_id": "learner-b"}
     with app._database.connect(initialize=False, read_only=True) as conn:
         untouched = {
             row["path_id"]: (row["state_json"], row["revision"])
@@ -1882,7 +1989,6 @@ def test_clean_user_stamp_rechecks_after_the_read_transaction(world, monkeypatch
 def test_v3_move_vocabulary_controls_real_ingest(world):
     from deeptutor.learning.move_vocab import MoveVocabulary
 
-    MoveVocabulary.reset_cache()
     assert MoveVocabulary.SCHEMA_PATH.name == "tm.learning_event.v3.json"
     vocab = MoveVocabulary.vocabulary()
     assert vocab
@@ -2024,6 +2130,124 @@ def test_concurrent_replay(world):
         results = list(pool.map(lambda c: c.run(app.ingest, req), contexts))
     assert all(r.status == "ok" for r in results)
     assert len(service.read_point_learning_record(course.course_id, "kp-0").entries) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("turn_session", "turn_status", "accepted"),
+    [("s1", "completed", True), ("s2", "completed", False), ("s1", "active", False)],
+    ids=["completed-own-turn", "another-session", "unfinished-turn"],
+)
+async def test_migration_requires_a_completed_turn_in_the_original_session(
+    world, tmp_path, turn_session, turn_status, accepted
+):
+    app, course, _ = world
+    request(world)
+    legacy = {
+        "kp-0": {
+            "session_id": "s1",
+            "turn_id": "t1",
+            "relation": "teach",
+            "coverage": "complete",
+            "learner_said": "Synthetic question",
+            "explanation_quote": "Synthetic explanation",
+        }
+    }
+    with app._write() as conn:
+        conn.execute("DELETE FROM point_learning_legacy_migrations")
+        conn.execute(
+            "UPDATE mastery_paths SET state_json=json_set(state_json, "
+            "'$.explained_objectives',json(?)) WHERE path_id=?",
+            (json.dumps(legacy), course.path_id),
+        )
+    reader = session_reader(
+        tmp_path, "s1", ("t1",), turn_session=turn_session, turn_status=turn_status
+    )
+    report = await app.migrate_point_learning_records(
+        {"": empty_reader(tmp_path), current_workspace_id(): reader},
+        user_id=get_current_user().id,
+        apply=True,
+        backup_path=tmp_path / "backup.sqlite3",
+    )
+    assert report["applied"] is True
+    assert report["conflicts"] == []
+    if accepted:
+        assert report["preserved"] == []
+        assert len(report["accepted"]) == 1
+        assert report["accepted"][0]["turn_id"] == "t1"
+    else:
+        assert report["accepted"] == []
+        assert [item["reason"] for item in report["preserved"]] == ["unverifiable_original"]
+        assert report["preserved"][0]["source"]["value"] == legacy["kp-0"]
+    with app._database.connect(initialize=False, read_only=True) as conn:
+        rows = conn.execute(
+            "SELECT session_id,turn_id,kp_id,taught FROM point_learning_records"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == (
+        [("s1", "t1", "kp-0", "Synthetic explanation")] if accepted else []
+    )
+
+
+@pytest.mark.asyncio
+async def test_point_migration_rejects_a_database_change_after_planning(
+    world, tmp_path, monkeypatch
+):
+    from deeptutor.learning.point_migration import PointMigrationPlanner
+
+    app, course, _ = world
+    request(world)
+    legacy = {
+        "kp-0": {
+            "session_id": "s1",
+            "turn_id": "t1",
+            "relation": "teach",
+            "coverage": "complete",
+            "learner_said": "Synthetic question",
+            "explanation_quote": "Synthetic explanation",
+        }
+    }
+    with app._write() as conn:
+        conn.execute("DELETE FROM point_learning_legacy_migrations")
+        conn.execute(
+            "UPDATE mastery_paths SET state_json=json_set(state_json, "
+            "'$.explained_objectives',json(?)) WHERE path_id=?",
+            (json.dumps(legacy), course.path_id),
+        )
+    reader = session_reader(tmp_path, "s1", ("t1",))
+    readers = {"": empty_reader(tmp_path), current_workspace_id(): reader}
+    original_plan = PointMigrationPlanner.plan
+    changed = False
+
+    async def plan_then_change(*args, **kwargs):
+        nonlocal changed
+        report = await original_plan(*args, **kwargs)
+        if not changed:
+            changed = True
+            with app._write() as conn:
+                conn.execute(
+                    "UPDATE mastery_paths SET revision=revision+1 WHERE path_id=?",
+                    (course.path_id,),
+                )
+        return report
+
+    monkeypatch.setattr(PointMigrationPlanner, "plan", plan_then_change)
+
+    with pytest.raises(ValueError, match="Library changed"):
+        await app.migrate_point_learning_records(
+            readers,
+            user_id=get_current_user().id,
+            apply=True,
+            backup_path=tmp_path / "changed.sqlite3",
+        )
+    with app._database.connect(initialize=False, read_only=True) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM point_learning_records").fetchone()[0] == 0
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM point_learning_legacy_migrations WHERE user_id=?",
+                (get_current_user().id,),
+            ).fetchone()[0]
+            == 0
+        )
 
 
 def test_background_point_operations_carry_the_owner(world):

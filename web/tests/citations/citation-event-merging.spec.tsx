@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from "vitest";
-import { compactTracePreview } from "@/features/chat/trace/memory";
+import { compactTracePreview } from "@/core/turn/trace-memory";
 import { readerPageRoute } from "@/lib/learning-routes";
 import { CitationResolver } from "@/lib/reader";
 import { bookTarget, sourcesEvent } from "../helpers/citations";

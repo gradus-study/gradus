@@ -1,5 +1,0 @@
-{
-  "compressed": "1",
-  "student": "那怎么算？",
-  "teacher": "（摘要）解特征方程。"
-}

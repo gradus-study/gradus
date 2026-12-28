@@ -2,16 +2,22 @@
 import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChatStateAdapterProvider,
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
+import { recordToasts } from "./helpers/toasts";
 
 initI18n("en");
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
 
 const transport = vi.hoisted(() => {
   type MockEvent = Record<string, unknown>;
@@ -64,7 +70,7 @@ const transport = vi.hoisted(() => {
           },
           turn_id: "turn-1273",
           seq: 1,
-          timestamp: Date.now() / 1000,
+          timestamp: NOW / 1000,
         });
       }, 0);
       window.setTimeout(() => {
@@ -76,7 +82,7 @@ const transport = vi.hoisted(() => {
           metadata: { status: "completed" },
           turn_id: "turn-1273",
           seq: 2,
-          timestamp: Date.now() / 1000,
+          timestamp: NOW / 1000,
         });
       }, 0);
     }
@@ -94,7 +100,10 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
+afterEach(() => {
+  transport.MockUnifiedTurnClient.silent = false;
+  vi.useRealTimers();
+});
 
 function Harness() {
   const chat = useChatStateAdapter();
@@ -153,6 +162,7 @@ describe("ask_user terminal turn state", () => {
 
   it("does not call a turn lost when its connection closes right after the question", async () => {
     transport.MockUnifiedTurnClient.silent = true;
+    const toasts = recordToasts();
     const user = userEvent.setup();
     render(
       <ChatStateAdapterProvider>
@@ -175,9 +185,8 @@ describe("ask_user terminal turn state", () => {
     });
 
     expect(screen.getByTestId("streaming")).toHaveTextContent("true");
-    expect(notify).not.toHaveBeenCalledWith(
+    expect(toasts.messages()).not.toContainEqual(
       expect.stringContaining("Connection lost"),
-      expect.anything(),
     );
   });
 });

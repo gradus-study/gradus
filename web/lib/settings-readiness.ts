@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import { settingsAnchorHref } from "@/features/settings/navigation/settings-nav";
 
 export const READINESS_STATES = [

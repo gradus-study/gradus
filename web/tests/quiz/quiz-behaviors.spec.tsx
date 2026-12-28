@@ -6,14 +6,12 @@ import { initI18n } from "@/i18n/init";
 import QuizViewer from "@/components/quiz/QuizViewer";
 import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import type { QuizQuestion } from "@/lib/quiz-types";
+import { cannotDecodePhotos } from "@/tests/helpers/photo-decoder";
 
 initI18n("en");
 
-// jsdom does not decode PNG bytes via Image/createImageBitmap; pass the file through.
-vi.mock("@/core/composer/photos", async (original) => ({
-  ...(await original<typeof import("@/core/composer/photos")>()),
-  preparePhoto: async (file: File) => file,
-}));
+// jsdom decodes no pictures: a PNG the server reads is sent as it is.
+beforeEach(() => cannotDecodePhotos());
 
 const latexChoiceQuestion: QuizQuestion = {
   question_id: "q_latex",

@@ -36,7 +36,9 @@ def test_workflows_read_only_by_default_and_never_run_untrusted_code_with_secret
     path: Path,
 ) -> None:
     document = load(path)
-    assert document["permissions"] == {"contents": "read"}
+    # The weekly report reads other runs' test results, which needs actions: read.
+    extra = {"actions": "read"} if path.name == "dead-code-report.yml" else {}
+    assert document["permissions"] == {"contents": "read", **extra}
     # YAML 1.1 reads the key "on" as true.
     assert "pull_request_target" not in document[True]
 
@@ -82,7 +84,6 @@ def test_ci_result_waits_for_every_job_and_fails_unless_each_passed_or_was_skipp
                 "deploy/tm-searxng/bridge/tests/test_bridge.py",
             ],
         ),
-        ("security-guard", ["tests/api/test_security_guard.py"]),
     ],
 )
 def test_the_tests_that_need_more_than_the_backend_job_may_not_be_skipped(job, paths) -> None:
@@ -110,3 +111,10 @@ def test_the_split_check_reports_tests_that_are_missing_or_repeated() -> None:
     assert problems(["a", "b"], [["a"], []]) == ["no part runs b"]
     assert len(problems(["a"], [["a"], ["a"]])) == 1
     assert problems([], [[], []])
+
+
+def test_backend_tests_install_the_ruff_that_ci_lints_with() -> None:
+    # The test-determinism tests start Ruff from the development dependencies.
+    lint = re.search(r"pip install (ruff==\S+)", (ROOT / ".github/workflows/ci.yml").read_text())
+    development = (ROOT / "requirements/dev.txt").read_text(encoding="utf-8").splitlines()
+    assert lint and lint[1] in development

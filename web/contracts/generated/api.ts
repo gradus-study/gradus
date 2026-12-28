@@ -5121,29 +5121,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/settings/fetch-models": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Fetch Models From Provider
-     * @description List selectable model IDs using the provider's own authentication.
-     *
-     *     Thin HTTP surface over ``factory.fetch_models`` so the settings UI can
-     *     populate a model picker.
-     */
-    readonly post: operations["fetch_models_from_provider_api_settings_fetch_models_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/settings/language": {
     readonly parameters: {
       readonly query?: never;
@@ -8679,7 +8656,7 @@ export interface components {
     };
     /**
      * DocumentParsingUpdate
-     * @description Update the active parser and image-description preferences.
+     * @description Update the active document parser settings.
      */
     readonly DocumentParsingUpdate: {
       /** Engine */
@@ -8690,10 +8667,6 @@ export interface components {
           readonly [key: string]: unknown;
         };
       } | null;
-      /** Image Caption */
-      readonly image_caption?: boolean | null;
-      readonly image_description_model?:
-        components["schemas"]["ImageDescriptionModelSelection"] | null;
     };
     /** DocumentResponse */
     readonly DocumentResponse: {
@@ -9034,31 +9007,6 @@ export interface components {
        */
       readonly title: string;
     };
-    /** FetchModelsPayload */
-    readonly FetchModelsPayload: {
-      /** Api Format */
-      readonly api_format?: string | null;
-      /** Api Key */
-      readonly api_key?: string | null;
-      /**
-       * Base Url
-       * @default
-       */
-      readonly base_url: string;
-      /**
-       * Binding
-       * @default
-       */
-      readonly binding: string;
-      /** Profile Id */
-      readonly profile_id?: string | null;
-      /**
-       * Service
-       * @default llm
-       * @enum {string}
-       */
-      readonly service: "llm" | "task";
-    };
     /** FootprintDay */
     readonly FootprintDay: {
       /** Date */
@@ -9170,16 +9118,6 @@ export interface components {
       readonly api_key?: string | null;
       /** Client Id */
       readonly client_id?: string | null;
-    };
-    /**
-     * ImageDescriptionModelSelection
-     * @description Reference a configured vision model without changing the chat default.
-     */
-    readonly ImageDescriptionModelSelection: {
-      /** Model Id */
-      readonly model_id: string;
-      /** Profile Id */
-      readonly profile_id: string;
     };
     /** ImaKnowledgeBaseSummary */
     readonly ImaKnowledgeBaseSummary: {
@@ -11050,6 +10988,44 @@ export interface components {
       /** Url */
       readonly url?: string | null;
     };
+    /**
+     * SpaceMcpServersResponse
+     * @description Server state plus per-account settings notices for the browser.
+     */
+    readonly SpaceMcpServersResponse: {
+      /** Configured Secrets */
+      readonly configured_secrets: {
+        readonly [key: string]: readonly string[];
+      };
+      /** Deployment */
+      readonly deployment: {
+        readonly [key: string]: unknown;
+      };
+      /** Limits */
+      readonly limits: {
+        readonly [key: string]: number;
+      };
+      /** Oauth */
+      readonly oauth: {
+        readonly [key: string]: {
+          readonly [key: string]: boolean;
+        };
+      };
+      /** Rejected */
+      readonly rejected: readonly {
+        readonly [key: string]: string;
+      }[];
+      /** Servers */
+      readonly servers: {
+        readonly [key: string]: components["schemas"]["MCPServerConfig"];
+      };
+      /** Settings Notice */
+      readonly settings_notice: string | null;
+      /** Status */
+      readonly status: readonly {
+        readonly [key: string]: unknown;
+      }[];
+    };
     /** StatusColors */
     readonly StatusColors: {
       /**
@@ -12441,8 +12417,6 @@ export type SchemaEventPatchRequest =
 export type SchemaExpiryBody = components["schemas"]["ExpiryBody"];
 export type SchemaExportDocxRequest =
   components["schemas"]["ExportDocxRequest"];
-export type SchemaFetchModelsPayload =
-  components["schemas"]["FetchModelsPayload"];
 export type SchemaFootprintDay = components["schemas"]["FootprintDay"];
 export type SchemaFootprintSession = components["schemas"]["FootprintSession"];
 export type SchemaGeneratedOutputCleanupPayload =
@@ -12454,8 +12428,6 @@ export type SchemaGrantPayload = components["schemas"]["GrantPayload"];
 export type SchemaHttpValidationError =
   components["schemas"]["HTTPValidationError"];
 export type SchemaImaConfigUpdate = components["schemas"]["ImaConfigUpdate"];
-export type SchemaImageDescriptionModelSelection =
-  components["schemas"]["ImageDescriptionModelSelection"];
 export type SchemaImaKnowledgeBaseSummary =
   components["schemas"]["ImaKnowledgeBaseSummary"];
 export type SchemaImportedMessage = components["schemas"]["ImportedMessage"];
@@ -12612,6 +12584,8 @@ export type SchemaSidebarNavOrderUpdate =
   components["schemas"]["SidebarNavOrderUpdate"];
 export type SchemaSourceCreate = components["schemas"]["SourceCreate"];
 export type SchemaSourceUpdate = components["schemas"]["SourceUpdate"];
+export type SchemaSpaceMcpServersResponse =
+  components["schemas"]["SpaceMcpServersResponse"];
 export type SchemaStatusColors = components["schemas"]["StatusColors"];
 export type SchemaStudentVisibilityInfo =
   components["schemas"]["StudentVisibilityInfo"];
@@ -24032,43 +24006,6 @@ export interface operations {
       };
     };
   };
-  readonly fetch_models_from_provider_api_settings_fetch_models_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["FetchModelsPayload"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   readonly update_language_api_settings_language_put: {
     readonly parameters: {
       readonly query?: never;
@@ -26783,9 +26720,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -26856,9 +26791,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -26897,9 +26830,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -26934,9 +26865,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */

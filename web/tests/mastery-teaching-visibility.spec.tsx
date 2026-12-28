@@ -1,15 +1,17 @@
 // Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AssistantMessage } from "@/features/chat/messages/ChatMessageList";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { initI18n } from "@/i18n/init";
+import { stubFetch } from "./helpers/boundary";
 
-vi.mock("@/hooks/useVoiceAutoplay", () => ({
-  useVoiceAutoplay: () => ({ autoplayEnabled: false }),
-}));
 initI18n("en");
+
+// The server answers with no settings, so replies are not read aloud.
+beforeEach(() => stubFetch(() => undefined));
+afterEach(() => vi.unstubAllGlobals());
 
 // jsdom has no Tailwind stylesheet and does not lay out the grid fold's
 // zero-height clipping. Give it the one rule that hides a closed fold, so the

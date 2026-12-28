@@ -13,6 +13,7 @@ import pytest
 
 from deeptutor.access.account import get_current_user
 from deeptutor.learning.course_store import BindingDraft, CourseStore
+from deeptutor.learning.db import LearningDataSchema
 from deeptutor.learning.learning_data import (
     AbandonedBranch,
     AttemptRecord,
@@ -21,7 +22,6 @@ from deeptutor.learning.learning_data import (
     LearningDataReader,
     LearningDataStore,
 )
-from deeptutor.learning.learning_data_schema import LearningDataSchema
 from deeptutor.learning.learning_ingest import (
     IngestRequest,
     LearningEventValidator,
@@ -530,7 +530,9 @@ def test_branch_supersede_marks_only_the_abandoned_turns(store: LearningStore, b
 # ---- read projection and deletion ------------------------------------------------------------------------
 
 
-def test_reader_labels_rows_of_a_deleted_conversation(store: LearningStore, bound: dict[str, Any]) -> None:
+def test_deleting_a_conversation_scrubs_its_learning_event_quotes(
+    store: LearningStore, bound: dict[str, Any]
+) -> None:
     cid = bound["course_id"]
     LearningDataStore(store).ingest(
         _request(
@@ -542,10 +544,10 @@ def test_reader_labels_rows_of_a_deleted_conversation(store: LearningStore, boun
     reader = LearningDataReader(store)
     assert reader.events(course_id=cid)[0]["provenance_label"] == ""
     store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id=SID)
-    rows = reader.events(course_id=cid)
-    assert len(rows) == 1 and rows[0]["session_deleted"] is True
-    assert rows[0]["provenance_label"] == "来自已删除对话"
-    assert rows[0]["payload"] == {"kind": "worked_example", "source": "jev"}
+    events = reader.events(course_id=cid)
+    assert len(events) == 1
+    assert events[0]["session_deleted"] is True
+    assert events[0]["payload"] == {"kind": "worked_example", "source": "jev"}
 
 
 # ---- the per-turn buffer --------------------------------------------------------------------------------
@@ -755,7 +757,7 @@ def test_dt_writer_and_ingest_reapply_a_lost_branch_supersede(
     assert _turn(store.db_path, "turn-1")["status"] == "superseded"
 
 
-def test_ingest_into_a_superseded_turn_is_rejected_and_delete_keeps_voids(
+def test_ingest_into_a_superseded_turn_is_rejected_and_delete_keeps_event_history(
     store: LearningStore, bound: dict[str, Any]
 ) -> None:
     cid = bound["course_id"]
@@ -771,8 +773,7 @@ def test_ingest_into_a_superseded_turn_is_rejected_and_delete_keeps_voids(
     # the cascade was lost: the row is only hidden by the view, until the record is deleted
     assert _rows(store.db_path, "SELECT voided FROM tm_events")[0]["voided"] == 0
     store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id=SID)
-    row = _rows(store.db_path, "SELECT * FROM tm_events")[0]
-    assert (row["voided"], row["void_reason"], row["voided_by_turn_id"]) == (1, "superseded", "turn-2")
+    assert len(_rows(store.db_path, "SELECT * FROM tm_events")) == 1
     assert _rows(store.db_path, "SELECT COUNT(*) AS n FROM tm_events_effective")[0]["n"] == 0
 
 

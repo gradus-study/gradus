@@ -36,7 +36,7 @@ import {
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import { hasPendingAskUser } from "@/lib/ask-user-state";
 import { buildQuizFollowupConfig } from "@/lib/quiz-types";
-import { quoteAttachment } from "@/lib/quote-attachments";
+import { quoteAttachment } from "@/core/turn/quote-attachments";
 import SideChatResponderMenu from "@/components/chat/home/SideChatResponderMenu";
 import { sideChatTurnConfig, type SideChatResponder } from "@/lib/side-chat";
 

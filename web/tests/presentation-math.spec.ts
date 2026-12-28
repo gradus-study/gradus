@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkMath from 'remark-math'
-import { renderPresentationMath } from '@/lib/presentation/math'
-import { normalizePresentationProse } from '@/lib/presentation/normalize'
+import { renderPresentationMath } from '@/core/answer/presentation/math'
+import { normalizePresentationProse } from '@/core/answer/presentation/normalize'
 
 describe('presentation math', () => {
   it.each([

@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 // Builds stream events for trace memory tests.
-import type { StreamEvent } from "../../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 export function event(
   type: StreamEvent["type"],

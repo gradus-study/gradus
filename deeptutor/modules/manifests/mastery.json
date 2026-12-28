@@ -17,8 +17,7 @@
     "deeptutor/api/routers/courses.py",
     "deeptutor/api/routers/course_map.py",
     "deeptutor/api/routers/question_bank.py",
-    "deeptutor/tools/mastery_nav.py",
-    "deeptutor/tools/mastery_tool.py"
+    "deeptutor/tools/mastery_nav.py"
   ],
   "capabilities": {
     "mastery_path": {

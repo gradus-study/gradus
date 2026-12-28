@@ -55,7 +55,7 @@ def persist_account(user: CurrentUser) -> CurrentUser:
 def auth_headers() -> dict[str, str]:
     """Sign an application token for the test's explicitly stored account."""
     from deeptutor.access.account import get_current_user
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
 
     user = get_current_user()
-    return {"Authorization": f"Bearer {create_token(user.username, user.role, user.id)}"}
+    return {"Authorization": f"Bearer {signed_session_token(user.id)}"}

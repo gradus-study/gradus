@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -8,7 +9,7 @@ import type {
   MessageItem,
   MessageRequestSnapshot,
 } from "../features/chat/ChatStateAdapter";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 /** A StreamEvent with only the fields the fold reads set explicitly. */
 function event(

@@ -305,11 +305,6 @@ def reset_agentic_client_pool() -> None:
         _schedule_client_close(client, loop)
 
 
-def agentic_client_pool_size() -> int:
-    with _agentic_client_pool_lock:
-        return len(_agentic_client_pool)
-
-
 def _build_anthropic_adapter(config: LLMClientConfig, spec: Any) -> Any:
     from deeptutor.services.llm.provider_core import AnthropicProvider
 

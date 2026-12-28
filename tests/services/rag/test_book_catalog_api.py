@@ -196,6 +196,27 @@ def test_pdf_outline_wins_and_is_reported_as_the_catalog_source(books, read) -> 
     ]
 
 
+def test_replaced_file_keeps_its_indexed_outline_until_rebuild(books, read) -> None:
+    old_pages = _toc_book_pages()
+    new_pages = [
+        _page(0, [_block("heading", "Synthetic New Chapter")]),
+        _page(1, [_block("text", "Synthetic new body.")]),
+    ]
+    add_book(books, PDF_KEY, old_pages)
+    books.index()
+
+    old_sections = read()["sections"]
+    assert old_sections
+
+    add_book(books, PDF_KEY, new_pages, edition="new")
+
+    assert read()["sections"] == old_sections
+
+    index_again(books, PDF_KEY)
+
+    assert any(section["title"] == "Synthetic New Chapter" for section in read()["sections"])
+
+
 def test_whole_book_fallback_is_reported_as_no_catalog(books, read) -> None:
     """A book with its own text has neither parsed headings nor an outline."""
     books.add({PDF_KEY: printed_pdf("one", "two", "three")})

@@ -17,7 +17,6 @@ import pytest
 
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.gate import ConceptQuota
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import (
@@ -215,67 +214,6 @@ def test_config_defaults_and_env_overrides_for_concept_seats() -> None:
         LibrarySearchConfig(concept_reserved_rows=-1)
     with pytest.raises(ValueError):
         LibrarySearchConfig(concept_soft_min_jev=4.0)
-
-
-# ------------------------------------------------------------------ soft quota
-
-
-def _ranked(
-    items: list[tuple[str, str | None, bool, float | None]], **extra: Any
-) -> list[dict[str, Any]]:
-    return [
-        {"_key": key, "concept": concept, "qualified": qualified, "jev_score": jev, **extra}
-        for key, concept, qualified, jev in items
-    ]
-
-
-def test_soft_quota_never_takes_the_only_row_of_another_concept() -> None:
-    items = [(f"a{i}", "甲", True, 3.0) for i in range(9)]
-    items.append(("b-only", "乙", False, 0.4))
-    items.append(("c-best", "丙", False, 1.5))
-    picked = [
-        item["_key"]
-        for item in ConceptQuota(top_k=10, concepts=["甲", "乙", "丙"]).select(_ranked(items))
-    ]
-    assert "b-only" in picked and "c-best" in picked and "a8" not in picked and len(picked) == 10
-
-
-def test_soft_quota_two_absent_concepts_fill_in_concept_order() -> None:
-    items = [(f"a{i}", "甲", i < 3, 3.0) for i in range(10)]
-    items += [("c1", "丙", False, 1.3), ("b1", "乙", False, 1.25)]
-    picked = [
-        item["_key"]
-        for item in ConceptQuota(top_k=10, concepts=["甲", "乙", "丙"]).select(_ranked(items))
-    ]
-    assert {"b1", "c1"} <= set(picked) and "a9" not in picked and "a8" not in picked
-
-
-def test_soft_quota_all_protected_keeps_top_k_and_skips_unscored_and_backfill() -> None:
-    items = [(f"a{i}", "甲", True, 3.0) for i in range(10)] + [("b1", "乙", False, 2.5)]
-    ranked = _ranked(items)
-    quota = ConceptQuota(top_k=10, concepts=["甲", "乙"], minimum=10)
-    assert [item["_key"] for item in quota.select(ranked)] == [f"a{i}" for i in range(10)]
-    unscored = _ranked(
-        [(f"a{i}", "甲", True, 3.0) for i in range(10)] + [("b1", "乙", False, None)]
-    )
-    assert "b1" not in [
-        i["_key"] for i in ConceptQuota(top_k=10, concepts=["甲", "乙"]).select(unscored)
-    ]
-    backfill = _ranked([(f"a{i}", "甲", True, 3.0) for i in range(10)])
-    backfill.append(
-        {"_key": "b1", "concept": "乙", "qualified": False, "jev_score": 2.0, "backfill": True}
-    )
-    assert "b1" not in [
-        i["_key"] for i in ConceptQuota(top_k=10, concepts=["甲", "乙"]).select(backfill)
-    ]
-
-
-def test_soft_quota_threshold_is_configurable() -> None:
-    items = [(f"a{i}", "甲", True, 3.0) for i in range(10)] + [("b1", "乙", False, 1.3)]
-    ranked = _ranked(items)
-    high = ConceptQuota(top_k=10, concepts=["甲", "乙"], soft_min_jev=1.4).select(ranked)
-    low = ConceptQuota(top_k=10, concepts=["甲", "乙"], soft_min_jev=1.3).select(ranked)
-    assert "b1" not in [i["_key"] for i in high] and "b1" in [i["_key"] for i in low]
 
 
 # ------------------------------------------------------------------ decomposition retry
@@ -697,7 +635,7 @@ class _SlowClient:
     async def complete_with_usage(self, prompt: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
         del prompt, kwargs
         self.calls += 1
-        await asyncio.sleep(self.delays.pop(0))
+        await asyncio.sleep(self.delays.pop(0))  # noqa: TID251 -- exercises real shared-deadline retry behavior
         return "bad", {"input_tokens": 7, "output_tokens": 1, "cost": 0.001}
 
 

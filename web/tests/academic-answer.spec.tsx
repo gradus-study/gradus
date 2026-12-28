@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { ChatMessageList } from "@/features/chat/messages";
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");

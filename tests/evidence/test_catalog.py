@@ -16,6 +16,7 @@ from deeptutor.core.errors import AccessError
 from deeptutor.evidence import catalog
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.runtime import isolated_worker
+from deeptutor.services.rag import source_pages
 from deeptutor.services.rag.source_pages import SourceRef
 from deeptutor.tools.rag_tool import rag_search
 from tests._support.pdf_fixtures import PDFBuilder
@@ -24,6 +25,8 @@ from tests.casdoor_fake import lose_connection
 PDF_GONE = "The selected PDF is unavailable or access was revoked."
 VISUAL_GONE = "The visual source is unavailable or has changed"
 DOCUMENT_GONE = "Document is not available"
+PDF_BUSY = "The selected PDF is temporarily unavailable. Please try again later."
+DOCUMENT_BUSY = "Document is temporarily unavailable. Please try again later."
 BUSY = "Access check is busy; retry shortly"
 
 
@@ -345,8 +348,14 @@ def test_an_outage_of_the_permission_service_opens_no_source(libraries, student,
     lose_connection(monkeypatch)
 
     for read, reason in (
-        (lambda: catalog.document_text(visible.ref, "book.pdf", max_chars=9), DOCUMENT_GONE),
-        (lambda: catalog.resolve_source_page(_page_ref(visible.ref, "book.pdf", page)), PDF_GONE),
+        (
+            lambda: catalog.document_text(visible.ref, "book.pdf", max_chars=9),
+            DOCUMENT_BUSY,
+        ),
+        (
+            lambda: catalog.resolve_source_page(_page_ref(visible.ref, "book.pdf", page)),
+            PDF_BUSY,
+        ),
         (lambda: catalog.visual_source(visible.ref, source_path="book.pdf", page=1), VISUAL_GONE),
         (lambda: catalog.visual_source(visible.ref, asset_id=figure), VISUAL_GONE),
         (lambda: catalog.storage_identity(visible.ref), "The knowledge base is unavailable"),
@@ -356,11 +365,130 @@ def test_an_outage_of_the_permission_service_opens_no_source(libraries, student,
         assert str(refused.value) == reason
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="_visible_resource treats an unanswered permission check like a refusal",
+def test_document_text_reports_a_temporary_access_outage(libraries, student, monkeypatch):
+    visible = libraries.site("visible", {"book.pdf": _pdf("Synthetic page")})
+    libraries.grant(student, visible.ref)
+    assert catalog.document_text(visible.ref, "book.pdf", max_chars=100)
+    lose_connection(monkeypatch)
+
+    with pytest.raises(catalog.DocumentUnavailable) as refused:
+        catalog.document_text(visible.ref, "book.pdf", max_chars=100)
+
+    assert str(refused.value) == DOCUMENT_BUSY
+
+
+def test_document_text_reports_denial_as_document_absence(libraries, student, monkeypatch):
+    visible = libraries.site("visible", {"book.pdf": _pdf("Synthetic page")})
+    libraries.grant(student, visible.ref)
+
+    def denied(_kb_ref, _document_key):
+        raise AccessError(status_code=403, detail="Knowledge base access denied")
+
+    monkeypatch.setattr(catalog, "resolve_kb_document_path", denied)
+
+    with pytest.raises(catalog.DocumentUnavailable) as refused:
+        catalog.document_text(visible.ref, "book.pdf", max_chars=100)
+
+    assert str(refused.value) == DOCUMENT_GONE
+
+
+def test_document_text_reports_empty_reference_as_document_absence(libraries, student):
+    with pytest.raises(catalog.DocumentUnavailable) as refused:
+        catalog.document_text("", "book.pdf", max_chars=100)
+
+    assert str(refused.value) == DOCUMENT_GONE
+
+
+def test_source_page_render_reports_a_temporary_access_outage(libraries, student, monkeypatch):
+    content = _pdf("Synthetic page")
+    visible = libraries.site("visible", {"book.pdf": content})
+    libraries.grant(student, visible.ref)
+    ref = SourceRef(
+        kb_ref=visible.ref,
+        document_key="book.pdf",
+        source_digest=_digest(content),
+        page_index=0,
+    )
+    assert source_pages.resolve_source(ref).is_file()
+    lose_connection(monkeypatch)
+
+    with pytest.raises(source_pages.SourcePageError) as refused:
+        source_pages.render_source_page(ref)
+
+    assert str(refused.value) == PDF_BUSY
+
+
+def test_source_page_reports_denial_as_revoked_access(libraries, student, monkeypatch):
+    content = _pdf("Synthetic page")
+    visible = libraries.site("visible", {"book.pdf": content})
+    libraries.grant(student, visible.ref)
+    ref = SourceRef(
+        kb_ref=visible.ref,
+        document_key="book.pdf",
+        source_digest=_digest(content),
+        page_index=0,
+    )
+
+    def denied(_kb_ref, _document_key):
+        raise AccessError(status_code=403, detail="Knowledge base access denied")
+
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_document_path", denied)
+
+    with pytest.raises(source_pages.SourcePageError) as refused:
+        source_pages.resolve_source(ref)
+
+    assert str(refused.value) == PDF_GONE
+
+
+def test_source_page_render_reports_missing_resource_as_revoked_access(
+    libraries, student, monkeypatch
+):
+    content = _pdf("Synthetic page")
+    visible = libraries.site("visible", {"book.pdf": content})
+    libraries.grant(student, visible.ref)
+    ref = SourceRef(
+        kb_ref=visible.ref,
+        document_key="book.pdf",
+        source_digest=_digest(content),
+        page_index=0,
+    )
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", lambda _kb_ref: None)
+
+    with pytest.raises(source_pages.SourcePageError) as refused:
+        source_pages.render_source_page(ref)
+
+    assert str(refused.value) == PDF_GONE
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message"),
+    [(403, PDF_GONE), (503, PDF_BUSY)],
+    ids=["denied", "outage"],
 )
+def test_source_page_render_reports_access_result_during_rag_resolution(
+    libraries, student, monkeypatch, status_code, message
+):
+    content = _pdf("Synthetic page")
+    visible = libraries.site("visible", {"book.pdf": content})
+    libraries.grant(student, visible.ref)
+    ref = SourceRef(
+        kb_ref=visible.ref,
+        document_key="book.pdf",
+        source_digest=_digest(content),
+        page_index=0,
+    )
+
+    def busy(_kb_ref):
+        raise AccessError(status_code=status_code, detail=BUSY)
+
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", busy)
+
+    with pytest.raises(source_pages.SourcePageError) as refused:
+        source_pages.render_source_page(ref)
+
+    assert str(refused.value) == message
+
+
 @pytest.mark.parametrize("listing", ["list_books", "list_libraries", "book_info"])
 def test_an_outage_after_listing_is_not_an_empty_shelf(libraries, student, monkeypatch, listing):
     visible = libraries.site("visible", {"book.pdf": _pdf("a")})
@@ -369,11 +497,26 @@ def test_an_outage_after_listing_is_not_an_empty_shelf(libraries, student, monke
     assert getattr(catalog, listing)(*args)
     _after_listing(monkeypatch, lambda: lose_connection(monkeypatch))
 
-    with pytest.raises(AccessError):
+    with pytest.raises(AccessError) as busy:
         getattr(catalog, listing)(*args)
+    assert (busy.value.status_code, str(busy.value)) == (503, BUSY)
 
 
 # The text of a document
+
+
+@pytest.mark.parametrize("pages", [("", ""), ("", "Synthetic body", "")])
+def test_document_text_ignores_empty_pdf_pages(libraries, student, pages):
+    mine = libraries.own(student, "mine", {"sample.pdf": _pdf(*pages)})
+
+    if any(pages):
+        assert (
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
+            == "--- Page 2 ---\nSynthetic body"
+        )
+    else:
+        with pytest.raises(catalog.DocumentUnavailable, match="Document has no extractable text"):
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
 
 
 def test_document_text_truncates_a_document(libraries, student):
@@ -657,7 +800,7 @@ def test_visual_source_returns_access_checked_asset(libraries, student):
         image=visual.image,
         mime_type="image/webp",
         input_sha256=_digest(_png()),
-        source_text="Synthetic caption\n\n\n\n<table></table>\nSynthetic note",
+        source_text="Synthetic caption\nSynthetic note\n\n\n<table></table>\n",
         model_content=visual.model_content,
     )
 

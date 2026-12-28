@@ -66,6 +66,19 @@ async def test_submission_reservation_and_admission_are_atomic_across_workers(tm
 
 
 @pytest.mark.asyncio
+async def test_has_turns_distinguishes_an_empty_session_from_a_started_turn(tmp_path: Path) -> None:
+    store = SQLiteSessionStore(tmp_path / "turns.db")
+    session = await store.create_session()
+
+    assert await store.has_turns(session["id"]) is False
+
+    turn = await store.begin_turn(session["id"], capability="chat")
+    await store.transition_turn(turn["id"], "failed")
+
+    assert await store.has_turns(session["id"]) is True
+
+
+@pytest.mark.asyncio
 async def test_submission_identity_does_not_cross_accounts_or_workspaces(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -90,7 +103,8 @@ async def test_submission_identity_does_not_cross_accounts_or_workspaces(tmp_pat
 async def test_resend_does_not_recreate_a_recycled_conversation(tmp_path):
     store = SQLiteSessionStore(tmp_path / "deleted.db")
     session_id = await store.reserve_submission("original", "digest")
-    await store.soft_delete_session(session_id)
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (session_id,))
     with pytest.raises(RuntimeError, match="Restore the original conversation"):
         await store.reserve_submission("original", "digest")
     assert len(await store.list_deleted_sessions()) == 1
@@ -774,12 +788,14 @@ def test_entries_follow_a_session_into_and_out_of_the_recycle_bin(
 
     # A recycled session takes its entries out of view without destroying
     # them, which is what makes the restore below whole.
-    asyncio.run(store.soft_delete_session(session["id"]))
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (session["id"],))
     assert asyncio.run(store.list_notebook_entries())["total"] == 0
     assert asyncio.run(store.restore_session(session["id"]))
     assert asyncio.run(store.list_notebook_entries())["total"] == 1
 
-    asyncio.run(store.soft_delete_session(session["id"]))
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (session["id"],))
     assert asyncio.run(store.hard_delete_session(session["id"]))
     detached = asyncio.run(store.list_notebook_entries())
     assert detached["total"] == 1
@@ -800,7 +816,8 @@ def test_bank_counts_skip_entries_of_recycled_sessions(store: SQLiteSessionStore
         asyncio.run(store.update_notebook_entry(entry["id"], {"bookmarked": True}))
         asyncio.run(store.add_entry_to_category(entry["id"], category["id"]))
 
-    asyncio.run(store.soft_delete_session(recycled["id"]))
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (recycled["id"],))
 
     assert asyncio.run(store.list_notebook_entries())["total"] == 1
     assert asyncio.run(store.question_bank_stats()) == {
@@ -921,7 +938,7 @@ def test_delete_first_turn_reparents_descendants(store: SQLiteSessionStore) -> N
     assert remaining[0]["parent_message_id"] is None
     assert remaining[1]["parent_message_id"] == u2
     # The surviving chain is fully connected root → leaf.
-    path = asyncio.run(store.get_message_path(sid, a2))
+    path = asyncio.run(store.get_messages_for_context(sid, a2))
     assert [m["content"] for m in path] == ["q2", "a2"]
 
 
@@ -937,7 +954,7 @@ def test_delete_middle_turn_keeps_chain_connected(store: SQLiteSessionStore) -> 
     by_content = {m["content"]: m for m in remaining}
     assert by_content["q3"]["parent_message_id"] == a1
 
-    path = asyncio.run(store.get_message_path(sid, a3))
+    path = asyncio.run(store.get_messages_for_context(sid, a3))
     assert [m["content"] for m in path] == ["q1", "a1", "q3", "a3"]
     # u1 stays the session root.
     assert by_content["q1"]["parent_message_id"] is None
@@ -1000,7 +1017,7 @@ def test_delete_completed_turn_message_leaves_waiting_turn_intact(
     assert [m["content"] for m in remaining] == ["q2"]
 
 
-def test_delete_message_of_active_turn_is_refused(store: SQLiteSessionStore) -> None:
+def test_delete_turn_of_active_message_is_refused(store: SQLiteSessionStore) -> None:
     ids = _seed_turns_with_parked_second(store)
 
     result = asyncio.run(store.delete_turn_by_message(str(ids["sid"]), int(ids["u2"])))

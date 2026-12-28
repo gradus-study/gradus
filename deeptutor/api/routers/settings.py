@@ -36,7 +36,6 @@ from deeptutor.services.config import (
     redact_catalog_secrets,
     restore_catalog_secrets,
 )
-from deeptutor.services.config.image_description import ImageDescriptionModelSelection
 from deeptutor.services.config.origins import normalize_origins
 from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
@@ -183,17 +182,6 @@ class DisplaySettings(BaseModel):
         return value
 
 
-class UISettings(DisplaySettings):
-    theme: Literal["system", "light", "dark", "glass", "snow"] = "system"
-    language: UiLanguage = "en"
-    response_language: ResponseLanguage = "en"
-    sidebar_description: Optional[str] = None
-    sidebar_nav_order: Optional[SidebarNavOrder] = None
-    code_block_theme: Optional[str] = None
-    code_block_show_line_numbers: Optional[bool] = None
-    code_block_wrap_long_lines: Optional[bool] = None
-
-
 class UISettingsUpdate(DisplaySettings):
     """Partial UI settings for user-initiated PATCH/PUT updates via /api/settings/ui.
 
@@ -204,9 +192,8 @@ class UISettingsUpdate(DisplaySettings):
     from the frontend.
     """
 
-    # Same Literal domains as UISettings — a None default keeps them optional
-    # for exclude_unset partial merges, but an explicit value is still validated
-    # so PUT /ui cannot persist a theme/language the app can't render.
+    # None defaults keep these fields optional for exclude_unset partial merges,
+    # while explicit values are validated before persistence.
     theme: Literal["system", "light", "dark", "glass", "snow"] | None = None
     language: UiLanguage | None = None
     response_language: ResponseLanguage | None = None
@@ -322,15 +309,6 @@ class SettingsProfileImportPayload(BaseModel):
     profile: dict[str, Any]
 
 
-class FetchModelsPayload(BaseModel):
-    binding: str = ""
-    base_url: str = ""
-    api_key: Optional[str] = None
-    profile_id: Optional[str] = None
-    # Which LLM-shaped service the profile lives in (for resolving a masked key).
-    service: Literal["llm", "task"] = "llm"
-    # The profile's API format; decides whether /models takes Anthropic headers.
-    api_format: Optional[str] = None
 
 
 class ModelCapabilitiesQuery(BaseModel):
@@ -393,14 +371,10 @@ class PersonaDefaultUpdate(BaseModel):
 
 
 class DocumentParsingUpdate(BaseModel):
-    """Update the active parser and image-description preferences."""
+    """Update the active document parser settings."""
 
     engine: Optional[str] = None
     engines: Optional[dict[str, dict]] = None
-    # Toggle for vision-model captions of embedded images (None = keep stored).
-    image_caption: Optional[bool] = None
-    # Omit to keep the selection; null restores the main LLM.
-    image_description_model: Optional[ImageDescriptionModelSelection] = None
 
 
 class DocumentParsingTest(BaseModel):
@@ -963,8 +937,6 @@ def _document_parsing_payload() -> dict[str, Any]:
 
     return {
         "engine": full.get("engine"),
-        "image_caption": bool(full.get("image_caption", False)),
-        "image_description_model": full.get("image_description_model"),
         "engines": redacted,
         "available_engines": available,
         "readiness": readiness,
@@ -1031,30 +1003,9 @@ async def update_document_parsing_settings(payload: DocumentParsingUpdate):
         engines[name].update(merged)
 
     new_engine = payload.engine or full.get("engine")
-    image_model = full.get("image_description_model")
-    if "image_description_model" in payload.model_fields_set:
-        image_model = (
-            payload.image_description_model.model_dump()
-            if payload.image_description_model is not None
-            else None
-        )
-        if image_model is not None:
-            from deeptutor.services.llm.image_description import resolve_image_description_config
-
-            try:
-                resolve_image_description_config(image_model)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-    image_caption = (
-        payload.image_caption
-        if payload.image_caption is not None
-        else bool(full.get("image_caption", False))
-    )
     service.save_document_parsing(
         {
             "engine": new_engine,
-            "image_caption": image_caption,
-            "image_description_model": image_model,
             "engines": engines,
         }
     )
@@ -1234,49 +1185,6 @@ async def test_provider_connection(payload: ProviderProbePayload):
     return await probe_provider(
         payload.binding, payload.base_url, key, payload.api_format, headers, payload.api_version
     )
-
-
-@router.post("/fetch-models")
-async def fetch_models_from_provider(payload: FetchModelsPayload):
-    """List selectable model IDs using the provider's own authentication.
-
-    Thin HTTP surface over ``factory.fetch_models`` so the settings UI can
-    populate a model picker.
-    """
-    _require_settings_admin()
-    from deeptutor.services.llm.factory import fetch_models as fetch_llm_models
-
-    base_url = (payload.base_url or "").strip()
-    binding = (payload.binding or "").strip().lower() or "openai"
-    if not base_url:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="base_url is required for this provider.",
-        )
-
-    api_key = payload.api_key
-    api_format = (payload.api_format or "").strip().lower()
-    if payload.profile_id and (api_key == CATALOG_SECRET_MASK or not api_format):
-        service = get_model_catalog_service().load().get("services", {}).get(payload.service, {})
-        profile = next(
-            (item for item in service.get("profiles", []) if item.get("id") == payload.profile_id),
-            None,
-        )
-        if api_key == CATALOG_SECRET_MASK:
-            api_key = profile.get("api_key") if profile else None
-        if not api_format and profile:
-            api_format = str(profile.get("api_format") or "")
-
-    try:
-        model_ids = await fetch_llm_models(binding, base_url, api_key, api_format or "auto")
-    except Exception as exc:  # noqa: BLE001 — surface any provider error as 502
-        logger.exception("Failed to fetch models from %s", base_url)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Provider request failed: {exc}",
-        ) from exc
-
-    return {"models": [{"id": model_id, "name": model_id} for model_id in model_ids]}
 
 
 @router.post("/model-capabilities")
