@@ -526,11 +526,7 @@ def _validate_search_provider_names(catalog: dict[str, Any]) -> None:
     services = catalog.get("services")
     search = services.get("search") if isinstance(services, dict) else None
     profiles = search.get("profiles", []) if isinstance(search, dict) else []
-    if not isinstance(profiles, list):
-        return
     for profile in profiles:
-        if not isinstance(profile, dict):
-            continue
         provider = str(profile.get("provider") or "").strip()
         if provider and search_provider_spec(provider) is None:
             raise HTTPException(

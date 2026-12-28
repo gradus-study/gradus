@@ -215,3 +215,23 @@ def test_denied_file_access_is_explained_and_changes_nothing(
     assert admin.put("/api/settings/catalog", json=draft).status_code == 200
     assert _profile(_stored(catalog_file), "llm")["models"][0]["model"] == "chat-new"
     assert ask_models() != old
+
+
+def test_a_stored_unknown_search_provider_makes_web_search_unavailable(
+    admin, catalog_file, make_catalog
+):
+    catalog = make_catalog("old")
+    catalog["services"]["search"] = {
+        "active_profile_id": "search-profile",
+        "profiles": [
+            {"id": "search-profile", "provider": "mistyped-search-provider", "models": []}
+        ],
+    }
+    catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+
+    response = admin.get("/api/tools")
+
+    assert response.status_code == 200
+    [web_search] = [tool for tool in response.json()["tools"] if tool["name"] == "web_search"]
+    assert web_search["available"] is False
+    assert web_search["unavailable_reason"] == "search_provider_unsupported"

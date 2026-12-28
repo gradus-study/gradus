@@ -865,6 +865,17 @@ def test_unknown_voice_provider_is_rejected(service_name, resolver, error_label)
         resolver(catalog=catalog)
 
 
+@pytest.mark.parametrize(
+    ("service_name", "resolver"),
+    [("tts", resolve_tts_runtime_config), ("stt", resolve_stt_runtime_config)],
+)
+def test_a_profile_without_a_provider_is_openai_compatible(service_name, resolver) -> None:
+    catalog = _voice_catalog()
+    catalog["services"][service_name]["profiles"][0]["binding"] = "  "
+
+    assert resolver(catalog=catalog).provider_name == "custom"
+
+
 # ── facade ────────────────────────────────────────────────────────────────
 
 
