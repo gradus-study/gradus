@@ -11,7 +11,6 @@ import httpx
 import pytest
 
 from deeptutor.services.ocr_incremental import bib, config, service
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.ingest import (
     IngestJob,
     StepSet,
@@ -20,6 +19,7 @@ from deeptutor.services.ocr_incremental.ingest import (
 )
 from deeptutor.services.ocr_incremental.steps import ProductionSteps
 from deeptutor.services.rag import book_meta_lookup as lk
+from tests._support.clock import SimClock
 
 ISBN = "9787111000013"
 T0 = 1_700_000_000.0

@@ -106,6 +106,9 @@ class TurnLifecycle:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        # A finished task may still have its completion callback queued.
+        # Let it register cleanup before collecting those tasks.
+        await asyncio.sleep(0)
         cleanup_tasks = [e.cleanup_task for e in executions if e.cleanup_task is not None]
         if cleanup_tasks:
             await asyncio.gather(*cleanup_tasks, return_exceptions=True)

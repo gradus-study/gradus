@@ -12,13 +12,12 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from types import SimpleNamespace
 from typing import Any, Iterable, Mapping
 import unicodedata
 
-from .adapters import AdapterSource, MarkdownBlockAdapter
+from .adapters import MarkdownBlockAdapter
 from .chunker import TmBlocksChunker
-from .page_text import PageText, PageTextBuilder
+from .page_text import PageText
 from .search_view import SearchViewBuilder
 
 
@@ -879,27 +878,6 @@ class MarkdownPageAligner:
         self.extractor = extractor or PdfReadingOrderExtractor()
         self.normalizer = normalizer or AlignmentTextNormalizer()
         self.inventory = inventory or MarkdownChunkInventory(normalizer=self.normalizer)
-
-    @staticmethod
-    def build_pages(
-        markdown_path: Path,
-        markdown: str,
-        document_key: str,
-    ) -> list[PageText]:
-        """Build section pages through the production Markdown adapter path."""
-        source = AdapterSource(
-            path=markdown_path,
-            kb_dir=markdown_path.parent,
-            document_key=document_key,
-            source_digest=PageAlignmentPair.file_sha256(markdown_path),
-            parsed=SimpleNamespace(
-                markdown=markdown,
-                parser_signature="",
-                engine="markdown",
-            ),
-        )
-        document = MarkdownBlockAdapter().convert(source)
-        return PageTextBuilder(markdown_path, document_key=document_key).build(document)
 
     def align(
         self,

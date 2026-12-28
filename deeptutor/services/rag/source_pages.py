@@ -13,9 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SOURCE_SCHEMA_VERSION = 1
 CATALOG_FILENAME = "source_pages.json"
-# Compatibility helpers retained for frozen audit scripts. New conversion
-# logic lives in ``tm_blocks``.
-_PAGE_FURNITURE_TYPES = frozenset({"header", "footer", "page_header", "page_footer", "page_number"})
 
 
 class SourcePageError(ValueError):
@@ -118,11 +115,6 @@ def public_source(ref: SourceRef) -> dict[str, Any]:
         "preview_url": preview_url(ref),
         "source_ref": ref.model_dump(),
     }
-
-
-def _is_page_furniture(block: dict[str, Any]) -> bool:
-    """True for MinerU page-chrome blocks that must not become chunks."""
-    return str(block.get("type") or "").strip().lower() in _PAGE_FURNITURE_TYPES
 
 
 def _list_item_pieces(value: Any) -> list[str]:

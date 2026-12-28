@@ -51,7 +51,7 @@
 | `PI-07` | 账号与会话 / 对话记录 | `deeptutor/services/session/sqlite_store.py` 的 `_legacy_trace_preview_sync` 和读旧事件的地方 | 旧会话的事件里混有不是对象的项时，整段对话打不开（AttributeError）。只有旧版留下的损坏数据会触发 | 跳过坏的那一项，其余照常显示。去掉 `tests/api/test_sessions_event_preview.py::test_an_event_that_is_no_object_does_not_stop_the_conversation_from_opening[answer]` 的 xfail。弄坏确认：去掉跳过，测试失败 | P1 | 已完成 |
 | `PI-08` | 账号与会话 / 删除对话 | `deeptutor/services/session/deletion_lifecycle.py`（约 82 行，任务板只响应 `purge`）；学习记录里存 `tm_events`、`mastery_events` 原话的地方；`deeptutor/services/mcp/session_state.py` 的 `loaded_tools.json`；`delete_session_proposals` | 删了对话：任务上还留着链接，点进去 404；学习记录的事件里仍有学生原话的摘录（`learner_said`、`taught`）；对话的 `loaded_tools.json` 不删；课程提议删没删，没有测试能发现。[规则](../rules/conversation-account.md#删除重新生成和编辑)和[掌握度规则](../rules/academic-mastery.md)已定：来自这段对话的依据也删，档位不退回 | 普通删除就去掉任务链接、删掉来自这段对话的原话摘录和 `loaded_tools.json`，档位不变。去掉 `tests/services/conversation_files/test_deleting_a_conversation.py` 里 `test_a_task_does_not_link_to_a_deleted_conversation`、`test_no_words_of_a_deleted_conversation_are_kept` 的 xfail；改掉和规则矛盾的旧断言（`test_deletion_lifecycle.py` 里“普通删除保留链接”、`test_deleting_a_conversation_keeps_teaching_events_and_misconception_evidence`、`deeptutor/learning/tests/test_learning_data.py` 约 533 行起的“事件保留”）；补一个删对话后课程提议被删的测试。改了“删除”连带删什么，合入前先问项目负责人。弄坏确认：任务板恢复只响应 `purge`，测试失败 | P1 | 已完成 |
 | `PI-09` | 账号与会话 / 实时推送 | `deeptutor/api/main.py` 用 `@app.middleware("http")` 的几个中间件；`api/routers/calendar.py` 的 `/stream`、`task_board.py` 的 `/events` | 浏览器离开或刷新时，这两个推送接口记 500（“No response returned”），淹没真错误 | 客户端自己断开不记 500，也不记错误级日志。测试：打开推送后断开连接，日志里没有 500 和 “No response returned”；推送里真抛错时仍记错误。弄坏确认：恢复原样，测试失败 | P2 | 待做 |
-| `PI-10` | 账号与会话 / 回合 | `deeptutor/services/session/turns/lifecycle.py` 的 `close` | 一轮刚结束、它的结束回调还没跑的那一瞬间关闭服务，清理任务没被等到 | 关闭时把这种回合的清理也等完。测试：让回合结束和关闭交错（用事件控制先后，不用真实等待），清理一定跑完。弄坏确认：去掉修复，测试失败 | P2 | 待做 |
+| `PI-10` | 账号与会话 / 回合 | `deeptutor/services/session/turns/lifecycle.py` 的 `close` | 一轮刚结束、它的结束回调还没跑的那一瞬间关闭服务，清理任务没被等到 | 关闭时把这种回合的清理也等完。测试：让回合结束和关闭交错（用事件控制先后，不用真实等待），清理一定跑完。弄坏确认：去掉修复，测试失败 | P2 | 已完成 |
 
 ## 表 2：证据
 
@@ -73,7 +73,7 @@
 |---|---|---|---|---|---|---|
 | `PI-18` | 学务 / 建课选书 | 课程草稿的挑书和候选（`api/course_draft` 对应的产品代码）；`mastery_status` 给模型的候选 | 自己库里的书：挑书存 `account:<账号>:kb:<库>`，候选用 `user:kb:<库>`，挑过的书在材料里不打勾，再勾会附上两份。`mastery_status` 给模型的候选只有裸库名，模型照抄去添加会被拒 | 挑书、候选和给模型的候选用同一种标识，模型照抄能加上。去掉 `tests/api/course_draft/test_picked_books.py::test_a_picked_book_of_an_own_library_is_its_candidate` 的 xfail；补一条：模型用 `mastery_status` 给的候选添加，成功且不重复。弄坏确认：恢复原标识，测试失败 | P1 | 已完成 |
 | `PI-19` | 学务 / 建课 | `mastery_status` 列资料的地方 | 权限服务断线时，`mastery_status` 给空的资料清单，不说原因（草稿接口回 503 是对的） | 断线时告诉模型暂时查不到资料、请稍后再试，不给空清单。测试：权限服务不答复时，工具结果里有这句、没有空清单。弄坏确认：恢复空清单，测试失败 | P1 | 已完成 |
-| `PI-20` | 学务 / 掌握度 | `deeptutor/capabilities/mastery/choices.py` 的 `recover_options_from_turn`（约 259 行） | 两个题干一个是另一个的开头就算同一题：同一轮有 “Which?” 和 “Which river is the longest?” 时取到后一张卡的选项，该判对的答案没被批改。只影响没存选项文字、题干很短的旧卡 | 题干完全相同才算同一题。测试用上面的例子。弄坏确认：恢复前缀匹配，测试失败 | P2 | 待做 |
+| `PI-20` | 学务 / 掌握度 | `deeptutor/capabilities/mastery/choices.py` 的 `recover_options_from_turn`（约 259 行） | 两个题干一个是另一个的开头就算同一题：同一轮有 “Which?” 和 “Which river is the longest?” 时取到后一张卡的选项，该判对的答案没被批改。只影响没存选项文字、题干很短的旧卡 | 题干完全相同才算同一题。测试用上面的例子。弄坏确认：恢复前缀匹配，测试失败 | P2 | 已完成 |
 | `PI-21` | 学务 / 判题 | `deeptutor/api/routers/quiz_judge.py` 取图的地方 | 取不到的本站图片（别人的、已删的），把站内地址原样发给外部模型，供应商可能因此拒绝整次判题（推测，没用真供应商试）；判题取图不查对话是否正在删除（附件下载接口会查）；客户端连上没发请求就断开时，没有收回当前账号 | 取不到的图不发给模型，判题照常进行并说明少了哪张；正在删除的对话里的图不取；断开时收回账号。各一条测试，模型用替身。弄坏确认：撤掉每处修复，对应测试失败 | P2 | 待做 |
 
 ## 表 4：用户界面
