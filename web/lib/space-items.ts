@@ -3,7 +3,6 @@
 
 import {
   Bot,
-  ClipboardList,
   History,
   UserRound,
   Wand2,
@@ -13,7 +12,6 @@ import {
 export type SpaceItemKey =
   | "chat_history"
   | "agents"
-  | "question_bank"
   | "personas"
   | "skills";
 
@@ -39,13 +37,6 @@ export const SPACE_ITEMS: SpaceItem[] = [
     label: "My Agents",
     description: "Chat with imported Claude Code and Codex agents.",
     icon: Bot,
-  },
-  {
-    key: "question_bank",
-    href: "/space/questions",
-    label: "Question Bank",
-    description: "Review and organize quiz questions across sessions.",
-    icon: ClipboardList,
   },
   {
     key: "personas",

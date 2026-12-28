@@ -85,7 +85,6 @@ describe("composer height and switch stability", () => {
 
       selectedHistorySessions: [],
       selectedAgentSessions: [],
-      selectedQuestionEntries: [],
       selectedPersona: null,
       selectedKnowledgeBases: [],
       isStreaming: false,
@@ -100,7 +99,6 @@ describe("composer height and switch stability", () => {
 
       onSelectHistoryPicker: noop,
       onSelectAgentsPicker: noop,
-      onSelectQuestionBankPicker: noop,
       onSelectPersonaPicker: noop,
       onClearPersona: noop,
       onSend: noop,

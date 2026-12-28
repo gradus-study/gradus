@@ -98,7 +98,6 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
 
       selectedHistorySessions={[]}
       selectedAgentSessions={[]}
-      selectedQuestionEntries={[]}
       selectedPersona={null}
       selectedKnowledgeBases={[]}
       isStreaming={false}
@@ -113,7 +112,6 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
 
       onSelectHistoryPicker={() => {}}
       onSelectAgentsPicker={() => {}}
-      onSelectQuestionBankPicker={() => {}}
       onSelectPersonaPicker={() => {}}
       onClearPersona={() => {}}
       onSend={onSend}
@@ -121,7 +119,6 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
       onRemoveHistory={() => {}}
       onRemoveAgent={() => {}}
 
-      onRemoveQuestion={() => {}}
       onDragEnter={() => {}}
       onDragLeave={() => {}}
       onDragOver={() => {}}

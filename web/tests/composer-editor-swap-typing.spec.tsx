@@ -59,14 +59,12 @@ function mountComposer() {
             knowledge: 0,
             chatHistory: 0,
             myAgents: 0,
-            questionBank: 0,
             persona: 0,
           }}
           knowledgeAvailable={false}
           personaAvailable={false}
           onSelectAttach={vi.fn()}
           onSelectHistoryPicker={vi.fn()}
-          onSelectQuestionBankPicker={vi.fn()}
           onSelectPersonaPicker={vi.fn()}
         />
         <button type="button" disabled={!input.trim()} onClick={() => onSend(input)}>

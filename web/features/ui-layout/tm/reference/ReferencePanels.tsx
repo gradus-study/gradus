@@ -17,28 +17,13 @@ import { Loader2, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
-import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { useResourceReuse } from "@/components/chat/home/ResourceReuse";
 import { useDevice } from "@/hooks/useDevice";
-import {
-  listNotebookEntries,
-  listQuestionBankMaterials,
-  type NotebookEntry,
-  type QuestionBankMaterial,
-} from "@/lib/notebook-api";
 import type { ResourceKind } from "@/lib/resource-reuse";
 import { listSessions, searchSessions, type SessionSummary } from "@/lib/session-api";
 import { displaySessionTitle } from "@/lib/session-title";
 
-/**
- * The ＋ menu's three reference panels (refer to a past chat, a notebook, the
- * question bank), Gradus layout. One structure: title and close, search, the
- * question bank's filters, the list, and a footer with "include every turn"
- * and the apply button. On a wide screen the panel opens above the composer at
- * a fixed size, so nothing it shows can resize it; on a phone it is a bottom
- * sheet. Closing keeps the selection (the panel stays mounted), so a click
- * outside or Escape never throws a choice away.
- */
+/** The ＋ menu's history reference panel, positioned beside the composer. */
 
 const PANEL_WIDTH = 440;
 const PANEL_HEIGHT = 520;
@@ -229,7 +214,6 @@ function ReferencePanel({
     document.body,
   );
 }
-
 /** One selectable row: a native checkbox, a title and one line of detail. */
 function ReferenceRow({
   checked,
@@ -255,7 +239,6 @@ function ReferenceRow({
     </label>
   );
 }
-
 function useDate() {
   const { i18n } = useTranslation();
   const format = useMemo(
@@ -364,174 +347,6 @@ export function HistoryReferencePanel({
           />
         );
       })}
-    </ReferencePanel>
-  );
-}
-
-type QuestionFilter = "all" | "wrong";
-const QUESTION_FILTERS: readonly { value: QuestionFilter; label: string }[] = [
-  { value: "all", label: "shell.ref.filterAll" },
-  { value: "wrong", label: "shell.ref.filterWrong" },
-];
-
-/** Refer to question bank entries: all / wrong, and by material; the list keeps its size. */
-export function QuestionBankReferencePanel({
-  open,
-  onClose,
-  onApply,
-  anchorRef,
-  initialSelected = [],
-}: {
-  open: boolean;
-  onClose: () => void;
-  onApply: (entries: SelectedQuestionEntry[]) => void;
-  anchorRef: RefObject<HTMLElement | null>;
-  initialSelected?: readonly SelectedQuestionEntry[];
-}) {
-  const { t } = useTranslation();
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<QuestionFilter>("all");
-  const [materialId, setMaterialId] = useState("");
-  const [materials, setMaterials] = useState<QuestionBankMaterial[]>([]);
-  const [entries, setEntries] = useState<{ key: string; items: NotebookEntry[] } | null>(null);
-  // What is ticked here and not yet applied; the composer already holds
-  // `initialSelected`, which an apply keeps.
-  const [selected, setSelected] = useState<Map<number, SelectedQuestionEntry>>(() => new Map());
-
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    listQuestionBankMaterials()
-      .then((list) => alive && setMaterials(list))
-      .catch(() => alive && setMaterials([]));
-    return () => {
-      alive = false;
-    };
-  }, [open]);
-
-  const requestKey = `${filter}:${materialId}`;
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    void (async () => {
-      const items: NotebookEntry[] = [];
-      try {
-        let total = 0;
-        do {
-          const page = await listNotebookEntries({
-            is_correct: filter === "wrong" ? false : undefined,
-            material_id: materialId || undefined,
-            limit: 200,
-            offset: items.length,
-          });
-          items.push(...page.items);
-          total = page.total;
-          if (!page.items.length) break;
-        } while (items.length < total && alive);
-      } catch {
-        // An unreadable bank lists as empty.
-      }
-      if (alive) setEntries({ key: requestKey, items });
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [filter, materialId, open, requestKey]);
-
-  const term = query.trim().toLowerCase();
-  const current = entries && entries.key === requestKey ? entries.items : null;
-  const rows = current?.filter((entry) =>
-    !term ||
-    String(entry.question || "").toLowerCase().includes(term) ||
-    String(entry.material_title || entry.session_title || "").toLowerCase().includes(term),
-  ) ?? null;
-  const emptyKey = term
-    ? "shell.ref.noMatch"
-    : filter === "wrong"
-        ? "shell.ref.noWrong"
-        : "shell.ref.noQuestions";
-
-  return (
-    <ReferencePanel
-      open={open}
-      onClose={onClose}
-      title={t("shell.composer.referQuestionBank")}
-      anchorRef={anchorRef}
-      search={query}
-      onSearch={setQuery}
-      filters={
-        <>
-          <div role="radiogroup" aria-label={t("shell.ref.filter")} className="tm-segmented">
-            {QUESTION_FILTERS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                role="radio"
-                aria-checked={filter === item.value}
-                onClick={() => setFilter(item.value)}
-              >
-                {t(item.label)}
-              </button>
-            ))}
-          </div>
-          {materials.length > 0 ? (
-            <select
-              className="tm-ref-select"
-              value={materialId}
-              aria-label={t("shell.ref.material")}
-              onChange={(event) => setMaterialId(event.target.value)}
-            >
-              <option value="">{t("shell.ref.allMaterials")}</option>
-              {materials.map((material) => (
-                <option key={`${material.source}:${material.material_id}`} value={material.material_id}>
-                  {material.material_title}
-                </option>
-              ))}
-            </select>
-          ) : null}
-        </>
-      }
-      loading={rows === null}
-      empty={rows && rows.length === 0 ? t(emptyKey) : null}
-      selectedCount={selected.size}
-      reuseKind="question_bank"
-      onApply={() => {
-        const merged = new Map(initialSelected.map((entry) => [entry.id, entry]));
-        selected.forEach((entry, id) => merged.set(id, entry));
-        onApply([...merged.values()]);
-        setSelected(new Map());
-        onClose();
-      }}
-    >
-      {rows?.map((entry) => (
-        <ReferenceRow
-          key={entry.id}
-          clamp
-          checked={selected.has(entry.id)}
-          onToggle={() =>
-            setSelected((previous) => {
-              const next = new Map(previous);
-              if (next.has(entry.id)) next.delete(entry.id);
-              else
-                next.set(entry.id, {
-                  id: entry.id,
-                  question: entry.question,
-                  session_title: entry.session_title,
-                  is_correct: entry.is_correct,
-                  difficulty: entry.difficulty || "",
-                });
-              return next;
-            })
-          }
-          title={entry.question}
-          detail={
-            <>
-              {joinDetail(entry.material_title || entry.session_title, entry.section_title)}
-              {entry.user_answer && !entry.is_correct ? <span className="tm-ref-tag is-wrong">{t("shell.ref.wrong")}</span> : null}
-            </>
-          }
-        />
-      ))}
     </ReferencePanel>
   );
 }

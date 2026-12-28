@@ -75,7 +75,7 @@ test("the admin panel groups keep their order and members", () => {
   assert.deepEqual(
     ADMIN_PAGE_GROUPS.map(group => group.entries.map(entry => entry.key)),
     [
-      ["users", "question-sources"],
+      ["users"],
       ["connections", "llm", "task-models", "embedding", "search", "voice", "document-parsing"],
       ["attachments"],
       ["tools", "capabilities", "agent-claude-code"],

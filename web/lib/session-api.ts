@@ -59,18 +59,6 @@ export interface SessionSearchPage {
   offset: number;
 }
 
-export interface QuizResultItem {
-  question_id?: string;
-  question: string;
-  question_type?: string;
-  options?: Record<string, string>;
-  user_answer: string;
-  correct_answer: string;
-  explanation?: string;
-  difficulty?: string;
-  is_correct: boolean;
-}
-
 export async function listSessions(
   limit = 50,
   offset = 0,
@@ -232,22 +220,6 @@ export async function deleteSession(sessionId: string, workspaceId?: string): Pr
   clearFailedSubmission(sessionId);
   invalidateClientCache("sessions:");
   notifySessionsChanged();
-}
-
-export async function recordQuizResults(
-  sessionId: string,
-  answers: QuizResultItem[],
-  turnId?: string | null,
-): Promise<void> {
-  const response = await apiFetch(
-    apiUrl(`/api/sessions/${sessionId}/quiz-results`),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ answers, turn_id: turnId || "" }),
-    },
-  );
-  await expectJson<{ recorded: boolean }>(response);
 }
 
 export function sessionWorkspaceId(session?: SessionSummary): string {

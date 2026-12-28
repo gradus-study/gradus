@@ -26,7 +26,6 @@ vi.mock("next/dynamic", async () => {
       openMarkdownNoteTab: () => fixture.calls.push("markdown"),
       openComposeTab: () => fixture.calls.push("compose"),
       closeComposeTab: () => fixture.calls.push("close-compose"),
-      openQuizFollowupTab: () => fixture.calls.push("quiz"),
       openSideChatTab: () => fixture.calls.push("side-chat"),
       openSideChatThread: (thread) => fixture.calls.push(`thread:${thread.session_id}`),
       closeSideChatThread: (threadSessionId) =>

@@ -36,7 +36,6 @@ import type { ResourceSelection } from "@/features/chat/ChatStateAdapter";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
-import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { useAttachmentLimits } from "@/hooks/useAttachmentLimits";
 import {
   ATTACHMENT_ERROR_MS,
@@ -68,17 +67,9 @@ const HistorySessionPicker = dynamic(
   () => import("@/components/chat/HistorySessionPicker"),
   { ssr: false },
 );
-const QuestionBankPicker = dynamic(
-  () => import("@/components/chat/QuestionBankPicker"),
-  { ssr: false },
-);
 // Gradus layout: the ＋ menu's reference panels (see ChatWorkspace).
 const HistoryReferencePanel = dynamic(
   () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.HistoryReferencePanel),
-  { ssr: false },
-);
-const QuestionBankReferencePanel = dynamic(
-  () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.QuestionBankReferencePanel),
   { ssr: false },
 );
 const PersonaPicker = dynamic(() => import("@/components/chat/PersonaPicker"), {
@@ -101,7 +92,6 @@ export interface StandaloneComposerSubmission {
   attachments: MessageAttachment[];
   knowledgeBases: string[];
   historyReferences: string[];
-  questionNotebookReferences: number[];
   persona: string | null;
   llmSelection: LLMSelection | null;
   /**
@@ -290,14 +280,10 @@ function StandaloneComposerImpl({
   const [selectedHistorySessions, setSelectedHistorySessions] = useState<
     SelectedHistorySession[]
   >([]);
-  const [selectedQuestionEntries, setSelectedQuestionEntries] = useState<
-    SelectedQuestionEntry[]
-  >([]);
   const [selectedPersona, setSelectedPersona] = useState<string | null>(null);
 
   // ── Picker dialog visibility ──────────────────────────────────
   const [showHistoryPicker, setShowHistoryPicker] = useState(false);
-  const [showQuestionBankPicker, setShowQuestionBankPicker] = useState(false);
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
   // Chrome for the toolbar's persona chip. Local even when the value itself is
   // the caller's: whether a dropdown is open is nobody else's business.
@@ -585,9 +571,6 @@ function StandaloneComposerImpl({
       prev.filter((s) => s.sessionId !== sessionId),
     );
   }, []);
-  const handleRemoveQuestion = useCallback((entryId: number) => {
-    setSelectedQuestionEntries((prev) => prev.filter((e) => e.id !== entryId));
-  }, []);
 
   // ── References payloads ───────────────────────────────────────
 
@@ -628,7 +611,6 @@ function StandaloneComposerImpl({
       const hasReferences =
         attachments.length > 0 ||
         selectedHistorySessions.length > 0 ||
-        selectedQuestionEntries.length > 0 ||
         !!selectedPersona;
       if (!content.trim() && !hasReferences) return;
 
@@ -647,7 +629,6 @@ function StandaloneComposerImpl({
         attachments: outgoingAttachments,
         knowledgeBases: effectiveKnowledgeBases,
         historyReferences: selectedHistorySessions.map((s) => s.sessionId),
-        questionNotebookReferences: selectedQuestionEntries.map((e) => e.id),
         persona: selectedPersona,
         llmSelection,
         subagentBudget: selectedAgent ? subagentBudget : null,
@@ -661,7 +642,6 @@ function StandaloneComposerImpl({
         resourceReuse.policy.attachments ? keptForNextMessage(prev) : [],
       );
       if (!resourceReuse.policy.chat_history) setSelectedHistorySessions([]);
-      if (!resourceReuse.policy.question_bank) setSelectedQuestionEntries([]);
       if (!resourceReuse.policy.persona) setSelectedPersona(null);
       applyKnowledgeBases(retainedKnowledgeBases(effectiveKnowledgeBases, agentNameSet, resourceReuse.policy));
       if (onResourceSelectionChange) {
@@ -686,7 +666,6 @@ function StandaloneComposerImpl({
       selectedHistorySessions,
       effectiveKnowledgeBases,
       selectedPersona,
-      selectedQuestionEntries,
       subagentBudget,
     ],
   );
@@ -758,7 +737,6 @@ function StandaloneComposerImpl({
         llmOptionsError={llmOptionsError}
         selectedHistorySessions={selectedHistorySessions}
         selectedAgentSessions={[]}
-        selectedQuestionEntries={selectedQuestionEntries}
         selectedPersona={selectedPersona}
         selectedKnowledgeBases={isLearningMode ? [] : selectedKbOnly}
         isStreaming={isStreaming}
@@ -774,14 +752,12 @@ function StandaloneComposerImpl({
         onSelectHistoryPicker={() => setShowHistoryPicker(true)}
         agentsAvailable={agentsAvailable}
         onSelectAgentsPicker={() => {}}
-        onSelectQuestionBankPicker={() => setShowQuestionBankPicker(true)}
         onSelectPersonaPicker={() => setShowPersonaPicker(true)}
         onClearPersona={handleClearPersona}
         onSend={handleSend}
         onRemoveAttachment={removeAttachment}
         onRemoveHistory={handleRemoveHistory}
         onRemoveAgent={() => {}}
-        onRemoveQuestion={handleRemoveQuestion}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -809,13 +785,6 @@ function StandaloneComposerImpl({
             onApply={(sessions: SelectedHistorySession[]) => setSelectedHistorySessions(sessions)}
             anchorRef={composerRef}
           />
-          <QuestionBankReferencePanel
-            open={showQuestionBankPicker}
-            initialSelected={selectedQuestionEntries}
-            onClose={() => setShowQuestionBankPicker(false)}
-            onApply={(entries: SelectedQuestionEntry[]) => setSelectedQuestionEntries(entries)}
-            anchorRef={composerRef}
-          />
         </>
       ) : null}
       {gradusPanels ? null : (
@@ -829,18 +798,6 @@ function StandaloneComposerImpl({
             onApply={(sessions: SelectedHistorySession[]) => {
               setSelectedHistorySessions(sessions);
               setShowHistoryPicker(false);
-            }}
-          />
-          <QuestionBankPicker
-            open={showQuestionBankPicker}
-            initialSelected={selectedQuestionEntries}
-            onClose={() => {
-              setShowQuestionBankPicker(false);
-              setSpaceMenuOpen(true);
-            }}
-            onApply={(entries: SelectedQuestionEntry[]) => {
-              setSelectedQuestionEntries(entries);
-              setShowQuestionBankPicker(false);
             }}
           />
         </>

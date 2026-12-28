@@ -313,7 +313,6 @@ describe("StandaloneComposer smoke", () => {
         attachments: [],
         knowledgeBases: [],
         historyReferences: [],
-        questionNotebookReferences: [],
         persona: null,
         llmSelection: null,
         subagentBudget: null,

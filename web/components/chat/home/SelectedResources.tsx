@@ -14,7 +14,6 @@ const kinds: Record<string, ResourceKind> = {
   file: "attachments",
   hist: "chat_history",
   agent: "my_agents",
-  q: "question_bank",
   kb: "knowledge",
   persona: "persona",
 };

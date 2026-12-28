@@ -100,10 +100,6 @@ test("form boundaries that need 3:1 draw with --input", () => {
   assert.match(read("components/chat/home/ChatComposer.tsx"), /border-\[var\(--input\)\]/);
   assert.match(read("features/ui-layout/tm/tm.css"), /var\(--input\)/);
   assert.match(read("features/ui-layout/modern/modern.css"), /border-color:\s*var\(--input\)/);
-  assert.match(
-    read("features/question-sources/components/SourceFormDialog.tsx"),
-    /border border-input/,
-  );
 });
 
 test("the command palette and floating panels draw with overlay and shadow tokens", () => {
