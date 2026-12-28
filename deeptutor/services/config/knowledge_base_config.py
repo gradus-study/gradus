@@ -162,17 +162,8 @@ class KnowledgeBaseConfigService:
     def set_kb_config(self, catalog: dict[str, Any], kb_name: str, config: dict[str, Any]) -> None:
         self._ensure_kb(catalog, kb_name).update(config)
 
-    def get_rag_provider(self, kb_name: str) -> str:
-        return normalize_provider_name(self.get_kb_config(kb_name).get("rag_provider"))
-
     def set_rag_provider(self, kb_name: str, provider: str) -> None:
         self.set_kb_config(kb_name, {"rag_provider": normalize_provider_name(provider)})
-
-    def get_search_mode(self, kb_name: str) -> str:
-        return str(self.get_kb_config(kb_name).get("search_mode", "hybrid"))
-
-    def set_search_mode(self, kb_name: str, mode: str) -> None:
-        self.set_kb_config(kb_name, {"search_mode": mode})
 
     def get_provider_mode(self, provider: str) -> str:
         """Global default retrieval mode for an engine ("" when unset)."""
@@ -185,20 +176,8 @@ class KnowledgeBaseConfigService:
         modes = defaults.setdefault("provider_modes", {})
         modes[provider] = mode
 
-    @_config_write
-    def delete_kb_config(self, catalog: dict[str, Any], kb_name: str) -> bool:
-        knowledge_bases = catalog.get("knowledge_bases", {})
-        if kb_name not in knowledge_bases:
-            return False
-        del knowledge_bases[kb_name]
-        return True
-
     def get_all_configs(self) -> dict[str, Any]:
         return self._load_config()
-
-    @_config_write
-    def set_global_defaults(self, catalog: dict[str, Any], defaults: dict[str, Any]) -> None:
-        catalog.setdefault("defaults", _default_payload()["defaults"]).update(defaults)
 
     @_config_write
     def set_default_kb(self, catalog: dict[str, Any], kb_name: str | None) -> None:

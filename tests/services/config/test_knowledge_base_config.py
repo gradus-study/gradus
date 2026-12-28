@@ -25,9 +25,6 @@ def fresh_service(tmp_path: Path) -> KnowledgeBaseConfigService:
 
 
 class TestProviderApi:
-    def test_get_rag_provider_defaults_to_library_search(self, fresh_service) -> None:
-        assert fresh_service.get_rag_provider("any-kb") == "library_search"
-
     def test_set_rag_provider_preserves_known_engine(self, fresh_service) -> None:
         fresh_service.set_rag_provider("kb-1", "library_search")
         cfg = fresh_service.get_kb_config("kb-1")
@@ -201,8 +198,8 @@ class TestPersistence:
         assert on_disk["knowledge_bases"]["kept"]["description"] == "still here"
 
     def test_search_mode_is_preserved(self, fresh_service) -> None:
-        fresh_service.set_search_mode("kb", "naive")
-        assert fresh_service.get_search_mode("kb") == "naive"
+        fresh_service.set_kb_config("kb", {"search_mode": "naive"})
+        assert fresh_service.get_kb_config("kb")["search_mode"] == "naive"
 
     def test_set_default_kb(self, fresh_service) -> None:
         fresh_service.set_default_kb("primary")

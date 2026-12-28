@@ -13,7 +13,7 @@ import pytest
 from deeptutor.api.routers import courses, mastery_path, quiz_judge
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
 
 pytestmark = pytest.mark.real_llm_resolver
@@ -122,7 +122,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
             raise_server_exceptions=False,
         )
         for name, user in users.items()
-        for token in [create_token(name, user.role, user.id)]
+        for token in [signed_session_token(user.id)]
     }
     yield SimpleNamespace(clients=clients, users=users, used=used, state=state)
     clear_llm_config_cache()

@@ -15,7 +15,7 @@ import pytest
 from deeptutor.api.routers import attachments, outputs, subagents
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
 
 ROOTS = "DEEPTUTOR_LINKED_FOLDER_ROOTS"
@@ -59,7 +59,7 @@ def lab(make_user, monkeypatch, tmp_path):
 
     def call(user, method, path, *, base="/api/knowledge-bases", **kwargs):
         account = users[user]
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token}
         return client.request(method, base + path, headers=headers, **kwargs)
 
@@ -663,7 +663,7 @@ def workspace_call(lab):
 
         def call(user, method, path, body):
             account = lab.users[user]
-            token = create_token(account.username, account.role, account.id)
+            token = signed_session_token(account.id)
             return client.request(
                 method,
                 "/api/settings/workspace" + path,

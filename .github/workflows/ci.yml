@@ -238,6 +238,8 @@ jobs:
           pip install ruff==0.17.3
           ruff check deeptutor tutor scripts
       - name: New backend test waits, clocks and randomness
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: python scripts/checks/test_determinism.py
 
   backend:
@@ -428,6 +430,8 @@ jobs:
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
       - name: New web test waits, clocks and randomness
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: python3 ../scripts/checks/web_test_determinism.py
       - name: Test web determinism rules
         run: node --test scripts/test-determinism.test.mjs
