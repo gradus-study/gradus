@@ -100,12 +100,25 @@ async def test_student_turn_awaits_model_and_tool_checks(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("en", "You do not have any available models yet. Please contact an administrator."),
+        ("zh", "你还没有可用的模型，请联系管理员。"),
+        ("ja", "利用できるモデルがまだありません。管理者に連絡してください。"),
+    ],
+)
 async def test_student_turn_without_assigned_model_is_refused(
-    casdoor, client, tmp_path, monkeypatch
+    casdoor, client, tmp_path, monkeypatch, language, expected
 ):
     try:
-        with account_context("d"), pytest.raises(RuntimeError, match="No LLM model"):
-            await _start_student_turn(tmp_path, monkeypatch, {})
+        monkeypatch.setattr(
+            "deeptutor.services.settings.interface_settings.get_turn_response_language",
+            lambda: language,
+        )
+        with account_context("d"), pytest.raises(RuntimeError) as refused:
+            await _start_student_turn(tmp_path, monkeypatch, {"language": language})
+        assert str(refused.value) == expected
     finally:
         await client.aclose()
 

@@ -72,7 +72,14 @@ def require(principal: Principal, action: Action, resource: Resource) -> None:
 
 def require_create_library(principal: Principal) -> None:
     """Require the Casdoor permission for creating a library."""
-    require(principal, Action.use, Resource(ResourceType.system, "create-knowledge-base"))
+    decision = _casdoor().check(
+        principal,
+        Action.use,
+        Resource(ResourceType.system, "create-knowledge-base"),
+        raise_busy=True,
+    )
+    if not decision.allowed:
+        raise Forbidden(decision.reason)
 
 
 async def acheck(principal: Principal, action: Action, resource: Resource) -> Decision:

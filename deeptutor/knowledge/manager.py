@@ -558,8 +558,9 @@ class KnowledgeBaseManager:
         try:
             self._save_config()
         except Exception as exc:
-            logger.error(
-                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}"
+            logger.log(
+                logging.WARNING if status == "ready" else logging.ERROR,
+                f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}",
             )
             raise
 
