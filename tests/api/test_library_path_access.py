@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.api.routers import attachments, outputs, subagents
+from deeptutor.api.routers import attachments, outputs
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from tests._support.auth import signed_session_token
@@ -47,7 +47,6 @@ def lab(make_user, monkeypatch, tmp_path):
     app = FastAPI()
     signed_in = [Depends(require_auth)]
     app.include_router(knowledge.router, prefix="/api", dependencies=signed_in)
-    app.include_router(subagents.router, prefix="/api/subagents", dependencies=signed_in)
     app.include_router(attachments.router, prefix="/files/attachments", dependencies=signed_in)
     app.include_router(outputs.router, prefix="/files/outputs")
 
@@ -386,14 +385,6 @@ def test_old_records_reach_neither_retrieval_nor_the_vault_tools(lab):
             assert denied.value.status_code == 403
             assert not resolve_kb_manifest(name).documents
             assert resolve_kb_document_path(name, "raw/private.txt") is None
-    message = lab.call(
-        "mallory",
-        "POST",
-        "/connections/agent/message",
-        base="/api/subagents",
-        json={"message": "ls"},
-    )
-    assert message.status_code == 403, message.text
 
 
 def test_deleting_old_connected_records_keeps_the_external_files(lab):
@@ -463,58 +454,6 @@ def test_workspace_refusal_does_not_reveal_whether_a_folder_exists(lab):
             service.validate(path)["error"] for path in (lab.victim, lab.tmp / "no-such-folder")
         }
     assert len(errors) == 1
-
-
-def _agent_backend(monkeypatch):
-    calls = []
-
-    class Backend:
-        kind = "codex"
-
-        async def consult(self, message, *, cwd=None, **kwargs):
-            calls.append(cwd)
-            return SimpleNamespace(success=True, session_id="", final_text="done", error="")
-
-    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda kind: Backend())
-    return calls
-
-
-@pytest.mark.parametrize("cwd, runs", [("refused", False), ("", True), ("allowed", True)])
-def test_a_refused_agent_folder_disables_the_whole_connection(lab, monkeypatch, cwd, runs):
-    """An administrator's turn is the only one that reaches agents at all."""
-    from deeptutor.access.account import account_context
-    from deeptutor.capabilities.handoff.capability import HandoffCapability, HandoffError
-    from deeptutor.capabilities.subagent.binding import connection_for_turn
-    from deeptutor.core.context import UnifiedContext
-
-    calls = _agent_backend(monkeypatch)
-    allowed = lab.tmp / "allowed"
-    allowed.mkdir()
-    monkeypatch.setenv(ROOTS, str(allowed))
-    folder = {"refused": str(lab.victim), "allowed": str(allowed), "": ""}[cwd]
-    lab.record("mallory", "old", type="subagent", agent_kind="codex", cwd=folder)
-    ref = "account:mallory:kb:old"
-
-    class Stream:
-        def __getattr__(self, name):
-            async def ignore(*args, **kwargs):
-                pass
-
-            return ignore
-
-    context = UnifiedContext(user_message="ls", knowledge_bases=[ref])
-    with account_context("operator"):
-        connection = connection_for_turn(context)
-        handoff = HandoffCapability()._subagent(context, Stream(), ref)
-        if runs:
-            assert connection["cwd"] == folder
-            asyncio.run(handoff)
-        else:
-            assert connection is None
-            with pytest.raises(HandoffError) as refused:
-                asyncio.run(handoff)
-            assert str(lab.victim) not in str(refused.value)
-    assert calls == ([folder or None] if runs else [])
 
 
 def _server_folders(lab):

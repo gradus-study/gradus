@@ -629,7 +629,7 @@ def _load_catalog(catalog: dict[str, Any] | None) -> dict[str, Any]:
 def _with_personal_llm_profiles(catalog: dict[str, Any]) -> dict[str, Any]:
     """Add the current owner's own owner-bound LLM profiles to *catalog*.
 
-    An ordinary user's Codex profile lives in their own catalog rather than
+    An ordinary user's owner-bound profile lives in their own catalog rather than
     the shared one (see :mod:`deeptutor.multi_user.personal_models`), so
     resolving a personal selection against the shared catalog alone would
     fail to find the profile it names. Imported lazily and guarded: the LLM
@@ -757,7 +757,7 @@ def _choose_resolved_provider(
             continue
         if spec.is_local and configured.api_base:
             return spec
-        if not spec.is_oauth and configured.api_key:
+        if configured.api_key:
             return spec
 
     return find_by_name("openai") or PROVIDERS[0]

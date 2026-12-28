@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the shared once-per-stream usage recorder.
 
 ``record_streamed_usage`` is the single seam used by ``run_labeled_step``,
@@ -63,7 +64,7 @@ def test_accounting_errors_never_propagate() -> None:
 
 
 def test_records_dict_frame_from_native_adapters() -> None:
-    # Native-adapter providers (anthropic, codex, copilot, codebuddy) emit
+    # Native-adapter providers (anthropic) emit
     # usage as a plain dict rather than an object with attributes.
     tracker = UsageTracker()
     record_streamed_usage(

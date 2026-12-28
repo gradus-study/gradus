@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Factory for services-layer provider runtime objects."""
 
 from __future__ import annotations
@@ -29,12 +30,6 @@ def _secret_fingerprint(value: str | list[str] | None) -> str:
 
 def _provider_cache_key(config: LLMConfig, loop: asyncio.AbstractEventLoop) -> tuple[Any, ...]:
     headers = json.dumps(config.extra_headers or {}, sort_keys=True, separators=(",", ":"))
-    owner_identity = ""
-    spec = find_by_name(config.provider_name or config.binding)
-    if spec and spec.backend == "github_copilot":
-        from deeptutor.services.github_copilot_storage import get_github_copilot_storage
-
-        owner_identity = str(get_github_copilot_storage().credentials_path)
     return (
         loop,
         os.getenv("DEEPTUTOR_CHAT_ENGINE", "python"),
@@ -52,7 +47,6 @@ def _provider_cache_key(config: LLMConfig, loop: asyncio.AbstractEventLoop) -> t
         config.reasoning_effort,
         config.max_concurrency,
         config.requests_per_minute,
-        owner_identity,
     )
 
 
@@ -86,35 +80,6 @@ def _build_runtime_provider(
         from deeptutor.services.llm.provider_core.typescript_provider import TypeScriptProvider
 
         provider = TypeScriptProvider(llm_config)
-    elif backend == "openai_codex":
-        from deeptutor.services.llm.provider_core.openai_codex_provider import (
-            OpenAICodexProvider,
-        )
-
-        provider = OpenAICodexProvider(default_model=llm_config.model)
-    elif backend == "github_copilot":
-        from deeptutor.services.llm.provider_core.github_copilot_provider import (
-            GitHubCopilotProvider,
-        )
-
-        provider = GitHubCopilotProvider(
-            default_model=llm_config.model,
-            configure_env=configure_env,
-        )
-    elif backend == "codebuddy":
-        from deeptutor.services.llm.provider_core.codebuddy_http_provider import (
-            build_codebuddy_provider,
-        )
-
-        provider = build_codebuddy_provider(
-            api_key=api_key or None,
-            default_model=llm_config.model,
-            configure_env=configure_env,
-        )
-    elif backend == "claude_code":
-        from deeptutor.services.llm.provider_core.claude_code_provider import ClaudeCodeProvider
-
-        provider = ClaudeCodeProvider(default_model=llm_config.model)
     elif backend == "azure_openai":
         from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 

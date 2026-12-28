@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from deeptutor.services.config.provider_runtime import ResolvedLLMConfig
@@ -46,6 +48,35 @@ def test_get_llm_config_from_resolver(monkeypatch) -> None:
     assert config.extra_headers == {"X-Test": "1"}
     assert config.reasoning_effort == "medium"
     assert config.context_window == 128000
+
+
+def test_early_setup_does_not_set_openai_env_for_unknown_binding(monkeypatch) -> None:
+    """An unrecognized provider must not configure OpenAI SDK environment."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setattr(
+        config_module,
+        "resolve_llm_runtime_config",
+        lambda *_args, **_kwargs: ResolvedLLMConfig(
+            model="custom-model",
+            provider_name="custom-provider",
+            provider_mode="standard",
+            binding_hint="custom-provider",
+            binding="custom-provider",
+            api_key="sk-test",
+            base_url="https://custom.example/v1",
+            effective_url="https://custom.example/v1",
+            api_version=None,
+            extra_headers={},
+            reasoning_effort=None,
+            context_window=None,
+        ),
+    )
+
+    config_module._setup_openai_env_vars_early()
+
+    assert "OPENAI_API_KEY" not in os.environ
+    assert "OPENAI_BASE_URL" not in os.environ
 
 
 def test_get_llm_config_raises_when_resolver_fails(monkeypatch) -> None:
