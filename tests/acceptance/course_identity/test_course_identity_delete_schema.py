@@ -4,10 +4,7 @@ Interface assumptions beyond harness.py A1-A12:
   D1  Deletion (case 15) goes through LearningStore().detach_session with explicit scope, the path the session router
       calls (sessions.py:740). Afterwards the conversation's tm_session_courses, tm_turn_records and
       tm_course_proposals rows are gone, and tm_deleted_sessions has one row for it.
-      The course, its path and the mastery evidence stay. The evidence rows are not rewritten.
-  D2  Evidence label (case 15): the read projection of evidence, LearningStore().list_learning_evidence(path_id),
-      shows the text "来自已删除对话" for evidence whose session was deleted. The gate searches the serialized rows
-      for the label. The exact field that carries it is not fixed.
+      The course and its path stay, while mastery evidence from the conversation is deleted.
   D3  Schema (case 16): fixtures/pre_course_upgrade_mastery.sql is a dump of a mastery.sqlite3 from before the
       course tables, with one legacy path "legacy-path" and one member conversation "sess-legacy". Loading it and
       initializing LearningStore twice must add the course tables, record the migrations tm_course_identity_v1
@@ -17,7 +14,6 @@ Interface assumptions beyond harness.py A1-A12:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sqlite3
 
@@ -44,7 +40,9 @@ P3_TABLES = {
 }
 
 
-async def test_deleting_a_conversation_keeps_course_path_and_evidence(course_env: CourseEnv):
+async def test_deleting_a_conversation_keeps_course_path_and_removes_evidence(
+    course_env: CourseEnv,
+):
     env = course_env
     from deeptutor.learning.models import LearningEvidence
     from deeptutor.learning.storage import LearningStore
@@ -68,30 +66,47 @@ async def test_deleting_a_conversation_keeps_course_path_and_evidence(course_env
     )
     conn.commit()
     conn.close()
-    before_evidence = rows(env.db_path, "SELECT * FROM mastery_learning_evidence WHERE path_id = ?", (path_id,))
-    assert len(before_evidence) == 1
+    assert (
+        len(
+            rows(
+                env.db_path, "SELECT * FROM mastery_learning_evidence WHERE path_id = ?", (path_id,)
+            )
+        )
+        == 1
+    )
 
     store = LearningStore()
-    store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id=sid)
+    store.detach_session(
+        user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id=sid
+    )
 
     assert env.binding_rows(sid) == [], "binding rows of the deleted conversation must be removed"
-    assert rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_turn_records WHERE session_id = ?", (sid,))[0]["n"] == 0
-    assert rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_course_proposals WHERE session_id = ?", (sid,))[0]["n"] == 0
-    deleted = rows(env.db_path, "SELECT session_id FROM tm_deleted_sessions WHERE session_id = ?", (sid,))
+    assert (
+        rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_turn_records WHERE session_id = ?", (sid,))[
+            0
+        ]["n"]
+        == 0
+    )
+    assert (
+        rows(
+            env.db_path,
+            "SELECT COUNT(*) AS n FROM tm_course_proposals WHERE session_id = ?",
+            (sid,),
+        )[0]["n"]
+        == 0
+    )
+    deleted = rows(
+        env.db_path, "SELECT session_id FROM tm_deleted_sessions WHERE session_id = ?", (sid,)
+    )
     assert len(deleted) == 1, "the deletion must be recorded in tm_deleted_sessions"
 
-    assert rows(env.db_path, "SELECT name FROM tm_courses WHERE course_id = ?", (linalg["course_id"],)), (
-        "the course survives its conversation"
+    assert rows(
+        env.db_path, "SELECT name FROM tm_courses WHERE course_id = ?", (linalg["course_id"],)
+    ), "the course survives its conversation"
+    assert store.exists(path_id), (
+        "the course path is owned by no conversation, so orphan cleanup keeps it"
     )
-    assert store.exists(path_id), "the course path is owned by no conversation, so orphan cleanup keeps it"
-    assert store.count_learning_evidence(path_id) >= 1, "mastery evidence is kept"
-
-    after_evidence = rows(env.db_path, "SELECT * FROM mastery_learning_evidence WHERE path_id = ?", (path_id,))
-    assert after_evidence == before_evidence, "evidence rows are never rewritten by a deletion"
-
-    projected = store.list_learning_evidence(path_id)
-    dumped = json.dumps([item.model_dump(mode="json") for item in projected], ensure_ascii=False)
-    assert "来自已删除对话" in dumped, "evidence from a deleted conversation must be labelled"
+    assert store.count_learning_evidence(path_id) == 0, "mastery evidence is deleted"
 
 
 async def test_deleted_conversation_leaves_the_turn_history_of_others(course_env: CourseEnv):
@@ -103,9 +118,20 @@ async def test_deleted_conversation_leaves_the_turn_history_of_others(course_env
 
     from deeptutor.learning.storage import LearningStore
 
-    LearningStore().detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id=gone.session_id)
+    LearningStore().detach_session(
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+        session_id=gone.session_id,
+    )
     assert env.binding_rows(keep.session_id), "another conversation's binding is untouched"
-    assert rows(env.db_path, "SELECT COUNT(*) AS n FROM tm_turn_records WHERE turn_id = ?", (keep.turn_id,))[0]["n"] == 1
+    assert (
+        rows(
+            env.db_path,
+            "SELECT COUNT(*) AS n FROM tm_turn_records WHERE turn_id = ?",
+            (keep.turn_id,),
+        )[0]["n"]
+        == 1
+    )
 
 
 def test_database_predating_course_upgrade_upgrades_idempotently(tmp_path: Path):
@@ -121,7 +147,13 @@ def test_database_predating_course_upgrade_upgrades_idempotently(tmp_path: Path)
 
     before_tables = table_names(db)
     assert not (P3_TABLES & before_tables), "the fixture must predate the course upgrade"
-    assert rows(db, "SELECT COUNT(*) AS n FROM mastery_path_sessions WHERE path_id='legacy-path' AND session_id='sess-legacy'")[0]["n"] == 1
+    assert (
+        rows(
+            db,
+            "SELECT COUNT(*) AS n FROM mastery_path_sessions WHERE path_id='legacy-path' AND session_id='sess-legacy'",
+        )[0]["n"]
+        == 1
+    )
 
     LearningStore(root=root)
     LearningStore(root=root)
@@ -131,12 +163,28 @@ def test_database_predating_course_upgrade_upgrades_idempotently(tmp_path: Path)
     assert not missing, f"course tables missing after upgrade: {sorted(missing)}"
 
     for marker in ("tm_course_identity_v1", "tm_course_bookref_pin_v1"):
-        count = rows(db, "SELECT COUNT(*) AS n FROM mastery_schema_migrations WHERE name = ?", (marker,))[0]["n"]
+        count = rows(
+            db, "SELECT COUNT(*) AS n FROM mastery_schema_migrations WHERE name = ?", (marker,)
+        )[0]["n"]
         assert count == 1, f"migration {marker} must be recorded exactly once"
-    assert rows(db, "SELECT COUNT(*) AS n FROM mastery_schema_migrations WHERE name = 'learning_evidence_projection_v1'")[0]["n"] == 1
-
-    assert rows(db, "SELECT COUNT(*) AS n FROM mastery_path_sessions WHERE path_id='legacy-path' AND session_id='sess-legacy'")[0]["n"] == 1, (
-        "existing membership is preserved (_converge_single_membership)"
+    assert (
+        rows(
+            db,
+            "SELECT COUNT(*) AS n FROM mastery_schema_migrations WHERE name = 'learning_evidence_projection_v1'",
+        )[0]["n"]
+        == 1
     )
-    assert rows(db, "SELECT COUNT(*) AS n FROM mastery_paths WHERE path_id='legacy-path'")[0]["n"] == 1
-    assert rows(db, "SELECT COUNT(*) AS n FROM tm_courses")[0]["n"] == 0, "the upgrade must not create courses"
+
+    assert (
+        rows(
+            db,
+            "SELECT COUNT(*) AS n FROM mastery_path_sessions WHERE path_id='legacy-path' AND session_id='sess-legacy'",
+        )[0]["n"]
+        == 1
+    ), "existing membership is preserved (_converge_single_membership)"
+    assert (
+        rows(db, "SELECT COUNT(*) AS n FROM mastery_paths WHERE path_id='legacy-path'")[0]["n"] == 1
+    )
+    assert rows(db, "SELECT COUNT(*) AS n FROM tm_courses")[0]["n"] == 0, (
+        "the upgrade must not create courses"
+    )

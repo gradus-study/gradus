@@ -128,7 +128,7 @@ def tables_naming(folder: Path, text: str) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_conversation_is_named_only_by_results_and_marks(
+async def test_a_deleted_conversation_keeps_results_and_marks_but_deletes_evidence(
     pages, recognition, tmp_path
 ):
     course = await Course.create(pages, "Signals", ["first", "quizzed"])
@@ -153,18 +153,12 @@ async def test_a_deleted_conversation_is_named_only_by_results_and_marks(
         "mastery_paths",
         "mastery_interactions",
         "mastery_events",
-        "mastery_learning_evidence",
         "tm_events",
     }
     assert tables_naming(tmp_path, conversation.id) == marks | results
     assert [path for path in tmp_path.rglob("*") if conversation.id in path.name] == []
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The events of the learning records keep the words of a deleted conversation.",
-)
 @pytest.mark.asyncio
 async def test_no_words_of_a_deleted_conversation_are_kept(pages, tmp_path):
     course = await Course.create(pages, "Signals", ["first"])
