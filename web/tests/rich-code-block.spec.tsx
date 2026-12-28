@@ -197,13 +197,15 @@ describe('RichCodeBlock preferences', () => {
       expect(container.querySelector('pre.md-code-block__pre')).not.toBeNull()
 
       // Off-screen: non-intersecting entry keeps it plain.
+      vi.useFakeTimers()
       await act(async () => {
         observerCallback?.(
           [{ isIntersecting: false } as IntersectionObserverEntry],
           {} as IntersectionObserver
         )
-        await new Promise(resolve => setTimeout(resolve, 25))
+        await vi.advanceTimersByTimeAsync(25)
       })
+      vi.useRealTimers()
       expect(container.querySelector('pre.md-code-block__pre')).not.toBeNull()
       expect(container.querySelector('.token')).toBeNull()
 
