@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import socket
-import time
 
 import httpx
 import pytest
@@ -34,7 +33,6 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
-    monkeypatch.setattr(time, "sleep", lambda s: None)
 
 
 def make_job(base, kb_id="kb", name="Synthetic Title Alpha.pdf", *, text=f"ISBN {ISBN}", kb_key=None, **kw):
@@ -217,7 +215,7 @@ def test_run_bib_retries_end_to_end_with_workspace_cache(tmp_path, monkeypatch):
     step(job)
     assert bib_of(job)["status"] == "pending"
     assert [e["raw_name"] for e in config.bib_index(tmp_path).entries()] == [job.raw_name]
-    outcomes = config.run_bib_retries(tmp_path, clock=SimClock(time.time() + 1), settings=settings)
+    outcomes = config.run_bib_retries(tmp_path, clock=SimClock(T0 + 1), settings=settings)
     assert outcomes == ["final"]
     assert bib_of(job)["sources"]["title"] == "openlibrary"
     assert config.bib_index(tmp_path).entries() == []

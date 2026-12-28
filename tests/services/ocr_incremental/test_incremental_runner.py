@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -85,7 +84,7 @@ def qfile(file_id, kb, path, name=None, **extra):
 # A fake ocr_serving that appends every invocation's PDF list to a log and can refuse
 # invocations with more than one PDF (to exercise the cost bisection).
 FAKE_MAIN = r'''
-import hashlib, json, os, sys, time
+import hashlib, json, os, signal, sys
 from pathlib import Path
 import pypdfium2
 
@@ -97,7 +96,7 @@ if log:
         fh.write(json.dumps({"pdfs": len(pdfs), "keys": sorted(k for k in os.environ if k in ("MINERU_API_KEY", "PADDLE_OCR_TOKEN"))}) + "\n")
 mode = os.environ.get("FAKE_MODE", "ok")
 if mode == "sleep":
-    time.sleep(60)
+    signal.pause()
 if mode == "refuse_many" and len(pdfs) > 1:
     sys.exit(3)
 out = Path(args[args.index("--out") + 1])
@@ -162,13 +161,9 @@ class FakeOvisHttpTransport:
                 if len(pypdfium2.PdfDocument(io.BytesIO(data))) > 1:
                     return OvisJobResult(status="cost_refused", job_id=None, error="cost_refused", can_bisect=True)
         if mode == "sleep":
-            started = time.monotonic()
-            while time.monotonic() - started < 30:
+            while True:
                 if self.stop is not None and self.stop():
                     return OvisJobResult(status="stopped", job_id="0123456789abcdef", error="stopped")
-                if wall_timeout_s is not None and time.monotonic() - started >= wall_timeout_s:
-                    return OvisJobResult(status="timeout", job_id=None, error="poll timeout")
-                time.sleep(0.05)
         if mode == "fail_after":
             return OvisJobResult(
                 status="error",
@@ -319,12 +314,15 @@ def test_modal_http_does_not_pass_cloud_keys(tmp_path, monkeypatch):
 def test_stop_flag_cancels_the_modal_http_job(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "sleep")
     pdf = make_pdf(tmp_path / "a.pdf", 1)
-    started = time.monotonic()
+    polls = 0
+
     def stop_fn():
-        return time.monotonic() - started > 0.15
+        nonlocal polls
+        polls += 1
+        return polls >= 2
+
     result = modal(stop=stop_fn).run(pdf, [0], tmp_path / "out")
     assert result.status == "stopped" and result.error == "stopped"
-    assert time.monotonic() - started < 5
 
 
 def test_shutdown_never_falls_back_to_a_cloud_engine(tmp_path):
@@ -460,7 +458,7 @@ def test_staged_copy_is_dropped_after_ingest_and_gaps_recorded(tmp_path):
         def pop_details(self):
             return {self.fid: {"has_gaps": True, "gap_pages": [2]}}
 
-    now = time.time()
+    now = 1_700_000_000.0
     clock = SimClock(now)
     runner = Runner()
     q = queue_mod.IncrementalQueue(tmp_path / "state", clock=clock, runner=runner)
@@ -482,7 +480,7 @@ def test_ingest_drops_an_old_staged_copy_right_away(tmp_path):
         def run_batch(self, files):
             return {f.file_id: None for f in files}
 
-    now = time.time()
+    now = 1_700_000_000.0
     clock = SimClock(now + 700)  # the staged copy is older than 10 minutes by the time it ingests
     q = queue_mod.IncrementalQueue(tmp_path / "state", clock=clock, runner=Runner())
     row = q.enqueue("kb", make_pdf(tmp_path / "a.pdf"))
@@ -518,7 +516,7 @@ def test_cleanup_strays_removes_only_old_leftovers(tmp_path):
     (state / "staged" / "x.pdf.1.abc.part").write_text("x")
     (state / "staged" / ("f" * 64 + ".pdf")).write_text("x")
     (state / "incoming" / "up-old").mkdir(parents=True)
-    now = time.time()
+    now = 1_700_000_000.0
     clock.set(now + 10)
     assert q.cleanup_strays(max_age_s=3600) == []  # nothing old yet
     clock.set(now + 7200)

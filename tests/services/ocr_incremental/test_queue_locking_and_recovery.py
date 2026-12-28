@@ -9,13 +9,12 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
-import time
 
 import pytest
 
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SimClock, SystemClock
+from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 
 REPO = Path(__file__).resolve().parents[3]
@@ -32,6 +31,8 @@ class Runner:
 
     def run_batch(self, files):
         self.calls.append([f.file_id for f in files])
+        if hasattr(self, "done"):
+            self.done.set()
         if self.outcome:
             return self.outcome(files)
         return {f.file_id: None for f in files}
@@ -97,12 +98,12 @@ def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path):
     (tmp_path / "state").mkdir()
     code = textwrap.dedent(
         """
-        import sys, time
+        import signal, sys
         from pathlib import Path
         from deeptutor.services.ocr_incremental import service
         assert service.try_become_leader(Path(sys.argv[1]))
         print("held", flush=True)
-        time.sleep(30)
+        signal.pause()
         """
     )
     proc = subprocess.Popen(
@@ -387,22 +388,22 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 
 def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
     state = tmp_path / "state"
-    q0 = IncrementalQueue(state, clock=SystemClock(), runner=_crash_runner(), window_s=0.1)
+    clock = SimClock(0)
+    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0.1)
     fid = q0.enqueue("kb", pdf(tmp_path / "a.pdf", "a")).file_id
-    time.sleep(0.15)
+    clock.set(1)
     with pytest.raises(Crash):
         q0.tick()
     runner = Runner()
-    q1 = IncrementalQueue(state, clock=SystemClock(), runner=runner, window_s=0.1)
+    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0.1)
 
     async def drive():
+        done = asyncio.Event()
+        runner.done = done
         task = asyncio.get_running_loop().create_task(service._tick_loop(q1))
         try:
-            for _ in range(80):
-                await asyncio.sleep(0.1)
-                if q1.status(fid).state == "ingested":
-                    return True
-            return False
+            await asyncio.wait_for(done.wait(), timeout=2)
+            return q1.status(fid).state == "ingested"
         finally:
             task.cancel()
             try:

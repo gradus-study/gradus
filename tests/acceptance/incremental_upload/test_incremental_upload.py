@@ -206,7 +206,7 @@ class _Clock:
         self.offset = 0.0
 
     def now(self) -> float:
-        return time.time() + self.offset
+        return 1_700_000_000 + self.offset
 
 
 class _ExcludingRunner:

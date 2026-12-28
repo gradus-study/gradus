@@ -8,7 +8,6 @@ import os
 import socket
 import stat
 import threading
-import time
 from urllib.parse import unquote
 
 import httpx
@@ -35,7 +34,6 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
-    monkeypatch.setattr(time, "sleep", lambda s: None)
 
 
 class Net:

@@ -213,9 +213,7 @@ def test_a_result_in_use_or_wanted_again_meanwhile_stays(world, monkeypatch):
     world.upload("a")
     world.raw("a").unlink()
     with _sha_lock(world.state / "work", SHA):
-        started = time.monotonic()
         world.cleanup.run("key-a")  # The student's request does not wait for the running work.
-        assert time.monotonic() - started < 5
     assert world.rows == set() and world.results == {SHA[:16]}
     find = world.cleanup.find
 

@@ -438,7 +438,8 @@ def test_batch_work_dirs_are_removed_after_success_and_aged_out_after_failure(tm
     assert list((tmp_path / "work" / ".work").iterdir()) == []
     stale = tmp_path / "work" / ".work" / "batch-old"
     stale.mkdir()
-    os.utime(stale, (time.time() - 90000, time.time() - 90000))
+    stale_time = 1_700_000_000 - 90000
+    os.utime(stale, (stale_time, stale_time))
     assert runner.cleanup_work() == ["batch-old"]
 
 
@@ -688,11 +689,17 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
         def tick(self, *, stop=None):
             return []
 
-    monkeypatch.setattr(service, "_run_retries", lambda: calls.append(1))
+    done = asyncio.Event()
+
+    def record_retry():
+        calls.append(1)
+        done.set()
+
+    monkeypatch.setattr(service, "_run_retries", record_retry)
 
     async def drive():
         task = asyncio.get_running_loop().create_task(service._tick_loop(BusyQueue()))
-        await asyncio.sleep(0.3)
+        await asyncio.wait_for(done.wait(), timeout=2)
         task.cancel()
         try:
             await task
