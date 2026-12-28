@@ -79,7 +79,12 @@ class SessionDeletionLifecycle:
             lambda after, limit: evidence_consumer().references(after, limit),
             module="knowledge",
         )
-        self._subscribe("task-board", self._tasks, self._task_references)
+        self._subscribe(
+            "task-board",
+            self._tasks,
+            self._task_references,
+            operations=("delete", "sidebar", "purge"),
+        )
 
     def _scoped(self, callback: Callable[..., _Result]) -> Callable[..., _Result]:
         def call(*args: Any, **kwargs: Any) -> _Result:
