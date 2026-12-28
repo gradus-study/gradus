@@ -328,11 +328,6 @@ class IndexingRun:
                 fcntl.flock(self._lock.fileno(), fcntl.LOCK_UN)
             self._lock.close()
 
-    def set_candidate_storage(self, storage_dir: Path) -> None:
-        """Record the unpublished output that a retry may resume."""
-        self.data["candidate_storage"] = str(storage_dir)
-        self._save()
-
     def source_key(self, source: Path) -> str:
         try:
             return source.resolve().relative_to((self.kb_dir / "raw").resolve()).as_posix()
@@ -340,14 +335,6 @@ class IndexingRun:
             return (
                 f"external-{sha256(str(source.resolve()).encode()).hexdigest()[:12]}/{source.name}"
             )
-
-    def source_receipts(self) -> dict[str, tuple[Path, str]]:
-        """Return the current run's source path and hash by durable key."""
-        return {
-            key: (self._source_paths[key], str(doc.get("source_hash", "")))
-            for key, doc in self.data["documents"].items()
-            if key in self._source_paths and doc.get("source_hash")
-        }
 
     @staticmethod
     def _hash(source: Path) -> str:
@@ -412,15 +399,6 @@ class IndexingRun:
             doc.update({"status": status, "updated_at": time.time(), **details})
             self.data["last_progress_at"] = time.time()
             self._save()
-
-    def verify_sources(self):
-        self.check()
-        for key, doc in self.data["documents"].items():
-            if doc.get("status") in {"parsed", "embedding", "completed"}:
-                if self._hash(self._source_paths[key]) != doc.get("source_hash"):
-                    raise RuntimeError(
-                        f"Source changed during indexing: {key}. Retry with the current source."
-                    )
 
     def finish(self, state: str, *, version: str | None = None, error: BaseException | None = None):
         with self._mutex:
