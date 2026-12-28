@@ -17,7 +17,6 @@ from deeptutor.services.rag.factory import (
     get_pipeline,
     list_pipelines,
     normalize_provider_name,
-    provider_uses_embedding_versions,
 )
 from deeptutor.services.rag.index_probe import inspect_provider_index
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
@@ -112,7 +111,6 @@ def test_the_fulltext_index_is_not_an_engine_of_its_own(tmp_path: Path) -> None:
     assert get_pipeline("fulltext_index", kb_base_dir=str(tmp_path)).__class__.__name__ == (
         "LibrarySearchPipeline"
     )
-    assert provider_uses_embedding_versions("library_search") is False
 
 
 def test_tokenizer_uses_chinese_bigrams_and_lowercase_words() -> None:

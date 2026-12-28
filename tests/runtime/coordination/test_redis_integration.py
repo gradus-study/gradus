@@ -37,7 +37,8 @@ async def test_redis_lease_event_command_and_leader_contract(coordinator) -> Non
     lease = await coordinator.acquire_turn("turn-a", "session-a", "worker-a")
     assert lease is not None
     assert await coordinator.acquire_turn("turn-b", "session-a", "worker-b") is None
-    assert await coordinator.renew_turn(lease) is not None
+    with coordinator.lease_renewal(lease) as renew:
+        assert renew() is not None
 
     first = await coordinator.publish_event("turn-a", {"type": "content", "content": "hello"})
     assert first["seq"] == 1
@@ -57,6 +58,8 @@ async def test_redis_lease_event_command_and_leader_contract(coordinator) -> Non
     assert background_rows[0][1] == background
     leader = await coordinator.acquire_leader("worker-a")
     assert leader is not None
+    with coordinator.lease_renewal(leader) as renew:
+        assert renew() is not None
     stale = leader.__class__("worker-b", leader.fencing_token, leader.expires_at)
     assert await coordinator.acknowledge_background_command(background_rows[0][0], stale) is False
     assert await coordinator.acknowledge_background_command(background_rows[0][0], leader) is True

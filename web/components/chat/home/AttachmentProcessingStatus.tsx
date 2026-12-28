@@ -251,6 +251,13 @@ export default function AttachmentProcessingStatus({
                     )}
               </p>
             ) : null}
+            {failureCode === 'quota_exceeded' ? (
+              <p className="ml-9 text-[var(--muted-foreground)]">
+                {t(
+                  'Text recognition is paused for now because the reading budget has run out. Please try again later.'
+                )}
+              </p>
+            ) : null}
             {failureCode === 'invalid_document' ? (
               <p className="ml-9 text-[var(--muted-foreground)]">
                 {t(

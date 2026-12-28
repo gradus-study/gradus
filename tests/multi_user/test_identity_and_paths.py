@@ -1,15 +1,13 @@
 # Modified by the Gradus project, 2026.
 from pathlib import Path
 
-from deeptutor.multi_user import identity, paths
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.services.path_service import get_path_service
 from tests.account_fixtures import persist_account
 
 
-def test_path_service_uses_current_user_scope(tmp_path, monkeypatch, mu_isolated_root):
-    monkeypatch.setattr(paths, "ensure_user_workspace", lambda _uid: tmp_path)
+def test_path_service_uses_current_user_scope(tmp_path, mu_isolated_root):
     user_root = tmp_path / "data" / "users" / "u_alice"
     user = persist_account(CurrentUser(
         id="u_alice",

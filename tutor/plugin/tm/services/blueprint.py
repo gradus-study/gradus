@@ -234,16 +234,6 @@ class CheckField:
     """Reads ``Blueprint.check``: a :class:`CheckSpec` / ``{type, goal}`` dict, or ``None`` (no question)."""
 
     @staticmethod
-    def is_object(check: Any) -> bool:
-        return isinstance(check, (CheckSpec, dict))
-
-    @staticmethod
-    def object_goal(check: Any) -> str:
-        """The ``goal`` of an object-shaped check (empty when absent or not a string)."""
-        goal = check.goal if isinstance(check, CheckSpec) else (check or {}).get("goal")
-        return goal if isinstance(goal, str) else ""
-
-    @staticmethod
     def object_type(check: Any) -> str:
         kind = check.type if isinstance(check, CheckSpec) else (check or {}).get("type")
         return kind if isinstance(kind, str) else ""

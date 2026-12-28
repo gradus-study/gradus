@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read the CodeBuddy desktop/CLI login state without the Agent SDK.
 
 CodeBuddy's IDE plugin and CLI share a single OAuth session file whose name
@@ -37,11 +38,6 @@ _INTERNAL_DOMAIN_HINTS = ("codebuddy.cn", "workbuddy.cn", "copilot.tencent.com")
 _EXPIRY_SKEW_SECONDS = 300.0
 _REFRESH_PATH = "/v2/auth/token/refresh"
 _ACCOUNTS_PATH = "/v2/accounts"
-
-# Used when no cached product config is available. Overseas ids are different,
-# but ``default`` resolves on both deployments.
-FALLBACK_MODEL_CATALOG = ("default",)
-
 
 class CodeBuddyAuthUnavailable(RuntimeError):
     """No usable CodeBuddy login state could be found or refreshed."""
@@ -248,21 +244,6 @@ def cached_product_endpoint() -> str | None:
     return None
 
 
-def cached_model_catalog() -> list[str]:
-    """Return the model ids the CLI last cached for this deployment."""
-    models: list[str] = []
-    for config in _iter_cached_product_configs():
-        for entry in config.get("models") or []:
-            if not isinstance(entry, dict):
-                continue
-            model_id = entry.get("id")
-            if isinstance(model_id, str) and model_id and model_id not in models:
-                models.append(model_id)
-        if models:
-            break
-    return models
-
-
 # ----------------------------------------------------------------------
 # Token refresh / account probe
 # ----------------------------------------------------------------------
@@ -352,8 +333,6 @@ async def probe_account(credentials: CodeBuddyCredentials) -> str | None:
 __all__ = [
     "CodeBuddyAuthUnavailable",
     "CodeBuddyCredentials",
-    "FALLBACK_MODEL_CATALOG",
-    "cached_model_catalog",
     "cached_product_endpoint",
     "find_auth_file",
     "load_credentials",

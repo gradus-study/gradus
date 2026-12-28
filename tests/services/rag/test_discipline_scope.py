@@ -350,27 +350,6 @@ def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scop
     assert board.to_trace()[0]["scope"] == {"main": ["math"], "fine": []}
 
 
-def test_no_progress_needs_the_same_sufficiency_and_the_same_scope():
-    board = ScopeBoard(_catalog())
-    for number, (scope, sufficient, sig) in enumerate(
-        [
-            (LaneScope(("math",)), False, (("a", 1.5),)),
-            (LaneScope(("math",)), False, (("a", 1.5),)),
-            (LaneScope(("math",)), False, (("a", 1.5), ("b", 2.1))),
-            (LaneScope(("cs",)), False, (("a", 1.5), ("b", 2.1))),
-        ],
-        start=1,
-    ):
-        board.begin_round(number, ["en"])
-        board.post(number, "en", scope)
-        board.record(number).sufficient = sufficient
-        board.record(number).evidence_signature = sig
-    assert not board.no_progress(1)
-    assert board.no_progress(2)  # same scope, same sufficiency verdict, same evidence
-    assert not board.no_progress(3)  # new candidate/score discovered -> allow round 3
-    assert not board.no_progress(4)  # the scope changed
-
-
 def test_prompt_lines_carry_catalog_hint_and_the_previous_round():
     board = ScopeBoard(_catalog(), {"learned_disciplines": ["physics"]})
     text = "\n".join(board.prompt_lines(1))
@@ -458,7 +437,6 @@ def test_an_unknown_learner_hint_is_treated_as_absent():
     board = ScopeBoard(_catalog(), {"course_discipline": "信号与系统"})
     board.begin_round(1, ["en"])
     board.post(1, "en", LaneScope(("math",), ()))
-    assert not board.has_fixed_course()
     assert board.course_mains() == ["math"]  # falls back to H2's round-one mains
 
 
@@ -477,7 +455,6 @@ def test_given_discipline_pins_the_course_through_later_rounds_and_legacy_hint_i
     hint_board = ScopeBoard(_catalog(), {"course_discipline": "physics"})
     hint_board.begin_round(1, ["en"])
     hint_board.post(1, "en", LaneScope(("math",), ()))
-    assert not hint_board.has_fixed_course()
     assert hint_board.course_mains() == ["math"]
 
     board = ScopeBoard(
@@ -486,7 +463,6 @@ def test_given_discipline_pins_the_course_through_later_rounds_and_legacy_hint_i
     board.begin_round(1, ["en"])
     board.post(1, "en", LaneScope(("math",), ()))
     assert board.course_mains() == ["physics"]
-    assert board.has_fixed_course()
 
 
 def test_the_trace_reason_is_truncated_to_one_line():

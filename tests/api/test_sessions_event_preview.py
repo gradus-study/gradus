@@ -1,9 +1,4 @@
-# Modified by the Gradus project, 2026.
-"""What GET /api/sessions/{id} sends of the events and metadata stored with each message.
-
-An answer's events are cut to a preview by the session store. Events on any other
-message do not pass through that preview, and the endpoint itself bounds them.
-"""
+"""Session details keep bounded answer previews and redact provider-only metadata."""
 
 from __future__ import annotations
 
@@ -16,15 +11,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.api.routers import sessions as sessions_router
-from deeptutor.api.routers.sessions import MAX_EVENT_PAYLOAD
 from deeptutor.services.session.event_preview import MAX_LEGACY_EVENT_PAYLOAD_CHARS
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-
-#: Role of the message, the most characters it may send per field, and the notice after a cut.
-BOUNDS = [
-    pytest.param("assistant", MAX_LEGACY_EVENT_PAYLOAD_CHARS, "...[truncated]", id="answer"),
-    pytest.param("user", MAX_EVENT_PAYLOAD, "\n\n[... content truncated]", id="other message"),
-]
 
 Load = Callable[..., list[dict[str, Any]]]
 
@@ -53,47 +41,35 @@ def load(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Load:
     return open_conversation
 
 
-@pytest.mark.parametrize(("role", "limit", "notice"), BOUNDS)
-def test_truncates_oversized_tool_result_content(
-    load: Load, role: str, limit: int, notice: str
-) -> None:
+def test_truncates_oversized_tool_result_content(load: Load) -> None:
+    limit = MAX_LEGACY_EVENT_PAYLOAD_CHARS
     text = "x" * limit + "y" * 100
 
-    [message] = load({"role": role, "events": [{"type": "tool_result", "content": text}]})
+    [message] = load({"role": "assistant", "events": [{"type": "tool_result", "content": text}]})
 
     [event] = message["events"]
-    assert event["content"] == "x" * limit + notice
+    assert event["content"] == "x" * limit + "...[truncated]"
 
 
-@pytest.mark.parametrize(("role", "limit", "notice"), BOUNDS)
-def test_keeps_a_tool_result_of_exactly_the_limit(
-    load: Load, role: str, limit: int, notice: str
-) -> None:
-    [message] = load({"role": role, "events": [{"type": "tool_result", "content": "x" * limit}]})
+def test_keeps_a_tool_result_of_exactly_the_limit(load: Load) -> None:
+    limit = MAX_LEGACY_EVENT_PAYLOAD_CHARS
+    [message] = load(
+        {"role": "assistant", "events": [{"type": "tool_result", "content": "x" * limit}]}
+    )
 
     assert message["events"] == [{"type": "tool_result", "content": "x" * limit}]
 
 
-@pytest.mark.parametrize(
-    ("role", "limit", "notice", "event_type"),
-    [
-        # An answer's preview leaves observations out.
-        pytest.param(*BOUNDS[0].values, "tool_result", id="answer"),
-        pytest.param(*BOUNDS[1].values, "tool_result", id="other message"),
-        pytest.param(*BOUNDS[1].values, "observation", id="other message, observation"),
-    ],
-)
-def test_truncates_nested_tool_metadata_fields(
-    load: Load, role: str, limit: int, notice: str, event_type: str
-) -> None:
+def test_truncates_nested_tool_metadata_fields(load: Load) -> None:
+    limit = MAX_LEGACY_EVENT_PAYLOAD_CHARS
     big = "x" * (limit + 1)
 
     [message] = load(
         {
-            "role": role,
+            "role": "assistant",
             "events": [
                 {
-                    "type": event_type,
+                    "type": "tool_result",
                     "content": "short",
                     "metadata": {"tool_metadata": {"content": big, "answer": big}},
                 }
@@ -103,32 +79,11 @@ def test_truncates_nested_tool_metadata_fields(
 
     [event] = message["events"]
     assert event["metadata"]["tool_metadata"] == {
-        "content": "x" * limit + notice,
-        "answer": "x" * limit + notice,
+        "content": "x" * limit + "...[truncated]",
+        "answer": "x" * limit + "...[truncated]",
     }
     # Untouched short top-level content stays intact.
     assert event["content"] == "short"
-
-
-def test_marks_only_the_events_the_endpoint_cut(load: Load) -> None:
-    big = "x" * (MAX_EVENT_PAYLOAD + 1)
-
-    [message] = load(
-        {
-            "role": "user",
-            "events": [
-                {"type": "tool_result", "content": big},
-                {"type": "tool_result", "content": "tiny"},
-                # Not a tool's output, so left alone even when oversized.
-                {"type": "thinking", "content": big},
-            ],
-        }
-    )
-
-    cut, tiny, thinking = message["events"]
-    assert cut["_truncated"] is True
-    assert tiny == {"type": "tool_result", "content": "tiny"}
-    assert thinking == {"type": "thinking", "content": big}
 
 
 def test_an_answer_shows_its_tool_rows_and_not_its_thinking(load: Load) -> None:
@@ -186,16 +141,11 @@ def test_malformed_events_do_not_stop_the_conversation_from_opening(
 @pytest.mark.parametrize(
     ("role", "shown"),
     [
-        pytest.param("user", ["not-a-dict", {"type": "tool_result"}], id="other message"),
+        pytest.param("user", [{"type": "tool_result"}], id="other message"),
         pytest.param(
             "assistant",
             [{"type": "tool_result"}],
             id="answer",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AttributeError,
-                reason="an answer with an event that is no object keeps its conversation from opening",
-            ),
         ),
     ],
 )

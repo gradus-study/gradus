@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Claude Agent SDK provider.
 
 Runs turns through the locally installed Claude Code CLI via
@@ -33,7 +34,6 @@ from deeptutor.services.llm.provider_core.sdk_bridge import (
 )
 
 DEFAULT_CLAUDE_CODE_MODEL = "claude-code/default"
-CLAUDE_CODE_MODELS = ("default", "sonnet", "opus", "haiku")
 _SESSION_POOL_MAXSIZE = 4
 _LABEL = "Claude Code"
 
@@ -589,40 +589,7 @@ def _friendly_error(exc: Exception) -> str:
     return f"Error calling Claude Code: {message}"
 
 
-async def fetch_claude_code_catalog() -> list[dict[str, str]]:
-    """Models the signed-in Claude Code account offers, with display names.
-
-    Read from the CLI's ``initialize`` handshake, so no model request is made.
-    The ``default`` entry is labelled generically: the CLI describes its own
-    default, but managed or user settings may pin a different model at run time.
-    Falls back to the bare aliases when the CLI cannot be started.
-    """
-    from deeptutor.services.llm.claude_sdk import discover_models
-
-    try:
-        models = await discover_models()
-    except Exception as exc:
-        logger.warning("Claude Code model catalog unavailable (%s)", type(exc).__name__)
-        models = []
-    if not models:
-        models = [
-            {"slug": name, "display_name": name} for name in CLAUDE_CODE_MODELS if name != "default"
-        ]
-    return [
-        {"id": "claude-code/default", "name": "Default (account setting)"},
-        *[{"id": f"claude-code/{row['slug']}", "name": row["display_name"]} for row in models],
-    ]
-
-
-async def fetch_claude_code_models() -> list[str]:
-    """Model ids the signed-in Claude Code account offers."""
-    return [model["id"] for model in await fetch_claude_code_catalog()]
-
-
 __all__ = [
-    "CLAUDE_CODE_MODELS",
     "ClaudeCodeProvider",
     "DEFAULT_CLAUDE_CODE_MODEL",
-    "fetch_claude_code_catalog",
-    "fetch_claude_code_models",
 ]

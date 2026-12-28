@@ -45,6 +45,7 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
         get_task_board_store,
         workspace_board,
     )
+    from deeptutor.services.mcp.session_state import load_loaded_tools, record_loaded_tools
     from deeptutor.services.workspace.data_migration import operations, recover_operation
     from deeptutor.services.workspace.session_move import move_chat
 
@@ -56,6 +57,7 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
     second = board.create(CreateCard(title="Latest")).cards[-1]
     board.link_tasks(session["id"], LinkTasks(task_ids=[first.id, second.id]))
     board.link_status(session["id"], LinkStatus(enabled=False))
+    record_loaded_tools(session["id"], {"search_web"})
     board.link_tasks(retained["id"], LinkTasks(task_ids=[first.id]))
     if interrupt_links:
         with sqlite3.connect(board.path) as connection:
@@ -77,6 +79,8 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
     assert links[0].workspace_id == target
     assert links[0].task_ids == []
     assert not links[0].status_link_enabled
+    with workspace_context(target):
+        assert load_loaded_tools(session["id"]) == {"search_web"}
     assert all(card.workspace_id is None for card in board.read().cards)
     assert workspace_board(board.read(), target).cards == []
     assert board.context_text(target, session["id"]) == ""
@@ -107,14 +111,21 @@ async def test_migration_keeps_messages_branches_questions_and_source_backup(acc
             session["id"],
             [{"question_id": "question-one", "question": "Keep this question"}],
         )
-        notebook_id = (await store.find_notebook_entry(session["id"], "question-one"))["id"]
-        await store.append_assessment_attempt(
+        await store.record_assessment(
             session["id"],
-            notebook_id,
+            {
+                "question_id": "question-one",
+                "question": "Keep this question",
+                "source": "deep_question",
+                "assessment_type": "quiz",
+                "user_answer": "4",
+                "result": "correct",
+            },
             {
                 "attempt_id": "attempt-one",
                 "question_id": "question-one",
                 "result": "correct",
+                "user_answer": "4",
             },
         )
         paths = get_path_service()
@@ -142,15 +153,13 @@ async def test_migration_keeps_messages_branches_questions_and_source_backup(acc
         assert messages[1]["parent_message_id"] == user_id
         questions = await migrated.list_notebook_entries(session_id=session["id"])
         assert questions["items"][0]["question"] == "Keep this question"
-        attempts = await migrated.list_assessment_attempts(
-            session["id"], question_id="question-one"
-        )
-        assert attempts[0]["attempt_id"] == "attempt-one"
+        attempt = await migrated.get_assessment_attempt("attempt-one")
+        assert attempt is not None and attempt["question_id"] == "question-one"
         assert (get_path_service().get_co_writer_dir() / "book_one" / "inputs.json").exists()
     with workspace_context():
         assert await store.get_session(session["id"]) is None
         assert not (await store.list_notebook_entries(session_id=session["id"]))["items"]
-        assert not await store.list_assessment_attempts(session["id"], question_id="question-one")
+        assert await store.get_assessment_attempt("attempt-one") is None
         assert not book.exists()
 
 

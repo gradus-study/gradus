@@ -281,9 +281,6 @@ class AgenticLoopPipeline:
         except (TypeError, ValueError):
             self._chat_temperature = 0.2
         self._max_rounds = _read_int(chat_cfg, key="max_rounds", default=DEFAULT_MAX_ROUNDS)
-        self._exploring_max_tokens = _read_int(
-            chat_cfg.get("exploring"), key="max_tokens", default=1600
-        )
         self._respond_max_tokens = _read_int(
             chat_cfg.get("responding"), key="max_tokens", default=8000
         )
@@ -395,10 +392,6 @@ class AgenticLoopPipeline:
         except (TypeError, ValueError):
             floor = 0
         return max(self.max_rounds, floor)
-
-    @property
-    def exploring_max_tokens(self) -> int:
-        return max(128, self._exploring_max_tokens)
 
     @property
     def respond_max_tokens(self) -> int:
@@ -693,7 +686,6 @@ class AgenticLoopPipeline:
             exclusive_capability=self._exclusive_capability_active(context),
         )
 
-
     def _deferred_tools_manifest(self) -> str:
         view = getattr(self, "_tool_view", None)
         return view.manifest if view is not None else ""
@@ -953,13 +945,6 @@ class AgenticLoopPipeline:
             if override is not None:
                 return str(override).strip()
         return None
-
-    def _has_capability_finish_guard(self, context: UnifiedContext) -> bool:
-        """Whether a capability may need to inspect a tool-less finish first."""
-        return any(
-            callable(getattr(cap, "finish_instruction", None))
-            for cap in self._active_loop_capabilities(context)
-        )
 
     def _capability_buffers_visible_output(self, context: UnifiedContext) -> bool:
         """Whether an active capability must see a round before the user does.
@@ -1688,10 +1673,6 @@ class AgenticLoopPipeline:
 
         return _count_model_context_tokens(tool_schemas)
 
-    @staticmethod
-    def _estimate_messages_tokens(messages: list[dict[str, Any]]) -> int:
-        return sum(AgenticLoopPipeline._request_message_tokens(msg) for msg in messages)
-
     # ---- LLM client ------------------------------------------------------
 
     def _build_openai_client(self):
@@ -1847,7 +1828,6 @@ class AgenticLoopPipeline:
             return ""
         note = render_manifest_note(self._kb_manifests, language=self.language)
         return f"\n{note}" if note else ""
-
 
     def _workspace_system_note(self, context: UnifiedContext) -> str:
         runtime = getattr(context, "runtime", None)

@@ -137,7 +137,7 @@ def test_writer_wait_emits_keepalive_even_when_status_feedback_off():
         sent.append(ev)
 
     async def slow():
-        await asyncio.sleep(0.12)
+        await asyncio.sleep(0.12)  # noqa: TID251 -- run_virtual advances the heartbeat window without wall time.
         return "ok"
 
     async def go():

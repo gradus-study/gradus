@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-import time
+import threading
 
 from plans import (
     assumption,
@@ -795,7 +795,7 @@ def test_a_model_that_stops_answering_after_a_draft_costs_no_more_than_the_revis
     class Silent(FakeGateway):
         async def responses_tools(self, *args, **kwargs):
             if self.calls:
-                await asyncio.sleep(30)
+                await asyncio.Event().wait()
             return await super().responses_tools(*args, **kwargs)
 
     result = run(Silent([reply((OUTLINE, plan()))]))
@@ -1049,13 +1049,23 @@ def test_a_turn_that_is_handed_over_is_not_sent_back():
 
 
 def test_a_cancelled_turn_leaves_the_check_at_once():
+    entered, release = threading.Event(), threading.Event()
+
+    def verify(*_args, **_kwargs):
+        entered.set()
+        assert release.wait(5)
+        return Result("成立", [])
+
     async def cancelled():
-        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=lambda *_a, **_k: time.sleep(0.3)))
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=verify))
         task = asyncio.create_task(drafting.handle(OUTLINE, plan(item("1", "one", run=[RIGHT])), Given(), None))
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        assert await asyncio.to_thread(entered.wait, 5)
+        try:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release.set()
         assert drafting.revisions == [] and not drafting.usable()
 
     asyncio.run(cancelled())

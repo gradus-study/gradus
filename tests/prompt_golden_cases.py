@@ -12,10 +12,6 @@ import json
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from deeptutor.services.rag.pipelines.library_search.concept_rounds import (
-    ConceptRewriter,
-    ConceptState,
-)
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
     build_classifier_prompt,
@@ -130,25 +126,6 @@ def library_search_cases() -> dict[str, str]:
     cases["library_search_concept_decomposer"] = ConceptDecomposer.prompt(
         "Compare compact and open sets, and explain their proofs",
         _intent(),
-    )
-    state = ConceptState("compact", "what is compact?")
-    state.missing = [ChunkType.PROOF]
-    state.queries[1] = ["compact set", "紧集"]
-    cases["library_search_concept_rewriter"] = ConceptRewriter.prompt(
-        "compare compact and open",
-        [
-            (
-                state,
-                [
-                    {
-                        "title": "Book",
-                        "page": 3,
-                        "types": ["definition"],
-                        "score": 1.5,
-                    }
-                ],
-            )
-        ],
     )
     builder = TypeQuestionBuilder()
     cases["library_search_type_choice"] = _json_body(builder.build([1, 2]))

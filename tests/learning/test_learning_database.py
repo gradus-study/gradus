@@ -187,7 +187,8 @@ def test_uri_paths_preserve_scaffold_counts_and_backup(tmp_path, directory, oper
     if operation == "scaffold":
         assert not database.is_empty_scaffold()
     elif operation == "counts":
-        assert database.row_counts() == {"mastery_paths": 1}
+        with database.connect(initialize=False, read_only=True) as connection:
+            assert connection.execute("SELECT COUNT(*) FROM mastery_paths").fetchone()[0] == 1
     else:
         snapshot = tmp_path / "backup#?%" / "mastery.sqlite3"
         database.backup_to(snapshot)
