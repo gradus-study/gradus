@@ -105,10 +105,6 @@ class GitHubClient:
             raise GitHubAPIError(resp.status_code, resp.text[:500])
         return resp.content
 
-    async def get_default_branch(self, repo: str) -> str:
-        data = await self._request_json("GET", f"{GITHUB_API_BASE}/repos/{repo}")
-        return data.get("default_branch", "main")
-
     async def get_latest_commit_sha(self, repo: str, branch: str) -> str:
         data = await self._request_json("GET", f"{GITHUB_API_BASE}/repos/{repo}/commits/{branch}")
         return data["sha"]

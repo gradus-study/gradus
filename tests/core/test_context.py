@@ -9,8 +9,6 @@ from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.errors import (
     ConfigurationError,
     DeepTutorError,
-    EnvironmentConfigError,
-    LLMContextError,
     LLMServiceError,
     ServiceError,
     ValidationError,
@@ -175,8 +173,6 @@ class TestErrors:
         assert issubclass(ValidationError, DeepTutorError)
         assert issubclass(ServiceError, DeepTutorError)
         assert issubclass(LLMServiceError, ServiceError)
-        assert issubclass(LLMContextError, LLMServiceError)
-        assert issubclass(EnvironmentConfigError, ConfigurationError)
 
 
 # ---------------------------------------------------------------------------

@@ -147,8 +147,6 @@ class ProviderNetwork(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Provider)
         self.requests: list[dict[str, Any]] = []
-        self.models: list[str] = []
-        self.status = 200
 
 
 class _Provider(BaseHTTPRequestHandler):
@@ -164,21 +162,19 @@ class _Provider(BaseHTTPRequestHandler):
                 "model": body.get("model"),
             }
         )
-        if self.path.endswith("/models"):
-            reply: dict[str, Any] = {"data": [{"id": name} for name in self.server.models]}
-        elif self.path.endswith("/embeddings"):
-            reply = {"data": [{"index": 0, "embedding": [0.1, 0.2, 0.3]}]}
+        if self.path.endswith("/embeddings"):
+            reply: dict[str, Any] = {"data": [{"index": 0, "embedding": [0.1, 0.2, 0.3]}]}
         else:
             message = {"role": "assistant", "content": "ok"}
             reply = {"choices": [{"index": 0, "message": message, "finish_reason": "stop"}]}
         content = json.dumps(reply).encode()
-        self.send_response(self.server.status)
+        self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
 
-    do_GET = do_POST = _answer
+    do_POST = _answer
 
     def log_message(self, *args: Any) -> None:
         """Keep the test output free of access logs."""

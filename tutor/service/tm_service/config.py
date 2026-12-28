@@ -114,6 +114,8 @@ class ServiceConfig:
             raise RuntimeError(
                 f"TM_MODEL_CAPABILITIES_PATH is not a file: {self.model_capabilities_path}"
             )
+        from tm.infra.registry import load_model_capabilities
+        load_model_capabilities(str(self.model_capabilities_path))
         valves = self.load_valves()
         for key in RETIRED_VALVES:
             if key in valves:
@@ -139,9 +141,17 @@ class ServiceConfig:
             )
 
     def load_valves(self) -> dict[str, Any]:
-        raw = json.loads(self.valves_path.read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(self.valves_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"valves file {self.valves_path} could not be read as JSON: {exc}"
+            ) from exc
         if not isinstance(raw, dict):
-            raise RuntimeError("teaching manifold valves must be a JSON object")
+            raise RuntimeError(
+                f"valves file {self.valves_path} must be a JSON object, got "
+                f"{type(raw).__name__}"
+            )
         return raw
 
 
@@ -149,7 +159,17 @@ class ServiceConfig:
         # app installs the plugin import path after importing this config module.
         from tm.infra.registry import default_jev_model
 
-        raw = json.loads(self.model_registry_path.read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(self.model_registry_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"model registry file {self.model_registry_path} could not be read as JSON: {exc}"
+            ) from exc
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                f"model registry file {self.model_registry_path} must be a JSON object, got "
+                f"{type(raw).__name__}"
+            )
         providers = raw.setdefault("providers", {})
         model_provider = providers.setdefault("gomodel", {})
         model_provider["base_url"] = self.model_base_url

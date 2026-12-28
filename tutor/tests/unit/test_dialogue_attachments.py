@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import re
 import threading
-import time
 
 import pytest
 from virtual_time import run_virtual
@@ -65,7 +64,8 @@ class Port:
     async def source_text(self, **kwargs):
         self.calls.append(kwargs)
         ident = kwargs["attachment_id"]
-        await asyncio.sleep(self.delays.get(ident, 0))
+        if self.delays.get(ident):
+            await asyncio.sleep(self.delays[ident])  # noqa: TID251 -- run_virtual advances this timeout scenario without wall time.
         answer = self.answers.get(ident)
         if answer is None:
             answer = returned([{"page_index": 0, "page": "1", "text": None,
@@ -80,7 +80,7 @@ def load(refs, port, **kwargs):
         attachments = AttachmentSet(refs, port)
         await attachments.load(**kwargs)
         return attachments
-    return asyncio.run(go())
+    return run_virtual(go())
 
 
 def notes(attachments, **kwargs):
@@ -163,9 +163,7 @@ def test_without_a_reader_everything_counts_as_not_fetched(port):
 
 def test_the_time_limit_keeps_what_has_arrived():
     port = Port(delays={"slow": 30})
-    started = time.monotonic()
     attachments = load([photo("slow", name="慢.jpg"), photo("fast")], port, timeout=0.2)
-    assert time.monotonic() - started < 2
     assert [picture.data for picture in attachments.pictures] == ["fast@0"]
     assert attachments.record()["codes"] == ["load_timeout"]
     assert notes(attachments).startswith("《慢.jpg》")
@@ -173,25 +171,27 @@ def test_the_time_limit_keeps_what_has_arrived():
 
 def test_reads_run_in_parallel_and_stop_when_the_turn_is_cancelled():
     async def seconds():
-        started = time.monotonic()
+        started = asyncio.get_running_loop().time()
         port = Port(delays=dict.fromkeys("abc", 0.2))
         await AttachmentSet([photo(i) for i in "abc"], port).load()
-        return time.monotonic() - started
+        return asyncio.get_running_loop().time() - started
 
     assert run_virtual(seconds()) == pytest.approx(0.2)
 
     stopped = []
+    entered = asyncio.Event()
 
     class Slow(Port):
         async def source_text(self, **kwargs):
             try:
-                await asyncio.sleep(30)
+                entered.set()
+                await asyncio.Event().wait()
             finally:
                 stopped.append(kwargs["attachment_id"])
 
     async def cancel():
         task = asyncio.ensure_future(AttachmentSet([photo("x")], Slow()).load())
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(entered.wait(), 2)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

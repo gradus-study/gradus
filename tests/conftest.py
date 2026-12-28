@@ -5,9 +5,11 @@ Root conftest — shared fixtures for the entire test suite.
 
 from __future__ import annotations
 
+from copy import deepcopy
 import logging
 import os
 from pathlib import Path
+import re
 import threading
 from unittest.mock import MagicMock
 
@@ -25,6 +27,31 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
+
+#: Operator overrides that runtime settings read from the process environment, the
+#: tm-service connection, and provider keys, whose presence turns on outside calls
+#: such as library query writing.
+_RUNTIME_OVERRIDES = re.compile(
+    r"DEEPTUTOR_(?!TEST_|CACHE_E2E$|PERF$).*|.*_API_KEY|TM_.*|AUTH_.*|CHAT_ATTACHMENT_.*"
+    r"|CORS_ORIGINS?|IMA_CLIENT_ID|BACKEND_PORT|BACKEND_WORKERS|FRONTEND_PORT"
+    r"|CHAT_PRIOR_IMAGE_REINJECT_MAX|DISABLE_SSL_VERIFY|PUBLIC_API_BASE"
+    r"|NEXT_PUBLIC_API_BASE(_EXTERNAL)?"
+)
+
+
+def _drop_ambient_runtime_overrides() -> None:
+    """Run every test as CI does, whatever the developer's shell exports.
+
+    Tests that need a switch or a key set it themselves with ``monkeypatch.setenv``.
+    Kept: ``DEEPTUTOR_TEST_*`` names the services a run may use, and
+    ``DEEPTUTOR_CACHE_E2E`` and ``DEEPTUTOR_PERF`` opt in to slower test groups.
+    """
+    for name in [name for name in os.environ if _RUNTIME_OVERRIDES.fullmatch(name)]:
+        del os.environ[name]
+
+
+# Module level, so learning tests that import fixtures from here are covered too.
+_drop_ambient_runtime_overrides()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -407,6 +434,19 @@ def _isolate_application_container():
     container_module._default_container = None
     yield
     container_module._default_container = None
+
+
+@pytest.fixture(autouse=True)
+def _restore_catalog_capability_overrides():
+    """Catalog resolution must not leave model declarations for the next test."""
+    from deeptutor.services.llm import capabilities
+
+    with capabilities._catalog_overrides_lock:
+        before = deepcopy(capabilities._CATALOG_OVERRIDES)
+    yield
+    with capabilities._catalog_overrides_lock:
+        capabilities._CATALOG_OVERRIDES.clear()
+        capabilities._CATALOG_OVERRIDES.update(before)
 
 
 @pytest.fixture(autouse=True)

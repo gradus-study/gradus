@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Cancellation must stop a tool process and the descendants holding its pipes."""
 
 from __future__ import annotations
@@ -5,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+import shlex
 import signal
 import sys
 
@@ -33,7 +35,9 @@ async def test_cancel_kills_tool_and_child(tmp_path: Path, leader_exits: bool) -
     if leader_exits:
         parent = parent.replace("time.sleep(60)", "sys.exit(0)")
     task = asyncio.create_task(
-        RestrictedSubprocessBackend().exec(ExecRequest.of_argv([sys.executable, "-c", parent]))
+        RestrictedSubprocessBackend().exec(
+            ExecRequest(command=shlex.join([sys.executable, "-c", parent]))
+        )
     )
     try:
         for _ in range(100):

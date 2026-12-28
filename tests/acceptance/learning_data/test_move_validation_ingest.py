@@ -5,7 +5,7 @@ read from the published ``tm.learning_event.v3`` schema (``x-move-vocab``); Deep
 
 Interface assumptions:
   V1  ``deeptutor.learning.move_vocab.MoveVocabulary`` owns the published-schema lookup. ``SCHEMA_PATH`` is the path it
-      reads and ``reset_cache()`` forgets what it loaded (used by the missing-file gate).
+      reads; tests use an isolated subclass when exercising alternate schema paths.
   V2  A rejected event or a dropped field bumps ``tm_turn_records.rejected_count`` and so makes the turn ``partial``.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
@@ -34,6 +34,18 @@ pytestmark = pytest.mark.asyncio
 
 # Deliberately the previous version: these tests also lock compatibility with it now that d44.v2 is current.
 VOCAB = "d44.v1"
+
+
+def _isolated_move_vocabulary(monkeypatch: pytest.MonkeyPatch):
+    from deeptutor.learning import learning_ingest
+    from deeptutor.learning.move_vocab import MoveVocabulary
+
+    class IsolatedMoveVocabulary(MoveVocabulary):
+        _loaded = False
+        _vocab = None
+
+    monkeypatch.setattr(learning_ingest, "MoveVocabulary", IsolatedMoveVocabulary)
+    return IsolatedMoveVocabulary
 
 
 def _script(sid: str, tid: str, *lines: dict) -> list[dict]:
@@ -187,35 +199,32 @@ async def test_subtype_of_another_move_is_dropped_and_the_event_is_kept(course_e
 
 
 async def test_missing_schema_file_accepts_events_and_logs_one_error(course_env: CourseEnv, monkeypatch, tmp_path, caplog):
-    from deeptutor.learning.move_vocab import MoveVocabulary
+    vocabulary = _isolated_move_vocabulary(monkeypatch)
+    monkeypatch.setattr(
+        vocabulary, "SCHEMA_PATH", tmp_path / "absent" / "tm.learning_event.v3.json"
+    )
+    env = course_env
 
-    monkeypatch.setattr(MoveVocabulary, "SCHEMA_PATH", tmp_path / "absent" / "tm.learning_event.v3.json")
-    MoveVocabulary.reset_cache()
-    try:
-        env = course_env
+    def build(sid, tid, cid):
+        return [
+            learning_line(sid, tid, cid, 0, "move_executed", move="not_in_any_vocab", move_vocab_version="d99.v9"),
+            learning_line(sid, tid, cid, 1, "move_executed", move="explain_concept", move_vocab_version=VOCAB),
+        ]
 
-        def build(sid, tid, cid):
-            return [
-                learning_line(sid, tid, cid, 0, "move_executed", move="not_in_any_vocab", move_vocab_version="d99.v9"),
-                learning_line(sid, tid, cid, 1, "move_executed", move="explain_concept", move_vocab_version=VOCAB),
-            ]
-
-        with caplog.at_level(logging.ERROR):
-            tid, rows = await _ingest(env, monkeypatch, build)
-            second = await bound_turn(env, course="高等数学")  # a second turn must not log the problem again
-            await run_tm_turn(
-                monkeypatch, env, second["turn_id"],
-                _script(second["session_id"], second["turn_id"], *build(second["session_id"], second["turn_id"], second["course_id"])),
-            )
-        assert [r["seq"] for r in rows] == [0, 1], "without the schema file nothing is rejected on vocabulary"
-        assert _record(env, tid)["ingest_status"] == "ok"
-        other = second["turn_id"]
-        assert [r["seq"] for r in _events(env, other)] == [0, 1]
-        assert _record(env, other)["ingest_status"] == "ok"
-        errors = [r for r in caplog.records if r.levelno >= logging.ERROR and "move_vocab" in r.getMessage()]
-        assert len(errors) == 1, [r.getMessage() for r in errors]
-    finally:
-        MoveVocabulary.reset_cache()
+    with caplog.at_level(logging.ERROR):
+        tid, rows = await _ingest(env, monkeypatch, build)
+        second = await bound_turn(env, course="高等数学")  # a second turn must not log the problem again
+        await run_tm_turn(
+            monkeypatch, env, second["turn_id"],
+            _script(second["session_id"], second["turn_id"], *build(second["session_id"], second["turn_id"], second["course_id"])),
+        )
+    assert [r["seq"] for r in rows] == [0, 1], "without the schema file nothing is rejected on vocabulary"
+    assert _record(env, tid)["ingest_status"] == "ok"
+    other = second["turn_id"]
+    assert [r["seq"] for r in _events(env, other)] == [0, 1]
+    assert _record(env, other)["ingest_status"] == "ok"
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR and "move_vocab" in r.getMessage()]
+    assert len(errors) == 1, [r.getMessage() for r in errors]
 
 
 # ---- Stub replay of a turn ----------------------------------------------------------------------------
@@ -293,18 +302,13 @@ _BAD_VOCABS = {
 
 @pytest.mark.parametrize("shape", sorted(_BAD_VOCABS))
 async def test_malformed_vocabulary_degrades_to_no_check_and_logs_once(shape, monkeypatch, tmp_path, caplog):
-    from deeptutor.learning.move_vocab import MoveVocabulary
-
+    vocabulary = _isolated_move_vocabulary(monkeypatch)
     schema = {"$defs": {"LearningEvent": {"x-move-vocab": {VOCAB: _BAD_VOCABS[shape]}}}}
     path = tmp_path / "tm.learning_event.v3.json"
     path.write_text(json.dumps(schema), encoding="utf-8")
-    monkeypatch.setattr(MoveVocabulary, "SCHEMA_PATH", path)
-    MoveVocabulary.reset_cache()
-    try:
-        with caplog.at_level(logging.ERROR):
-            assert MoveVocabulary.move_is_legal("d99.v9", "anything") is True
-            assert MoveVocabulary.subtype_is_legal(VOCAB, "explain_concept", "steps") is True
-            assert MoveVocabulary.self_check() is False
-        assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
-    finally:
-        MoveVocabulary.reset_cache()
+    monkeypatch.setattr(vocabulary, "SCHEMA_PATH", path)
+    with caplog.at_level(logging.ERROR):
+        assert vocabulary.move_is_legal("d99.v9", "anything") is True
+        assert vocabulary.subtype_is_legal(VOCAB, "explain_concept", "steps") is True
+        assert vocabulary.self_check() is False
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1

@@ -15,9 +15,7 @@ from deeptutor.services.prompt.language import language_directive
 class TestLanguageDirectiveEnforcement:
     """Verify BaseAgent and direct-LLM user-facing callers enforce language directives."""
 
-    SUBCLASS_MODULES = (
-        "deeptutor.services.session.context_builder",
-    )
+    SUBCLASS_MODULES = ("deeptutor.services.session.context_builder",)
 
     EXPECTED_SUBCLASSES = {
         "deeptutor.services.session.context_builder._ContextSummaryAgent",
@@ -70,18 +68,12 @@ class TestLanguageDirectiveEnforcement:
         self._patch_agent_env(monkeypatch)
         zh_directive = language_directive("zh").strip()
 
-        captured_complete: list[dict[str, Any]] = []
         captured_stream: list[dict[str, Any]] = []
-
-        async def _fake_complete(**kwargs: Any) -> str:
-            captured_complete.append(kwargs)
-            return "ok"
 
         async def _fake_stream(**kwargs: Any):
             captured_stream.append(kwargs)
             yield "ok"
 
-        monkeypatch.setattr("deeptutor.agents.base_agent.llm_complete", _fake_complete)
         monkeypatch.setattr("deeptutor.agents.base_agent.llm_stream", _fake_stream)
 
         for cls in sorted(discovered, key=lambda c: f"{c.__module__}.{c.__qualname__}"):
@@ -96,21 +88,17 @@ class TestLanguageDirectiveEnforcement:
                 language="zh",
             )
 
-            captured_complete.clear()
             captured_stream.clear()
 
-            # 1. call_llm without pre-applied directive -> auto-appended
-            await instance.call_llm("user msg", "Base system prompt.")
-            assert len(captured_complete) == 1
-            sys_sent = captured_complete[0]["system_prompt"]
+            chunks = [c async for c in instance.stream_llm("user msg", "Base system prompt.")]
+            assert chunks == ["ok"]
+            sys_sent = captured_stream[0]["system_prompt"]
             assert zh_directive in sys_sent
 
-            # 2. call_llm with pre-applied directive -> not duplicated
             pre_directed = instance.with_language_directive("Base system prompt.")
-            await instance.call_llm("user msg", pre_directed)
-            assert captured_complete[1]["system_prompt"].count(zh_directive) == 1
+            assert [c async for c in instance.stream_llm("user msg", pre_directed)] == ["ok"]
+            assert captured_stream[1]["system_prompt"].count(zh_directive) == 1
 
-            # 3. stream_llm with messages lacking a system message -> prepends system msg
             chunks = [
                 c
                 async for c in instance.stream_llm(
@@ -120,14 +108,14 @@ class TestLanguageDirectiveEnforcement:
                 )
             ]
             assert chunks == ["ok"]
-            sent_msgs = captured_stream[0]["messages"]
+            sent_msgs = captured_stream[2]["messages"]
             assert sent_msgs[0]["role"] == "system"
             assert zh_directive in sent_msgs[0]["content"]
 
-            # 4. Explicit opt-out via language_directive=False
-            await instance.call_llm(
-                "user msg",
-                "Raw machine prompt.",
-                language_directive=False,
-            )
-            assert captured_complete[2]["system_prompt"] == "Raw machine prompt."
+            assert [
+                c
+                async for c in instance.stream_llm(
+                    "user msg", "Raw machine prompt.", language_directive=False
+                )
+            ] == ["ok"]
+            assert captured_stream[3]["system_prompt"] == "Raw machine prompt."

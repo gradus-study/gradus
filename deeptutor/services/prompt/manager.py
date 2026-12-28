@@ -258,39 +258,6 @@ class PromptManager:
 
         return cls._PLACEHOLDER.sub(replace, template)
 
-    def get_prompt(
-        self,
-        prompts: dict[str, Any],
-        section: str,
-        field: str | None = None,
-        fallback: str = "",
-    ) -> str:
-        """
-        Safely get prompt from loaded configuration.
-
-        Args:
-            prompts: Loaded prompt dictionary
-            section: Top-level section name
-            field: Optional nested field name
-            fallback: Default value if not found
-
-        Returns:
-            Prompt string or fallback
-        """
-        if section not in prompts:
-            return fallback
-
-        value = prompts[section]
-
-        if field is None:
-            return value if isinstance(value, str) else fallback
-
-        if isinstance(value, dict) and field in value:
-            result = value[field]
-            return result if isinstance(result, str) else fallback
-
-        return fallback
-
     def clear_cache(self, module_name: str | None = None) -> None:
         """
         Clear cached prompts.
@@ -304,23 +271,6 @@ class PromptManager:
                 del self._cache[key]
         else:
             self._cache.clear()
-
-    def reload_prompts(
-        self,
-        module_name: str,
-        agent_name: str,
-        language: str = "en",
-        subdirectory: str | None = None,
-    ) -> dict[str, Any]:
-        """Force reload prompts, bypassing cache."""
-        _ = language
-        cache_key = self._build_cache_key(module_name, agent_name, "en", subdirectory)
-
-        if cache_key in self._cache:
-            del self._cache[cache_key]
-
-        return self.load_prompts(module_name, agent_name, "en", subdirectory)
-
 
 # Global singleton instance
 _prompt_manager: PromptManager | None = None

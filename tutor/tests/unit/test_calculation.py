@@ -387,10 +387,10 @@ def test_kills_descendant_process_group(tmp_path):
         except (FileNotFoundError, ProcessLookupError):
             return True
 
-    # SIGKILL is delivered asynchronously: a busy host can still show the child as running.
-    deadline = time.monotonic() + 5
-    while not gone() and time.monotonic() < deadline:
-        time.sleep(.01)
+    # Kernel process exit is asynchronous and cannot advance with a fake clock.
+    deadline = time.monotonic() + 5  # noqa: TID251 -- bound polling of real kernel process state after SIGKILL.
+    while not gone() and time.monotonic() < deadline:  # noqa: TID251 -- observe actual descendant exit before the hang guard.
+        time.sleep(.01)  # noqa: TID251 -- yield between bounded kernel-state polls; this Python build has no pidfd_open.
     assert gone()
 
 

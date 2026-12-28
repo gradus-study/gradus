@@ -129,6 +129,13 @@ def _json_loads(value: str | None, default: Any) -> Any:
         return default
 
 
+def _stored_events(value: str | None) -> Any:
+    events = _json_loads(value, [])
+    if isinstance(events, list):
+        return [event for event in events if isinstance(event, dict)]
+    return events
+
+
 # Imported conversations share the session tables with native chats but carry
 # this id prefix as their discriminator (see ``SQLiteSessionStore._WHERE_*``).
 _IMPORTED_ID_PREFIX = "imported_"
@@ -1811,6 +1818,19 @@ class SQLiteSessionStore:
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         return await self._run(self._get_active_turn_sync, session_id)
 
+    def _has_turns_sync(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM turns WHERE session_id = ? LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                is not None
+            )
+
+    async def has_turns(self, session_id: str) -> bool:
+        return await self._run(self._has_turns_sync, session_id)
+
     def _list_active_turns_sync(self, session_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -2915,7 +2935,7 @@ class SQLiteSessionStore:
             "content": row["content"],
             "capability": row["capability"] or "",
             "events": (
-                without_raw_logs(_json_loads(row["events_json"], [])) if events is None else events
+                without_raw_logs(_stored_events(row["events_json"])) if events is None else events
             ),
             "attachments": _json_loads(row["attachments_json"], []),
             "metadata": _json_loads(row["metadata_json"], {}),
@@ -3013,6 +3033,7 @@ class SQLiteSessionStore:
     def _legacy_trace_preview_sync(
         self, events: list[dict[str, Any]], sent_files: SentFiles
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        events = [event for event in events if isinstance(event, dict)]
         preview, omitted = compact_trace_preview(sent_files.mark_events(events))
         stamps = [
             value for event in events if isinstance(value := event.get("timestamp"), (int, float))

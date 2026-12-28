@@ -338,7 +338,6 @@ class TurnDriver:
             "deeptutor.services.skill.get_skill_service",
             lambda: SimpleNamespace(
                 summary_entries=lambda: [],
-                load_always_for_context=lambda: "",
                 load_for_context=lambda _skills: "",
                 list_skills=lambda: [],
             ),
@@ -542,7 +541,6 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CourseEnv:
             (
                 SimpleNamespace(
                     summary_entries=lambda: [],
-                    load_always_for_context=lambda: "",
                     load_for_context=lambda _skills: "",
                     list_skills=lambda: [],
                 ),

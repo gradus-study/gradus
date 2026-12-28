@@ -107,7 +107,6 @@ from deeptutor.services.rag.factory import (
     LIBRARY_SEARCH_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
     normalize_provider_name,
-    provider_uses_embedding_versions,
 )
 from deeptutor.services.rag.linked_kb import (
     LINKABLE_PROVIDERS,
@@ -913,31 +912,6 @@ def _assert_upload_allowed_or_409(manager, kb_name: str, kb_entry: dict) -> None
     _assert_not_connected_kb(kb_name, kb_entry)
     if not is_worked_on(Path(manager.base_dir) / kb_name, kb_entry):
         _assert_kb_writable_or_409(kb_name, kb_entry)
-
-
-def _matching_index_is_valid(kb_name: str, matching_version: dict | None) -> bool:
-    """Return whether a matching active index can safely satisfy retrieval."""
-    if not matching_version:
-        return False
-    try:
-        from deeptutor.services.rag.index_probe import inspect_provider_version
-
-        probe = inspect_provider_version(matching_version, DEFAULT_PROVIDER)
-        if not probe.ready:
-            logger.warning(
-                "Matching index for KB '%s' is not provider-ready; forcing re-index: %s",
-                kb_name,
-                probe.failure_summary or probe.diagnostics,
-            )
-            return False
-        return True
-    except Exception as exc:
-        logger.warning(
-            "Matching index for KB '%s' is invalid; forcing re-index: %s",
-            kb_name,
-            exc,
-        )
-        return False
 
 
 async def run_initialization_task(
@@ -5092,48 +5066,6 @@ async def reindex_knowledge_base(
                 "task_id": None,
                 "noop": True,
             }
-        if provider_uses_embedding_versions(kb_provider):
-            from deeptutor.services.rag.embedding_signature import (
-                signature_from_config,
-                signature_from_embedding_config,
-            )
-            from deeptutor.services.rag.index_versioning import (
-                find_matching_version,
-            )
-
-            signature = (
-                signature_from_config(embedding_config)
-                if embedding_config
-                else signature_from_embedding_config()
-            )
-            if signature is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "No embedding model is configured. Set up the embedding "
-                        "profile in Settings before re-indexing."
-                    ),
-                )
-
-            signature_hash = signature.hash()
-            matching_version = find_matching_version(kb_dir, signature)
-            matching_valid = _matching_index_is_valid(kb_name, matching_version)
-            if (
-                matching_version
-                and matching_version.get("layout") == "flat"
-                and matching_valid
-                and not force_reindex
-            ):
-                return {
-                    "message": (
-                        f"Knowledge base '{kb_name}' already has an index for the "
-                        "active embedding configuration; no reindex needed."
-                    ),
-                    "task_id": None,
-                    "signature": signature_hash,
-                    "noop": True,
-                }
-
         task_id = _build_unique_task_id("kb_reindex", kb_name)
         get_task_stream_manager().ensure_task(task_id)
         _bind_kb_task_scope(task_id, kb_name=kb_name, base_dir=kb_base_dir)

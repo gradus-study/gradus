@@ -203,10 +203,10 @@ async def test_an_unavailable_own_service_does_not_stop_the_cloud(files):
     task = await files.read(2, "request-2")
     assert (task.state, task.failure.code, task.failure.retryable) == (
         "failed",
-        "recognition_failed",
+        "quota_exceeded",
         True,
     )
-    assert task.failure.message == "OCR could not complete this document."
+    assert task.failure.message == "OCR server budget exceeded."
     # The student can try again: nothing is waiting for a bill.
     files.mineru.status = "ok"
     assert (await files.read(2, "request-3", retry_of="request-2")).state == "parsed"

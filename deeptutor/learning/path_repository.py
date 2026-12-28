@@ -785,26 +785,6 @@ class PathRepository:
             parameters,
         )
 
-    def focus_apply_select_paths(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT state_json, revision FROM mastery_paths WHERE path_id = ?", parameters
-        )
-
-    def focus_reproject_select_paths(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT state_json, revision FROM mastery_paths WHERE path_id = ?", parameters
-        )
-
-    def focus_cursor_before_select_events(
-        self, placeholders: Any, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT payload_json FROM mastery_events WHERE path_id = ? "  # nosec B608
-            f"AND event_type = 'progress.turn_focus' AND turn_id IN ({placeholders}) "
-            "ORDER BY revision, id",
-            parameters,
-        )
-
     def load(
         self,
         book_id: str,
@@ -828,15 +808,6 @@ class PathRepository:
             else progress
         )
 
-    def path_requires_replan(self, book_id: str) -> bool:
-        """Read and validate only the stored outline, without projecting point history."""
-        path_id = self._validate_id(book_id)
-        row = self._connection.execute(
-            "SELECT state_json,revision,created_at,updated_at FROM mastery_paths WHERE path_id=?",
-            (path_id,),
-        ).fetchone()
-        return row is not None and bool(self._progress_from_row(row).replan_required)
-
     def project_progress(
         self,
         progress: LearningProgress,
@@ -852,20 +823,6 @@ class PathRepository:
             progress, user_id=user_id, workspace_id=workspace_id
         )
         return progress
-
-    def point_cursor_audits(self, path_id: str) -> list[sqlite3.Row]:
-        return self._connection.execute(
-            "SELECT * FROM mastery_events WHERE path_id=? AND event_type IN "
-            "('progress.turn_focus','progress.cursor_selected') ORDER BY revision,id",
-            (path_id,),
-        ).fetchall()
-
-    def reset_cursor_audits(self, path_id: str) -> None:
-        self._connection.execute(
-            "DELETE FROM mastery_events WHERE path_id=? AND event_type IN "
-            "('progress.turn_focus','progress.cursor_selected','progress.turn_focus_revoked')",
-            (path_id,),
-        )
 
     def strip_legacy_point_fields(self, path_id: str) -> None:
         progress = self.load(path_id, project=False)

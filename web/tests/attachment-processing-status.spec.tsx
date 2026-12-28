@@ -7,7 +7,7 @@ import {
   selectAttachmentProcessing,
   type AttachmentProcessingItem,
 } from '@/features/chat/selectors/attachment-processing'
-import { initI18n } from '@/i18n/init'
+import { ensureLanguage, initI18n } from '@/i18n/init'
 import {
   getAttachmentParsing,
   retryAttachmentParsing,
@@ -241,6 +241,48 @@ it('tells the student what to do with a file that cannot be read', () => {
   )
   expect(screen.getByText(/This file could not be read/)).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Retry parsing' })).toBeNull()
+})
+
+it('explains that recognition is paused after its budget runs out in Chinese and English', async () => {
+  const i18n = initI18n('en')
+  const originalLanguage = i18n.language
+  await ensureLanguage('zh')
+  render(
+    <AttachmentProcessingStatus
+      items={[
+        {
+          attachmentId: 'quota',
+          filename: 'scan.pdf',
+          phase: 'failed',
+          detail: 'OCR server budget exceeded.',
+          failureCode: 'quota_exceeded',
+          retryable: true,
+        },
+      ]}
+    />
+  )
+
+  try {
+    await act(async () => {
+      await i18n.changeLanguage('zh')
+    })
+    expect(
+      screen.getByText('文字识别的额度暂时用完，识别已暂停，请稍后再试。')
+    ).toBeVisible()
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+    expect(
+      screen.getByText(
+        'Text recognition is paused for now because the reading budget has run out. Please try again later.'
+      )
+    ).toBeVisible()
+  } finally {
+    await act(async () => {
+      await i18n.changeLanguage(originalLanguage)
+    })
+  }
 })
 
 it('never blames the file when the reader was busy or stopped', () => {

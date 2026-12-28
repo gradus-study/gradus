@@ -24,7 +24,7 @@ class MemoryCoordinator:
     """Leases, live event tails and command queues for one process.
 
     The live tail is only the bridge between a running turn and its
-    subscribers: every replay starts from the durable journal, and once a
+    subscribers: every replay starts from the durable event store, and once a
     turn's lease is released its tail is complete there. So a released turn's
     events and commands are dropped after ``retention_seconds`` — enough for a
     subscriber still mid-poll — instead of living until the process exits,
@@ -111,9 +111,6 @@ class MemoryCoordinator:
             self._known_turns.add(turn_id)
             self._retired.pop(turn_id, None)
             return lease
-
-    async def renew_turn(self, lease: TurnLease) -> TurnLease | None:
-        return self._renew_turn(lease)
 
     def _renew_turn(self, lease: TurnLease) -> TurnLease | None:
         with self._lock:
@@ -345,9 +342,6 @@ class MemoryCoordinator:
             self._fencing_token += 1
             self._leader = LeaderLease(owner_id, self._fencing_token, self._expires_at())
             return self._leader
-
-    async def renew_leader(self, lease: LeaderLease) -> LeaderLease | None:
-        return self._renew_leader(lease)
 
     def _renew_leader(self, lease: LeaderLease) -> LeaderLease | None:
         with self._lock:
