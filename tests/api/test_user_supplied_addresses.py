@@ -26,8 +26,8 @@ import pytest
 from deeptutor.api.routers import space_mcp
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 KB = "/api/knowledge-bases"
 MCP = "/api/space/mcp"
@@ -135,7 +135,7 @@ def network(service, monkeypatch):
         if address in state.closed:
             raise httpcore.ConnectError("All connection attempts failed")
         if address in state.silent:
-            await asyncio.sleep(timeout)
+            assert await asyncio.to_thread(threading.Event().wait, timeout) is False
             raise httpcore.ConnectTimeout
         return await connect(self, "127.0.0.1", service.server_port, timeout=timeout, **kwargs)
 
@@ -581,7 +581,7 @@ def certificate(tmp_path, service, monkeypatch):
     """Serve ``service`` over TLS with a trusted certificate for rag.example.com."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "rag.example.com")])
-    now = datetime.now(UTC)
+    now = datetime(2026, 12, 28, tzinfo=UTC)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)

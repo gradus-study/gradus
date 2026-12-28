@@ -265,6 +265,22 @@ def test_added_exclusion_marker_requires_a_same_line_reason():
     ]
 
 
+@pytest.mark.parametrize("suffix", ["age", "ing", "age_note"])
+def test_coverage_prefix_suffixes_require_a_reason(suffix):
+    diff = f"""diff --git a/deeptutor/example.py b/deeptutor/example.py
+--- a/deeptutor/example.py
++++ b/deeptutor/example.py
+@@ -0,0 +1,2 @@
++value = 1  # pragma: no cover{suffix}
++other = 2  # pragma: no cover{suffix} -- interpreter-only fallback
+"""
+    _, markers = changed_sources(diff)
+
+    assert marker_problems(markers) == [
+        "deeptutor/example.py:1：覆盖排除标记必须在同一行用 `--` 写明原因。"
+    ]
+
+
 def test_all_supported_exclusion_markers_require_a_reason():
     diff = """diff --git a/web/core.ts b/web/core.ts
 --- a/web/core.ts

@@ -109,6 +109,50 @@ def test_book_info_returns_none_for_unknown_document(libraries, student):
     assert catalog.book_info(hidden.ref, "algebra.pdf") is None
 
 
+def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
+    visible = libraries.site(
+        "visible", {"algebra.pdf": _pdf("a"), "notes.md": "# Notes\n"}
+    )
+    hidden = libraries.site("hidden", {"secret.pdf": _pdf("s")})
+    libraries.grant(student, visible.ref)
+
+    assert catalog.library_documents(visible.ref) == ("algebra.pdf", "notes.md")
+    assert catalog.library_documents(hidden.ref) is None
+
+
+def test_library_documents_omits_a_deleted_book(libraries, student):
+    visible = libraries.site(
+        "visible", {"algebra.pdf": _pdf("a"), "geometry.pdf": _pdf("g")}
+    )
+    libraries.grant(student, visible.ref)
+    (visible.raw / "geometry.pdf").unlink()
+
+    assert catalog.library_documents(visible.ref) == ("algebra.pdf",)
+
+
+def test_library_documents_returns_none_after_access_is_revoked(libraries, student):
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a")})
+    libraries.grant(student, visible.ref)
+    assert catalog.library_documents(visible.ref) == ("algebra.pdf",)
+    libraries.revoke(student, visible.ref)
+
+    assert catalog.library_documents(visible.ref) is None
+
+
+def test_library_documents_propagates_permission_service_outage(
+    libraries, student, monkeypatch
+):
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a")})
+    libraries.grant(student, visible.ref)
+    assert catalog.library_documents(visible.ref) == ("algebra.pdf",)
+    lose_connection(monkeypatch)
+
+    with pytest.raises(AccessError) as busy:
+        catalog.library_documents(visible.ref)
+
+    assert (busy.value.status_code, str(busy.value)) == (503, BUSY)
+
+
 def test_book_info_projects_persisted_toc_shape(libraries, student):
     outline = ((1, "Chapter 1", 1), (2, "Vectors", 2), (1, "Chapter 2", 3))
     visible = libraries.site(
@@ -503,6 +547,20 @@ def test_an_outage_after_listing_is_not_an_empty_shelf(libraries, student, monke
 
 
 # The text of a document
+
+
+@pytest.mark.parametrize("pages", [("", ""), ("", "Synthetic body", "")])
+def test_document_text_ignores_empty_pdf_pages(libraries, student, pages):
+    mine = libraries.own(student, "mine", {"sample.pdf": _pdf(*pages)})
+
+    if any(pages):
+        assert (
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
+            == "--- Page 2 ---\nSynthetic body"
+        )
+    else:
+        with pytest.raises(catalog.DocumentUnavailable, match="Document has no extractable text"):
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
 
 
 def test_document_text_truncates_a_document(libraries, student):

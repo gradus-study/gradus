@@ -21,6 +21,7 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
+from tests._support.libraries import create_library
 from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_CALCULUS = "1" * 64
@@ -80,12 +81,13 @@ class UserInstaller:
 
 def make_kb(root: Path, name: str) -> Path:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from tests._support.libraries import create_library
 
     kb = root / name
+    manager = KnowledgeBaseManager(base_dir=root)
+    create_library(manager, name)
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     seed_ready_library_search_version(kb)
-    manager = KnowledgeBaseManager(base_dir=root)
-    manager.register_knowledge_base(name)
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
     return kb
@@ -451,6 +453,38 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         "present": False,
         "book": None,
         "position": None,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target_exists", [True, False], ids=["existing", "broken"])
+async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
+    catalog, target_exists: bool
+) -> None:
+    if target_exists:
+        (catalog.tmp / "outside.pdf").write_bytes(b"synthetic outside file")
+    (catalog.root / "shared-x" / "raw" / "inside-link.pdf").symlink_to(
+        catalog.tmp / "outside.pdf"
+    )
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "inside-link.pdf" not in {
+        item["document_key"] for item in response.json()["items"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
+    raw = catalog.root / "shared-x" / "raw"
+    (raw / "calculus-link.pdf").symlink_to("calculus.pdf")
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "calculus-link.pdf" in {
+        item["document_key"] for item in response.json()["items"]
     }
 
 
@@ -1017,12 +1051,12 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
     from deeptutor.services.ocr_incremental import kb_hashes
 
     shared = catalog.root / "shared-bulk"
-    (shared / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_library_search_version(shared)
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=catalog.root)
-    manager.register_knowledge_base("shared-bulk")
+    create_library(manager, "shared-bulk")
+    (shared / "raw").mkdir(parents=True, exist_ok=True)
+    seed_ready_library_search_version(shared)
     manager.config["knowledge_bases"]["shared-bulk"]["visible_to_students"] = True
     manager._save_config()
     entries = {}

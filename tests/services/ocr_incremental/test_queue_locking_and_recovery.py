@@ -9,13 +9,12 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
-import time
+import threading
 
 import pytest
 
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SystemClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
 from tests._support.clock import SimClock
 
@@ -33,6 +32,8 @@ class Runner:
 
     def run_batch(self, files):
         self.calls.append([f.file_id for f in files])
+        if hasattr(self, "done"):
+            self.done.set()
         if self.outcome:
             return self.outcome(files)
         return {f.file_id: None for f in files}
@@ -98,12 +99,12 @@ def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path, reset_ocr_se
     (tmp_path / "state").mkdir()
     code = textwrap.dedent(
         """
-        import sys, time
+        import signal, sys
         from pathlib import Path
         from deeptutor.services.ocr_incremental import service
         assert service.try_become_leader(Path(sys.argv[1]))
         print("held", flush=True)
-        time.sleep(30)
+        signal.pause()
         """
     )
     proc = subprocess.Popen(
@@ -388,22 +389,30 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 
 def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path, reset_ocr_service):
     state = tmp_path / "state"
-    q0 = IncrementalQueue(state, clock=SystemClock(), runner=_crash_runner(), window_s=0.1)
+    clock = SimClock(0)
+    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0.1)
     fid = q0.enqueue("kb", pdf(tmp_path / "a.pdf", "a")).file_id
-    time.sleep(0.15)
+    clock.set(0.2)
     with pytest.raises(Crash):
         q0.tick()
     runner = Runner()
-    q1 = IncrementalQueue(state, clock=SystemClock(), runner=runner, window_s=0.1)
+    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0.1)
+    clock.set(1)
+    completed = threading.Event()
+    real_run = q1._run
+
+    def run(batch_id, snapshot):
+        result = real_run(batch_id, snapshot)
+        completed.set()
+        return result
+
+    q1._run = run
 
     async def drive():
         task = asyncio.get_running_loop().create_task(service._tick_loop(q1))
         try:
-            for _ in range(80):
-                await asyncio.sleep(0.1)
-                if q1.status(fid).state == "ingested":
-                    return True
-            return False
+            await asyncio.wait_for(asyncio.to_thread(completed.wait, 2), timeout=3)
+            return q1.status(fid).state
         finally:
             task.cancel()
             try:
@@ -412,7 +421,7 @@ def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path, reset_ocr
                 pass
 
     try:
-        assert asyncio.run(drive()) is True
+        assert asyncio.run(drive()) == "ingested"
     finally:
         reset_ocr_service()
     assert len(runner.calls) == 1

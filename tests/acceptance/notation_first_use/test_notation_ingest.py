@@ -11,8 +11,9 @@ changes nothing, while a new event with the same key only updates ``last_used_at
 
 from __future__ import annotations
 
-import time
+from types import SimpleNamespace
 
+from deeptutor.learning import teaching_repository
 from tests.acceptance.notation_first_use.harness import (
     Conversation,
     NotationEnv,
@@ -71,10 +72,12 @@ def test_the_first_write_inserts_the_row_with_its_provenance(notation_env: Notat
     )
 
 
-def test_replaying_the_same_event_is_idempotent(notation_env: NotationEnv) -> None:
+def test_replaying_the_same_event_is_idempotent(notation_env: NotationEnv, monkeypatch) -> None:
     """L12: the same event twice leaves one identical row — a replay does not move ``last_used_at``."""
     env = notation_env
     conversation = _bound_turn(env)
+    clock = SimpleNamespace(now=1_800_000_000.0)
+    monkeypatch.setattr(teaching_repository, "time", SimpleNamespace(time=lambda: clock.now))
     event = notation_event(
         session_id=conversation.session_id,
         turn_id="t-1",
@@ -91,7 +94,7 @@ def test_replaying_the_same_event_is_idempotent(notation_env: NotationEnv) -> No
         events=batch,
     )
     before = notation_rows(env, conversation.course_id)
-    time.sleep(0.02)
+    clock.now += 1.0
     ingest(
         env,
         session_id=conversation.session_id,
@@ -104,17 +107,21 @@ def test_replaying_the_same_event_is_idempotent(notation_env: NotationEnv) -> No
     assert after == before, "a replay must leave the row unchanged (same event, same result)"
 
 
-def test_a_second_event_of_the_same_key_updates_last_used_at_only(notation_env: NotationEnv) -> None:
+def test_a_second_event_of_the_same_key_updates_last_used_at_only(
+    notation_env: NotationEnv, monkeypatch
+) -> None:
     """L12: a *new* event with a live key updates ``last_used_at`` only; provenance stays put."""
     env = notation_env
     conversation = _bound_turn(env)
+    clock = SimpleNamespace(now=1_800_000_000.0)
+    monkeypatch.setattr(teaching_repository, "time", SimpleNamespace(time=lambda: clock.now))
     ingest_notation(env, conversation, "t-1", **EIGEN)
     written = notation_rows(env, conversation.course_id)
     assert len(written) == 1, f"not implemented yet: the first event wrote no row ({len(written)} rows)"
     first = written[0]
 
     commit_turn(env, conversation, "t-2")
-    time.sleep(0.02)
+    clock.now += 1.0
     ingest_notation(
         env,
         conversation,

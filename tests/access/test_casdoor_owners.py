@@ -175,6 +175,40 @@ def test_unreadable_own_kb_config_continues_shared_resolution(owner_files, clien
     ).allowed
 
 
+def test_student_catalogue_keeps_own_library_when_shared_config_is_corrupt(
+    owner_files, client, monkeypatch, make_user, caplog
+):
+    from fastapi import Depends, FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from deeptutor.access import entry
+    from deeptutor.api.routers import auth, kb_catalog
+    from deeptutor.core.errors import AccessError
+    from tests._support.auth import signed_session_token
+
+    student = make_user("d", username="default")
+    (owner_files / "knowledge_bases" / "kb_config.json").write_text("{invalid")
+    monkeypatch.setattr(entry, "_CASDOOR_BACKEND", native_backend(client))
+
+    app = FastAPI()
+    app.include_router(kb_catalog.router, prefix="/api", dependencies=[Depends(auth.require_auth)])
+
+    @app.exception_handler(AccessError)
+    async def access_error(_request: Request, exc: AccessError):
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+    token = signed_session_token(student.id)
+    with TestClient(app) as http:
+        response = http.get(
+            "/api/books", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    assert response.status_code == 200, response.text
+    assert [row["kb_id"] for row in response.json()["libraries"]] == ["account:d:kb:own"]
+    assert "Shared knowledge catalog is unavailable: JSONDecodeError" in caplog.text
+
+
 def test_malformed_shared_kb_config_still_denies(owner_files, client):
     (owner_files / "knowledge_bases" / "kb_config.json").write_text("{}")
     assert (
