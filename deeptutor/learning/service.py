@@ -117,11 +117,6 @@ def course_session_metadata(block):
     return CourseWireBlock.session_meta(block)
 
 
-def abandon_turn_cards(session_id: str, turn_ids: list[str]) -> list[str]:
-    """Compatibility cleanup for callers outside durable turn admission."""
-    return LearningStore().abandon_session_interactions(session_id, turn_ids)
-
-
 # Long enough for a course title, short enough that a list row stays a row.
 # Matches the cap module and objective names already use.
 _MAX_PATH_NAME_LEN = 200

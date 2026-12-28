@@ -207,12 +207,6 @@ def exact_verdict(question, answer):
     return exact_with_reason(question, answer)[0]
 
 
-def fallback_reason(question, answer):
-    """Why the deterministic check deferred to the judge; None when it produced a verdict."""
-    verdict, reason = exact_with_reason(question, answer)
-    return None if verdict is not None else reason
-
-
 async def exact_with_reason_async(question, answer):
     """``exact_with_reason`` off the event loop: the fill-in check may fork and wait up to its timeout."""
     return await asyncio.to_thread(exact_with_reason, question, answer)
