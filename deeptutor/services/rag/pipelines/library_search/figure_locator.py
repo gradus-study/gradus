@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.rag.library_search_client import from_env, service_migration_id
+from deeptutor.services.rag.library_search_client import from_env
 from deeptutor.services.rag.source_visuals import FigureLabelParser
 
 
@@ -32,11 +32,7 @@ async def _read_rows(
     from deeptutor.services.rag.hybrid.search import _service_library_id
 
     library_id = _service_library_id(Path(directory).parent.name)
-    library_ref = Path(directory).parent.name
-    service_document_keys = [
-        service_migration_id(library_ref, "document", str(value))
-        for value in document_keys or ()
-    ]
+    service_document_keys = [str(value) for value in document_keys or ()]
     visuals: list[dict[str, Any]] = []
     offset = 0
     while True:

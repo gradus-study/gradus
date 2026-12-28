@@ -979,83 +979,19 @@ def load_exercise_rows(
     """
     if document_keys is not None and not document_keys:
         return []
-    from deeptutor.services.rag.hybrid.search import _service_library_id
-    from deeptutor.services.rag.library_search_client import from_env, service_migration_id
+    from deeptutor.services.rag.library_search_readers import (
+        read_document_passages,
+        read_documents,
+    )
 
-    library_id = _service_library_id(Path(db_path).parent.name)
-    library_ref = Path(db_path).parent.name
-
-    async def read_documents() -> list[dict[str, Any]]:
-        client = from_env()
-        keys = [
-            service_migration_id(library_ref, "document", str(value))
-            for value in document_keys or ()
-        ]
-        if document_keys is None:
-            cursor = None
-            while True:
-                response = await client.read(
-                    {
-                        "schema_version": "lib.read.v1",
-                        "kind": "documents",
-                        "library_id": library_id,
-                        "after_document_key": cursor,
-                        "limit": 500,
-                    }
-                )
-                keys.extend(response["document_keys"])
-                if not response["truncated"]:
-                    break
-                cursor = response["next_document_key"]
+    def read_rows() -> list[dict[str, Any]]:
+        keys = list(document_keys) if document_keys is not None else read_documents(db_path)
         rows: list[dict[str, Any]] = []
         for document_key in keys:
-            cursor: int | None = None
-            digest: str | None = None
-            while True:
-                response = await client.read(
-                    {
-                        "schema_version": "lib.read.v1",
-                        "kind": "document_passages",
-                        "library_id": library_id,
-                        "document_key": str(document_key),
-                        "source_digest": digest,
-                        "start_ordinal": cursor,
-                        "direction": "forward",
-                        "limit": 500,
-                    }
-                )
-                digest = response["source_digest"]
-                rows.extend(
-                    {
-                        "chunk_id": item["passage"]["chunk_id"],
-                        "row_id": item["row_id"],
-                        "document_key": item["document_key"],
-                        "file_name": item["passage"]["file_name"],
-                        "source_digest": item["passage"]["source_digest"],
-                        "page": item["passage"]["page"],
-                        "page_label": item["passage"]["page_label"],
-                        "page_index": item["passage"]["page_index"],
-                        "section": item["passage"]["section"],
-                        "locator_kind": item["passage"]["locator_kind"],
-                        "content": item["passage"]["text"],
-                        "block_ids": item["passage"]["block_ids"],
-                        "page_source": item["passage"]["page_source"],
-                        "alignment_score": item["passage"]["alignment_score"],
-                        "alignment_method": item["passage"]["alignment_method"],
-                        "reference_text": item["passage"]["reference_text"],
-                        "score": 0.0,
-                        "snippet": "",
-                    }
-                    for item in response["passages"]
-                )
-                if not response["truncated"]:
-                    break
-                cursor = response["next_start_ordinal"] + 1
+            rows.extend(read_document_passages(db_path, str(document_key)))
         return rows
 
-    import asyncio
-
-    all_rows = asyncio.run(read_documents())
+    all_rows = read_rows()
     candidates = [
         row
         for row in all_rows
@@ -1094,6 +1030,61 @@ def load_exercise_rows(
     return sorted(selected.values(), key=lambda row: int(row["row_id"]))
 
 
+def attach_exercise_headers(
+    all_rows: Sequence[dict[str, Any]], selected: Sequence[dict[str, Any]]
+) -> None:
+    """Attach section headers using rows already read through the service."""
+    if not all_rows or not selected:
+        return
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+    for row in all_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"], row["file_name"], row["document_key"], row["source_digest"],
+                row["page"], row["page_label"], row["page_index"], row["section"],
+                row["locator_kind"], row["content"], json.dumps(row["block_ids"]),
+                row["page_source"], row["alignment_score"], row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    locator = ExerciseHeaderLocator(connection)
+    try:
+        for candidate in selected:
+            if candidate.get("window_of"):
+                members = [
+                    {
+                        **member,
+                        "chunk_id": member.get("row_id") or member.get("chunk_id"),
+                        "document_key": member.get("document_key")
+                        or candidate.get("document_key"),
+                    }
+                    for member in candidate.get("_window_members") or []
+                ]
+                header = next(
+                    (found for found in (locator.header(member) for member in members) if found),
+                    "",
+                )
+            else:
+                header = locator.header(
+                    {
+                        **candidate,
+                        "chunk_id": candidate.get("row_id") or candidate.get("chunk_id"),
+                    },
+                    from_position=candidate.get("_position_method") is not None,
+                )
+            if header:
+                candidate["exercise_section_header"] = header
+    finally:
+        connection.close()
+
+
 def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
     """One ``_ROW_COLUMNS`` tuple as a zero-score ``search_database``-shaped row."""
     try:
@@ -1128,6 +1119,7 @@ __all__ = [
     "ExerciseHeading",
     "ExerciseHeaderLocator",
     "ExerciseSectionScanner",
+    "attach_exercise_headers",
     "chunk_row_from_db",
     "PositionMatcher",
     "PositionParser",

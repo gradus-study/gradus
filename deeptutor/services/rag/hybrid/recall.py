@@ -133,35 +133,18 @@ async def book_languages(
 
     cache = pipeline._document_languages.setdefault(str(directory), DocumentLanguageCache())
 
-    from deeptutor.services.rag.hybrid.search import _service_library_id
-    from deeptutor.services.rag.library_search_client import from_env, service_migration_id
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+    from deeptutor.services.rag.library_search_readers import read_document_passages
 
     async def read() -> tuple[str, ...]:
-        client = from_env()
-        library_id = _service_library_id(Path(directory).parent.name)
-        library_ref = Path(directory).parent.name
         languages = []
         for key in document_keys:
-            contents = []
-            cursor = None
-            digest = None
-            while True:
-                response = await client.read(
-                    {
-                        "schema_version": "lib.read.v1",
-                        "kind": "document_passages",
-                        "library_id": library_id,
-                        "document_key": service_migration_id(library_ref, "document", key),
-                        "source_digest": digest,
-                        "start_ordinal": cursor,
-                        "limit": 500,
-                    }
-                )
-                digest = response["source_digest"]
-                contents.extend(item["passage"]["text"] for item in response["passages"])
-                if not response["truncated"]:
-                    break
-                cursor = response["next_start_ordinal"] + 1
+            try:
+                rows = await asyncio.to_thread(read_document_passages, directory, key)
+            except LibrarySearchServiceError:
+                return ()
+            contents = [row["content"] for row in rows]
+            digest = rows[0]["source_digest"] if rows else ""
             languages.append(
                 cache.resolve(
                     key,

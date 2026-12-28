@@ -22,6 +22,10 @@ from deeptutor.services.rag.index_probe import (
 )
 from deeptutor.services.rag.index_versioning import list_kb_versions
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.library_search_readers import (
+    ServiceVisualBlockReader,
+    read_document_passages,
+)
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 
@@ -66,7 +70,7 @@ from .lanes import (
     LLMLaneQueryWriter,
     SourceLaneQueryWriter,
 )
-from .position import ExerciseHeaderLocator
+from .position import ExerciseHeaderLocator, attach_exercise_headers
 from .query_expander import (
     QueryExpander,
 )
@@ -621,43 +625,20 @@ class LibrarySearchPipeline:
         """
         if not selected:
             return
+        by_document: dict[str, list[dict[str, Any]]] = {}
+        for candidate in selected:
+            key = str(candidate.get("document_key") or "")
+            if key:
+                by_document.setdefault(key, [])
         try:
-            connection = storage.connect_database(
-                storage.database_path(storage_dir), read_only=True
-            )
-        except (storage.FtsStorageError, sqlite3.Error, OSError):
+            all_rows = [
+                row
+                for document_key in by_document
+                for row in read_document_passages(storage_dir, document_key)
+            ]
+            attach_exercise_headers(all_rows, selected)
+        except Exception:
             return
-        try:
-            locator = ExerciseHeaderLocator(connection)
-            for candidate in selected:
-                if candidate.get("window_of"):
-                    # A window takes the header of its first member row that has one (once).
-                    members = [
-                        {
-                            **member,
-                            "document_key": member.get("document_key")
-                            or candidate.get("document_key"),
-                        }
-                        for member in candidate.get("_window_members") or []
-                    ]
-                    header = next(
-                        (
-                            found
-                            for found in (locator.header(member) for member in members)
-                            if found
-                        ),
-                        "",
-                    )
-                else:
-                    header = locator.header(
-                        candidate, from_position=candidate.get("_position_method") is not None
-                    )
-                if header:
-                    candidate["exercise_section_header"] = header
-        except sqlite3.Error:
-            return
-        finally:
-            connection.close()
 
     @classmethod
     def _public_concept_coverage(
@@ -826,8 +807,8 @@ class LibrarySearchPipeline:
         sources: list[dict[str, Any]],
         exclude_asset_ids: Sequence[str] = (),
     ):
-        with storage.VisualBlockReader(storage.database_path(storage_dir)) as reader:
-            return FigureCandidateBuilder().build(sources, reader, exclude_asset_ids)
+        reader = ServiceVisualBlockReader(storage_dir)
+        return FigureCandidateBuilder().build(sources, reader, exclude_asset_ids)
 
     @staticmethod
     def _skipped_figures_result(

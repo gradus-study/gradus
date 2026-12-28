@@ -22,9 +22,9 @@ class ChunkRefReader:
         if not public_ids:
             return []
         directory = Path(storage_dir)
-        library_ref = directory.parent.name
         from deeptutor.services.rag.hybrid.search import _service_library_id
 
+        library_ref = directory.parent.name
         library_id = _service_library_id(library_ref)
 
         async def fetch() -> list[dict[str, Any] | None]:

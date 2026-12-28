@@ -26,7 +26,7 @@ _MIGRATION_NAMESPACE = UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c")
 
 
 def service_migration_id(library_ref: str, entity_kind: str, value: str) -> str:
-    """Return the imported service id for a legacy backend identifier when needed."""
+    """Resolve a legacy identifier retained in backend-owned references."""
     try:
         parsed = UUID(str(value))
     except (ValueError, AttributeError):
@@ -39,8 +39,6 @@ def service_migration_id(library_ref: str, entity_kind: str, value: str) -> str:
             f"gradus-library-import-v1\0{library_ref}\0{entity_kind}\0{value}",
         )
     )
-
-
 def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     schema = _SCHEMAS[name]
     target = {
