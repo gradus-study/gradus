@@ -190,7 +190,7 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
     );
   });
 
-  it("shows the unavailable state for /settings/document-parsing without calling its admin endpoint", async () => {
+  it("treats the old document-parsing settings alias as unknown", async () => {
     renderPage(<SettingsPageContent section="document-parsing" />);
     await screen.findByText("This settings page is unavailable.");
     expect(
@@ -270,7 +270,6 @@ describe("admin deep links redirect to the /admin panel", () => {
   it.each([
     ["connections", "/admin/connections"],
     ["llm", "/admin/llm"],
-    ["document-parsing", "/admin/document-parsing"],
     ["status", "/admin/status"],
     ["usage", "/admin/usage"],
   ])("redirects /settings/%s to %s", async (key, target) => {

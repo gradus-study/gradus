@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 
 import type { Lang } from "@/features/settings/navigation/settings-nav";
-import { resolveSettingsKey } from "@/features/settings/navigation/settings-nav";
 
 /**
  * The admin panel information architecture. Admin
@@ -106,8 +105,6 @@ export const PER_EDIT_ADMIN_KEYS: ReadonlySet<string> = new Set([
   "task-models",
   "embedding",
   "voice",
-  "tts",
-  "stt",
 ]);
 
 /** The panel lands on the user-management page. */
@@ -123,10 +120,7 @@ export interface AdminRoute {
 }
 
 /**
- * Resolve an `/admin/<section>` path to a panel page. Aliases fold the way
- * the settings navigation does (tts/stt → voice, models → llm, …); the
- * document-parsing engine page keeps its own key instead of folding into
- * the Library alias.
+ * Resolve an `/admin/<section>` path to a panel page.
  */
 export function resolveAdminRoute(section: string): AdminRoute {
   const rawKey = (section || "").trim();
@@ -134,7 +128,7 @@ export function resolveAdminRoute(section: string): AdminRoute {
   if (rawKey === "document-parsing" || rawKey === "knowledge") {
     return { key: "document-parsing" };
   }
-  const key = resolveSettingsKey(rawKey);
+  const key = rawKey;
   if (ADMIN_PAGE_KEYS.has(key) || key.startsWith("agent-")) return { key };
   return { key: ADMIN_DEFAULT_KEY, unknown: true };
 }
