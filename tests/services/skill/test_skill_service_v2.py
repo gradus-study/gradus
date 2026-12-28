@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.skill.service import (
+    InvalidTagError,
     InvalidSkillPathError,
     SkillNotFoundError,
     SkillReadOnlyError,
@@ -86,16 +87,6 @@ def test_manifest_excludes_always_and_marks_unavailable(tmp_path: Path) -> None:
     assert "unavailable" in manifest
 
 
-def test_load_always_for_context(tmp_path: Path) -> None:
-    root = tmp_path / "s"
-    _write_skill(root, "rules", "name: rules\ndescription: d\nalways: true", body="Always do X.")
-    _write_skill(root, "ondemand", "name: ondemand\ndescription: d", body="Only sometimes.")
-    svc = SkillService(root=root, builtin_root=None)
-    always = svc.load_always_for_context()
-    assert "Always do X." in always
-    assert "Only sometimes." not in always
-
-
 def test_read_skill_file_default_and_reference(tmp_path: Path) -> None:
     root = tmp_path / "s"
     _write_skill(root, "doc", "name: doc\ndescription: d", body="main body")
@@ -122,6 +113,27 @@ def test_read_skill_unknown(tmp_path: Path) -> None:
     svc = SkillService(root=tmp_path / "s", builtin_root=None)
     with pytest.raises(SkillNotFoundError):
         svc.read_skill_file("ghost")
+
+
+def test_existing_skill_with_invalid_tag_keeps_valid_tags(tmp_path: Path) -> None:
+    root = tmp_path / "s"
+    _write_skill(
+        root,
+        "legacy",
+        "name: legacy\ndescription: old\ntags: [style, bad/tag]",
+    )
+
+    service = SkillService(root=root, builtin_root=None)
+
+    assert service.list_skills()[0].tags == ["style"]
+
+
+def test_saving_skill_with_empty_tag_is_rejected(tmp_path: Path) -> None:
+    service = SkillService(root=tmp_path / "s", builtin_root=None)
+
+    with pytest.raises(InvalidTagError) as exc_info:
+        service.create("empty-tag", "description", "body", tags=[""])
+    assert exc_info.value.tag == ""
 
 
 def test_builtin_is_read_only(tmp_path: Path) -> None:

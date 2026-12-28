@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import re
 from typing import Any
 
 from deeptutor.access.knowledge import (
@@ -398,11 +399,20 @@ def document_text(kb: str, document_key: str, *, max_chars: int) -> str:
             # The synchronous catalog can also be called from an active event loop.
             with ThreadPoolExecutor(max_workers=1) as executor:
                 text = executor.submit(asyncio.run, extraction).result()
+        if path.suffix.lower() == ".pdf" and text:
+            # The indexing parser needs page markers to recognize scans; readers need body text.
+            text = re.sub(r"(?m)^--- Page \d+ ---\n\s*(?=^--- Page \d+ ---|\Z)", "", text).strip()
         if not text or not text.strip():
             raise DocumentUnavailable("Document has no extractable text")
         return text[:max_chars]
     except DocumentUnavailable:
         raise
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise DocumentUnavailable(
+                "Document is temporarily unavailable. Please try again later."
+            ) from exc
+        raise DocumentUnavailable("Document is not available") from exc
     except Exception as exc:
         raise DocumentUnavailable("Document could not be read or extracted") from exc
 
@@ -432,7 +442,11 @@ def _visible_knowledge_base_ids() -> set[str]:
 def _visible_resource(knowledge_base: str) -> Any | None:
     try:
         return resolve_kb(knowledge_base, require_write=False)
-    except (AccessError, OSError, ValueError):
+    except AccessError as exc:
+        if exc.status_code == 503:
+            raise
+        return None
+    except (OSError, ValueError):
         return None
 
 

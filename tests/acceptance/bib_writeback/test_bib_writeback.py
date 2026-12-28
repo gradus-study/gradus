@@ -41,13 +41,15 @@ import uuid
 import httpx
 import pytest
 
+from tests._support.network import offline_network_guard
+
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 BIB = "deeptutor.services.ocr_incremental.bib"
 INGEST = "deeptutor.services.ocr_incremental.ingest"
-CLOCK = "deeptutor.services.ocr_incremental.clock"
+CLOCK = "tests._support.clock"
 LOOKUP = "deeptutor.services.rag.book_meta_lookup"
 PUBLISH = "deeptutor.services.rag.book_meta_publish"
 
@@ -145,17 +147,8 @@ def _inline_pdf_backend(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    attempts: list = []
-
-    def _blocked(*args, **kwargs):
-        attempts.append((args, kwargs))
-        raise OSError("network blocked by this test")
-
-    monkeypatch.setattr(socket.socket, "connect", _blocked)
-    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
-    monkeypatch.setattr(socket, "create_connection", _blocked)
-    monkeypatch.setattr(socket, "getaddrinfo", _blocked)
-    yield attempts
+    with offline_network_guard(monkeypatch, message="network blocked by this test") as attempts:
+        yield attempts
     assert attempts == [], f"real network was attempted: {attempts!r}"
 
 

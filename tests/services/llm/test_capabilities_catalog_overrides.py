@@ -1,8 +1,7 @@
+# Modified by the Gradus project, 2026.
 """User-declared per-model capabilities layered over the static tables."""
 
 from __future__ import annotations
-
-import pytest
 
 from deeptutor.services.llm.capabilities import (
     catalog_capability_override,
@@ -13,13 +12,6 @@ from deeptutor.services.llm.capabilities import (
     supports_tools,
     supports_vision,
 )
-
-
-@pytest.fixture(autouse=True)
-def _clear_overrides():
-    set_catalog_capability_overrides([])
-    yield
-    set_catalog_capability_overrides([])
 
 
 def test_declared_capability_wins_over_static_tables() -> None:

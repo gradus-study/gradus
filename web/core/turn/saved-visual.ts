@@ -60,7 +60,7 @@ function record(value: unknown): Record<string, unknown> {
 function serializePayload(value: unknown): string {
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(value, null, 2) ?? "";
   } catch {
     return String(value ?? "");
   }

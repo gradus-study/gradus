@@ -350,7 +350,8 @@ async def test_a_file_opens_only_while_its_conversation_exists(files_api: Any) -
     await files_api.put("lesson-1")
     assert files_api.statuses("lesson-1") == (200, 200)
 
-    await files_api.store.soft_delete_session("lesson-1")
+    with files_api.store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='lesson-1'")
     assert files_api.statuses("lesson-1") == (404, 404)
     await files_api.store.restore_session("lesson-1")
     assert files_api.statuses("lesson-1") == (200, 200)
@@ -426,7 +427,8 @@ async def test_a_deleted_conversation_neither_parses_nor_saves_its_files(
 
     # A file that was read completely has nothing to retry.
     assert statuses() == (200, 409, 200)
-    await files_api.store.soft_delete_session("lesson-1")
+    with files_api.store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='lesson-1'")
     assert statuses() == (404, 404, 404)
     await files_api.store.restore_session("lesson-1")
     assert statuses() == (200, 409, 200)

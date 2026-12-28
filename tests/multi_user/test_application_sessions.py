@@ -74,7 +74,7 @@ def _db():
 
 
 def test_identity_only_issue_verify_and_current_account(account):
-    token = auth.create_token("untrusted-name", "admin", account.id)
+    token = auth.issue_session(account.id)
     claims = _claims(token)
     assert set(claims) == {"sub", "iss", "aud", "iat", "exp", "jti"}
     assert (claims["sub"], claims["iss"], claims["aud"]) == (account.id, "gradus", "gradus-app")

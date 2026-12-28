@@ -184,7 +184,7 @@ async def test_a_late_answer_cannot_undo_a_finished_parse(world, state):
                 first["request_id"], billing_context=attachments._scope("s", "d")
             )
         ).state != "parsed":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     arrived, release = asyncio.Event(), asyncio.Event()
 
     async def slow_get(*_args, **_kwargs):
@@ -212,7 +212,7 @@ async def test_a_result_after_the_wait_limit_drops_only_its_own_products(world, 
     submitting = asyncio.create_task(submit(content))
     await asyncio.to_thread(started.wait, 20)
     monkeypatch.setenv("DEEPTUTOR_ATTACHMENT_PARSE_MAX_WAIT_S", "0")
-    now = time.time()
+    now = 1_800_000_000.0
     monkeypatch.setattr(attachments.time, "time", lambda: now + 3600)
     assert (await refresh_attachment_parse("s", "d"))["state"] == "failed"
     gate.set()
@@ -229,7 +229,7 @@ async def test_a_submission_lost_with_its_process_becomes_retryable(world, monke
     submitting = asyncio.create_task(submit(content))
     await asyncio.to_thread(started.wait, 20)
     assert (await refresh_attachment_parse("s", "d"))["state"] == "pending"
-    now = time.time()
+    now = 1_800_000_000.0
     monkeypatch.setattr(attachments.time, "time", lambda: now + 3600)
     lost = await refresh_attachment_parse("s", "d")
     assert lost["state"] == "failed" and lost["failure"]["retryable"]
@@ -267,7 +267,7 @@ async def test_a_scan_parsed_again_long_after_cleanup_gets_a_new_wait_limit(worl
                         **first,
                         "request_id": "reparse-1",
                         "needs_reparse": True,
-                        "started_at": time.time() - 10 * 86400,
+                        "started_at": 1_800_000_000.0 - 10 * 86400,
                     }
                 ),
             ),
@@ -275,7 +275,7 @@ async def test_a_scan_parsed_again_long_after_cleanup_gets_a_new_wait_limit(worl
     status = await submit(content)
     async with asyncio.timeout(15):
         while status["state"] in {"pending", "parsing"}:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
             status = await refresh_attachment_parse("s", "d")
     assert status["state"] == "parsed", status["failure"]
 

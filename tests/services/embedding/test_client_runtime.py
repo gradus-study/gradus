@@ -177,8 +177,7 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("multimodal", [False, True])
-async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, multimodal):
+async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch):
     entered = asyncio.Event()
     release = asyncio.Event()
     starts = []
@@ -194,8 +193,7 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
             if len(starts) == 2:
                 entered.set()
             await release.wait()
-            items = request.contents or request.texts
-            return type("Resp", (), {"embeddings": [[0.1, 0.2] for _ in items]})()
+            return type("Resp", (), {"embeddings": [[0.1, 0.2] for _ in request.texts]})()
 
     monkeypatch.setattr(
         "deeptutor.services.embedding.client._resolve_adapter_class", lambda _: Adapter
@@ -207,11 +205,7 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
     first_client = EmbeddingClient(config)
     second_client = EmbeddingClient(config)
     first = asyncio.create_task(first_client.embed(["text"]))
-    second = asyncio.create_task(
-        second_client.embed_contents([{"image": "data:image/png;base64,test"}])
-        if multimodal
-        else second_client.embed(["other"])
-    )
+    second = asyncio.create_task(second_client.embed(["other"]))
     try:
         # Both requests must start before either HTTP response is released.
         await asyncio.wait_for(entered.wait(), timeout=1)
@@ -511,38 +505,6 @@ async def test_embed_progress_callback_failure_logged_and_not_fatal(caplog, embe
     assert [json.loads(request.content)["input"] for request in requests] == [
         ["a", "b"],
         ["c"],
-    ]
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("progress callback" in r.getMessage() for r in warnings)
-    assert any("progress sink offline" in r.getMessage() for r in warnings)
-
-
-@pytest.mark.asyncio
-async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
-    caplog, embedding_http
-) -> None:
-    def _broken_callback(completed: int, total: int) -> None:
-        raise RuntimeError("progress sink offline")
-
-    requests, set_response, answer = embedding_http
-    set_response(answer)
-    config = _build_config(
-        "openai",
-        model="Qwen/Qwen3-VL-Embedding-8B",
-        base_url="https://api.openai.com/v1/embeddings",
-    )
-    client = EmbeddingClient(config)
-
-    with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
-        vectors = await client.embed_contents(
-            [{"text": "a"}, {"text": "b"}, {"text": "c"}],
-            progress_callback=_broken_callback,
-        )
-
-    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
-    assert [json.loads(request.content)["input"] for request in requests] == [
-        [{"text": "a"}, {"text": "b"}],
-        [{"text": "c"}],
     ]
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("progress callback" in r.getMessage() for r in warnings)

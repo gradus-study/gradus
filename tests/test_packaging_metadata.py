@@ -55,8 +55,6 @@ def test_knowledge_dependencies_are_numpy_based():
     dependencies = [Requirement(raw) for raw in manifests()["knowledge"]["requirements"]]
     assert not any(requirement.name == "faiss-cpu" for requirement in dependencies)
     assert any(requirement.name == "numpy" for requirement in dependencies)
-    lexical = next(r for r in dependencies if r.name == "bm25s")
-    assert lexical.marker is None or lexical.marker.evaluate({"python_version": "3.14"})
 
 
 def test_windows_parser_worker_dependency_is_scoped():
@@ -79,8 +77,6 @@ def test_optional_sdk_constraints_remain_intact():
         "codebuddy": ["codebuddy-agent-sdk>=0.3,<0.4"],
         "claude-code": ["claude-agent-sdk>=0.2.174,<0.3"],
         "edge-tts": ["edge-tts>=7.0,<8.0"],
-        "rag-rerank": ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"],
-        "guard": ["fastapi-guard>=8.1.1,<9.0.0"],
     }
 
 

@@ -319,7 +319,7 @@ async def test_a_model_that_is_not_granted_starts_nothing(student: Student) -> N
     sid = (await student.runtime.send())["session_id"]
     before = student.runtime.saved()
     upload("notes", "notes.txt", "text/plain", b"abc")
-    with pytest.raises(RuntimeError, match="denied"):
+    with pytest.raises(RuntimeError, match="model"):
         await student.runtime.send(
             session_id=sid,
             llm_selection=OTHER_MODEL,
@@ -328,6 +328,35 @@ async def test_a_model_that_is_not_granted_starts_nothing(student: Student) -> N
     assert student.runtime.saved() == before
     assert (await student.runtime.preferences(sid))["llm_selection"] == MODEL
     assert UnsentUploads.of_account().get(upload_id("notes")) is not None
+
+
+async def test_a_rejected_first_message_does_not_leave_a_conversation(student: Student) -> None:
+    with pytest.raises(RuntimeError, match="model"):
+        await student.runtime.send(llm_selection=OTHER_MODEL)
+    assert await student.runtime.store.list_sessions() == []
+
+
+async def test_a_rejected_message_keeps_its_existing_conversation_and_messages(
+    student: Student,
+) -> None:
+    sid = (await student.runtime.send())["session_id"]
+    before = await student.runtime.store.get_messages(sid)
+    with pytest.raises(RuntimeError, match="model"):
+        await student.runtime.send(session_id=sid, llm_selection=OTHER_MODEL)
+    assert await student.runtime.store.get_session(sid) is not None
+    assert await student.runtime.store.get_messages(sid) == before
+
+
+async def test_a_cleanup_failure_does_not_hide_the_model_rejection(
+    student: Student, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def cannot_read_messages(_session_id: str) -> list[dict[str, Any]]:
+        raise RuntimeError("synthetic storage outage")
+
+    monkeypatch.setattr(student.runtime.store, "get_messages", cannot_read_messages)
+    with pytest.raises(RuntimeError, match="model"):
+        await student.runtime.send(llm_selection=OTHER_MODEL)
+    assert "could not remove the empty conversation created for a rejected send" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -481,7 +510,7 @@ async def test_a_side_conversation_works_in_the_workspace_of_its_parent(
     [
         ("itself", "cannot parent itself"),
         ("its own side conversation", "parent cycle"),
-        ("missing", "^gone$"),
+        ("missing", "parent conversation.*could not be found"),
     ],
 )
 async def test_a_side_conversation_needs_a_parent_above_it(
@@ -495,6 +524,25 @@ async def test_a_side_conversation_needs_a_parent_above_it(
         await runtime.send(session_id=sid, **about(named))
     assert runtime.saved() == before
     assert await runtime.preferences(sid) == preferences
+
+
+async def test_a_side_conversation_with_a_deleted_parent_shows_a_chinese_message(
+    runtime: RecordingRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_turn_response_language",
+        lambda: "zh",
+    )
+    sid = (await runtime.send())["session_id"]
+
+    with pytest.raises(RuntimeError) as raised:
+        await runtime.send(
+            language="zh",
+            **about("deleted-parent"),
+        )
+
+    assert str(raised.value) == "找不到旁支对话的父对话，请刷新后重试。"
+    assert "deleted-parent" not in str(raised.value)
 
 
 async def test_a_passage_that_its_message_does_not_contain_starts_nothing(

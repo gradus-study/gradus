@@ -47,10 +47,6 @@ def _parse_iso(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _hash_pairing_code(code: str) -> str:
-    return hashlib.sha256(code.encode("utf-8")).hexdigest()
-
-
 def _hash_session_nonce(nonce: str) -> str:
     return hashlib.sha256(nonce.encode("utf-8")).hexdigest()
 
@@ -186,22 +182,6 @@ def _is_usable(record: dict[str, Any], now: datetime) -> bool:
     elapsed = (now - last_heartbeat).total_seconds()
     return 0 <= elapsed <= HEARTBEAT_TIMEOUT_SECONDS
 
-
-def _charge_previous_lease(record: dict[str, Any], now: datetime) -> None:
-    """Account for an active lease before a same-day re-login rotates it."""
-    usage_day, used_seconds = _usage_for(record, now)
-    last_heartbeat = _parse_iso(record["last_heartbeat_at"])
-    elapsed = 0
-    if last_heartbeat is not None and last_heartbeat.date() == now.date():
-        elapsed = min(
-            max(int((now - last_heartbeat).total_seconds()), 0),
-            HEARTBEAT_TIMEOUT_SECONDS,
-        )
-    record["usage_day"] = usage_day
-    record["used_seconds"] = min(
-        used_seconds + elapsed,
-        record["daily_limit_minutes"] * 60,
-    )
 
 
 

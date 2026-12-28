@@ -135,7 +135,7 @@ async def test_what_is_cleared_for_a_resend_is_not_taken_from_the_saved_question
     open_chat,
 ) -> None:
     get_persona_service().create("socratic", "Asks", "Answer every question with a question.")
-    interface_settings.replace_ui_settings({"response_language": "fr"})
+    interface_settings.update_ui_settings({"response_language": "fr"})
     tutor = RecordingTutor()
     chat = open_chat(tutor=tutor, capability="lesson")
     turn = await chat.ask(

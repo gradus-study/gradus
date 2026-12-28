@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Internal retrieval evidence never enters replayable public stream events."""
 
 import asyncio
@@ -62,7 +63,7 @@ async def test_public_projection_preserves_private_model_evidence_and_replay(tmp
     store = SQLiteSessionStore(tmp_path / "synthetic-source-replay.db")
     session = await store.create_session("Synthetic source replay")
     turn = await store.begin_turn(session["session_id"], "mastery_path")
-    await store.append_turn_events(turn["id"], events)
+    await store.append_events(turn["id"], events)
     reopened = SQLiteSessionStore(store.db_path)
     replay = await reopened.get_turn_events(turn["id"])
     assert "SECRET" not in json.dumps(replay)

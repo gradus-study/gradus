@@ -33,12 +33,6 @@ class CourseRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
-    def course_for_native_path(self, path_id: str, user_id: str) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT * FROM tm_courses WHERE path_id=? AND user_id IN ('',?) AND status='active'",
-            (path_id, user_id),
-        ).fetchone()
-
     def delete_session_bindings(self, session_id: str) -> None:
         self._connection.execute(
             "DELETE FROM tm_session_courses WHERE session_id = ?", (session_id,)
@@ -561,11 +555,6 @@ class CourseRepository:
             parameters,
         )
 
-    def course_commit_turn_update_session_courses(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "UPDATE tm_session_courses SET origin_turn_id = ? WHERE binding_id = ?", parameters
-        )
-
     def course_has_dismissed_shift_select_course_proposals(
         self, parameters: Any = ()
     ) -> sqlite3.Cursor:
@@ -599,16 +588,6 @@ class CourseRepository:
     def course_confirm_path_select_courses_2(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute("SELECT * FROM tm_courses WHERE course_id = ?", parameters)
 
-    def course_commit_turn_update_course_proposals(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                            UPDATE tm_course_proposals
-                            SET turn_id = ?, payload_json = json_set(payload_json, '$.turn_id', ?)
-                            WHERE proposal_id = ?
-                            """,
-            parameters,
-        )
-
     def course_books_for_turn_select_courses(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute("SELECT * FROM tm_courses WHERE course_id = ?", parameters)
 
@@ -639,23 +618,8 @@ class CourseRepository:
     def course_session_view_select_courses(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute("SELECT * FROM tm_courses WHERE course_id = ?", parameters)
 
-    def course_commit_turn_select_course_proposals(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                        SELECT * FROM tm_course_proposals
-                        WHERE binding_id = ? AND turn_id = ? AND kind != 'shift'
-                        ORDER BY created_at
-                        """,
-            parameters,
-        )
-
     def course_create_course_select_courses_2(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute("SELECT 1 FROM tm_courses WHERE path_id = ?", parameters)
-
-    def course_commit_turn_select_course_proposals_2(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT * FROM tm_course_proposals WHERE proposal_id = ?", parameters
-        )
 
     def teaching_events_select_deleted_sessions(
         self, source: Any, where: Any, parameters: Any = ()

@@ -128,7 +128,7 @@ def tables_naming(folder: Path, text: str) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_conversation_is_named_only_by_results_and_marks(
+async def test_a_deleted_conversation_keeps_results_and_marks_but_deletes_evidence(
     pages, recognition, tmp_path
 ):
     course = await Course.create(pages, "Signals", ["first", "quizzed"])
@@ -153,18 +153,12 @@ async def test_a_deleted_conversation_is_named_only_by_results_and_marks(
         "mastery_paths",
         "mastery_interactions",
         "mastery_events",
-        "mastery_learning_evidence",
         "tm_events",
     }
     assert tables_naming(tmp_path, conversation.id) == marks | results
     assert [path for path in tmp_path.rglob("*") if conversation.id in path.name] == []
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The events of the learning records keep the words of a deleted conversation.",
-)
 @pytest.mark.asyncio
 async def test_no_words_of_a_deleted_conversation_are_kept(pages, tmp_path):
     course = await Course.create(pages, "Signals", ["first"])
@@ -203,16 +197,16 @@ async def test_a_practised_question_stays_in_the_question_bank(pages):
     ]
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="Only a purge drops the links of a conversation, and no page starts one: "
-    "the task keeps a link that opens nothing.",
-)
 @pytest.mark.asyncio
-async def test_a_task_does_not_link_to_a_deleted_conversation(pages):
+async def test_deleting_a_conversation_removes_task_link_and_loaded_tools(pages):
+    from deeptutor.services.mcp.session_state import load_loaded_tools, record_loaded_tools
+
     course = await Course.create(pages, "Signals", ["first"])
     deleted, other = await course.conversation(), await course.conversation()
+    record_loaded_tools(deleted, {"search_web"})
+    record_loaded_tools(other, {"search_web"})
+    assert load_loaded_tools(deleted) == {"search_web"}
+    assert load_loaded_tools(other) == {"search_web"}
     board = await pages.ok("POST", "/task-board/cards", json={"title": "Revise"})
     task = {"task_ids": [board["cards"][0]["id"]]}
     for session_id in (deleted, other):
@@ -222,3 +216,5 @@ async def test_a_task_does_not_link_to_a_deleted_conversation(pages):
 
     links = (await pages.ok("GET", "/task-board"))["session_links"]
     assert [link["session_id"] for link in links] == [other]
+    assert load_loaded_tools(deleted) == set()
+    assert load_loaded_tools(other) == {"search_web"}

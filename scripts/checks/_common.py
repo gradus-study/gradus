@@ -18,13 +18,31 @@ def git(repo: Path, *args: str) -> str:
 CONTRACTS = "contracts/"
 
 
-def default_base_ref() -> str:
+def default_base_ref() -> str | None:
     """Name the branch a change is judged against.
 
     In a pull request that is its target branch, which GitHub Actions names in GITHUB_BASE_REF.
-    Elsewhere it is the remote's default branch.
+    On a push or manually dispatched run, compare against the pushed commit's parent when
+    GitHub provides one.  Elsewhere it is the remote's default branch.
     """
+    if os.environ.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}:
+        before = os.environ.get("GITHUB_EVENT_BEFORE", "").strip()
+        if not before or set(before) == {"0"}:
+            return None
+        return before
     return f"origin/{os.environ.get('GITHUB_BASE_REF') or 'HEAD'}"
+
+
+def incremental_base(repo: Path, base_ref: str | None) -> tuple[str | None, str | None]:
+    """Resolve an incremental base, allowing push events without usable history to skip."""
+    if base_ref is None:
+        return None, "push event has no previous commit"
+    try:
+        return merge_base(repo, base_ref), None
+    except ValueError:
+        if os.environ.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}:
+            return None, f"push baseline {base_ref} is not present in the checkout"
+        raise
 
 
 def merge_base(repo: Path, base_ref: str) -> str:

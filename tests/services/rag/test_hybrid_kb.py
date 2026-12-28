@@ -221,9 +221,17 @@ async def test_retry_exhaustion_sanitized(monkeypatch, status, attempts):
     assert calls == attempts and client.admitted == 0
 
 
-def test_retry_after_http_date_and_invalid():
-    date = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=10), usegmt=True)
-    assert retry_after(httpx.Response(429, headers={"Retry-After": date})) >= 8
+def test_retry_after_http_date_and_invalid(monkeypatch):
+    fixed_now = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz is not None else fixed_now.replace(tzinfo=None)
+
+    monkeypatch.setattr("deeptutor.services.rag.hybrid.client.datetime", FrozenDateTime)
+    date = format_datetime(fixed_now + timedelta(seconds=10), usegmt=True)
+    assert retry_after(httpx.Response(429, headers={"Retry-After": date})) == pytest.approx(10)
     for raw in ("junk", "-2", "nan"):
         assert retry_after(httpx.Response(429, headers={"Retry-After": raw})) == 0
 

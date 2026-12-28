@@ -39,6 +39,11 @@ def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
 def _clear_runtime_env(monkeypatch) -> None:
     for key in RUNTIME_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
@@ -91,7 +96,6 @@ def test_unsupported_integrations_are_ignored_with_one_warning(tmp_path, caplog)
     assert first["turn_coordination"]["backend"] == "memory"
     assert service.load_integrations() == first
     assert _read_json(path) == first
-    service.save_integrations(legacy)
     warnings = [record for record in caplog.records if record.levelname == "WARNING"]
     assert len(warnings) == 1
     assert warnings[0].message == (
@@ -144,8 +148,6 @@ def test_runtime_process_env_is_explicit_override(tmp_path: Path) -> None:
         },
     )
     service.save_system({"backend_port": 8001, "frontend_port": 3782})
-    service.save_auth({"enabled": False, "username": "admin"})
-    service.save_integrations({"turn_coordination": {"backend": "memory"}})
 
     assert service.load_system()["backend_port"] == 9100
     assert service.load_system()["disable_ssl_verify"] is True
@@ -165,7 +167,7 @@ def test_render_environment_uses_json_backed_runtime_names(monkeypatch, tmp_path
             "disable_ssl_verify": True,
         }
     )
-    service.save_auth({"enabled": True, "username": "admin", "token_expire_hours": 12})
+    _write_json(service.path_for("auth"), {"token_expire_hours": 12})
 
     env = service.render_environment()
 
@@ -247,14 +249,12 @@ def test_exported_environment_does_not_become_runtime_override(monkeypatch, tmp_
 
     service = RuntimeSettingsService(tmp_path / "settings")
     service.save_system({"backend_port": 8010})
-    service.save_auth({"enabled": False})
 
     service.export_environment(overwrite=True)
     assert service.load_system()["backend_port"] == 8010
     assert "enabled" not in service.load_auth()
 
     service.save_system({"backend_port": 8020})
-    service.save_auth({"enabled": True})
 
     assert service.load_system()["backend_port"] == 8020
     assert "enabled" not in service.load_auth()
@@ -417,6 +417,31 @@ def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
     assert not service.path_for("mineru").exists()
 
 
+@pytest.mark.parametrize(
+    "selection",
+    [None, {"profile_id": "pictures", "model_id": "vision"}, {"profile_id": "old"}, "old"],
+)
+def test_document_parsing_load_ignores_retired_model_selection(tmp_path: Path, selection) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    saved = service.save_document_parsing({"engine": "text_only"})
+    path = service.path_for("document_parsing")
+    path.write_text(json.dumps({**saved, "image_description_model": selection}), encoding="utf-8")
+
+    assert service.load_document_parsing(include_process_overrides=False) == saved
+    assert json.loads(path.read_text(encoding="utf-8")) == saved
+    assert service.load_document_parsing(include_process_overrides=False) == saved
+
+
+def test_document_parsing_load_drops_retired_image_caption_setting(tmp_path: Path) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    saved = service.save_document_parsing({"engine": "text_only"})
+    path = service.path_for("document_parsing")
+    path.write_text(json.dumps({**saved, "image_caption": True}), encoding="utf-8")
+
+    assert service.load_document_parsing(include_process_overrides=False) == saved
+    assert json.loads(path.read_text(encoding="utf-8")) == saved
+
+
 def test_document_parsing_fresh_default_engine_is_text_only(tmp_path: Path) -> None:
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
     full = service.load_document_parsing(include_process_overrides=False)
@@ -434,7 +459,6 @@ def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:
         },
     )
     service.save_system({"backend_port": 8001})
-    service.save_auth({"enabled": False})
 
     assert service.load_system()["backend_port"] == 8001
     assert "enabled" not in service.load_auth()
@@ -459,14 +483,11 @@ def test_a_saved_setting_takes_effect_while_the_launcher_managed_backend_runs(
     rendered = launcher.export_environment(overwrite=True)
 
     # What the launcher hands its children: the rendered settings, plus the port
-    # it resolved after a conflict, plus the list of keys that really did come
-    # out of the files.
+    # it resolved after a conflict.
     child_env = {**rendered, "BACKEND_PORT": "8100"}
     child_env[SETTINGS_DERIVED_ENV_KEYS] = ",".join(
         sorted(
-            key
-            for key in launcher.settings_derived_keys()
-            if child_env.get(key) == rendered.get(key)
+            key for key, value in rendered.items() if child_env.get(key) == value
         )
     )
     backend = RuntimeSettingsService(tmp_path / "settings", process_env=child_env)
@@ -492,31 +513,17 @@ def test_operator_env_still_outranks_the_file_in_a_launcher_child(
     launcher = RuntimeSettingsService(tmp_path / "settings", process_env=operator_env)
     launcher.save_system({"disable_ssl_verify": True})
 
-    launcher.export_environment(overwrite=True)
-    assert "DISABLE_SSL_VERIFY" not in launcher.settings_derived_keys()
+    rendered = launcher.export_environment(overwrite=True)
+    derived_keys = {key for key in rendered if key not in operator_env}
 
     backend = RuntimeSettingsService(
         tmp_path / "settings",
         process_env={
             **operator_env,
-            SETTINGS_DERIVED_ENV_KEYS: ",".join(sorted(launcher.settings_derived_keys())),
+            SETTINGS_DERIVED_ENV_KEYS: ",".join(sorted(derived_keys)),
         },
     )
     assert backend.load_system()["disable_ssl_verify"] is False
-
-
-def test_auth_private_login_hosts_process_env_override(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(
-        tmp_path / "settings",
-        process_env={"AUTH_PRIVATE_LOGIN_HOSTS": "Private.Example;tailnet.example:8443"},
-    )
-    service.save_auth({"private_login_hosts": ["unused.example"]})
-
-    assert service.load_auth()["private_login_hosts"] == [
-        "private.example",
-        "tailnet.example:8443",
-    ]
-    assert _read_json(service.path_for("auth"))["private_login_hosts"] == ["unused.example"]
 
 
 def test_chat_attachment_limits_defaults_and_clamping(tmp_path: Path) -> None:

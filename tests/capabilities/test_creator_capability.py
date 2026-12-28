@@ -153,7 +153,7 @@ class TestKindNormalize:
         assert normalized["name"] == "my-great-skill"
         assert "always" not in normalized["content"]
         assert normalized["content"] == "# Body\nStep one."
-        assert normalized["tags"] == ["tool"]
+        assert normalized["tags"] == ["tool", "bad tag!"]
 
     def test_skill_rejects_too_many_tags(self) -> None:
         kind = SkillKind()

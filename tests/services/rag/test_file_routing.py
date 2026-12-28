@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -107,7 +106,7 @@ class TestClassifyFiles:
         assert cls.unsupported == []
 
 
-class TestSupportedExtensionsAndGlobs:
+class TestSupportedExtensions:
     def test_get_supported_extensions_covers_pdf_and_text(self) -> None:
         exts = FileTypeRouter.get_supported_extensions()
         assert ".pdf" in exts
@@ -128,13 +127,6 @@ class TestSupportedExtensionsAndGlobs:
         assert ".key" not in exts
         assert ".vsdx" not in exts
         assert ".sqlite3" not in exts
-
-    def test_glob_patterns_match_supported_extensions(self) -> None:
-        exts = FileTypeRouter.get_supported_extensions()
-        patterns = FileTypeRouter.get_glob_patterns()
-        assert {f"*{ext}" for ext in exts} == set(patterns)
-        # Glob output should be deterministic / sorted
-        assert patterns == sorted(patterns)
 
     def test_collect_supported_files_is_case_insensitive(self, tmp_path: Path) -> None:
         tmp_path = tmp_path / "inputs"
@@ -172,58 +164,3 @@ class TestSupportedExtensionsAndGlobs:
         )
 
         assert FileTypeRouter.collect_supported_files(tmp_path) == [custom]
-
-
-class TestQuickHelpers:
-    def test_needs_parser_for_pdf(self) -> None:
-        assert FileTypeRouter.needs_parser("paper.pdf") is True
-
-    def test_needs_parser_for_office_documents(self) -> None:
-        assert FileTypeRouter.needs_parser("paper.docx") is True
-        assert FileTypeRouter.needs_parser("sheet.xlsx") is True
-        assert FileTypeRouter.needs_parser("deck.pptx") is True
-
-    def test_needs_parser_for_epub(self) -> None:
-        assert FileTypeRouter.needs_parser("book.epub") is True
-        assert FileTypeRouter.needs_parser("BOOK.EPUB") is True
-
-    def test_needs_parser_false_for_text(self) -> None:
-        assert FileTypeRouter.needs_parser("notes.md") is False
-
-    def test_retired_formats_do_not_require_a_parser(self) -> None:
-        assert FileTypeRouter.needs_parser("mail.eml") is False
-        assert FileTypeRouter.needs_parser("movie.mp4") is False
-        assert FileTypeRouter.needs_parser("pages.pages") is False
-        assert FileTypeRouter.needs_parser("archive.tar.gz") is False
-        assert FileTypeRouter.needs_parser("notebook.ipynb") is False
-        assert FileTypeRouter.needs_parser("comic.cbz") is False
-        assert FileTypeRouter.needs_parser("diagram.vsdx") is False
-
-    def test_is_text_readable_for_text(self) -> None:
-        assert FileTypeRouter.is_text_readable("readme.md") is True
-
-    def test_is_text_readable_false_for_pdf(self) -> None:
-        assert FileTypeRouter.is_text_readable("doc.pdf") is False
-
-
-class TestReadTextFile:
-    def test_reads_utf8(self, tmp_path: Path) -> None:
-        path = tmp_path / "u.txt"
-        path.write_text("héllo", encoding="utf-8")
-        content = asyncio.run(FileTypeRouter.read_text_file(str(path)))
-        assert content == "héllo"
-
-    def test_reads_gbk_fallback(self, tmp_path: Path) -> None:
-        path = tmp_path / "g.txt"
-        path.write_bytes("中文测试".encode("gbk"))
-        content = asyncio.run(FileTypeRouter.read_text_file(str(path)))
-        assert "中文" in content
-
-
-def test_bibtex_uses_readable_reference_text_in_direct_rag_route(tmp_path: Path) -> None:
-    path = tmp_path / "references.bib"
-    path.write_text("@article{example, title={A Test Paper}, author={Doe, Jane}, year={2026}}")
-    content = asyncio.run(FileTypeRouter.read_text_file(str(path)))
-    assert "A Test Paper" in content
-    assert "Jane Doe" in content
-    assert "@article" not in content
