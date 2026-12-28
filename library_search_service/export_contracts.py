@@ -451,9 +451,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 "versions": [
                     {
                         "source_digest": "digest-synthetic-v1",
-                        "engine": "synthetic-ocr",
-                        "parser_signature": "parser-synthetic",
-                        "current": True,
+                        "passage_count": 12,
                     }
                 ],
             }

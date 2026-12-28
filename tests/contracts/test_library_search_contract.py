@@ -124,21 +124,20 @@ def test_read_request_does_not_accept_a_filesystem_path() -> None:
     assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
 
 
-def test_document_inventory_keeps_all_source_versions_and_parse_identity() -> None:
+def test_document_inventory_lists_source_versions_without_parse_identity() -> None:
     body = example("lib.read.v1", "response.documents.json")
     body["documents"][0]["versions"].append(
-        {
-            "source_digest": "digest-synthetic-v0",
-            "engine": "synthetic-ocr",
-            "parser_signature": "parser-synthetic-old",
-            "current": False,
-        }
+        {"source_digest": "digest-synthetic-v0", "passage_count": 3}
     )
     assert errors(CONTRACTS / "lib.read.v1.json", "response", body) == []
     assert {version["source_digest"] for version in body["documents"][0]["versions"]} == {
         "digest-synthetic-v0",
         "digest-synthetic-v1",
     }
+    for field, value in (("parser_signature", "parser-synthetic"), ("current", True)):
+        stale = example("lib.read.v1", "response.documents.json")
+        stale["documents"][0]["versions"][0][field] = value
+        assert errors(CONTRACTS / "lib.read.v1.json", "response", stale), field
 
 
 def test_document_passages_expose_server_side_exercise_filters() -> None:
