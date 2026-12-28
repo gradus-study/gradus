@@ -13,6 +13,7 @@ function runAudit(
   en: Record<string, string>,
   zh = en,
   partial: { ja?: Record<string, string> } = {},
+  contextSource = "",
 ) {
   const root = mkdtempSync(path.join(tmpdir(), "deeptutor-i18n-"));
   try {
@@ -36,6 +37,10 @@ function runAudit(
     }
     mkdirSync(path.join(root, "hooks"));
     writeFileSync(path.join(root, "hooks", "sample.ts"), source);
+    if (contextSource) {
+      mkdirSync(path.join(root, "context"));
+      writeFileSync(path.join(root, "context", "sample.tsx"), contextSource);
+    }
     return spawnSync(process.execPath, [audit, "--show-missing"], { cwd: root, encoding: "utf8" });
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -47,6 +52,15 @@ it("fails for keys absent from both locales, including .ts and conditional calls
   expect(result.status).toBe(1);
   expect(result.stdout).toContain('"Disabled"');
   expect(result.stdout).toContain('"Missing"');
+});
+
+it("audits UI literals and translation keys under context/", () => {
+  const result = runAudit("", {}, {}, {}, '<button title="Open context">{t("Context key")}</button>');
+
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("Context key");
+  expect(result.stdout).toContain("Open context");
+  expect(result.stderr).toContain("1 t() literals lack a locale entry");
 });
 
 it("decodes escaped and multiline keys and ignores comments and string contents", () => {

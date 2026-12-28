@@ -312,6 +312,7 @@
   "Link Folder": "フォルダーをリンク",
   "Folder Path": "フォルダーのパス",
   "Failed to link folder": "フォルダーをリンクできませんでした",
+  "Failed to link this follow-up chat to its notebook entry.": "このフォローアップチャットを対応するノートに関連付けられませんでした。",
   "Type": "種類",
   "Parameters": "パラメーター",
   "Answer:": "答え:",
