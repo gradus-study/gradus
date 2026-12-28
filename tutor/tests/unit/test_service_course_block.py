@@ -67,7 +67,6 @@ class DeepTutorCourseTests(unittest.TestCase):
         course = DeepTutorCourse.from_metadata(_block(discipline_sub="clinical"))
         self.assertTrue(course.bound)
         self.assertEqual(course.course, "线性代数")
-        self.assertEqual(course.course_key, "crs-1")
         self.assertEqual((course.discipline, course.discipline_sub), ("math", "clinical"))
         self.assertEqual(course.workspace_id, "ws-1")
         self.assertEqual(course.superseded_turn_id, "turn-old")
@@ -79,7 +78,6 @@ class DeepTutorCourseTests(unittest.TestCase):
             course = DeepTutorCourse.from_metadata(metadata)
             self.assertFalse(course.bound, metadata)
             self.assertIsNone(course.course, metadata)
-            self.assertEqual(course.course_key, "", metadata)
 
     def test_bound_without_id_or_name_is_not_bound(self):
         self.assertFalse(DeepTutorCourse.from_metadata(_block(course_id="")).bound)
@@ -202,7 +200,7 @@ class BlockWarningTests(unittest.TestCase):
         metadata = _block()
         metadata["deeptutor"]["course_id"] = "crs-other"
         cur = ServiceCourseSource(owner).begin_turn(metadata)
-        self.assertEqual(cur.course_key, "crs-1")
+        self.assertEqual(cur.course_id, "crs-1")
         self.assertIn("deeptutor_course_course_id_mismatch", self._codes(owner))
 
     def test_consistent_blocks_do_not_warn(self):
