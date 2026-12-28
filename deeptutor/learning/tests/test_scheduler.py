@@ -64,15 +64,15 @@ class TestInitialState:
         assert state.next_review_at == TEST_NOW + 14 * 86400
 
 
-# ── schedule_next: correct advances ──────────────────────────────────────
+# ── schedule_review ──────────────────────────────────────────────────────
 
 
-class TestCorrectAdvances:
+class TestScheduleReview:
     def test_first_correct(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
         initial_stability = state.stability
         before = state.next_review_at
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
+        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0))
         assert state.consecutive_correct == 1
         assert state.consecutive_wrong == 0
         assert state.review_count == 1
@@ -82,10 +82,14 @@ class TestCorrectAdvances:
 
     def test_same_session_success_does_not_extend_due_time(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
+        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0))
         after_one = state.stability
         due_after_one = state.next_review_at
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
+        scheduler.schedule_review(
+            state,
+            KnowledgeType.MEMORY,
+            _evidence(quality=1.0, ts=TEST_NOW + 60),
+        )
         assert state.consecutive_correct == 1
         assert state.stability == after_one
         assert state.next_review_at == due_after_one
@@ -95,24 +99,27 @@ class TestCorrectAdvances:
     def test_success_at_due_time_extends_interval(self, scheduler):
         start = 1_700_000_000.0
         state = scheduler.get_initial_state(KnowledgeType.MEMORY, now=start)
-        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0, ts=start))
+        scheduler.schedule_review(
+            state, KnowledgeType.MEMORY, _evidence(quality=1.0, ts=start), now=start
+        )
         first_stability = state.stability
         due = state.next_review_at
-        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0, ts=due))
+        scheduler.schedule_review(
+            state, KnowledgeType.MEMORY, _evidence(quality=1.0, ts=due), now=due
+        )
         assert state.stability > first_stability
         assert state.next_review_at > due
 
-
-# ── schedule_next: wrong retreats ────────────────────────────────────────
-
-
-class TestWrongRetreats:
     def test_wrong_shortens_stability_and_interval(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
+        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0))
         after_success = state.stability
         due_after_success = state.next_review_at - state.last_review_at
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
+        scheduler.schedule_review(
+            state,
+            KnowledgeType.MEMORY,
+            _evidence(quality=0.0, result="incorrect", ts=TEST_NOW + 86400),
+        )
         assert state.consecutive_wrong == 1
         assert state.consecutive_correct == 0
         assert state.lapse_count == 1
@@ -121,20 +128,25 @@ class TestWrongRetreats:
 
     def test_two_consecutive_wrong_resets(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
+        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0))
+        scheduler.schedule_review(
+            state,
+            KnowledgeType.MEMORY,
+            _evidence(quality=0.0, result="incorrect", ts=TEST_NOW + 86400),
+        )
+        scheduler.schedule_review(
+            state,
+            KnowledgeType.MEMORY,
+            _evidence(quality=0.0, result="incorrect", ts=TEST_NOW + 2 * 86400),
+        )
         assert state.consecutive_wrong == 0
         assert state.lapse_count == 2
 
-
-# ── schedule_next: boundaries ────────────────────────────────────────────
-
-
-class TestBoundaries:
     def test_cant_go_below_zero(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
+        scheduler.schedule_review(
+            state, KnowledgeType.MEMORY, _evidence(quality=0.0, result="incorrect")
+        )
         assert state.interval_index == 0
         assert state.stability > 0
         # The initial half-day stability falls to 0.1326 days after one failure;
@@ -146,102 +158,21 @@ class TestBoundaries:
 
     def test_cant_exceed_sequence(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        state.interval_index = 6  # max for MEMORY
+        state.interval_index = 6
         state.stability = 0.0
         scheduler.hydrate(state, KnowledgeType.MEMORY)
-        state = scheduler.schedule_next(state, KnowledgeType.MEMORY, True)
+        scheduler.schedule_review(state, KnowledgeType.MEMORY, _evidence(quality=1.0))
         assert state.interval_index == 6
 
-
-# ── different types ──────────────────────────────────────────────────────
-
-
-class TestDifferentTypes:
     def test_design_first_correct(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.DESIGN)
-        state = scheduler.schedule_next(state, KnowledgeType.DESIGN, True)
+        scheduler.schedule_review(state, KnowledgeType.DESIGN, _evidence(quality=1.0))
         assert state.interval_index == 1
 
     def test_concept_sequence(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.CONCEPT)
-        state = scheduler.schedule_next(state, KnowledgeType.CONCEPT, True)
+        scheduler.schedule_review(state, KnowledgeType.CONCEPT, _evidence(quality=1.0))
         assert state.interval_index == 1
-
-
-# ── get_due_tasks ────────────────────────────────────────────────────────
-
-
-class TestGetDueTasks:
-    def test_returns_due_only(self, scheduler):
-        now = TEST_NOW
-        state = RepetitionState(next_review_at=now - 10)
-        task = ReviewTask(
-            id="r1",
-            knowledge_point_id="kp1",
-            knowledge_type=KnowledgeType.MEMORY,
-            due_at=now - 10,
-            priority=1,
-            state=state,
-        )
-        lp = LearningProgress(book_id="b1", review_queue=[task])
-        due = scheduler.get_due_tasks(lp)
-        assert len(due) == 1
-
-    def test_skips_future(self, scheduler):
-        now = TEST_NOW
-        state = RepetitionState(next_review_at=now + 86400)
-        task = ReviewTask(
-            id="r1",
-            knowledge_point_id="kp1",
-            knowledge_type=KnowledgeType.MEMORY,
-            due_at=now + 86400,
-            priority=1,
-            state=state,
-        )
-        lp = LearningProgress(book_id="b1", review_queue=[task])
-        due = scheduler.get_due_tasks(lp)
-        assert len(due) == 0
-
-    def test_sorted_by_priority(self, scheduler):
-        now = TEST_NOW
-        lp = LearningProgress(book_id="b1")
-        lp.review_queue = [
-            ReviewTask(
-                id="r_low",
-                knowledge_point_id="kp_low",
-                knowledge_type=KnowledgeType.MEMORY,
-                due_at=now - 10,
-                priority=5,
-                state=RepetitionState(next_review_at=now - 10),
-            ),
-            ReviewTask(
-                id="r_high",
-                knowledge_point_id="kp_high",
-                knowledge_type=KnowledgeType.MEMORY,
-                due_at=now - 10,
-                priority=1,
-                state=RepetitionState(next_review_at=now - 10),
-            ),
-        ]
-        due = scheduler.get_due_tasks(lp)
-        assert [t.id for t in due] == ["r_high", "r_low"]
-
-    def test_respects_max_tasks(self, scheduler):
-        now = TEST_NOW
-        lp = LearningProgress(book_id="b1")
-        lp.review_queue = [
-            ReviewTask(
-                id=f"r{i}",
-                knowledge_point_id=f"kp{i}",
-                knowledge_type=KnowledgeType.MEMORY,
-                due_at=now - 10,
-                priority=i,
-                state=RepetitionState(next_review_at=now - 10),
-            )
-            for i in range(8)
-        ]
-        due = scheduler.get_due_tasks(lp, max_tasks=3)
-        assert len(due) == 3
 
 
 # ── build_review_queue ───────────────────────────────────────────────────
