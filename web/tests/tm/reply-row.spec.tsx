@@ -17,7 +17,7 @@ describe("the Gradus reply row", () => {
     vi.unstubAllGlobals();
   });
 
-  it("orders copy, regenerate, the surface's own, then read-aloud and delete, and hands the surface the question", () => {
+  it("orders copy, note, the surface's own, then read-aloud and delete, and hands the surface the question", async () => {
     const extra = vi.fn(() => <button type="button">Extra</button>);
     const { container } = render(
       <ChatMessageList
@@ -34,15 +34,13 @@ describe("the Gradus reply row", () => {
     const reply = within(container.querySelector('[data-chat-message-id="2"]') as HTMLElement);
     expect(reply.getByRole("button", { name: "Copy" })).toBeInTheDocument();
     expect(reply.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
+    await reply.findByRole("button", { name: "Save to note" });
     const row = reply.getByRole("button", { name: "Extra" }).closest(".dt-msg-actions") as HTMLElement;
     expect(row).not.toBeNull();
     const names = within(row)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label") ?? button.textContent)
-      .filter((name) => name !== "Save to note");
-    expect(names.slice(0, 3)).toEqual(["Copy", "Regenerate", "Extra"]);
-    expect(names[3]).toBe("Play aloud");
-    expect(names[4]).toMatch(/Delete/);
+    expect(names).toEqual(["Copy", "Save to note", "Regenerate", "Extra", "Play aloud", expect.stringMatching(/Delete/)]);
     expect(extra).toHaveBeenCalledWith(
       expect.objectContaining({ id: 2 }),
       expect.objectContaining({ id: 1, content: "Question one" }),

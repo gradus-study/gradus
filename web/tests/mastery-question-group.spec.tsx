@@ -3,11 +3,6 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-// This suite exercises the real message-list card path. Other shuffled suites
-// replace next/dynamic with test doubles, so make the dependency boundary
-// explicit before importing ChatMessageList.
-vi.unmock("next/dynamic");
-
 import { MasteryQuestionCard } from "@/components/chat/home/MasteryQuestionCard";
 import { ChatMessageList } from "@/features/chat/messages";
 import type { StreamEvent } from "@/core/turn/protocol";
