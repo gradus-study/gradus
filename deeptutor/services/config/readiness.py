@@ -70,7 +70,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
         "configuration_verified",
         "remote_endpoint_verified",
         "knowledge_base_ready",
-        "visualizer_ready",
         "tool_ready",
         "coordination_ready",
         # Catalog services
@@ -99,9 +98,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
         "knowledge_base_needs_reindex",
         "rag_prerequisite_missing",
         "knowledge_base_not_ready",
-        # Visualizers
-        "visualizer_disabled",
-        "visualizer_not_installed",
         # Chat tools
         "tool_disabled",
         "tool_backend_not_configured",
@@ -146,8 +142,8 @@ _TOOL_LABELS = {
 }
 
 #: Row labels this module writes itself, as opposed to names that come from
-#: user data (knowledge bases) or third-party catalogs (parser engines,
-#: visualizer manifests).  The Settings UI runs each through ``t()``, so these
+#: user data (knowledge bases) or third-party catalogs (parser engines). The
+#: Settings UI runs each through ``t()``, so these
 #: are the strings that need a locale entry to avoid an English row in a
 #: Chinese page.  ``tests/settings-readiness-i18n.test.ts`` enforces that.
 TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
@@ -524,39 +520,6 @@ def knowledge_base_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def visualizer_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for entry in entries:
-        visualizer_id = str(entry.get("id") or "")
-        if not visualizer_id:
-            continue
-        installed = bool(entry.get("installed"))
-        enabled = bool(entry.get("enabled"))
-        if enabled and installed:
-            state: ReadinessState = "enabled_verified"
-            detail_code = "visualizer_ready"
-        elif not installed:
-            state = "unavailable"
-            detail_code = "visualizer_not_installed"
-        else:
-            state = "available_disabled"
-            detail_code = "visualizer_disabled"
-        rows.append(
-            readiness_row(
-                f"visualizer.{visualizer_id}",
-                "visualizers",
-                str(entry.get("display_name") or visualizer_id),
-                state,
-                detail_code,
-                enabled=enabled,
-                available=installed,
-                configured=installed,
-                verified=state == "enabled_verified",
-            )
-        )
-    return rows
-
-
 def tool_rows(
     enabled_tools: list[str], dependency_rows: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -864,15 +827,7 @@ async def build_settings_readiness() -> dict[str, Any]:
             )
     rows.extend(knowledge_base_rows(knowledge_entries))
 
-    visualizers = []
-    if module_enabled("core"):
-        from deeptutor.visualizers.registry import get_visualizer_registry
-
-        visualizers = visualizer_rows(
-            get_visualizer_registry().public_catalog(),
-        )
-    rows.extend(visualizers)
-    dependency_rows = {str(row["id"]): row for row in (*catalog_rows, *visualizers)}
+    dependency_rows = {str(row["id"]): row for row in catalog_rows}
     rows.extend(tool_rows(await aget_enabled_optional_tools(), dependency_rows))
     integrations = runtime_service.load_integrations(include_process_overrides=True)
     system = runtime_service.load_system(include_process_overrides=True)
@@ -910,5 +865,4 @@ __all__ = [
     "readiness_snapshot",
     "row_severity",
     "tool_rows",
-    "visualizer_rows",
 ]

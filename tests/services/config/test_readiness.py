@@ -16,7 +16,6 @@ from deeptutor.services.config.readiness import (
     document_parser_rows,
     readiness_snapshot,
     tool_rows,
-    visualizer_rows,
 )
 
 
