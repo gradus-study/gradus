@@ -616,6 +616,87 @@ class TeachingRepository:
         return len(tags)
 
     def purge_session(self, session_id: str) -> None:
+        deleted_text = "[deleted]"
+
+        def scrub_payload(payload_json: str) -> str:
+            payload = json.loads(payload_json or "{}")
+
+            def scrub(value: Any) -> Any:
+                if isinstance(value, dict):
+                    return {
+                        key: deleted_text if key in {"learner_said", "taught"} else scrub(item)
+                        for key, item in value.items()
+                    }
+                if isinstance(value, list):
+                    return [scrub(item) for item in value]
+                return value
+
+            return json.dumps(scrub(payload), ensure_ascii=False, sort_keys=True)
+
+        event_ids = [
+            str(row[0])
+            for row in self._connection.execute(
+                "SELECT id FROM tm_events WHERE session_id = ?", (session_id,)
+            ).fetchall()
+        ]
+        if event_ids:
+            placeholders = ",".join("?" for _ in event_ids)
+            misconception_ids = [
+                int(row[0])
+                for row in self._connection.execute(
+                    f"""
+                    SELECT DISTINCT misconception_id
+                    FROM tm_misconception_evidence
+                    WHERE event_id IN ({placeholders})
+                    """,
+                    event_ids,
+                ).fetchall()
+            ]
+            self._connection.execute(
+                f"DELETE FROM tm_misconception_evidence WHERE event_id IN ({placeholders})",
+                event_ids,
+            )
+            if misconception_ids:
+                misconception_placeholders = ",".join("?" for _ in misconception_ids)
+                self._connection.execute(
+                    f"""
+                    DELETE FROM tm_misconceptions
+                    WHERE id IN ({misconception_placeholders})
+                      AND NOT EXISTS (
+                          SELECT 1 FROM tm_misconception_evidence
+                          WHERE misconception_id = tm_misconceptions.id
+                      )
+                    """,
+                    misconception_ids,
+                )
+        self._connection.execute(
+            "DELETE FROM mastery_learning_evidence WHERE session_id = ?", (session_id,)
+        )
+        self._connection.execute(
+            "UPDATE mastery_interactions SET user_answer = ? WHERE session_id = ?",
+            (deleted_text, session_id),
+        )
+        self._connection.execute(
+            """
+            UPDATE point_learning_records
+            SET learner_said = ?, taught = ?
+            WHERE session_id = ? AND entry_type = 'teaching_turn'
+            """,
+            (deleted_text, deleted_text, session_id),
+        )
+        self._connection.execute(
+            "UPDATE point_learning_navigation_facts SET note = '' WHERE session_id = ?",
+            (session_id,),
+        )
+        for table in ("mastery_events", "tm_events"):
+            rows = self._connection.execute(
+                f"SELECT id, payload_json FROM {table} WHERE session_id = ?", (session_id,)
+            ).fetchall()
+            for row in rows:
+                self._connection.execute(
+                    f"UPDATE {table} SET payload_json = ? WHERE id = ?",
+                    (scrub_payload(str(row["payload_json"])), row["id"]),
+                )
         self._connection.execute("DELETE FROM tm_turn_records WHERE session_id = ?", (session_id,))
 
     def course_bind_existing_update_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
