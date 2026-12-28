@@ -12,7 +12,7 @@
   `("", "stream_truncated: <异常类型>")`；warning 日志只记调用方/模型、已收到字符数与
   异常类型，不记正文。未收到任何内容时的错误路径不变。
 - 超时沿用调用点传入的现有值，并作为每次请求的 SDK timeout。
-- 用户邮箱仍以 `X-OpenWebUI-User-Email` 透传，只加在生成类调用上。
+- 账号 ID 以 `X-Gradus-User` 透传，只加在生成类调用上。
 - `responses_tools` streams completed calls to a validator and returns output items for stateless replay;
   `chat_tools` preserves assistant tool calls and accepts tool-result messages. Neither changes text-call bodies.
 - A model registered with `instructions_as: "developer"` gets its system prompt as a developer-role
@@ -511,12 +511,12 @@ class ModelGateway:
     def __init__(
         self,
         registry: Optional[ModelRegistry] = None,
-        user_email: Optional[Callable[[], str]] = None,
+        user_id: Optional[Callable[[], str]] = None,
         transport: Optional[httpx2.AsyncBaseTransport] = None,
     ) -> None:
         type(self)._silence_sdk_debug_logs()
         self.registry = registry or ModelRegistry()
-        self._user_email = user_email
+        self._user_id = user_id
         # 测试注入用；生产为 None，由 SDK 自己创建 httpx2.AsyncClient。
         self._transport = transport
 
@@ -662,13 +662,13 @@ class ModelGateway:
         return None
 
     def _default_headers(self) -> Dict[str, str]:
-        ue = ""
-        if self._user_email is not None:
+        user_id = ""
+        if self._user_id is not None:
             try:
-                ue = self._user_email() or ""
+                user_id = self._user_id() or ""
             except Exception:  # noqa: BLE001
-                ue = ""
-        return {"X-OpenWebUI-User-Email": ue} if ue else {}
+                user_id = ""
+        return {"X-Gradus-User": user_id} if user_id else {}
 
     def _client(self, base: str, key: str, timeout: float) -> AsyncOpenAI:
         http_client = None
