@@ -100,7 +100,7 @@ test("reads which tools the student has chosen", async () => {
   assert.deepEqual(await turnSettingsServer.readStudentTools(),
     { enabled: [], canSearchWeb: false });
   answer = () => ({ status: 500, body: {} });
-  await assert.rejects(turnSettingsServer.readStudentTools());
+  await assert.rejects(turnSettingsServer.readStudentTools(), { message: "Request failed: 500" });
 });
 
 test("asks again for the tools when the server cannot say yet which the student may use", async () => {
