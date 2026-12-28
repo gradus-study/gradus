@@ -15,12 +15,16 @@ from library_search_service.config import Settings
 from library_search_service.contracts import (
     SCHEMA_MODELS,
     ErrorEnvelope,
+    ReadRequest,
+    ReadResponse,
     StatusRequest,
     StatusResponse,
 )
 from library_search_service.runner import BlockingWorkRunner
 from library_search_service.storage.index_manager import VectorIndexManager
 from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.read import ReadFailure
+from library_search_service.storage.read import read as read_library
 
 
 @asynccontextmanager
@@ -105,3 +109,19 @@ async def status(payload: StatusRequest, request: Request) -> StatusResponse:
         service_state=manager.service_state,
         libraries=libraries,
     )
+
+
+@app.post(
+    "/internal/lib/read",
+    response_model=ReadResponse,
+    responses={401: {"model": ErrorEnvelope}},
+    dependencies=[Depends(require_bearer)],
+)
+async def read(payload: ReadRequest, request: Request) -> ReadResponse:
+    """Return bounded passage, text, or visual reads from service storage."""
+    registry: LibraryRegistry = request.app.state.index_manager.registry
+    try:
+        return await request.app.state.runner.run_blocking(read_library, registry, payload)
+    except ReadFailure as exc:
+        status_code = 400 if exc.code == "bad_request" else 404
+        return error_response(status_code, exc.code, str(exc))
