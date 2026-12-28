@@ -139,7 +139,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `LSS-02` | 证据 / 服务 | 新的顶层目录（名字在本行定）、它的 `AGENTS.md` 和依赖（固定版本，含 FAISS）；`contexts.yml` 把它登记在“证据”下；仿照 `scripts/checks/tutor_boundary.py` 的导入边界检查；`Dockerfile` 或单独的镜像构建；CI 加服务的测试任务和改动行覆盖率（依 `S-3`、`S-4`、`S-5`、`S-7`、`S-8`） | 没有这个程序 | CPython 3.14 带 GIL；一个进程、异步 HTTP；Bearer 令牌，`/healthz` 不要令牌；FAISS 和 SQLite 的调用走线程池，线程池大小和 OpenMP 线程数从环境变量读，在定义处写明是运维配置；存储是单独一层，检索和写入逻辑里不出现 `sqlite3`（用 import-linter 或检查脚本拦）。服务不导入 `deeptutor/`，后端不导入服务。和 `LSS-03`、`LSS-04` 一起合入，免得只有测试在调用。弄坏确认：服务里导入一个 `deeptutor` 模块，边界检查失败；检索逻辑里直接用 `sqlite3`，检查失败；不带令牌请求返回 401 | P0 | 待做 |
+| `LSS-02` | 证据 / 服务 | 新的顶层目录（名字在本行定）、它的 `AGENTS.md` 和依赖（固定版本，含 FAISS）；`contexts.yml` 把它登记在“证据”下；仿照 `scripts/checks/tutor_boundary.py` 的导入边界检查；`Dockerfile` 或单独的镜像构建；CI 加服务的测试任务和改动行覆盖率（依 `S-3`、`S-4`、`S-5`、`S-7`、`S-8`） | 没有这个程序 | CPython 3.14 带 GIL；一个进程、异步 HTTP；Bearer 令牌，`/healthz` 不要令牌；FAISS 和 SQLite 的调用走线程池，线程池大小和 OpenMP 线程数从环境变量读，在定义处写明是运维配置；存储是单独一层，检索和写入逻辑里不出现 `sqlite3`（用 import-linter 或检查脚本拦）。服务不导入 `deeptutor/`，后端不导入服务。和 `LSS-03`、`LSS-04` 一起合入，免得只有测试在调用。弄坏确认：服务里导入一个 `deeptutor` 模块，边界检查失败；检索逻辑里直接用 `sqlite3`，检查失败；不带令牌请求返回 401 | P0 | 已完成 |
 
 ## 表 3：检索迁入
 

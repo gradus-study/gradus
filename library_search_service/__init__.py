@@ -1,2 +1,1 @@
-"""Wire contracts owned by the library search service."""
-
+"""Independent HTTP service for library retrieval."""
