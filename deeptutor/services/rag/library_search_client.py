@@ -111,6 +111,7 @@ def passage_payload(row: dict[str, Any], *, library_id: str) -> dict[str, Any]:
     return {
         "library_id": library_id,
         "document_key": str(row.get("document_key") or ""),
+        "visual_asset_ids": [str(value) for value in row.get("visual_asset_ids") or []],
         "passage": {
             "chunk_id": str(row.get("chunk_id") or ""),
             "text": str(row.get("text") or row.get("content") or ""),
@@ -147,6 +148,7 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
         "score": value["match_score"],
         "keyword_rank": value["keyword_rank"],
         "vector_rank": value["vector_rank"],
+        "visual_asset_ids": list(value.get("visual_asset_ids") or []),
         "library_ref": (
             library_ref
             if library_ref is not None

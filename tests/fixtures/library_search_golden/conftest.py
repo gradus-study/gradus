@@ -66,6 +66,34 @@ def prepare_library(base: Path, label: str, corpus: dict) -> Path:
                 "('geometry.pdf', ?, 'asset10', 'b10', 'figure', '2-1', '图 2-1', 0)",
                 ("c" * 64,),
             )
+            if any(row["document_key"] == "geometry.pdf" for row in corpus["chunks"]):
+                figure_golden = json.loads(
+                    (HERE / "figure_locator.json").read_text(encoding="utf-8")
+                )
+                target_id = figure_golden["sources"][0]["chunk_id"]
+                target = next(
+                    row for row in corpus["chunks"] if row["public_chunk_id"] == target_id
+                )
+                for block_id in json.loads(target["block_ids"]):
+                    connection.execute(
+                        """INSERT INTO visual_blocks(
+                               asset_id, document_key, source_digest, parser_signature, file_name,
+                               block_id, block_order, kind, page_index, page, caption,
+                               page_context, bbox_json, figure_label_display, image_sha256,
+                               mime_type, size
+                           ) VALUES (?, ?, ?, 'synthetic-parser', ?, ?, 1, 'image', ?, ?, '',
+                                     '', NULL, NULL, ?, 'image/png', 1)""",
+                        (
+                            "synthetic-search-figure",
+                            target["document_key"],
+                            target["source_digest"],
+                            target["file_name"],
+                            block_id,
+                            target["page_index"],
+                            target["page"],
+                            "a" * 64,
+                        ),
+                    )
             connection.commit()
     return directory
 
