@@ -147,7 +147,6 @@ def test_concurrent_reads_scan_the_manifest_exactly_once(tmp_path: Path, monkeyp
     def worker():
         store = va.VisualAssetStore(kb)
         results.append(store.read(sha))
-        store._slim_index()
 
     threads = [threading.Thread(target=worker) for _ in range(8)]
     [t.start() for t in threads]

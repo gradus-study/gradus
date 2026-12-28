@@ -15,8 +15,9 @@ import pytest
 
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SimClock, SystemClock
+from deeptutor.services.ocr_incremental.clock import SystemClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+from tests._support.clock import SimClock
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -70,7 +71,7 @@ def test_concurrent_processes_lose_no_rows(tmp_path):
         """
         import sys
         from pathlib import Path
-        from deeptutor.services.ocr_incremental.clock import SimClock
+        from tests._support.clock import SimClock
         from deeptutor.services.ocr_incremental.queue import IncrementalQueue
         class R:
             def run_batch(self, files): return {}

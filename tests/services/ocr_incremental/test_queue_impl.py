@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+from tests._support.clock import SimClock
 
 
 class _Runner:

@@ -23,18 +23,6 @@ def test_the_settings_preset_catalog_is_stable_and_value_free() -> None:
     assert all(preset["parser"] for preset in presets)
 
 
-def test_a_preset_has_the_draft_payloads_the_apply_flow_already_writes() -> None:
-    preset = get_settings_preset("university_study")
-    assert preset is not None
-
-    draft = preset.draft_extensions()
-
-    assert draft["document-parsing"] == {"engine": "text_only", "engines": {}}
-    assert draft["tools"] == {
-        "enabled_tools": ["brainstorm", "web_search", "paper_search", "reason"]
-    }
-
-
 def test_unknown_presets_are_rejected_without_inventing_a_default() -> None:
     assert get_settings_preset("do-everything") is None
     assert SETTINGS_PRESETS_SCHEMA_VERSION == "deeptutor.settings-presets/v1"

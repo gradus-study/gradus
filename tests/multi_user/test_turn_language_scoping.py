@@ -103,7 +103,7 @@ async def test_two_students_keep_their_language_after_admission(
     expected = []
     for uid, language in [("student-zh", "zh"), ("student-en", "en")]:
         with user_context(make_user(uid)):
-            interface_settings.replace_ui_settings({"response_language": language})
+            interface_settings.update_ui_settings({"response_language": language})
             store, runtime = admission.application._resolve()
             session = await store.ensure_session(None)
             await store.update_session_preferences(session["id"], {"capability": capability})
@@ -135,7 +135,7 @@ async def test_two_students_keep_their_language_after_admission(
                 admission.tasks.append(runtime._executions[turn["id"]].task)
             expected.append((get_path_service().workspace_root, language))
             # A settings change after admission must not change this turn.
-            interface_settings.replace_ui_settings({"response_language": "ja"})
+            interface_settings.update_ui_settings({"response_language": "ja"})
     admission.release_workers.set()
     await asyncio.gather(*admission.tasks)
     assert sorted(admission.captured) == sorted(expected)
@@ -164,7 +164,7 @@ async def test_authenticated_transport_resolves_saved_or_admission_language(
     user = make_user("transport-student")
     with user_context(user):
         if saved:
-            interface_settings.replace_ui_settings({"response_language": saved})
+            interface_settings.update_ui_settings({"response_language": saved})
         settings_file = interface_settings._interface_settings_file()
     headers = {"Authorization": f"Bearer {user.id}"}
     if header:
