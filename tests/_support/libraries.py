@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import contextvars
 from hashlib import sha256
+import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -143,7 +144,7 @@ class Libraries:
     @staticmethod
     def _create_through_product(manager: KnowledgeBaseManager, name: str) -> None:
         """Create an empty library through the knowledge creation service."""
-        from deeptutor.api.routers import knowledge
+        knowledge = importlib.import_module("deeptutor.api.routers.knowledge")
 
         previous_manager = knowledge.kb_manager
         knowledge.kb_manager = manager
