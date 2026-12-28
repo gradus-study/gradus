@@ -7,7 +7,7 @@ import asyncio
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
-import time
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 import httpx
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.usefixtures("explicit_admin")
 CALCULUS = ("admin:kb:shared-x", "calculus.pdf")  # 400 pages
 ALGEBRA = ("admin:kb:shared-x", "algebra.pdf")  # 512 pages
 FAILED = ("admin:kb:shared-y", "failed.pdf")  # length unknown
-NOW = time.time()
+NOW = 1_700_000_000.0
 
 
 async def call(catalog, user, method, path, book=None, **kwargs):
@@ -110,18 +110,26 @@ async def test_the_later_reading_wins_whichever_arrives_last(catalog) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_clock_far_ahead_does_not_block_other_devices(catalog) -> None:
+async def test_a_clock_far_ahead_does_not_block_other_devices(catalog, monkeypatch) -> None:
+    from deeptutor.services.kb_catalog import reading
+
+    now = NOW + 100
+    monkeypatch.setattr(reading, "time", SimpleNamespace(time=lambda: now))
     ahead = (await save(catalog, catalog.alice, CALCULUS, 5, NOW + 86_400)).json()
-    assert NOW <= ahead["read_at"] <= time.time()
-    assert (await save(catalog, catalog.alice, CALCULUS, 6, time.time())).json()["page"] == 6
+    assert ahead["read_at"] == now
+    now += 1
+    assert (await save(catalog, catalog.alice, CALCULUS, 6, now)).json()["page"] == 6
     # Seconds ahead are kept: two quick page turns may arrive in the wrong order.
-    soon = time.time() + 5
+    soon = now + 5
     await save(catalog, catalog.alice, ALGEBRA, 9, soon + 1)
     assert (await save(catalog, catalog.alice, ALGEBRA, 8, soon)).json()["page"] == 9
 
 
 @pytest.mark.asyncio
-async def test_a_page_outside_the_book_is_refused(catalog) -> None:
+async def test_a_page_outside_the_book_is_refused(catalog, monkeypatch) -> None:
+    from deeptutor.services.kb_catalog import reading
+
+    monkeypatch.setattr(reading, "time", SimpleNamespace(time=lambda: NOW))
     for page in (0, -1, 401, 10**30, 1.5, None):
         reply = await save(catalog, catalog.alice, CALCULUS, page, NOW)
         assert reply.status_code == 422, page
@@ -141,7 +149,7 @@ async def test_a_page_outside_the_book_is_refused(catalog) -> None:
         headers={"Content-Type": "application/json"},
     )
     assert huge.status_code == 200
-    assert huge.json()["read_at"] <= time.time()
+    assert huge.json()["read_at"] <= NOW
 
 
 @pytest.mark.asyncio
@@ -232,9 +240,7 @@ async def test_a_book_opens_when_positions_cannot_be_read(catalog, trouble) -> N
         file.parent.rmdir()
         file.parent.write_text("in the way")
     try:
-        started = time.monotonic()
         reply = await call(catalog, catalog.alice, "GET", "/book", CALCULUS)
-        assert time.monotonic() - started < 5
         assert reply.status_code == 200
         assert reply.json()["book"]["title"] == "Calculus"
         assert reply.json()["position"] is None
@@ -263,8 +269,8 @@ async def test_a_library_taken_away_is_unlisted_and_back_when_given_again(catalo
 
 @pytest.mark.asyncio
 async def test_recent_reading_skips_a_temporarily_unavailable_library(catalog, monkeypatch) -> None:
-    from deeptutor.core.errors import AccessError
     from deeptutor.api.main import access_error_handler
+    from deeptutor.core.errors import AccessError
 
     catalog.app.add_exception_handler(AccessError, access_error_handler)
 

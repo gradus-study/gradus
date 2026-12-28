@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A lost-ack resend must reuse the original conversation and its message.
 
 When the worker owning a turn dies (or the reply/cancel acknowledgement is
@@ -139,7 +140,7 @@ async def _wait_for_status(store: SQLiteSessionStore, turn_id: str, status: str)
         row = await store.get_turn(turn_id)
         if row is not None and str(row.get("status")) == status:
             return row
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
     raise AssertionError(f"turn {turn_id} never reached {status}")
 
 

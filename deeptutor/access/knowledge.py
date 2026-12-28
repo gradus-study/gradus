@@ -189,6 +189,14 @@ def list_knowledge_bases_in_scope() -> list[dict[str, Any]]:
     return knowledge_scope_rows(backend)
 
 
+def list_knowledge_bases_in_scope_with_status() -> tuple[list[dict[str, Any]], bool]:
+    """List the current scope and whether the shared catalog was unreadable."""
+    from .casdoor_adapters import knowledge_scope_rows_with_status
+    from .entry import _casdoor
+
+    return knowledge_scope_rows_with_status(_casdoor())
+
+
 def split_kb_reference(value: str) -> tuple[str | None, str]:
     """Preserve legacy resource-prefix parsing for workspace selection matching."""
     from deeptutor.multi_user.knowledge_access import _strip_resource_prefix

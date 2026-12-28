@@ -12,7 +12,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from types import SimpleNamespace
 import zipfile
 
 import pytest
@@ -24,6 +26,7 @@ from deeptutor.services.practice import importing
 from deeptutor.utils import document_extractor as de
 from deeptutor.utils import pdf_backend, process_limits
 from deeptutor.utils.pdf_backend import _pool
+from tests._support.timing import HANG_GUARD_S, eventually
 from tests.attachments import stored
 
 needs_posix = pytest.mark.skipif(os.name != "posix", reason="memory limits need POSIX")
@@ -182,7 +185,7 @@ async def test_office_attachments_are_read_elsewhere_while_the_service_answers(m
     async def ticker() -> None:
         while True:
             ticks.append(time.perf_counter())
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)  # noqa: TID251 -- loop-responsiveness probe has no event source
 
     records = [
         record("a.xlsx", workbook()),
@@ -333,15 +336,17 @@ async def test_cancelling_or_timing_out_also_stops_processes_the_reader_started(
     async def started(marker: str) -> None:
         async with asyncio.timeout(20):
             while not running(marker):
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess readiness has no event source
 
     call = asyncio.create_task(
         iw.run_in_isolated_process("subprocess:run", ["sleep", "3131.5"], timeout=60)
     )
     await started("3131.5")
     call.cancel()
+    # The guard is shorter than the 45 s conversion limit: a stop that only lands at that limit fails here.
     with pytest.raises(asyncio.CancelledError):
-        await call
+        async with asyncio.timeout(HANG_GUARD_S):
+            await call
     assert running("3131.5") == []
 
     with pytest.raises(iw.IsolatedWorkerTimeout):
@@ -367,7 +372,7 @@ async def test_many_students_never_start_more_readers_than_the_limit() -> None:
         children = Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
         readers = set(map(int, children)) & set(running("deeptutor.runtime.worker_process"))
         most = max(most, len(readers))
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess slot observation has no event source
     await asyncio.gather(*calls)
     assert most == iw.MAX_CONCURRENT_ISOLATED_WORKERS
 
@@ -434,23 +439,42 @@ async def test_office_conversion_checks_archives_shares_slots_and_stops(
     with pytest.raises(office_preview.OfficePreviewInvalid, match="unusual way"):
         await render(workbook(a__xml=bytes(2 * MB)), "a.xlsx", tmp_path / "cache")
 
-    held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
+    slots = iw._WORKER_SLOTS
+    waiting = threading.Event()
+
+    class ObservedSlots:
+        def acquire(self, blocking: bool = True) -> bool:
+            acquired = slots.acquire(blocking=blocking)
+            if not acquired:
+                waiting.set()
+            return acquired
+
+        def release(self) -> None:
+            slots.release()
+
+        @property
+        def _value(self) -> int:
+            return slots._value
+
+    observed = ObservedSlots()
+    monkeypatch.setattr(iw, "_WORKER_SLOTS", observed)
+    held = [observed.acquire(blocking=False) for _ in range(2)]
     try:
         call = asyncio.create_task(render(OLD_SLIDES, "a.ppt", tmp_path / "cache"))
-        await asyncio.sleep(0.2)
+        assert await asyncio.to_thread(waiting.wait, HANG_GUARD_S)
         assert running("3434.5") == []
     finally:
         for taken in held:
             if taken:
-                iw._WORKER_SLOTS.release()
+                observed.release()
     async with asyncio.timeout(20):
         while not running("3434.5"):
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess readiness has no event source
     call.cancel()
-    cancelled = time.perf_counter()
+    # The guard is shorter than the 45 s conversion limit: a stop that only lands at that limit fails here.
     with pytest.raises(asyncio.CancelledError):
-        await call
-    assert time.perf_counter() - cancelled < 10  # not only at the 45 s conversion limit
+        async with asyncio.timeout(HANG_GUARD_S):
+            await call
     assert running("3434.5") == []
     assert iw._WORKER_SLOTS._value == iw.MAX_CONCURRENT_ISOLATED_WORKERS
 
@@ -532,15 +556,53 @@ async def test_a_file_that_never_got_its_turn_is_not_called_slow(no_free_reader)
 
 
 @pytest.mark.asyncio
-async def test_queueing_counts_as_the_reason_only_when_it_took_most_of_the_time() -> None:
-    held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
-    call = asyncio.create_task(iw.run_in_isolated_process("time:sleep", 30, timeout=30, wait=1.0))
-    await asyncio.sleep(0.8)
-    for taken in held:
-        if taken:
-            iw._WORKER_SLOTS.release()
-    with pytest.raises(iw.IsolatedWorkerBusy):
-        await call
+async def test_queueing_counts_as_the_reason_only_when_it_took_most_of_the_time(monkeypatch) -> None:
+    class FakeTime:
+        now = 0.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+    class ObservedSlots:
+        def __init__(self, slots) -> None:
+            self.slots = slots
+            self.waiting = threading.Event()
+
+        def acquire(self, blocking: bool = True) -> bool:
+            acquired = self.slots.acquire(blocking=blocking)
+            if not acquired:
+                self.waiting.set()
+            return acquired
+
+        def release(self) -> None:
+            self.slots.release()
+
+    clock = FakeTime()
+    monkeypatch.setattr(iw, "time", SimpleNamespace(monotonic=clock.monotonic))
+
+    async def queued_call(queued: float) -> type[BaseException]:
+        slots = ObservedSlots(iw._WORKER_SLOTS)
+        monkeypatch.setattr(iw, "_WORKER_SLOTS", slots)
+        held = [slots.acquire(blocking=False) for _ in range(2)]
+        call = asyncio.create_task(
+            iw.run_in_isolated_process("time:sleep", 30, timeout=30, wait=1.0)
+        )
+        assert await asyncio.to_thread(slots.waiting.wait, HANG_GUARD_S)
+        clock.now = queued
+        for taken in held:
+            if taken:
+                slots.release()
+        try:
+            await call
+        except iw.IsolatedWorkerTimeout as exc:
+            return type(exc)
+        raise AssertionError("the long-running child should hit the remaining deadline")
+
+    assert await queued_call(0.49) is iw.IsolatedWorkerTimeout
+    clock.now = 0.0
+    assert await queued_call(0.5) is iw.IsolatedWorkerTimeout
+    clock.now = 0.0
+    assert await queued_call(0.51) is iw.IsolatedWorkerBusy
     with pytest.raises(iw.IsolatedWorkerTimeout) as slow:
         await iw.run_in_isolated_process("time:sleep", 30, timeout=0.5, wait=0.5)
     assert not isinstance(slow.value, iw.IsolatedWorkerBusy)
@@ -614,14 +676,14 @@ def test_a_reader_outlives_a_killed_service_only_until_its_processor_limit(tmp_p
     marker = ""
     before = tempfile.tempdir
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 30  # noqa: TID251 -- real subprocess lifetime has no injectable clock
         while not (requests := list(tmp_path.glob("*/request.pickle"))):
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.02)  # noqa: TID251 -- real subprocess readiness has no event source
         marker = str(requests[0])
         while not (readers := running(marker)):
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.02)  # noqa: TID251 -- real subprocess readiness has no event source
         service.kill()
         service.wait()
         assert running(marker) == readers
@@ -630,12 +692,12 @@ def test_a_reader_outlives_a_killed_service_only_until_its_processor_limit(tmp_p
         tempfile.tempdir = str(tmp_path)
         assert iw.remove_abandoned_directories() == 0  # the reader still uses it
         while running(marker):
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.05)  # noqa: TID251 -- real subprocess readiness has no event source
         removed = 0
         while not removed:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.05)  # noqa: TID251 -- real cleanup polling has no event source
             # The reader may have touched the directory while it ran.
             os.utime(directory, (0, 0))
             # A process that is ending leaves the process list before it lets go of its lock.
@@ -680,6 +742,39 @@ def test_only_our_own_unused_directories_are_removed(monkeypatch, tmp_path) -> N
 
 
 @pytest.mark.asyncio
+async def test_first_startup_cleanup_removes_old_leftover_and_keeps_new_directory(
+    monkeypatch, tmp_path
+) -> None:
+    from fastapi import FastAPI
+
+    from deeptutor.api import main as api_main
+    from deeptutor.app.container import ApplicationContainer
+
+    monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(api_main, "module_enabled", lambda _name: False)
+    monkeypatch.setattr(api_main, "validate_tool_consistency", lambda: None)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def leftover(name: str) -> Path:
+        path = tmp_path / name
+        path.mkdir()
+        (path / iw._LOCK_NAME).touch()
+        (path / "request.pickle").write_bytes(b"synthetic document")
+        return path
+
+    old = leftover("deeptutor-worker-old-before-start")
+    new = leftover("deeptutor-worker-new-before-start")
+    os.utime(old, (0, 0))
+
+    app = FastAPI()
+    app.state.application_container = ApplicationContainer.build()
+    async with api_main.lifespan(app):
+        assert not old.exists(), "startup should remove an old leftover immediately"
+        assert new.is_dir(), "startup must keep a newly created worker directory"
+        assert (new / "request.pickle").read_bytes() == b"synthetic document"
+
+
+@pytest.mark.asyncio
 async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypatch, tmp_path):
     from fastapi import FastAPI
 
@@ -700,8 +795,7 @@ async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypat
         assert left.exists()
         os.utime(left, (0, 0))  # The minute that makes it old enough has passed.
         async with asyncio.timeout(10):
-            while left.exists():
-                await asyncio.sleep(0.05)
+            await eventually(lambda: not left.exists())
     # Stopping the service does not wait for the second cleanup.
     monkeypatch.setattr(iw, "_SECOND_CLEANUP_SECONDS", 60)
     async with api_main.lifespan(FastAPI()):

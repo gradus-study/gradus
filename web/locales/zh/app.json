@@ -374,6 +374,7 @@
   "Link Folder": "关联文件夹",
   "Folder Path": "文件夹路径",
   "Failed to link folder": "关联文件夹失败",
+  "Failed to link this follow-up chat to its notebook entry.": "无法将这段追问对话关联到对应的笔记。",
   "Type": "类型",
   "Parameters": "参数",
   "Answer:": "答案：",

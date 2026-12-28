@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -105,11 +106,12 @@ async def test_reply_accepted_after_local_queue_dropped_is_never_delivered(
 
     _session, turn = await app_a.start_turn(_payload())
     await asyncio.wait_for(waiting.wait(), timeout=2)
-    for _ in range(100):
-        active = await app_b.check_active_turn(turn["session_id"])
-        if active and active["status"] == "waiting_input":
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(5):
+        while True:
+            active = await app_b.check_active_turn(turn["session_id"])
+            if active and active["status"] == "waiting_input":
+                break
+            await asyncio.sleep(0)
     assert active is not None
     assert active["status"] == "waiting_input"
 
@@ -125,21 +127,23 @@ async def test_reply_accepted_after_local_queue_dropped_is_never_delivered(
 
     # Worker A's coordination loop cancels the execution. Its cancellation
     # path publishes the terminal pair and allows the session to start again.
-    for _ in range(100):
-        persisted = await store_b.get_turn(turn["id"])
-        if persisted["status"] in {"completed", "failed", "cancelled"}:
-            break
-        await asyncio.sleep(0.02)
+    async with asyncio.timeout(5):
+        while True:
+            persisted = await store_b.get_turn(turn["id"])
+            if persisted["status"] in {"completed", "failed", "cancelled"}:
+                break
+            await asyncio.sleep(0)
     assert persisted is not None
     assert persisted["status"] == "cancelled"
 
     # The status transition precedes publishing and persisting DONE. Wait for
     # the event itself before asserting the complete terminal stream.
-    for _ in range(100):
-        events = await store_b.get_turn_events(turn["id"])
-        if events and events[-1]["type"] == "done":
-            break
-        await asyncio.sleep(0.02)
+    async with asyncio.timeout(5):
+        while True:
+            events = await store_b.get_turn_events(turn["id"])
+            if events and events[-1]["type"] == "done":
+                break
+            await asyncio.sleep(0)
     event_types = [event["type"] for event in events]
     assert "error" in event_types
     assert event_types.count("done") == 1

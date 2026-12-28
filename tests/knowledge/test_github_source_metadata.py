@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Persistence tests for KB GitHub source metadata."""
 
 from __future__ import annotations
@@ -6,13 +7,13 @@ import json
 from pathlib import Path
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests._support.libraries import create_library
 
 
 def _make_manager_with_kb(tmp_path: Path) -> tuple[KnowledgeBaseManager, Path, str]:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
+    create_library(manager, "kb")
     kb_dir = manager.base_dir / "kb"
-    kb_dir.mkdir()
-    manager.register_knowledge_base("kb")
     return manager, kb_dir / "metadata.json", "kb"
 
 
@@ -52,8 +53,7 @@ def test_update_github_source_state_persists(tmp_path: Path) -> None:
 def test_get_all_github_sources_across_kbs(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     for name in ("kb-a", "kb-b"):
-        (manager.base_dir / name).mkdir()
-        manager.register_knowledge_base(name)
+        create_library(manager, name)
     manager.add_github_source("kb-a", "a/repo")
     manager.add_github_source("kb-b", "b/repo")
     all_sources = manager.get_all_github_sources()

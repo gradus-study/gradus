@@ -79,9 +79,9 @@ def add_library():
 
     def add(name: str) -> None:
         from deeptutor.access.knowledge import current_kb_manager
+        from tests._support.libraries import create_library
 
         manager = current_kb_manager()
-        (manager.base_dir / name).mkdir(parents=True)
-        manager.register_knowledge_base(name)
+        create_library(manager, name)
 
     return add
