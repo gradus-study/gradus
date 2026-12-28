@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Integrity helpers for session organization metadata."""
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ async def validate_parent_assignment(
     """Return the parent row, rejecting missing parents and ancestry cycles."""
     parent = await store.get_session(parent_session_id)
     if parent is None:
-        raise LookupError(parent_session_id)
+        raise LookupError("parent_session_missing")
 
     visited = {session_id}
     current: dict[str, Any] | None = parent
