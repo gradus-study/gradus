@@ -138,8 +138,6 @@ describe('Gradus sidebar', () => {
     const more = screen.getByRole('menu', { name: 'More' })
     expect(within(more).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       'Back',
-      'Calendar',
-      'Task board',
       'Notes',
     ])
   })
@@ -154,8 +152,6 @@ describe('Gradus sidebar', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'More' }))
     expect(within(screen.getByRole('menu', { name: 'More' })).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       'Back',
-      'Calendar',
-      'Task board',
       'Notes',
     ])
   })

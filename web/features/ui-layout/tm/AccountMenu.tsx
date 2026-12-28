@@ -26,7 +26,7 @@ import { MORE_ENTRIES } from './shell-entries'
  * The sidebar's foot: who is signed in, and the account's places. Settings,
  * the archive and the profile are here rather than in the sidebar because
  * they are visited now and then, not every session. "More" holds the upstream
- * tools kept for now (calendar, task board, co-writer).
+ * tools kept for now (co-writer).
  */
 export function AccountMenu({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useTranslation()

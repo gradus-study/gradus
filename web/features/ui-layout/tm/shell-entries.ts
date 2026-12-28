@@ -1,7 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import {
-  CalendarDays,
-  Columns3,
   Database,
   GraduationCap,
   PenLine,
@@ -32,8 +30,6 @@ export const MAIN_ENTRIES: readonly ShellEntry[] = [
 
 /** Tools kept from the upstream app, in the account menu's "More". */
 export const MORE_ENTRIES: readonly ShellEntry[] = [
-  { href: "/calendar", label: "shell.calendar", icon: CalendarDays },
-  { href: "/kanban", label: "shell.taskBoard", icon: Columns3 },
   { href: "/co-writer", label: "shell.notebook", icon: PenLine },
 ];
 
