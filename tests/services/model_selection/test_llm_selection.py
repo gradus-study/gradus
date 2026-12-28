@@ -1,20 +1,9 @@
-import pytest
-
-from deeptutor.services.llm.capabilities import set_catalog_capability_overrides
+# Modified by the Gradus project, 2026.
 from deeptutor.services.model_selection import (
     LLMSelection,
     apply_llm_selection_to_catalog,
     list_llm_options,
 )
-
-
-@pytest.fixture(autouse=True)
-def _clear_overrides():
-    # supports_vision() reads a process-global table; pin it empty so these
-    # assertions cannot inherit a leftover declaration from another test file.
-    set_catalog_capability_overrides([])
-    yield
-    set_catalog_capability_overrides([])
 
 
 def _catalog():

@@ -5,6 +5,7 @@ Root conftest — shared fixtures for the entire test suite.
 
 from __future__ import annotations
 
+from copy import deepcopy
 import logging
 import os
 from pathlib import Path
@@ -433,6 +434,19 @@ def _isolate_application_container():
     container_module._default_container = None
     yield
     container_module._default_container = None
+
+
+@pytest.fixture(autouse=True)
+def _restore_catalog_capability_overrides():
+    """Catalog resolution must not leave model declarations for the next test."""
+    from deeptutor.services.llm import capabilities
+
+    with capabilities._catalog_overrides_lock:
+        before = deepcopy(capabilities._CATALOG_OVERRIDES)
+    yield
+    with capabilities._catalog_overrides_lock:
+        capabilities._CATALOG_OVERRIDES.clear()
+        capabilities._CATALOG_OVERRIDES.update(before)
 
 
 @pytest.fixture(autouse=True)
