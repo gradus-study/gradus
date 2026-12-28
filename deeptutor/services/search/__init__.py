@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.services.config import (
-    DEPRECATED_SEARCH_PROVIDERS,
     NONE_SEARCH_PROVIDER,
     PROJECT_ROOT,
     SUPPORTED_SEARCH_PROVIDERS,
@@ -28,7 +27,6 @@ from deeptutor.services.config import (
 from .base import SEARCH_API_KEY_ENV, BaseSearchProvider
 from .consolidation import PROVIDER_TEMPLATES, AnswerConsolidator
 from .providers import (
-    _DEPRECATED_UNSUPPORTED,
     get_available_providers,
     get_default_provider,
     get_provider,
@@ -87,11 +85,6 @@ def _credentials_for(provider_name: str, resolved: ResolvedSearchConfig) -> tupl
 def _assert_provider_supported(provider_name: str) -> None:
     if provider_name == NONE_SEARCH_PROVIDER:
         return
-    if provider_name in _DEPRECATED_UNSUPPORTED:
-        raise ValueError(
-            f"Search provider `{provider_name}` was removed or deprecated. "
-            f"Please choose another provider: {supported_search_providers_hint()}."
-        )
     if provider_name not in SUPPORTED_SEARCH_PROVIDERS:
         raise ValueError(
             f"Unknown search provider `{provider_name}`. "
@@ -283,7 +276,6 @@ def get_current_config() -> dict[str, Any]:
         "proxy": resolved.proxy,
         "providers": get_providers_info(),
         "supported_providers": sorted(SUPPORTED_SEARCH_PROVIDERS),
-        "deprecated_providers": sorted(DEPRECATED_SEARCH_PROVIDERS),
         "consolidation_template": config.get("consolidation_template") or None,
         "source_filtering": source_filtering,
         "template_providers": list(PROVIDER_TEMPLATES.keys()),

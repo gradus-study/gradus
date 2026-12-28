@@ -94,6 +94,29 @@ def test_saved_catalog_is_stored_with_keys_and_answered_without(admin, catalog_f
     assert "new-vectors-key" not in response.text
 
 
+def test_saving_unknown_search_provider_is_rejected(admin, catalog_file, make_catalog):
+    admin.get("/api/settings/catalog")
+    catalog = make_catalog("new")
+    catalog["services"]["search"] = {
+        "active_profile_id": "search-profile",
+        "profiles": [
+            {
+                "id": "search-profile",
+                "provider": "mistyped-search-provider",
+                "models": [],
+            }
+        ],
+    }
+    before = catalog_file.read_bytes()
+
+    response = admin.put("/api/settings/catalog", json={"catalog": catalog})
+
+    assert response.status_code == 400
+    assert "mistyped-search-provider" in response.json()["detail"]
+    assert "search profile" in response.json()["detail"]
+    assert catalog_file.read_bytes() == before
+
+
 @pytest.mark.parametrize(
     ("method", "route"),
     [("PUT", "/api/settings/catalog"), ("POST", "/api/settings/tour/complete")],

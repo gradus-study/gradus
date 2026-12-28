@@ -807,13 +807,13 @@ def test_resolve_stt_config_picks_openrouter_base64_style() -> None:
 
 def test_resolve_dashscope_voice_configs() -> None:
     catalog = _voice_catalog()
-    catalog["services"]["tts"]["profiles"][0]["binding"] = "aliyun"
+    catalog["services"]["tts"]["profiles"][0]["binding"] = "dashscope"
     catalog["services"]["tts"]["profiles"][0]["models"][0] = {
         "id": "m1",
         "model": "qwen3-tts-flash",
         "voice": "",
     }
-    catalog["services"]["stt"]["profiles"][0]["binding"] = "bailian"
+    catalog["services"]["stt"]["profiles"][0]["binding"] = "dashscope"
     catalog["services"]["stt"]["profiles"][0]["models"][0]["model"] = "paraformer-realtime-v2"
 
     tts = resolve_tts_runtime_config(catalog=catalog)
@@ -845,6 +845,24 @@ def test_resolve_tts_config_raises_without_model() -> None:
     catalog = {"version": 1, "services": {"tts": {"profiles": []}}}
     with pytest.raises(ValueError, match="No active TTS model"):
         resolve_tts_runtime_config(catalog=catalog)
+
+
+@pytest.mark.parametrize(
+    ("service_name", "resolver", "error_label"),
+    [
+        ("tts", resolve_tts_runtime_config, "TTS"),
+        ("stt", resolve_stt_runtime_config, "STT"),
+    ],
+)
+def test_unknown_voice_provider_is_rejected(service_name, resolver, error_label) -> None:
+    catalog = _voice_catalog()
+    catalog["services"][service_name]["profiles"][0]["binding"] = "mistyped-provider"
+
+    with pytest.raises(
+        ValueError,
+        match=rf"Unknown {error_label} voice provider 'mistyped-provider'",
+    ):
+        resolver(catalog=catalog)
 
 
 # ── facade ────────────────────────────────────────────────────────────────
