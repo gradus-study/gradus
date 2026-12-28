@@ -14,7 +14,6 @@ from deeptutor.services.model_selection.llm import LLMSelection
 
 @pytest.fixture
 def selected(monkeypatch, tmp_path):
-    # An empty catalog of our own: the gate must not read the developer's file.
     monkeypatch.setattr(
         mod, "get_model_catalog_service", lambda: ModelCatalogService(tmp_path / "catalog.json")
     )

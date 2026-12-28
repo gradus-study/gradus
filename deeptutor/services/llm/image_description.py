@@ -39,15 +39,6 @@ def resolve_image_description_config(selection: dict[str, str]) -> LLMConfig:
 
 
 class _ImageDescriptionClient(LLMClient):
-    def supports_multimodal_images(self) -> bool:
-        """Trust the gate: this client only exists for a validated selection.
-
-        ``self.config.binding`` is the provider detected from ``base_url``, which
-        can differ from the declared binding ``resolve_image_description_config``
-        validated, so re-deriving capability here would veto a valid selection.
-        """
-        return True
-
     async def complete(
         self,
         prompt: str,
@@ -55,17 +46,12 @@ class _ImageDescriptionClient(LLMClient):
         history: list[dict[str, str]] | None = None,
         **kwargs: Any,
     ) -> str:
-        # The caption batcher passes this flag too; the validated verdict wins.
         kwargs.pop("allow_image_fallback", None)
-        # Preserve the full resolved profile (including wire API and endpoint)
-        # rather than rebuilding an override from a subset of its fields.
         return await complete_with_config(
             config=self.config,
             prompt=prompt,
             system_prompt=system_prompt or "You are a helpful assistant.",
             messages=history or None,
-            # The validated selection decided images are supported; the factory
-            # would otherwise strip them for the model it detects on its own.
             allow_image_fallback=False,
             **kwargs,
         )
@@ -76,13 +62,3 @@ def get_image_description_client() -> LLMClient:
     if not selection:
         return get_llm_client()
     return _ImageDescriptionClient(resolve_image_description_config(selection), configure_env=False)
-
-
-# Preserve the production caption limits from the retired llamaindex.json settings.
-IMAGE_DESCRIPTION_CONCURRENCY = 4
-IMAGE_DESCRIPTION_TIMEOUT_SECONDS = 60.0
-
-
-def image_description_limits() -> tuple[int, float]:
-    """Bound concurrent caption work and each vision request."""
-    return IMAGE_DESCRIPTION_CONCURRENCY, IMAGE_DESCRIPTION_TIMEOUT_SECONDS

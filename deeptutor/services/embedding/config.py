@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Normalized embedding configuration resolved from the model catalog."""
 
 from __future__ import annotations
@@ -31,10 +32,6 @@ class EmbeddingConfig:
 
 
 _scoped_config: ContextVar[EmbeddingConfig | None] = ContextVar("embedding_config", default=None)
-
-
-def scoped_embedding_config() -> EmbeddingConfig | None:
-    return _scoped_config.get()
 
 
 @contextmanager

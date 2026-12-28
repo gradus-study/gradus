@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenAI-compatible provider for all non-Anthropic LLM APIs.
 
 Uses the official ``openai.AsyncOpenAI`` SDK to talk to any OpenAI-compatible
@@ -140,19 +141,6 @@ def _accumulate_streamed_tool_call(
         if fn_args:
             buffer["arguments"] += str(fn_args)
     return {**buffer, "id": buffer["id"] or f"call_{index}"}
-
-
-def _coerce_dict(value: Any) -> dict[str, Any] | None:
-    if value is None:
-        return None
-    if isinstance(value, dict):
-        return value if value else None
-    model_dump = getattr(value, "model_dump", None)
-    if callable(model_dump):
-        dumped = model_dump()
-        if isinstance(dumped, dict) and dumped:
-            return dumped
-    return None
 
 
 def _provider_state_output_items(message: dict[str, Any]) -> list[dict[str, Any]]:
@@ -851,30 +839,6 @@ class OpenAICompatProvider(LLMProvider):
             if isinstance(dumped, dict):
                 return dumped
         return None
-
-    @classmethod
-    def _extract_text_content(cls, value: Any) -> str | None:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            return value
-        if isinstance(value, list):
-            parts: list[str] = []
-            for item in value:
-                item_map = cls._maybe_mapping(item)
-                if item_map:
-                    text = item_map.get("text")
-                    if isinstance(text, str):
-                        parts.append(text)
-                        continue
-                text = getattr(item, "text", None)
-                if isinstance(text, str):
-                    parts.append(text)
-                    continue
-                if isinstance(item, str):
-                    parts.append(item)
-            return "".join(parts) or None
-        return str(value)
 
     @classmethod
     def _extract_usage(cls, response: Any) -> dict[str, int]:
