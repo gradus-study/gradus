@@ -158,7 +158,7 @@ def test_build_seeds_page_counts_from_the_index(tmp_path, monkeypatch):
         prune=[],
         engines={},
         warnings=build_kbs._WarningCapture(),
-        started=time.monotonic(),
+        started=1_700_000_000.0,
     )
 
     assert entry["status"] == "built"
@@ -221,7 +221,7 @@ def test_build_replaces_a_page_count_when_the_planned_digest_changed(tmp_path, m
         prune=[],
         engines={},
         warnings=build_kbs._WarningCapture(),
-        started=time.monotonic(),
+        started=1_700_000_000.0,
     )
 
     assert entry["status"] == "built"
@@ -294,7 +294,7 @@ def test_pdf_facts_are_measured_before_the_doc_meta_lock(tmp_path, monkeypatch):
         prune=[],
         engines={},
         warnings=build_kbs._WarningCapture(),
-        started=time.monotonic(),
+        started=1_700_000_000.0,
     )
 
     assert entry["status"] == "built"

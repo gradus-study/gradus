@@ -903,6 +903,7 @@ def test_http_needs_manual_reconcile_sets_flag_and_clears_actual_usd(tmp_path):
     assert rows[0]["actual_usd"] is None
 
 
+@pytest.mark.wall_clock
 def test_http_gzip_decompression_is_capped(tmp_path):
     # High-ratio gzip bomb: tiny compressed payload (< 1 KB) expanding to > 4 KB cap
     bomb = gzip.compress(b"x" * 20_000)
@@ -918,7 +919,11 @@ def test_http_gzip_decompression_is_capped(tmp_path):
 
     with _FakeOvisServer(handle) as srv:
         transport = OvisHttpTransport(base_url=srv.url)
-        bound = {"budget_s": HANG_GUARD_S, "deadline": time.monotonic() + HANG_GUARD_S}
+        bound = {
+            "budget_s": HANG_GUARD_S,
+            # The transport reads its own monotonic clock for the absolute deadline.
+            "deadline": time.monotonic() + HANG_GUARD_S,  # noqa: TID251 -- real socket deadline; cloud_http.py reads time.monotonic directly and has no clock injection
+        }
         status, parsed = transport._request_json(
             "GET", "/ok", "tok", accept_gzip=True, max_bytes=4096, **bound
         )
@@ -1593,7 +1598,7 @@ class _RawTrickleServer:
                     return
                 conn.sendall(self.trickle[i : i + 1])
                 self.sent = i + 1
-                time.sleep(self.delay_s)
+                time.sleep(self.delay_s)  # noqa: TID251 -- trickles bytes across a real socket; the transport under test reads real time with no injectable clock
         except OSError:
             return
         finally:
@@ -1679,7 +1684,7 @@ class _Blackhole:
             except BlockingIOError:
                 pass
             self.fill.append(c)
-        time.sleep(0.05)
+        time.sleep(0.05)  # noqa: TID251 -- fills the kernel accept backlog for a real connect timeout; cloud_http.py reads real time with no injectable clock
 
     def close(self) -> None:
         for c in self.fill:
@@ -1693,6 +1698,7 @@ def _addrs(*ports: int):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", p)) for p in ports]
 
 
+@pytest.mark.wall_clock
 def test_blackholed_first_address_leaves_time_for_the_next(monkeypatch):
     hole = _Blackhole()
 
@@ -1704,9 +1710,9 @@ def test_blackholed_first_address_leaves_time_for_the_next(monkeypatch):
             port = srv.server.server_address[1]
             monkeypatch.setattr(cloud_http, "_resolve", lambda h, p, end: _addrs(hole.port, port))
             transport = OvisHttpTransport(base_url=f"http://ovis.test:{port}")
-            t0 = time.monotonic()
+            t0 = time.monotonic()  # noqa: TID251 -- real connect deadline; cloud_http.py reads real time with no injectable clock
             status, body = transport._request_json("GET", "/ok", "tok", budget_s=3.0, deadline=FAR)
-            elapsed = time.monotonic() - t0
+            elapsed = time.monotonic() - t0  # noqa: TID251 -- verifies real socket address failover duration
     finally:
         hole.close()
     assert (status, body) == (200, {"ok": True})
@@ -1714,20 +1720,22 @@ def test_blackholed_first_address_leaves_time_for_the_next(monkeypatch):
     assert elapsed > 1.4, elapsed
 
 
+@pytest.mark.wall_clock
 def test_blackholed_only_address_times_out_at_the_deadline(monkeypatch):
     hole = _Blackhole()
     try:
         monkeypatch.setattr(cloud_http, "_resolve", lambda h, p, end: _addrs(hole.port))
         transport = OvisHttpTransport(base_url=f"http://ovis.test:{hole.port}")
-        t0 = time.monotonic()
+        t0 = time.monotonic()  # noqa: TID251 -- real connect deadline; cloud_http.py reads real time with no injectable clock
         with pytest.raises(TimeoutError):
             transport._request_json("GET", "/ok", "tok", budget_s=0.2, deadline=FAR)
-        elapsed = time.monotonic() - t0
+        elapsed = time.monotonic() - t0  # noqa: TID251 -- verifies the real socket deadline bounds the connect
     finally:
         hole.close()
     assert elapsed < HANG_GUARD_S, elapsed  # the kernel alone would retry for minutes
 
 
+@pytest.mark.wall_clock
 def test_slow_name_resolution_is_bounded(monkeypatch):
     import socket
 
@@ -1753,6 +1761,7 @@ def test_slow_name_resolution_is_bounded(monkeypatch):
         assert resolver_done.wait(1)
 
 
+@pytest.mark.wall_clock
 def test_slow_loris_proxy_connect_is_bounded(monkeypatch):
     reply = b"HTTP/1.1 200 Connection established\r\nX-Pad: " + b"p" * 2000 + b"\r\n\r\n"
     with _RawTrickleServer(b"", reply) as proxy:
@@ -1767,6 +1776,7 @@ def test_slow_loris_proxy_connect_is_bounded(monkeypatch):
         assert proxy.cut_short
 
 
+@pytest.mark.wall_clock
 def test_slow_loris_tls_handshake_is_bounded():
     record = b"\x16\x03\x03\x40\x00" + b"\x02" * 2000  # a handshake record that never completes
     with _RawTrickleServer(b"", record, wait_request=False) as srv:
@@ -1887,7 +1897,7 @@ def _tls_pair(tmp_path: Path):
 
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
@@ -1895,7 +1905,7 @@ def _tls_pair(tmp_path: Path):
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - dt.timedelta(minutes=5))
-        .not_valid_after(now + dt.timedelta(hours=1))
+        .not_valid_after(dt.datetime(2030, 1, 1, tzinfo=dt.timezone.utc))
         .add_extension(
             x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
             critical=False,
