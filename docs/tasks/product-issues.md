@@ -137,7 +137,6 @@
 
 **死代码，还没列进[死代码清单](../DEAD_CODE_REMEDIATION.md)：** 按[死代码规范](../rules/dead-code.md)处理，补进那张清单前先问项目负责人。
 
-- `web/locales` 里的 “Question Generated”、“Research Report”。
 - `deeptutor/services/session/` 的 `_extract_persist_user_message`、`_extract_regenerate_flag`，选段函数的 `scope == "conversation"` 分支。
 - 接口层 1 MiB 的回答截断，前面已按 16 KB 截过。
 - `turns/lifecycle.py` 的 `subscribe_turn`、`subscribe_session`：页面走应用服务，只剩测试在用。删之前先把这些测试改到应用服务，`executor.py` 里提到它们的注释一起改。
