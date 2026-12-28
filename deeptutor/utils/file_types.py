@@ -342,7 +342,6 @@ class FileTypeRouter:
         return data.decode("utf-8", errors="replace")
 
     @classmethod
-    @classmethod
     def get_supported_extensions(cls) -> set[str]:
         """Get the set of all supported file extensions."""
         return cls.get_parser_extensions() | cls.TEXT_EXTENSIONS | cls.IMAGE_EXTENSIONS
