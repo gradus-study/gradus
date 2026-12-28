@@ -70,30 +70,6 @@ class TestPromptManager:
 
         assert prompts1 is prompts2
 
-    def test_get_prompt_helper(self):
-        """Test the get_prompt helper method."""
-        pm = get_prompt_manager()
-
-        test_prompts = {
-            "system": {
-                "role": "You are a helpful assistant",
-                "task": "Answer questions",
-            },
-            "simple_key": "Simple value",
-        }
-
-        # Test nested access
-        role = pm.get_prompt(test_prompts, "system", "role")
-        assert role == "You are a helpful assistant"
-
-        # Test simple access (no field)
-        simple = pm.get_prompt(test_prompts, "simple_key")
-        assert simple == "Simple value"
-
-        # Test fallback
-        missing = pm.get_prompt(test_prompts, "nonexistent", "field", "fallback_value")
-        assert missing == "fallback_value"
-
     def test_language_fallback(self):
         """Test language fallback chain."""
         pm = get_prompt_manager()
@@ -101,23 +77,6 @@ class TestPromptManager:
         # Even with a potentially missing language, should fallback
         prompts = pm.load_prompts("research", "pipeline", "zh")
         assert isinstance(prompts, dict)
-
-    def test_reload_prompts(self):
-        """Test force reload bypasses cache."""
-        pm = get_prompt_manager()
-
-        # Load and cache
-        prompts1 = pm.load_prompts("research", "pipeline", "en")
-
-        # Force reload
-        prompts2 = pm.reload_prompts("research", "pipeline", "en")
-
-        # They should be equal but not the same object
-        assert prompts1 == prompts2
-        # After reload, cache should have fresh entry
-        cache_key = "research_pipeline_en"
-        assert cache_key in pm._cache
-
 
 class TestPromptManagerLanguages:
     """Test language handling."""

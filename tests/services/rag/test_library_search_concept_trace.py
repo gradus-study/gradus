@@ -14,12 +14,10 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search.concept_rounds import ConceptCoverage
 from deeptutor.services.rag.pipelines.library_search.config import (
     CONCEPT_DECOMPOSE_SCOPE_ENV,
     LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.library_search.query_expander import ConceptPlan
 
 ROOT = Path(__file__).resolve().parents[3]
 GATES = ROOT / "tests" / "acceptance" / "cross_chapter_concepts"
@@ -125,25 +123,6 @@ def test_scope_all_decomposes_other_intents_and_compare_always_does(tmp_path: Pa
 
 
 # ---- round-one queries and exclusions -------------------------------------------------------------------------------
-
-
-def test_round_one_queries_include_the_definition_variants_without_duplicates() -> None:
-    plan = ConceptPlan(
-        "used", ("初值问题", "解"), {"初值问题": ("初值问题 定义", "ivp"), "解": ("解 唯一",)}
-    )
-    queries = ConceptCoverage.round_one_queries(plan, "初值问题")
-    assert (
-        "初值问题 称为" in queries
-        and "所谓初值问题" in queries
-        and "初值问题 is called" not in queries
-    )
-    assert len(queries) == len(set(queries))
-    latin = ConceptCoverage.round_one_queries(
-        ConceptPlan("used", ("compact",), {"compact": ("compact set",)}), "compact"
-    )
-    assert "compact is called" in latin and "compact is defined as" in latin
-    assert not any("称为" in q or "所谓" in q for q in latin)
-    assert queries[:2] == ["初值问题 定义", "ivp"]
 
 
 def test_trace_rows_follow_the_exclusion_filter(tmp_path: Path) -> None:

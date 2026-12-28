@@ -5,6 +5,8 @@ from dataclasses import replace
 import pytest
 
 from deeptutor.access.account import get_current_user
+from deeptutor.learning.course_models import CourseProposal
+from deeptutor.learning.course_store import BindingDraft, CourseStore
 from deeptutor.learning.session_cleanup import AcademicSessionCleanup
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.session.deletion_outbox import deleted_event
@@ -72,3 +74,39 @@ def test_two_workspaces_with_overlapping_ids_are_isolated(tmp_path):
     assert not one.exists("scratch") and two.exists("scratch")
     with pytest.raises(ValueError, match="Foreign"):
         cleanup(deleted_event(SessionScope("u", "two"), "same"))
+
+
+def test_deleting_a_session_removes_its_course_proposals(tmp_path):
+    store = LearningStore(tmp_path)
+    courses = CourseStore(store)
+    course, _binding, _ = courses.create_course(
+        canonical_name="Synthetic algebra", discipline="math"
+    )
+    commit = courses.commit_turn(
+        session_id="session-with-proposal",
+        turn_id="turn-with-proposal",
+        mode="study",
+        draft=BindingDraft(
+            state="bound",
+            source="user_pick",
+            course_id=course.course_id,
+            confirmed=True,
+        ),
+        proposal=CourseProposal(
+            proposal_id="proposal-to-delete",
+            session_id="session-with-proposal",
+            turn_id="turn-with-proposal",
+            kind="attach_notice",
+        ),
+        jev={},
+    )
+    assert commit.proposal is not None
+    assert courses.get_proposal("proposal-to-delete") is not None
+
+    store.detach_session(
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+        session_id="session-with-proposal",
+    )
+
+    assert courses.get_proposal("proposal-to-delete") is None

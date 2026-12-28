@@ -1,6 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""BIB-SUBTITLE-EDITION: edition-only subtitles move into the edition item.
-"""
+"""BIB-SUBTITLE-EDITION: edition-only subtitles move into the edition item."""
 
 from __future__ import annotations
 

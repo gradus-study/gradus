@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from deeptutor.core.errors import AccessError
+from deeptutor.services.i18n import t
 
 from .account import current_principal, principal_by_id
 from .entry import Action, Busy, Forbidden, Resource, ResourceType
@@ -70,7 +71,7 @@ def _project_models(name, args, kwargs, models):
     for row in rows:
         if all(row.get(key) == selection.get(key) for key in ("profile_id", "model_id")):
             return selection
-    raise Forbidden("Model selection denied")
+    raise Forbidden(t("model.selection_denied"))
 
 
 def _empty_selection(name, args, kwargs):

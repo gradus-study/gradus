@@ -124,7 +124,7 @@ def test_any_other_failure_gets_a_reference(error: Exception) -> None:
     [
         CapabilityPrerequisiteError("Choose a course first."),
         LLMReasoningBudgetExhausted("模型没有写出回答。"),
-        LLMNotGranted(),
+        LLMNotGranted(language="zh"),
         WorkspaceError("The selected workspace folder does not exist."),
     ],
 )

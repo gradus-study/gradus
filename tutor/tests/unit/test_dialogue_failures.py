@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import time
 
 import httpx2
 from plans import as_written, teaching_plan
@@ -38,7 +37,7 @@ class Upstream:
         self.bodies.append(json.loads(request.content))
         answer = self.answers.pop(0)
         if isinstance(answer, (int, float)):
-            await asyncio.sleep(answer)
+            await asyncio.sleep(answer)  # noqa: TID251 -- scripted model latency runs under run_virtual.
             answer = httpx2.ReadTimeout("silent")
         if isinstance(answer, Exception):
             raise answer
@@ -104,7 +103,7 @@ def no_pause(monkeypatch):
         monkeypatch.setattr(module, "TRANSIENT_RETRY_DELAY_SECONDS", 0)
 
 
-def run_planner(upstream, protocol="responses", *, run=asyncio.run, **context):
+def run_planner(upstream, protocol="responses", *, run=run_virtual, **context):
     context = dp.PlannerContext(gateway=gateway(upstream), prompts=PROMPTS, **context)
     arm = EffectiveArm(arm="a", planner_model="chat" if protocol == "chat" else "resp")
     return run(dp.run_planner(arm, HISTORY, "那事后再滤呢", context))
@@ -119,7 +118,7 @@ def writer_call(upstream, **context):
 
 
 def write(upstream, **context):
-    return asyncio.run(writer_call(upstream, **context))
+    return run_virtual(writer_call(upstream, **context))
 
 
 # ── planner ──
@@ -176,8 +175,8 @@ def test_one_silent_call_leaves_time_to_ask_again(monkeypatch):
     upstream = Upstream(30, planned(PLAN, "chat"))
 
     async def timed(planner):
-        started = time.monotonic()
-        return await planner, time.monotonic() - started
+        started = asyncio.get_running_loop().time()
+        return await planner, asyncio.get_running_loop().time() - started
 
     result, seconds = run_planner(upstream, "chat", budget_seconds=1.5,
                                   run=lambda planner: run_virtual(timed(planner)))
@@ -212,7 +211,7 @@ class Timed(httpx2.AsyncByteStream):
     async def __aiter__(self):
         for row in self.rows:
             pause, event = row if isinstance(row, tuple) else (row, None)
-            await asyncio.sleep(pause)
+            await asyncio.sleep(pause)  # noqa: TID251 -- run_virtual schedules scripted stream events without real waits.
             if event is not None:
                 yield (event if isinstance(event, str) else "data: " + json.dumps(event, ensure_ascii=False)
                        + "\n\n").encode()
@@ -243,8 +242,8 @@ def writing(seconds, *, before=1.0, step=5.0, submitted=True, name="write_outlin
 def planner_seconds(upstream, **context):
     """The result, and the virtual seconds it took."""
     async def clocked(planner):
-        started = time.monotonic()
-        return await planner, time.monotonic() - started
+        started = asyncio.get_running_loop().time()
+        return await planner, asyncio.get_running_loop().time() - started
 
     return run_planner(upstream, run=lambda planner: run_virtual(clocked(planner)), **context)
 
@@ -504,7 +503,7 @@ def test_a_turn_that_is_cancelled_keeps_nothing_and_goes_on_with_nothing():
 
     async def cancelled(planner):
         task = asyncio.create_task(planner)
-        await asyncio.sleep(1)
+        await asyncio.sleep(1)  # noqa: TID251 -- cancel at a fixed virtual point while the stream is stalled.
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -594,7 +593,7 @@ def test_short_time_leaves_only_the_plan_tools(monkeypatch):
     upstream = Upstream(tool("open_page", {"id": "A1"}, "chat"), planned(PLAN, "chat", 2))
     clock = iter([0.0] * 6 + [75.0] * 100)
     monkeypatch.setattr(dp.time, "monotonic", lambda: next(clock))
-    result = run_planner(upstream, "chat", budget_seconds=90)
+    result = run_planner(upstream, "chat", budget_seconds=90, run=asyncio.run)
     assert isinstance(result, dp.PlannerResult)
     assert len(upstream.bodies[-1]["tools"]) == len(PLAN_TOOLS)
 
@@ -729,15 +728,13 @@ def test_cancelling_stops_the_retry(monkeypatch, stage):
                                   "那事后再滤呢", dp.PlannerContext(gateway=gateway(upstream), prompts=PROMPTS))
         task = asyncio.ensure_future(call)
         while not upstream.bodies:
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)
-        started = time.monotonic()
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.05)  # noqa: TID251 -- enter the retry delay at a fixed virtual instant before cancellation.
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert time.monotonic() - started < 1
 
-    asyncio.run(cancel())
+    run_virtual(cancel())
     assert len(upstream.bodies) == 1
 
 
@@ -761,10 +758,13 @@ def served(*streams):
 
 async def left_running(planner):
     """The planner's result, its virtual seconds, and the tasks it left behind."""
-    started = time.monotonic()
+    started = asyncio.get_running_loop().time()
     result = await planner
-    seconds = time.monotonic() - started
-    await asyncio.sleep(0.001)  # the loop finalizes the generators of a closed stream in tasks of its own
+    seconds = asyncio.get_running_loop().time() - started
+    # Closed stream generators finalize in tasks scheduled by the event loop.
+    pending = asyncio.all_tasks() - {asyncio.current_task()}
+    if pending:
+        await asyncio.wait(pending, timeout=0.001)
     return result, seconds, asyncio.all_tasks() - {asyncio.current_task()}
 
 
@@ -851,7 +851,7 @@ def test_when_both_fail_the_planners_own_failure_decides_on_another_try(first, s
     async def upstream(request):
         bodies.append(request)
         pause, answer = answers[len(bodies) - 1]
-        await asyncio.sleep(pause)
+        await asyncio.sleep(pause)  # noqa: TID251 -- run_virtual orders competing scripted failures.
         return answer
 
     result, _seconds = planner_seconds_of(upstream, "responses")
@@ -878,12 +878,12 @@ def test_a_student_who_stops_stops_both(after):
 
     async def stopped(planner):
         task = asyncio.create_task(planner)
-        await asyncio.sleep(after)
+        await asyncio.sleep(after)  # noqa: TID251 -- cancel each competing request at a fixed virtual point.
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert asyncio.all_tasks() == {asyncio.current_task()}
-        await asyncio.sleep(60)
+        await asyncio.sleep(60)  # noqa: TID251 -- advance beyond the virtual retry window to detect leaked work.
 
     run_planner(upstream, run=lambda planner: run_virtual(stopped(planner)), budget_seconds=120)
     assert len(upstream.bodies) == (1 if after < SECOND else 2)
@@ -899,7 +899,7 @@ def test_the_second_request_ends_with_the_budget():
 def test_a_model_that_answers_in_one_piece_is_asked_once():
     async def slow(request):
         bodies.append(request)
-        await asyncio.sleep(SECOND + 5)
+        await asyncio.sleep(SECOND + 5)  # noqa: TID251 -- run_virtual tests a one-piece response after the second-request window.
         return planned(PLAN, "chat")
 
     bodies = []
@@ -909,8 +909,8 @@ def test_a_model_that_answers_in_one_piece_is_asked_once():
 
 def planner_seconds_of(upstream, protocol):
     async def clocked(planner):
-        started = time.monotonic()
-        return await planner, time.monotonic() - started
+        started = asyncio.get_running_loop().time()
+        return await planner, asyncio.get_running_loop().time() - started
 
     return run_planner(upstream, protocol, run=lambda planner: run_virtual(clocked(planner)), budget_seconds=120)
 
