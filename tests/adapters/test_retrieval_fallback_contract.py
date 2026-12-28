@@ -15,6 +15,7 @@ import httpx
 import pytest
 import requests
 
+from deeptutor.adapters.tm_service import retrieval_search_v5_runtime
 from deeptutor.adapters.tm_service.retrieval_grant import (
     RetrievalGrantSigner,
     RetrievalGrantVerifier,
@@ -852,7 +853,9 @@ def test_primary_search_respects_total_deadline(
 
     searcher = SlowSearcher(_qgate_result("passed", sources=1))
     service, request = _service_and_request(monkeypatch, tmp_path, searcher)
-    monkeypatch.setenv(TmRetrievalService._DEADLINE_ENV, "0.5")
+    monkeypatch.setattr(
+        retrieval_search_v5_runtime, "asyncio", _AsyncioWithSelectedImmediateWaitFor({2})
+    )
     web = _WebRetryHarness(monkeypatch, [], good_urls=set())
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
 
