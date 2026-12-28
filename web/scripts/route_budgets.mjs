@@ -29,6 +29,11 @@ const ROUTE_TARGETS = [
 
 const ROOT_SHELL_BUDGET_KB = 390;
 const SERVER_TIMEOUT_MS = 20_000;
+// Only the local page gate reads this synthetic cookie; backend APIs remain unreachable.
+const sessionPayload = Buffer.from(
+  JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+).toString("base64url");
+const REQUEST_HEADERS = { cookie: `dt_token=route-budget.${sessionPayload}.fixture` };
 
 function assertBuildPresent() {
   if (!fs.existsSync(BUILD_MANIFEST_PATH)) {
@@ -106,7 +111,10 @@ function scriptChunks(html, baseUrl) {
 }
 
 async function loadRouteChunks(baseUrl, requestPath, required = true) {
-  const response = await fetch(`${baseUrl}${requestPath}`, { redirect: "manual" });
+  const response = await fetch(`${baseUrl}${requestPath}`, {
+    redirect: "manual",
+    headers: REQUEST_HEADERS,
+  });
   if (!response.ok) {
     throw new Error(`${requestPath} returned HTTP ${response.status} during route measurement`);
   }
@@ -118,7 +126,10 @@ async function loadRouteChunks(baseUrl, requestPath, required = true) {
 }
 
 async function assertRootRedirect(baseUrl) {
-  const response = await fetch(`${baseUrl}/`, { redirect: "manual" });
+  const response = await fetch(`${baseUrl}/`, {
+    redirect: "manual",
+    headers: REQUEST_HEADERS,
+  });
   const location = response.headers.get("location");
   const destination = location ? new URL(location, baseUrl) : null;
   if (

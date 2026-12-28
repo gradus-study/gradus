@@ -16,6 +16,7 @@ function runCheck(
     rootDestination?: string;
     omitSettingsScript?: boolean;
     sharedShell?: boolean;
+    requireAuth?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(path.join(tmpdir(), "deeptutor-route-budget-"));
@@ -39,6 +40,12 @@ function runCheck(
         const http = require("node:http");
         const port = process.argv[process.argv.indexOf("--port") + 1];
         http.createServer((request, response) => {
+          if (${Boolean(options.requireAuth)} && request.url !== "/login" &&
+              !/^dt_token=[^.]+\\.[^.]+\\.[^.]+$/.test(request.headers.cookie || "")) {
+            response.writeHead(307, { Location: "/login" });
+            response.end();
+            return;
+          }
           if (request.url === "/") {
             response.writeHead(307, { Location: ${JSON.stringify(options.rootDestination ?? "/chat")} });
           } else if (request.url === "/login") {
@@ -74,6 +81,15 @@ test("route budget check accepts a synthetic build and reports every route", () 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Route budgets/);
   assert.match(result.stdout, /root-app-shell/);
+});
+
+test("route budget check measures protected pages with a synthetic session cookie", () => {
+  const result = runCheck("x", { requireAuth: true });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /OK\s+\/chat\s+/);
+  assert.match(result.stdout, /OK\s+\/settings\s+/);
+  assert.match(result.stdout, /OK\s+root-app-shell\s+/);
 });
 
 test("route budget check rejects a checkout without a production build", () => {
