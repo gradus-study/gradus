@@ -213,9 +213,9 @@ class _Child:
 
 
 async def _wait_http(client: httpx.AsyncClient, url: str, *, timeout: float = 60.0) -> httpx.Response:
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout  # noqa: TID251 -- cross-process HTTP handshake has no injectable clock
     last_error = ""
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline:  # noqa: TID251 -- cross-process HTTP handshake has no injectable clock
         try:
             response = await client.get(url)
             if response.status_code < 500:
@@ -223,7 +223,7 @@ async def _wait_http(client: httpx.AsyncClient, url: str, *, timeout: float = 60
             last_error = f"HTTP {response.status_code}: {response.text[:200]}"
         except Exception as exc:  # noqa: BLE001
             last_error = f"{type(exc).__name__}: {exc}"
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.25)  # noqa: TID251 -- cross-process HTTP handshake has no event source
     raise RuntimeError(f"timed out waiting for {url}: {last_error}")
 
 
@@ -506,13 +506,13 @@ async def main() -> int:
             if trace_content_sources != {"tm_mastery"}:
                 raise RuntimeError(f"turn trace content sources are not tm_mastery: {sorted(trace_content_sources)}")
 
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
+            deadline = time.monotonic() + 20  # noqa: TID251 -- cross-process stub handshake has no injectable clock
+            while time.monotonic() < deadline:  # noqa: TID251 -- cross-process stub handshake has no injectable clock
                 model_requests = backend.model_requests()
                 judge_requests = backend.judge_requests()
                 if model_requests and judge_requests:
                     break
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(0.2)  # noqa: TID251 -- cross-process stub handshake has no event source
             model_requests = backend.model_requests()
             judge_requests = backend.judge_requests()
             if not model_requests:

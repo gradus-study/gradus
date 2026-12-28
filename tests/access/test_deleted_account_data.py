@@ -44,6 +44,13 @@ from tests.api.test_main_catalog_prebuild_lifespan import (
 from tests.multi_user.test_ocr_queue_delete import write_queue
 
 DAY = timedelta(days=1)
+FIXED_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+class FixedDateTime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FIXED_NOW if tz is None else FIXED_NOW.astimezone(tz)
 
 
 @pytest.fixture
@@ -54,13 +61,14 @@ def casdoor(provider):  # noqa: F811
 
 
 @pytest.fixture
-def ids(casdoor, people):  # noqa: F811
+def ids(casdoor, people, monkeypatch):  # noqa: F811
     """Two students with data, and a third whose id only begins like that of the first."""
     people["near"] = identity.save_user("near", "hash", user_id=people["alice"] + "0")["id"]
     casdoor.add_user(people["near"], "near")
     for name in ("alice", "alice-b", "near"):
         write(home(people[name]) / "user" / "chat_history.db", "chat of " + name)
         library_of(people[name], "notes")
+    monkeypatch.setattr(deleted_accounts, "datetime", FixedDateTime)
     return people
 
 
@@ -104,7 +112,7 @@ def record() -> dict:
 
 def expire(user_id: str) -> None:
     """Set the deletion back to 31 days ago, and the check that found the time up to yesterday."""
-    now = datetime.now(timezone.utc)
+    now = FIXED_NOW
     rewrite(user_id, (now - 31 * DAY).isoformat(), due_since=(now - DAY).isoformat())
 
 
@@ -140,8 +148,8 @@ def give_credentials(*user_ids: str) -> None:
         application_sessions.register_session(
             "session-" + user_id,
             user_id=user_id,
-            created_at=int(time.time()),
-            expires_at=int(time.time()) + 3600,
+            created_at=int(FIXED_NOW.timestamp()),
+            expires_at=int(FIXED_NOW.timestamp()) + 3600,
             encrypted_id_token=b"provider token",
         )
         library_of(user_id, "server", type="lightrag_server", api_key="key", server_url="http://x")
@@ -390,7 +398,7 @@ def test_after_30_days_only_the_data_of_the_deleted_account_goes(ids, caplog):
     others = {name: tree(home(ids[name])) for name in ("alice-b", "near")}
     assert delete(ids)
     deleted_at = datetime.fromisoformat(record()[ids["alice"]]["deleted_at"])
-    assert abs(datetime.now(timezone.utc) - deleted_at) < timedelta(minutes=1)
+    assert deleted_at == FIXED_NOW
 
     check(now=deleted_at + 30 * DAY - timedelta(seconds=1))
     assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
@@ -441,7 +449,7 @@ def test_a_clock_that_was_ahead_for_a_while_removes_nothing(ids, back):
 def test_a_mark_that_cannot_be_right_is_dropped(ids, mark):
     assert delete(ids)
     before = tree(home(ids["alice"]))
-    deleted_at = (datetime.now(timezone.utc) - 31 * DAY).isoformat()
+    deleted_at = (FIXED_NOW - 31 * DAY).isoformat()
     rewrite(ids["alice"], deleted_at, due_since=mark)
     check()
     assert tree(home(ids["alice"])) == before
@@ -466,7 +474,7 @@ def test_the_time_does_not_depend_on_the_time_zone(ids, monkeypatch):
         time.tzset()
         deleted_at = datetime.fromisoformat(stored)
         assert deleted_at.utcoffset() == timedelta(0)
-        assert abs(datetime.now(timezone.utc) - deleted_at) < timedelta(minutes=1)
+        assert deleted_at == FIXED_NOW
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -1066,7 +1074,7 @@ def test_an_account_is_restored_by_the_documented_steps(ids, casdoor):
     account = identity.get_user("alice")
     assert (account["id"], account["role"], account["disabled"]) == (ids["alice"], "user", False)
     assert casdoor.users[ids["alice"]]["isForbidden"] is False
-    later = datetime.now(timezone.utc) + 60 * DAY
+    later = FIXED_NOW + 60 * DAY
     check(now=later)
     check(now=later + DAY)
     assert before.items() <= tree(home(ids["alice"])).items()
@@ -1084,11 +1092,13 @@ def test_a_name_that_was_given_away_cannot_be_restored(ids):
 # --- in the running application ------------------------------------------------------------------
 
 
-def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, monkeypatch):
+def test_scheduled_jobs_and_recognition_records_go_with_the_data(
+    ids, monkeypatch, reset_ocr_service
+):
     from deeptutor.services.cron import CronOwner, CronSchedule, get_cron_service, service
 
     monkeypatch.setattr(service, "_service", None)
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     library_of(ids["alice"], "more")
     jobs = get_cron_service()
     for name in ("alice", "near"):
@@ -1122,7 +1132,7 @@ def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, monkeypatc
         check(api_main._forget_scheduled_jobs, api_main._forget_recognition_records)
         left = [row.file_id for row in ocr_service.get_queue().list_files()]
     finally:
-        ocr_service.reset_for_tests()
+        reset_ocr_service()
     assert [job.name for job in jobs.list_jobs()] == ["near"]
     assert left == ["near-notes", "near-away"]
 
@@ -1153,11 +1163,11 @@ def test_the_background_work_checks_at_once_and_then_every_day(ids, monkeypatch)
     assert waits == [24 * 3600]
 
 
-def test_the_application_checks_when_it_starts(ids, monkeypatch):
+def test_the_application_checks_when_it_starts(ids, monkeypatch, reset_ocr_service):
     from deeptutor.services.cron import service
 
     monkeypatch.setattr(service, "_service", None)
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     _patch_lifespan_dependencies(monkeypatch)
     monkeypatch.setattr(api_main, "module_enabled", lambda name: False)
     assert delete(ids)
@@ -1167,10 +1177,9 @@ def test_the_application_checks_when_it_starts(ids, monkeypatch):
         app = FastAPI()
         app.state.application_container = FakeContainer()
         async with api_main.lifespan(app):
-            for _ in range(2000):
-                if record() == {}:
-                    return
-                await asyncio.sleep(0.01)
+            async with asyncio.timeout(20):
+                while record() != {}:
+                    await asyncio.sleep(0)
 
     asyncio.run(run())
     assert record() == {}

@@ -15,11 +15,11 @@ import pytest
 
 from deeptutor.services.ocr_incremental import config, service
 from deeptutor.services.ocr_incremental import engines as eng
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import BatchInterrupted, IncrementalQueue
 from deeptutor.services.ocr_incremental.runner import IncrementalBatchRunner
 from deeptutor.services.ocr_incremental.spend import SpendLedger
 from deeptutor.services.ocr_incremental.split import page_count
+from tests._support.clock import SimClock
 from tests.services.ocr_incremental.test_incremental_runner import noop_steps
 
 LIMIT = 4
@@ -301,7 +301,7 @@ def test_interrupted_calls_nobody_took_up_are_removed(library):
     calls.begin(eng.MINERU, "digest")
     library.queue._runner.cleanup_work()
     assert len(calls.entry_ids()) == 1
-    library.queue._runner.cleanup_work(now=time.time() + 8 * 86400)
+    library.queue._runner.cleanup_work(now=2_000_000_000 + 8 * 86400)
     assert calls.entry_ids() == []
 
 

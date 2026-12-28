@@ -6,7 +6,6 @@ Knowledge Base Manager
 Manages multiple knowledge bases and provides utilities for accessing them.
 """
 
-from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
 import hashlib
@@ -16,7 +15,6 @@ import os
 from pathlib import Path
 import shutil
 import stat
-import sys
 from threading import RLock
 import time
 from typing import Any
@@ -122,31 +120,6 @@ def _detect_provider_from_versions(versions: list[dict[str, Any]]) -> str:
         if provider != DEFAULT_PROVIDER:
             return provider
     return DEFAULT_PROVIDER
-
-
-# Cross-platform file locking. Writers no longer take locks — every JSON
-# write in this module goes through ``atomic_write_json`` (temp file +
-# ``os.replace``), so readers always see a complete previous or new file.
-@contextmanager
-def file_lock_shared(file_handle):
-    """Acquire a shared (read) lock on a file - cross-platform."""
-    if sys.platform == "win32":
-        import msvcrt
-
-        msvcrt.locking(file_handle.fileno(), msvcrt.LK_NBLCK, 1)
-        try:
-            yield
-        finally:
-            file_handle.seek(0)
-            msvcrt.locking(file_handle.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(file_handle.fileno(), fcntl.LOCK_SH)
-        try:
-            yield
-        finally:
-            fcntl.flock(file_handle.fileno(), fcntl.LOCK_UN)
 
 
 def _get_embedding_fingerprint() -> tuple[str, int] | None:
@@ -745,61 +718,6 @@ class KnowledgeBaseManager:
 
         logger.info(f"Auto-registered KB '{name}' to kb_config.json")
 
-    def register_knowledge_base(self, name: str, description: str = "", set_default: bool = False):
-        """Register a knowledge base"""
-        name = validate_knowledge_base_name(name)
-        _assert_move_id_available(self.base_dir, name)
-        kb_dir = self.base_dir / name
-        if not kb_dir.exists():
-            raise ValueError(f"Knowledge base directory does not exist: {kb_dir}")
-
-        # Reload first so a flag written by another writer (the student-visibility
-        # toggle goes through the config service) is seen before the rebuild.
-        self.config = self._load_config()
-        if "knowledge_bases" not in self.config:
-            self.config["knowledge_bases"] = {}
-
-        entry: dict[str, Any] = {"path": name, "description": description}
-        # A re-registered library keeps its admin-set student visibility;
-        # rebuilding the entry wholesale must not silently re-share a hidden one.
-        previous = self.config["knowledge_bases"].get(name) or {}
-        if "visible_to_students" in previous:
-            entry["visible_to_students"] = previous["visible_to_students"]
-        self.config["knowledge_bases"][name] = entry
-
-        # Only set default if explicitly requested
-        if set_default:
-            self.set_default(name)
-
-        self._save_config()
-
-    def register_connected_entry(self, name: str, entry: dict) -> bool:
-        """Adopt an already-built connected-KB entry under this manager.
-
-        Every other ``register_*`` method builds a pointer entry from user
-        input. This one takes an entry that already exists elsewhere: a
-        connected KB has no ``<kb>/`` tree under ``base_dir``, so handing one
-        to a partner workspace means copying its ``kb_config.json`` row rather
-        than the folder that provisioning copies for an indexed KB.
-
-        Returns ``False`` when the name is already registered here, leaving
-        the existing entry untouched, so callers can provision idempotently.
-        """
-        name = (name or "").strip()
-        if not name:
-            raise ValueError("Knowledge base name is required.")
-        if not is_connected_kb(entry):
-            raise ValueError(f"Not a connected knowledge base entry: {name}")
-        _assert_move_id_available(self.base_dir, name)
-
-        self.config = self._load_config()
-        knowledge_bases = self.config.setdefault("knowledge_bases", {})
-        if name in knowledge_bases:
-            return False
-        knowledge_bases[name] = dict(entry)
-        self._save_config()
-        return True
-
     def register_obsidian_vault(self, name: str, vault_path: str, description: str = "") -> dict:
         """Register a connected Obsidian vault as a pointer-type KB.
 
@@ -1210,21 +1128,6 @@ class KnowledgeBaseManager:
 
         assert_raw_dir_allowed(self.base_dir, kb_dir)
         return kb_dir
-
-    def get_images_path(self, name: str | None = None) -> Path:
-        """Get images path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "images"
-
-    def get_content_list_path(self, name: str | None = None) -> Path:
-        """Get content list path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "content_list"
-
-    def get_raw_path(self, name: str | None = None) -> Path:
-        """Get raw documents path for a knowledge base"""
-        kb_dir = self.get_knowledge_base_path(name)
-        return kb_dir / "raw"
 
     def set_default(self, name: str):
         """Set default knowledge base using centralized config service."""
@@ -1819,29 +1722,6 @@ class KnowledgeBaseManager:
             atomic_write_json(metadata_file, metadata)
 
         return True
-
-    def scan_linked_folder(self, folder_path: str, provider: str = DEFAULT_PROVIDER) -> list[str]:
-        """
-        Scan a linked folder and return list of supported file paths.
-
-        Args:
-            folder_path: Path to folder
-            provider: RAG provider to determine supported extensions (default: library_search)
-
-        Returns:
-            List of file paths (as strings)
-        """
-        folder = Path(folder_path).expanduser().resolve()
-
-        if not folder.exists() or not folder.is_dir():
-            return []
-
-        files = [
-            str(file_path)
-            for file_path in FileTypeRouter.collect_supported_files(folder, recursive=True)
-        ]
-
-        return sorted(files)
 
     def detect_folder_changes(self, kb_name: str, folder_id: str) -> dict:
         """

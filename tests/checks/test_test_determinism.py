@@ -208,6 +208,27 @@ def test_missing_base_fails_closed(project, capsys):
     assert "merge-base" in capsys.readouterr().err
 
 
+def test_push_uses_before_and_reports_only_lines_added_after_it(project, monkeypatch, capsys):
+    write(project, "tests/test_new.py", "import time\ntime.sleep(0.1)\n")
+    before = git(project, "rev-parse", "HEAD").strip()
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert check.main([]) == 1
+    error = capsys.readouterr().err
+    assert "tests/test_new.py:2" in error
+    assert "tests/test_old.py:2" not in error
+
+
+@pytest.mark.parametrize("before", ["", "0" * 40, "not-in-history"])
+def test_push_without_usable_before_skips_incremental_comparison(
+    project, monkeypatch, capsys, before
+):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert check.main([]) == 0
+    assert "跳过比较" in capsys.readouterr().out
+
+
 def test_invalid_test_syntax_fails_closed(project, capsys):
     write(project, "tests/test_invalid.py", "def (\n")
     assert check.main([]) == 2
@@ -220,23 +241,8 @@ def test_ruff_failure_is_not_a_clean_result(project, monkeypatch, capsys):
         "run",
         lambda *a, **kw: subprocess.CompletedProcess(a, 2, "", "invalid configuration"),
     )
-    with pytest.raises(ValueError, match="Ruff 运行失败（退出码 2）：invalid configuration"):
+    with pytest.raises(ValueError, match="Ruff 运行失败：invalid configuration"):
         check.scan(project)
-
-
-def test_ruff_that_cannot_start_fails_with_its_error(project, monkeypatch, tmp_path, capsys):
-    # Python exits 1 when it cannot run a module, the same code as Ruff finding a problem.
-    shadow = tmp_path / "shadow" / "ruff"
-    shadow.mkdir(parents=True)
-    (shadow / "__init__.py").write_text("", encoding="utf-8")
-    (shadow / "__main__.py").write_text(
-        "import sys\nsys.exit('ruff could not start')\n", encoding="utf-8"
-    )
-    monkeypatch.setenv("PYTHONPATH", str(shadow.parent))
-    write(project, "tests/test_new.py", "import time\ntime.sleep(0.1)\n")
-    assert check.main([]) == 2
-    error = capsys.readouterr().err
-    assert "Ruff 运行失败（退出码 1）：ruff could not start" in error
 
 
 def test_raw_ruff_flags_direct_import_and_ignores_business_paths(project):

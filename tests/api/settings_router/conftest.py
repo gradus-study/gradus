@@ -18,7 +18,7 @@ import pytest
 
 from deeptutor.api.module_routes import mount_module_routes
 from deeptutor.api.router_loader import RouterLoader
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from deeptutor.services.embedding.client import get_embedding_client, reset_embedding_client
 from deeptutor.services.llm.client import get_llm_client, reset_llm_client
 from deeptutor.services.llm.config import clear_llm_config_cache
@@ -58,7 +58,7 @@ def visitor(site) -> TestClient:
 def sign_in(site, make_user) -> Callable[..., TestClient]:
     def client(uid: str, role: str = "user") -> TestClient:
         user = make_user(uid, role=role)
-        headers = {"Authorization": f"Bearer {create_token(user.username, role, user.id)}"}
+        headers = {"Authorization": f"Bearer {signed_session_token(user.id)}"}
         return TestClient(site, headers=headers)
 
     return client

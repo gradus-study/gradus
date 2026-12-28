@@ -27,6 +27,7 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
+from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 
 #: Operator overrides that runtime settings read from the process environment, the
 #: tm-service connection, and provider keys, whose presence turns on outside calls
@@ -80,16 +81,17 @@ def explicit_account(make_user, monkeypatch):
 @pytest.fixture
 def casdoor_kbs(explicit_account, synthetic_casdoor):
     """Register only the synthetic libraries requested by a feature test."""
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.multi_user import paths
+    from tests._support.libraries import create_library
     from tests.casdoor_fake import load_grant, save_grant
 
     def register(*names):
         root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
+        from deeptutor.knowledge.manager import KnowledgeBaseManager
+
         manager = KnowledgeBaseManager(base_dir=str(root))
         for name in names:
-            (root / name).mkdir(parents=True, exist_ok=True)
-            manager.register_knowledge_base(name)
+            create_library(manager, name)
         grant = load_grant(explicit_account.id)
         grant["knowledge_bases"] += [{"resource_id": f"admin:kb:{name}"} for name in names]
         save_grant(explicit_account.id, grant)
@@ -121,21 +123,25 @@ def casdoor_models(synthetic_casdoor, mu_isolated_root):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_stream_registry(monkeypatch):
+    """Keep other requests' leases out of each test's cleanup assertions.
+
+    Do not clear leases during a test: stream cleanup tests must still detect
+    leases left behind by their own requests.
+    """
+    from deeptutor.access import streams
+
+    registry = streams.StreamRegistry()
+    monkeypatch.setattr(streams, "registry", registry)
+    monkeypatch.setattr("deeptutor.api.stream_guard.registry", registry)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_jev_cooldowns(monkeypatch):
     """The cooldown is shared by the process; one test's failing JEV must not silence the next."""
     from deeptutor.services.jev import cooldown
 
     monkeypatch.setattr(cooldown, "_SHARED", {})
-
-
-@pytest.fixture(autouse=True)
-def _own_event_bus(monkeypatch):
-    """The bus belongs to the event loop it first ran in, and every test has a loop of its own."""
-    from deeptutor.events import event_bus
-
-    monkeypatch.setattr(event_bus, "_event_bus", None)
-    monkeypatch.setattr(event_bus.EventBus, "_instance", None)
-    monkeypatch.setattr(event_bus.EventBus, "_initialized", False)
 
 
 @pytest.fixture(autouse=True)

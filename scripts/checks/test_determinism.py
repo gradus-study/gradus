@@ -22,10 +22,10 @@ import tomllib
 from typing import NamedTuple
 
 if __package__:
-    from ._common import default_base_ref, merge_base
+    from ._common import default_base_ref, incremental_base
     from .dead_symbols import added_lines
 else:
-    from _common import default_base_ref, merge_base
+    from _common import default_base_ref, incremental_base
     from dead_symbols import added_lines
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,15 +138,8 @@ def scan(root: Path, paths: set[str] | None = None) -> list[Finding]:
                 capture_output=True,
                 text=True,
             )
-            try:
-                issues = json.loads(result.stdout) if result.returncode in (0, 1) else None
-            except json.JSONDecodeError:
-                issues = None
-            # Exit code 1 also means Python could not start Ruff, e.g. when it is not installed.
-            if issues is None:
-                raise ValueError(
-                    f"Ruff 运行失败（退出码 {result.returncode}）：{result.stderr.strip()}"
-                )
+            if result.returncode not in (0, 1):
+                raise ValueError(f"Ruff 运行失败：{result.stderr.strip()}")
             analysis_lines = analysis.splitlines()
             calls = {
                 (
@@ -166,7 +159,7 @@ def scan(root: Path, paths: set[str] | None = None) -> list[Finding]:
                     1
                 ].strip():
                     findings.append(Finding(path, row, "TID251 noqa 必须在同一行写明原因。"))
-            for issue in issues:
+            for issue in json.loads(result.stdout):
                 row = issue["location"]["row"]
                 call = calls.get((row, issue["location"]["column"]))
                 if "`asyncio.sleep`" in issue["message"] and call:
@@ -237,7 +230,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.report:
             print(report(ROOT, scan(ROOT)))
             return 0
-        base = merge_base(ROOT, args.base_ref)
+        base, skip_reason = incremental_base(ROOT, args.base_ref)
+        if base is None:
+            print(f"没有可用的增量基线，跳过比较（{skip_reason}）。")
+            return 0
         added = added_lines(ROOT, base)
         found = [f for f in scan(ROOT, {path for path, _ in added}) if (f.path, f.line) in added]
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:

@@ -81,6 +81,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "サーバー {name!r}：コマンド（stdio）か URL を設定してください。",
         "mcp.configure_before_testing": "テスト前にコマンド（stdio）か URL を設定してください。",
         "mcp.server_error": "サーバー {name!r}：{error}",
+        "mcp.settings_unreadable": "MCP の設定ファイルを読み取れませんでした。空の設定として扱いました。",
         "mcp.server_missing": "リストにサーバー {name!r} がありません。",
         "mcp.not_oauth": "このサーバーは OAuth を使用しません。認証情報を入力してください。",
         "mcp.oauth_callback_incomplete": "認証応答が不完全です。",
@@ -130,6 +131,14 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "エラー：危険なパターンのためコマンドをブロックしました。",
         "sandbox.disabled_for_account": "このアカウントではコードの実行が無効です。",
         "sandbox.no_backend": "利用可能なサンドボックスバックエンドがありません",
+        "skill.empty_tag": (
+            "スキルタグは空にできません。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+            "先頭は英字または数字にしてください。32文字以内です。"
+        ),
+        "skill.invalid_tag": (
+            "スキルタグ「{tag}」は無効です。小文字、数字、ハイフン、空白、アンダースコアだけを使い、"
+            "先頭は英字または数字にしてください。32文字以内です。"
+        ),
     },
     "en": {
         "library.metadata_read_failed": "The library metadata could not be read. Please try again or contact an administrator.",
@@ -193,6 +202,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "Server {name!r}: configure either a command (stdio) or a url.",
         "mcp.configure_before_testing": "Configure either a command (stdio) or a url before testing.",
         "mcp.server_error": "Server {name!r}: {error}",
+        "mcp.settings_unreadable": "Your MCP settings file could not be read. It was treated as empty.",
         "mcp.server_missing": "No server named {name!r} in your list.",
         "mcp.not_oauth": "This server does not use OAuth; give it a credential instead.",
         "mcp.oauth_callback_incomplete": "The authorization response was incomplete.",
@@ -244,6 +254,14 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "Error: command blocked by safety guard (dangerous pattern).",
         "sandbox.disabled_for_account": "Code execution is disabled for your account.",
         "sandbox.no_backend": "no sandbox backend available",
+        "skill.empty_tag": (
+            "A skill tag cannot be empty. Use lowercase letters, numbers, dashes, spaces, or underscores; "
+            "it must start with a letter or number and be at most 32 characters."
+        ),
+        "skill.invalid_tag": (
+            "Invalid skill tag “{tag}”. Use lowercase letters, numbers, dashes, spaces, or underscores; "
+            "it must start with a letter or number and be at most 32 characters."
+        ),
     },
     "zh": {
         "library.metadata_read_failed": "资料库元数据读不出来。请重试；如果仍然如此，请联系管理员。",
@@ -307,6 +325,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.configure_command_or_url": "服务器 {name!r}：请配置 command（stdio）或 url。",
         "mcp.configure_before_testing": "测试前请先配置 command（stdio）或 url。",
         "mcp.server_error": "服务器 {name!r}：{error}",
+        "mcp.settings_unreadable": "MCP 设置文件读不了，已按空设置处理。",
         "mcp.server_missing": "你的列表中没有名为 {name!r} 的服务器。",
         "mcp.not_oauth": "该服务器不使用 OAuth，请改为填写凭据。",
         "mcp.oauth_callback_incomplete": "授权回调信息不完整。",
@@ -353,6 +372,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.command_blocked": "错误：命令被安全防护拦截（匹配危险模式）。",
         "sandbox.disabled_for_account": "你的账号已禁用代码执行。",
         "sandbox.no_backend": "没有可用的沙箱后端",
+        "skill.empty_tag": "技能标签不能为空。请填写小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。",
+        "skill.invalid_tag": (
+            "技能标签“{tag}”不合规。请使用小写字母、数字、短横线、空格或下划线，且开头必须是字母或数字，最长 32 个字符。"
+        ),
     },
 }
 

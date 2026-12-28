@@ -2624,6 +2624,17 @@
       },
       "CourseBook": {
         "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
           "document_key": {
             "title": "Document Key",
             "type": "string"
@@ -2638,6 +2649,22 @@
               }
             ],
             "title": "Kb Name"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "deleted",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           },
           "unresolved": {
             "default": false,
@@ -8526,6 +8553,91 @@
           }
         },
         "title": "SourceUpdate",
+        "type": "object"
+      },
+      "SpaceMcpServersResponse": {
+        "description": "Server state plus per-account settings notices for the browser.",
+        "properties": {
+          "configured_secrets": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Configured Secrets",
+            "type": "object"
+          },
+          "deployment": {
+            "additionalProperties": true,
+            "title": "Deployment",
+            "type": "object"
+          },
+          "limits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Limits",
+            "type": "object"
+          },
+          "oauth": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "boolean"
+              },
+              "type": "object"
+            },
+            "title": "Oauth",
+            "type": "object"
+          },
+          "rejected": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "servers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MCPServerConfig"
+            },
+            "title": "Servers",
+            "type": "object"
+          },
+          "settings_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Notice"
+          },
+          "status": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Status",
+            "type": "array"
+          }
+        },
+        "required": [
+          "servers",
+          "status",
+          "configured_secrets",
+          "oauth",
+          "rejected",
+          "settings_notice",
+          "deployment",
+          "limits"
+        ],
+        "title": "SpaceMcpServersResponse",
         "type": "object"
       },
       "StatusColors": {
@@ -41001,9 +41113,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Install Catalog Entry Api Space Mcp Catalog  Entry Id  Install Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41173,9 +41283,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Servers Api Space Mcp Servers Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41249,9 +41357,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Remove Server Api Space Mcp Servers  Name  Delete",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },
@@ -41333,9 +41439,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upsert Server Api Space Mcp Servers  Name  Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SpaceMcpServersResponse"
                 }
               }
             },

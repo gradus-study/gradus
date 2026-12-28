@@ -8756,10 +8756,15 @@ export interface components {
     };
     /** CourseBook */
     readonly CourseBook: {
+      /** Available */
+      readonly available?: boolean | null;
       /** Document Key */
       readonly document_key: string;
       /** Kb Name */
       readonly kb_name?: string | null;
+      /** Unavailable Reason */
+      readonly unavailable_reason?:
+        ("revoked" | "deleted" | "unresolved") | null;
       /**
        * Unresolved
        * @default false
@@ -11383,6 +11388,44 @@ export interface components {
       /** Url */
       readonly url?: string | null;
     };
+    /**
+     * SpaceMcpServersResponse
+     * @description Server state plus per-account settings notices for the browser.
+     */
+    readonly SpaceMcpServersResponse: {
+      /** Configured Secrets */
+      readonly configured_secrets: {
+        readonly [key: string]: readonly string[];
+      };
+      /** Deployment */
+      readonly deployment: {
+        readonly [key: string]: unknown;
+      };
+      /** Limits */
+      readonly limits: {
+        readonly [key: string]: number;
+      };
+      /** Oauth */
+      readonly oauth: {
+        readonly [key: string]: {
+          readonly [key: string]: boolean;
+        };
+      };
+      /** Rejected */
+      readonly rejected: readonly {
+        readonly [key: string]: string;
+      }[];
+      /** Servers */
+      readonly servers: {
+        readonly [key: string]: components["schemas"]["MCPServerConfig"];
+      };
+      /** Settings Notice */
+      readonly settings_notice: string | null;
+      /** Status */
+      readonly status: readonly {
+        readonly [key: string]: unknown;
+      }[];
+    };
     /** StatusColors */
     readonly StatusColors: {
       /**
@@ -12968,6 +13011,8 @@ export type SchemaSidebarNavOrderUpdate =
   components["schemas"]["SidebarNavOrderUpdate"];
 export type SchemaSourceCreate = components["schemas"]["SourceCreate"];
 export type SchemaSourceUpdate = components["schemas"]["SourceUpdate"];
+export type SchemaSpaceMcpServersResponse =
+  components["schemas"]["SpaceMcpServersResponse"];
 export type SchemaStatusColors = components["schemas"]["StatusColors"];
 export type SchemaStudentVisibilityInfo =
   components["schemas"]["StudentVisibilityInfo"];
@@ -27532,9 +27577,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -27605,9 +27648,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -27646,9 +27687,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */
@@ -27683,9 +27722,7 @@ export interface operations {
           readonly [name: string]: unknown;
         };
         content: {
-          readonly "application/json": {
-            readonly [key: string]: unknown;
-          };
+          readonly "application/json": components["schemas"]["SpaceMcpServersResponse"];
         };
       };
       /** @description Validation Error */

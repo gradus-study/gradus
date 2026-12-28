@@ -115,11 +115,22 @@ def knowledge_scope_rows(backend):
         AccessError: 503 when the account, storage scope or policy is unavailable;
             a partial listing is never returned.
     """
-    from deeptutor.multi_user.knowledge_access import _manager_for
-
     scope = knowledge_scope(backend)
     if scope is None:
         raise _ListingRefused
+    return _knowledge_scope_rows(scope)
+
+
+def knowledge_scope_rows_with_status(backend):
+    scope = knowledge_scope(backend)
+    if scope is None:
+        raise _ListingRefused
+    return _knowledge_scope_rows(scope), scope.shared_unreadable
+
+
+def _knowledge_scope_rows(scope):
+    from deeptutor.multi_user.knowledge_access import _manager_for
+
     admin = scope.administrative
     items = [
         {
@@ -243,15 +254,18 @@ def _knowledge(backend, name, args, kwargs, *, in_scope=False):
         # Casdoor management check. A policy outage or ordinary user's denial
         # must never become an existence probe.
         principal = _principal()
-        if in_scope and backend.check(
-            principal, Action.manage, Resource(ResourceType.system, "*")
-        ).allowed:
+        if (
+            in_scope
+            and backend.check(principal, Action.manage, Resource(ResourceType.system, "*")).allowed
+        ):
             from .casdoor_client import Denied
             from .casdoor_resources import knowledge
 
             try:
                 knowledge(
-                    principal, action, Resource(ResourceType.knowledge_base, rid or ""),
+                    principal,
+                    action,
+                    Resource(ResourceType.knowledge_base, rid or ""),
                     administrative=True,
                 )
             except Denied as exc:
@@ -259,10 +273,13 @@ def _knowledge(backend, name, args, kwargs, *, in_scope=False):
                     raise AccessError(status_code=404, detail="Knowledge base not found") from None
         raise AccessError(status_code=403, detail="Knowledge base access denied") from None
     except AccessError as exc:
-        if (
-            name in {"resolve_kb_metadata", "resolve_kb_manifest", "resolve_kb_document_path"}
-            and exc.status_code in {403, 404, 503}
-        ):
+        if name in {
+            "resolve_kb_metadata",
+            "resolve_kb_manifest",
+            "resolve_kb_document_path",
+        } and exc.status_code in {403, 404, 503}:
+            if exc.status_code == 503 and name == "resolve_kb_document_path":
+                raise
             if exc.status_code == 503 and name == "resolve_kb_metadata":
                 from .knowledge import KB_METADATA_BUSY
 

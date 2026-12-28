@@ -4,6 +4,7 @@ import { fetchAuthStatus, invalidateAuthStatusCache } from "@/lib/auth";
 import { RECOVERY_PRINCIPAL_CHANGED, recoveryPrincipal, updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 const fixture = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/core/http/client", () => ({ apiFetch: fixture.fetch, apiUrl: (path: string) => path }));
 
@@ -63,7 +64,7 @@ it("separates authenticated, logged-out, unavailable and single-user modes", asy
 
 it("preserves unowned legacy records without assigning them to any current account", async () => {
   const key = "deeptutor.failedSubmissions.record.draft%3Ageneral:legacy-id";
-  const raw = JSON.stringify({ submissionId: "legacy-id", content: "Unowned private draft", savedAt: Date.now(),
+  const raw = JSON.stringify({ submissionId: "legacy-id", content: "Unowned private draft", savedAt: NOW,
     requestSnapshot: { content: "Unowned private draft" } });
   localStorage.setItem(key, raw);
   const legacyMap = JSON.stringify({ "draft:general": [JSON.parse(raw)] });

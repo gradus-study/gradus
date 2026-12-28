@@ -13,6 +13,7 @@ from deeptutor.access.entry import ResourceType
 from deeptutor.access.knowledge import account_kb_manager, admin_kb_base_dir, admin_kb_manager
 from deeptutor.access.provisioning import ProvisioningError, library_publication
 from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
+from tests._support.libraries import create_library
 from tests.access.grant_casdoor import permission
 from tests.access.library_publication_support import (
     ADMINS,
@@ -38,11 +39,11 @@ def publication(mu_isolated_root, monkeypatch, make_user):
     admin = make_user("operator", role="admin")
     make_user("alice")
     root = admin_kb_base_dir()
-    (root / "book").mkdir(parents=True)
     manager = admin_kb_manager()
+
     service = KnowledgeBaseConfigService.get_instance(root / "kb_config.json")
     with account_context(admin.id):
-        manager.register_knowledge_base("book")
+        create_library(manager, "book")
         server.calls.clear()
         yield manager, service, server
     if entry._CASDOOR_BACKEND is not None and entry._CASDOOR_BACKEND.client is not None:
@@ -181,8 +182,8 @@ def request_as(publication):
 
     from deeptutor.access.account import resolve_user
     from deeptutor.api.routers.auth import require_auth
-    from deeptutor.services.auth import create_token
     from tests._knowledge_router_import import import_knowledge_router
+    from tests._support.auth import signed_session_token
 
     app = FastAPI()
     app.include_router(
@@ -191,7 +192,7 @@ def request_as(publication):
 
     def send(user_id, method, path="", **kwargs):
         account = resolve_user(user_id)
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token}
         return client.request(method, "/api/knowledge-bases" + path, headers=headers, **kwargs)
 
@@ -336,8 +337,7 @@ def run_together(*tasks):
 
 def test_concurrent_publish_and_hide_preserve_both_catalog_entries(publication):
     manager, service_a, server = publication
-    (manager.base_dir / "other").mkdir()
-    manager.register_knowledge_base("other")
+    create_library(manager, "other")
     service_a.set_kb_config("book", {"visible_to_students": False})
     set_visibility(publication, True, "other")
     service_b = KnowledgeBaseConfigService(manager.config_file)
@@ -494,8 +494,7 @@ def test_failed_revoke_after_hide_stays_denied(publication):
 def test_indexing_save_of_another_library_keeps_a_concurrent_publish(publication):
     """The manager's older snapshot must not revert a visibility change it did not make."""
     manager, service, _ = publication
-    (manager.base_dir / "other").mkdir()
-    manager.register_knowledge_base("other")
+    create_library(manager, "other")
     service.set_kb_config("book", {"visible_to_students": False})
     indexer = type(manager)(manager.base_dir)
     loaded, published = threading.Event(), threading.Event()

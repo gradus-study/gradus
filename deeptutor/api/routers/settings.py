@@ -188,17 +188,6 @@ class DisplaySettings(BaseModel):
         return value
 
 
-class UISettings(DisplaySettings):
-    theme: Literal["system", "light", "dark", "glass", "snow"] = "system"
-    language: UiLanguage = "en"
-    response_language: ResponseLanguage = "en"
-    sidebar_description: Optional[str] = None
-    sidebar_nav_order: Optional[SidebarNavOrder] = None
-    code_block_theme: Optional[str] = None
-    code_block_show_line_numbers: Optional[bool] = None
-    code_block_wrap_long_lines: Optional[bool] = None
-
-
 class UISettingsUpdate(DisplaySettings):
     """Partial UI settings for user-initiated PATCH/PUT updates via /api/settings/ui.
 
@@ -209,9 +198,8 @@ class UISettingsUpdate(DisplaySettings):
     from the frontend.
     """
 
-    # Same Literal domains as UISettings — a None default keeps them optional
-    # for exclude_unset partial merges, but an explicit value is still validated
-    # so PUT /ui cannot persist a theme/language the app can't render.
+    # None defaults keep these fields optional for exclude_unset partial merges,
+    # while explicit values are validated before persistence.
     theme: Literal["system", "light", "dark", "glass", "snow"] | None = None
     language: UiLanguage | None = None
     response_language: ResponseLanguage | None = None

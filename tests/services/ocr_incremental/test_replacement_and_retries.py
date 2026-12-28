@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -19,10 +20,10 @@ from deeptutor.services.ocr_incremental import engines as eng
 from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import runner as runner_mod
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.review import ReviewStore
 from deeptutor.services.ocr_incremental.spend import SpendLedger
 from deeptutor.services.ocr_incremental.steps import ForeignCacheConflict, ProductionSteps
+from tests._support.clock import SimClock
 
 from .test_incremental_runner import (
     FakeEngine,
@@ -438,7 +439,8 @@ def test_batch_work_dirs_are_removed_after_success_and_aged_out_after_failure(tm
     assert list((tmp_path / "work" / ".work").iterdir()) == []
     stale = tmp_path / "work" / ".work" / "batch-old"
     stale.mkdir()
-    os.utime(stale, (time.time() - 90000, time.time() - 90000))
+    stale_time = 1_700_000_000 - 90000
+    os.utime(stale, (stale_time, stale_time))
     assert runner.cleanup_work() == ["batch-old"]
 
 
@@ -642,7 +644,7 @@ def test_daily_check_skips_ok_and_logs_needs_replacement_without_expiry(tmp_path
     assert len(messages) == 1 and "PADDLE_OCR_TOKEN" in messages[0]
 
 
-def test_ensure_ticker_refuses_while_stopped_work_is_in_flight():
+def test_ensure_ticker_refuses_while_stopped_work_is_in_flight(reset_ocr_service):
     import asyncio
     import concurrent.futures
 
@@ -661,12 +663,12 @@ def test_ensure_ticker_refuses_while_stopped_work_is_in_flight():
     try:
         stopped, ticker = asyncio.run(scenario())
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert stopped is True and ticker is None
     del concurrent
 
 
-def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
+def test_retries_run_while_batches_are_due(tmp_path, monkeypatch, reset_ocr_service):
     import asyncio
 
     from deeptutor.services.ocr_incremental import service
@@ -688,11 +690,17 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
         def tick(self, *, stop=None):
             return []
 
-    monkeypatch.setattr(service, "_run_retries", lambda: calls.append(1))
+    done = threading.Event()
+
+    def record_retry():
+        calls.append(1)
+        done.set()
+
+    monkeypatch.setattr(service, "_run_retries", record_retry)
 
     async def drive():
         task = asyncio.get_running_loop().create_task(service._tick_loop(BusyQueue()))
-        await asyncio.sleep(0.3)
+        await asyncio.to_thread(done.wait, 2)
         task.cancel()
         try:
             await task
@@ -702,7 +710,7 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch):
     try:
         asyncio.run(drive())
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert calls, "retries must not be starved by due batches"
     assert service.RETRIES_EVERY_S == 60.0
 

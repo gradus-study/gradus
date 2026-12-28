@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from deeptutor.access.account import get_current_user
 from deeptutor.services.creations import CreationDraftStore, get_creation_kind
 from deeptutor.services.creations.kinds import CreationKind
+from deeptutor.services.i18n import t
 
 router = APIRouter()
 
@@ -158,6 +159,7 @@ def _map_publish_error(exc: Exception) -> HTTPException | None:
     """Known Skill/Persona service errors to HTTP status; ``None`` to re-raise."""
     from deeptutor.services.persona import PersonaExistsError, PersonaNotFoundError
     from deeptutor.services.skill.service import (
+        InvalidTagError,
         SkillExistsError,
         SkillImportError,
         SkillNotFoundError,
@@ -166,6 +168,9 @@ def _map_publish_error(exc: Exception) -> HTTPException | None:
 
     if isinstance(exc, (SkillExistsError, PersonaExistsError)):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, InvalidTagError):
+        key = "skill.empty_tag" if not exc.tag else "skill.invalid_tag"
+        return HTTPException(status_code=400, detail=t(key, tag=exc.tag))
     if isinstance(
         exc,
         (

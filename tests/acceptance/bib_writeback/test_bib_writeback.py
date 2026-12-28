@@ -49,7 +49,7 @@ if str(ROOT) not in sys.path:
 
 BIB = "deeptutor.services.ocr_incremental.bib"
 INGEST = "deeptutor.services.ocr_incremental.ingest"
-CLOCK = "deeptutor.services.ocr_incremental.clock"
+CLOCK = "tests._support.clock"
 LOOKUP = "deeptutor.services.rag.book_meta_lookup"
 PUBLISH = "deeptutor.services.rag.book_meta_publish"
 
@@ -289,19 +289,25 @@ def _job(
     raw = base / kb_id / "raw" / raw_name
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(b"SYNTH")
-    ocr = _ocr_file(base / "_ocr" / f"{uuid.uuid4().hex}.json", texts, ocr_titles)
+    seed = f"{kb_id}:{raw_name}:{texts}:{ocr_titles}"
+    ocr = _ocr_file(
+        base / "_ocr" / f"{uuid.uuid5(uuid.NAMESPACE_URL, seed)}.json", texts, ocr_titles
+    )
     return ingest.IngestJob(
         owner=get_current_user().id,
         kb_id=kb_id,
         kb_base=base,
         raw_name=raw_name,
-        sha256=sha or (uuid.uuid4().hex + uuid.uuid4().hex),
+        sha256=sha or (uuid.uuid5(uuid.NAMESPACE_URL, seed + ":sha").hex * 2),
         source_pdf=base / "_missing.pdf",  # unreadable PDF: no text layer, no PDF metadata
         ocr_pages_path=ocr,
         tags=list(tags),
         discipline="synthetic",
         source_kind=source_kind,
-        upload_refs=[{"file_id": uuid.uuid4().hex, "filename": raw_name}],
+        upload_refs=[{
+            "file_id": uuid.uuid5(uuid.NAMESPACE_URL, seed + ":file").hex,
+            "filename": raw_name,
+        }],
         replaces=replaces,
         replaces_sha256=replaces_sha256,
         kb_key=kb_key,

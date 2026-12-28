@@ -330,11 +330,9 @@ class TurnExecutor:
             if not entered_waiting:
                 execution.lease_lost = self.coordinator is not None
                 raise asyncio.CancelledError
-            execution.awaiting_user_reply = True
             try:
                 return await reply_queue.get()
             finally:
-                execution.awaiting_user_reply = False
                 # Restore the active execution state before the loop resumes or
                 # the outer cancellation handler performs its terminal CAS.
                 # A stale fencing token is rejected by the repository.
@@ -1149,6 +1147,11 @@ class TurnExecutor:
                             "capability_route": dict(capability_route),
                         }
                     continue
+                # Stamp layout anchors before publishing: a live publish may
+                # synchronously flush the pending event batch.
+                payload_event = event.to_dict()
+                _stamp_content_offset(payload_event, _persisted_answer)
+                event.metadata = payload_event.get("metadata", event.metadata)
                 payload_event = await self._publish_live_event(execution, event)
                 if payload_event.get("type") not in {"done", "session"}:
                     # Cards and tool calls render between runs of answer
@@ -1156,7 +1159,6 @@ class TurnExecutor:
                     # reloaded turn lays the answer out the way it streamed,
                     # and so future context can replay assistant -> user ->
                     # assistant in order.
-                    _stamp_content_offset(payload_event, _persisted_answer)
                     assistant_events.append(payload_event)
                 if _should_capture_assistant_content(event):
                     call_id = (event.metadata or {}).get("call_id")
@@ -1331,7 +1333,7 @@ class TurnExecutor:
                     course_turn_status = turn_status
                 # The terminal row is durable, so release admission before DONE
                 # lets a client immediately submit its next turn. The open tail
-                # keeps the subscribers for DONE and the title.
+                # keeps the shared event stream available for DONE and the title.
                 await self._open_turn_tail(execution)
                 await self._release_turn_lease(execution)
                 await self._publish_live_event(execution, pending_done_event)
@@ -1342,13 +1344,13 @@ class TurnExecutor:
             # must not leave it saved without its turn being finished, nor have
             # the branch below save it again.
             await _finish_despite_cancellation(execution, _finish_turn())
-            if not is_regenerate and turn_status == "completed":
+            if turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
                 # assistant answer is saved; the frontend keeps this socket
                 # open briefly so the later ``session_meta`` title update can
-                # still arrive. ``subscribe_turn`` stays for it until the tail
-                # is closed in this task's ``finally``.
+                # still arrive. The application service keeps the shared stream
+                # open until the tail is closed in this task's ``finally``.
                 try:
                     current_usage.reset(usage_token)
                     usage_token = None
@@ -1369,8 +1371,8 @@ class TurnExecutor:
             # ``session_meta`` above) has been published, not before: a
             # client that reconnects after this task's ``finally`` pops
             # ``execution`` from ``_executions`` falls back entirely to this
-            # persisted backlog, and ``subscribe_turn`` synthesises an
-            # id-less DONE when it finds none there -- permanently orphaning
+            # persisted backlog, and an id-less DONE may be emitted if a
+            # terminal backlog has no event -- permanently orphaning
             # the just-persisted assistant reply from that client's
             # reconcile path (it can still see the message after a full
             # session reload, since the row itself is fine; only the
@@ -1600,12 +1602,7 @@ class TurnExecutor:
                         )
                     )
             async with self._lock:
-                current = self._executions.get(turn_id)
-                if current is not None:
-                    for subscriber in current.subscribers:
-                        with contextlib.suppress(asyncio.QueueFull):
-                            subscriber.queue.put_nowait(None)
-                    self._executions.pop(turn_id, None)
+                self._executions.pop(turn_id, None)
             await self._release_turn_lease(execution)
             # Release turn-owned references here and let Python's generational
             # GC manage ordinary chat allocations. A full gc.collect() in a

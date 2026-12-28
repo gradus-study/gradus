@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
 import { extractAskUserPayload } from "@/core/turn/ask-user-card";
@@ -12,6 +12,7 @@ import {
 } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 initI18n("en");
 
 // Keep the real adapter and both transport layers: the bug only appears
@@ -55,7 +56,7 @@ class TestSocket extends EventTarget {
           turn_id: turnId,
           session_id: "session-quiz",
           seq,
-          timestamp: Date.now() / 1000,
+          timestamp: NOW / 1000,
           metadata,
           content,
         }),
@@ -83,6 +84,10 @@ function Harness() {
   );
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

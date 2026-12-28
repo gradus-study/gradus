@@ -165,7 +165,7 @@ async def test_a_message_deleted_during_recognition_leaves_nothing_behind(
     transport.gate.set()
     async with asyncio.timeout(20):
         while (await refresh_attachment_parse(talk.sid, upload_id("deletedscan")))["state"] != "parsed":
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
     assert attachment_parse_status(talk.sid, upload_id("deletedscan"))["state"] == "parsed"
     after = await talk.prompt("再继续")
     assert "deletedscan" not in after

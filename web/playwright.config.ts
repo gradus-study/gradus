@@ -56,6 +56,8 @@ export default defineConfig({
         "**/e2e/chat-header-overlap.audit.ts",
         "**/e2e/compliance-and-ux.audit.ts",
         "**/e2e/course-chat.audit.ts",
+        "**/e2e/course-sources-mobile.audit.ts",
+        "**/e2e/model-error.audit.ts",
         "**/e2e/mobile-keyboard.audit.ts",
         "**/e2e/reading.audit.ts",
         "**/e2e/release-ui-matrix.audit.ts",

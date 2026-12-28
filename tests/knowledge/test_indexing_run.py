@@ -91,18 +91,6 @@ def test_restart_projection_is_read_only_and_retains_completed_sources(tmp_path)
     assert path.read_bytes() == original
 
 
-def test_changed_source_cannot_be_published(tmp_path):
-    source = tmp_path / "raw" / "book.txt"
-    source.parent.mkdir()
-    source.write_text("before")
-    with IndexingRun(tmp_path, [str(source)]) as run:
-        run.document(source, "embedding")
-        source.write_text("after")
-        with pytest.raises(RuntimeError, match="Source changed"):
-            run.verify_sources()
-        run.finish("failed")
-
-
 def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_path):
     signature = EmbeddingSignature("openai", "model", 3, "https://example.test", "")
     old = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)

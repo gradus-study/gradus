@@ -18,7 +18,7 @@ from deeptutor.learning.learning_data import LearningDataStore
 from deeptutor.learning.learning_ingest import IngestRequest
 from deeptutor.learning.models import KnowledgePoint, LearningModule, PendingQuestion
 from deeptutor.learning.service import LearningService
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 
 
 class Pages:
@@ -38,7 +38,7 @@ class Pages:
 
     async def request(self, method: str, path: str, **options: Any) -> httpx.Response:
         account = resolve_user(self.account_id)
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
 
         async def send() -> httpx.Response:
             transport = httpx.ASGITransport(app=self._app)

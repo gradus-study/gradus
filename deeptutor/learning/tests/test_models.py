@@ -1,5 +1,4 @@
 # Modified by the Gradus project, 2026.
-import time
 
 from deeptutor.learning.models import (
     DiagnosticResult,
@@ -167,7 +166,7 @@ class TestQuizAttempt:
 
 class TestRetryAttempt:
     def test_instantiation(self):
-        ra = RetryAttempt(timestamp=time.time(), is_correct=True, attempt_number=2)
+        ra = RetryAttempt(timestamp=1_700_000_000.0, is_correct=True, attempt_number=2)
         assert ra.attempt_number == 2
 
 
@@ -202,7 +201,7 @@ class TestLearningEvidence:
 
 class TestRepetitionState:
     def test_defaults(self):
-        rs = RepetitionState(next_review_at=time.time())
+        rs = RepetitionState(next_review_at=1_700_000_000.0)
         assert rs.interval_index == 0
         assert rs.consecutive_correct == 0
         assert rs.consecutive_wrong == 0
@@ -230,12 +229,12 @@ class TestRepetitionState:
 
 class TestReviewTask:
     def test_instantiation(self):
-        rs = RepetitionState(next_review_at=time.time())
+        rs = RepetitionState(next_review_at=1_700_000_000.0)
         rt = ReviewTask(
             id="r1",
             knowledge_point_id="kp1",
             knowledge_type=KnowledgeType.MEMORY,
-            due_at=time.time(),
+            due_at=1_700_000_000.0,
             priority=1,
             state=rs,
         )

@@ -187,19 +187,15 @@ def test_indexed_flag_is_tri_state() -> None:
 
 
 def test_missing_or_corrupt_doc_meta_reads_as_empty(tmp_path: Path) -> None:
-    DocMetaStore.reset_for_tests()
     kb = tmp_path / "kb"
     kb.mkdir()
-    try:
-        assert DocMetaStore.entries(kb) == {}
-        (kb / "doc_meta.json").write_text("{not json", encoding="utf-8")
-        assert DocMetaStore.entries(kb) == {}
-        (kb / "doc_meta.json").write_text(
-            '{"a.pdf": {"bib": {"title": "T"}}, "junk": 1}', encoding="utf-8"
-        )
-        assert DocMetaStore.entries(kb) == {"a.pdf": {"bib": {"title": "T"}}}
-    finally:
-        DocMetaStore.reset_for_tests()
+    assert DocMetaStore.entries(kb) == {}
+    (kb / "doc_meta.json").write_text("{not json", encoding="utf-8")
+    assert DocMetaStore.entries(kb) == {}
+    (kb / "doc_meta.json").write_text(
+        '{"a.pdf": {"bib": {"title": "T"}}, "junk": 1}', encoding="utf-8"
+    )
+    assert DocMetaStore.entries(kb) == {"a.pdf": {"bib": {"title": "T"}}}
 
 
 def test_excluded_rows_win_by_sha_and_by_file_name() -> None:

@@ -21,6 +21,7 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
+from tests._support.libraries import create_library
 from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_CALCULUS = "1" * 64
@@ -80,12 +81,13 @@ class UserInstaller:
 
 def make_kb(root: Path, name: str) -> Path:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from tests._support.libraries import create_library
 
     kb = root / name
+    manager = KnowledgeBaseManager(base_dir=root)
+    create_library(manager, name)
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     seed_ready_library_search_version(kb)
-    manager = KnowledgeBaseManager(base_dir=root)
-    manager.register_knowledge_base(name)
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
     return kb
@@ -129,17 +131,14 @@ def write_queue(state_dir: Path, keys: dict[str, str], rows: list[dict]) -> None
 
 
 @pytest.fixture
-def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
+def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import (
         admin_kb_manager,
         current_kb_base_dir,
     )
 
-    ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
-    IndexPageLengths.reset_for_tests()
+    reset_ocr_service()
     state_dir = ocr_service.default_state_dir()
 
     accounts = {"admin": seed_user("admin", role="admin")}
@@ -299,10 +298,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
         root=admin_root,
         tmp=Path(mu_isolated_root),
     )
-    ocr_service.reset_for_tests()
-    DocMetaStore.reset_for_tests()
-    OcrPageCounts.reset_for_tests()
-    IndexPageLengths.reset_for_tests()
+    reset_ocr_service()
 
 
 async def get(catalog, user, **params):
@@ -461,6 +457,38 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("target_exists", [True, False], ids=["existing", "broken"])
+async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
+    catalog, target_exists: bool
+) -> None:
+    if target_exists:
+        (catalog.tmp / "outside.pdf").write_bytes(b"synthetic outside file")
+    (catalog.root / "shared-x" / "raw" / "inside-link.pdf").symlink_to(
+        catalog.tmp / "outside.pdf"
+    )
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "inside-link.pdf" not in {
+        item["document_key"] for item in response.json()["items"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
+    raw = catalog.root / "shared-x" / "raw"
+    (raw / "calculus-link.pdf").symlink_to("calculus.pdf")
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "calculus-link.pdf" in {
+        item["document_key"] for item in response.json()["items"]
+    }
+
+
+@pytest.mark.asyncio
 async def test_book_presence_hides_another_users_private_book(catalog) -> None:
     listed = await presence(
         catalog,
@@ -546,7 +574,9 @@ async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
 
 
 @pytest.mark.asyncio
-async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(catalog) -> None:
+async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(
+    catalog, reset_ocr_service
+) -> None:
     raw = catalog.root / "shared-x" / "raw"
     copies = ["again.pdf", "folder/again.pdf", "folder/deep/other.pdf", "zoo.pdf"]
     for name in copies:
@@ -585,7 +615,7 @@ async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(c
             for i, sha, n, st, at in rows
         ],
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     listed = await assert_same_rows(catalog, catalog.admin)
     # One upload belongs to one file, the first the listing meets.
     states = {name: listed[name]["ocr"]["state"] for name in copies}
@@ -635,7 +665,9 @@ async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None
 
 
 @pytest.mark.asyncio
-async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(catalog) -> None:
+async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(
+    catalog, reset_ocr_service
+) -> None:
     uploads = {"x/a.pdf": (SHA_QUEUED, 1.0), "y/a.pdf": (SHA_PRIVATE, 5.0)}
     write_queue(
         catalog.state_dir,
@@ -652,7 +684,7 @@ async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(ca
             for key, (sha, at) in uploads.items()
         ],
     )
-    ocr_service.reset_for_tests()
+    reset_ocr_service()
     for key, (sha, _at) in uploads.items():
         reply = await presence(catalog, catalog.admin, kb="admin:kb:shared-x", document_key=key)
         assert reply.json()["book"]["sha256"] == sha
@@ -1019,12 +1051,12 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
     from deeptutor.services.ocr_incremental import kb_hashes
 
     shared = catalog.root / "shared-bulk"
-    (shared / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_library_search_version(shared)
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=catalog.root)
-    manager.register_knowledge_base("shared-bulk")
+    create_library(manager, "shared-bulk")
+    (shared / "raw").mkdir(parents=True, exist_ok=True)
+    seed_ready_library_search_version(shared)
     manager.config["knowledge_bases"]["shared-bulk"]["visible_to_students"] = True
     manager._save_config()
     entries = {}
