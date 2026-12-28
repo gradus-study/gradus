@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 "use client";
 
-import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import { BookMarked, Check, ChevronDown, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -11,24 +11,11 @@ import { bindingModeFor } from "@/lib/course-binding";
 
 import { useTmMenu } from "../composer/useTmMenu";
 import { chipCourse, courseChoices, useCourseChip } from "./course-choices";
+import { useBelowSm } from "./use-below-sm";
 
 /** Upper bound for the menu's width; the viewport margin keeps it on screen. */
 const MENU_WIDTH = 260;
 const MENU_MARGIN = 16;
-const SMALL_SCREEN_QUERY = "(max-width: 639.98px)";
-
-function useBelowSm(): boolean {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (typeof window === "undefined" || !window.matchMedia) return () => {};
-      const query = window.matchMedia(SMALL_SCREEN_QUERY);
-      query.addEventListener("change", onStoreChange);
-      return () => query.removeEventListener("change", onStoreChange);
-    },
-    () => typeof window !== "undefined" && window.matchMedia(SMALL_SCREEN_QUERY).matches,
-    () => false,
-  );
-}
 
 export interface CourseChipProps {
   /** The conversation on the server (the route's); null before its first message. */
