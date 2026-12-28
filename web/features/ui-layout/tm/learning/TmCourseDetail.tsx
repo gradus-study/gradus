@@ -11,11 +11,13 @@ import { useAcademicMetadata, useDisciplineLabel } from "@/hooks/useAcademicMeta
 import { AcademicMetadataRetry } from "@/components/AcademicMetadataRetry";
 import { ChapterPractice } from "@/components/learning/practice/ChapterPractice";
 import { demoCanDoOverlay } from "@/lib/kp-can-do";
+import type { CourseBook } from "@/lib/course-api";
 import type { MapModule } from "@/lib/learning-api";
 import { LEARNING_HUB, chatSessionRoute } from "@/lib/learning-routes";
 import { notify } from "@/lib/notifications";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { knowledgeBaseRoute } from "@/lib/resource-routes";
+import { courseBookUnavailableLabel, findCourseBook } from "@/lib/course-book-availability";
 import { displaySessionTitle } from "@/lib/session-title";
 import { Button } from "@/shared/ui";
 import { useExpandedSections } from "@/shared/ui/useExpandedSections";
@@ -239,7 +241,7 @@ function CourseBody({
       <Tabs tab={tab} onTab={setTab} counts={counts} />
       <div role="tabpanel" id={`tm-course-panel-${tab}`} aria-labelledby={`tm-course-tab-${tab}`} tabIndex={0}>
         {tab === "chats" && <CourseChats summary={summary} />}
-        {tab === "books" && <CourseBooks books={books} />}
+        {tab === "books" && <CourseBooks books={books} courseBooks={course.books} />}
         {tab === "practice" && <CoursePractice summary={summary} modules={modules} onReviewed={onReviewed} />}
       </div>
     </>
@@ -302,25 +304,42 @@ function CourseChats({ summary }: { summary: CourseSummary }) {
   );
 }
 
-function CourseBooks({ books }: { books: ReturnType<typeof courseBooks> }) {
+function CourseBooks({
+  books,
+  courseBooks: courseBookRecords,
+}: {
+  books: ReturnType<typeof courseBooks>;
+  courseBooks: CourseBook[];
+}) {
   const { t } = useTranslation();
   if (!books.length) return <p className="tm-empty-tip">{t("shell.course.noBooks")}</p>;
   return (
     <ul className="tm-list">
       {books.map((book) => {
+        const libraryName = typeof book.metadata?.kb_name === "string" ? book.metadata.kb_name : null;
+        const courseBook = findCourseBook(courseBookRecords, {
+          document_key: book.source_id,
+          kb_name: libraryName,
+        });
+        const unavailable = book.available === false || courseBook?.available === false;
+        const reason = courseBookUnavailableLabel(courseBook?.unavailable_reason, t) ||
+          (unavailable ? t("Unavailable") : "");
         const removed = book.kind === "book";
-        const kb = !removed && typeof book.metadata?.kb_name === "string" ? book.metadata.kb_name : "";
+        const kb = !removed && libraryName ? libraryName : "";
         const content = (
           <>
             <BookOpen size={16} strokeWidth={1.6} aria-hidden />
-            <span className="tm-list-title">{book.label}</span>
+            <span className={`tm-list-title${unavailable ? " line-through text-[var(--muted-foreground)]" : ""}`}>
+              {book.label}
+            </span>
             {removed ? <span className="tm-list-meta">{t("Removed material")}</span> : null}
+            {reason ? <span className="tm-list-meta">{reason}</span> : null}
             {kb ? <span className="tm-list-meta">{kb}</span> : null}
           </>
         );
         return (
           <li key={book.id}>
-            {kb ? (
+            {kb && !unavailable ? (
               <Link href={knowledgeBaseRoute(kb)} prefetch={false} className="tm-list-row">
                 {content}
               </Link>
