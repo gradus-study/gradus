@@ -664,7 +664,8 @@ async def handle_search_v5(
                     result = alone
             own.report(own_result, threshold)
             notes += own.notes
-
+            if own.shared_libraries_unreadable:
+                notes.append("shared_libraries_unreadable")
             own_rows = describe_own_rows(service, own, own_result, notes)
             rows = []
             seen = set()

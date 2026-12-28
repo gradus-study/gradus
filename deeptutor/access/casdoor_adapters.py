@@ -115,11 +115,22 @@ def knowledge_scope_rows(backend):
         AccessError: 503 when the account, storage scope or policy is unavailable;
             a partial listing is never returned.
     """
-    from deeptutor.multi_user.knowledge_access import _manager_for
-
     scope = knowledge_scope(backend)
     if scope is None:
         raise _ListingRefused
+    return _knowledge_scope_rows(scope)
+
+
+def knowledge_scope_rows_with_status(backend):
+    scope = knowledge_scope(backend)
+    if scope is None:
+        raise _ListingRefused
+    return _knowledge_scope_rows(scope), scope.shared_unreadable
+
+
+def _knowledge_scope_rows(scope):
+    from deeptutor.multi_user.knowledge_access import _manager_for
+
     admin = scope.administrative
     items = [
         {
