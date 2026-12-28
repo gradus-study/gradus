@@ -9,10 +9,10 @@ from __future__ import annotations
 import base64
 from dataclasses import asdict
 import hashlib
-import time
 from typing import Any
 
 from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.session import unsent_uploads
 from deeptutor.services.session.unsent_uploads import UnsentUpload, UnsentUploads
 
 
@@ -35,8 +35,8 @@ def upload(name: str, filename: str, mime_type: str, data: bytes) -> dict[str, A
         mime_type=mime_type,
         size_bytes=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
-        # UnsentUploads checks expiry against its own time.time(); the record has to be on that clock.
-        expires_at=time.time() + 3600,  # noqa: TID251 -- must match the clock unsent_uploads compares with
+        # UnsentUploads compares expiry with its own clock, which the test suite replaces.
+        expires_at=unsent_uploads.time.time() + 3600,
     )
     uploads._directory.mkdir(parents=True, exist_ok=True)
     (uploads._directory / found.upload_id).write_bytes(data)
