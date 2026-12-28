@@ -13,7 +13,7 @@
  * - a started conversation keeps its mode;
  * - out of its course, a learning conversation stays where it is.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ChatStateAdapterProvider } from '@/features/chat/ChatStateAdapter'
@@ -21,23 +21,22 @@ import { initI18n } from '@/i18n/init'
 import { invalidateClientCache } from '@/core/client-cache'
 import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import { invalidateEnabledOptionalToolsCache } from '@/lib/tools-settings'
+import { invalidateAuthStatusCache } from '@/lib/auth'
+import { signedIn } from '@/tests/helpers/auth-status'
+import { installBrowserDatabase } from '@/tests/helpers/browser-database'
+import { leaveDraftStore } from '@/tests/helpers/draft-store'
 import {
   AppShellTestProvider,
   jsonResponse,
   stubFetch,
   type RecordedFetch,
 } from '@/tests/helpers/boundary'
-import { composerText, replaceComposerText } from '../helpers/composer-editor'
+import { composerText, replaceComposerText, waitForComposerEditor } from '../helpers/composer-editor'
 
 initI18n('en')
 
-vi.mock('@/components/activity/ActivityOrb', () => ({
-  ActivityOrb: () => null,
-}))
-
 const fixture = vi.hoisted(() => ({
   sent: [] as Array<Record<string, unknown>>,
-  emit: undefined as undefined | ((event: Record<string, unknown>) => void),
   push: vi.fn(),
   replace: vi.fn(),
   routeSessionId: null as string | null,
@@ -48,9 +47,6 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock('@/core/turn/UnifiedTurnClient', () => ({
   UnifiedTurnClient: class {
-    constructor(emit: (event: Record<string, unknown>) => void) {
-      fixture.emit = emit
-    }
     get connected() {
       return true
     }
@@ -118,14 +114,16 @@ function renderPage() {
 }
 
 async function sendText(content = 'Explain limits') {
-  const textbox = await screen.findByRole('textbox')
+  const textbox = await waitForComposerEditor()
   await act(async () => {
     replaceComposerText(textbox, content)
   })
   await waitFor(() => expect(composerText(textbox)).toBe(content))
   const send = await screen.findByRole('button', { name: 'Send' })
   await waitFor(() => expect(send).toBeEnabled())
-  fireEvent.click(send)
+  await act(async () => {
+    fireEvent.keyDown(textbox, { key: 'Enter' })
+  })
 }
 
 async function switchModeTo(target: 'Learning mode' | 'Normal mode') {
@@ -138,7 +136,9 @@ async function switchModeTo(target: 'Learning mode' | 'Normal mode') {
 beforeEach(() => {
   invalidateClientCache('')
   invalidateEnabledOptionalToolsCache()
-  updateRecoveryPrincipal({ enabled: false, authenticated: true })
+  invalidateAuthStatusCache()
+  updateRecoveryPrincipal(signedIn())
+  installBrowserDatabase()
   localStorage.clear()
   sessionStorage.clear()
   fixture.sent = []
@@ -148,13 +148,15 @@ beforeEach(() => {
   fixture.session = null
   fixture.hasCourse = false
   fixture.boundCourse = false
-  fixture.emit = undefined
   recorded = []
   window.history.replaceState(null, '', '/chat')
 
   vi.stubGlobal('WebSocket', StubSocket)
 
   const stub = stubFetch((request) => {
+    if (request.pathname === '/api/auth/status') {
+      return jsonResponse(signedIn())
+    }
     if (request.pathname === '/api/capabilities/registered') {
       return jsonResponse({
         capabilities: [
@@ -281,8 +283,8 @@ beforeEach(() => {
   recorded = stub.calls
 })
 
-afterEach(() => {
-  cleanup()
+afterEach(async () => {
+  await leaveDraftStore()
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
 })
@@ -368,7 +370,6 @@ it('/chat?mode=learning&path=…&kind=outline opens a new conversation in learni
   renderPage()
   await screen.findByRole('button', { name: 'Chat mode: Learning mode' })
   // The outline type opens with its own first message (the hand-off's request).
-  await waitFor(() => expect(fixture.emit).toBeDefined())
   await waitFor(() => expect(lastTurn()).toBeDefined())
   expect(lastTurn()).toMatchObject({
     capability: 'mastery_path',
@@ -377,6 +378,11 @@ it('/chat?mode=learning&path=…&kind=outline opens a new conversation in learni
     mastery_session_mode: 'outline',
     llm_selection: null,
   })
+  await waitFor(() =>
+    expect(
+      recorded.some((c) => c.pathname === '/api/mastery-paths/topics/p_calc' && c.method === 'GET'),
+    ).toBe(true),
+  )
   expect(fixture.push).not.toHaveBeenCalled()
 })
 

@@ -39,10 +39,6 @@ import { leaveDraftStore } from "@/tests/helpers/draft-store";
 
 initI18n("en");
 
-vi.mock("@/components/activity/ActivityOrb", () => ({
-  ActivityOrb: () => null,
-}));
-
 // Controllable matchMedia so real `useDevice()` switches between mobile and desktop.
 const viewport = { isMobile: false };
 const mediaListeners = new Set<() => void>();
@@ -273,6 +269,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await leaveDraftStore();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   if (originalVisualViewport) {
@@ -286,13 +283,23 @@ afterEach(async () => {
 describe("Compose tab ownership", () => {
   it("moves the Compose tab to a follow-up without pulling the caret back to main", async () => {
     const viewerRef = createRef<SessionViewerPanelHandle>();
+    // Finish the harness panel's mount animation independently of whether
+    // an earlier test has already loaded the lazy editor chunk.
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
     render(<Harness viewerRef={viewerRef} />);
+    await act(async () => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+    });
+    vi.useRealTimers();
     // The page learns its account before the learner types.
     await authSettled();
 
     const mainContainer = screen.getByTestId("main-composer");
     const mainInline = await editorIn(mainContainer);
-    replaceComposerText(mainInline, "main draft");
+    await act(async () => replaceComposerText(mainInline, "main draft"));
 
     // Main expands: the draft and caret move into the Compose tab.
     fireEvent.click(
@@ -334,7 +341,7 @@ describe("Compose tab ownership", () => {
 
     // Keystrokes land in the follow-up draft; main's draft came back to its
     // own inline composer untouched.
-    replaceComposerText(followupCompose, "follow-up draft");
+    await act(async () => replaceComposerText(followupCompose, "follow-up draft"));
     expect(composerText(followupCompose)).toBe("follow-up draft");
     expect(composerText(mainInlineAgain)).toBe("main draft");
 

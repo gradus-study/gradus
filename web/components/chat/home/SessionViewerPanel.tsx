@@ -1394,15 +1394,6 @@ function SessionViewerPanelInner(
     if (visible && !wasVisibleRef.current) {
       openerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (composeTab) {
-        requestAnimationFrame(() => {
-          panelRef.current
-            ?.querySelector<HTMLElement>("[data-compose-tab] [contenteditable='true']")
-            ?.focus({ preventScroll: true });
-        });
-        wasVisibleRef.current = visible && open;
-        return;
-      }
       const first = panelRef.current?.querySelector<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
@@ -1413,7 +1404,7 @@ function SessionViewerPanelInner(
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     }
     wasVisibleRef.current = visible && open;
-  }, [composeTab?.active, open, visible]);
+  }, [open, visible]);
 
   const trapTab = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {

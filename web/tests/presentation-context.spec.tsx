@@ -32,9 +32,9 @@ describe('TM presentation boundary', () => {
           </TutorPresentationProvider>
         )
         await waitFor(() => {
-          expect(container.querySelector('details')).toHaveTextContent('内部推理')
           expect(container.querySelector(bodySelector)).toHaveTextContent('正文')
         })
+        expect(container.querySelector('details')).toHaveTextContent('内部推理')
         expect(container.querySelector('details')).not.toHaveAttribute('open')
         expect(container.querySelector(bodySelector)).not.toHaveTextContent('内部推理')
         expect(container.querySelector(bodySelector)).not.toHaveTextContent('<think>')
@@ -49,9 +49,9 @@ describe('TM presentation boundary', () => {
         </TutorPresentationProvider>
       )
       await waitFor(() => {
-        expect(container.querySelector('details')).toHaveTextContent('内部推理')
         expect(container.querySelector(bodySelector)?.textContent).toBe('正文')
       })
+      expect(container.querySelector('details')).toHaveTextContent('内部推理')
       expect(container).not.toHaveTextContent('Generated artifacts')
     })
 
@@ -70,8 +70,8 @@ describe('TM presentation boundary', () => {
       rerender(response(complete))
       await waitFor(() => {
         expect(container.querySelector(bodySelector)).toHaveTextContent('正文')
-        expect(container.querySelector('details')).not.toHaveAttribute('open')
       })
+      expect(container.querySelector('details')).not.toHaveAttribute('open')
       expect(container.querySelector(bodySelector)).not.toHaveTextContent('内部推理')
     })
   })

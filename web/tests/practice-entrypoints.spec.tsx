@@ -159,7 +159,7 @@ it("remembers the free-practice count and uses it for the next set", async () =>
       question: "Which ocean?", question_type: "single_choice", options: { A: "Pacific", B: "Atlantic" },
       correct_answer: "B", explanation: "Reference explanation", difficulty: "", user_answer: "",
       source: "deep_question", material_id: "", material_title: "", section_id: "", section_title: "",
-      score_trend: "new", is_correct: false, resolved: false, bookmarked: false, followup_session_id: null, created_at: 1, updated_at: 1,
+      score_trend: "new", is_correct: false, resolved: false, bookmarked: false, followup_session_id: "", created_at: 1, updated_at: 1,
     },
     state: { version: 2, review_count: 1, is_mistake: true, due_at: 100 },
   });

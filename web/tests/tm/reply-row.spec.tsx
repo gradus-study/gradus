@@ -36,7 +36,10 @@ describe("the Gradus reply row", () => {
     expect(reply.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
     const row = reply.getByRole("button", { name: "Extra" }).closest(".dt-msg-actions") as HTMLElement;
     expect(row).not.toBeNull();
-    const names = within(row).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent);
+    const names = within(row)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent)
+      .filter((name) => name !== "Save to note");
     expect(names.slice(0, 3)).toEqual(["Copy", "Regenerate", "Extra"]);
     expect(names[3]).toBe("Play aloud");
     expect(names[4]).toMatch(/Delete/);

@@ -108,7 +108,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 
 后端和讲解的 CI 测试会用 `pytest-randomly==5.1.0` 打乱顺序。每次运行的摘要会打印种子和 worker 数；后端分片、`pytest-xdist` 和讲解测试都使用同一个种子。CI 只关闭 pytest-randomly 每个测试前重置 Python `random` 状态的功能（`--randomly-dont-reset-seed`），因为这项任务只检查测试顺序，测试自己的随机行为应继续按现有方式控制。
 
-界面单元测试的 CI 也会用 Vitest 的 `--sequence.shuffle --sequence.seed=N` 打乱顺序；种子使用 GitHub Actions 的 `github.run_id`，并写入每个 `web-unit` 分片的摘要。分片只改变本分片收集到的文件，worker 数只改变并行执行方式，不改变同一 worker 内的收集顺序；复现时要保留分片参数，定位顺序依赖时可先用 `--maxWorkers=1`。
+界面单元测试的 CI 也会用 Vitest 的 `--sequence.shuffle --sequence.seed=N` 打乱顺序；种子使用 GitHub Actions 的 `github.run_id`，并在测试开始前写入每个 `web-unit` 分片的摘要，失败时也能看到。相同的 Vitest 版本、种子和文件集合会得到相同的打乱顺序。分片会改变文件集合，worker 数会影响并行时序；复现时保留原来的文件参数、`--shard` 和 `--maxWorkers`，不要只复制种子。定位时可以另外用 `--maxWorkers=1` 排除并行影响，但这不能代替原来参数下的复现。
 
 本机默认保留固定顺序，便于日常开发获得稳定反馈；要复现 CI 或主动找顺序依赖，在 `web/` 运行 `npm run test:unit -- --sequence.shuffle --sequence.seed=N`。关闭本机打乱时去掉这两个 `--sequence` 参数；如果项目脚本或 CI 传入了它们，使用 Vitest 的最后一个同名参数覆盖为 `--sequence.shuffle=false`。
 
