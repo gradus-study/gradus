@@ -116,7 +116,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 缺什么 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `PI-T01` | 学务 / 填空 | `deeptutor/learning/fill_blank_worker.py` | 常驻子进程的内存上限（`RLIMIT_AS`）和每题 CPU 限额没有测试 | 在子进程里分别超内存、超 CPU，只有这一题失败，下一题照常 | P2 | 待做 |
+| `PI-T01` | 学务 / 填空 | `deeptutor/learning/fill_blank_worker.py` | 常驻子进程的内存上限（`RLIMIT_AS`）和每题 CPU 限额没有测试 | 在子进程里分别超内存、超 CPU，只有这一题失败，下一题照常 | P2 | 已完成 |
 | `PI-T02` | 共享服务 / 文件读取 | `tests/utils/test_bounded_documents.py` | 启动时第一次清理残留目录没有测试（只测了第二次） | 启动前放一个够旧的残留目录，启动后马上被删；新的不删 | P2 | 待做 |
 | `PI-T03` | 证据、共享服务 / 测试 | `tests/services/rag/tm_blocks/test_vendor_schema_gate.py` 约 87 行、`tests/services/llm/test_public_exports.py` 约 4 行、`tests/services/rag/test_visual_assets_loader.py` 约 58 行 | 断言太弱，被测行为坏了也能过 | 改成断言具体结果；一个 PR 只改一个上下文 | P2 | 待做 |
 | `PI-T04` | 用户界面 / 浏览器测试 | `web/tests/e2e/` | 没有浏览器测试的：模型报错时学生看到什么；进程丢失后点重试；手机上滚动课程来源列表。`mobile-keyboard.audit.ts` 有 3 处固定等待（`waitForTimeout`）；自己的机器上跑时 Casdoor 数据卷有残留 | 补三条测试，放进 CI 的浏览器任务；固定等待改成等条件；本机跑完清掉数据卷，`docs/development.md` 写明 | P2 | 待做 |
