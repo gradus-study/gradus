@@ -36,11 +36,11 @@ publish = engine_config.atomic_write_json
 
 def gated(path, payload):
     ready.write_text("ready", encoding="utf-8")
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 30  # noqa: TID251 -- bounds the child-process filesystem handshake
     while not gate.exists():
-        if time.monotonic() > deadline:
+        if time.monotonic() > deadline:  # noqa: TID251 -- bounds the child-process filesystem handshake
             raise SystemExit("the parent never opened the gate")
-        time.sleep(0.01)
+        time.sleep(0.01)  # noqa: TID251 -- polls a cross-process filesystem handshake
     publish(path, payload)
 
 
@@ -66,35 +66,28 @@ def test_a_chain_save_keeps_a_key_written_by_another_process(tmp_path: Path):
         text=True,
     )
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 30  # noqa: TID251 -- bounds the child-process filesystem handshake
         while not ready.exists():
             assert child.poll() is None, child.stderr.read()
-            assert time.monotonic() < deadline, "the child never reached its write"
-            time.sleep(0.01)
+            assert time.monotonic() < deadline, "the child never reached its write"  # noqa: TID251 -- bounds the child-process filesystem handshake
+            time.sleep(0.01)  # noqa: TID251 -- polls a cross-process filesystem handshake
 
         # The child has loaded its snapshot and is now waiting with the file lock held.
-        outcome: dict[str, bool] = {}
+        attempted = threading.Event()
+        acquired = threading.Event()
 
         def other_worker() -> None:
-            outcome["attempting"] = True
+            attempted.set()
             with PathLock(target).locked():
-                outcome["locked"] = True
+                acquired.set()
                 data = json.loads(target.read_text(encoding="utf-8"))
                 data["cache_preference"] = ["paddlevl", "mineru"]
                 atomic_write_json(target, data)
-            outcome["done"] = True
 
         worker = threading.Thread(target=other_worker)
         worker.start()
-        deadline = time.monotonic() + 30
-        while "attempting" not in outcome:
-            assert time.monotonic() < deadline, "the second writer never reached the lock"
-            time.sleep(0.01)
-        time.sleep(0.2)
-        worker.join(timeout=1.0)
-        assert "locked" not in outcome and not outcome.get("done"), (
-            "the chain save did not hold the cross-process lock"
-        )
+        assert attempted.wait(timeout=1.0)
+        assert not acquired.wait(timeout=0.2), "the chain save did not hold the cross-process lock"
 
         gate.write_text("go", encoding="utf-8")
         worker.join(timeout=30)
