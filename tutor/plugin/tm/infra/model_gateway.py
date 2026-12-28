@@ -497,11 +497,6 @@ class ModelGateway:
     _usage: contextvars.ContextVar[Optional[Dict[str, int]]] = contextvars.ContextVar(
         "model_gateway_usage", default=None
     )
-    #: The usage the last ``take_usage`` in this context returned, so a caller of ``Pipe._chat`` (the
-    #: planner's ``planner_call`` record) can read the tokens of its own call after ``llm_usage``.
-    _last_usage: contextvars.ContextVar[Optional[Dict[str, int]]] = contextvars.ContextVar(
-        "model_gateway_last_usage", default=None
-    )
     _visible_chars: contextvars.ContextVar[int] = contextvars.ContextVar(
         "model_gateway_visible_chars", default=0
     )
@@ -612,18 +607,10 @@ class ModelGateway:
         return fields
 
     @classmethod
-    def stream_timeout_log_fields(cls) -> Dict[str, Any]:
-        timing = cls._timing.get()
-        return timing.timeout_log_fields() if timing else {
-            "last_event_type": "none", "seconds_since_last_event": None,
-        }
-
-    @classmethod
     def take_usage(cls) -> Optional[Dict[str, int]]:
         """本次调用记下的 `{prompt_tokens, completion_tokens, reasoning_tokens}`（取后清空）。"""
         value = cls._usage.get()
         cls._usage.set(None)
-        cls._last_usage.set(value)
         return value
 
     @classmethod
@@ -638,16 +625,10 @@ class ModelGateway:
         cls._snapshot_mismatches.set(None)
         cls._stream_summary.set(None)
         cls._usage.set(None)
-        cls._last_usage.set(None)
         cls._visible_chars.set(0)
         cls._reasoning_known.set(False)
         cls._reasoning_sources.set(())
         cls._timing.set(None)
-
-    @classmethod
-    def last_usage(cls) -> Optional[Dict[str, int]]:
-        """The usage of the last call finished in this context (``None`` when unknown); not cleared on read."""
-        return cls._last_usage.get()
 
     @staticmethod
     def normalize_usage(usage: Any) -> Optional[Dict[str, int]]:
