@@ -415,7 +415,6 @@ class TurnExecutor:
                 branch_parent_id = None
             history_references = payload.get("history_references", []) or []
             question_notebook_references = payload.get("question_notebook_references", []) or []
-            book_references = []
             history_context = ""
             question_bank_context = ""
 
@@ -757,7 +756,6 @@ class TurnExecutor:
                     current_turn_ordinal=current_turn_ordinal,
                     fresh_attachment_records=attachment_records,
                     fresh_book_context_text="",
-                    fresh_book_references=book_references,
                     fresh_history_session_ids=history_references,
                     fresh_question_entry_ids=question_notebook_references,
                     language=str(payload.get("language", "en") or "en"),
@@ -969,7 +967,6 @@ class TurnExecutor:
                         attachments=persisted_attachment_records,
                         history_references=history_references,
                         question_notebook_references=question_notebook_references,
-                        book_references=book_references,
                         persona=active_persona,
                         llm_selection=payload.get("llm_selection"),
                     ),
@@ -1055,7 +1052,6 @@ class TurnExecutor:
                     "side_chat_context": side_chat_context or {},
                     "history_references": history_references,
                     "question_notebook_references": question_notebook_references,
-                    "book_references": book_references,
                     "mastery_path_id": _mastery_path_id(payload.get("mastery_path_id")),
                     "mastery_mode": workspace_mode == WORKSPACE_MODE_MASTERY,
                     # What this conversation is doing. It picks the tutor's

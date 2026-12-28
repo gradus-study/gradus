@@ -52,8 +52,8 @@ describe("composer layout while a conversation opens", () => {
     setupChatPage();
     saveSession("existing-session-2");
   });
-  afterEach(() => {
-    cleanupChatPage();
+  afterEach(async () => {
+    await cleanupChatPage();
     clearOpeningChatSession();
     delete (HTMLElement.prototype as { animate?: unknown }).animate;
   });

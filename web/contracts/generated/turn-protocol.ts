@@ -30,9 +30,6 @@ export type Text = string;
 export type Type2 = "quote";
 export type Attachments = (NewAttachment | SentAttachment | QuotedPassage)[];
 export type AutoRoute = boolean | null;
-export type BookId = string;
-export type PageIds = string[];
-export type BookReferences = BookReference[];
 export type Capability = string | null;
 export type CapabilityOnce = boolean;
 export type ClientSubmissionId = string | null;
@@ -276,7 +273,6 @@ export interface StartTurnCommand {
   answer_by?: AnswerBy;
   attachments?: Attachments;
   auto_route?: AutoRoute;
-  book_references?: BookReferences;
   capability?: Capability;
   capability_once?: CapabilityOnce;
   client_submission_id?: ClientSubmissionId;
@@ -344,14 +340,6 @@ export interface SentAttachment {
 export interface QuotedPassage {
   text: Text;
   type: Type2;
-}
-/**
- * This interface was referenced by `TurnProtocolDocument`'s JSON-Schema
- * via the `definition` "BookReference".
- */
-export interface BookReference {
-  book_id: BookId;
-  page_ids?: PageIds;
 }
 export interface Config {
   [k: string]: unknown;
