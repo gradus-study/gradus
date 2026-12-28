@@ -40,6 +40,11 @@ from pathlib import Path
 import runpy
 import socket
 import sys
+import threading
+
+import pytest
+
+from tests._support.network import offline_network_guard
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -319,29 +324,55 @@ def _plan(kbs: dict[str, list[dict]]) -> dict:
 
 
 def _run_cli_offline(monkeypatch, argv: list[str]) -> int:
-    attempts: list[str] = []
-
-    def _refuse(*args, **kwargs):
-        attempts.append(repr(args[:1]))
-        raise OSError("network access attempted in offline stage A")
-
-    class _NoSocket:
-        def __init__(self, *args, **kwargs):
-            _refuse(*args)
-
-    monkeypatch.setattr(socket, "socket", _NoSocket)
-    monkeypatch.setattr(socket, "create_connection", _refuse)
-    monkeypatch.setattr(socket, "getaddrinfo", _refuse)
     # The plans here use absolute paths and no OCR, so neither directory has to exist.
     paths = ["--source-root", "no-source-root", "--ocr-cache", "no-ocr-cache"]
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), *argv, *paths])
     code: int = 0
-    try:
-        runpy.run_path(str(SCRIPT), run_name="__main__")
-    except SystemExit as exc:
-        code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
-    assert attempts == [], f"network attempted: {attempts}"
+    with offline_network_guard(
+        monkeypatch, message="network access attempted in offline stage A", block_socket=True
+    ) as attempts:
+        try:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+        except SystemExit as exc:
+            code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
+        assert attempts == [], f"network attempted: {attempts}"
     return code
+
+
+def test_offline_network_guard_records_owner_and_new_thread_calls(monkeypatch):
+    old_thread_ready = threading.Event()
+    release_old_thread = threading.Event()
+
+    def old_thread_call() -> None:
+        old_thread_ready.set()
+        release_old_thread.wait()
+        with pytest.raises(OSError, match="network access attempted"):
+            socket.getaddrinfo("stray.example", 443)
+
+    old_thread = threading.Thread(target=old_thread_call)
+    old_thread.start()
+    assert old_thread_ready.wait(1)
+
+    with offline_network_guard(monkeypatch, message="network access attempted") as attempts:
+        release_old_thread.set()
+        with pytest.raises(OSError, match="network access attempted"):
+            socket.getaddrinfo("synthetic.example", 443)
+
+        def child_call() -> None:
+            with pytest.raises(OSError, match="network access attempted"):
+                socket.getaddrinfo("synthetic-child.example", 443)
+
+        child = threading.Thread(target=child_call)
+        child.start()
+        child.join(1)
+        assert not child.is_alive()
+
+    old_thread.join(1)
+    assert not old_thread.is_alive()
+    assert [call[0][:1] for call in attempts] == [
+        ("synthetic.example",),
+        ("synthetic-child.example",),
+    ]
 
 
 def test_cli_offline_writes_candidates_and_coverage(monkeypatch, tmp_path):

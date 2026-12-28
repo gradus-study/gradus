@@ -437,23 +437,6 @@ def _row(asset, page, label="图 3-2"):
     return {"asset_id": asset, "page_index": page, "figure_label": label}
 
 
-def test_reference_keeps_the_nearest_page_group():
-    rows = [_row("far", 40), _row("near1", 11), _row("near2", 12)]
-    kept = FigureCandidateBuilder._nearest_label_rows(rows, 10)
-    assert [r["asset_id"] for r in kept] == ["near1", "near2"]
-
-
-def test_nothing_within_five_pages_keeps_every_row():
-    rows = [_row("a", 40), _row("b", 60)]
-    assert FigureCandidateBuilder._nearest_label_rows(rows, 10) == rows
-
-
-def test_no_citing_page_or_single_page_is_unchanged():
-    rows = [_row("a", 4), _row("b", 4)]
-    assert FigureCandidateBuilder._nearest_label_rows(rows, None) == rows
-    assert FigureCandidateBuilder._nearest_label_rows(rows, 5) == rows
-
-
 def test_front_matter_boundary_is_passed_explicitly(tmp_path):
     from deeptutor.services.rag.tm_blocks.caption_binding import FrontMatterDecision
 

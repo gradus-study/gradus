@@ -57,6 +57,7 @@ knip_check() {
 }
 
 check "ruff：没用的局部变量和 import" ruff_check
+check "后端测试：新增等待、时钟和随机数" python scripts/checks/test_determinism.py --base-ref "$base"
 check "knip：前端没人用的文件和依赖" knip_check
 check "入口清单" python scripts/checks/entrypoints.py
 check "基线只减不增" python scripts/checks/baselines.py --base-ref "$base"

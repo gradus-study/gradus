@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 import json
 import logging
 import os
@@ -112,8 +112,3 @@ class Journal:
 
     def append_digest_log(self, line: str) -> None:
         self.append_rot("evidence_digest.log", line)
-
-    def seed_file(self, filename: str, header: Iterable[str] = ()) -> bool:
-        """启动哨兵/表头之类的"先建文件"动作（失败可见）。"""
-        return self._rot_safe(filename, "".join(
-            (h if h.endswith("\n") else h + "\n") for h in header), on_err="error")

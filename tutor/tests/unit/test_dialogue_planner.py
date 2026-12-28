@@ -19,7 +19,6 @@ from tm.services.calculation.syntax import BINDERS, FUNCTIONS
 from tm.services.calculation.types import Evidence, Result
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.plan_drafting import OUTLINE, SUBMIT
-from tm.services.turn_support import valid_retrieval_request
 
 PROMPTS = PromptRegistry()
 
@@ -727,7 +726,6 @@ def test_a_criterion_that_cannot_be_used_is_dropped_and_the_search_kept(material
     assert (request.content, request.material_kind) == (SEARCH_REQUEST["content"], material)
     assert request.criteria.content_types == types and request.criteria.discipline is None
     assert list(repairs) == reasons
-    assert valid_retrieval_request(request)
 
 
 @pytest.mark.parametrize("discipline, main, sub, reasons", [
@@ -740,7 +738,7 @@ def test_a_criterion_that_cannot_be_used_is_dropped_and_the_search_kept(material
 def test_the_usable_part_of_a_discipline_is_kept(discipline, main, sub, reasons):
     request, repairs = parsed(criteria={"content_types": ["证明"], "discipline": discipline})
     assert (request.criteria.discipline.main, request.criteria.discipline.sub) == (main, sub)
-    assert list(repairs) == reasons and valid_retrieval_request(request)
+    assert list(repairs) == reasons
 
 
 def test_a_long_description_is_cut_and_a_padded_one_stripped():

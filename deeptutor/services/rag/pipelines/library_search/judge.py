@@ -317,11 +317,6 @@ class JudgeResult:
     input_tokens: int = 0
     cost: float | None = 0.0
 
-    @property
-    def numeric_count(self) -> int:
-        return sum(score is not None for score in self.scores)
-
-
 @dataclass(frozen=True, slots=True)
 class FigureJudgeResult:
     """Text-only figure selection probabilities and request accounting."""
@@ -675,25 +670,6 @@ class JevJudge:
             ) > cls._state_limit():
                 raise ValueError("A JEV candidate batch exceeded the 4000-character state limit")
         return batches
-
-    @classmethod
-    def batch_candidates(
-        cls,
-        query: str,
-        candidates: list[str],
-        intent: RetrievalIntent | None = None,
-        type_flags: Sequence[bool] | None = None,
-    ) -> list[list[str]]:
-        """Greedily split candidates so every batch state stays within 4000 chars."""
-        return [
-            batch
-            for batch, _flags in cls._batch_slices(
-                query,
-                candidates,
-                intent=intent,
-                type_flags=type_flags,
-            )
-        ]
 
     @staticmethod
     def _questions(

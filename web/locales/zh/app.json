@@ -13,6 +13,7 @@
   "Too long to recognize": "页数太多，未识别",
   "Many files are being read right now. Please try again later.": "现在读文件的人较多，请稍后重试。",
   "The file could not be read this time. The file itself may be fine; please try again later.": "这次没能读出来，文件本身可能没有问题，请稍后重试。",
+  "Text recognition is paused for now because the reading budget has run out. Please try again later.": "文字识别的额度暂时用完，识别已暂停，请稍后再试。",
   "This file could not be read. It may be damaged, password-protected or too large once unpacked. Save it again or split it, then add it again.": "这个文件读不了，可能已损坏、设了密码，或者解压后太大。请重新保存或拆成几份，再添加一次。",
   "Parsing retry unavailable. Try again later.": "暂时无法重试解析，请稍后再试。",
   "Paste a webpage link": "粘贴网页链接",

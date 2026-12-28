@@ -222,21 +222,6 @@ class WebServiceError(Exception):
         super().__init__(f"{source_id}: {error_code}")
 
 
-class WebService(Protocol):
-    """Async request/response API, without events, revocation or credentials.
-
-    search isolates failures in per_source (including zero-hit successes);
-    fetch returns a Page or raises WebServiceError for the selected source.
-    Invalid public requests map to bad_request at the future service boundary.
-    """
-
-    async def search(self, query: SearchQuery) -> SearchResponse: ...
-
-    async def fetch(self, query: FetchQuery) -> Page: ...
-
-    async def list_sources(self) -> list[SourceInfo]: ...
-
-
 # Internal registration language. This mapping is supplied only by the runtime:
 # deployment credentials from environment, user credentials from the account.
 # It must never be serialized into requests, tool schemas, results or logs.
