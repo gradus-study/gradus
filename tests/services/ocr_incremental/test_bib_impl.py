@@ -35,6 +35,11 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    monkeypatch.setattr(
+        lk,
+        "time",
+        SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None),
+    )
 
 
 def make_job(base, kb_id="kb", name="Synthetic Title Alpha.pdf", *, text=f"ISBN {ISBN}", kb_key=None, **kw):

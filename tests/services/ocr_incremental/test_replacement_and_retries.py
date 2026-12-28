@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -689,7 +690,7 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch, reset_ocr_serv
         def tick(self, *, stop=None):
             return []
 
-    done = asyncio.Event()
+    done = threading.Event()
 
     def record_retry():
         calls.append(1)
@@ -699,7 +700,7 @@ def test_retries_run_while_batches_are_due(tmp_path, monkeypatch, reset_ocr_serv
 
     async def drive():
         task = asyncio.get_running_loop().create_task(service._tick_loop(BusyQueue()))
-        await asyncio.wait_for(done.wait(), timeout=2)
+        await asyncio.to_thread(done.wait, 2)
         task.cancel()
         try:
             await task

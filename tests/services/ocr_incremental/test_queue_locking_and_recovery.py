@@ -390,13 +390,14 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path, reset_ocr_service):
     state = tmp_path / "state"
     clock = SimClock(0)
-    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0)
+    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0.1)
     fid = q0.enqueue("kb", pdf(tmp_path / "a.pdf", "a")).file_id
-    clock.set(1)
+    clock.set(0.2)
     with pytest.raises(Crash):
         q0.tick()
     runner = Runner()
-    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0)
+    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0.1)
+    clock.set(1)
     completed = threading.Event()
     real_run = q1._run
 

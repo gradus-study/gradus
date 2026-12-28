@@ -8,6 +8,7 @@ import os
 import socket
 import stat
 import threading
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import httpx
@@ -34,6 +35,11 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    monkeypatch.setattr(
+        lk,
+        "time",
+        SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None),
+    )
 
 
 class Net:
