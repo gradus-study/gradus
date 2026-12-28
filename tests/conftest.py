@@ -123,6 +123,20 @@ def casdoor_models(synthetic_casdoor, mu_isolated_root):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_stream_registry(monkeypatch):
+    """Keep other requests' leases out of each test's cleanup assertions.
+
+    Do not clear leases during a test: stream cleanup tests must still detect
+    leases left behind by their own requests.
+    """
+    from deeptutor.access import streams
+
+    registry = streams.StreamRegistry()
+    monkeypatch.setattr(streams, "registry", registry)
+    monkeypatch.setattr("deeptutor.api.stream_guard.registry", registry)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_jev_cooldowns(monkeypatch):
     """The cooldown is shared by the process; one test's failing JEV must not silence the next."""
     from deeptutor.services.jev import cooldown

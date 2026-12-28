@@ -2,10 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import count
 import json
 from pathlib import Path
 import sqlite3
-from uuid import uuid4
 
 import pytest
 
@@ -26,6 +26,8 @@ from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.workspace.context import current_workspace_id
+
+_SESSION_DB_IDS = count()
 
 
 def create_legacy_turn_admissions(conn):
@@ -228,7 +230,7 @@ def session_reader(tmp_path, session=None, turns=(), *, turn_session=None, turn_
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
     store = SQLiteSessionStore(
-        tmp_path / f"sessions-{uuid4().hex}.sqlite3",
+        tmp_path / f"sessions-{next(_SESSION_DB_IDS)}.sqlite3",
         session_scope=SessionScope(get_current_user().id, current_workspace_id()),
     )
     if turn_session is not None and turn_session != session:

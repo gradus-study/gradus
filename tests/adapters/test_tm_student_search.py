@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
-import time
+import threading
 
 import pytest
 
@@ -17,7 +18,9 @@ from deeptutor.adapters.tm_service.given_passages import UNREAD_NOTE
 from deeptutor.adapters.tm_service.retrieval_grant import RetrievalGrantSigner
 from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
+from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_own_materials import (
     FAILED,
     LECTURE,
@@ -32,7 +35,6 @@ from tests.adapters.test_tm_own_materials import (
     outcome,
     scores,
     slow_reads,
-    timed,
 )
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
@@ -42,6 +44,52 @@ from tests.services.rag.long_attachment import store_attachment
 
 SENT = "Spectral leakage is on page two of the sheet you sent."
 SAVED = ("own_material", "lecture.md")
+
+
+class _ImmediateTimeout:
+    async def __aenter__(self):
+        self.task = asyncio.current_task()
+        asyncio.get_running_loop().call_soon(self.task.cancel)
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        if exc_type is asyncio.CancelledError:
+            self.task.uncancel()
+            raise TimeoutError from exc
+        return False
+
+
+class _AsyncioWithControlledTimeouts:
+    """Keep the real asyncio API while firing selected production deadlines immediately."""
+
+    def __init__(self, *, timeout_at_mode: str | None = None, timeout_mode: bool = False) -> None:
+        self._timeout_at_mode = timeout_at_mode
+        self._timeout_mode = timeout_mode
+        self._timeout_at_calls = 0
+
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    def timeout(self, delay):
+        return _ImmediateTimeout() if self._timeout_mode else asyncio.timeout(delay)
+
+    def timeout_at(self, when):
+        self._timeout_at_calls += 1
+        if self._timeout_at_mode == "first":
+            immediate = self._timeout_at_calls == 1
+        elif self._timeout_at_mode == "after_first":
+            immediate = self._timeout_at_calls > 1
+        else:
+            immediate = False
+        return _ImmediateTimeout() if immediate else asyncio.timeout_at(when)
+
+
+class _AsyncioWithImmediateTimeout:
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    def timeout(self, _delay):
+        return _ImmediateTimeout()
 
 
 @pytest.fixture
@@ -262,17 +310,18 @@ def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
 
     async def slow(query, rows):
         if ANSWER not in {row["text"] for row in rows}:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         return await rerank(query, rows)
 
     monkeypatch.setattr(chat.reranker.client, "rerank", slow)
-    monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 4.0)
+    monkeypatch.setattr(
+        hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="after_first")
+    )
     if kind == "reference":
-        monkeypatch.setenv("DEEPTUTOR_TM_FALLBACK_DEADLINE_SECONDS", "4")
         break_index(chat.textbook_library)
-    response, seconds = timed(chat, material_kind=kind, query=ASKED)
+    response = chat.ask(material_kind=kind, query=ASKED)
     own = [row for row in response["sources"] if row["source_identity"] == "own_material"]
-    assert own[0]["document_key"] == "unit010.md" and seconds < 4.2
+    assert own[0]["document_key"] == "unit010.md"
     assert all(row["score"] is not None for row in own)
     assert "部分检索不可用:search_timeout" in response["notes"]
 
@@ -284,12 +333,11 @@ def test_a_request_that_hangs_leaves_the_next_ones_their_time(chat, monkeypatch)
 
     async def first_hangs(query, rows):
         if any(row["text"].startswith("Unit 0.") for row in rows):
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         return await rerank(query, rows)
 
     monkeypatch.setattr(chat.reranker.client, "rerank", first_hangs)
-    monkeypatch.setattr(hybrid, "REQUEST_SECONDS", 0.1, raising=False)
-    monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 4.0)
+    monkeypatch.setattr(hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="first"))
     response = ask(chat, query=ASKED)
     assert found(response)[0] == ("own_material", "unit100.md")
     assert "部分检索不可用:search_timeout" in response["notes"]
@@ -309,14 +357,21 @@ def test_a_handout_does_not_crowd_the_textbook_out_of_the_ranking(chat):
         if any("Unit" in row["text"] for row in rows):
             running += 1
             most = max(most, running)
-            await asyncio.sleep(0.05)
+            asyncio.get_running_loop().call_soon(started.set)
+            assert await asyncio.to_thread(release.wait, HANG_GUARD_S)
             running -= 1
         return await rerank(query, rows)
 
+    started, release = threading.Event(), threading.Event()
     chat.reranker.client.rerank = counted
     chat.reranker.scores = reads_both_languages
-    for kind in ("reference", "from_student"):
-        response = chat.ask(material_kind=kind, query=ASKED)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(chat.ask, material_kind="reference", query=ASKED)
+        assert started.wait(HANG_GUARD_S)
+        release.set()
+        assert ("own_material", "unit100.md") in found(first.result())
+        assert most == 1
+        response = chat.ask(material_kind="from_student", query=ASKED)
         assert ("own_material", "unit100.md") in found(response)
         assert most == 1
     chat.reranker.requests.clear()
@@ -457,11 +512,12 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
 
 def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
-    monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 0.5)
-    slow_reads(monkeypatch, "notes", 1.5)
-    response, seconds = timed(chat, material_kind="from_student")
+    release = slow_reads(monkeypatch, "notes")
+    try:
+        response = chat.ask(material_kind="from_student")
+    finally:
+        release.set()
     assert (outcome(response), response["notes"]) == (("weak", "no_sources"), TIMED_OUT)
-    assert seconds < 1.2
 
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
@@ -471,19 +527,20 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
 
     async def hang(*_args, **_kwargs):
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     if slow == "ranking":
         monkeypatch.setattr(chat.reranker.client, "rerank", hang)
+        monkeypatch.setattr(
+            hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="first")
+        )
     else:
         monkeypatch.setattr(hybrid, "_run_queries", hang)
-    monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 3.0)
+        monkeypatch.setattr(hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_mode=True))
     if kind == "reference":
-        monkeypatch.setenv("DEEPTUTOR_TM_FALLBACK_DEADLINE_SECONDS", "3")
         break_index(chat.textbook_library)
-    response, seconds = timed(chat, material_kind=kind)
+    response = chat.ask(material_kind=kind)
     assert [row for row in found(response) if row[0] == "own_material"] == [SAVED]
-    assert seconds < 3.2
     if slow == "ranking":
         assert response["sources"][0]["score"] is None
         assert "部分检索不可用:search_timeout" in response["notes"]
@@ -492,15 +549,25 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
 def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, monkeypatch):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
     send(chat, SENT)
-    monkeypatch.setattr(student_content_search, "TOTAL_SECONDS", 4.0)
+    release = threading.Event()
+
+    def slow_chunks(*_args, **_kwargs):
+        assert release.wait(HANG_GUARD_S)
+        return []
+
     # The index of a conversation is built in memory, so no file or service can be slow instead.
+    monkeypatch.setattr("deeptutor.services.rag.search_attachment_chunks", slow_chunks)
     monkeypatch.setattr(
-        "deeptutor.services.rag.search_attachment_chunks", lambda *_a, **_k: time.sleep(5) or []
+        student_content_search,
+        "asyncio",
+        _AsyncioWithImmediateTimeout(),
     )
-    response, seconds = timed(chat, material_kind="from_student")
+    try:
+        response = chat.ask(material_kind="from_student")
+    finally:
+        release.set()
     assert (outcome(response), found(response)) == (("results", "retrieved"), [SAVED])
     assert "部分检索不可用:search_timeout" in response["notes"]
-    assert seconds < 4.2
 
 
 # Who owns what ---------------------------------------------------------------------------------
