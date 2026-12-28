@@ -593,9 +593,11 @@ def test_timeout_is_an_error_and_is_bounded(tmp_path, monkeypatch):
             timeout_s=1,
             poll_s=0.05,
         )
+        started = time.monotonic()  # noqa: TID251 -- wall_clock test: the engine's own 1 s timeout must end the run
         result = eng.ModalOvisEngine(cfg).run(pdf, [0, 1], tmp_path / "out")
 
     assert result.status == "timeout"
+    assert time.monotonic() - started < 20  # noqa: TID251 -- wall_clock test: bounded by the engine timeout, not hung
 
 
 def test_nonzero_exit_is_error_with_the_code(tmp_path, monkeypatch):

@@ -14,6 +14,7 @@ import base64 as _b64
 from collections.abc import Awaitable, Callable
 import logging
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -65,6 +66,17 @@ _JUDGE_SYSTEM_PROMPTS = {
 SUPPORTED_JUDGE_LANGUAGES: frozenset[str] = frozenset(_JUDGE_SYSTEM_PROMPTS)
 
 
+def _missing_image_notice(language: str, names: list[str]) -> str:
+    if not names:
+        return ""
+    joined = "、".join(names) if language == "zh" else ", ".join(names)
+    return {
+        "zh": f"以下图片无法读取：{joined}。仍将根据其余作答继续判题。",
+        "ja": f"次の画像を読み込めませんでした：{joined}。ほかの解答内容に基づいて採点を続けます。",
+        "en": f"Could not read these images: {joined}. Judging will continue from the remaining answer.",
+    }[language]
+
+
 def build_judge_user_prompt(
     *,
     language: str,
@@ -76,6 +88,7 @@ def build_judge_user_prompt(
     user_answer: str,
     has_image: bool,
     image_count: int = 0,
+    missing_image_names: list[str] | None = None,
 ) -> str:
     """Build the learner-facing grading prompt from submitted quiz content."""
     options_block = ""
@@ -110,6 +123,12 @@ def build_judge_user_prompt(
                 else "学习者另附了一张图片作为作答内容"
             )
             parts.append(f"{count_text}，请结合图片中的文字/公式/草图一并判定。")
+        if missing_image_names:
+            parts.append(
+                "以下图片无法获取："
+                + "、".join(missing_image_names)
+                + "。仍请根据其他内容继续判定。"
+            )
         parts.append("请针对该学习者的具体作答给出 AI 评判。")
     else:
         parts = [
@@ -141,8 +160,68 @@ def build_judge_user_prompt(
                     "The learner attached an image as part of the answer. "
                     "Read its text/formulas/sketches and factor it into the judgment."
                 )
+        if missing_image_names:
+            parts.append(
+                "The following attached images could not be retrieved: "
+                + ", ".join(missing_image_names)
+                + ". Continue judging from the remaining content."
+            )
         parts.append("Produce an AI judgment that addresses this learner's specific answer.")
     return "\n\n".join(parts)
+
+
+async def _prepare_image_records(
+    image_records: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Materialize readable local attachments and name unavailable images."""
+    from deeptutor.services.session.attachments import attachments_open
+    from deeptutor.services.storage import get_attachment_store
+
+    attachment_store = get_attachment_store()
+    resolve = getattr(attachment_store, "resolve_path", None)
+    prepared: list[dict[str, str]] = []
+    missing: list[str] = []
+
+    for record in image_records:
+        b64 = record.get("base64") or ""
+        url = record.get("url") or ""
+        if b64 or not url:
+            prepared.append(record)
+            continue
+
+        parsed = urlparse(url)
+        parts = (parsed.path or url).strip("/").split("/")
+        if parts[:2] not in (
+            ["files", "attachments"],
+            ["api", "attachments"],
+        ):
+            prepared.append(record)
+            continue
+
+        if len(parts) < 5:
+            missing.append(record.get("filename") or "answer.png")
+            continue
+        filename = record.get("filename") or unquote("/".join(parts[4:])) or "answer.png"
+        sid = unquote(parts[2])
+        aid = unquote(parts[3])
+        try:
+            if resolve is None or not await asyncio.to_thread(attachments_open, sid):
+                raise FileNotFoundError
+            target = resolve(
+                session_id=sid,
+                attachment_id=aid,
+                filename=unquote("/".join(parts[4:])),
+            )
+            if target is None or not target.exists():
+                raise FileNotFoundError
+            prepared.append(
+                record
+                | {"base64": _b64.b64encode(target.read_bytes()).decode("ascii"), "url": ""}
+            )
+        except (OSError, RuntimeError, ValueError):
+            missing.append(filename)
+
+    return prepared, missing
 
 
 async def _build_multimodal_user_content(
@@ -150,46 +229,14 @@ async def _build_multimodal_user_content(
     text: str,
     image_records: list[dict[str, str]],
 ) -> list[dict[str, Any]]:
-    """Compose an OpenAI-style content-parts array with text + image blocks.
-
-    For ``url``-only records we resolve local AttachmentStore paths to
-    base64 here (most providers can fetch external URLs themselves, but
-    locally-hosted ``/files/attachments/...`` is only reachable from the
-    browser). Falls back to passing the URL through when resolution is
-    not possible.
-    """
-    from urllib.parse import unquote, urlparse
-
-    from deeptutor.services.storage import get_attachment_store
-
+    """Compose an OpenAI-style content-parts array from prepared image records."""
     content: list[dict[str, Any]] = [{"type": "text", "text": text}]
-    attachment_store = get_attachment_store()
-    resolve = getattr(attachment_store, "resolve_path", None)
 
     for record in image_records:
         b64 = record.get("base64") or ""
         url = record.get("url") or ""
         filename = record.get("filename") or "answer.png"
         mime_type = record.get("mime_type") or _guess_image_mime(filename)
-
-        if not b64 and url and resolve is not None:
-            try:
-                parsed = urlparse(url)
-                parts = (parsed.path or url).strip("/").split("/")
-                # Current store URLs use files/attachments; keep older saved
-                # api/attachments references readable as well.
-                if len(parts) >= 5 and parts[:2] in (
-                    ["files", "attachments"],
-                    ["api", "attachments"],
-                ):
-                    sid = unquote(parts[2])
-                    aid = unquote(parts[3])
-                    name = unquote("/".join(parts[4:]))
-                    target = resolve(session_id=sid, attachment_id=aid, filename=name)
-                    if target is not None and target.exists():
-                        b64 = _b64.b64encode(target.read_bytes()).decode("ascii")
-            except Exception as exc:
-                logger.debug("Could not resolve %s to bytes: %s", url, exc)
 
         if b64:
             data_url = f"data:{mime_type};base64,{b64}"
@@ -219,6 +266,7 @@ async def _stream_judgment(
     system_prompt: str,
     user_prompt: str,
     image_records: list[dict[str, str]],
+    missing_image_notice: str = "",
 ) -> None:
     """Send the model's judgment as ``text`` frames, then ``done``."""
     # Build a multimodal user message when ≥1 image was attached. We pass
@@ -253,6 +301,9 @@ async def _stream_judgment(
             )
 
     async with asyncio.timeout(2 * 60):
+        await safe_send({"type": "started"})
+        if missing_image_notice:
+            await safe_send({"type": "text", "content": missing_image_notice})
         async for chunk in llm_stream(
             prompt=user_prompt,
             system_prompt=system_prompt,
@@ -318,6 +369,8 @@ async def websocket_quiz_judge(websocket: WebSocket):
     try:
         data = await websocket.receive_json()
     except WebSocketDisconnect:
+        if user_token is not None:
+            reset_current_user(user_token)
         return
     except Exception:
         logger.warning("AI judge received an unreadable request", exc_info=True)
@@ -375,7 +428,8 @@ async def websocket_quiz_judge(websocket: WebSocket):
                     b64 = ""
             if not b64 and not url:
                 continue
-            filename = entry.get("filename") or "answer.png"
+            path_name = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
+            filename = entry.get("filename") or unquote(path_name) or "answer.png"
             mime_type = entry.get("mime_type") or _guess_image_mime(filename)
             image_records.append(
                 {
@@ -403,6 +457,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 }
             )
 
+    image_records, missing_image_names = await _prepare_image_records(image_records)
     has_image = bool(image_records)
 
     options_value = data.get("options") if isinstance(data.get("options"), dict) else None
@@ -417,6 +472,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
         user_answer=user_answer,
         has_image=has_image,
         image_count=len(image_records),
+        missing_image_names=missing_image_names,
     )
 
     if not (user_answer.strip() or has_image):
@@ -439,12 +495,14 @@ async def websocket_quiz_judge(websocket: WebSocket):
 
     try:
         async with granted_llm_scope():
-            await safe_send({"type": "started"})
             await _stream_judgment(
                 safe_send,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 image_records=image_records,
+                missing_image_notice=_missing_image_notice(
+                    requested_language, missing_image_names
+                ),
             )
     except LLMNotGranted as exc:
         await safe_send({"type": "error", "content": str(exc)})

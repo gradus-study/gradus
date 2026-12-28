@@ -9,6 +9,7 @@ import pytest
 @pytest.mark.asyncio
 async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monkeypatch):
     import asyncio
+    from types import SimpleNamespace
 
     from deeptutor.services.rag import attachment_cleanup
 
@@ -54,7 +55,8 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
 
     calls = 0
     second_sweep = asyncio.Event()
-    original_sleep = asyncio.sleep
+    interval_started = asyncio.Event()
+    continue_after_interval = asyncio.Event()
 
     async def runner():
         nonlocal calls
@@ -64,14 +66,28 @@ async def test_cleanup_scheduler_runs_first_sweep_and_continues_after_error(monk
         second_sweep.set()
         return 0
 
-    async def fast_sleep(_delay):
-        await original_sleep(0)
+    async def controlled_interval(_delay):
+        interval_started.set()
+        await continue_after_interval.wait()
+        continue_after_interval.clear()
 
-    monkeypatch.setattr(attachment_cleanup.asyncio, "sleep", fast_sleep)
+    monkeypatch.setattr(
+        attachment_cleanup,
+        "asyncio",
+        SimpleNamespace(
+            sleep=controlled_interval,
+            create_task=asyncio.create_task,
+            gather=asyncio.gather,
+            CancelledError=asyncio.CancelledError,
+        ),
+    )
     service = attachment_cleanup.AttachmentCleanupService(runner=runner, interval_s=30)
     await service.start()
     try:
+        await asyncio.wait_for(interval_started.wait(), timeout=1)
+        continue_after_interval.set()
         await asyncio.wait_for(second_sweep.wait(), timeout=1)
     finally:
+        continue_after_interval.set()
         await service.stop()
     assert calls >= 2
