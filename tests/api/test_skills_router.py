@@ -135,6 +135,45 @@ def test_skill_save_rejects_empty_tag_with_sensible_error(client):
     assert not list(isolated_root.rglob("study-plan"))
 
 
+def test_tag_routes_and_skill_updates_localize_invalid_tags(client):
+    item, _isolated_root = client
+    headers = {**_headers("alice"), "Accept-Language": "zh-CN"}
+    expected = {
+        "detail": (
+            "技能标签“bad!tag”不合规。请使用小写字母、数字、短横线、空格或下划线，"
+            "且开头必须是字母或数字，最长 32 个字符。"
+        )
+    }
+
+    created = item.post(
+        "/api/skills/tags/create", headers=headers, json={"name": "bad!tag"}
+    )
+    assert created.status_code == 400
+    assert created.json() == expected
+
+    valid_tag = item.post(
+        "/api/skills/tags/create", headers=headers, json={"name": "exam"}
+    )
+    assert valid_tag.status_code == 200
+    renamed = item.put(
+        "/api/skills/tags/exam", headers=headers, json={"rename_to": "bad!tag"}
+    )
+    assert renamed.status_code == 400
+    assert renamed.json() == expected
+
+    deleted = item.delete("/api/skills/tags/bad!tag", headers=headers)
+    assert deleted.status_code == 400
+    assert deleted.json() == expected
+
+    created_skill = item.post("/api/skills/create", headers=headers, json=_skill())
+    assert created_skill.status_code == 200
+    updated = item.put(
+        "/api/skills/study-plan", headers=headers, json={"tags": ["bad!tag"]}
+    )
+    assert updated.status_code == 400
+    assert updated.json() == expected
+
+
 def test_skill_data_and_writes_are_isolated_between_accounts(client):
     item, isolated_root = client
     created = item.post("/api/skills/create", headers=_headers("alice"), json=_skill())

@@ -18,6 +18,8 @@ from types import SimpleNamespace
 import pytest
 
 from deeptutor.services.creations import drafts as drafts_module
+from deeptutor.capabilities.creator.tools import ProposeCreationTool
+from deeptutor.core.context import UnifiedContext
 from deeptutor.services.persona.service import PersonaService
 from deeptutor.services.skill.service import SkillService
 from tests.account_fixtures import persist_account
@@ -140,6 +142,39 @@ class TestGetDraft:
 
 
 class TestApprove:
+    @pytest.mark.asyncio
+    async def test_creator_draft_with_invalid_tag_returns_localized_400(
+        self, client: TestClient
+    ) -> None:
+        context = UnifiedContext(session_id="session-a", user_message="make a skill", language="en")
+        context.metadata["create_target"] = "skill"
+        result = await ProposeCreationTool().execute(
+            _creation_context=context,
+            name="my-skill",
+            description="A test artifact.",
+            content="# Body\nStep one.",
+            tags=["bad tag!"],
+        )
+
+        assert result.success is True
+        draft_id = result.metadata["creation_draft"]["draft_id"]
+        assert result.metadata["creation_draft"]["tags"] == ["bad tag!"]
+
+        response = client.post(
+            f"/api/creations/drafts/{draft_id}/approve",
+            headers={"Accept-Language": "en-US"},
+            json={},
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {
+            "detail": (
+                "Invalid skill tag “bad tag!”. Use lowercase letters, numbers, dashes, "
+                "spaces, or underscores; it must start with a letter or number and be at "
+                "most 32 characters."
+            )
+        }
+
     @pytest.mark.parametrize(
         ("language", "expected"),
         [
