@@ -455,13 +455,18 @@ def test_searches_that_run_together_keep_what_each_found_apart():
 
     source = _long_source(1)
     turn = _turn_for_retrieval()
+    emitting = asyncio.Event()
+    second_finished = asyncio.Event()
 
     async def emit(*args, **kwargs):
-        await asyncio.sleep(0.05)
+        if "→" in str(args[1]) and not emitting.is_set():
+            emitting.set()
+            await asyncio.wait_for(second_finished.wait(), 2)
 
     async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
         first = requests[0].content == "甲"
-        await asyncio.sleep(0.01 if first else 0.02)
+        if not first:
+            await asyncio.wait_for(emitting.wait(), 2)
         # As the bridge leaves it: notes and whether more can come, set or taken away.
         if first:
             contract["_retrieval_limits"] = ["notes of the first"]
@@ -469,6 +474,7 @@ def test_searches_that_run_together_keep_what_each_found_apart():
         else:
             contract.pop("_retrieval_limits", None)
             contract["_no_more_sources"] = "for_the_turn"
+            second_finished.set()
         contract["_retrieval_figures"] = ()
         return ([BridgeSourceFormatter.format(source)] if first else []), "ok"
 
@@ -492,9 +498,13 @@ def test_a_passage_two_searches_find_goes_with_the_one_called_first_even_when_it
 
     source = _long_source(1)
     turn = _turn_for_retrieval()
+    second_finished = asyncio.Event()
 
     async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
-        await asyncio.sleep(0.05 if requests[0].content == "甲" else 0.01)
+        if requests[0].content == "甲":
+            await asyncio.wait_for(second_finished.wait(), 2)
+        else:
+            second_finished.set()
         return [BridgeSourceFormatter.format(source)], "ok"
 
     turn.owner._bridge_retrieve = bridge
@@ -520,10 +530,14 @@ def test_a_web_page_found_beside_a_book_called_for_first_is_kept_as_one_after_th
     rows = {BridgeSourceFormatter.format(item): item for item in (book, page)}
     turn = _turn_for_retrieval()
     turn.inputs.contract["workspace_mode"] = "mastery_path"
+    second_finished = asyncio.Event()
 
     async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
         first = requests[0].content == "甲"
-        await asyncio.sleep(0.05 if first else 0.01)
+        if first:
+            await asyncio.wait_for(second_finished.wait(), 2)
+        else:
+            second_finished.set()
         return [BridgeSourceFormatter.format(book if first else page)], "ok"
 
     turn.owner._bridge_retrieve = bridge
@@ -548,14 +562,25 @@ def test_a_search_between_that_ends_early_does_not_let_a_later_one_go_before_the
 
     source = _long_source(1)
     turn = _turn_for_retrieval()
+    middle_started = asyncio.Event()
+    last_finished = asyncio.Event()
+    middle_finished = asyncio.Event()
 
     async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
         content = requests[0].content
         if content == "乙":
-            if ending == "fails":
-                raise RuntimeError("synthetic")
-            await asyncio.sleep(5)
-        await asyncio.sleep(0.1 if content == "甲" else 0.01)
+            middle_started.set()
+            try:
+                if ending == "fails":
+                    raise RuntimeError("synthetic")
+                await asyncio.Event().wait()
+            finally:
+                middle_finished.set()
+        if content == "甲":
+            await asyncio.wait_for(last_finished.wait(), 2)
+            await asyncio.wait_for(middle_finished.wait(), 2)
+        else:
+            last_finished.set()
         return [BridgeSourceFormatter.format(source)], "ok"
 
     turn.owner._bridge_retrieve = bridge
@@ -565,7 +590,8 @@ def test_a_search_between_that_ends_early_does_not_let_a_later_one_go_before_the
         tasks = [asyncio.create_task(turn._search_material(dataclasses.replace(SEARCH, content=content)))
                  for content in ("甲", "乙", "丙")]
         if ending == "is_stopped":
-            await asyncio.sleep(0.03)
+            await asyncio.wait_for(middle_started.wait(), 2)
+            await asyncio.wait_for(last_finished.wait(), 2)
             tasks[1].cancel()
         return await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
 
@@ -581,12 +607,14 @@ def test_a_search_between_that_ends_early_does_not_let_a_later_one_go_before_the
 def test_a_search_that_fails_lets_the_next_one_take_its_material():
     source = _long_source(1)
     turn = _turn_for_retrieval()
+    second_finished = asyncio.Event()
 
     async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
         if requests[0].content == "甲":
-            await asyncio.sleep(0.05)
+            await asyncio.wait_for(second_finished.wait(), 2)
             raise RuntimeError("synthetic")
         from tm.services.bridge import BridgeSourceFormatter
+        second_finished.set()
         return [BridgeSourceFormatter.format(source)], "ok"
 
     turn.owner._bridge_retrieve = bridge
