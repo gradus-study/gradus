@@ -1,0 +1,7 @@
+{
+  "document_key": "document-synthetic",
+  "library_id": "library-synthetic",
+  "passage_count": 1,
+  "schema_version": "lib.add_document.v1",
+  "vector_backfill": "queued"
+}

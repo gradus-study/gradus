@@ -23,7 +23,6 @@ def test_status_redacts_model_for_non_admin(mu_isolated_root, as_user, monkeypat
         requested_provider = "brave"
         provider = "brave"
         unsupported_provider = False
-        deprecated_provider = False
         missing_credentials = False
         fallback_reason = None
 
@@ -53,7 +52,6 @@ def test_status_keeps_model_for_admin(mu_isolated_root, as_user, monkeypatch):
         requested_provider = "brave"
         provider = "brave"
         unsupported_provider = False
-        deprecated_provider = False
         missing_credentials = False
         fallback_reason = None
 

@@ -50,12 +50,10 @@ def _unconfigured(
         provider, code = "disabled", "web_search_disabled"
         answer = "Web search is disabled by system configuration."
     elif resolved.unsupported_provider:
-        problem = (
-            f"Search provider `{provider}` was removed or deprecated. Please choose another provider"
-            if resolved.deprecated_provider
-            else f"Unknown search provider `{provider}`. Supported providers"
+        raise ValueError(
+            f"Unknown search provider `{provider}`. Supported providers: "
+            f"{supported_search_providers_hint()}."
         )
-        raise ValueError(f"{problem}: {supported_search_providers_hint()}.")
     elif provider == NONE_SEARCH_PROVIDER:
         code = "search_provider_not_configured"
         answer = (

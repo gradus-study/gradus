@@ -32,7 +32,6 @@ from deeptutor.learning.course_models import CourseWireBlock
 from deeptutor.multi_user.models import KnowledgeResource
 from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 from tests.adapters.test_tm_figures_endpoint import StubFigureSearcher
-from tests.adapters.test_tm_retrieval_endpoint import StubSearcher
 
 NOW = 2_000_000_000
 SECRET = "synthetic-endpoint-secret-0123456789"
@@ -469,10 +468,10 @@ def render_example(value: Any) -> str:
 
 
 def example_files(contracts: Path) -> dict[str, Path]:
-    """The example files on disk that the backend writes; the tutor service writes the ``tm.*`` ones."""
+    """Backend-owned examples, excluding tutor and library-search service output."""
     root = contracts / "examples"
     return {
         path.relative_to(root).as_posix(): path
         for path in sorted(root.rglob("*.json"))
-        if not path.relative_to(root).parts[0].startswith("tm.")
+        if not path.relative_to(root).parts[0].startswith(("tm.", "lib."))
     }

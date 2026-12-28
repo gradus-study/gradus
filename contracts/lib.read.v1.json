@@ -1,0 +1,1215 @@
+{
+  "$defs": {
+    "DocumentInventory": {
+      "additionalProperties": false,
+      "description": "A document and every source version retained in the index.",
+      "properties": {
+        "document_key": {
+          "description": "Globally unique stable document identifier.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "versions": {
+          "description": "All retained source versions, including the current version.",
+          "items": {
+            "$ref": "#/$defs/DocumentVersion"
+          },
+          "minItems": 1,
+          "title": "Versions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "document_key",
+        "versions"
+      ],
+      "title": "DocumentInventory",
+      "type": "object"
+    },
+    "DocumentPassagesRead": {
+      "additionalProperties": false,
+      "description": "Read document passages in either direction by ordinal and physical page range.",
+      "properties": {
+        "direction": {
+          "default": "forward",
+          "description": "Ascending or descending ordinal order.",
+          "enum": [
+            "forward",
+            "backward"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "document_key": {
+          "description": "Document to scan.",
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "kind": {
+          "const": "document_passages",
+          "description": "Ordered document passage scan.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page_index_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page upper bound.",
+          "title": "Page Index End"
+        },
+        "page_index_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page lower bound.",
+          "title": "Page Index Start"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "section_contains": {
+          "description": "Optional case-sensitive substrings matched against section; empty means every section.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Section Contains",
+          "type": "array"
+        },
+        "source_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exact version to read; null selects current.",
+          "title": "Source Digest"
+        },
+        "start_ordinal": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive ordinal cursor; null starts at the first/last row in scan direction.",
+          "title": "Start Ordinal"
+        },
+        "text_prefix_contains": {
+          "description": "Optional substrings matched against the opening text window used by exercise lookup.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Text Prefix Contains",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "limit",
+        "kind",
+        "document_key"
+      ],
+      "title": "DocumentPassagesRead",
+      "type": "object"
+    },
+    "DocumentTextRead": {
+      "additionalProperties": false,
+      "description": "Read bounded parsed text; user-facing whole-document restrictions belong to the backend.",
+      "properties": {
+        "document_key": {
+          "description": "Required document identifier.",
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "kind": {
+          "const": "document_text",
+          "description": "Read stored parsed text.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "max_chars": {
+          "description": "Hard output character cap; truncated says whether more text exists.",
+          "maximum": 1000000,
+          "minimum": 1,
+          "title": "Max Chars",
+          "type": "integer"
+        },
+        "page_index_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page upper bound.",
+          "title": "Page Index End"
+        },
+        "page_index_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page lower bound.",
+          "title": "Page Index Start"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "limit",
+        "kind",
+        "document_key",
+        "max_chars"
+      ],
+      "title": "DocumentTextRead",
+      "type": "object"
+    },
+    "DocumentVersion": {
+      "additionalProperties": false,
+      "description": "One source version the service holds passages for.\n\nParse identity (engine, parser signature) and which version is current stay with the\nbackend's parse artifacts; the backend joins them to this record by source_digest.",
+      "properties": {
+        "passage_count": {
+          "description": "Number of stored passages carrying this source_digest.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "source_digest": {
+          "description": "Content fingerprint of this source version.",
+          "title": "Source Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_digest",
+        "passage_count"
+      ],
+      "title": "DocumentVersion",
+      "type": "object"
+    },
+    "DocumentsRead": {
+      "additionalProperties": false,
+      "description": "Page through the indexed document inventory.",
+      "properties": {
+        "after_document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exclusive document-key cursor in ascending order.",
+          "title": "After Document Key"
+        },
+        "kind": {
+          "const": "documents",
+          "description": "Read distinct indexed documents.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "limit",
+        "kind"
+      ],
+      "title": "DocumentsRead",
+      "type": "object"
+    },
+    "FigureInput": {
+      "additionalProperties": false,
+      "description": "A stored figure/table located by document version and layout block.",
+      "properties": {
+        "asset_id": {
+          "description": "Stable visual asset identifier.",
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original bounding box coordinates; null when absent.",
+          "title": "Bbox"
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identifier of the source layout block, when known.",
+          "title": "Block Id"
+        },
+        "block_order": {
+          "description": "Source layout order within the document.",
+          "minimum": 0,
+          "title": "Block Order",
+          "type": "integer"
+        },
+        "caption": {
+          "description": "Extracted figure or table caption.",
+          "title": "Caption",
+          "type": "string"
+        },
+        "extras": {
+          "$ref": "#/$defs/VisualExtras",
+          "description": "Typed caption binding and front-matter flags."
+        },
+        "figure_label_display": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original displayed figure label.",
+          "title": "Figure Label Display"
+        },
+        "file_name": {
+          "description": "Original display filename; not a service filesystem path.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "image_sha256": {
+          "description": "Digest of the visual image bytes.",
+          "title": "Image Sha256",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Visual block type.",
+          "enum": [
+            "image",
+            "chart",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "labels": {
+          "description": "All indexed figure/table labels for this block.",
+          "items": {
+            "$ref": "#/$defs/VisualLabel"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "mime_type": {
+          "description": "Visual image media type.",
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printed page number, when known.",
+          "title": "Page"
+        },
+        "page_context": {
+          "description": "Surrounding page text, preserved verbatim.",
+          "title": "Page Context",
+          "type": "string"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index, when known.",
+          "title": "Page Index"
+        },
+        "parser_signature": {
+          "description": "Parser configuration fingerprint.",
+          "title": "Parser Signature",
+          "type": "string"
+        },
+        "size": {
+          "description": "Image size in bytes.",
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "title": "Source Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "caption",
+        "page_index",
+        "page",
+        "block_id",
+        "source_digest",
+        "file_name",
+        "parser_signature",
+        "block_order",
+        "kind",
+        "page_context",
+        "bbox",
+        "image_sha256",
+        "mime_type",
+        "size",
+        "figure_label_display",
+        "labels",
+        "extras"
+      ],
+      "title": "FigureInput",
+      "type": "object"
+    },
+    "PassageInput": {
+      "additionalProperties": false,
+      "description": "A parsed passage and its stable location, supplied by the backend.",
+      "properties": {
+        "alignment_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment method.",
+          "title": "Alignment Method"
+        },
+        "alignment_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment confidence, not a match score.",
+          "title": "Alignment Score"
+        },
+        "block_ids": {
+          "description": "Ordered source layout block identifiers.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Block Ids",
+          "type": "array"
+        },
+        "chunk_id": {
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "file_name": {
+          "description": "Original display filename; never opened as a path by the service.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "locator_kind": {
+          "description": "Whether the source is located by page or section.",
+          "enum": [
+            "page",
+            "section"
+          ],
+          "title": "Locator Kind",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printed page number, independent of physical page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "page_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original display page label, including Roman numerals.",
+          "title": "Page Label"
+        },
+        "page_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Provenance of the page mapping, preserved verbatim.",
+          "title": "Page Source"
+        },
+        "reference_text": {
+          "description": "Text used to resolve figure/table references.",
+          "title": "Reference Text",
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "minLength": 1,
+          "title": "Source Digest",
+          "type": "string"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "source_digest",
+        "file_name",
+        "page",
+        "page_label",
+        "locator_kind",
+        "block_ids",
+        "page_source",
+        "alignment_score",
+        "alignment_method",
+        "reference_text",
+        "section",
+        "ordinal",
+        "metadata"
+      ],
+      "title": "PassageInput",
+      "type": "object"
+    },
+    "PassagesRead": {
+      "additionalProperties": false,
+      "description": "Resolve public passage identifiers and optionally their immediate neighbors.",
+      "properties": {
+        "chunk_ids": {
+          "description": "Passage ids in requested order; unknown ids are returned in missing_chunk_ids.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Chunk Ids",
+          "type": "array"
+        },
+        "include_adjacent": {
+          "default": false,
+          "description": "Include the previous and next passage for each id.",
+          "title": "Include Adjacent",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "passages",
+          "description": "Lookup by public passage identifiers.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "limit",
+        "kind",
+        "chunk_ids"
+      ],
+      "title": "PassagesRead",
+      "type": "object"
+    },
+    "ReadPassage": {
+      "additionalProperties": false,
+      "description": "Stored passage with its source location.",
+      "properties": {
+        "document_key": {
+          "description": "Globally unique stable document identifier.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "passage": {
+          "$ref": "#/$defs/PassageInput",
+          "description": "Stored passage content and location."
+        },
+        "row_id": {
+          "description": "Service-assigned globally unique row identifier used by position algorithms; not a public citation id.",
+          "title": "Row Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "document_key",
+        "row_id",
+        "passage"
+      ],
+      "title": "ReadPassage",
+      "type": "object"
+    },
+    "ReadRequest": {
+      "description": "Read variant selected by kind; unrelated fields are rejected.",
+      "discriminator": {
+        "mapping": {
+          "document_passages": "#/$defs/DocumentPassagesRead",
+          "document_text": "#/$defs/DocumentTextRead",
+          "documents": "#/$defs/DocumentsRead",
+          "passages": "#/$defs/PassagesRead",
+          "visual_blocks": "#/$defs/VisualBlocksRead"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PassagesRead"
+        },
+        {
+          "$ref": "#/$defs/DocumentPassagesRead"
+        },
+        {
+          "$ref": "#/$defs/DocumentTextRead"
+        },
+        {
+          "$ref": "#/$defs/VisualBlocksRead"
+        },
+        {
+          "$ref": "#/$defs/DocumentsRead"
+        }
+      ],
+      "title": "ReadRequest"
+    },
+    "ReadResponse": {
+      "additionalProperties": false,
+      "description": "Typed rows for the requested read operation.",
+      "properties": {
+        "document_keys": {
+          "description": "Document keys for documents reads.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Document Keys",
+          "type": "array"
+        },
+        "documents": {
+          "description": "Document inventory rows for documents reads, including every source version.",
+          "items": {
+            "$ref": "#/$defs/DocumentInventory"
+          },
+          "title": "Documents",
+          "type": "array"
+        },
+        "full_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Parsed text within requested page bounds and character cap; null for other read kinds.",
+          "title": "Full Text"
+        },
+        "missing_chunk_ids": {
+          "description": "Requested public passage ids absent from the index.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Chunk Ids",
+          "type": "array"
+        },
+        "next_document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Pass as after_document_key to continue the inventory; null when exhausted.",
+          "title": "Next Document Key"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Next visual-block offset; null when exhausted.",
+          "title": "Next Offset"
+        },
+        "next_start_ordinal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Next inclusive scan cursor; null when exhausted.",
+          "title": "Next Start Ordinal"
+        },
+        "passages": {
+          "description": "Passages returned by passage or document_passages reads.",
+          "items": {
+            "$ref": "#/$defs/ReadPassage"
+          },
+          "title": "Passages",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "default": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Document version for document_text/document_passages; null for multi-document reads.",
+          "title": "Source Digest"
+        },
+        "truncated": {
+          "description": "Whether more rows or text exist beyond the requested cap.",
+          "title": "Truncated",
+          "type": "boolean"
+        },
+        "visual_blocks": {
+          "description": "Figure/table and layout blocks for visual_blocks reads.",
+          "items": {
+            "$ref": "#/$defs/ReadVisualBlock"
+          },
+          "title": "Visual Blocks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "passages",
+        "visual_blocks",
+        "document_keys",
+        "documents",
+        "full_text",
+        "source_digest",
+        "missing_chunk_ids",
+        "next_start_ordinal",
+        "next_document_key",
+        "next_offset",
+        "truncated"
+      ],
+      "title": "ReadResponse",
+      "type": "object"
+    },
+    "ReadVisualBlock": {
+      "additionalProperties": false,
+      "description": "Figure or table block linked to its owning document.",
+      "properties": {
+        "document_key": {
+          "description": "Document owning the visual block.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "visual": {
+          "$ref": "#/$defs/FigureInput",
+          "description": "Figure/table caption and source layout location."
+        }
+      },
+      "required": [
+        "document_key",
+        "visual"
+      ],
+      "title": "ReadVisualBlock",
+      "type": "object"
+    },
+    "VisualBlocksRead": {
+      "additionalProperties": false,
+      "description": "Read layout blocks, optionally locating figures/tables by normalized label.",
+      "properties": {
+        "document_keys": {
+          "description": "Document allow-list; empty means all.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Document Keys",
+          "type": "array"
+        },
+        "exclude_front_matter": {
+          "default": true,
+          "description": "Exclude front-matter blocks before label/page matching.",
+          "title": "Exclude Front Matter",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "visual_blocks",
+          "description": "Read indexed visual blocks.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "labels": {
+          "description": "Exact label lookups; empty means all labels and unlabelled blocks.",
+          "items": {
+            "$ref": "#/$defs/VisualLabelQuery"
+          },
+          "maxItems": 100,
+          "title": "Labels",
+          "type": "array"
+        },
+        "library_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional opaque library label filter; when supplied the service verifies that each requested document or passage belongs to it.",
+          "title": "Library Id"
+        },
+        "limit": {
+          "description": "Maximum returned rows.",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Offset in document, digest, page, block-order, asset-id order.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "page_index_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page upper bound.",
+          "title": "Page Index End"
+        },
+        "page_index_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inclusive physical page lower bound.",
+          "title": "Page Index Start"
+        },
+        "schema_version": {
+          "const": "lib.read.v1",
+          "description": "Identifies the exact read contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "limit",
+        "kind"
+      ],
+      "title": "VisualBlocksRead",
+      "type": "object"
+    },
+    "VisualExtras": {
+      "additionalProperties": false,
+      "description": "Caption binding fields needed by the backend visual reader.",
+      "properties": {
+        "bind_caption_block_id": {
+          "description": "Source block of the bound caption.",
+          "title": "Bind Caption Block Id",
+          "type": "string"
+        },
+        "bind_gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original gap between image and caption.",
+          "title": "Bind Gap"
+        },
+        "bind_panel": {
+          "description": "Whether this is a bound panel.",
+          "title": "Bind Panel",
+          "type": "boolean"
+        },
+        "bind_side": {
+          "description": "Caption position relative to the image.",
+          "title": "Bind Side",
+          "type": "string"
+        },
+        "bound_caption": {
+          "description": "Caption selected by layout binding.",
+          "title": "Bound Caption",
+          "type": "string"
+        },
+        "caption_source": {
+          "description": "Provenance of the bound caption.",
+          "title": "Caption Source",
+          "type": "string"
+        },
+        "front_matter": {
+          "description": "Whether the visual belongs to front matter.",
+          "title": "Front Matter",
+          "type": "boolean"
+        },
+        "weak_candidate": {
+          "description": "Original weak visual candidate flag.",
+          "title": "Weak Candidate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bound_caption",
+        "caption_source",
+        "bind_side",
+        "bind_gap",
+        "bind_panel",
+        "bind_caption_block_id",
+        "front_matter",
+        "weak_candidate"
+      ],
+      "title": "VisualExtras",
+      "type": "object"
+    },
+    "VisualLabel": {
+      "additionalProperties": false,
+      "description": "An indexed visual label, including repeated occurrences.",
+      "properties": {
+        "kind": {
+          "description": "Label category, distinct from visual block kind.",
+          "enum": [
+            "figure",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label_display": {
+          "description": "Original label text.",
+          "title": "Label Display",
+          "type": "string"
+        },
+        "label_key": {
+          "description": "Normalized figure/table number used for exact lookup.",
+          "title": "Label Key",
+          "type": "string"
+        },
+        "occurrence": {
+          "description": "Occurrence number of the label.",
+          "minimum": 0,
+          "title": "Occurrence",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "label_key",
+        "label_display",
+        "occurrence"
+      ],
+      "title": "VisualLabel",
+      "type": "object"
+    },
+    "VisualLabelQuery": {
+      "additionalProperties": false,
+      "description": "Exact figure/table number query.",
+      "properties": {
+        "kind": {
+          "description": "Label kind to match.",
+          "enum": [
+            "figure",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label_key": {
+          "description": "Normalized label number to match.",
+          "minLength": 1,
+          "title": "Label Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label_key"
+      ],
+      "title": "VisualLabelQuery",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.read.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.read.v1",
+  "x-roles": {
+    "request": "ReadRequest",
+    "response": "ReadResponse"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "after_document_key": null,
+  "kind": "documents",
+  "library_id": "library-synthetic",
+  "limit": 100,
+  "schema_version": "lib.read.v1"
+}
