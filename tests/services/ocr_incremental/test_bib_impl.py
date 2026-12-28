@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import json
 import socket
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from deeptutor.services.ocr_incremental import bib, config, service
+from deeptutor.services.ocr_incremental import clock as clock_module
 from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.ingest import (
     IngestJob,
@@ -206,6 +208,7 @@ def test_run_bib_retries_idle_builds_no_client(tmp_path, monkeypatch):
 
 
 def test_run_bib_retries_end_to_end_with_workspace_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(clock_module, "time", SimpleNamespace(time=lambda: T0))
     make_ol, make_cr = mock_clients(down=False, hits={ISBN})
     monkeypatch.setattr(lk, "OpenLibraryClient", lambda *a, **k: make_ol())
     monkeypatch.setattr(lk, "CrossrefClient", lambda *a, **k: make_cr())

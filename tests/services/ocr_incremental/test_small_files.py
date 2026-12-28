@@ -301,7 +301,7 @@ def test_interrupted_calls_nobody_took_up_are_removed(library):
     calls.begin(eng.MINERU, "digest")
     library.queue._runner.cleanup_work()
     assert len(calls.entry_ids()) == 1
-    library.queue._runner.cleanup_work(now=1_700_000_000 + 8 * 86400)
+    library.queue._runner.cleanup_work(now=2_000_000_000 + 8 * 86400)
     assert calls.entry_ids() == []
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
+import threading
 
 import pytest
 
@@ -389,21 +390,28 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
     state = tmp_path / "state"
     clock = SimClock(0)
-    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0.1)
+    q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0)
     fid = q0.enqueue("kb", pdf(tmp_path / "a.pdf", "a")).file_id
     clock.set(1)
     with pytest.raises(Crash):
         q0.tick()
     runner = Runner()
-    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0.1)
+    q1 = IncrementalQueue(state, clock=clock, runner=runner, window_s=0)
+    completed = threading.Event()
+    real_run = q1._run
+
+    def run(batch_id, snapshot):
+        result = real_run(batch_id, snapshot)
+        completed.set()
+        return result
+
+    q1._run = run
 
     async def drive():
-        done = asyncio.Event()
-        runner.done = done
         task = asyncio.get_running_loop().create_task(service._tick_loop(q1))
         try:
-            await asyncio.wait_for(done.wait(), timeout=2)
-            return q1.status(fid).state == "ingested"
+            await asyncio.wait_for(asyncio.to_thread(completed.wait, 2), timeout=3)
+            return q1.status(fid).state
         finally:
             task.cancel()
             try:
@@ -412,7 +420,7 @@ def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
                 pass
 
     try:
-        assert asyncio.run(drive()) is True
+        assert asyncio.run(drive()) == "ingested"
     finally:
         service.reset_for_tests()
     assert len(runner.calls) == 1

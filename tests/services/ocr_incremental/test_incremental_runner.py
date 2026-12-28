@@ -464,6 +464,7 @@ def test_staged_copy_is_dropped_after_ingest_and_gaps_recorded(tmp_path):
     runner = Runner()
     q = queue_mod.IncrementalQueue(tmp_path / "state", clock=clock, runner=runner)
     row = q.enqueue("kb", make_pdf(tmp_path / "a.pdf"))
+    os.utime(row.staged_path, (now, now))
     runner.fid = row.file_id
     assert Path(row.staged_path).is_file()
     clock.set(now + 60)
@@ -485,6 +486,7 @@ def test_ingest_drops_an_old_staged_copy_right_away(tmp_path):
     clock = SimClock(now + 700)  # the staged copy is older than 10 minutes by the time it ingests
     q = queue_mod.IncrementalQueue(tmp_path / "state", clock=clock, runner=Runner())
     row = q.enqueue("kb", make_pdf(tmp_path / "a.pdf"))
+    os.utime(row.staged_path, (now, now))
     clock.set(now + 760)
     q.tick()
     assert not Path(row.staged_path).exists()
@@ -518,6 +520,8 @@ def test_cleanup_strays_removes_only_old_leftovers(tmp_path):
     (state / "staged" / ("f" * 64 + ".pdf")).write_text("x")
     (state / "incoming" / "up-old").mkdir(parents=True)
     now = 1_700_000_000.0
+    for path in state.rglob("*"):
+        os.utime(path, (now, now))
     clock.set(now + 10)
     assert q.cleanup_strays(max_age_s=3600) == []  # nothing old yet
     clock.set(now + 7200)
