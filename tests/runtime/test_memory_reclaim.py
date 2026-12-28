@@ -51,7 +51,9 @@ async def test_interactive_turns_collect_only_after_quiet_time(monkeypatch):
         with memory_reclaim.interactive_memory_scope():
             with memory_reclaim.interactive_memory_scope():
                 await asyncio.sleep(0)
+                assert timers.pending.empty()
             await asyncio.sleep(0)
+            assert timers.pending.empty()
             assert calls == []
         idle_timer = await timers.next()
         timers.fire(idle_timer)

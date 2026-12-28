@@ -5,8 +5,7 @@ import importlib
 from types import SimpleNamespace
 
 import pytest
-from test_gateway_first_token_timeout import _COMPLETED, _FakeStream
-from virtual_time import run_virtual
+from test_gateway_first_token_timeout import _COMPLETED, _FakeStream, run_virtual
 
 
 async def _virtual_delay(seconds: float) -> None:

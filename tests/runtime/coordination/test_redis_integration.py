@@ -114,7 +114,6 @@ async def test_two_redis_coordinators_share_turn_and_background_streams(coordina
         await second.close()
 
 
-@pytest.mark.wall_clock
 async def test_recovery_preserves_shared_events_and_live_owner(coordinator, tmp_path) -> None:
     store = SQLiteSessionStore(tmp_path / "recovery.db")
     session = await store.ensure_session(None)
@@ -135,7 +134,11 @@ async def test_recovery_preserves_shared_events_and_live_owner(coordinator, tmp_
     # expired-candidate index). Keep the shared event stream intact.
     await coordinator.client.pexpire(coordinator._key("lease", "turn", lease.turn_id), 1)
     await coordinator.client.zadd(coordinator._key("leases", "turns"), {lease.turn_id: 0})
-    await asyncio.sleep(0.02)  # noqa: TID251 -- Redis applies expiry using its server clock.
+    async def wait_for_expiry():
+        while await coordinator.get_lease(lease.turn_id) is not None:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(wait_for_expiry(), timeout=5)
     assert await recovery.recover_once() == 1
     events = await store.get_events(lease.turn_id)
     assert [event["type"] for event in events] == ["content", "error", "done"]

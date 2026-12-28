@@ -13,9 +13,18 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from virtual_time import run_virtual
+from virtual_time import _VirtualLoop
 
 _ROOT = Path(__file__).resolve().parents[2]
+
+
+def run_virtual(main):
+    """Advance gateway and watchdog clocks without replacing the process clock."""
+    with asyncio.Runner(loop_factory=_VirtualLoop) as runner, pytest.MonkeyPatch.context() as patch:
+        clock = SimpleNamespace(monotonic=runner.get_loop().time)
+        for name in ("plugin.tm.infra.model_gateway", "plugin.tm.infra.stream_watchdog"):
+            patch.setattr(importlib.import_module(name), "time", clock)
+        return runner.run(main)
 
 
 async def _virtual_delay(seconds: float) -> None:
