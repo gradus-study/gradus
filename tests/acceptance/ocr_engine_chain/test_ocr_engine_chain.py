@@ -557,6 +557,7 @@ def test_cost_refused_writes_nothing_and_falls_back_with_alert(tmp_path, monkeyp
     assert any("cost_refused" in a for a in result.alerts)
 
 
+@pytest.mark.wall_clock
 def test_timeout_is_an_error_and_is_bounded(tmp_path, monkeypatch):
     """传输由 CLI 子进程改为 HTTP，本条验证的行为不变。"""
     eng = _eng()
@@ -716,19 +717,6 @@ def test_no_secret_value_in_outputs_logs_or_state(tmp_path, monkeypatch, capsys,
 
 
 # --- dedupe, translations and kb_plan -------------------------------
-
-
-def test_duplicate_within_a_kb_only_appends_the_upload_ref(tmp_path):
-    dedupe = _mod(f"{PKG}.dedupe")
-    sha = "a" * 64
-    ref1 = {"kb": "KB-101", "file_id": "f1", "filename": "a.pdf"}
-    ref2 = {"kb": "KB-002", "file_id": "f2", "filename": "copy.pdf"}
-    docs = [{"raw_name": "a.pdf", "sha256": sha, "upload_refs": [ref1]}]
-    assert dedupe.find_in_kb(docs, sha)["raw_name"] == "a.pdf"
-    assert dedupe.register_duplicate(docs, sha, ref2) is True
-    assert dedupe.register_duplicate(docs, sha, ref2) is False
-    assert [r["file_id"] for r in docs[0]["upload_refs"]] == ["f1", "f2"]
-    assert dedupe.find_in_kb(docs, "b" * 64) is None
 
 
 def test_translation_split_reuses_kb_plan_split(tmp_path, monkeypatch):

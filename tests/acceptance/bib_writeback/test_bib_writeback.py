@@ -49,7 +49,7 @@ if str(ROOT) not in sys.path:
 
 BIB = "deeptutor.services.ocr_incremental.bib"
 INGEST = "deeptutor.services.ocr_incremental.ingest"
-CLOCK = "deeptutor.services.ocr_incremental.clock"
+CLOCK = "tests._support.clock"
 LOOKUP = "deeptutor.services.rag.book_meta_lookup"
 PUBLISH = "deeptutor.services.rag.book_meta_publish"
 

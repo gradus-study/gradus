@@ -12,7 +12,6 @@ Pinned public surface:
       basis in {"", "kb", "batch"} (matched an existing KB document / a same-batch upload);
       original = raw name of the matched original, or None
     is_literature_kb(kb_base, kb_id) -> bool
-    compare_named(filenames) -> bool
     existing_documents(kb_dir) -> list[dict]
     decide_batch(uploads) -> dict[file_id, Decision]
   deeptutor/services/ocr_incremental/runner.py
@@ -231,7 +230,7 @@ def test_fixture_counts_match_the_stock_signature(tmp_path):
 
 def test_pinned_names_constants_and_states():
     tr = _mod(f"{PKG}.translations")
-    for name in ("Upload", "Decision", "decide_batch", "is_literature_kb", "compare_named",
+    for name in ("Upload", "Decision", "decide_batch", "is_literature_kb",
                  "existing_documents", "LITERATURE_PURPOSE", "TRANSLATION_TAG",
                  "TRANSLATION_REASON", "COMPARE_DUPLICATE_REASON"):
         if not hasattr(tr, name):
@@ -276,15 +275,6 @@ def test_only_a_literature_library_drops_translations_and_copies(tmp_path, purpo
     reasons = [TRANS_REASON, COMPARE_REASON] if excluded else [None, None]
     assert [got[u.file_id].reason for u in (trans, copy)] == reasons
     assert [got[u.file_id].action for u in (trans, copy)] == ["excluded" if excluded else "keep"] * 2
-
-
-def test_compare_named_uses_the_filename_marker_only(tmp_path):
-    compare_named = _attr("compare_named")
-    assert compare_named(("Sample 2026.compare.pdf",)) is True
-    assert compare_named(("Sample 2026.COMPARE.pdf",)) is True
-    assert compare_named(("plain.pdf",)) is False
-    assert compare_named(()) is False  # no filename at all is not compare-named
-    assert compare_named(("a.pdf", "b.compare.pdf")) is False  # every name must be compare-named
 
 
 def test_existing_documents_lists_kb_pdfs_and_is_read_only(tmp_path):

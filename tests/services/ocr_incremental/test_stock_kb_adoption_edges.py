@@ -161,8 +161,8 @@ def test_parse_cache_entry_failing_the_gate_fails_the_row_without_ocr(tmp_path, 
 
 
 def test_rejected_entry_row_ends_failed_or_manual(tmp_path):
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+    from tests._support.clock import SimClock
 
     pdf = make_pdf(tmp_path / "n.pdf", 1, "n")
     stock_kb(tmp_path / "kbs", "kb1")

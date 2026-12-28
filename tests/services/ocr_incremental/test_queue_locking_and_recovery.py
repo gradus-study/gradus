@@ -15,8 +15,8 @@ import pytest
 
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import service
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+from tests._support.clock import SimClock
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -72,7 +72,7 @@ def test_concurrent_processes_lose_no_rows(tmp_path):
         """
         import sys
         from pathlib import Path
-        from deeptutor.services.ocr_incremental.clock import SimClock
+        from tests._support.clock import SimClock
         from deeptutor.services.ocr_incremental.queue import IncrementalQueue
         class R:
             def run_batch(self, files): return {}
@@ -95,7 +95,7 @@ def test_concurrent_processes_lose_no_rows(tmp_path):
     assert len(q.list_files("kb")) == 16
 
 
-def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path):
+def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path, reset_ocr_service):
     (tmp_path / "state").mkdir()
     code = textwrap.dedent(
         """
@@ -115,13 +115,13 @@ def test_ticker_leader_lock_is_exclusive_across_processes(tmp_path):
     )
     try:
         assert proc.stdout.readline().strip() == "held"
-        service.reset_for_tests()
+        reset_ocr_service()
         assert service.try_become_leader(tmp_path / "state") is False
     finally:
         proc.kill()
         proc.wait()
     assert service.try_become_leader(tmp_path / "state") is True
-    service.reset_for_tests()
+    reset_ocr_service()
 
 
 # -- rule 5/6/7: attempts, back-off, dispatch persistence ----------------------------
@@ -387,7 +387,7 @@ def test_admin_account_level_kb_keeps_the_bare_name(tmp_path, monkeypatch):
 # -- rule 4: ticker dispatches recovered rows without a new upload ---------------------
 
 
-def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
+def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path, reset_ocr_service):
     state = tmp_path / "state"
     clock = SimClock(0)
     q0 = IncrementalQueue(state, clock=clock, runner=_crash_runner(), window_s=0)
@@ -422,7 +422,7 @@ def test_ticker_loop_dispatches_recovered_rows_after_restart(tmp_path):
     try:
         assert asyncio.run(drive()) == "ingested"
     finally:
-        service.reset_for_tests()
+        reset_ocr_service()
     assert len(runner.calls) == 1
 
 

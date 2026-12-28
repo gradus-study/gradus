@@ -13,11 +13,11 @@ import pytest
 
 from deeptutor.services.ocr_incremental import deleted_materials, service
 from deeptutor.services.ocr_incremental.adopt import _sha_lock
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.deleted_materials import DeletedMaterialCleanup
 from deeptutor.services.ocr_incremental.queue import IncrementalQueue, SavedQueue
 from deeptutor.services.ocr_incremental.review import ReviewStore
 from deeptutor.services.rag.student_storage import StorageUnreadable
+from tests._support.clock import SimClock
 
 BOOK = b"%PDF-1.4 synthetic book"
 SHA = hashlib.sha256(BOOK).hexdigest()

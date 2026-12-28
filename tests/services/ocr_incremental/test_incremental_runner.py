@@ -21,10 +21,10 @@ from deeptutor.services.ocr_incremental import engines as eng
 from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental import queue as queue_mod
 from deeptutor.services.ocr_incremental import runner as runner_mod
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.review import ReviewStore
 from deeptutor.services.ocr_incremental.spend import SpendLedger
 from deeptutor.services.rag.tm_blocks.consistency import ConsistencyGate
+from tests._support.clock import SimClock
 from tests._support.pdf_fixtures import PDFBuilder
 
 

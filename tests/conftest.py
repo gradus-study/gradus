@@ -27,6 +27,7 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
+from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 
 #: Operator overrides that runtime settings read from the process environment, the
 #: tm-service connection, and provider keys, whose presence turns on outside calls
@@ -126,16 +127,6 @@ def _fresh_jev_cooldowns(monkeypatch):
     from deeptutor.services.jev import cooldown
 
     monkeypatch.setattr(cooldown, "_SHARED", {})
-
-
-@pytest.fixture(autouse=True)
-def _own_event_bus(monkeypatch):
-    """The bus belongs to the event loop it first ran in, and every test has a loop of its own."""
-    from deeptutor.events import event_bus
-
-    monkeypatch.setattr(event_bus, "_event_bus", None)
-    monkeypatch.setattr(event_bus.EventBus, "_instance", None)
-    monkeypatch.setattr(event_bus.EventBus, "_initialized", False)
 
 
 @pytest.fixture(autouse=True)

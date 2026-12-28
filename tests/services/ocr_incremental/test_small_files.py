@@ -15,11 +15,11 @@ import pytest
 
 from deeptutor.services.ocr_incremental import config, service
 from deeptutor.services.ocr_incremental import engines as eng
-from deeptutor.services.ocr_incremental.clock import SimClock
 from deeptutor.services.ocr_incremental.queue import BatchInterrupted, IncrementalQueue
 from deeptutor.services.ocr_incremental.runner import IncrementalBatchRunner
 from deeptutor.services.ocr_incremental.spend import SpendLedger
 from deeptutor.services.ocr_incremental.split import page_count
+from tests._support.clock import SimClock
 from tests.services.ocr_incremental.test_incremental_runner import noop_steps
 
 LIMIT = 4

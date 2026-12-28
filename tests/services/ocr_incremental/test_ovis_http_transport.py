@@ -1735,6 +1735,7 @@ def test_blackholed_only_address_times_out_at_the_deadline(monkeypatch):
     assert elapsed < HANG_GUARD_S, elapsed  # the kernel alone would retry for minutes
 
 
+@pytest.mark.wall_clock
 def test_slow_name_resolution_is_bounded(monkeypatch):
     import socket
 
@@ -1760,6 +1761,7 @@ def test_slow_name_resolution_is_bounded(monkeypatch):
         assert resolver_done.wait(1)
 
 
+@pytest.mark.wall_clock
 def test_slow_loris_proxy_connect_is_bounded(monkeypatch):
     reply = b"HTTP/1.1 200 Connection established\r\nX-Pad: " + b"p" * 2000 + b"\r\n\r\n"
     with _RawTrickleServer(b"", reply) as proxy:
@@ -1774,6 +1776,7 @@ def test_slow_loris_proxy_connect_is_bounded(monkeypatch):
         assert proxy.cut_short
 
 
+@pytest.mark.wall_clock
 def test_slow_loris_tls_handshake_is_bounded():
     record = b"\x16\x03\x03\x40\x00" + b"\x02" * 2000  # a handshake record that never completes
     with _RawTrickleServer(b"", record, wait_request=False) as srv:

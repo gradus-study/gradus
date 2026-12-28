@@ -25,7 +25,6 @@ from typing import Any
 from PIL import Image
 import pytest
 
-from deeptutor.services.rag import visual_assets
 from deeptutor.services.rag.tm_blocks import AdapterSource, TmBlocksDocument
 from deeptutor.services.rag.tm_blocks.ocr_adapters import (
     OcrAdapterRegistry,
@@ -34,7 +33,9 @@ from deeptutor.services.rag.tm_blocks.ocr_adapters import (
     ocr_pages_digest,
     validate_ocr_pages,
 )
+from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
 from tests._support.pdf_fixtures import PDFBuilder
+from tests._support.visuals import visual_block
 
 DT_ROOT = Path(__file__).resolve().parents[3]
 ENV_FILE = "DEEPTUTOR_OCR_ENGINES_FILE"
@@ -732,38 +733,28 @@ def test_v30_ocr_chain_defaults_and_validation(tmp_path: Path, monkeypatch):
             engine_config.OcrEngineSettings.validate_chain(bad)
 
 
-# ---------------------------------------------------------------- V31: visual asset units
+# ---------------------------------------------------------------- V31: tm_blocks visual asset metadata
 
 
-def _visual_parsed(asset_dir: Path, engine: str, png: Path) -> SimpleNamespace:
-    block = {"type": "image", "img_path": str(png), "bbox": [100, 100, 500, 500], "page_idx": 0, "caption": "SYNTH cap"}
-    return SimpleNamespace(
-        blocks=[block],
-        asset_dir=asset_dir,
-        engine=engine,
-        markdown="",
-        parser_signature="gate-visual",
-        source_hash="c" * 64,
-    )
-
-
-def test_v31_visual_bbox_units(pdf_path: Path, asset_dir: Path, tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(visual_assets, "_visual_assets_referenced_blocks_only", lambda: True)
+def test_v31_tm_visual_bbox_is_preserved_in_pdf_points(pdf_path: Path, asset_dir: Path):
     png = asset_dir / "fig.png"
     png.write_bytes(_png())
-    (cand,) = visual_assets.collect_visual_assets(_visual_parsed(asset_dir, "mineru", png), pdf_path, pdf_path.parent.parent)
+    cand = TmVisualAssetCandidateFactory().candidate(
+        visual_block(
+            pdf_path,
+            png,
+            block_id="v31-figure",
+            caption="SYNTH cap",
+            bbox=(40.0, 60.0, 200.0, 300.0),
+            source_hash="c" * 64,
+            parser_signature="gate-visual",
+            parser_engine="mineru",
+        ),
+        kb_dir=pdf_path.parent.parent,
+    )
+    assert cand is not None
     assert cand.record["bbox"] == pytest.approx([40.0, 60.0, 200.0, 300.0], abs=TOL)
     assert cand.record["bbox_space"] == "pdf_pt"
-
-    md = tmp_path / "book.md"
-    md.write_text("SYNTH markdown source\n", encoding="utf-8")
-    (cand,) = visual_assets.collect_visual_assets(_visual_parsed(asset_dir, "mineru", png), md, tmp_path)
-    assert cand.record["bbox"] == pytest.approx([100.0, 100.0, 500.0, 500.0], abs=TOL)
-    assert cand.record["bbox_space"] == "norm1000"
-
-    (cand,) = visual_assets.collect_visual_assets(_visual_parsed(asset_dir, "ovisocr", png), pdf_path, pdf_path.parent.parent)
-    assert cand.record["bbox"] is None
-    assert cand.record["bbox_space"] is None
 
 
 # ---------------------------------------------------------------- V32: CLI

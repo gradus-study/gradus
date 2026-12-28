@@ -50,8 +50,8 @@
 | `PI-06` | 账号与会话 / 错误提示 | `deeptutor/access/casdoor_adapters.py`（“Model selection denied” 等）；`request_preparer.py` 把 `PermissionError`、`LookupError` 原样转成文字的地方；`deeptutor/services/session/organization.py` 的 `validate_parent_assignment` | 不少拒绝提示只有英文；旁支对话的父对话不存在时，错误文字只有一个会话 ID | 学生能看到的拒绝和找不到，都改成跟界面语言的完整句子，说清是什么不行、怎么办；不把内部 ID 当提示。中英日文案检查通过。测试：中文界面下选没授权的模型、旁支对话的父对话已删，各得到中文提示，提示里没有会话 ID。弄坏确认：改回原样转文字，测试失败 | P1 | 已完成 |
 | `PI-07` | 账号与会话 / 对话记录 | `deeptutor/services/session/sqlite_store.py` 的 `_legacy_trace_preview_sync` 和读旧事件的地方 | 旧会话的事件里混有不是对象的项时，整段对话打不开（AttributeError）。只有旧版留下的损坏数据会触发 | 跳过坏的那一项，其余照常显示。去掉 `tests/api/test_sessions_event_preview.py::test_an_event_that_is_no_object_does_not_stop_the_conversation_from_opening[answer]` 的 xfail。弄坏确认：去掉跳过，测试失败 | P1 | 已完成 |
 | `PI-08` | 账号与会话 / 删除对话 | `deeptutor/services/session/deletion_lifecycle.py`（约 82 行，任务板只响应 `purge`）；学习记录里存 `tm_events`、`mastery_events` 原话的地方；`deeptutor/services/mcp/session_state.py` 的 `loaded_tools.json`；`delete_session_proposals` | 删了对话：任务上还留着链接，点进去 404；学习记录的事件里仍有学生原话的摘录（`learner_said`、`taught`）；对话的 `loaded_tools.json` 不删；课程提议删没删，没有测试能发现。[规则](../rules/conversation-account.md#删除重新生成和编辑)和[掌握度规则](../rules/academic-mastery.md)已定：来自这段对话的依据也删，档位不退回 | 普通删除就去掉任务链接、删掉来自这段对话的原话摘录和 `loaded_tools.json`，档位不变。去掉 `tests/services/conversation_files/test_deleting_a_conversation.py` 里 `test_a_task_does_not_link_to_a_deleted_conversation`、`test_no_words_of_a_deleted_conversation_are_kept` 的 xfail；改掉和规则矛盾的旧断言（`test_deletion_lifecycle.py` 里“普通删除保留链接”、`test_deleting_a_conversation_keeps_teaching_events_and_misconception_evidence`、`deeptutor/learning/tests/test_learning_data.py` 约 533 行起的“事件保留”）；补一个删对话后课程提议被删的测试。改了“删除”连带删什么，合入前先问项目负责人。弄坏确认：任务板恢复只响应 `purge`，测试失败 | P1 | 已完成 |
-| `PI-09` | 账号与会话 / 实时推送 | `deeptutor/api/main.py` 用 `@app.middleware("http")` 的几个中间件；`api/routers/calendar.py` 的 `/stream`、`task_board.py` 的 `/events` | 浏览器离开或刷新时，这两个推送接口记 500（“No response returned”），淹没真错误 | 客户端自己断开不记 500，也不记错误级日志。测试：打开推送后断开连接，日志里没有 500 和 “No response returned”；推送里真抛错时仍记错误。弄坏确认：恢复原样，测试失败 | P2 | 待做 |
-| `PI-10` | 账号与会话 / 回合 | `deeptutor/services/session/turns/lifecycle.py` 的 `close` | 一轮刚结束、它的结束回调还没跑的那一瞬间关闭服务，清理任务没被等到 | 关闭时把这种回合的清理也等完。测试：让回合结束和关闭交错（用事件控制先后，不用真实等待），清理一定跑完。弄坏确认：去掉修复，测试失败 | P2 | 待做 |
+| `PI-09` | 账号与会话 / 实时推送 | `deeptutor/api/main.py` 用 `@app.middleware("http")` 的几个中间件；`api/routers/calendar.py` 的 `/stream`、`task_board.py` 的 `/events` | 浏览器离开或刷新时，这两个推送接口记 500（“No response returned”），淹没真错误 | 客户端自己断开不记 500，也不记错误级日志。测试：打开推送后断开连接，日志里没有 500 和 “No response returned”；推送里真抛错时仍记错误。弄坏确认：恢复原样，测试失败 | P2 | 已完成 |
+| `PI-10` | 账号与会话 / 回合 | `deeptutor/services/session/turns/lifecycle.py` 的 `close` | 一轮刚结束、它的结束回调还没跑的那一瞬间关闭服务，清理任务没被等到 | 关闭时把这种回合的清理也等完。测试：让回合结束和关闭交错（用事件控制先后，不用真实等待），清理一定跑完。弄坏确认：去掉修复，测试失败 | P2 | 已完成 |
 
 ## 表 2：证据
 
@@ -73,7 +73,7 @@
 |---|---|---|---|---|---|---|
 | `PI-18` | 学务 / 建课选书 | 课程草稿的挑书和候选（`api/course_draft` 对应的产品代码）；`mastery_status` 给模型的候选 | 自己库里的书：挑书存 `account:<账号>:kb:<库>`，候选用 `user:kb:<库>`，挑过的书在材料里不打勾，再勾会附上两份。`mastery_status` 给模型的候选只有裸库名，模型照抄去添加会被拒 | 挑书、候选和给模型的候选用同一种标识，模型照抄能加上。去掉 `tests/api/course_draft/test_picked_books.py::test_a_picked_book_of_an_own_library_is_its_candidate` 的 xfail；补一条：模型用 `mastery_status` 给的候选添加，成功且不重复。弄坏确认：恢复原标识，测试失败 | P1 | 已完成 |
 | `PI-19` | 学务 / 建课 | `mastery_status` 列资料的地方 | 权限服务断线时，`mastery_status` 给空的资料清单，不说原因（草稿接口回 503 是对的） | 断线时告诉模型暂时查不到资料、请稍后再试，不给空清单。测试：权限服务不答复时，工具结果里有这句、没有空清单。弄坏确认：恢复空清单，测试失败 | P1 | 已完成 |
-| `PI-20` | 学务 / 掌握度 | `deeptutor/capabilities/mastery/choices.py` 的 `recover_options_from_turn`（约 259 行） | 两个题干一个是另一个的开头就算同一题：同一轮有 “Which?” 和 “Which river is the longest?” 时取到后一张卡的选项，该判对的答案没被批改。只影响没存选项文字、题干很短的旧卡 | 题干完全相同才算同一题。测试用上面的例子。弄坏确认：恢复前缀匹配，测试失败 | P2 | 待做 |
+| `PI-20` | 学务 / 掌握度 | `deeptutor/capabilities/mastery/choices.py` 的 `recover_options_from_turn`（约 259 行） | 两个题干一个是另一个的开头就算同一题：同一轮有 “Which?” 和 “Which river is the longest?” 时取到后一张卡的选项，该判对的答案没被批改。只影响没存选项文字、题干很短的旧卡 | 题干完全相同才算同一题。测试用上面的例子。弄坏确认：恢复前缀匹配，测试失败 | P2 | 已完成 |
 | `PI-21` | 学务 / 判题 | `deeptutor/api/routers/quiz_judge.py` 取图的地方 | 取不到的本站图片（别人的、已删的），把站内地址原样发给外部模型，供应商可能因此拒绝整次判题（推测，没用真供应商试）；判题取图不查对话是否正在删除（附件下载接口会查）；客户端连上没发请求就断开时，没有收回当前账号 | 取不到的图不发给模型，判题照常进行并说明少了哪张；正在删除的对话里的图不取；断开时收回账号。各一条测试，模型用替身。弄坏确认：撤掉每处修复，对应测试失败 | P2 | 待做 |
 
 ## 表 4：用户界面
@@ -103,9 +103,9 @@
 | `PI-32` | 共享服务 / 网页搜索 | `deeptutor/services/search/providers/tavily.py`（`data.get("results", [])`） | Tavily 返回 200 但缺 `results` 时，被当成没有结果。它是默认搜索链的最后一家，学生看到“没查到”，看不出是搜索出了故障。Exa 同样情况会报错 | 缺 `results` 时按故障处理，和 Exa 一致。测试：真实请求打到假服务，返回缺字段，得到故障而不是空结果。弄坏确认：恢复默认空列表，测试失败 | P1 | 已完成 |
 | `PI-33` | 共享服务 / 文字识别 | `deeptutor/services/ocr/provider.py` 的 `_convert` | 配了云端引擎但它们都不可用时，自家服务因预算或没配置而拒绝的原因被盖掉，学生只看到 “OCR could not complete this document.” | 把自家服务拒绝的原因带出来，学生看到能看懂的原因（预算用完、没配置）。测试：云端不可用、自家服务因预算拒绝，看到预算的提示。弄坏确认：恢复原写法，测试失败 | P1 | 已完成 |
 | `PI-34` | 共享服务 / 文字识别 | `deeptutor/services/ocr/__init__.py` 的导入链；`deeptutor.services.ocr.prepare` | 每份扫描件多等约 0.6 秒：准备页面的子进程导入 `prepare` 时连带载入整套服务（约 0.7 秒，单独的 `pdf_backend` 约 0.07 秒） | 准备代码移出这条导入链。测试：在新进程里导入 `prepare`，不载入服务模块（查 `sys.modules`）。PR 写明前后用时。弄坏确认：把导入加回去，测试失败 | P2 | 已完成 |
-| `PI-35` | 共享服务 / 技能 | `deeptutor/services/skill/service.py` 的 `_validate_tag_list` | 保存技能时带不合规的标签（如 `bad/tag`），接口返回成功，标签被悄悄丢掉 | 不合规的标签回 400，说明哪个标签、规则是什么；读旧文件时照旧跳过坏标签。测试走保存接口。弄坏确认：恢复悄悄丢掉，测试失败 | P2 | 待做 |
+| `PI-35` | 共享服务 / 技能 | `deeptutor/services/skill/service.py` 的 `_validate_tag_list` | 保存技能时带不合规的标签（如 `bad/tag`），接口返回成功，标签被悄悄丢掉 | 不合规的标签回 400，说明哪个标签、规则是什么；读旧文件时照旧跳过坏标签。测试走保存接口。弄坏确认：恢复悄悄丢掉，测试失败 | P2 | 已完成 |
 | `PI-36` | 共享服务 / 工具 | `deeptutor/services/mcp/user_config.py` 的 `load_user_mcp_config` | 学生自己的 MCP 设置文件不是 UTF-8 时直接抛错（`UnicodeDecodeError` 不在捕获的类型里）；别的坏文件都当作空设置。现有测试规定账号侧的 ValueError 要抛出来 | 先看学生现在会看到什么，写进 PR；按坏文件处理，学生看到设置文件读不出的提示，不让整页出错。测试用一个非 UTF-8 文件。弄坏确认：恢复原样，测试失败 | P2 | 待做 |
-| `PI-37` | 共享服务 / 事件总线 | `deeptutor/events/event_bus.py`；`deeptutor/api/main.py`、`deeptutor/runtime/orchestrator.py` 的调用 | 事件总线换了事件循环后，`queue.get()` 出错立即重试、不让出，会卡住整个进程。正式服务只有一个循环，目前碰不到；产品里没有人订阅这条总线，`EventBus.reset()` 也没有调用者 | 先确认没有订阅者，按[死代码规范](../rules/dead-code.md)整个删掉，连同发布方和只测它的测试；确有用处的，改成 `start()` 新建队列、`publish()` 先启动再放事件，测试“两个事件循环先后启停都收到事件”。弄坏确认：删除的，死代码检查和全部测试通过；修复的，撤掉修复后测试卡住超时失败 | P2 | 待做 |
+| `PI-37` | 共享服务 / 事件总线 | `deeptutor/events/event_bus.py`；`deeptutor/api/main.py`、`deeptutor/runtime/orchestrator.py` 的调用 | 事件总线换了事件循环后，`queue.get()` 出错立即重试、不让出，会卡住整个进程。正式服务只有一个循环，目前碰不到；产品里没有人订阅这条总线，`EventBus.reset()` 也没有调用者 | 先确认没有订阅者，按[死代码规范](../rules/dead-code.md)整个删掉，连同发布方和只测它的测试；确有用处的，改成 `start()` 新建队列、`publish()` 先启动再放事件，测试“两个事件循环先后启停都收到事件”。弄坏确认：删除的，死代码检查和全部测试通过；修复的，撤掉修复后测试卡住超时失败 | P2 | 已完成 |
 | `PI-38` | 共享服务 / 安全防护 | `deeptutor/api/security_guard.py`；`deeptutor/api/main.py` 里挂它的地方；`deeptutor/services/config/runtime_settings.py` 的开关；`requirements/guard.txt` 和生成它的源头；`pyproject.toml` 里相关的项；`.github/workflows/ci.yml` 的 `security-guard` 任务和路径过滤；`.github/workflows/dead-code-report.yml`；`deeptutor/api/README.md`；`tests/api/test_security_guard.py`，以及 `tests/test_ci_workflows.py`、`tests/test_packaging_metadata.py`、`tests/checks/test_dead_code_report.py` 里提到它的地方 | 安全防护中间件（fastapi-guard，限流、封禁）默认关闭；生产的 Python 3.15 自由线程版装不了它，README 写的在容器里开启的方法不成立。项目负责人已定：删掉，限流以后在 Cloudflare 上做，不在应用里做 | 按[死代码规范](../rules/dead-code.md)整个删掉，不留开关和转发；CORS 等仍在用的中间件不动。`git grep -i "security_guard\|fastapi-guard\|fastapi_guard\|guard.txt"` 在代码、配置、CI 和文档里找不到（git 历史除外）；`tests/REMEDIATION.md` 的 `CI-02` 已完成，不改。死代码检查、规则写法检查和全部测试通过；本机起一次后端，接口照常应答 | P1 | 已完成 |
 | `PI-39` | 共享服务 / 打包 | `scripts/build_modules.py`、`check_minimal_install.py`、`check_module_install.py`、`install_validation.py`；`MANIFEST.in` 里列它们的行；`ci.yml` 里构建功能包 wheel 的步骤；`tests/modules/test_source_distribution.py`、`tests/checks/test_gate_scripts.py` 等只测它们的测试；`docs/development.md`、`deeptutor/modules/README.md` 里讲分模块打包的地方 | 分模块打包现在打不了包：只装核心包跑不起来（普通对话会加载资料库模块），`build_modules.py` 生成的依赖是空的、测试发现不了。Gradus 只发完整镜像。项目负责人已定删掉。死代码清单的 `FN-09` 是同一件事，随本行删 | 先列出每个脚本的调用方，写进 PR。只给分模块打包用的脚本、CI 步骤、测试和文档删掉；镜像和本机安装还在用的保留，不在本行删：模块清单（`deeptutor/modules/`）、`requirements/modules/`、`scripts/install_extras.py`、`scripts/sync_module_requirements.py`。镜像能照常构建，CI 全过；`FN-09` 在同一个 PR 里标为已完成 | P2 | 待做 |
 
@@ -137,10 +137,9 @@
 
 **死代码，还没列进[死代码清单](../DEAD_CODE_REMEDIATION.md)：** 按[死代码规范](../rules/dead-code.md)处理，补进那张清单前先问项目负责人。
 
-- `deeptutor/services/session/` 的 `_extract_persist_user_message`、`_extract_regenerate_flag`，选段函数的 `scope == "conversation"` 分支。
 - 接口层 1 MiB 的回答截断，前面已按 16 KB 截过。
 - `ConversationCleanup.abandon_turn_cards`。
-- 重新回答时：书籍引用照收照存，执行时总当作空的；算出的语言随后又被重算一遍。
+- 重新回答时：书籍引用照收照存，执行时总当作空的；这条链仍待清理，因为网页仍发送并读取书籍引用。
 
 **不列的：**
 

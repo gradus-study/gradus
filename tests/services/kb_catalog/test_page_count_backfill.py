@@ -1307,8 +1307,8 @@ def test_ingest_digest_survives_the_bib_rebuild_and_invalidates_old_facts(tmp_pa
     measurements are stale, and the old page count sticks forever.
     """
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
@@ -1597,8 +1597,8 @@ def _ingest_job(base: Path, name: str, pdf: Path, *, sha256: str = "a" * 64, **e
 
 def test_ingest_bib_generates_fields_and_keeps_measurements(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     name = "Synthetic Title Alpha.pdf"
@@ -1631,8 +1631,8 @@ def test_ingest_bib_generates_fields_and_keeps_measurements(tmp_path, monkeypatc
 
 def test_replacement_bib_keeps_the_fresh_measurement(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
@@ -1686,8 +1686,8 @@ def test_replacement_bib_keeps_the_fresh_measurement(tmp_path, monkeypatch):
 
 def test_replacement_drops_measurements_the_new_file_could_not_provide(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
@@ -1741,8 +1741,8 @@ def test_replacement_drops_measurements_the_new_file_could_not_provide(tmp_path,
 
 def test_replacement_keeps_a_fresh_count_but_drops_an_unknown_text_layer(tmp_path, monkeypatch):
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
@@ -1796,8 +1796,8 @@ def test_replacement_keeps_a_fresh_count_but_drops_an_unknown_text_layer(tmp_pat
 def test_duplicate_upload_still_carries_measurements(tmp_path, monkeypatch):
     """Only replacements drop a measurement; a duplicate upload keeps carrying it."""
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
@@ -1840,8 +1840,8 @@ def test_duplicate_upload_still_carries_measurements(tmp_path, monkeypatch):
 
 def test_disabled_bib_on_a_replacement_keeps_the_fresh_measurement(tmp_path):
     from deeptutor.services.ocr_incremental import bib as bib_mod
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import write_doc_meta
+    from tests._support.clock import SimClock
 
     base = tmp_path / "data"
     kb = base / "kb"
