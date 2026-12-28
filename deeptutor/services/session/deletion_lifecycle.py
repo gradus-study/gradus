@@ -79,7 +79,7 @@ class SessionDeletionLifecycle:
             lambda after, limit: evidence_consumer().references(after, limit),
             module="knowledge",
         )
-        self._subscribe("task-board", self._tasks, self._task_references, operations=("purge",))
+        self._subscribe("task-board", self._tasks, self._task_references)
 
     def _scoped(self, callback: Callable[..., _Result]) -> Callable[..., _Result]:
         def call(*args: Any, **kwargs: Any) -> _Result:
@@ -153,11 +153,13 @@ class SessionDeletionLifecycle:
         return get_attachment_store().session_references(after=after, limit=limit)
 
     def _tasks(self, event: SessionDeleted) -> None:
+        from deeptutor.services.mcp import delete_loaded_tools
         from deeptutor.services.task_board import get_task_board_store
 
         get_task_board_store(migrate_legacy=False).remove_session(
             event.workspace_id, event.session_id
         )
+        delete_loaded_tools(event.session_id)
 
     def _task_references(self, after: str, limit: int) -> tuple[str, ...]:
         from deeptutor.services.task_board import get_task_board_store
