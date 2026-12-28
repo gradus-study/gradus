@@ -10,7 +10,6 @@
 python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
 python -m pip install -r requirements/full.txt -r requirements/dev.txt -c deploy/prod/constraints.txt
 python -m pip install -e . --no-deps
-python -m pip install ruff==0.17.3
 (cd web && npm ci --legacy-peer-deps)
 ```
 
