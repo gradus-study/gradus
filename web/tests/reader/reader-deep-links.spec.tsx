@@ -3,8 +3,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { BookOpen } from 'lucide-react'
 import { describe, expect } from 'vitest'
 import ContextReferenceTree from '@/components/chat/home/ContextReferenceTree'
+import { ChatMessageList } from '@/features/chat/messages'
 import { readerPageRoute } from '@/lib/learning-routes'
-import { SynthReaderDataSource } from '@/lib/reader'
+import { encodeReaderBookId, SynthReaderDataSource } from '@/lib/reader'
 import { readerTest as it } from '../helpers/reader'
 import { renderReader, setupReaderSurfaceHooks } from '../helpers/minimal-reader'
 
@@ -96,4 +97,63 @@ describe('reader surface', () => {
     )
   })
 
+  it('does not link a DeepTutor catalogue book id into the reader', () => {
+    // A stored book reference carries the catalogue's own id and page ids
+    // (`bk_…`), which the reader route cannot decode. Offering a link anyway
+    // landed the learner on the reader's load-failure state.
+    render(
+      <ChatMessageList
+        messages={[
+          {
+            id: 1,
+            role: 'user',
+            content: 'Summarise this chapter',
+            parentMessageId: null,
+            requestSnapshot: {
+              content: 'Summarise this chapter',
+              enabledTools: [],
+              knowledgeBases: [],
+              language: 'en',
+              bookReferences: [{ book_id: 'bk_7c1f2a9d', page_ids: ['bk_7c1f2a9d:p12'] }],
+            },
+          },
+        ]}
+        isStreaming={false}
+        onCopyAssistantMessage={async () => undefined}
+        onRegenerateMessage={() => undefined}
+      />
+    )
+    expect(screen.getByText('Book')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open in reader' })).not.toBeInTheDocument()
+  })
+
+  it('links a stored reader id to its page', () => {
+    const bookId = encodeReaderBookId('我的资料', '题库/错题.pdf')
+    render(
+      <ChatMessageList
+        messages={[
+          {
+            id: 1,
+            role: 'user',
+            content: 'Summarise this chapter',
+            parentMessageId: null,
+            requestSnapshot: {
+              content: 'Summarise this chapter',
+              enabledTools: [],
+              knowledgeBases: [],
+              language: 'en',
+              bookReferences: [{ book_id: bookId, page_ids: ['2'] }],
+            },
+          },
+        ]}
+        isStreaming={false}
+        onCopyAssistantMessage={async () => undefined}
+        onRegenerateMessage={() => undefined}
+      />
+    )
+    expect(screen.getByRole('link', { name: 'Open in reader' })).toHaveAttribute(
+      'href',
+      readerPageRoute(bookId, '2')
+    )
+  })
 })

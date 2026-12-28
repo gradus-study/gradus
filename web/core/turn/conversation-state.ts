@@ -4,6 +4,7 @@
 /** The state of the conversations a page holds: their messages, settings and running turn. */
 import type { AnsweredBy } from "./answered-by";
 import type { MessageAttachment } from "./attachments";
+import type { BookReferencePayload } from "./book-references";
 import type { LLMSelection, StreamEvent } from "./protocol";
 import type { CourseProposalUpdate, SessionCourseMeta } from "./session-course";
 import type { OrphanedFailedTurn } from "./session-message";
@@ -226,6 +227,7 @@ export interface MessageRequestSnapshot {
   config?: Record<string, unknown>;
   historyReferences?: HistoryReferencePayload;
   questionNotebookReferences?: QuestionNotebookReferencePayload;
+  bookReferences?: BookReferencePayload[];
   masteryPathId?: string;
   masterySessionMode?: string;
   masteryAnswer?: { question_id: string; text: string };

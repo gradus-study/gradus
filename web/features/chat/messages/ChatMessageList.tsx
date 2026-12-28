@@ -22,6 +22,7 @@ import {
   type Ref,
 } from "react";
 import {
+  BookOpen,
   Bot,
   Check,
   ChevronLeft,
@@ -89,6 +90,9 @@ import {
   isSyntheticUserMessage,
   turnAnchorKey,
 } from "@/lib/chat-outline";
+import { readerPageRoute } from "@/lib/learning-routes";
+import { decodeReaderBookId } from "@/core/reading/book-id";
+import { useReaderTabOpener } from "@/context/ReaderTabContext";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 
@@ -1679,6 +1683,7 @@ export const UserMessage = memo(function UserMessage({
   const [discarding, setDiscarding] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const readerTab = useReaderTabOpener();
   const { isComposingRef, onCompositionStart, onCompositionEnd, onCompositionBlur } =
     useImeComposing();
   // Connected subagents ride in knowledge_bases (same selection path) but are
@@ -1789,6 +1794,52 @@ export const UserMessage = memo(function UserMessage({
           label: kbDisplayNames?.[name] ?? libraryRefName(name),
         };
       }),
+    ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => {
+      const firstPageId = ref.page_ids[0] ?? null;
+      // A stored book reference carries the DeepTutor catalogue id (`bk_…`),
+      // which the reader cannot decode; it addresses a document through
+      // `kb1.<kb>.<document>`. Offer the link only for an id the reader route
+      // actually accepts, and leave a plain row otherwise.
+      const readerBook = decodeReaderBookId(ref.book_id);
+      const readerPageHref =
+        readerBook && firstPageId && /^\d+$/.test(firstPageId)
+          ? readerPageRoute(ref.book_id, firstPageId)
+          : undefined;
+      return {
+        key: `book-${ref.book_id}`,
+        icon: BookOpen,
+        kind: t("Book"),
+        label: readerBook ? `${ref.page_ids.length} ${t("chapters")}` : t("Removed material"),
+        action: readerPageHref
+          ? {
+              label: t("Open in reader"),
+              href: readerPageHref,
+              // The conversation stays put: the reader opens in the shared
+              // side panel. A modified click keeps the full route, which the
+              // browser opens in its own tab.
+              onClick: (event) => {
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                if (!firstPageId) return;
+                const opened = readerTab?.open({
+                  bookId: ref.book_id,
+                  pageId: firstPageId,
+                  citedPageId: firstPageId,
+                  label: readerBook?.documentKey ?? ref.book_id,
+                });
+                if (opened) event.preventDefault();
+              },
+            }
+          : undefined,
+      };
+    }),
     // Imported agent conversations are folded into the same history_references
     // payload but carry the `imported_` id prefix — split them back out so they
     // read as "My Agents" rather than "Chat History" (mirrors the composer).

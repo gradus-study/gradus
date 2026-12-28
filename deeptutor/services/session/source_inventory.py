@@ -129,8 +129,8 @@ async def build_inventory(
 
     Fresh refs are added first (so they shadow historical entries on the
     same sid); historical refs are then collected from the active branch's
-    ancestor messages. Legacy generated-book references from saved snapshots
-    remain readable so existing conversations retain their source inventory.
+    ancestor messages. Legacy generated-book
+    references produce unavailable rows; their context text is ignored.
     """
     inv = SourceInventory()
     _add_fresh(
