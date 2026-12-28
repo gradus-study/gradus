@@ -1,9 +1,9 @@
 # Modified by the Gradus project, 2026.
 import math
-import time
 
 import pytest
 
+from deeptutor.learning import scheduler as scheduler_module
 from deeptutor.learning.models import (
     ErrorRecord,
     ErrorType,
@@ -14,6 +14,8 @@ from deeptutor.learning.models import (
     ReviewTask,
 )
 from deeptutor.learning.scheduler import INTERVAL_SEQUENCES, SpacedRepetitionScheduler
+
+TEST_NOW = 1_700_000_000.0
 
 
 @pytest.fixture
@@ -43,16 +45,16 @@ class TestIntervalSequences:
 
 class TestInitialState:
     def test_memory_initial(self, scheduler):
-        state = scheduler.get_initial_state(KnowledgeType.MEMORY)
+        state = scheduler.get_initial_state(KnowledgeType.MEMORY, now=TEST_NOW)
         assert state.interval_index == 0
         assert state.consecutive_correct == 0
         assert state.consecutive_wrong == 0
-        assert abs(state.next_review_at - time.time()) < 5
+        assert state.next_review_at == TEST_NOW
 
     def test_design_initial(self, scheduler):
-        state = scheduler.get_initial_state(KnowledgeType.DESIGN)
+        state = scheduler.get_initial_state(KnowledgeType.DESIGN, now=TEST_NOW)
         assert state.interval_index == 0
-        assert abs(state.next_review_at - time.time() - 14 * 86400) < 5
+        assert state.next_review_at == TEST_NOW + 14 * 86400
 
 
 # ── schedule_next: correct advances ──────────────────────────────────────
@@ -128,7 +130,7 @@ class TestBoundaries:
         state = scheduler.schedule_next(state, KnowledgeType.MEMORY, False)
         assert state.interval_index == 0
         assert state.stability > 0
-        assert state.next_review_at > time.time() - 1
+        assert state.next_review_at > TEST_NOW - 1
 
     def test_cant_exceed_sequence(self, scheduler):
         state = scheduler.get_initial_state(KnowledgeType.MEMORY)
@@ -158,8 +160,9 @@ class TestDifferentTypes:
 
 
 class TestGetDueTasks:
-    def test_returns_due_only(self, scheduler):
-        now = time.time()
+    def test_returns_due_only(self, scheduler, monkeypatch):
+        monkeypatch.setattr(scheduler_module.time, "time", lambda: TEST_NOW)
+        now = TEST_NOW
         state = RepetitionState(next_review_at=now - 10)
         task = ReviewTask(
             id="r1",
@@ -173,8 +176,9 @@ class TestGetDueTasks:
         due = scheduler.get_due_tasks(lp)
         assert len(due) == 1
 
-    def test_skips_future(self, scheduler):
-        now = time.time()
+    def test_skips_future(self, scheduler, monkeypatch):
+        monkeypatch.setattr(scheduler_module.time, "time", lambda: TEST_NOW)
+        now = TEST_NOW
         state = RepetitionState(next_review_at=now + 86400)
         task = ReviewTask(
             id="r1",
@@ -189,7 +193,7 @@ class TestGetDueTasks:
         assert len(due) == 0
 
     def test_sorted_by_priority(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.review_queue = [
             ReviewTask(
@@ -213,7 +217,7 @@ class TestGetDueTasks:
         assert [t.id for t in due] == ["r_high", "r_low"]
 
     def test_respects_max_tasks(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.review_queue = [
             ReviewTask(
@@ -235,7 +239,7 @@ class TestGetDueTasks:
 
 class TestBuildReviewQueue:
     def test_error_records_get_priority_1(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         state = RepetitionState(next_review_at=now)
         lp = LearningProgress(book_id="b1")
         lp.repetition_states["kp1"] = state
@@ -254,7 +258,7 @@ class TestBuildReviewQueue:
         assert tasks[0].priority == 1
 
     def test_non_error_kp_uses_type_priority(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.repetition_states["kp_design"] = RepetitionState(next_review_at=now)
         lp.knowledge_types["kp_design"] = KnowledgeType.DESIGN
@@ -265,7 +269,7 @@ class TestBuildReviewQueue:
         assert tasks[0].knowledge_type == KnowledgeType.DESIGN
 
     def test_graduated_error_does_not_promote_priority(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.repetition_states["kp1"] = RepetitionState(next_review_at=now)
         lp.knowledge_types["kp1"] = KnowledgeType.CONCEPT
@@ -285,7 +289,7 @@ class TestBuildReviewQueue:
         assert tasks[0].priority == 3  # CONCEPT type priority, not 1
 
     def test_retrying_error_promotes_priority(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.repetition_states["kp1"] = RepetitionState(next_review_at=now)
         lp.knowledge_types["kp1"] = KnowledgeType.CONCEPT
@@ -303,7 +307,7 @@ class TestBuildReviewQueue:
         assert tasks[0].priority == 1
 
     def test_defaults_missing_type_to_memory(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.repetition_states["kp1"] = RepetitionState(next_review_at=now)
         # No entry in knowledge_types -> defaults to MEMORY (priority 2).
@@ -353,7 +357,7 @@ def _evidence(
 ) -> LearningEvidence:
     return LearningEvidence(
         knowledge_point_id="kp1",
-        timestamp=time.time() if ts is None else ts,
+        timestamp=TEST_NOW if ts is None else ts,
         assessment_type="quiz",
         result="correct" if result == "correct" else "incorrect",
         quality=quality,
@@ -364,7 +368,7 @@ class TestRetentionBaseline:
     def test_quality_differentiates_correct_updates(self, scheduler):
         easy = scheduler.get_initial_state(KnowledgeType.MEMORY)
         hard = scheduler.get_initial_state(KnowledgeType.MEMORY)
-        now = time.time()
+        now = TEST_NOW
         scheduler.schedule_review(
             easy, KnowledgeType.MEMORY, _evidence(quality=1.0, ts=now), now=now
         )
@@ -543,7 +547,7 @@ class TestRetentionBaseline:
         assert state.difficulty > 0
 
     def test_queue_orders_by_forgetting_risk_then_overdue(self, scheduler):
-        now = time.time()
+        now = TEST_NOW
         lp = LearningProgress(book_id="b1")
         lp.knowledge_types["kp_risk"] = KnowledgeType.MEMORY
         lp.knowledge_types["kp_safe"] = KnowledgeType.MEMORY

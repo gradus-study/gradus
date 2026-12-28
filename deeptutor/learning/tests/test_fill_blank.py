@@ -68,16 +68,16 @@ def test_batch_path_runs_concurrently_and_off_the_loop():
         async def ticker():
             nonlocal ticks
             while not stop:
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0)
                 ticks += 1
 
         task = asyncio.create_task(ticker())
-        start = time.monotonic()
+        start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker timeout budget.
         a, b = await asyncio.gather(
             sa.exact_with_reason_async(blank(slow), slow_answer),
             sa.exact_with_reason_async(blank("x^2"), "x"),
         )
-        elapsed = time.monotonic() - start
+        elapsed = time.monotonic() - start  # noqa: TID251 -- this test verifies the real worker timeout budget.
         stop = True
         await task
         return a, b, ticks, elapsed
@@ -195,10 +195,10 @@ def test_queue_wait_is_bounded_and_reports_busy(monkeypatch):
     monkeypatch.setattr(fb, "QUEUE_WAIT_S", 0.3)
     assert fb._acquire_slot()
     try:
-        start = time.monotonic()
+        start = time.monotonic()  # noqa: TID251 -- this test verifies the real queue wait budget.
         decision = fb.decide(["x+1"], "1+x")
         assert (decision.verdict, decision.reason) == (None, "busy")
-        assert time.monotonic() - start < 1.5
+        assert time.monotonic() - start < 1.5  # noqa: TID251 -- this test verifies the real queue wait budget.
     finally:
         fb._release_slot()
     assert fb.decide(["x+1"], "1+x").verdict == "correct"

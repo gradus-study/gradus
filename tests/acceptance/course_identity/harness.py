@@ -62,7 +62,6 @@ import socket
 import sqlite3
 from types import SimpleNamespace
 from typing import Any
-import uuid
 
 from fastapi import FastAPI
 import httpx
@@ -115,7 +114,7 @@ class ScriptedJev:
     async def __call__(self, body: dict[str, Any]) -> dict[str, Any]:
         self.bodies.append(body)
         if self.mode == "timeout":
-            await asyncio.sleep(60)  # the implementation must cut this at deadline_s
+            await asyncio.Event().wait()  # the implementation must cut this at deadline_s
         if self.mode == "error":
             raise RuntimeError("JEV HTTP 503")
         if self.mode == "missing":
@@ -358,7 +357,7 @@ class TurnDriver:
             "knowledge_bases": ["kb-a"],
             "tools": [],
             "attachments": [],
-            "client_submission_id": f"sub-{uuid.uuid4().hex}",
+            "client_submission_id": f"sub-{session_id or 'new'}-{content}",
             "mastery_session_mode": "study",
         }
         data.update(extra)
@@ -667,4 +666,4 @@ async def eventually(predicate: Callable[[], Any], *, timeout: float = 2.0) -> b
             return True
         if loop.time() >= deadline:
             return False
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)

@@ -2,10 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import count
 import json
 from pathlib import Path
 import sqlite3
-from uuid import uuid4
 
 import pytest
 
@@ -20,6 +20,8 @@ from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.session.events import SessionScope
 from deeptutor.services.workspace.context import current_workspace_id
+
+_SESSION_DB_IDS = count()
 
 
 def create_legacy_turn_admissions(conn):
@@ -123,7 +125,7 @@ def session_reader(tmp_path, session=None, turns=()):
     from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
     store = SQLiteSessionStore(
-        tmp_path / f"sessions-{uuid4().hex}.sqlite3",
+        tmp_path / f"sessions-{next(_SESSION_DB_IDS)}.sqlite3",
         session_scope=SessionScope(get_current_user().id, current_workspace_id()),
     )
     seed_session(store.db_path, session, turns)
@@ -814,7 +816,6 @@ async def test_legacy_migration_covers_all_user_workspaces_and_leaves_other_owne
         workspace_b: reader_for("s-other-workspace", "t-other-workspace"),
     }
     scope_a = {"user_id": get_current_user().id}
-    scope_b = {"user_id": "learner-b"}
     with app._database.connect(initialize=False, read_only=True) as conn:
         untouched = {
             row["path_id"]: (row["state_json"], row["revision"])

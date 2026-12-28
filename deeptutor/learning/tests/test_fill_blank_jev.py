@@ -8,6 +8,7 @@ All JEV traffic is stubbed; nothing touches the network.
 from __future__ import annotations
 
 import asyncio
+from asyncio import sleep as yield_to_loop
 import gc
 import time
 
@@ -197,7 +198,7 @@ def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(serv
     async def boom(question, answer):
         if question.question_id == "q1":
             raise RuntimeError("injected")
-        await asyncio.sleep(0.2)
+        await asyncio.Event().wait()
         raise RuntimeError("second injected")
 
     monkeypatch.setattr(sa, "exact_with_reason_async", boom)
@@ -211,7 +212,7 @@ def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(serv
                     "p", answer="", question_id="g", answers={"q1": "a", "q2": "b"}
                 )
             )
-        loop.run_until_complete(asyncio.sleep(0.5))
+        loop.run_until_complete(asyncio.sleep(0))
     finally:
         gc.collect()
         loop.close()
@@ -290,8 +291,7 @@ def test_default_client_retries_once_and_hides_the_key(monkeypatch):
         "AsyncClient",
         lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handler)}),
     )
-    real_sleep = asyncio.sleep
-    monkeypatch.setattr(asyncio, "sleep", lambda s: real_sleep(0))
+    monkeypatch.setattr(asyncio, "sleep", lambda s: yield_to_loop(0))
     client = jev.default_client()
     assert asyncio.run(client({"model": "m"})) == {"answers": {}}
     assert len(seen) == 2
@@ -371,9 +371,9 @@ def test_bind_marks_unconfigured_blank_unavailable_and_keeps_going(service):
 
 
 def test_queue_does_not_block_other_slots_while_one_is_slow():
-    start = time.monotonic()
+    start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker timeout budget.
     assert fb.decide(["3"], "4").verdict == "incorrect"
-    assert time.monotonic() - start < 3
+    assert time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real worker timeout budget.
 
 
 # --- failures and limits -----------------------------------------------------------------------------
@@ -470,15 +470,15 @@ def test_slow_client_is_cut_off_per_request(monkeypatch):
     monkeypatch.setattr(jev, "CALL_TIMEOUT_S", 0.2)
 
     async def slow(body):
-        await asyncio.sleep(5)
+        await asyncio.Event().wait()
 
     question = blank()
-    start = time.monotonic()
+    start = time.monotonic()  # noqa: TID251 -- this test verifies the real request deadline.
     asyncio.run(sa.route_questions([question], client=slow))
     assert question.grading_profile == {"version": 1, "status": "unavailable"}
     out = asyncio.run(sa.jev_grade_fill_blanks([{"question": question, "answer": "x"}], client=slow))
     assert out == {"q1": None}
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 2  # noqa: TID251 -- this test verifies the real request deadline.
 
 
 def test_whole_call_has_one_deadline(monkeypatch):
@@ -486,16 +486,16 @@ def test_whole_call_has_one_deadline(monkeypatch):
     monkeypatch.setattr(jev, "OVERALL_TIMEOUT_S", 0.3)
 
     async def slow(body):
-        await asyncio.sleep(5)
+        await asyncio.Event().wait()
 
     items = [{"question": blank(f"q{i}", prompt=f"p{i} ____"), "answer": "x"} for i in range(1, 7)]
-    start = time.monotonic()
+    start = time.monotonic()  # noqa: TID251 -- this test verifies the real overall deadline.
     out = asyncio.run(sa.jev_grade_fill_blanks(items, client=slow))
     assert all(v is None for v in out.values()) and len(out) == 6
     leaves = [blank(f"r{i}", prompt="long " * 200 + f" {i} ____") for i in range(1, 7)]
     asyncio.run(sa.route_questions(leaves, client=slow))
     assert all(q.grading_profile["status"] == "unavailable" for q in leaves)
-    assert time.monotonic() - start < 3
+    assert time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real overall deadline.
 
 
 def test_route_chunks_run_concurrently():
@@ -506,7 +506,7 @@ def test_route_chunks_run_concurrently():
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0)
         active -= 1
         return {"answers": {f"{k}{n}": {"noul": 0.9} for n in range(1, 5) for k in ("det", "form", "multi")}}
 
@@ -521,7 +521,7 @@ def test_global_jev_limit(monkeypatch):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         active -= 1
         return {"answers": {"fb1": {"score": 2}}}
 
@@ -540,12 +540,12 @@ def test_worker_write_has_a_deadline():
 
     assert fb.decide(["x+1"], "1+x").verdict == "correct"
     worker = fb._take_worker()
-    assert worker.wait_ready(time.monotonic() + 20)
+    assert worker.wait_ready(time.monotonic() + 20)  # noqa: TID251 -- this test verifies the real worker deadline.
     os.kill(worker.proc.pid, signal.SIGSTOP)
     try:
-        start = time.monotonic()
+        start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker deadline.
         status, _ = worker.run({"standards": ["x"] * 40000, "answer": "x"}, 0.5)
-        assert status == "timeout" and time.monotonic() - start < 3
+        assert status == "timeout" and time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real worker deadline.
     finally:
         os.kill(worker.proc.pid, signal.SIGCONT)
         fb._discard_worker(worker, "test")

@@ -182,7 +182,7 @@ async def test_create_when_all_below_candidate_min(course_env: CourseEnv):
         if await name_arrived():
             arrived = True
             break
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
     assert arrived, "the task-model name suggestion never reached the card"
 
 
@@ -222,9 +222,9 @@ async def test_jev_failure_falls_back_to_literal_match(course_env: CourseEnv, mo
     env.jev.mode = mode
     env.jev.probs = {"线性代数": 0.99}
 
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- this marked wall-clock test verifies the real matching deadline.
     turn = await env.turns.send(None, "线性代数的特征值怎么求")
-    elapsed = time.monotonic() - started
+    elapsed = time.monotonic() - started  # noqa: TID251 -- this marked wall-clock test verifies the real matching deadline.
     assert elapsed <= DEADLINE_S + 2.0, f"matching took {elapsed:.2f}s, deadline_s is {DEADLINE_S}"
     assert is_done(turn.events[-1])
     assert "error" not in _types(turn.events), _types(turn.events)
