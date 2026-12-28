@@ -144,21 +144,22 @@ async def web_judgment():
 
 
 async def timed(awaitable):
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- verifies real cooldown latency
     result = await awaitable
-    return result, time.monotonic() - started
+    return result, time.monotonic() - started  # noqa: TID251 -- verifies real cooldown latency
 
 
 async def received(jev, count):
     async with asyncio.timeout(20):
         while jev.received < count:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 def starts(caplog) -> int:
     return sum("jev_cooldown_started" in record.getMessage() for record in caplog.records)
 
 
+@pytest.mark.wall_clock
 def test_searches_wait_for_a_silent_jev_only_until_the_second_fault(search, jev, caplog):
     jev.mode = "hang"
 
@@ -178,6 +179,7 @@ def test_searches_wait_for_a_silent_jev_only_until_the_second_fault(search, jev,
     assert starts(caplog) == 1
 
 
+@pytest.mark.wall_clock
 def test_three_searches_at_once_wait_side_by_side_and_the_next_does_not_wait(search, jev, caplog):
     jev.mode = "hang"
 
@@ -209,6 +211,7 @@ def test_a_dropped_connection_counts_as_a_fault(jev):
     assert [client.cost for client, _error in results] == [None, None, 0.0]
 
 
+@pytest.mark.wall_clock
 def test_one_silent_figure_request_with_its_retry_starts_the_cooldown(jev):
     jev.mode = "hang"
 
@@ -328,7 +331,7 @@ def test_a_slow_trickle_cannot_stretch_an_attempt_beyond_its_limit(monkeypatch):
             while True:
                 writer.write(b" ")
                 await writer.drain()
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.1)  # noqa: TID251 -- bytes must arrive slowly enough to exercise the real HTTP read timeout
         except (OSError, asyncio.IncompleteReadError):
             pass
         finally:

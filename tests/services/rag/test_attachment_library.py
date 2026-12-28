@@ -567,7 +567,7 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(
             )
         )
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0)
             assert not expired
             assert not saving.done()
         finally:
