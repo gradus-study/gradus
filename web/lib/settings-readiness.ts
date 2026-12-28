@@ -176,8 +176,8 @@ const CATALOG_ANCHORS: Record<string, string> = {
   task: "task-models",
   embedding: "embedding",
   search: "search",
-  tts: "tts",
-  stt: "stt",
+  tts: "voice",
+  stt: "voice",
 };
 
 const SECTION_ANCHORS: Record<string, string> = {

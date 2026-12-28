@@ -116,6 +116,8 @@ test("rows link to the page that owns them", () => {
   // The task catalog is its own page now, not a section of the model page.
   assert.equal(readinessRowHref("catalog.task"), "/settings/task-models");
   assert.equal(readinessRowHref("catalog.llm"), "/settings/llm");
+  assert.equal(readinessRowHref("catalog.tts"), "/settings/voice");
+  assert.equal(readinessRowHref("catalog.stt"), "/settings/voice");
   assert.equal(readinessRowHref("parser.mineru"), "/settings/knowledge");
   assert.equal(readinessRowHref("tool.rag"), "/settings/tools");
   assert.equal(
