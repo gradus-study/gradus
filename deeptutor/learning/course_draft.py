@@ -1193,6 +1193,7 @@ class CourseDraft:
     @staticmethod
     def build_draft(store: Any, path_id: str) -> dict[str, Any]:
         """The draft card payload: outline, grouped candidates, attached sources, course."""
+        from deeptutor.learning.course_books import CourseBookAvailability
         from deeptutor.learning.policy import map_summary
 
         CourseDraft.retry_pending_attach(store, path_id)
@@ -1202,6 +1203,7 @@ class CourseDraft:
         latest = versions[-1] if versions else None
         present = [group for group in GROUP_ORDER if any(c["group"] == group for c in candidates)]
         present += sorted({c["group"] for c in candidates} - set(present))
+        availability = CourseBookAvailability()
         attached = []
         for source in getattr(topic, "sources", []) or []:
             if source.kind.value == "goal":
@@ -1217,7 +1219,14 @@ class CourseDraft:
                     "kb_name": owner["kb_name"] if owner else SourceRules.strip_prefix(raw_kb),
                     "label": source.label,
                     "candidate_id": owner["id"] if owner else None,
-                    "available": bool(source.available),
+                    **(
+                        availability.status(
+                            raw_kb,
+                            None if source.kind.value == "knowledge_base" else source.source_id,
+                        )
+                        if source.kind.value in {"file", "book", "knowledge_base"}
+                        else {"available": bool(source.available)}
+                    ),
                 }
             )
         return {
@@ -1230,7 +1239,7 @@ class CourseDraft:
                 "canonical_name": course.canonical_name,
                 "discipline": course.discipline,
                 "path_status": course.path_status,
-                "books": list(course.books),
+                "books": availability.books(course.books),
                 "revision": course.revision,
             },
             "outline": map_summary(progress).get("modules", []),

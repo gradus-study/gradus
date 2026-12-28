@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -12,6 +12,44 @@ class CourseBook(BaseModel):
     kb_name: str | None = None
     document_key: str
     unresolved: bool = False
+    available: bool | None = None
+    unavailable_reason: Literal["revoked", "deleted", "unresolved"] | None = None
+
+
+class CourseBookAvailability:
+    """One access-checked catalogue snapshot for a book-list response.
+
+    Permission or inventory failures propagate rather than masquerading as a
+    revoked grant. This projection never changes persisted book references.
+    """
+
+    def __init__(self) -> None:
+        from deeptutor.evidence import catalog
+
+        self.libraries = {row.knowledge_base for row in catalog.list_libraries()}
+        self.documents = {
+            (row.knowledge_base, row.document_key) for row in catalog.list_books()
+        }
+
+    def status(self, kb: str | None, key: str | None) -> dict[str, Any]:
+        """Return current availability; a null key checks the library itself."""
+        reason = None
+        if not kb:
+            reason = "unresolved"
+        elif (kb, key) in self.documents:
+            reason = None
+        elif kb not in self.libraries:
+            reason = "revoked"
+        elif key is not None:
+            reason = "deleted"
+        return {"available": reason is None, "unavailable_reason": reason}
+
+    def books(self, entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Annotate each reference without dropping unavailable entries."""
+        return [
+            {**entry, **self.status(entry["kb_name"], entry["document_key"])}
+            for entry in entries
+        ]
 
 
 class CourseBooks:
