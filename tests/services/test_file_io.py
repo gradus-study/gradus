@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,6 +115,8 @@ def test_fsync_warning_is_rate_limited_but_recovers_after_interval(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(file_io, "time", SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr(file_io.os, "fsync", _failing_fsync)
     monkeypatch.setattr(file_io, "_last_fsync_warning_at", None)
     path = tmp_path / "nested" / "note.md"
@@ -126,11 +128,7 @@ def test_fsync_warning_is_rate_limited_but_recovers_after_interval(
     assert path.read_text(encoding="utf-8") == "attempt-2"
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
 
-    monkeypatch.setattr(
-        file_io,
-        "_last_fsync_warning_at",
-        time.monotonic() - file_io._FSYNC_WARNING_INTERVAL_SECONDS - 1.0,
-    )
+    now[0] += file_io._FSYNC_WARNING_INTERVAL_SECONDS + 1.0
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.services.file_io"):
         atomic_write_text(path, "after-interval")
@@ -155,7 +153,7 @@ def test_read_text_retries_transient_permission_error_then_gives_up(
         return original(self, encoding=encoding, errors=errors)
 
     monkeypatch.setattr(Path, "read_text", locked_read)
-    monkeypatch.setattr(file_io.time, "sleep", sleeps.append)
+    monkeypatch.setattr(file_io, "time", SimpleNamespace(sleep=sleeps.append))
 
     failures = 2
     assert json.loads(file_io.read_text(path)) == {"title": "Résumé 数学"}
