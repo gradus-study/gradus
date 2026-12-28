@@ -21,7 +21,6 @@ import httpx
 from deeptutor.access.account import account_context, resolve_user
 from deeptutor.api.routers import attachments as attachment_routes
 from deeptutor.api.routers.auth import require_auth
-from deeptutor.services.auth import create_token
 from deeptutor.services.ocr import list_ocr_tasks
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import (
@@ -36,6 +35,7 @@ from deeptutor.services.session.attachments import (
     resolve_attachment_original,
 )
 from deeptutor.services.session.events import SessionDeleted, SessionScope
+from tests._support.auth import signed_session_token
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.attachments import accept_attachment
 
@@ -109,7 +109,7 @@ class Conversation:
 
     async def request(self, method: str, path: str, **options: Any) -> httpx.Response:
         account = resolve_user(self.account_id)
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
 
         async def send() -> httpx.Response:
             transport = httpx.ASGITransport(app=self._app)

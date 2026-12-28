@@ -923,23 +923,6 @@ class OcrAdapterRegistry:
         return tuple(names)
 
     @classmethod
-    def known_filenames(cls) -> tuple[str, ...]:
-        """Cache filenames of every known adapter, default preference order."""
-        classes = cls.classes()
-        return tuple(
-            f"{classes[name].name}@{classes[name].version}.json" for name in cls.engine_order()
-        )
-
-    @classmethod
-    def ordered_filenames(cls, engine: str | None = None) -> tuple[str, ...]:
-        """Known filenames with the current engine's adapter first."""
-        classes = cls.classes()
-        return tuple(
-            f"{classes[name].name}@{classes[name].version}.json"
-            for name in cls.engine_order(engine)
-        )
-
-    @classmethod
     def find_cached(
         cls,
         cache_root: Path | str,

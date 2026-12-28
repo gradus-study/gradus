@@ -22,21 +22,6 @@ def find_in_kb(documents: list[dict], sha256: str) -> dict | None:
     return None
 
 
-def register_duplicate(documents: list[dict], sha256: str, ref: dict) -> bool:
-    """Append ``ref`` to the matching document's ``upload_refs`` unless its ``file_id`` is there."""
-    doc = find_in_kb(documents, sha256)
-    if doc is None:
-        raise KeyError(f"no document with sha256 {sha256} in this KB")
-    refs = UploadRefs.read(doc, where=f"document {doc.get('raw_name')!r}")
-    file_id = ref.get("file_id")
-    if any(r.get("file_id") == file_id for r in refs):
-        UploadRefs.write(doc, refs)
-        return False
-    refs.append(dict(ref))
-    UploadRefs.write(doc, refs)
-    return True
-
-
 def merge_refs(existing: list[dict], new: list[dict]) -> list[dict]:
     """``existing`` followed by the refs of ``new`` not already there (see ``UploadRefs.merge``)."""
     return UploadRefs.merge(existing, new)

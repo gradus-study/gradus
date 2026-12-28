@@ -181,7 +181,7 @@ def request_as(publication):
 
     from deeptutor.access.account import resolve_user
     from deeptutor.api.routers.auth import require_auth
-    from deeptutor.services.auth import create_token
+    from tests._support.auth import signed_session_token
     from tests._knowledge_router_import import import_knowledge_router
 
     app = FastAPI()
@@ -191,7 +191,7 @@ def request_as(publication):
 
     def send(user_id, method, path="", **kwargs):
         account = resolve_user(user_id)
-        token = create_token(account.username, account.role, account.id)
+        token = signed_session_token(account.id)
         headers = {"Authorization": "Bearer " + token}
         return client.request(method, "/api/knowledge-bases" + path, headers=headers, **kwargs)
 

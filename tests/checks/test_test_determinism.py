@@ -208,6 +208,27 @@ def test_missing_base_fails_closed(project, capsys):
     assert "merge-base" in capsys.readouterr().err
 
 
+def test_push_uses_before_and_reports_only_lines_added_after_it(project, monkeypatch, capsys):
+    write(project, "tests/test_new.py", "import time\ntime.sleep(0.1)\n")
+    before = git(project, "rev-parse", "HEAD").strip()
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert check.main([]) == 1
+    error = capsys.readouterr().err
+    assert "tests/test_new.py:2" in error
+    assert "tests/test_old.py:2" not in error
+
+
+@pytest.mark.parametrize("before", ["", "0" * 40, "not-in-history"])
+def test_push_without_usable_before_skips_incremental_comparison(
+    project, monkeypatch, capsys, before
+):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_EVENT_BEFORE", before)
+    assert check.main([]) == 0
+    assert "跳过比较" in capsys.readouterr().out
+
+
 def test_invalid_test_syntax_fails_closed(project, capsys):
     write(project, "tests/test_invalid.py", "def (\n")
     assert check.main([]) == 2

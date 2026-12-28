@@ -42,9 +42,4 @@ class ParsedDocument:
     # use this; pure-IR consumers ignore it.
     workdir: Optional[Path] = None
 
-    @property
-    def has_structure(self) -> bool:
-        return bool(self.blocks)
-
-
 __all__ = ["ParsedDocument", "ParserError"]

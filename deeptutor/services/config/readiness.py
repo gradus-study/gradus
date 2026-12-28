@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-import importlib.util
 import logging
 from typing import Any, Literal
 
@@ -757,13 +756,6 @@ async def _redis_reachable(redis_url: str) -> bool:
                 await asyncio.wait_for(coordinator.close(), timeout=1.0)
             except Exception:
                 pass
-
-
-def _module_available(name: str) -> bool:
-    try:
-        return importlib.util.find_spec(name) is not None
-    except (ImportError, ValueError):
-        return False
 
 
 async def build_settings_readiness() -> dict[str, Any]:
