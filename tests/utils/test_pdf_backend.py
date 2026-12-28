@@ -445,8 +445,8 @@ def test_unreadable_facts_and_visual_sizes(sample, tmp_path, encrypted):
 
 def test_bib_backend_metadata_and_partial_text(sample, tmp_path, monkeypatch, local_pdf_process):
     from deeptutor.services.ocr_incremental.bib import BibLookup, write_bib
-    from deeptutor.services.ocr_incremental.clock import SimClock
     from deeptutor.services.ocr_incremental.ingest import IngestJob, write_doc_meta
+    from tests._support.clock import SimClock
 
     filename = "a" * 32 + ".pdf"
     source = tmp_path / "books" / "raw" / filename
