@@ -6,7 +6,6 @@ course_matcher.py
 course_models.py
 course_store.py
 course_topic.py
-course_upgrade.py
 event_hub.py
 fill_blank.py
 fill_blank_jev.py

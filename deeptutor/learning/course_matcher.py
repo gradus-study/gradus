@@ -330,14 +330,6 @@ class CourseMatcher:
             latency_ms=latency,
         )
 
-    async def guess_discipline(self, text: str) -> str:
-        body = {
-            "model": self._model(),
-            "state": self._questions.state(str(text or ""), []),
-            "questions": self._questions.discipline_question(),
-        }
-        return self._questions.discipline(await self._ask(body, self._settings.deadline_s))
-
     # ---- shift check --------------------------------------------------------------------
 
     async def check_shift(
