@@ -2646,7 +2646,7 @@ class FulltextIndexBookText:
         from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         storage_dir, database = self._database(self._resource(kb_name))
-        connection = storage.connect_database(database, read_only=True)
+        connection = storage.connect_database(database)
         try:
             digests = [
                 str(row[0])
@@ -2680,7 +2680,7 @@ class FulltextIndexBookText:
         digest = fingerprint.split(":", 1)[0]
         resource = self._resource(kb_name)
         _storage_dir, database = self._database(resource)
-        connection = storage.connect_database(database, read_only=True)
+        connection = storage.connect_database(database)
         try:
             rows = connection.execute(
                 "SELECT id, page_index, content FROM chunks "

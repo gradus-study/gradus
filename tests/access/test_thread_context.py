@@ -1,8 +1,8 @@
 """Account identity must survive each private thread and executor boundary."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import ContextVar
-from threading import Event, get_ident
+from contextvars import ContextVar, copy_context
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -45,25 +45,26 @@ def test_source_filter_web_risk_worker_keeps_context(monkeypatch, probe):
 
 
 def test_figure_ref_prewarm_thread_keeps_context(tmp_path, monkeypatch, probe):
-    from deeptutor.services.rag.pipelines.library_search import figure_refs
+    from deeptutor.services.rag import library_search_readers
 
     capture, expected = probe
-    reader = figure_refs.ChunkRefReader
-    db = tmp_path / "index.sqlite"
-    db.touch()
-    monkeypatch.setattr(figure_refs.storage, "database_path", lambda _path: db)
-    monkeypatch.setattr(reader, "_indexes", {})
-    monkeypatch.setattr(reader, "_building", {})
-    seen, done = [], Event()
+    seen = []
 
-    def digest(_db):
-        seen.append(capture())
-        done.set()
-        return {}
+    class Client:
+        async def read(self, _payload):
+            seen.append(capture())
+            return {"source_digest": "", "passages": [], "truncated": False}
 
-    monkeypatch.setattr(reader, "_digest_index", digest)
-    assert reader.prewarm(tmp_path)
-    assert done.wait(5)
+    monkeypatch.setattr(library_search_readers, "from_env", lambda: Client())
+    monkeypatch.setattr(library_search_readers, "_library_id", lambda _path: "library")
+    context = copy_context()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(
+            context.run,
+            library_search_readers.read_document_passages,
+            tmp_path,
+            "document",
+        ).result(timeout=5) == []
     assert seen == [expected]
 
 

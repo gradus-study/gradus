@@ -221,7 +221,7 @@ def _inspect_fulltext_index(
     if not target.is_file():
         return ProviderIndexProbe(provider, str(storage_dir), False, "Missing full-text index.")
     try:
-        with storage.connect_database(target, read_only=True, immutable=immutable) as connection:
+        with storage.connect_database(target, immutable=immutable) as connection:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version != storage.SCHEMA_VERSION:
                 return ProviderIndexProbe(

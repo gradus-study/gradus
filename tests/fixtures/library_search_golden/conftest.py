@@ -46,7 +46,9 @@ def prepare_library(base: Path, label: str, corpus: dict) -> Path:
     )
     for key in keys:
         (raw / key).write_bytes(b"synthetic")
-    connection = storage.create_database(storage.database_path(directory))
+    connection = storage.LocatorSchema.define(
+        sqlite3.connect(storage.database_path(directory))
+    )
     try:
         columns = [name for name in corpus["chunks"][0] if name != "public_chunk_id"]
         connection.executemany(
@@ -264,7 +266,7 @@ def pytest_library_search_seed(service):
         next_id += 1
     read_label = "backend-reads"
     read_version = prepare_library(service.root / "backend-reads", read_label, read_corpus)
-    connection = storage.connect_database(storage.database_path(read_version))
+    connection = sqlite3.connect(storage.database_path(read_version))
     try:
         connection.execute(
             """INSERT INTO visual_blocks(

@@ -39,6 +39,7 @@ ALLOWED_SOURCES = (
     "adapters/tm_service/client.py",  # internal tm-service NDJSON stream
     "services/ocr_incremental/config.py",  # sets a timeout on the bibliography client
     "services/ocr_incremental/cloud_http.py",  # CA bundle for that same client
+    "services/rag/library_search_client.py",  # internal library-search service HTTP, not model egress
     # DT-owned services and pipelines that are not part of the Gradus app surface.
     "plugins/",
     "services/mcp/",

@@ -253,18 +253,6 @@ class LocatorSchema:
             )
 
     @classmethod
-    def create(
-        cls,
-        path: Path,
-    ) -> sqlite3.Connection:
-        """Create an empty FTS database at the requested schema version."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        connection = connect_database(path)
-        connection.execute("PRAGMA synchronous=FULL")
-        return cls.define(connection)
-
-    @classmethod
     def define(cls, connection: sqlite3.Connection) -> sqlite3.Connection:
         """Create the current schema in an empty database."""
         connection.executescript(
@@ -416,9 +404,9 @@ def database_path(storage_dir: Path) -> Path:
 
 
 def connect_database(
-    path: Path, *, read_only: bool = False, immutable: bool = False
+    path: Path, *, immutable: bool = False
 ) -> sqlite3.Connection:
-    """Open an FTS connection with explicit contention and durability settings.
+    """Open a read-only FTS connection.
 
     ``immutable`` (read-only only) promises the database file will not change
     while the connection is open. SQLite then reads it without the journal
@@ -433,21 +421,14 @@ def connect_database(
         original_identity = (stat.st_dev, stat.st_ino)
     connection: sqlite3.Connection | None = None
     try:
-        if read_only:
-            query = "mode=ro&immutable=1" if immutable else "mode=ro"
-            connection = sqlite3.connect(
-                f"{target.resolve().as_uri()}?{query}",
-                uri=True,
-                timeout=5,
-                factory=IndexConnection,
-            )
-        else:
-            connection = sqlite3.connect(target, timeout=5, factory=IndexConnection)
+        query = "mode=ro&immutable=1" if immutable else "mode=ro"
+        connection = sqlite3.connect(
+            f"{target.resolve().as_uri()}?{query}",
+            uri=True,
+            timeout=5,
+            factory=IndexConnection,
+        )
         connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-        if not read_only:
-            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
-            if not mode or str(mode[0]).lower() != "wal":
-                raise FtsStorageError(f"Could not enable SQLite WAL mode for {target}.")
         # Force SQLite to open the file before associating it with a cache identity.
         connection.execute("PRAGMA data_version").fetchone()
         stat = target.stat()
@@ -473,7 +454,7 @@ def assert_current_schema(connection: sqlite3.Connection) -> None:
 
 def schema_is_current(path: Path) -> bool:
     """Return whether an existing database is safe for this release to use."""
-    connection = connect_database(path, read_only=True)
+    connection = connect_database(path)
     try:
         try:
             assert_current_schema(connection)
@@ -482,11 +463,6 @@ def schema_is_current(path: Path) -> bool:
             return False
     finally:
         connection.close()
-
-
-def create_database(path: Path) -> sqlite3.Connection:
-    """Create a new FTS5 database with a text table and pre-tokenized index."""
-    return LocatorSchema.create(path)
 
 
 def create_memory_database() -> sqlite3.Connection:
@@ -559,188 +535,6 @@ def replace_document(
     return count
 
 
-def delete_document(connection: sqlite3.Connection, document_key: str) -> int:
-    """Delete one source document's text and FTS rows."""
-    key = str(document_key)
-    old_ids = [
-        int(row[0])
-        for row in connection.execute(
-            "SELECT id FROM chunks WHERE document_key = ?",
-            (key,),
-        )
-    ]
-    if old_ids:
-        placeholders = ",".join("?" for _ in old_ids)
-        connection.execute(f"DELETE FROM chunks_fts WHERE rowid IN ({placeholders})", old_ids)
-        connection.execute(f"DELETE FROM chunks WHERE id IN ({placeholders})", old_ids)
-    visual_count = VisualIndexStore.delete_document(connection, key)
-    return len(old_ids) + visual_count
-
-
-def copy_document(
-    source: Path, target: sqlite3.Connection, document_key: str, *, source_digest: str
-) -> int:
-    """Copy one document from the index at ``source`` if its text is that of this content."""
-    origin = connect_database(source, read_only=True)
-    try:
-        assert_current_schema(origin)
-        origin.row_factory = sqlite3.Row
-        named = (document_key, source_digest)
-        chunks = [
-            {**row, "block_ids": json.loads(row["block_ids"])}
-            for row in origin.execute(
-                "SELECT * FROM chunks WHERE document_key=? AND source_digest=? ORDER BY id", named
-            )
-        ]
-        if not chunks:
-            return 0
-        replace_document(target, document_key=document_key, chunks=chunks)
-        VisualIndexStore.delete_document(target, document_key)
-        VisualExtrasSchema.ensure(target)
-        tables = ["visual_blocks", "visual_labels"]
-        if VisualExtrasSchema.exists(origin):
-            tables.append(VisualExtrasSchema.TABLE)
-        for table in tables:
-            for row in origin.execute(
-                f"SELECT * FROM {table} WHERE document_key=?", (document_key,)
-            ):
-                columns, values = ",".join(row.keys()), ",".join("?" for _ in row)
-                target.execute(f"INSERT INTO {table}({columns}) VALUES ({values})", tuple(row))
-        return len(chunks)
-    finally:
-        origin.close()
-
-
-class VisualIndexStore:
-    """Replace and delete visual lookup rows for one source document."""
-
-    @staticmethod
-    def delete_document(
-        connection: sqlite3.Connection,
-        document_key: str,
-    ) -> int:
-        key = str(document_key)
-        count = int(
-            connection.execute(
-                "SELECT count(*) FROM visual_blocks WHERE document_key=?",
-                (key,),
-            ).fetchone()[0]
-        )
-        connection.execute(
-            "DELETE FROM visual_labels WHERE document_key=?",
-            (key,),
-        )
-        if VisualExtrasSchema.exists(connection):
-            connection.execute(
-                "DELETE FROM visual_extras WHERE document_key=?",
-                (key,),
-            )
-        connection.execute(
-            "DELETE FROM visual_blocks WHERE document_key=?",
-            (key,),
-        )
-        return count
-
-    @classmethod
-    def replace_document(
-        cls,
-        connection: sqlite3.Connection,
-        *,
-        document_key: str,
-        records: Iterable[dict[str, Any]],
-    ) -> int:
-        cls.delete_document(connection, document_key)
-        VisualExtrasSchema.ensure(connection)
-        count = 0
-        for record in records:
-            references = record.get("figure_references") or []
-            first_label = next(
-                (
-                    str(item.get("display"))
-                    for item in references
-                    if isinstance(item, dict) and item.get("display")
-                ),
-                None,
-            )
-            connection.execute(
-                """
-                INSERT INTO visual_blocks(
-                    asset_id, document_key, source_digest, parser_signature,
-                    file_name, block_id, block_order, kind, page_index, page,
-                    caption, page_context, bbox_json, figure_label_display,
-                    image_sha256, mime_type, size
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(record["asset_id"]),
-                    str(document_key),
-                    str(record["source_hash"]),
-                    str(record["parser_signature"]),
-                    str(record.get("file_name") or ""),
-                    str(record["block_id"]),
-                    int(record.get("block_order") or 0),
-                    str(record["kind"]),
-                    record.get("page_index"),
-                    record.get("page_number"),
-                    str(record.get("caption") or ""),
-                    str(record.get("context") or "")[:500],
-                    (
-                        json.dumps(record.get("bbox"), ensure_ascii=False)
-                        if record.get("bbox") is not None
-                        else None
-                    ),
-                    first_label,
-                    str(record["image_sha256"]),
-                    str(record["mime_type"]),
-                    int(record["size"]),
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO visual_extras(
-                    asset_id, document_key, bound_caption, caption_source,
-                    bind_side, bind_gap, bind_panel, bind_caption_block_id,
-                    front_matter, weak_candidate
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(record["asset_id"]),
-                    str(document_key),
-                    str(record.get("bound_caption") or ""),
-                    str(record.get("caption_source") or ""),
-                    str(record.get("bind_side") or ""),
-                    record.get("bind_gap"),
-                    1 if record.get("bind_panel") else 0,
-                    str(record.get("bind_caption_block_id") or ""),
-                    1 if record.get("front_matter") else 0,
-                    1 if record.get("weak_candidate") else 0,
-                ),
-            )
-            for occurrence, reference in enumerate(references):
-                if not isinstance(reference, dict):
-                    continue
-                connection.execute(
-                    """
-                    INSERT INTO visual_labels(
-                        document_key, source_digest, asset_id, block_id, kind,
-                        label_key, label_display, occurrence
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        str(document_key),
-                        str(record["source_hash"]),
-                        str(record["asset_id"]),
-                        str(record["block_id"]),
-                        str(reference["kind"]),
-                        str(reference["label"]),
-                        str(reference["display"]),
-                        occurrence,
-                    ),
-                )
-            count += 1
-        return count
-
-
 class VisualBlockReader:
     """Read graph candidates from one current full-text index."""
 
@@ -755,7 +549,7 @@ class VisualBlockReader:
         self._connection: sqlite3.Connection | None = None
 
     def __enter__(self) -> "VisualBlockReader":
-        self._connection = connect_database(self.db_path, read_only=True)
+        self._connection = connect_database(self.db_path)
         return self
 
     def __exit__(self, *_args: Any) -> None:
@@ -1569,7 +1363,7 @@ def search_database(
     """
     if not tokenize(query) or top_k <= 0:
         return []
-    connection = connect_database(db_path, read_only=True)
+    connection = connect_database(db_path)
     try:
         assert_current_schema(connection)
         return search_connection(
@@ -1703,7 +1497,7 @@ def read_passages(
     limit: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """The first ``limit`` passages with a ``wanted`` text, and how many more of them there are."""
-    connection = connect_database(db_path, read_only=True)
+    connection = connect_database(db_path)
     try:
         assert_current_schema(connection)
         texts = connection.execute(
@@ -1734,7 +1528,7 @@ def adjacent_chunks(
     anchor_rows = list(anchors)
     if side_count == 0 or not anchor_rows:
         return []
-    connection = connect_database(db_path, read_only=True)
+    connection = connect_database(db_path)
     try:
         assert_current_schema(connection)
         return AdjacentChunkReader(connection, side_count).read(anchor_rows)
@@ -1859,16 +1653,12 @@ __all__ = [
     "SCHEMA_VERSION",
     "VisualBlockReader",
     "VisualIndexSchema",
-    "VisualIndexStore",
     "adjacent_chunks",
     "assert_current_schema",
     "chunk_page",
     "connect_database",
-    "create_database",
     "database_path",
-    "delete_document",
     "optimize",
-    "replace_document",
     "schema_is_current",
     "search_database",
     "write_meta",

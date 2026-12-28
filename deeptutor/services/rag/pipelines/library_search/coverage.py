@@ -110,7 +110,7 @@ def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
 
 
 def _indexed_documents(storage_dir: Path) -> set[str]:
-    connection = storage.connect_database(storage.database_path(storage_dir), read_only=True)
+    connection = storage.connect_database(storage.database_path(storage_dir))
     try:
         storage.assert_current_schema(connection)
         return {

@@ -121,6 +121,8 @@ def add_document(
             _insert_figures(connection, document_key, figures)
         VOCABULARY_CACHE.clear()
         return len(passages)
+    except sqlite3.IntegrityError as exc:
+        raise OperationConflict("The write conflicts with stored data.") from exc
     finally:
         store.close()
 

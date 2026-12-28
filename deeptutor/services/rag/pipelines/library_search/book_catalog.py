@@ -490,7 +490,7 @@ class TreeCatalogBuilder:
         *,
         immutable: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        connection = storage.connect_database(database, read_only=True, immutable=immutable)
+        connection = storage.connect_database(database, immutable=immutable)
         try:
             rows = connection.execute(
                 """
@@ -2791,7 +2791,7 @@ class TreeCatalogBuilder:
         if not Path(database).is_file():
             return None
         try:
-            connection = storage.connect_database(database, read_only=True)
+            connection = storage.connect_database(database)
         except (OSError, sqlite3.Error, storage.FtsStorageError):
             return None
         try:
@@ -3119,7 +3119,7 @@ class TreeCatalogBuilder:
             database = storage.database_path(storage_dir)
             if not database.is_file():
                 return []
-            connection = storage.connect_database(database, read_only=True)
+            connection = storage.connect_database(database)
             try:
                 rows = connection.execute(
                     "SELECT DISTINCT document_key FROM chunks ORDER BY document_key"

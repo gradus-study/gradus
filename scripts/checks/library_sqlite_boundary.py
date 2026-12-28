@@ -37,7 +37,7 @@ def sqlite_import_lines(source: str) -> list[int]:
 
 
 def violations(root: Path) -> list[str]:
-    """Report SQLite imports outside the dedicated storage layer."""
+    """Report SQLite imports and full-text writers outside the service."""
     failures: list[str] = []
     service = root / "library_search_service"
     for path in sorted(service.rglob("*.py")):
@@ -48,6 +48,27 @@ def violations(root: Path) -> list[str]:
             failures.append(
                 f"失败：{relative}:{line} 直接导入 sqlite3；请改为经 storage/ 存储层操作。"
             )
+    backend = root / "deeptutor"
+    forbidden = (
+        "create_database",
+        "LocatorSchema.create",
+        "storage.replace_document",
+        "VisualIndexStore.replace_document",
+        "storage.copy_document",
+    )
+    for path in sorted(backend.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(root).as_posix()
+        if relative == "deeptutor/services/rag/attachments.py":
+            continue
+        for line_number, source_line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if any(token in source_line for token in forbidden):
+                failures.append(
+                    f"失败：{relative}:{line_number} 后端仍有全文索引写入；写入只能经资料库检索服务。"
+                )
     return failures
 
 

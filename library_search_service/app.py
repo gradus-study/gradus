@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import hmac
-import sqlite3
 from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, Request
@@ -39,6 +38,7 @@ from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
 from library_search_service.storage.library import (
     LibraryRegistry,
+    OperationConflict,
     add_document,
     move_document,
     remove_documents,
@@ -92,8 +92,8 @@ async def storage_failure(_request: Request, _exc: StorageUnavailable) -> JSONRe
     return error_response(503, "storage_unavailable", "Library storage is unavailable.")
 
 
-@app.exception_handler(sqlite3.IntegrityError)
-async def write_conflict(_request: Request, _exc: sqlite3.IntegrityError) -> JSONResponse:
+@app.exception_handler(OperationConflict)
+async def write_conflict(_request: Request, _exc: OperationConflict) -> JSONResponse:
     return error_response(409, "operation_conflict", "The write conflicts with stored data.")
 
 
