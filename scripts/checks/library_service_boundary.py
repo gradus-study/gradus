@@ -29,6 +29,9 @@ CONTRACT_EXPORTS = {
     "scripts/export_contracts.py",
     "library_search_service/export_contracts.py",
 }
+MIGRATION_SERVICE_IMPORTS = {
+    "scripts/migrate/import_library_vectors.py",
+}
 TEST_SERVICE_ROOT = "tests/library_search_service/"
 
 
@@ -78,18 +81,28 @@ def violations(root: Path) -> list[str]:
             service_test = relative.startswith(TEST_SERVICE_ROOT)
             for line, imported in imported_packages(path.read_text(encoding="utf-8")):
                 package = imported.split(".")[0]
-                allowed = service_test or (
-                    imported
-                    in {
-                        "library_search_service.contracts",
-                        "library_search_service.export_contracts",
-                    }
-                    and (relative in CONTRACT_EXPORTS or relative.startswith("tests/contracts/"))
+                allowed = (
+                    service_test
+                    or (
+                        imported
+                        in {
+                            "library_search_service.contracts",
+                            "library_search_service.export_contracts",
+                        }
+                        and (
+                            relative in CONTRACT_EXPORTS or relative.startswith("tests/contracts/")
+                        )
+                    )
+                    or (
+                        relative in MIGRATION_SERVICE_IMPORTS
+                        and imported.startswith("library_search_service.storage.")
+                    )
                 )
                 if package == "library_search_service" and not allowed:
                     failures.append(
                         f"失败：{relative}:{line} 导入了 library_search_service。"
-                        "脚本与后端测试只能导入契约；服务行为测试放在 "
+                        "脚本与后端测试只能导入契约；仅 scripts/migrate/import_library_vectors.py "
+                        "可导入 storage/ 完成一次性迁移，服务行为测试放在 "
                         "tests/library_search_service/，其他调用请改用 lib.* HTTP 接口。"
                     )
     return failures

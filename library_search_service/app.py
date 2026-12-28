@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 import hmac
 from typing import AsyncIterator
@@ -18,6 +19,8 @@ from library_search_service.contracts import (
     StatusResponse,
 )
 from library_search_service.runner import BlockingWorkRunner
+from library_search_service.storage.index_manager import VectorIndexManager
+from library_search_service.storage.library import LibraryRegistry
 
 
 @asynccontextmanager
@@ -29,9 +32,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     faiss.omp_set_num_threads(settings.omp_threads)
     app.state.settings = settings
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
+    app.state.index_manager = VectorIndexManager(LibraryRegistry(settings.data_directory))
+    preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
     try:
         yield
     finally:
+        await preload
         app.state.runner.close()
 
 
@@ -86,12 +92,16 @@ async def healthz() -> dict[str, str]:
     responses={401: {"model": ErrorEnvelope}},
     dependencies=[Depends(require_bearer)],
 )
-async def status(payload: StatusRequest) -> StatusResponse:
-    """Return the contract versions and the current empty-library service state."""
+async def status(payload: StatusRequest, request: Request) -> StatusResponse:
+    """Return contract versions and per-library preload and vector status."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    libraries = await request.app.state.runner.run_blocking(
+        manager.statuses, payload.library_ids or None
+    )
     return StatusResponse(
         contract_versions={
             name.split(".")[1]: name.removesuffix(".json") for name in SCHEMA_MODELS
         },
-        service_state="ready",
-        libraries=[],
+        service_state=manager.service_state,
+        libraries=libraries,
     )

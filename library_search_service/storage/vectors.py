@@ -1,0 +1,128 @@
+"""Stored SQ8 codes and FAISS index reconstruction."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import sqlite3
+from typing import Any
+
+import faiss
+import numpy as np
+
+
+def store_vector_parameters(
+    connection: sqlite3.Connection,
+    dimensions: int,
+    model_id: str,
+    centroid: np.ndarray,
+    parameters: np.ndarray,
+) -> None:
+    """Persist quantizer metadata without changing any stored vector code."""
+    centroid = np.asarray(centroid, dtype=np.float32)
+    parameters = np.asarray(parameters, dtype=np.float32)
+    if (
+        dimensions <= 0
+        or centroid.shape != (dimensions,)
+        or parameters.shape != (2, dimensions)
+        or not np.isfinite(centroid).all()
+        or not np.isfinite(parameters).all()
+        or np.any(parameters[1] < 0)
+    ):
+        raise ValueError("Vector parameters have invalid dimensions or values.")
+    connection.execute(
+        """INSERT INTO library_vector_parameters(
+               singleton, dimensions, model_id, centroid, minima, ranges, updated_at
+           ) VALUES (1, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(singleton) DO UPDATE SET dimensions=excluded.dimensions,
+               model_id=excluded.model_id, centroid=excluded.centroid,
+               minima=excluded.minima, ranges=excluded.ranges, updated_at=excluded.updated_at""",
+        (
+            dimensions,
+            model_id,
+            centroid.tobytes(),
+            parameters[0].tobytes(),
+            parameters[1].tobytes(),
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
+
+
+def load_faiss_index(connection: sqlite3.Connection) -> tuple[Any, dict[int, str]]:
+    """Load stored raw codes into IVF1/SQ8 without decoding or re-encoding."""
+    params = connection.execute(
+        """SELECT dimensions, centroid, minima, ranges
+           FROM library_vector_parameters WHERE singleton=1"""
+    ).fetchone()
+    if params is None:
+        raise ValueError("Vector parameters are missing.")
+    dimensions = int(params[0])
+    centroid = np.frombuffer(params[1], dtype=np.float32).copy()
+    minima = np.frombuffer(params[2], dtype=np.float32).copy()
+    ranges = np.frombuffer(params[3], dtype=np.float32).copy()
+    if (
+        dimensions <= 0
+        or any(array.shape != (dimensions,) for array in (centroid, minima, ranges))
+        or any(not np.isfinite(array).all() for array in (centroid, minima, ranges))
+        or np.any(ranges < 0)
+    ):
+        raise ValueError("Vector parameters have invalid dimensions.")
+    quantizer = faiss.IndexFlatIP(dimensions)
+    quantizer.add(centroid.reshape(1, dimensions))
+    index = faiss.IndexIVFScalarQuantizer(
+        quantizer,
+        dimensions,
+        1,
+        faiss.ScalarQuantizer.QT_8bit,
+        faiss.METRIC_INNER_PRODUCT,
+        True,
+    )
+    trained = np.concatenate((minima, ranges)).astype(np.float32, copy=False)
+    faiss.copy_array_to_vector(trained, index.sq.trained)
+    index.is_trained = True
+    rows = connection.execute(
+        """SELECT v.row_id, v.chunk_id, v.content_fingerprint, v.code, p.content
+           FROM library_vectors AS v
+           JOIN library_passages AS m ON m.row_id=v.row_id AND m.chunk_id=v.chunk_id
+           JOIN chunks AS p ON p.id=m.internal_chunk_id
+           JOIN library_documents AS d ON d.document_key=m.document_key
+           LEFT JOIN library_vector_order AS o ON o.row_id=v.row_id
+           WHERE d.vector_enabled=1 AND m.vector_pending=0
+             AND v.content_fingerprint=m.content_fingerprint
+           ORDER BY coalesce(o.position, v.row_id), v.row_id"""
+    ).fetchall()
+    row_ids: list[int] = []
+    codes: list[bytes] = []
+    chunk_by_id: dict[int, str] = {}
+    import hashlib
+
+    for row_id, chunk_id, vector_fp, code, content in rows:
+        current_fp = hashlib.sha256(str(content).encode("utf-8")).hexdigest()
+        if current_fp != vector_fp:
+            continue
+        raw = bytes(code)
+        if len(raw) != dimensions:
+            raise ValueError("Stored SQ8 code has invalid dimensions.")
+        row_ids.append(int(row_id))
+        codes.append(raw)
+        chunk_by_id[int(row_id)] = str(chunk_id)
+    if codes:
+        packed = np.frombuffer(b"".join(codes), dtype=np.uint8).reshape(-1, dimensions).copy()
+        ids = np.asarray(row_ids, dtype=np.int64)
+        index.invlists.add_entries(0, len(ids), faiss.swig_ptr(ids), faiss.swig_ptr(packed))
+        index.ntotal = len(ids)
+    return index, chunk_by_id
+
+
+def search(
+    index: Any, chunk_by_id: dict[int, str], queries: np.ndarray, limit: int
+) -> list[list[tuple[str, float]]]:
+    """Search a loaded index and translate FAISS ids to stable passage ids."""
+    scores, ids = index.search(np.ascontiguousarray(queries, dtype=np.float32), limit)
+    return [
+        [
+            (chunk_by_id[int(row_id)], float(score))
+            for score, row_id in zip(row_scores, row_ids)
+            if int(row_id) in chunk_by_id
+        ]
+        for row_scores, row_ids in zip(scores, ids)
+    ]

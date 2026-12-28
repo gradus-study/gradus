@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class Settings:
     token: str
     worker_threads: int
     omp_threads: int
+    data_directory: Path
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -22,6 +24,9 @@ class Settings:
             raise ValueError("LIBRARY_SEARCH_TOKEN must be configured")
         return cls(
             token=token,
+            data_directory=Path(
+                os.environ.get("LIBRARY_SEARCH_DATA_DIR", "/var/lib/library-search")
+            ).resolve(),
             # Operator configuration; defaults remain provisional until the first load test.
             worker_threads=_positive_int("LIBRARY_SEARCH_WORKER_THREADS", "4"),
             omp_threads=_positive_int("LIBRARY_SEARCH_OMP_THREADS", "1"),

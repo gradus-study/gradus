@@ -1,6 +1,6 @@
 # 资料库检索服务
 
-这个独立程序属于证据上下文。当前只提供健康检查和受令牌保护的状态接口；后续任务会添加存储、检索与写入行为。HTTP 接口以仓库根目录的 `contracts/CONTRACTS.md` 中 `lib.*` 约定为准。
+这个独立程序属于证据上下文。当前提供健康检查和受令牌保护的状态接口；HTTP 接口以仓库根目录的 `contracts/CONTRACTS.md` 中 `lib.*` 约定为准。
 
 ## 目录
 
@@ -11,6 +11,28 @@
 | `runner.py` | FAISS、SQLite 等阻塞调用的线程池入口 |
 | `contracts.py` | 由服务导出的 Pydantic 契约模型 |
 | `storage/` | 唯一允许访问 SQLite 的层 |
+
+## 存储
+
+服务通过 `LibraryRegistry` 把不透明库标签映射到配置的数据目录下的单个 SQLite 文件。每个文件保留现有 `chunks`、FTS 和 visual 表；服务只新增 `library_documents`、`library_passages`、`library_vectors`、`library_vector_parameters`、`library_vector_order`。新写入的资料号和段号按后端契约原样保存。`library_passages.internal_chunk_id` 连接全文 `chunks.id`，持久化的服务级序列表分配唯一 63 位 `row_id` 供 FAISS 使用，跨库移动时服务编号和 FAISS row id 都不变。
+
+历史全文索引的资料号来自库内路径，段号由资料号和段内容计算；相同文件放进两个库会重复。一次性导入时，服务表中的历史资料号和段号分别用 UUIDv5 确定：对固定命名空间下的 `gradus-library-import-v1`、库标签、编号类别和旧编号计算 UUID，字段之间用 NUL 分隔。类别和库标签都参与计算，因此同一个旧编号在两个库会得到不同的新 UUID，重复运行仍得到相同结果。`service-row-ids.sqlite3` 中的 `library_id_map` 保存 `(库标签、编号类别、旧编号) → 新编号`，只供迁移脚本重写引用，不出现在 HTTP 契约中。全文 `chunks`、FTS 和 visual 表保持原编号不动；映射把它们和服务表中的新编号对应起来。
+
+`LIBRARY_SEARCH_DATA_DIR` 配置服务数据目录。导入既有版本时，标签到全文数据库的映射存入服务级目录表，重启后仍能找到原文件，不复制全文库。服务级目录表和编号序列共用 `service-row-ids.sqlite3`，备份时应与各库文件一起保存。
+
+向量行保存 SQ8 原始字节及其内容 SHA-256。`library_passages.vector_pending` 记录启用向量但尚未补算完成的段。存储层可列出待补算段、在核对当前内容指纹后写入编码，并在编码仍与当前内容一致时清除待补算标记。启动载入时只接收当前段内容指纹吻合、资料启用了向量且没有待补算标记的行，所以待补算段只参加关键词检索。状态里的 disabled、complete、backfilling 数量按资料统计；一份资料只要有一个段待补算，就计入 backfilling。centroid、每维最小值和范围、维度及模型标识存在每库一行参数表。FAISS 以 IVF1、SQ8、内积建立内存索引，直接把原始 codes 放入 inverted list，不解码或重新编码。
+
+`library_vector_order` 保留旧导出的 inverted-list 扫描顺序，确保前 100 条的边界遇到同分时仍选中相同的段。移动时保留资料内的相对扫描顺序，接在目标已有向量之后。
+
+服务写入连接使用 SQLite rollback journal 与 `synchronous=FULL`。跨库移动通过单个连接 `ATTACH` 目标文件并在同一事务提交资料、段、FTS、visual 定位、向量和资料设置。SQLite 对多个已附加数据库的崩溃原子提交依赖 rollback journal；WAL 不能提供这个保证。迁移脚本只新增向量表内容，dry-run 不写数据库，可重复执行，原 `.npy` 保留到回退期结束。
+
+移动创建目标文件前，服务级目录表文件中的 `move_targets` 持久记录源、目标位置。失败后先恢复 SQLite 日志，再删除本次创建且仍无资料、全文、图表、向量或参数的目标文件；重启时首次读取目录也执行同样恢复。既有空库和已提交的非空目标保留。移动和恢复持有同一个进程间文件锁，避免恢复误删尚在移动的空目标。目录表中的恢复记录和锁文件属于服务元数据，不是库标签。只读导入 dry-run 不执行恢复，也不创建目录或锁文件。
+
+旧导出没有每段指纹，导入时必须先核对清单中的全文快照指纹，再把当前每段指纹与原编码一起保存；快照不符就拒绝导入。此校验只用于一次性迁移，服务启动和检索不依赖整库指纹。重复导入校验编码与参数均相同后不写入，也不刷新时间戳。
+
+跨库移动在一个 rollback-journal 事务中提交。目标还没有向量，或目标与源的 SQ8 参数相同时，原样带走编码；目标没有向量时采用源参数。若目标已有向量且参数不同，移动仍提交，但丢弃移动资料的旧编码，并把启用向量的段标成待补算。单组 IVF1/SQ8 参数无法解释另一组参数；待补算让目标索引保留自己的量化参数，同时新移入的资料仍可被关键词检索，后续补算沿用新资料的正常路径。
+
+一次性导入命令和删除条件见 [`scripts/migrate/README.md`](../scripts/migrate/README.md)。
 
 ## 运行
 
@@ -29,5 +51,7 @@ python -m pytest -q --confcutdir=tests/library_search_service tests/library_sear
 python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py
 python library_search_service/export_contracts.py --check
 ```
+
+等价性测试读取 [`numpy_dense_top100.json`](../tests/library_search_service/fixtures/numpy_dense_top100.json)，不需要后端环境或子进程。相邻的生成脚本用迁出前后端的 `train_sq8`、`encode_sq8`、`NumpySQ8` 和两个固定种子生成合成编码、参数、编号、扫描顺序与预期结果。每个种子覆盖三批查询，包括随机查询、前 100 条边界上的部分同分和全同分；段号及顺序精确一致，分数容差 `rtol=1e-5`、`atol=1e-5`。原实现删除后继续保留该参考，不能用服务输出刷新它。
 
 容器从仓库根目录构建：`podman build -f library_search_service/Dockerfile -t gradus-lss:dev .`。

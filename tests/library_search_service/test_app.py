@@ -17,15 +17,17 @@ from library_search_service import export_contracts
 from library_search_service.app import app
 from library_search_service.config import Settings
 from library_search_service.contracts import ErrorEnvelope, StatusResponse
+from library_search_service.storage.index_manager import VectorIndexManager
 
 pytestmark = [pytest.mark.no_account, pytest.mark.asyncio]
 
 
 @pytest_asyncio.fixture
-async def client(monkeypatch: pytest.MonkeyPatch):
+async def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("LIBRARY_SEARCH_TOKEN", "synthetic-service-token")
     monkeypatch.setenv("LIBRARY_SEARCH_WORKER_THREADS", "2")
     monkeypatch.setenv("LIBRARY_SEARCH_OMP_THREADS", "1")
+    monkeypatch.setenv("LIBRARY_SEARCH_DATA_DIR", str(tmp_path))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://service.test") as value:
@@ -54,6 +56,47 @@ async def test_status_with_token_returns_valid_contract(client: httpx.AsyncClien
     assert payload.service_state == "ready"
     assert payload.libraries == []
     assert payload.contract_versions["status"] == "lib.status.v1"
+
+
+async def test_status_reports_loading_until_startup_preload_finishes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LIBRARY_SEARCH_TOKEN", "synthetic-service-token")
+    monkeypatch.setenv("LIBRARY_SEARCH_DATA_DIR", str(tmp_path))
+    entered = Event()
+    release = Event()
+    finished = Event()
+    load_all = VectorIndexManager.load_all
+
+    def blocked_load(manager) -> None:
+        entered.set()
+        release.wait(timeout=2)
+        load_all(manager)
+        finished.set()
+
+    monkeypatch.setattr(
+        "library_search_service.storage.index_manager.VectorIndexManager.load_all",
+        blocked_load,
+    )
+    async with app.router.lifespan_context(app):
+        assert await asyncio.to_thread(entered.wait, 1)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://service.test") as value:
+            headers = {"Authorization": "Bearer synthetic-service-token"}
+            loading = await value.post(
+                "/internal/lib/status",
+                json={"schema_version": "lib.status.v1", "library_ids": []},
+                headers=headers,
+            )
+            assert StatusResponse.model_validate(loading.json()).service_state == "loading"
+            release.set()
+            assert await asyncio.to_thread(finished.wait, 1)
+            ready = await value.post(
+                "/internal/lib/status",
+                json={"schema_version": "lib.status.v1", "library_ids": []},
+                headers=headers,
+            )
+            assert StatusResponse.model_validate(ready.json()).service_state == "ready"
 
 
 async def test_invalid_status_payload_is_rejected(client: httpx.AsyncClient) -> None:
