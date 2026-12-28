@@ -6,7 +6,7 @@ incremental add path), so the translation decision and the duplicate check need 
 
 1. ``metadata.json`` ``file_hashes``;
 2. the active index version's ``parse_signatures.json`` ``source_digest`` (the newest ready
-   flat ``version-N``, as ``index_versioning._latest_ready_flat_version`` picks it);
+   flat ``version-N``.
 3. ``.indexing-run.json`` ``documents[raw].source_hash`` of entries with status ``completed``;
 4. a streamed sha256 of the raw file, memoised in-process by ``(path, size, mtime_ns)`` -- only
    in a KB without any index record (sources 1-3 all empty), or for a file a record names with

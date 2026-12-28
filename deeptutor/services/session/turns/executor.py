@@ -245,6 +245,7 @@ class TurnExecutor:
 
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
+        tool_permission_notice = str(payload.pop("_tool_permission_notice", "") or "")
         session_id = execution.session_id
         capability_name = execution.capability
         workspace_mode = _workspace_mode(payload.get("workspace_mode"), capability=capability_name)
@@ -1124,6 +1125,16 @@ class TurnExecutor:
                 },
             )
             pending_done_event: StreamEvent | None = None
+            if tool_permission_notice:
+                await self._publish_live_event(
+                    execution,
+                    StreamEvent(
+                        type=StreamEventType.PROGRESS,
+                        source="system",
+                        content=tool_permission_notice,
+                        metadata={"trace_kind": "warning"},
+                    ),
+                )
             async for event in self.turn_engine.execute(context):
                 if event.type == StreamEventType.SESSION:
                     continue

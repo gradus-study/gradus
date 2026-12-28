@@ -59,6 +59,36 @@ async def test_a_crashed_turn_shows_and_stores_the_kind(runtime, monkeypatch, er
 
 
 @pytest.mark.asyncio
+async def test_a_first_message_that_begins_then_fails_keeps_the_conversation_and_turn(
+    runtime, monkeypatch
+) -> None:
+    from deeptutor.services.workspace import activity
+
+    def broken(*args, **kwargs):
+        raise OSError(13, "Permission denied", "/srv/data/x")
+
+    session_ids: list[str] = []
+    turn_ids: list[str] = []
+    begin = runtime.store.begin_turn
+
+    async def spy(session_id, *args, **kwargs):
+        turn = await begin(session_id, *args, **kwargs)
+        session_ids.append(session_id)
+        turn_ids.append(turn["id"])
+        monkeypatch.setattr(activity, "acquire_activity", broken)
+        return turn
+
+    monkeypatch.setattr(runtime.store, "begin_turn", spy)
+    with pytest.raises(OSError):
+        await runtime.start_turn(dict(_PAYLOAD))
+
+    assert await runtime.store.get_session(session_ids[0]) is not None
+    stored = await runtime.store.get_turn(turn_ids[0])
+    assert stored is not None
+    assert stored["error"].startswith("服务器出错了，请重试。（编号：")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("error", "stored"),
     [

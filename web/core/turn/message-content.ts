@@ -35,7 +35,8 @@ export function normalizeMessageContent(content: RawMessageContent): string {
   if (Array.isArray(content)) {
     return content
       .map((item) => {
-        if (!item || typeof item !== "object") return String(item);
+        if (item == null) return "";
+        if (typeof item !== "object") return String(item);
         return normalizeObjectContent(item as Record<string, unknown>);
       })
       .filter(Boolean)

@@ -27,21 +27,22 @@ Required interface (fixed names):
 
 from __future__ import annotations
 
+from datetime import datetime
 import importlib
 import json
+from pathlib import Path
 import re
 import runpy
 import socket
 import sys
 import time
-from datetime import datetime
-from pathlib import Path
 from urllib.parse import unquote
 
 import httpx
 import pytest
 
 from deeptutor.services.rag.book_meta_lookup import LookupFailed
+from tests._support.network import offline_network_guard
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -85,17 +86,8 @@ def clock(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
-    attempts: list = []
-
-    def _blocked(*args, **kwargs):
-        attempts.append((args, kwargs))
-        raise OSError("network blocked by the BOOK-META-B gate")
-
-    monkeypatch.setattr(socket.socket, "connect", _blocked)
-    monkeypatch.setattr(socket.socket, "connect_ex", _blocked)
-    monkeypatch.setattr(socket, "create_connection", _blocked)
-    monkeypatch.setattr(socket, "getaddrinfo", _blocked)
-    yield attempts
+    with offline_network_guard(monkeypatch, message="network blocked by the BOOK-META-B gate") as attempts:
+        yield attempts
     assert attempts == [], f"real network was attempted: {attempts!r}"
 
 

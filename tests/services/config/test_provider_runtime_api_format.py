@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Runtime resolution of ``api_format`` and per-model capability overrides."""
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ from deeptutor.services.config.provider_runtime import resolve_llm_runtime_confi
 from deeptutor.services.llm import provider_factory
 from deeptutor.services.llm.capabilities import (
     catalog_capability_override,
-    set_catalog_capability_overrides,
     supports_tools,
 )
 from deeptutor.services.llm.config import LLMConfig
@@ -132,19 +132,16 @@ def test_openai_profile_with_api_version_is_an_azure_deployment() -> None:
 def test_model_capability_overrides_are_published_on_resolution() -> None:
     profile = _profile(binding="ollama", base_url="http://localhost:11434/v1", api_key="")
     profile["models"][0]["capabilities"] = {"tools": True, "vision": False}
-    try:
-        resolve_llm_runtime_config(catalog=_catalog(profile))
-        assert catalog_capability_override("ollama", "some-model", "supports_tools") is True
-        assert supports_tools("ollama", "some-model") is True
-        # The agentic gate normally refuses tools on local servers; the
-        # user's declaration is exactly what should override that.
-        assert can_use_native_tool_calling(binding="ollama", model="some-model") is True
-        assert can_use_native_tool_calling(binding="ollama", model="another-model") is False
+    resolve_llm_runtime_config(catalog=_catalog(profile))
+    assert catalog_capability_override("ollama", "some-model", "supports_tools") is True
+    assert supports_tools("ollama", "some-model") is True
+    # The agentic gate normally refuses tools on local servers; the
+    # user's declaration is exactly what should override that.
+    assert can_use_native_tool_calling(binding="ollama", model="some-model") is True
+    assert can_use_native_tool_calling(binding="ollama", model="another-model") is False
 
-        # Removing the override in the catalog removes it at runtime too.
-        del profile["models"][0]["capabilities"]
-        resolve_llm_runtime_config(catalog=_catalog(profile))
-        assert catalog_capability_override("ollama", "some-model", "supports_tools") is None
-        assert can_use_native_tool_calling(binding="ollama", model="some-model") is False
-    finally:
-        set_catalog_capability_overrides([])
+    # Removing the override in the catalog removes it at runtime too.
+    del profile["models"][0]["capabilities"]
+    resolve_llm_runtime_config(catalog=_catalog(profile))
+    assert catalog_capability_override("ollama", "some-model", "supports_tools") is None
+    assert can_use_native_tool_calling(binding="ollama", model="some-model") is False
