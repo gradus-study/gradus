@@ -13,6 +13,7 @@ from deeptutor.access.account import account_context
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import request_attachment_parse, session_deletion_consumer
 from deeptutor.services.session import conversation_last_active_at, get_session_store
+from deeptutor.services.session.events import SessionDeleted
 from deeptutor.services.storage import get_attachment_store
 from tests._support.lessons import Pages
 
@@ -48,7 +49,13 @@ async def test_conversation_delete_removes_original_and_evidence_parse_state(stu
     assert result == {"deleted": True, "session_id": "conversation-1"}
     assert rows(parses) == []
     # Duplicate deletion delivery and a delayed parse request cannot resurrect work.
-    [event] = store.deletions.deleted_sessions().items
+    with closing(sqlite3.connect(store.db_path)) as db:
+        row = db.execute(
+            "SELECT event_id, user_id, workspace_id, session_id, occurred_at "
+            "FROM session_deletion_outbox WHERE session_id='conversation-1'"
+        ).fetchone()
+    assert row is not None
+    event = SessionDeleted(*row)
     session_deletion_consumer(store.deletions.scope)(event)
     request_attachment_parse("conversation-1", "file-1")
     assert attachment_store.resolve_path(**file) is None

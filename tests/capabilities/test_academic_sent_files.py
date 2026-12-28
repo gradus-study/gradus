@@ -376,7 +376,14 @@ def _history(world, client):
     async def act():
         store = get_session_store()
         rows = await store.get_messages("s")
-        await store.delete_message(rows[-1]["id"])  # The stand-in reply of ``world.turn``.
+        await store.delete_turn_by_message("s", rows[-1]["id"])
+        await store.add_message(
+            "s",
+            "user",
+            "Synthetic question.",
+            capability="tm_mastery",
+            metadata={"turn_id": "t"},
+        )
         await store.add_message(
             "s",
             "assistant",

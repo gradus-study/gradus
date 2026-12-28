@@ -16,6 +16,7 @@ from deeptutor.services.workspace import get_content_workspace_service
 from tests._support.chat import DEFAULT_MODEL, OTHER_MODEL, RecordingTutor, Turn
 from tests.casdoor_fake import load_grant, save_grant
 from tests.uploads import upload
+from tests.services.session.runtime_test_helpers import turn_application_service
 
 pytestmark = pytest.mark.asyncio
 
@@ -97,23 +98,28 @@ async def test_a_caller_that_names_no_message_gets_an_answer_to_the_newest_quest
 ) -> None:
     """The Python interface can leave the message out; a page always names it."""
     earlier = await chat.ask("earlier question")
-    turn = await chat.ask("what is 2+2?", session_id=earlier.session_id)
-    if not answered:
-        await chat.store.delete_message(turn.answer_id)
+    if answered:
+        turn = await chat.ask("what is 2+2?", session_id=earlier.session_id)
+        question_id = turn.question_id
+    else:
+        question_id = await chat.store.add_message(
+            earlier.session_id, "user", "what is 2+2?"
+        )
     chat.model.answer = "new answer"
 
-    _session, again = await chat.runtime.regenerate_last_turn(turn.session_id)
-    async for _event in chat.runtime.subscribe_turn(again["id"], after_seq=0):
+    _session, again = await chat.runtime.regenerate_last_turn(earlier.session_id)
+    service = turn_application_service(chat.runtime)
+    async for _event in service.subscribe_turn(again["id"], after_seq=0):
         pass
 
-    assert [row[1:] for row in await _rows(chat, turn.session_id)] == [
+    assert [row[1:] for row in await _rows(chat, earlier.session_id)] == [
         ("user", "earlier question"),
         ("assistant", "ok"),
         ("user", "what is 2+2?"),
         ("assistant", "new answer"),
     ]
-    question, answer = (await chat.saved(turn.session_id))["messages"][-2:]
-    assert question["id"] == answer["parent_message_id"] == turn.question_id
+    question, answer = (await chat.saved(earlier.session_id))["messages"][-2:]
+    assert question["id"] == answer["parent_message_id"] == question_id
     assert chat.model.prompt.count("what is 2+2?") == 1
 
 
