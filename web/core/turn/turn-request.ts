@@ -139,9 +139,10 @@ function snapshotOf(
   const edited = options.editedMessageId !== undefined
     ? { editedSubmissionId: options.editedSubmissionId } : {};
   if (options.requestSnapshotOverride) {
-    return {
-      ...options.requestSnapshotOverride, ...(files ? { attachments: files } : {}), ...edited,
-    };
+    // Book references survive only in messages stored before they were retired; a new turn
+    // does not send them, so its snapshot does not carry them either.
+    const { bookReferences: _retired, ...replayed } = options.requestSnapshotOverride;
+    return { ...replayed, ...(files ? { attachments: files } : {}), ...edited };
   }
   const { historyReferences, questionNotebookReferences } = settings;
   // The bubble names who the message was handed to, as the one the server stores will.
