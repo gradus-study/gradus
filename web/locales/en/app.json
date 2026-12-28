@@ -13,6 +13,7 @@
   "Too long to recognize": "Too long to recognize",
   "Many files are being read right now. Please try again later.": "Many files are being read right now. Please try again later.",
   "The file could not be read this time. The file itself may be fine; please try again later.": "The file could not be read this time. The file itself may be fine; please try again later.",
+  "Text recognition is paused for now because the reading budget has run out. Please try again later.": "Text recognition is paused for now because the reading budget has run out. Please try again later.",
   "This file could not be read. It may be damaged, password-protected or too large once unpacked. Save it again or split it, then add it again.": "This file could not be read. It may be damaged, password-protected or too large once unpacked. Save it again or split it, then add it again.",
   "Parsing retry unavailable. Try again later.": "Parsing retry unavailable. Try again later.",
   "Paste a webpage link": "Paste a webpage link",

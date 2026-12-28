@@ -116,8 +116,8 @@
 | `FN-02` | 共享服务 / 对话循环与运行时 | `deeptutor/agents/loop/pipeline.py`；`deeptutor/runtime/orchestrator.py`、`stream_bus.py`、`worker_tasks.py`、`agentic/client.py`、`agentic/tool_arg_guard.py`、`ts_engine/client.py`；`deeptutor/tools/ask_user.py`（15 项） | 上游 | 同上 | 已清理 14 项，内存任务搬到 `tests/_support/worker_tasks.py`；`ts_engine/client.py` 的 `_terminate_children` 是假阳性，不删：它由 `atexit.register` 注册，进程退出时清理引擎子进程 | 通用验收；`test_allocate_bytes` 搬到测试目录里，由测试自己提供给子进程 | P1 | 已完成 |
 | `FN-03` | 共享服务 / 回合协调 | `deeptutor/runtime/coordination/protocol.py`、`memory.py`、`redis.py` 的 `renew_turn`、`renew_leader`；`journal.py` 的 `flush_terminal` 和整个模块 | 上游 | 同上 | 回合租约由 `turns/lifecycle.py` 启动 `LeaseHeartbeat` 续期，主节点租约由 `background_leader.py` 启动它续期；`TurnEventJournal` 没有产品调用，事件由回合流程发布和持久化，恢复由 `recovery.py` 负责 | 已移除异步续租接口和未使用的事件日志模块；保留同步续租辅助与其 Lua 脚本，并用协调入口和恢复逻辑覆盖产品行为；通用验收；本机带 `DEEPTUTOR_TEST_REDIS_URL` 跑 Redis 集成测试 | P1 | 已完成 |
 | `FN-04` | 共享服务 / 配置与设置 | `deeptutor/services/config/knowledge_base_config.py`、`loader.py`、`readiness.py`、`runtime_settings.py`、`settings_presets.py`、`settings_spec.py`；`deeptutor/config/settings.py`；`deeptutor/utils/config_manager.py`；`deeptutor/services/settings/interface_settings.py`；`deeptutor/api/routers/settings.py` 的 `UISettings`；`deeptutor/services/path_service.py`（28 项） | 上游 | 同上 | 17 个没有调用（含已标弃用的 `Settings.llm_retry`、旧路径辅助 `get_notebook_file` 等）；11 个只有测试调用，其中 `ConfigManager.reset_for_tests`、`replace_ui_settings` 是测试夹具在用；`PathService.reset_instance` 另被 `scripts/migrate/build_kbs.py` 调用 | 通用验收；测试夹具改用 `monkeypatch` 重置单例或走设置接口；`reset_instance` 等 `SCR-02` 删掉 `build_kbs.py` 后再删 | P2 | 待清理 |
-| `FN-05` | 共享服务 / 模型调用与提示词 | `deeptutor/services/llm/client.py`、`config.py`、`image_description.py`、`provider_core/base.py`、`provider_core/openai_compat_provider.py`；`deeptutor/services/embedding/client.py`、`config.py`；`deeptutor/services/prompt/manager.py`（15 项） | 上游 | 同上 | 已删除除两项外的目标符号及仅测它们的用例；`get_image_description_client` 没有生产调用，但设置接口仍接受图片描述模型，作为可能的业务缺口保留；`ToolCallRequest.to_openai_tool_call` 留待 RET-08 决策 | 通用验收；上述两项分别由待确认的图片描述流程、RET-08 决策处理 | P1 | 待清理 |
-| `FN-06` | 共享服务 / 工具、MCP、技能和通用工具函数 | `deeptutor/services/mcp/oauth.py`、`catalog/models.py`；`deeptutor/services/skill/runtime.py`、`service.py`；`deeptutor/plugins/registry.py`；`deeptutor/tools/rag_tool.py`；`deeptutor/services/github_source/client.py`；`deeptutor/services/sandbox/spec.py`；`deeptutor/services/search/web_service.py` 的 `WebService`；`deeptutor/core/errors.py`、`tool_protocol.py`；`deeptutor/utils/document_extractor.py`、`document_validator.py`、`file_types.py`（22 项） | 上游 / 新增 | 同上 | 8 个没有调用；14 个只有测试调用，如 MCP OAuth 存储的四个读写方法、`ExecRequest.of_argv`、`FileTypeRouter` 的四个方法、两个没人抛的异常类；`WebService`、`ToolEventSink` 是没有任何代码按它标注类型的 Protocol | 通用验收；`WebService` 的契约测试改为测真实的搜索服务实现 | P1 | 待清理 |
+| `FN-05` | 共享服务 / 模型调用与提示词 | `deeptutor/services/llm/client.py`、`config.py`、`image_description.py`、`provider_core/base.py`、`provider_core/openai_compat_provider.py`；`deeptutor/services/embedding/client.py`、`config.py`；`deeptutor/services/prompt/manager.py`（15 项） | 上游 | 同上 | 已删除文档图片描述模型、`image_caption` 设置、校验和孤立测试；旧设置文件中的 `image_caption` 会在加载时归一化并丢弃；其余两项仍待处理：`get_image_description_client` 的图片描述流程和 `ToolCallRequest.to_openai_tool_call` 的 RET-08 决策 | 通用验收；上述两项分别由图片描述流程确认、RET-08 决策处理 | P1 | 待清理 |
+| `FN-06` | 共享服务 / 工具、MCP、技能和通用工具函数 | `deeptutor/services/mcp/oauth.py`、`catalog/models.py`；`deeptutor/services/skill/runtime.py`、`service.py`；`deeptutor/plugins/registry.py`；`deeptutor/tools/rag_tool.py`；`deeptutor/services/github_source/client.py`；`deeptutor/services/sandbox/spec.py`；`deeptutor/services/search/web_service.py` 的 `WebService`；`deeptutor/core/errors.py`、`tool_protocol.py`；`deeptutor/utils/document_extractor.py`、`document_validator.py`、`file_types.py`（18 项） | 上游 / 新增 | 已删除目标符号及仅测它们的用例；`OwnerTokenStorage` 的四个方法是 `mcp.client.auth.TokenStorage` 回调，由 `OAuthClientProvider` 通过 `storage` 调用，属于 SDK 协议入口，保留 | 通用验收；`WebService` 的契约测试改为测真实的搜索服务实现；OAuth 方法列入附录 F.2 的框架回调假阳性 | P1 | 已完成 |
 | `FN-07` | 共享服务 / 接口层工具和应用外壳 | `deeptutor/api/utils/progress_broadcaster.py`、`task_id_manager.py`、`task_log_stream.py`；`deeptutor/app/container.py` 的 `migrate_legacy_chat`；`deeptutor/adapters/tm_service/budget.py` 的 `remaining_seconds`；`deeptutor/services/auth.py` 的 `create_token` | 上游 / 新增 | 同上 | 4 个没有调用；`retained_task_count` 只有测试调用；`create_token` 只有测试在用（18 个测试文件和 `tests/_support/` 里的夹具），产品登录走 Casdoor | 通用验收；`create_token` 的夹具改成测试自己签令牌或走真实登录入口 | P2 | 待清理 |
 | `FN-08` | 共享服务 / 事件总线 | `deeptutor/events/event_bus.py`、`deeptutor/events/__init__.py`（共 220L）；`deeptutor/api/main.py` 启停它的两段；`deeptutor/runtime/orchestrator.py` 发布 `CAPABILITY_COMPLETE` 的一段 | 上游 | 业务问题任务单“不在本清单里”转来，和该单 `PI-37` 是同一件事 | 产品里没有订阅这条总线的代码，`orchestrator.py` 的 `bus.subscribe()` 是另一条 `StreamBus`；`EventBus.reset()` 没有调用者；有 8 个测试文件引用 | 按 `PI-37` 的结论处理：确认没有订阅者就在这里整个删掉，连同发布方、启停代码和只测它的测试；通用验收 | P2 | 待清理 |
 | `FN-09` | 共享服务 / 应用门面 | `deeptutor/app/facade.py` 的 `get_capability_contracts`、`get_capability_contract`、`stream_turn` | 上游 | 只被 `scripts/check_minimal_install.py` 和测试调用 | 业务问题任务单里分模块打包一项已定为删除：只装核心包跑不起来，Gradus 只发完整镜像 | 随业务问题任务单删除分模块打包（`scripts/check_minimal_install.py` 等）的那一行一起删掉这三个方法和只测它们的测试；通用验收 | P2 | 待清理 |
@@ -292,7 +292,7 @@
 
 按 `main` 上的代码逐个用 `git grep` 核对调用方。“没有任何调用”指仓库里除定义外找不到这个名字；“只有测试调用”的符号后面标 †。测试文件是按名字查出来的，常见的名字可能多列了几个不相干的文件，动手时以实际导入为准。
 
-#### F.1 表 6 和 `PY-13`、`PY-14` 的符号清单（共 326 项）
+#### F.1 表 6 和 `PY-13`、`PY-14` 的符号清单（共 321 项）
 
 只列 vulture 报出的符号。业务问题任务单转来的分支和方法（`FN-08`、`FN-12` 的两个订阅方法、`FN-13`、`FN-14`、`FN-16` 的 `abandon_turn_cards`、`FN-19`、`FN-27`）写在表 6 各行里。
 
@@ -328,7 +328,7 @@
   - `deeptutor/services/path_service.py`：`reset_instance`†、`get_agent_base_dir`、`get_notebook_file`、`get_notebook_index_file`、`get_chat_dir`、`get_chat_session_file`、`ensure_agent_dir`、`ensure_task_dir`；测试：`tests/api/test_marginnote4_router.py`、`tests/capabilities/marginnote4/test_store.py`、`tests/knowledge/test_marginnote4_kb.py`、`tests/services/test_path_service_runtime_home.py`
   - `deeptutor/services/settings/interface_settings.py`：`replace_ui_settings`†；测试：`tests/agents/test_notebook_analysis_agent.py`、`tests/api/routers/test_quiz_judge_unit.py`、`tests/api/test_ws_new_answer.py`、`tests/api/test_ws_resend.py` 等 7 个
   - `deeptutor/utils/config_manager.py`：`get_env_info`†、`validate_required_env`、`reset_for_tests`†；测试：`tests/access/test_deleted_account_data.py`、`tests/api/test_kb_catalog_search.py`、`tests/core/test_config_manager.py`、`tests/multi_user/test_kb_catalog_api.py` 等 11 个
-- **`FN-05`**（16 项：5 项没有任何调用，11 项只有测试调用）
+- **`FN-05`**（15 项：5 项没有任何调用，10 项只有测试调用）
   - `deeptutor/services/embedding/client.py`：`embed_contents`†、`embed_sync`†；测试：`tests/services/embedding/test_client_runtime.py`、`tests/services/test_account_threads.py`
   - `deeptutor/services/embedding/config.py`：`scoped_embedding_config`
   - `deeptutor/services/llm/client.py`：`get_model_func`†、`get_vision_model_func`†、`supports_multimodal_images`†；测试：`tests/services/llm/test_client.py`、`tests/services/llm/test_image_description_vision_gate.py`
@@ -336,14 +336,13 @@
   - `deeptutor/services/llm/image_description.py`：`supports_multimodal_images`†、`get_image_description_client`†、`image_description_limits`；测试：`tests/services/llm/test_client.py`、`tests/services/llm/test_image_description_selection.py`、`tests/services/llm/test_image_description_vision_gate.py`
   - `deeptutor/services/llm/provider_core/base.py`：`to_openai_tool_call`†、`has_tool_calls`；测试：`tests/services/llm/test_claude_code_provider.py`、`tests/services/llm/test_codebuddy_provider.py`、`tests/services/llm/test_native_web_search.py`
   - `deeptutor/services/llm/provider_core/openai_compat_provider.py`：`_coerce_dict`、`_extract_text_content`
-  - `deeptutor/services/prompt/manager.py`：`get_prompt`†、`reload_prompts`†；测试：`tests/core/test_prompt_manager.py`
-- **`FN-06`**（22 项：8 项没有任何调用，14 项只有测试调用）
+  - `deeptutor/services/prompt/manager.py`：`reload_prompts`†；测试：`tests/core/test_prompt_manager.py`
+- **`FN-06`**（18 项：8 项没有任何调用，10 项只有测试调用）
   - `deeptutor/core/errors.py`：`LLMContextError`†、`EnvironmentConfigError`†；测试：`tests/core/test_context.py`
   - `deeptutor/core/tool_protocol.py`：`ToolEventSink`
   - `deeptutor/plugins/registry.py`：`is_enabled`
   - `deeptutor/services/github_source/client.py`：`get_default_branch`
   - `deeptutor/services/mcp/catalog/models.py`：`secret_field_keys`
-  - `deeptutor/services/mcp/oauth.py`：`get_tokens`†、`set_tokens`†、`get_client_info`†、`set_client_info`†；测试：`tests/services/mcp/test_oauth.py`
   - `deeptutor/services/sandbox/spec.py`：`of_argv`†；测试：`tests/services/sandbox/test_argv_exec.py`、`tests/services/sandbox/test_process_cancellation.py`、`tests/services/sandbox/test_sandbox.py`
   - `deeptutor/services/search/web_service.py`：`WebService`†；测试：`tests/services/search/test_web_service_contract.py`
   - `deeptutor/services/skill/runtime.py`：`resolve_runtime_skill`
@@ -467,11 +466,11 @@
 - **`PY-14`**（1 项：0 项没有任何调用，1 项只有测试调用）
   - `deeptutor/services/model_selection/reasoning.py`：`supported_reasoning_efforts`†；测试：`tests/services/llm/test_minimax_current_models.py`、`tests/services/model_selection/test_llm_selection.py`
 
-#### F.2 排除的假阳性（vulture 70 项，deptry 9 项）
+#### F.2 排除的假阳性（vulture 74 项，deptry 9 项）
 
 这些是业务在用、只是静态引用查不到的，不列入清理：
 
-- **框架按方法名或注册回调（22 项）：** `HTMLParser` 的 `handle_*`（`deeptutor/services/rag/reflow_pages.py` 4 个、`rag/tm_blocks/table_markdown.py` 2 个、`deeptutor/utils/document_extractor.py` 1 个、`rag/pipelines/kiwix/client.py` 1 个）；`BaseHTTPRequestHandler` 的 `do_GET`、`do_POST`、`log_message`（`deeptutor/services/sandbox/runner/server.py`，文件已在入口清单）；`urllib` 处理器的 `redirect_request`、`http_open`、`https_open`（`deeptutor/services/ocr_incremental/cloud_http.py`）；枚举的 `_missing_`（`deeptutor/learning/models.py` 3 个）；pytest 自动夹具 `_loopback_only`（`tutor/gates/` 下 3 个 `conftest.py`；`[tool.vulture]` 的 `exclude` 写的是 `tutor/gates/*`，没有排掉更深一层的文件）；`@atexit.register` 注册的 `_atexit_cleanup`（`deeptutor/services/subagent/opencode_server.py`，随 `RET-01` 退场）；`atexit.register(_terminate_children)` 注册的 `_terminate_children`（`deeptutor/runtime/ts_engine/client.py`）。
+- **框架按方法名或注册回调（26 项）：** `HTMLParser` 的 `handle_*`（`deeptutor/services/rag/reflow_pages.py` 4 个、`rag/tm_blocks/table_markdown.py` 2 个、`deeptutor/utils/document_extractor.py` 1 个、`rag/pipelines/kiwix/client.py` 1 个）；`BaseHTTPRequestHandler` 的 `do_GET`、`do_POST`、`log_message`（`deeptutor/services/sandbox/runner/server.py`，文件已在入口清单）；`urllib` 处理器的 `redirect_request`、`http_open`、`https_open`（`deeptutor/services/ocr_incremental/cloud_http.py`）；枚举的 `_missing_`（`deeptutor/learning/models.py` 3 个）；pytest 自动夹具 `_loopback_only`（`tutor/gates/` 下 3 个 `conftest.py`；`[tool.vulture]` 的 `exclude` 写的是 `tutor/gates/*`，没有排掉更深一层的文件）；`@atexit.register` 注册的 `_atexit_cleanup`（`deeptutor/services/subagent/opencode_server.py`，随 `RET-01` 退场）；`atexit.register(_terminate_children)` 注册的 `_terminate_children`（`deeptutor/runtime/ts_engine/client.py`）；MCP SDK `TokenStorage` 回调 `get_tokens`、`set_tokens`、`get_client_info`、`set_client_info`（`deeptutor/services/mcp/oauth.py` 的 `OwnerTokenStorage`，由 `OAuthClientProvider(storage=...)` 调用）。
 - **按名字分派（19 项）：** `deeptutor/capabilities/academic/export/latex_omml.py` 的 `_do_*`，由 `getattr(self, f"_do_{plain}")` 调用。
 - **插件和模块清单注册（24 项）：** `deeptutor/modules/manifests/*.json` 里 `class_path`、`start`、`stop` 指向的 `ChatCapability`、`DeepResearchCapability`、`PreprintTool`、`ResearchAuditTool`、`ResearchLiteratureTool`、`CronTool`（随 `RET-05`）、`knowledge/module_service.py` 的 `start_github_sync` 和 `stop_github_sync`、`services/cron/module_service.py` 的 `start_cron` 和 `stop_cron`（随 `RET-05`）；用 `@register_provider` 注册的 14 个搜索供应商类（`deeptutor/services/search/providers/`）。
 - **按字符串路径交给子进程（1 项）：** `deeptutor/services/ocr/prepare.py` 的 `prepare_document`，`ocr/provider.py` 以 `"deeptutor.services.ocr.prepare:prepare_document"` 交给子进程运行。

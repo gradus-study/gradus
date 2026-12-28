@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Curated MCP catalog: the shape of one installable entry.
 
 The catalog is a *template* store, not a second config store. An entry knows the
@@ -216,10 +217,6 @@ class McpCatalogEntry:
 
     def requires(self, lang: str = "en") -> str:
         return localized_text(self.requires_i18n, lang)
-
-    def secret_field_keys(self) -> tuple[str, ...]:
-        return tuple(spec.key for spec in self.fields if spec.secret)
-
 
 class BuiltServer(NamedTuple):
     """A ready-to-persist config plus the credential values to store beside it.
