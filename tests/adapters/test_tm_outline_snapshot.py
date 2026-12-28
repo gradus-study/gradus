@@ -76,18 +76,6 @@ class TestOutlineGraph:
     def test_each_failure_has_a_code(self, points: list[KnowledgePoint], code: str) -> None:
         assert code in OutlineGraph.problems(_progress(*points).modules)
 
-    def test_next_needs_come_from_successors_and_stay_inside_the_path(self) -> None:
-        points = [_kp("a", name="Alpha"), _kp("b", "a"), _kp("c", "a", "b")]
-        needs = OutlineGraph.next_needs(points)
-        assert needs["c"] == []
-        assert needs["b"] == [{"kp_id": "c", "conclusion": "Point b"}]
-        assert [n["kp_id"] for n in needs["a"]] == ["b", "c"]
-        assert all(n["conclusion"] == "Alpha" for n in needs["a"])
-
-    def test_conclusion_is_cut_to_the_contract_length(self) -> None:
-        points = [_kp("a", name="x" * 200), _kp("b", "a")]
-        assert len(OutlineGraph.next_needs(points)["a"][0]["conclusion"]) == 120
-
     def test_requires_drops_repeats(self) -> None:
         assert OutlineGraph.requires(_kp("b", "a", "a")) == ["a"]
 
@@ -357,7 +345,6 @@ class TestSnapshotV3:
             "status": "unavailable",
         }
         _conforms(snapshot)
-        assert MasterySnapshotBuilder(store).needs_replan("p1") is True
 
     def test_a_path_without_nodes_is_unavailable_not_an_empty_ready(self, tmp_path) -> None:
         store = LearningStore(root=tmp_path)

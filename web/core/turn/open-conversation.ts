@@ -70,6 +70,7 @@ export function describeOpenConversation(state: ProviderState, language: () => s
     lastTurnFailed: isFailedTurnVisible(
       session.messages, session.selectedBranches, session.status, session.isStreaming,
     ),
+    lastTurnOutcome: session.lastTurnOutcome,
     submissionFailed: isUnsent(session),
     submissionNeedsReview: unsentTail?.failedSubmissionNeedsReview === true,
     submissionNotSaved: unsentTail?.failedSubmissionNotSaved === true,

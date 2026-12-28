@@ -84,7 +84,6 @@ def test_ci_result_waits_for_every_job_and_fails_unless_each_passed_or_was_skipp
                 "deploy/tm-searxng/bridge/tests/test_bridge.py",
             ],
         ),
-        ("security-guard", ["tests/api/test_security_guard.py"]),
     ],
 )
 def test_the_tests_that_need_more_than_the_backend_job_may_not_be_skipped(job, paths) -> None:

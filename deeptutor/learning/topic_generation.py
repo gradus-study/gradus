@@ -496,16 +496,6 @@ GENERATION_ATTEMPTS = 2
 _MAX_REPORTED_PROBLEMS = 6
 
 
-def _generated_points(raw_modules: list[Any]) -> list[dict[str, Any]]:
-    return [
-        kp
-        for module in raw_modules
-        if isinstance(module, dict)
-        for kp in (module.get("knowledge_points") or [])
-        if isinstance(kp, dict)
-    ]
-
-
 def _point_ref(raw_kp: dict[str, Any]) -> str:
     return str(raw_kp.get("ref") or "").strip()
 
