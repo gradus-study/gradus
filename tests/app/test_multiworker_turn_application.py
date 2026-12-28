@@ -152,12 +152,20 @@ async def two_workers(tmp_path):
         await runtime.close()
 
 
-def _collect(app, turn_id: str, after_seq: int = 0) -> tuple[list[dict], asyncio.Task[None]]:
+def _collect(
+    app,
+    turn_id: str,
+    after_seq: int = 0,
+    *,
+    done_received: asyncio.Event | None = None,
+) -> tuple[list[dict], asyncio.Task[None]]:
     received: list[dict] = []
 
     async def run() -> None:
         async for event in app.subscribe_turn(turn_id, after_seq):
             received.append(event)
+            if event["type"] == "done" and done_received is not None:
+                done_received.set()
 
     return received, asyncio.create_task(run())
 
@@ -701,7 +709,8 @@ async def test_stopping_reports_the_message_actually_stored(
 
         monkeypatch.setattr(two_workers.runtime.store, "link_turn_message", held_link)
     session, turn = await two_workers.a.start_turn(_payload())
-    received, subscriber = _collect(two_workers.b, turn["id"])
+    done_received = asyncio.Event()
+    received, subscriber = _collect(two_workers.b, turn["id"], done_received=done_received)
     try:
         await asyncio.wait_for(model_ready.wait(), timeout=30)
         if moment != "before_save":
@@ -732,6 +741,7 @@ async def test_stopping_reports_the_message_actually_stored(
 
         await asyncio.wait_for(interruption, timeout=3)
         if moment == "during_save_after_grace":
+            await asyncio.wait_for(done_received.wait(), timeout=30)
             done_event = next(event for event in received if event["type"] == "done")
             assert done_event["metadata"]["assistant_message_pending"] is True
             assert "assistant_message_id" not in done_event["metadata"]
@@ -774,13 +784,14 @@ async def test_stopping_reports_the_message_actually_stored(
 
 @pytest.mark.asyncio
 async def test_stopping_finishes_when_the_assistant_save_never_completes(monkeypatch, two_workers) -> None:
-    started, go_on, _saved = _hold_answer(monkeypatch, two_workers.runtime.store)
+    started, go_on, saved = _hold_answer(monkeypatch, two_workers.runtime.store)
     loop_clock = [asyncio.get_running_loop().time()]
     two_workers.runtime._clock = lambda: loop_clock[0]
     timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_GRACE_SECONDS)
     cancel_timers = HeldAsyncioTimers(monkeypatch, executor._FINISH_CANCEL_INTERVAL_SECONDS)
     session, turn = await two_workers.a.start_turn(_payload())
-    received, subscriber = _collect(two_workers.b, turn["id"])
+    done_received = asyncio.Event()
+    received, subscriber = _collect(two_workers.b, turn["id"], done_received=done_received)
     try:
         await asyncio.wait_for(started.wait(), timeout=30)
         interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], "cancelled"))
@@ -793,6 +804,7 @@ async def test_stopping_finishes_when_the_assistant_save_never_completes(monkeyp
         loop_clock[0] += executor._FINISH_GRACE_SECONDS
         timers.fire(timer)
         await asyncio.wait_for(interruption, timeout=3)
+        await asyncio.wait_for(done_received.wait(), timeout=30)
         done_event = next(event for event in received if event["type"] == "done")
         assert done_event["metadata"]["status"] == "cancelled"
         assert done_event["metadata"]["assistant_message_pending"] is True
@@ -806,6 +818,7 @@ async def test_stopping_finishes_when_the_assistant_save_never_completes(monkeyp
         assert not await two_workers.coordinator.is_tail_open(turn["id"])
     finally:
         go_on.set()
+        await asyncio.wait_for(saved.wait(), timeout=30)
         subscriber.cancel()
         await asyncio.gather(subscriber, return_exceptions=True)
 
