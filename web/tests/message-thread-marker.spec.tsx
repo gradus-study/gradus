@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
