@@ -15,7 +15,7 @@ python -m pip install ruff==0.17.3
 ```
 
 - 不要漏掉 `-c deploy/prod/constraints.txt`：它固定成 CI 和镜像用的版本。FastAPI 新一点，导出的接口文件就会不同，CI 不通过。
-- 可选依赖用 `python scripts/install_extras.py <名字>` 装。它装失败也不会报错退出，输出里有 `pip exited` 就再跑一次。不要把功能包的 wheel 装在源码环境上，会分不清用的是哪份代码。
+- 可选依赖用 `python scripts/install_extras.py <名字>` 装。它装失败也不会报错退出，输出里有 `pip exited` 就再跑一次。
 
 ## 登录和启动
 

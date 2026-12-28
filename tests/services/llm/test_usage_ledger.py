@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 import json
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -10,6 +11,11 @@ from deeptutor.services.llm import factory, metrics, usage_ledger
 from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse
 from deeptutor.services.session.usage_statistics import aggregate_usage
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(metrics, "time", NS(**{**vars(time), "time": lambda: 1_767_225_600.0}))
 
 
 class Provider(LLMProvider):
@@ -32,7 +38,7 @@ async def test_factory_records_background_completion_and_stream_without_turn(mon
     assert "".join([part async for part in factory.stream("private prompt")]) == "answer"
     records = usage_ledger.usage_records(0, 9999999999)
     assert len(records) == 2
-    result = aggregate_usage(records, year=datetime.now(timezone.utc).year, timezone="UTC")
+    result = aggregate_usage(records, year=2026, timezone="UTC")
     assert result.totals.total_tokens == 240
     assert result.totals.total_calls == 2
     assert result.sessions == 0
@@ -56,7 +62,7 @@ async def test_ledger_and_saved_turn_merge_once_with_partial_write_recovery():
     ledger = usage_ledger.usage_records(0, 9999999999)
     history = [{**ledger[0], "summaries": [collector.summary()]}]
     merged = usage_ledger.merge_records(history, ledger)
-    result = aggregate_usage(merged, year=datetime.now(timezone.utc).year, timezone="UTC")
+    result = aggregate_usage(merged, year=2026, timezone="UTC")
     assert result.totals.total_tokens == 120
     assert result.turns == result.tracked_turns == result.sessions == 1
     # Simulate a persisted snapshot for a second call whose ledger write failed.
@@ -64,19 +70,14 @@ async def test_ledger_and_saved_turn_merge_once_with_partial_write_recovery():
     history[0]["summaries"] = [collector.summary()]
     result = aggregate_usage(
         usage_ledger.merge_records(history, ledger),
-        year=datetime.now(timezone.utc).year,
+        year=2026,
         timezone="UTC",
     )
     assert result.totals.total_tokens == 240
     assert result.totals.total_calls == 2
     assert result.turns == 1
     # Removing the conversation does not remove the durable consumption.
-    assert (
-        aggregate_usage(
-            ledger, year=datetime.now(timezone.utc).year, timezone="UTC"
-        ).totals.total_tokens
-        == 120
-    )
+    assert aggregate_usage(ledger, year=2026, timezone="UTC").totals.total_tokens == 120
 
 
 @pytest.mark.asyncio

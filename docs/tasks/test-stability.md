@@ -71,6 +71,8 @@
 |---|---|---|---|---|---|---|
 | `FL-11` | 用户界面 / 测试 | `web/tests/chat/StandaloneComposer.smoke.spec.tsx` 的 “does not count files that were removed meanwhile” | 偶尔失败：异步操作后马上用 `getByRole` 找输入框，界面还没更新完，找不到 | 找元素前先等条件（`findBy*` 或 `waitFor`），不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：把修复里的等待改回同步查询，在本机加压（多开 worker）时能重新复现失败 | P0 | 已完成 |
 | `FL-12` | 用户界面 / 测试 | `web/tests/voice-settings.spec.tsx` 的 “previews the unsaved model, exposes playback and discards the clip after edits” | 偶尔失败：断言 `vi.fn()` 被以 `'blob:preview'` 调用时还没调用。试跑 `prefer-find-by` 在这个测试里也标出一处 | 断言前等到预览地址真的生成，不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：去掉等待后加压能复现失败 | P0 | 已完成 |
+| `FL-13` | 账号与会话 / 测试 | `tests/multi_user/test_stream_revocation.py` | 本机全量后端测试 `-n 4` 时这个文件挂起，单独跑能过；main 上也如此。复查：本机两遍全量 `-n 4 -p randomly` 都没复现——种子 1227：19650 passed、817 秒；种子 4242：19650 passed、735 秒；本文件单独跑 37 passed。挂起是在 `PI-43`（先移除流租约，再等收尾）合入之前看到的，很可能就是那个问题。以后 CI 上再出现挂起，凭 faulthandler 的栈另开一行 | 先查清挂在哪里（`faulthandler` 的栈）、被谁的共享状态拖住，再修：等条件、复位状态，不加重试、不调大时限。修好后本机全量 `-n 4` 跑完不挂。弄坏确认：撤掉修复，能按同样方式重新挂起或失败 | P1 | 已完成（未复现） |
+| `FL-14` | 用户界面 / 浏览器测试 | `web/tests/e2e/turn-lifecycle.audit.ts` 的 “the answer goes on once the student has replied to the model's question”；`web/tests/e2e/fixtures/chat.ts` 的 `ask` | #296 的 CI 上失败一次、重试后通过：填入问题后发送按钮一直不可用，页面快照里输入框是空的，像是填进去的问题被清掉了 | 先查清是什么清掉了输入框；如果是真实学生也会碰到的情况（刚打开页面就打字，内容丢失），停下报 Lead，作为产品问题另列。属于测试写法的，在 `ask` 里等到页面可输入的明确状态再填，不靠时间巧合、不调高超时。本机连跑本用例 50 次全过。弄坏确认：去掉等待后加压能复现 | P1 | 待做 |
 
 ## 不在本清单里
 
