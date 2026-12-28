@@ -189,7 +189,7 @@ describe("grouped mastery assessment", () => {
     render(<ChatMessageList messages={messages} isStreaming={false}
       onCopyAssistantMessage={async () => undefined} onRegenerateMessage={() => undefined}
       onAnswerMasteryQuestion={onAnswer} />);
-    expect(screen.getByRole("button", { name: /Matching description/ })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /Matching description/ })).toBeDisabled();
     expect(screen.getByText("First part already confirmed.")).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toBeEnabled();
     expect(document.body.textContent).not.toContain("PRIVATE_");
@@ -347,7 +347,7 @@ describe("grouped mastery assessment", () => {
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />;
     const { rerender } = render(conversation([]));
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "Preserved despite rejection");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
@@ -385,7 +385,7 @@ describe("grouped mastery assessment", () => {
       parentMessageId: null, capability: "tm_mastery", events: [event({ mastery_question: group })] }]}
       isStreaming={false} onCopyAssistantMessage={async () => undefined}
       onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.click(await screen.findByRole("button", { name: /Matching description/ }));
     await user.type(screen.getByRole("textbox"), "New identity answer");
     await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
