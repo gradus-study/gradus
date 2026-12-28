@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import threading
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -41,6 +42,7 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
 )
 from deeptutor.services.search import quota
 from deeptutor.services.search.providers import auto as chain_module
+from tests._support.timing import HANG_GUARD_S
 from tests.adapters.retrieval_fallback_support import (
     catalog_fixture as _catalog_fixture,
 )
@@ -80,11 +82,36 @@ def _write_config(
 
 
 @pytest.fixture(autouse=True)
-def _fresh_search_chain_state() -> None:
+def _fresh_search_chain_state(monkeypatch: pytest.MonkeyPatch) -> None:
     previous = quota.PAUSES
     quota.PAUSES = quota.Pauses()
+    fake_time = SimpleNamespace(monotonic=lambda: 1000.0)
+    monkeypatch.setattr(web_fallback, "time", fake_time)
     yield
     quota.PAUSES = previous
+
+
+class _AsyncioWithSelectedImmediateWaitFor:
+    """Run selected async deadlines at once while retaining the real asyncio API."""
+
+    def __init__(self, immediate_calls: set[int], started: threading.Event | None = None) -> None:
+        self._immediate_calls = immediate_calls
+        self._calls = 0
+        self._started = started
+
+    def __getattr__(self, name: str):
+        return getattr(asyncio, name)
+
+    async def wait_for(self, awaitable, timeout):
+        self._calls += 1
+        if self._calls not in self._immediate_calls:
+            return await asyncio.wait_for(awaitable, timeout)
+        task = asyncio.ensure_future(awaitable)
+        if self._started is not None:
+            assert await asyncio.to_thread(self._started.wait, HANG_GUARD_S)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        raise TimeoutError
 
 
 def test_jev_usage_is_summed_from_fake_responses(
@@ -335,6 +362,20 @@ def test_web_malformed_url_is_skipped() -> None:
     ]
 
 
+@pytest.mark.parametrize("remaining", [-0.001, 0.0, 1.0])
+def test_web_deadline_boundary(monkeypatch: pytest.MonkeyPatch, remaining: float) -> None:
+    harness = _WebRetryHarness(monkeypatch, [], good_urls=set())
+    monkeypatch.setattr(
+        "deeptutor.services.search.web_search", lambda *_args, **_kwargs: {"search_results": []}
+    )
+    result = harness.run(remaining=remaining, variants=[])
+    if remaining <= 0:
+        assert (result.status, result.reason, result.search_calls) == ("error", "deadline", 0)
+        assert harness.queries == []
+    else:
+        assert (result.status, result.reason, result.search_calls) == ("rejected", "no_results", 1)
+
+
 def test_web_unknown_exception_is_contained(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -432,6 +473,11 @@ def test_web_search_that_cannot_start_in_time_stops_without_second_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness = _WebRetryHarness(monkeypatch, [], good_urls=set())
+    monkeypatch.setattr(
+        web_fallback,
+        "asyncio",
+        _AsyncioWithSelectedImmediateWaitFor({1}),
+    )
     released = threading.Event()
 
     async def search_while_every_thread_is_busy():
@@ -468,14 +514,18 @@ def test_web_judge_timeout_uses_deadline(
         judge_hangs=True,
     )
     monkeypatch.delenv("TAVILY_API_KEY")
-    monkeypatch.setattr(chain_module, "MIN_STEP_SECONDS", 0.001)
+    monkeypatch.setattr(
+        web_fallback,
+        "asyncio",
+        _AsyncioWithSelectedImmediateWaitFor({2}, harness.judge_blocked),
+    )
     result = asyncio.run(
         harness.search.search(
             query="q",
             alternate_query=None,
             intent=None,
             queries=[],
-            deadline_at=web_fallback.time.monotonic() + 0.5,
+            deadline_at=web_fallback.time.monotonic() + 10,
         )
     )
 
@@ -927,6 +977,7 @@ class _WebRetryHarness:
         self.search_urls: list[str] = []
         self.tavily_raw_content_flags: list[bool] = []
         self.kb_states: list[str] = []
+        self.judge_blocked = threading.Event()
         pending = list(responses)
 
         def fake_search(query, **kwargs):
@@ -1009,6 +1060,7 @@ class _WebRetryHarness:
             if judge_hangs and (
                 judge_hangs_after is None or len(self.judged_urls) >= judge_hangs_after
             ):
+                self.judge_blocked.set()
                 await asyncio.Future()
             if jev_error_after is not None and len(self.judged_urls) >= jev_error_after:
                 return httpx.Response(500, request=request)
@@ -1230,8 +1282,7 @@ def test_web_second_query_skipped_when_deadline_nearly_exhausted(
         [{"search_results": [_WebRetryHarness.row("https://junk.example/a")]}],
         good_urls=set(),
     )
-    monkeypatch.setattr(FallbackWebSearch, "RETRY_MIN_REMAINING_SECONDS", 4.0)
-    result = harness.run(remaining=3.0)
+    result = harness.run(remaining=1.5)
 
     assert result.status == "rejected"
     assert result.search_calls == 1
@@ -1437,8 +1488,6 @@ def test_web_requires_both_relevance_and_credibility(monkeypatch, scores, accept
 def test_web_retry_judge_timeout_counts_both_requests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(FallbackWebSearch, "RETRY_MIN_REMAINING_SECONDS", 0.05)
-    monkeypatch.setattr(chain_module, "MIN_STEP_SECONDS", 0.001)
     harness = _WebRetryHarness(
         monkeypatch,
         [
@@ -1449,7 +1498,10 @@ def test_web_retry_judge_timeout_counts_both_requests(
         judge_hangs=True,
         judge_hangs_after=1,
     )
-    result = harness.run(remaining=1.0)
+    monkeypatch.setattr(
+        web_fallback, "asyncio", _AsyncioWithSelectedImmediateWaitFor({4}, harness.judge_blocked)
+    )
+    result = harness.run()
 
     assert result.status == "rejected"
     assert result.jev_requests == 2
