@@ -17,7 +17,10 @@ export const wholeAnswer = (name: string) => `Opening of ${name}. Middle of ${na
 export const scenario = (name: string) => `${name}-${Date.now().toString(36)}`;
 
 export async function ask(page: Page, question: string): Promise<void> {
-  await composer(page).fill(question);
+  const editor = page.locator('[data-main-composer] [contenteditable="true"][role="textbox"]');
+  await expect(editor).toBeVisible();
+  await editor.fill(question);
+  await expect(editor).toHaveText(question);
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
 
