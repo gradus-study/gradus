@@ -3,9 +3,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Socket, Upload, admit, asked, chat, cleanupTurnOrder, comeBack, done, giveUp, inlinePhoto, lastStarted, observeAnswering, open, pass, saved, send, setupTurnOrder, shown, step, uploaded } from "./helpers/turn-order";
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000;
 let answering: boolean[] = [];
 beforeEach(() => {
   answering = [];
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
   observeAnswering(() => answering);
   setupTurnOrder();
 });
@@ -102,7 +105,7 @@ it.each(["running", "waiting_input"])(
   async (status) => {
     await open({
       status,
-      updated_at: Date.now() / 1000,
+      updated_at: NOW,
       active_turns: [{ id: "t1", turn_id: "t1" }],
       messages: [saved(1, "user", "One", null)],
     });

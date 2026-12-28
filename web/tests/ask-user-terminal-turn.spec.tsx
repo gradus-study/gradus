@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ChatStateAdapterProvider,
@@ -12,6 +12,12 @@ import { initI18n } from "@/i18n/init";
 import { recordToasts } from "./helpers/toasts";
 
 initI18n("en");
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
 
 const transport = vi.hoisted(() => {
   type MockEvent = Record<string, unknown>;
@@ -64,7 +70,7 @@ const transport = vi.hoisted(() => {
           },
           turn_id: "turn-1273",
           seq: 1,
-          timestamp: Date.now() / 1000,
+          timestamp: NOW / 1000,
         });
       }, 0);
       window.setTimeout(() => {
@@ -76,7 +82,7 @@ const transport = vi.hoisted(() => {
           metadata: { status: "completed" },
           turn_id: "turn-1273",
           seq: 2,
-          timestamp: Date.now() / 1000,
+          timestamp: NOW / 1000,
         });
       }, 0);
     }
@@ -96,6 +102,7 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
 
 afterEach(() => {
   transport.MockUnifiedTurnClient.silent = false;
+  vi.useRealTimers();
 });
 
 function Harness() {

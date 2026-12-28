@@ -457,6 +457,38 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("target_exists", [True, False], ids=["existing", "broken"])
+async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
+    catalog, target_exists: bool
+) -> None:
+    if target_exists:
+        (catalog.tmp / "outside.pdf").write_bytes(b"synthetic outside file")
+    (catalog.root / "shared-x" / "raw" / "inside-link.pdf").symlink_to(
+        catalog.tmp / "outside.pdf"
+    )
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "inside-link.pdf" not in {
+        item["document_key"] for item in response.json()["items"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
+    raw = catalog.root / "shared-x" / "raw"
+    (raw / "calculus-link.pdf").symlink_to("calculus.pdf")
+
+    response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
+
+    assert response.status_code == 200
+    assert "calculus-link.pdf" in {
+        item["document_key"] for item in response.json()["items"]
+    }
+
+
+@pytest.mark.asyncio
 async def test_book_presence_hides_another_users_private_book(catalog) -> None:
     listed = await presence(
         catalog,

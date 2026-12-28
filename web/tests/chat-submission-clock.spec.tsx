@@ -84,7 +84,7 @@ it("counts submission latency before the first frame, preserves it on completion
       content: "Hello",
       turn_id: "turn-clock",
       seq: 1,
-      timestamp: Date.now() / 1000,
+      timestamp: 1_789_430_400,
       metadata: {},
     }),
   );
@@ -98,7 +98,7 @@ it("counts submission latency before the first frame, preserves it on completion
       content: "",
       turn_id: "turn-clock",
       seq: 2,
-      timestamp: Date.now() / 1000,
+      timestamp: 1_789_430_400,
       metadata: {
         status: "completed",
         user_message_id: 1,

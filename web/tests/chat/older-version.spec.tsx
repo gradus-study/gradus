@@ -30,6 +30,8 @@ vi.mock("next/navigation", async (importOriginal) => ({
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 
+afterEach(() => vi.useRealTimers());
+
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
 type Json = Record<string, unknown>;
@@ -183,10 +185,18 @@ it("keeps the words in the box until the other version has stopped, then sends t
 
 it("does not send what the student has taken back meanwhile", async () => {
   const { input, write } = await backInOldVersion();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   await write("Go on");
-  await screen.findByText(stopping);
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(screen.getByText(stopping)).toBeInTheDocument();
+  // The composer ignores a second click for 500 ms after a manual send.
+  await act(() => vi.advanceTimersByTimeAsync(499));
   fireEvent.click(screen.getByText("Don't send yet", { selector: "[role=status] button" }));
+  expect(screen.getByText(stopping)).toBeInTheDocument();
+  expect(composerText(input)).toBe("Go on");
+  expect(commands("start_turn")).toHaveLength(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  fireEvent.click(screen.getByText("Don't send yet", { selector: "[role=status] button" }));
+  expect(screen.queryByText(stopping)).toBeNull();
   await confirmStop();
   await stopped();
   expect(composerText(input)).toBe("Go on");

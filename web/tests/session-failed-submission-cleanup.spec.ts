@@ -4,6 +4,7 @@ import { deleteSession } from "@/lib/session-api";
 import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
 
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5);
 const fixture = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/core/http/client", () => ({
   apiUrl: (path: string) => path,
@@ -37,8 +38,8 @@ it("preserves recovery data if the deletion request fails", async () => {
 
 it("keeps unowned legacy records quarantined when a current-account session is deleted", async () => {
   const legacy = JSON.stringify({
-    A: { content: "legacy", capability: "chat", requestSnapshot: {}, savedAt: Date.now() },
-    B: { content: "other", capability: "chat", requestSnapshot: {}, savedAt: Date.now() },
+    A: { content: "legacy", capability: "chat", requestSnapshot: {}, savedAt: NOW },
+    B: { content: "other", capability: "chat", requestSnapshot: {}, savedAt: NOW },
   });
   localStorage.setItem("deeptutor.failedSubmissions", legacy);
   fixture.fetch.mockResolvedValue(new Response(JSON.stringify({ deleted: true }), { status: 200 }));
