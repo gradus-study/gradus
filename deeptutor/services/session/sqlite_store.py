@@ -3985,37 +3985,6 @@ class SQLiteSessionStore:
     async def pending_linked_assessments(self) -> list[dict[str, Any]]:
         return await self._run(self._pending_linked_assessments_sync)
 
-    def _list_assessment_attempts_sync(
-        self,
-        session_id: str,
-        question_id: str,
-    ) -> list[dict[str, Any]]:
-        clauses = ["session_id = ?"]
-        params: list[Any] = [session_id]
-        if question_id:
-            clauses.append("question_id = ?")
-            params.append(question_id)
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT assessment_json FROM assessment_attempts "
-                f"WHERE {' AND '.join(clauses)} ORDER BY occurred_at, rowid",  # nosec B608
-                tuple(params),
-            ).fetchall()
-        return [_json_loads(str(row["assessment_json"]), {}) for row in rows]
-
-    async def list_assessment_attempts(
-        self,
-        session_id: str,
-        *,
-        question_id: str = "",
-    ) -> list[dict[str, Any]]:
-        """Return immutable attempts in replay order for one session."""
-        return await self._run(
-            self._list_assessment_attempts_sync,
-            session_id,
-            question_id,
-        )
-
     @staticmethod
     def _serialize_notebook_entry(row: sqlite3.Row) -> dict[str, Any]:
         keys = set(row.keys())

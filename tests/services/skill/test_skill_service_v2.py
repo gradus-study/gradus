@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.skill.service import (
+    InvalidTagError,
     InvalidSkillPathError,
     SkillNotFoundError,
     SkillReadOnlyError,
@@ -112,6 +113,27 @@ def test_read_skill_unknown(tmp_path: Path) -> None:
     svc = SkillService(root=tmp_path / "s", builtin_root=None)
     with pytest.raises(SkillNotFoundError):
         svc.read_skill_file("ghost")
+
+
+def test_existing_skill_with_invalid_tag_keeps_valid_tags(tmp_path: Path) -> None:
+    root = tmp_path / "s"
+    _write_skill(
+        root,
+        "legacy",
+        "name: legacy\ndescription: old\ntags: [style, bad/tag]",
+    )
+
+    service = SkillService(root=root, builtin_root=None)
+
+    assert service.list_skills()[0].tags == ["style"]
+
+
+def test_saving_skill_with_empty_tag_is_rejected(tmp_path: Path) -> None:
+    service = SkillService(root=tmp_path / "s", builtin_root=None)
+
+    with pytest.raises(InvalidTagError) as exc_info:
+        service.create("empty-tag", "description", "body", tags=[""])
+    assert exc_info.value.tag == ""
 
 
 def test_builtin_is_read_only(tmp_path: Path) -> None:
