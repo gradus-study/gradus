@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """``api_format`` on the agentic OpenAI-compatible client handle."""
 
 from __future__ import annotations
@@ -79,15 +80,12 @@ def test_minimax_anthropic_format_falls_back_to_the_vendor_anthropic_endpoint(mo
 
 
 def test_declared_tool_capability_decides_before_every_other_rule() -> None:
-    try:
-        set_catalog_capability_overrides(
-            [
-                ("ollama", "llama3", {"tools": True}),
-                ("openai", "gpt-4o", {"tools": False}),
-            ]
-        )
-        assert can_use_native_tool_calling(binding="ollama", model="llama3") is True
-        assert can_use_native_tool_calling(binding="openai", model="gpt-4o") is False
-        assert can_use_native_tool_calling(binding="openai", model="gpt-4o-mini") is True
-    finally:
-        set_catalog_capability_overrides([])
+    set_catalog_capability_overrides(
+        [
+            ("ollama", "llama3", {"tools": True}),
+            ("openai", "gpt-4o", {"tools": False}),
+        ]
+    )
+    assert can_use_native_tool_calling(binding="ollama", model="llama3") is True
+    assert can_use_native_tool_calling(binding="openai", model="gpt-4o") is False
+    assert can_use_native_tool_calling(binding="openai", model="gpt-4o-mini") is True

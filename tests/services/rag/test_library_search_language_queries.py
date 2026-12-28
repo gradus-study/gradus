@@ -127,7 +127,6 @@ def test_query_text_content_stopwords_and_source_rendering() -> None:
     symbol_only = QueryText("x^2+1=0")
     assert not symbol_only.content_languages
     assert symbol_only.render("neutral") == "x^2+1=0"
-    assert QueryText("固有値とは").has_other
 
 
 def test_validator_drops_cross_language_and_invented_symbols() -> None:

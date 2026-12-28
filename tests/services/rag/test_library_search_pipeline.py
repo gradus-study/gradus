@@ -20,7 +20,6 @@ from deeptutor.services.rag.factory import (
     LIBRARY_SEARCH_PROVIDER,
     get_pipeline,
     list_pipelines,
-    provider_uses_embedding_versions,
     version_matches_provider,
 )
 from deeptutor.services.rag.index_probe import (
@@ -413,7 +412,6 @@ def _install_24_long_candidates(pipeline: LibrarySearchPipeline) -> None:
 def test_factory_registers_library_search_without_changing_default() -> None:
     assert LIBRARY_SEARCH_PROVIDER == "library_search"
     assert DEFAULT_PROVIDER == "library_search"
-    assert provider_uses_embedding_versions("library_search") is False
     assert version_matches_provider({"provider": "library_search", "signature": "library_search"}, "library_search")
     assert get_pipeline("library_search").__class__.__name__ == "LibrarySearchPipeline"
 

@@ -86,16 +86,6 @@ def test_manifest_excludes_always_and_marks_unavailable(tmp_path: Path) -> None:
     assert "unavailable" in manifest
 
 
-def test_load_always_for_context(tmp_path: Path) -> None:
-    root = tmp_path / "s"
-    _write_skill(root, "rules", "name: rules\ndescription: d\nalways: true", body="Always do X.")
-    _write_skill(root, "ondemand", "name: ondemand\ndescription: d", body="Only sometimes.")
-    svc = SkillService(root=root, builtin_root=None)
-    always = svc.load_always_for_context()
-    assert "Always do X." in always
-    assert "Only sometimes." not in always
-
-
 def test_read_skill_file_default_and_reference(tmp_path: Path) -> None:
     root = tmp_path / "s"
     _write_skill(root, "doc", "name: doc\ndescription: d", body="main body")

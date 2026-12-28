@@ -75,7 +75,6 @@ def _publish(catalog):
 
 
 def test_owner_bound_profile_is_withheld_from_granted_users(tmp_path, monkeypatch):
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _catalog(owner_bound=True))
     _publish(_catalog(owner_bound=True))
     token = set_current_user(make_user(tmp_path))
     try:
@@ -112,7 +111,6 @@ def test_owner_bound_profile_is_not_offered_as_assignable(tmp_path, monkeypatch)
 
 def test_ordinary_shared_profiles_stay_grantable(tmp_path, monkeypatch):
     """The filter has to stay narrow: an API-key profile is still shareable."""
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: _catalog(owner_bound=False))
     _publish(_catalog(owner_bound=False))
     token = set_current_user(make_user(tmp_path))
     try:
@@ -155,7 +153,6 @@ def test_individual_provider_references_keep_subscription_models_private(tmp_pat
     profile = catalog["services"]["llm"]["profiles"][0]
     profile["models"][0]["provider_ref"] = {"connection_id": "private", "binding": "codebuddy"}
     catalog["connections"] = [{"id": "private", "name": "My IDE login", "provider": "codebuddy"}]
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: catalog)
     _publish(catalog)
     token = set_current_user(make_user(tmp_path))
     try:
@@ -178,7 +175,6 @@ def test_copilot_binding_blocks_existing_grants_and_assignment(tmp_path, monkeyp
     catalog["services"]["llm"]["profiles"][0]["binding"] = "github_copilot"
     assert model_access.is_owner_bound({"binding": "GitHub_Copilot"})
     assert model_access.is_owner_bound({"binding": "github-copilot"})
-    monkeypatch.setattr(model_access, "admin_catalog", lambda: catalog)
     _publish(catalog)
     monkeypatch.setattr(
         router, "ModelCatalogService", lambda path=None: SimpleNamespace(load=lambda: catalog)
