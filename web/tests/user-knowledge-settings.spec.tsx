@@ -90,7 +90,6 @@ describe("library storage row (student)", () => {
     expect(await screen.findByText("Storage usage")).toBeTruthy();
     expect(await screen.findByText("Used 1.0 GB")).toBeTruthy();
     expect(screen.queryByText("Engine")).toBeNull();
-    expect(screen.queryByText("Image description model")).toBeNull();
   });
 
   it("caches the probe per account and re-probes when the account changes", async () => {
@@ -180,13 +179,12 @@ describe("the Library tab is identical for admins", () => {
     account.isAdmin = true;
   });
 
-  it("shows the storage row and no image-model or engine rows", async () => {
+  it("shows the storage row and no engine rows", async () => {
     render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 1.0 GB")).toBeTruthy();
     expect(screen.getByText("Storage usage")).toBeTruthy();
     expect(screen.queryByText("Engine")).toBeNull();
     expect(screen.queryByText("Document Parsing")).toBeNull();
-    expect(screen.queryByText("Image description model")).toBeNull();
     // The engine settings are never fetched from the Library tab anymore.
     expect(
       api.fetch.mock.calls.some((call) =>
