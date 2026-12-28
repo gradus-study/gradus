@@ -311,19 +311,29 @@ def test_an_unreadable_list_ends_the_turn_instead_of_hiding_the_files(world, mon
     assert error.value.retryable is True and client.call_count == 0
 
 
-@pytest.mark.wall_clock
 def test_a_slow_file_does_not_hold_up_the_others(world, monkeypatch):
     read = sent_files.attachment_parse
-    keep_slow_file_pending = asyncio.Event()
+    received_timeouts: list[float] = []
 
     async def parse(session_id, attachment_id, **options):
         if attachment_id == "slow":
-            await keep_slow_file_pending.wait()
+            await asyncio.Event().wait()
         return await read(session_id, attachment_id, **options)
 
+    async def controlled_wait(tasks, *, timeout):
+        received_timeouts.append(timeout)
+        while sum(task.done() for task in tasks) < 2:
+            await asyncio.sleep(0)
+        done = {task for task in tasks if task.done()}
+        return done, set(tasks) - done
+
+    controlled_asyncio = SimpleNamespace(**vars(asyncio))
+    controlled_asyncio.wait = controlled_wait
     monkeypatch.setattr(sent_files, "attachment_parse", parse)
+    monkeypatch.setattr(sent_files, "asyncio", controlled_asyncio)
     world.turn("s", "t", [("slow", "slow.pdf", PDF, pdf(1)), ("a", "a.pdf", PDF, pdf(1))])
     text, _ = _files(_ask(world))
+    assert received_timeouts == [sent_files.LOAD_SECONDS]
     assert 'name="slow.pdf", sent with this message: could not be fetched this time' in text
     assert MARKER in text
 

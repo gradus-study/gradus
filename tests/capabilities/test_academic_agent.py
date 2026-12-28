@@ -738,11 +738,16 @@ async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not(monkeypa
     class ControlledTimeout:
         def __init__(self, seconds):
             self.deadline = seconds
+            self.task = None
+            self.did_expire = False
 
         async def __aenter__(self):
+            self.task = asyncio.current_task()
             return self
 
         async def __aexit__(self, exc_type, exc, traceback):
+            if self.did_expire and exc_type is asyncio.CancelledError:
+                raise TimeoutError from exc
             return False
 
         def when(self):
@@ -752,7 +757,12 @@ async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not(monkeypa
             self.deadline = deadline
 
         def expired(self):
-            return False
+            return self.did_expire
+
+        def expire(self):
+            self.did_expire = True
+            assert self.task is not None
+            self.task.cancel()
 
     timer = ControlledTimeout(0.15)
     monkeypatch.setattr(
@@ -771,11 +781,14 @@ async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not(monkeypa
         return {"text": "yes"}
 
     context = UnifiedContext(runtime=TurnRuntimeContext(wait_for_user_reply=slow_student))
-    async with working_time(context, 0.15):
-        reply_ready.set()
-        assert await context.runtime.wait_for_user_reply() == {"text": "yes"}
+    with pytest.raises(AcademicTimeLimit):
+        async with working_time(context, 0.15):
+            reply_ready.set()
+            assert await context.runtime.wait_for_user_reply() == {"text": "yes"}
+            assert timer.deadline == 0.15
+            timer.expire()
+            await asyncio.Event().wait()
     assert context.runtime.wait_for_user_reply is slow_student
-    assert timer.deadline == 0.15
 
 
 @pytest.mark.asyncio

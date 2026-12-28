@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,20 +168,37 @@ async def test_a_failed_batch_keeps_the_answered_ones(env: CourseEnv, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.wall_clock
 async def test_overall_deadline(env: CourseEnv, monkeypatch) -> None:
-    never_released = asyncio.Event()
+    received_deadlines: list[float] = []
 
     async def slow(body: dict) -> dict:
-        await never_released.wait()
-        return {"answers": {}}
+        [(question, prompt)] = body["questions"].items()
+        if "Matrix Analysis" in prompt["instructions"]:
+            await asyncio.Event().wait()
+        else:
+            await asyncio.sleep(0)
+        return {"answers": {question: {"noul": 0.9}}}
 
+    async def controlled_wait(tasks, *, timeout):
+        received_deadlines.append(timeout)
+        while sum(task.done() for task in tasks) < 1:
+            await asyncio.sleep(0)
+        done = {task for task in tasks if task.done()}
+        return done, set(tasks) - done
+
+    controlled_asyncio = SimpleNamespace(**vars(asyncio))
+    controlled_asyncio.wait = controlled_wait
+    monkeypatch.setattr(course_draft, "asyncio", controlled_asyncio)
     monkeypatch.setattr(fill_blank_jev, "default_client", lambda: slow)
+    monkeypatch.setattr(course_draft, "JEV_BATCH_SIZE", 1)
     path_id = await create_course(env)
-    assert await CourseDraft.ensure_jev(LearningStore(), path_id) == "failed"
-    assert candidates_of(path_id)["la"]["ranked_by"] == "rules", (
-        "nothing answered: the rules decide"
-    )
+    assert await CourseDraft.ensure_jev(LearningStore(), path_id) == "partial"
+    assert received_deadlines == [course_draft.DEFAULT_JEV_DEADLINE_S]
+    candidates = candidates_of(path_id)
+    assert candidates["la"]["jev_p"] == 0.9
+    assert candidates["la"]["ranked_by"] == "jev"
+    assert candidates["la2"]["ranked_by"] == "jev_unanswered"
+    assert not candidates["la2"]["recommended"]
 
 
 @pytest.mark.asyncio
