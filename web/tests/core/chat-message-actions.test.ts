@@ -183,7 +183,7 @@ test("renames, reads steps and changes settings, and stays as it was when that f
       return { title };
     } },
   });
-  await assert.rejects(at.rename("Bad"));
+  await assert.rejects(at.rename("Bad"), { message: "down" });
   assert.equal(at.status.get().title, "Title of s1");
   await at.rename("Limits");
   assert.equal(at.status.get().title, "Limits");

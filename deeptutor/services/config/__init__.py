@@ -64,11 +64,9 @@ __all__ = [
     "resolve_llm_runtime_config",
     "resolve_embedding_runtime_config",
     "resolve_search_runtime_config",
-    "search_provider_state",
     "NANOBOT_LLM_PROVIDERS",
     "SUPPORTED_SEARCH_PROVIDERS",
     "NONE_SEARCH_PROVIDER",
-    "DEPRECATED_SEARCH_PROVIDERS",
     "SEARCH_PROVIDERS",
     "SearchProviderSpec",
     "search_provider_spec",
@@ -111,7 +109,6 @@ def __getattr__(name: str):
     """Lazy-load provider_runtime exports to avoid circular imports."""
     if name in {
         "DEFAULT_SEARCH_PROVIDER",
-        "DEPRECATED_SEARCH_PROVIDERS",
         "NANOBOT_LLM_PROVIDERS",
         "NONE_SEARCH_PROVIDER",
         "SEARCH_PROVIDERS",
@@ -129,7 +126,6 @@ def __getattr__(name: str):
         "search_missing_credential",
         "search_provider_credentials",
         "search_provider_spec",
-        "search_provider_state",
         "supported_search_providers_hint",
     }:
         provider_runtime = importlib.import_module(f"{__name__}.provider_runtime")

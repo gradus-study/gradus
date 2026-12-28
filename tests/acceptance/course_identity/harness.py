@@ -42,8 +42,8 @@ fails and the message says which assumption broke.
   A10 Store helpers. LearningStore exposes exists(), load(), list_all(), get_path_lease(), acquire_path_lease(),
       bind_session(), count_learning_evidence(), list_learning_evidence(). They already exist and are used as
       they are today.
-  A11 Identity. deeptutor.learning.identity.resolve_mastery_path_binding(book_references=..., session_id=...)
-      no longer maps the first book to a path id.
+  A11 Identity. deeptutor.learning.identity.resolve_mastery_path_binding(configured_path_id=..., session_id=...)
+      uses the configured path, else the session id; no book maps to a path id.
   A12 Errors. Error bodies are {"detail": {"code": "<snake_case>", "message": "...", ...extra}}.
       Where no exact status is fixed (for example "rejected"), the test accepts any 4xx.
 """

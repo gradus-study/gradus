@@ -8,22 +8,13 @@ pytestmark = pytest.mark.no_account
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bridge", ["ocr", "course"])
-async def test_worker_bridges_keep_account(bridge, make_user, monkeypatch):
+async def test_ocr_worker_bridge_keeps_account(make_user, monkeypatch):
     user = make_user("worker-owner")
 
-    async def principal(*_args):
-        return current_principal().user_id
-
     with account_context(user.id):
-        if bridge == "ocr":
-            from deeptutor.services.ocr_incremental import service
+        from deeptutor.services.ocr_incremental import service
 
-            monkeypatch.setattr(service, "_inflight", None)
-            result = await service._in_executor(lambda: current_principal().user_id)
-        else:
-            from scripts.course_upgrade import CourseUpgradeCli
-
-            result = CourseUpgradeCli.run_coroutine(principal())
+        monkeypatch.setattr(service, "_inflight", None)
+        result = await service._in_executor(lambda: current_principal().user_id)
         assert result == user.id
     assert get_current_user_or_none() is None

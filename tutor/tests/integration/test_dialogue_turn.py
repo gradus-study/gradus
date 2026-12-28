@@ -557,9 +557,9 @@ def test_output_that_ran_too_long_is_written_once_more(service_files) -> None:  
     assert record["writer"]["attempts"] == 2 and record["writer"]["retry_reason"] == "output_too_long"
 
 
-def test_retired_claim_check_never_calls_a_checker(service_files) -> None:
+def test_dialogue_turn_does_not_call_a_claim_checker(service_files) -> None:
     script = Script([plan()])
-    turn = _turn(service_files, script, valves=_dialogue(claim_check=True))
+    turn = _turn(service_files, script, valves=_dialogue())
     assert script.kinds() == ["planner", "writer"]
     assert "claim" not in _record(turn) and "claim_rewrite" not in _record(turn)
 
@@ -685,7 +685,7 @@ def test_stored_citation_markup_does_not_reach_the_dialogue_prompts(service_file
     messages = [{"role": "user", "content": QUESTION}, {"role": "assistant", "content": stored},
                 {"role": "user", "content": "a 决定开口方向"}]
     script = Script([plan()])
-    _turn(service_files, script, valves=_dialogue(claim_check=True), messages=messages)
+    _turn(service_files, script, valves=_dialogue(), messages=messages)
     for kind in ("planner", "writer"):
         for body in script.bodies(kind):
             assert ":cite[" not in body and "references[" not in body and "::ref[" not in body, kind

@@ -1,8 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-/**
- * A new conversation puts the caret in the composer: on mount, and again if
- * the lazy CodeMirror editor replaces the fallback textarea after that.
- */
+/** A new conversation puts the caret in the composer as it mounts. */
 import { createRef } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";

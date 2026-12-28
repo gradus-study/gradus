@@ -520,10 +520,24 @@ def _require_settings_admin() -> None:
         )
 
 
+def _validate_search_provider_names(catalog: dict[str, Any]) -> None:
+    from deeptutor.services.config import search_provider_spec
+
+    services = catalog.get("services")
+    search = services.get("search") if isinstance(services, dict) else None
+    profiles = search.get("profiles", []) if isinstance(search, dict) else []
+    for profile in profiles:
+        provider = str(profile.get("provider") or "").strip()
+        if provider and search_provider_spec(provider) is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown search provider {provider!r} in search profile settings.",
+            )
+
+
 def _provider_choices() -> dict[str, list[dict[str, Any]]]:
     """Build dropdown options for provider selection, keyed by service type."""
     from deeptutor.services.config.provider_runtime import (
-        DEPRECATED_SEARCH_PROVIDERS,
         EMBEDDING_PROVIDERS,
         SEARCH_PROVIDERS,
         STT_PROVIDERS,
@@ -589,20 +603,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
             "status": "supported",
         }
         for name, spec in SEARCH_PROVIDERS.items()
-    ]
-    # Retired providers ride along marked rather than offered, so a stale
-    # catalog can be told apart from a typo without a second name table in the
-    # web app. The dropdown filters them out; only the warning text uses them.
-    search += [
-        {
-            "value": name,
-            "label": name,
-            "base_url": "",
-            "requires_api_key": False,
-            "requires_base_url": False,
-            "status": "deprecated",
-        }
-        for name in sorted(DEPRECATED_SEARCH_PROVIDERS)
     ]
     from deeptutor.services.voice.options import voice_options
 
@@ -1052,6 +1052,7 @@ async def update_catalog(payload: CatalogPayload):
     service = get_model_catalog_service()
     current = service.load()
     restored = restore_catalog_secrets(payload.catalog, current)
+    _validate_search_provider_names(restored)
     with _runtime_catalog_write():
         catalog = service.save(restored)
     return {"catalog": redact_catalog_secrets(catalog)}
@@ -1070,6 +1071,7 @@ async def apply_registry_edit(payload: RegistryEditPayload):
         proposed = merge_registry_edit(current, edit)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_search_provider_names(proposed)
     with _runtime_catalog_write():
         service.apply(proposed)
     catalog = service.load()
@@ -1095,6 +1097,7 @@ async def apply_provider_edit(payload: ProviderEditPayload):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_search_provider_names(proposed)
     with _runtime_catalog_write():
         service.apply(proposed)
     catalog = service.load()
@@ -1111,6 +1114,7 @@ async def apply_catalog_service(payload: CatalogServicePayload):
     proposed = deepcopy(current)
     proposed.setdefault("services", {})[payload.service] = deepcopy(payload.config)
     restored = restore_catalog_secrets(proposed, current)
+    _validate_search_provider_names(restored)
     if payload.service == "task" and payload.config.get("mode") == "reference":
         from deeptutor.services.model_selection import apply_llm_selection_to_catalog
 
