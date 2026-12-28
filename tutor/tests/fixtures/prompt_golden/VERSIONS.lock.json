@@ -1,7 +1,7 @@
 {
   "dialogue/planner/core": {
-    "sha256": "5ce53b0172c9c86b5608dde49c2974386c851939646552cce9d20690f7fe5cdc",
-    "version": 61
+    "sha256": "63868a6215f82dfeffba633d1d53a755dd7e8a16473854dc59b0f32015b73209",
+    "version": 62
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
