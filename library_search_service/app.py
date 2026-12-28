@@ -15,6 +15,8 @@ from library_search_service.config import Settings
 from library_search_service.contracts import (
     SCHEMA_MODELS,
     ErrorEnvelope,
+    ReadRequest,
+    ReadResponse,
     RerankRequest,
     RerankResponse,
     SearchRequest,
@@ -28,6 +30,8 @@ from library_search_service.search import SearchExecutor
 from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
 from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.read import ReadFailure
+from library_search_service.storage.read import read as read_library
 from library_search_service.storage.recall import StorageUnavailable
 
 
@@ -71,7 +75,13 @@ async def library_missing(_request: Request, _exc: FileNotFoundError) -> JSONRes
 @app.exception_handler(RequestValidationError)
 async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """Return invalid requests using the published error codes without echoing input."""
-    unsupported_version = any(error["loc"] == ("body", "schema_version") for error in exc.errors())
+    version_errors = [error for error in exc.errors() if error["loc"] == ("body", "schema_version")]
+    missing_version = any(error["type"] == "missing" for error in version_errors)
+    unsupported_version = bool(version_errors) and not missing_version
+    if missing_version:
+        return error_response(
+            400, "bad_request", "The request does not match the current contract."
+        )
     code = "unsupported_schema_version" if unsupported_version else "bad_request"
     return error_response(400, code, "The request does not match the current contract.")
 
@@ -149,3 +159,19 @@ async def status(payload: StatusRequest, request: Request) -> StatusResponse:
         service_state=manager.service_state,
         libraries=libraries,
     )
+
+
+@app.post(
+    "/internal/lib/read",
+    response_model=ReadResponse,
+    responses={401: {"model": ErrorEnvelope}},
+    dependencies=[Depends(require_bearer)],
+)
+async def read(payload: ReadRequest, request: Request) -> ReadResponse:
+    """Return bounded passage, text, or visual reads from service storage."""
+    registry: LibraryRegistry = request.app.state.index_manager.registry
+    try:
+        return await request.app.state.runner.run_blocking(read_library, registry, payload)
+    except ReadFailure as exc:
+        status_code = 400 if exc.code == "bad_request" else 404
+        return error_response(status_code, exc.code, str(exc))
