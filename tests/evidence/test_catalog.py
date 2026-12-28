@@ -505,6 +505,20 @@ def test_an_outage_after_listing_is_not_an_empty_shelf(libraries, student, monke
 # The text of a document
 
 
+@pytest.mark.parametrize("pages", [("", ""), ("", "Synthetic body", "")])
+def test_document_text_ignores_empty_pdf_pages(libraries, student, pages):
+    mine = libraries.own(student, "mine", {"sample.pdf": _pdf(*pages)})
+
+    if any(pages):
+        assert (
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
+            == "--- Page 2 ---\nSynthetic body"
+        )
+    else:
+        with pytest.raises(catalog.DocumentUnavailable, match="Document has no extractable text"):
+            catalog.document_text(mine.ref, "sample.pdf", max_chars=100)
+
+
 def test_document_text_truncates_a_document(libraries, student):
     visible = libraries.site("visible", {"sample.txt": "Synthetic document text"})
     libraries.grant(student, visible.ref)
