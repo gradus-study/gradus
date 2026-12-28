@@ -33,3 +33,12 @@ test("a result without displayable content does not leave an empty visual card",
     content: "<svg />",
   } })] }), null);
 });
+
+test("a saved visual with only a render type is ignored", () => {
+  assert.doesNotThrow(() => {
+    assert.equal(visualOf({
+      capability: "visualize",
+      events: [result({ render_type: "chartjs" })],
+    }), null);
+  });
+});
