@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import json
 import logging
+import queue
 import socket
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -71,13 +71,11 @@ def search(**kwargs):
 
 
 def used(provider, *, after: int = 0):
-    """This month's use. The count follows the answer, so wait for the ``after``-th request."""
-    until = time.monotonic() + 20
-    while True:
-        month = quota.MonthlyUsage(quota.usage_file()).this_month(provider)
-        if month[0] >= after or time.monotonic() > until:
-            return month
-        time.sleep(0.01)
+    """Usage is durable after the search worker finishes recording its answer."""
+    wait_for_searches()
+    month = quota.MonthlyUsage(quota.usage_file()).this_month(provider)
+    assert month[0] >= after
+    return month
 
 
 def wait_for_searches() -> None:
@@ -85,6 +83,39 @@ def wait_for_searches() -> None:
     for thread in threading.enumerate():
         if thread.name == "web-search":
             thread.join(timeout=10)
+            assert not thread.is_alive(), "search worker did not finish recording usage"
+
+
+@pytest.fixture
+def stalled_exa(net, monkeypatch):
+    """Expire the queue deadline while Exa remains blocked in its HTTP request."""
+    entered = threading.Event()
+    release = threading.Event()
+    state = SimpleNamespace(now=100.0, waits=[], release=release, returned=False)
+
+    def slow():
+        entered.set()
+        assert release.wait(5), "test did not release Exa"
+        state.returned = True
+        return exa_reply(total=0.007)
+
+    class Outcome(queue.SimpleQueue):
+        def get(self, *, timeout):
+            state.waits.append(timeout)
+            if len(state.waits) == 1:
+                assert entered.wait(5), "Exa did not start"
+                state.now += timeout
+                raise queue.Empty
+            return super().get(timeout=timeout)
+
+    net.exa = slow
+    monkeypatch.setattr(auto, "time", SimpleNamespace(monotonic=lambda: state.now))
+    monkeypatch.setattr(auto, "queue", SimpleNamespace(SimpleQueue=Outcome, Empty=queue.Empty))
+    try:
+        yield state
+    finally:
+        release.set()
+        wait_for_searches()
 
 
 def restart() -> None:
@@ -144,11 +175,15 @@ def test_exa_without_a_hit_is_an_answer(net) -> None:
 
 def test_no_answer_from_either_is_an_error(net) -> None:
     net.exa, net.tavily = reply(402), reply(432)
-    with pytest.raises(Exception, match="web search failed: auto: exa: HTTP 402; tavily: HTTP 432") as caught:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: HTTP 402; tavily: HTTP 432"
+    ) as caught:
         search()
     assert type(caught.value) is Exception
     # Both now rest, and that is still an error: nobody looked at the web.
-    with pytest.raises(Exception, match="web search failed: auto: exa: paused; tavily: paused") as caught:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: paused; tavily: paused"
+    ) as caught:
         search()
     assert type(caught.value) is Exception
     assert net.names() == ["exa", "tavily"]
@@ -161,43 +196,34 @@ def test_a_provider_without_a_key_is_left_out(net, monkeypatch, name) -> None:
     assert net.names() == [{"exa": "tavily", "tavily": "exa"}[name]]
 
 
-def test_a_slow_exa_leaves_time_for_tavily(net, monkeypatch) -> None:
-    monkeypatch.setitem(auto.STEP_SECONDS, "exa", 0.6)
-
-    def slow():
-        time.sleep(3)
-        return exa_reply()
-
-    net.exa = slow
-    started = time.monotonic()
+def test_a_slow_exa_leaves_time_for_tavily(net, stalled_exa) -> None:
     assert search()["search_chain"] == {"used": "tavily", "skipped": ["exa: TimeoutError"]}
-    assert time.monotonic() - started < 2.5
+    assert net.names() == ["exa", "tavily"]
+    assert stalled_exa.waits == [4.0, 6.0]
+    assert not stalled_exa.returned
 
 
-def test_the_callers_time_limit_covers_the_whole_chain(net) -> None:
-    def slow():
-        time.sleep(3)
-        return exa_reply()
-
-    net.exa = slow
-    started = time.monotonic()
-    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
+def test_the_callers_time_limit_covers_the_whole_chain(net, stalled_exa) -> None:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left"
+    ) as caught:
         search(time_limit=0.7)
     assert type(caught.value) is Exception
-    assert time.monotonic() - started < 2.5
+    assert stalled_exa.waits == pytest.approx([0.7])
+    assert net.names() == ["exa"]
+    assert not stalled_exa.returned
     # A caller in a hurry says nothing about Exa.
     assert not quota.PAUSES.active("exa")
 
 
-def test_a_late_answer_is_still_counted(net) -> None:
-    def slow():
-        time.sleep(1)
-        return exa_reply(total=0.007)
-
-    net.exa = slow
-    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
+def test_a_late_answer_is_still_counted(net, stalled_exa) -> None:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left"
+    ) as caught:
         search(time_limit=0.6)
     assert type(caught.value) is Exception
+    assert not stalled_exa.returned
+    stalled_exa.release.set()
     assert used("exa", after=1) == (1, 0.007)
 
 
@@ -376,12 +402,16 @@ def test_query_and_keys_stay_out_of_log_and_errors(net, caplog) -> None:
     echo = {"error": f"{QUERY} {KEYS['EXA_API_KEY']} {KEYS['TAVILY_API_KEY']}"}
     search()
     net.exa, net.tavily = reply(500, **echo), reply(500, **echo)
-    with pytest.raises(Exception, match="web search failed: auto: exa: HTTP 500; tavily: HTTP 500") as failed:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: HTTP 500; tavily: HTTP 500"
+    ) as failed:
         search()
     assert type(failed.value) is Exception
     net.exa = requests.ConnectionError(echo["error"])
     net.tavily = requests.ConnectionError(echo["error"])
-    with pytest.raises(Exception, match="web search failed: auto: exa: ConnectionError; tavily: ConnectionError") as lost:
+    with pytest.raises(
+        Exception, match="web search failed: auto: exa: ConnectionError; tavily: ConnectionError"
+    ) as lost:
         search()
     assert type(lost.value) is Exception
     shown = caplog.text + str(failed.value) + str(lost.value) + repr(default_search_chain())

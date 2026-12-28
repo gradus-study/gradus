@@ -1037,7 +1037,7 @@ def slowly(respond, seconds):
     """Answer like ``respond`` after ``seconds(request)`` of fake time."""
 
     async def handler(request):
-        await asyncio.sleep(seconds(request))
+        await asyncio.sleep(seconds(request))  # noqa: TID251 -- FakeTimeLoop advances these timers without real waiting.
         return respond(request)
 
     return handler
@@ -1098,7 +1098,7 @@ def stuck_reader(monkeypatch):
     from deeptutor.services.search import page_reader
 
     async def stuck(*_args, **_kwargs):
-        await asyncio.sleep(1000)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(page_reader, "fetch_url_as_markdown", stuck)
 

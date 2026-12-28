@@ -1,14 +1,16 @@
+# Modified by the Gradus project, 2026.
 """Tests for the SDK-free CodeBuddy HTTP provider."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from deeptutor.services import codebuddy_credentials
 from deeptutor.services.codebuddy_credentials import (
     INTERNAL_ENDPOINT,
     CodeBuddyAuthUnavailable,
@@ -21,6 +23,13 @@ from deeptutor.services.llm.provider_core.codebuddy_http_provider import (
     codebuddy_http_available,
 )
 
+NOW = 1796083200.0
+
+
+@pytest.fixture(autouse=True)
+def credential_clock(monkeypatch):
+    monkeypatch.setattr(codebuddy_credentials, "time", SimpleNamespace(time=lambda: NOW))
+
 
 def _sign_in(tmp_path: Path, monkeypatch, *, expires_in: float = 86400.0) -> Path:
     path = tmp_path / "Tencent-Cloud.coding-copilot.info"
@@ -31,8 +40,8 @@ def _sign_in(tmp_path: Path, monkeypatch, *, expires_in: float = 86400.0) -> Pat
                 "auth": {
                     "accessToken": "access-token",
                     "refreshToken": "refresh-token",
-                    "expiresAt": int((time.time() + expires_in) * 1000),
-                    "refreshExpiresAt": int((time.time() + 7776000) * 1000),
+                    "expiresAt": int((NOW + expires_in) * 1000),
+                    "refreshExpiresAt": int((NOW + 7776000) * 1000),
                     "domain": "www.codebuddy.cn",
                 },
             }
@@ -103,7 +112,7 @@ async def test_expired_session_is_refreshed_before_the_request(tmp_path, monkeyp
     async def fake_refresh(credentials):
         from dataclasses import replace
 
-        return replace(credentials, access_token="fresh-token", expires_at=time.time() + 3600)
+        return replace(credentials, access_token="fresh-token", expires_at=NOW + 3600)
 
     monkeypatch.setattr(http_module, "refresh_credentials", fake_refresh)
 
