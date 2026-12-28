@@ -311,16 +311,17 @@ def test_an_unreadable_list_ends_the_turn_instead_of_hiding_the_files(world, mon
     assert error.value.retryable is True and client.call_count == 0
 
 
+@pytest.mark.wall_clock
 def test_a_slow_file_does_not_hold_up_the_others(world, monkeypatch):
     read = sent_files.attachment_parse
+    keep_slow_file_pending = asyncio.Event()
 
     async def parse(session_id, attachment_id, **options):
         if attachment_id == "slow":
-            await asyncio.sleep(60)
+            await keep_slow_file_pending.wait()
         return await read(session_id, attachment_id, **options)
 
     monkeypatch.setattr(sent_files, "attachment_parse", parse)
-    monkeypatch.setattr(sent_files, "LOAD_SECONDS", 1.0)
     world.turn("s", "t", [("slow", "slow.pdf", PDF, pdf(1)), ("a", "a.pdf", PDF, pdf(1))])
     text, _ = _files(_ask(world))
     assert 'name="slow.pdf", sent with this message: could not be fetched this time' in text

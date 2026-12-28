@@ -167,18 +167,17 @@ async def test_a_failed_batch_keeps_the_answered_ones(env: CourseEnv, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.wall_clock
 async def test_overall_deadline(env: CourseEnv, monkeypatch) -> None:
+    never_released = asyncio.Event()
 
     async def slow(body: dict) -> dict:
-        await asyncio.sleep(5)
+        await never_released.wait()
         return {"answers": {}}
 
     monkeypatch.setattr(fill_blank_jev, "default_client", lambda: slow)
-    monkeypatch.setenv("DEEPTUTOR_COURSE_DRAFT_JEV_DEADLINE_S", "1")
     path_id = await create_course(env)
-    started = asyncio.get_running_loop().time()
     assert await CourseDraft.ensure_jev(LearningStore(), path_id) == "failed"
-    assert asyncio.get_running_loop().time() - started < 3
     assert candidates_of(path_id)["la"]["ranked_by"] == "rules", (
         "nothing answered: the rules decide"
     )

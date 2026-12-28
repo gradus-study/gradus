@@ -678,32 +678,104 @@ async def test_a_turn_that_ends_by_itself_has_no_notice(monkeypatch):
 async def test_the_time_limit_is_a_retryable_failure_the_page_can_show(monkeypatch):
     from deeptutor.services.public_errors import error_text
 
-    async def endless(self, context, stream):
-        await asyncio.sleep(60)
+    class ControlledTimeout:
+        def __init__(self):
+            self.task = None
+            self.did_expire = False
 
-    monkeypatch.setattr(academic_capability, "MAX_SECONDS", 0.01)
+        async def __aenter__(self):
+            self.task = asyncio.current_task()
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            if self.did_expire and exc_type is asyncio.CancelledError:
+                raise TimeoutError from exc
+            return False
+
+        def expired(self):
+            return self.did_expire
+
+        def expire(self):
+            self.did_expire = True
+            assert self.task is not None
+            self.task.cancel()
+
+    timeout = ControlledTimeout()
+    received_seconds = []
+
+    def make_timeout(seconds):
+        received_seconds.append(seconds)
+        return timeout
+
+    monkeypatch.setattr(
+        academic_capability,
+        "asyncio",
+        SimpleNamespace(
+            timeout=make_timeout,
+            get_running_loop=lambda: SimpleNamespace(time=lambda: 0.0),
+        ),
+    )
+    started = asyncio.Event()
+
+    async def endless(self, context, stream):
+        started.set()
+        await asyncio.Event().wait()
+
     monkeypatch.setattr(AcademicLoopPipeline, "run", endless)
     context = UnifiedContext(session_id="s1", user_message="hi", language="zh")
+    task = asyncio.create_task(AcademicAffairsCapability().run(context, StreamBus()))
+    await started.wait()
+    timeout.expire()
     with pytest.raises(AcademicTimeLimit) as caught:
-        await AcademicAffairsCapability().run(context, StreamBus())
+        await task
+    assert received_seconds == [academic_capability.MAX_SECONDS]
     assert (caught.value.retryable, caught.value.error_code) == (True, "academic_time_limit")
     assert error_text(caught.value, language="zh") == "这一轮用时到了上限，没有办完就停了，请重试。"
 
 
 @pytest.mark.asyncio
-async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not():
+async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not(monkeypatch):
+    class ControlledTimeout:
+        def __init__(self, seconds):
+            self.deadline = seconds
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        def when(self):
+            return self.deadline
+
+        def reschedule(self, deadline):
+            self.deadline = deadline
+
+        def expired(self):
+            return False
+
+    timer = ControlledTimeout(0.15)
+    monkeypatch.setattr(
+        academic_capability,
+        "asyncio",
+        SimpleNamespace(
+            timeout=lambda seconds: timer,
+            get_running_loop=lambda: SimpleNamespace(time=lambda: 0.0),
+        ),
+    )
+    reply_ready = asyncio.Event()
+
     async def slow_student():
-        await asyncio.sleep(0.3)
+        assert timer.deadline is None
+        await reply_ready.wait()
         return {"text": "yes"}
 
     context = UnifiedContext(runtime=TurnRuntimeContext(wait_for_user_reply=slow_student))
     async with working_time(context, 0.15):
+        reply_ready.set()
         assert await context.runtime.wait_for_user_reply() == {"text": "yes"}
     assert context.runtime.wait_for_user_reply is slow_student
-    with pytest.raises(AcademicTimeLimit):
-        async with working_time(context, 0.15):
-            await context.runtime.wait_for_user_reply()
-            await asyncio.sleep(1)
+    assert timer.deadline == 0.15
 
 
 @pytest.mark.asyncio
