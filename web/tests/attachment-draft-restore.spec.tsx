@@ -41,7 +41,7 @@ beforeEach(() => {
   URL.createObjectURL = () => 'blob:local'
 })
 
-const later = Date.now() / 1000 + 3600
+const later = Date.UTC(2026, 11, 27, 4, 4, 5) / 1000
 
 it('keeps what is still there and names only what is gone', async () => {
   api.exists.mockImplementation(async (id: string) => id !== 'gone')
