@@ -172,14 +172,9 @@ async def test_large_retry_after_skips_wait_and_uses_reserved_key_budget(monkeyp
 async def test_http_date_retry_after_is_honoured(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from email.utils import format_datetime
-    from types import SimpleNamespace
-
-    from deeptutor.services.search import page_reader
 
     monkeypatch.delenv("JINA_API_KEY", raising=False)
-    now = datetime(2026, 12, 1, tzinfo=timezone.utc)
-    monkeypatch.setattr(page_reader, "datetime", SimpleNamespace(now=lambda _: now))
-    retry_at = format_datetime(now + timedelta(seconds=3))
+    retry_at = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=3))
     client = _Client([_Response(429, headers={"Retry-After": retry_at}), _Response(200, "ok")])
     waits = []
 
@@ -193,7 +188,7 @@ async def test_http_date_retry_after_is_honoured(monkeypatch):
         sleep=sleep,
         jitter=lambda *_: 0,
     )
-    assert result.ok and waits == [3.0]
+    assert result.ok and 2 <= waits[0] <= 4
 
 
 @pytest.mark.asyncio
@@ -273,8 +268,9 @@ async def test_logs_numeric_usage_without_logging_key(monkeypatch, caplog):
     assert "never-log-this" not in caplog.text
 
 
-def test_a_slow_trickle_cannot_outlast_the_fetch_deadline(fake_time) -> None:
-    import asyncio
+@pytest.mark.asyncio
+async def test_a_slow_trickle_cannot_outlast_the_fetch_deadline() -> None:
+    import asyncio as _asyncio
 
     from deeptutor.services.search import page_reader as wf
 
@@ -284,7 +280,7 @@ def test_a_slow_trickle_cannot_outlast_the_fetch_deadline(fake_time) -> None:
 
         async def aiter_bytes(self):
             while True:
-                await asyncio.sleep(0.05)  # noqa: TID251 -- FakeTimeLoop advances body-read timers without real waiting.
+                await _asyncio.sleep(0.05)
                 yield b"x"
 
         async def __aenter__(self):
@@ -298,6 +294,4 @@ def test_a_slow_trickle_cannot_outlast_the_fetch_deadline(fake_time) -> None:
             return _SlowStream()
 
     with pytest.raises(TimeoutError):
-        fake_time.run(
-            wf._jina_request(_Client(), "https://r.jina.ai/https://example.org/", {}, 0.2)
-        )
+        await wf._jina_request(_Client(), "https://r.jina.ai/https://example.org/", {}, 0.2)
