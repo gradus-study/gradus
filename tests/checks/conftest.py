@@ -5,6 +5,21 @@ import pytest
 from scripts.checks._common import git
 
 
+@pytest.fixture(autouse=True)
+def _no_github_event(monkeypatch):
+    """Checks pick their base from the GitHub event; CI's own push or pull request is not the test's.
+
+    A test that needs an event sets it itself.
+    """
+    for name in (
+        "GITHUB_EVENT_NAME",
+        "GITHUB_EVENT_BEFORE",
+        "GITHUB_EVENT_PATH",
+        "GITHUB_BASE_REF",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """Create a synthetic repository without altering the working repository."""
@@ -16,6 +31,4 @@ def repo(tmp_path, monkeypatch):
     git(tmp_path, "commit", "-m", "Synthetic base")
     git(tmp_path, "update-ref", "refs/remotes/origin/dev", "HEAD")
     git(tmp_path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev")
-    # CI sets this for the pull request under test, which is not this repository.
-    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
     return tmp_path
