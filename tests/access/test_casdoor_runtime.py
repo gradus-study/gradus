@@ -93,9 +93,9 @@ async def test_student_turn_awaits_model_and_tool_checks(
         await client.aclose()
     assert started["llm_selection"] == {"profile_id": "team", "model_id": "m"}
     # The default tools grant every toggleable tool, so the saved preference survives.
-    from deeptutor.services.settings.interface_settings import sanitize_enabled_tools
+    from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
-    assert started["tools"] == sanitize_enabled_tools(None)
+    assert started["tools"] == list(USER_TOGGLEABLE_TOOL_NAMES)
     assert any(operation == "batch-enforce" for operation, _ in server.calls)
 
 

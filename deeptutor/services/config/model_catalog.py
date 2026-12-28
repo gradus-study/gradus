@@ -161,8 +161,6 @@ SERVICE_NAMES: tuple[str, ...] = (
     "stt",
 )
 
-RETIRED_SERVICE_NAMES: tuple[str, ...] = ("imagegen", "videogen")
-
 # Services whose profiles a connection can supply credentials to. ``search``
 # is excluded: its providers are a different namespace (Brave, Tavily, ...)
 # that happens to overlap by name with a handful of model vendors only.
@@ -509,11 +507,9 @@ class ModelCatalogService:
     def _normalize(self, catalog: dict[str, Any]) -> bool:
         services = catalog.setdefault("services", {})
         changed = False
-        # Image and video generation were removed; their saved
-        # configuration is dropped on load. Other unknown keys are left alone.
-        for name in RETIRED_SERVICE_NAMES:
-            if services.pop(name, None) is not None:
-                changed = True
+        unknown = set(services) - set(SERVICE_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown model catalog services: {', '.join(sorted(unknown))}")
         connections = self._normalize_connections(catalog)
         for name in SERVICE_NAMES:
             services.setdefault(name, _search_shell() if name == "search" else _service_shell())
