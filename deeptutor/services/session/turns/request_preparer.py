@@ -58,7 +58,6 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "config": "config",
     "history_references": "historyReferences",
     "question_notebook_references": "questionNotebookReferences",
-    "book_references": "bookReferences",
     "skills": "skills",
     "mcp": "mcp",
     "persona": "persona",
@@ -1311,11 +1310,6 @@ class TurnRequestPreparer:
                     for reference in preferences.get("history_references") or []
                     if not str(reference).startswith("partner:")
                 ]
-            ),
-            "book_references": list(
-                overrides.get("book_references")
-                if overrides.get("book_references") is not None
-                else snapshot.get("bookReferences") or []
             ),
             "mastery_path_id": mastery_path_id,
             # A regenerate must run as the same kind of conversation the turn

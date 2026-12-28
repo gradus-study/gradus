@@ -72,13 +72,6 @@ TurnAttachment = Annotated[
 ]
 
 
-class BookReference(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    book_id: str
-    page_ids: list[str] = Field(default_factory=list)
-
-
 class MasteryCardAnswer(BaseModel):
     """An answer submitted from a mastery question card.
 
@@ -148,7 +141,6 @@ class TurnRequest(BaseModel):
 
     history_references: list[str] = Field(default_factory=list)
     question_notebook_references: list[int] = Field(default_factory=list)
-    book_references: list[BookReference] = Field(default_factory=list)
     # Retained for older clients; memory references are ignored at runtime.
     memory_references: list[MemoryReference] = Field(default_factory=list)
     attachments: list[TurnAttachment] = Field(default_factory=list)
@@ -253,7 +245,6 @@ class TurnRequest(BaseModel):
 
 
 __all__ = [
-    "BookReference",
     "LLMSelection",
     "MasteryCardAnswer",
     "MasteryCardSkip",

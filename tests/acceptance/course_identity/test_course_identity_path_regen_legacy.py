@@ -124,7 +124,7 @@ async def test_pending_regeneration_matches_again(course_env: CourseEnv):
     assert statuses[proposal_id] == "superseded"
 
 
-async def test_book_references_do_not_pick_a_path(course_env: CourseEnv, monkeypatch: pytest.MonkeyPatch):
+async def test_legacy_book_reference_does_not_pick_a_path(course_env: CourseEnv):
     from deeptutor.learning.identity import resolve_mastery_path_binding
 
     binding = resolve_mastery_path_binding(book_references=[{"book_id": "book-1"}], session_id="sess-x")
@@ -134,11 +134,7 @@ async def test_book_references_do_not_pick_a_path(course_env: CourseEnv, monkeyp
     env = course_env
     await env.create_course("线性代数", "math")
     env.jev.probs = {"线性代数": 0.05}
-    turn = await env.turns.send(
-        None,
-        "读一下这本书",
-        book_references=[{"book_id": "book-1", "page_ids": ["page-1"]}],
-    )
+    turn = await env.turns.send(None, "读一下这本书")
     record = env.turn_record(turn.turn_id)
     assert record is not None and record["path_id"] == "", "a book reference alone must not bind a path"
 
