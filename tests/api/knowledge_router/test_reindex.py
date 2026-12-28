@@ -167,7 +167,9 @@ def test_reindex_accepts_default_alias(tmp_path: Path) -> None:
 
 
 def test_reindex_error_status_rebuilds_even_with_ready_index(tmp_path: Path) -> None:
-    manager, source = _seed_library_search_kb("failed-kb", "Copper conducts heat through the sample.")
+    manager, source = _seed_library_search_kb(
+        "failed-kb", "Copper conducts heat through the sample."
+    )
     first = _run_real_reindex("failed-kb")
     assert first.status_code == 200
     before = _version_names(manager.base_dir / "failed-kb")
@@ -298,12 +300,6 @@ def test_reindex_task_surfaces_failed_error_progress_write(monkeypatch, tmp_path
     assert progress["stage"] != "error"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="A rebuilt index that can be searched is reported as failed when the record of its "
-    "completion cannot be written.",
-)
 @pytest.mark.parametrize("failed_sink", ["progress_file", "central_config"])
 def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkeeping_fails(
     monkeypatch, tmp_path: Path, failed_sink: str
