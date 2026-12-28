@@ -1,8 +1,8 @@
 """Offline merge, scoring, overrides, CLI, review page.
 
 Offline only. An autouse guard fails any test that touches a real socket or constructs an httpx
-client. A fake clock replaces time.monotonic and time.sleep (the real sleep is kept for the
-loopback --serve check). Synthetic fixtures only, no LLM, no book text.
+client. A fake clock replaces the lookup module's time reference (the real sleep is kept for
+the subprocess --serve readiness check). Synthetic fixtures only, no LLM, no book text.
 Imports of new names are lazy, so each test reports its own missing interface.
 
 Required interface (fixed names):
@@ -42,6 +42,7 @@ import socket
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -54,7 +55,7 @@ if str(ROOT) not in sys.path:
 
 MERGE_SCRIPT = ROOT / "scripts" / "book_meta_merge.py"
 REVIEW_SCRIPT = ROOT / "scripts" / "book_meta_review_page.py"
-_REAL_SLEEP = time.sleep
+_REAL_SLEEP = time.sleep  # noqa: TID251 -- subprocess readiness requires a real-time cross-process handshake
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.
 ISBN_A = "9787111000013"
@@ -99,8 +100,11 @@ class FakeClock:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     clk = FakeClock()
-    monkeypatch.setattr(time, "monotonic", clk.monotonic)
-    monkeypatch.setattr(time, "sleep", clk.sleep)
+    monkeypatch.setattr(
+        _lookup(),
+        "time",
+        SimpleNamespace(monotonic=clk.monotonic, sleep=clk.sleep),
+    )
     return clk
 
 
