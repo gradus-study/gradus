@@ -10,6 +10,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import CurrentUser
@@ -130,6 +131,8 @@ class KnowledgeBaseInitializer:
             "version": "1.0",
             "rag_provider": self.rag_provider,
             "needs_reindex": False,
+            "library_search_label": str(uuid4()),
+            "library_search_documents": {},
         }
 
         atomic_write_json(self.kb_dir / "metadata.json", metadata)

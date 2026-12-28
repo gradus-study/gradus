@@ -2,19 +2,21 @@
 
 import json
 from pathlib import Path
-from uuid import UUID
 
 import httpx
 import pytest
 
+from deeptutor.knowledge.document_registry import (
+    document_registry,
+    ensure_library_label,
+    move_library_document,
+    register_library_document,
+)
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
     LibrarySearchServiceError,
     project_passage,
     rerank_rows,
-    service_chunk_id,
-    service_document_key,
-    service_library_id,
 )
 
 ROOT = Path(__file__).parents[3]
@@ -27,15 +29,32 @@ def test_project_passage_preserves_visual_asset_ids() -> None:
     assert row["visual_asset_ids"] == ["asset-first", "asset-second"]
 
 
-def test_service_ids_are_stable_uuids_for_backend_document_keys() -> None:
-    label = service_library_id("资料库 one")
-    document = service_document_key(label, "folder/notes.md")
-    chunk = service_chunk_id(document, "synthetic-digest", 2)
-    assert label.startswith("kb-")
-    assert UUID(document)
-    assert UUID(chunk)
-    assert service_document_key(label, "folder/notes.md") == document
-    assert service_chunk_id(document, "synthetic-digest", 2) == chunk
+def test_registry_keeps_document_id_when_its_path_moves(tmp_path: Path) -> None:
+    metadata = tmp_path / "metadata.json"
+    label, document_id = register_library_document(metadata, "old.md")
+    move_library_document(metadata, document_id, "nested/new.md")
+    assert ensure_library_label(metadata) == label
+    assert document_registry(metadata)[document_id]["path"] == "nested/new.md"
+
+
+def test_same_display_name_libraries_get_independent_labels(tmp_path: Path) -> None:
+    first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first_label, _ = register_library_document(first, "book.pdf")
+    second_label, _ = register_library_document(second, "book.pdf")
+    assert first_label != second_label
+
+
+def test_same_filename_in_different_libraries_gets_distinct_document_ids(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    _, first_id = register_library_document(first, "book.pdf")
+    _, second_id = register_library_document(second, "book.pdf")
+    assert first_id != second_id
 
 
 def test_library_search_source_uses_first_visual_in_layout_order() -> None:

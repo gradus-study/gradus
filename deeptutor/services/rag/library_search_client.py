@@ -6,9 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import re
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 from jsonschema import Draft202012Validator
@@ -122,33 +120,14 @@ def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
     return LibrarySearchClient(url, token, timeout=timeout)
 
 
-def service_library_id(value: str) -> str:
-    """Map a display name to the stable opaque label accepted by the service."""
-    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", value):
-        return value
-    import hashlib
-
-    return "kb-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:32]
-
-
-def service_document_key(library_id: str, document_key: str) -> str:
-    """Give a backend-local document key a stable service-wide UUID."""
-    return str(uuid5(NAMESPACE_URL, f"gradus:library:{library_id}\0{document_key}"))
-
-
-def service_chunk_id(document_key: str, source_digest: str, ordinal: int) -> str:
-    """Give a parsed passage a stable UUID within its document version."""
-    return str(uuid5(NAMESPACE_URL, f"gradus:passage:{document_key}\0{source_digest}\0{ordinal}"))
-
-
 def passage_payload(row: dict[str, Any], *, library_id: str) -> dict[str, Any]:
     """Project a backend candidate into the passage contract."""
     return {
-        "library_id": library_id,
-        "document_key": str(row.get("service_document_key") or row.get("document_key") or ""),
+        "library_id": str(row.get("library_id") or library_id),
+        "document_key": str(row.get("document_key") or ""),
         "visual_asset_ids": [str(value) for value in row.get("visual_asset_ids") or []],
         "passage": {
-            "chunk_id": str(row.get("service_chunk_id") or row.get("chunk_id") or ""),
+            "chunk_id": str(row.get("chunk_id") or ""),
             "text": str(row.get("text") or row.get("content") or ""),
             "page_index": row.get("page_index"),
             "source_digest": str(row.get("source_digest") or "unknown"),
@@ -163,7 +142,11 @@ def passage_payload(row: dict[str, Any], *, library_id: str) -> dict[str, Any]:
             "reference_text": str(row.get("reference_text") or ""),
             "section": row.get("section"),
             "ordinal": int(row.get("ordinal") or 0),
-            "metadata": row.get("metadata") or {},
+            "metadata": {
+                key: value
+                for key, value in (row.get("metadata") or {}).items()
+                if key != "source_document_key"
+            },
         },
         "keyword_rank": row.get("keyword_rank"),
         "vector_rank": row.get("vector_rank"),
@@ -179,9 +162,8 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
         "content": passage["text"],
         "text": passage["text"],
         "chunk_id": passage["chunk_id"],
-        "document_key": passage.get("source_document_key", value["document_key"]),
-        "service_document_key": value["document_key"],
-        "service_chunk_id": passage["chunk_id"],
+        "document_key": value["document_key"],
+        "library_id": value["library_id"],
         "score": value["match_score"],
         "keyword_rank": value["keyword_rank"],
         "vector_rank": value["vector_rank"],
@@ -196,9 +178,13 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
         "bm25_score": 0.0,
     }
     if passage.get("metadata"):
-        row.update(passage["metadata"])
-    if passage.get("metadata", {}).get("source_document_key"):
-        row["document_key"] = passage["metadata"]["source_document_key"]
+        row.update(
+            {
+                key: value
+                for key, value in passage["metadata"].items()
+                if key != "source_document_key"
+            }
+        )
     return row
 
 

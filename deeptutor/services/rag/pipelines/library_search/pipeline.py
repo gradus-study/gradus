@@ -13,7 +13,13 @@ from pathlib import Path
 import sqlite3
 import time
 from typing import Any, Mapping
+from uuid import uuid4
 
+from deeptutor.knowledge.document_registry import (
+    ensure_library_label,
+    register_library_document,
+)
+from deeptutor.knowledge.metadata import read_library_metadata
 from deeptutor.services.rag.index_probe import (
     latest_published_fulltext_index_version,
     latest_ready_provider_version,
@@ -21,11 +27,6 @@ from deeptutor.services.rag.index_probe import (
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_client import (
     from_env as library_search_client,
-)
-from deeptutor.services.rag.library_search_client import (
-    service_chunk_id,
-    service_document_key,
-    service_library_id,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
@@ -332,14 +333,14 @@ class LibrarySearchPipeline:
 
     @staticmethod
     def _passages(
-        local_key: str, rows: list[dict[str, Any]], service_key: str
+        local_key: str, rows: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         passages = []
         for ordinal, row in enumerate(rows):
             digest = str(row.get("source_digest") or "")
             passages.append(
                 {
-                    "chunk_id": service_chunk_id(service_key, digest, ordinal),
+                    "chunk_id": str(uuid4()),
                     "text": str(row.get("content") or ""),
                     "page_index": row.get("page_index"),
                     "source_digest": digest,
@@ -354,7 +355,7 @@ class LibrarySearchPipeline:
                     "reference_text": str(row.get("reference_text") or ""),
                     "section": row.get("section"),
                     "ordinal": ordinal,
-                    "metadata": {"source_document_key": local_key},
+                    "metadata": {},
                 }
             )
         return passages
@@ -365,14 +366,17 @@ class LibrarySearchPipeline:
         grouped: dict[str, list[dict[str, Any]]],
         visuals: list[Any],
     ) -> bool:
-        library_id = service_library_id(kb_name)
         client = library_search_client()
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        library_id = ensure_library_label(kb_dir / "metadata.json")
         figures = self._figure_inputs(visuals, kb_dir)
         written: list[str] = []
         try:
             for local_key, rows in grouped.items():
-                document_key = service_document_key(library_id, local_key)
+                _, document_key = register_library_document(
+                    kb_dir / "metadata.json", local_key
+                )
+                passages = self._passages(local_key, rows)
                 await client.add_document(
                     {
                         "schema_version": "lib.add_document.v1",
@@ -380,7 +384,7 @@ class LibrarySearchPipeline:
                         "document_key": document_key,
                         "vector_enabled": bool(self.kb_base_dir)
                         and kb_purpose(self.kb_base_dir, kb_name) == "textbook",
-                        "passages": self._passages(local_key, rows, document_key),
+                        "passages": passages,
                         "figures": [
                             {
                                 key: value
@@ -391,6 +395,20 @@ class LibrarySearchPipeline:
                             if figure["source_document_key"] == local_key
                         ],
                     }
+                )
+                register_library_document(
+                    kb_dir / "metadata.json",
+                    local_key,
+                    parse_artefacts={
+                        "passages": [
+                            {
+                                "chunk_id": passage["chunk_id"],
+                                "source_digest": passage["source_digest"],
+                                "ordinal": passage["ordinal"],
+                            }
+                            for passage in passages
+                        ]
+                    },
                 )
                 written.append(document_key)
         except Exception:
@@ -464,25 +482,39 @@ class LibrarySearchPipeline:
         )
 
     async def delete(self, kb_name: str, **kwargs: Any) -> bool:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
         await library_search_client().remove_document(
             {
                 "schema_version": "lib.remove_document.v1",
-                "library_id": service_library_id(kb_name),
+                "library_id": ensure_library_label(kb_dir / "metadata.json"),
                 "document_key": None,
             }
         )
         return True
 
     async def remove_document(self, kb_name: str, document_key: str) -> bool:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        metadata = read_library_metadata(kb_dir / "metadata.json")
+        entry = next(
+            (
+                value
+                for value in metadata.get("library_search_documents", {}).values()
+                if isinstance(value, dict) and value.get("path") == document_key
+            ),
+            None,
+        )
+        if entry is None:
+            return True
         await library_search_client().remove_document(
             {
                 "schema_version": "lib.remove_document.v1",
-                "library_id": service_library_id(kb_name),
-                "document_key": service_document_key(
-                    service_library_id(kb_name), document_key
-                ),
+                "library_id": metadata["library_search_label"],
+                "document_key": entry["document_id"],
             }
         )
+        from deeptutor.knowledge.document_registry import remove_library_document
+
+        remove_library_document(kb_dir / "metadata.json", entry["document_id"])
         return True
 
     # ---- search plumbing ----------------------------------------------

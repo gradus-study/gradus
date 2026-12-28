@@ -251,17 +251,31 @@ class OwnLibraries:
     ) -> list[list[dict[str, Any]]]:
         """The best passages, each with its copies in other files. A slow library is left out."""
         texts = list(dict.fromkeys(queries))
+        from deeptutor.knowledge.document_registry import (
+            document_registry,
+            ensure_library_label,
+        )
         from deeptutor.services.rag.library_search_client import (
             LibrarySearchServiceError,
             project_passage,
-            service_document_key,
-            service_library_id,
         )
         from deeptutor.services.rag.library_search_client import from_env as library_search_client
 
+        metadata_files = {library.ref: library.raw.parent / "metadata.json" for library in self._opened}
+        entries = {
+            library.ref: document_registry(metadata_files[library.ref]) for library in self._opened
+        }
+        ids_by_path = {
+            ref: {str(entry["path"]): document_id for document_id, entry in docs.items()}
+            for ref, docs in entries.items()
+        }
+        labels = {
+            library.ref: ensure_library_label(metadata_files[library.ref])
+            for library in self._opened
+        }
         payload = {
             "schema_version": "lib.search.v1",
-            "library_ids": [service_library_id(library.ref) for library in self._opened],
+            "library_ids": list(labels.values()),
             "plan": {
                 "question": texts[0] if texts else "",
                 "keyword_queries": [
@@ -270,7 +284,7 @@ class OwnLibraries:
                         "lane": f"own-{index}",
                         "recall_count": _PER_QUERY,
                         "document_keys": [
-                            service_document_key(service_library_id(library.ref), key)
+                            ids_by_path[library.ref][key]
                             for library in self._opened
                             for key in library.documents
                         ],
@@ -294,7 +308,7 @@ class OwnLibraries:
                 "additional_chunk_ids": list(dict.fromkeys(additional_chunk_ids)),
             },
             "document_keys": [
-                service_document_key(service_library_id(library.ref), key)
+                ids_by_path[library.ref][key]
                 for library in self._opened
                 for key in library.documents
             ],
@@ -311,18 +325,16 @@ class OwnLibraries:
             return []
         if response.get("degradations"):
             result.failure = "search_failed"
-        by_label = {service_library_id(library.ref): library for library in self._opened}
+        by_label = {labels[library.ref]: library for library in self._opened}
         groups: dict[str, list[dict[str, Any]]] = {}
         for value in response["results"]:
             library = by_label[value["library_id"]]
             row = project_passage(value, library_ref=library.ref)
-            local_keys = {
-                service_document_key(service_library_id(library.ref), key): key
-                for key in library.documents
+            paths_by_id = {
+                document_id: str(entry["path"])
+                for document_id, entry in entries[library.ref].items()
             }
-            row["document_key"] = local_keys.get(
-                row["service_document_key"], row["document_key"]
-            )
+            row["document_key"] = paths_by_id[row["document_key"]]
             if is_held(row):
                 result.held = True
                 continue

@@ -125,7 +125,15 @@ def _write_metadata(metadata_file: Path, metadata: dict) -> None:
         # Index snapshots do not own attachment identity or material ownership.
         # Preserve the current maps even when indexing began before a save.
         current = _read_metadata(metadata_file)
-        for key in ("adders", "attachment_saves", DELETED_KEY, TEXTLESS_KEY, UNFINISHED_KEY):
+        for key in (
+            "adders",
+            "attachment_saves",
+            DELETED_KEY,
+            TEXTLESS_KEY,
+            UNFINISHED_KEY,
+            "library_search_label",
+            "library_search_documents",
+        ):
             if key in current:
                 metadata[key] = current[key]
         atomic_write_json(metadata_file, metadata)

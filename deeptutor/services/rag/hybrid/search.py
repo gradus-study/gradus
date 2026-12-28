@@ -9,6 +9,11 @@ import re
 import time
 from typing import Any
 
+from deeptutor.knowledge.document_registry import (
+    document_registry,
+    ensure_library_label,
+    passage_id_for_position,
+)
 from deeptutor.services.rag.doc_weights import doc_multipliers
 from deeptutor.services.rag.index_probe import (
     latest_published_fulltext_index_version,
@@ -19,9 +24,6 @@ from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
     project_passage,
     rerank_rows,
-    service_chunk_id,
-    service_document_key,
-    service_library_id,
 )
 from deeptutor.services.rag.library_search_client import from_env as library_search_client
 from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
@@ -474,17 +476,22 @@ async def _search_kb_service(
         if entry.get("status") == "executed"
     ]
     query_order = list(dict.fromkeys([*lane_queries, *executor.executed_queries]))
+    metadata_file = kb_dir / "metadata.json"
+    entries = document_registry(metadata_file)
+    id_by_path = {str(entry["path"]): document_id for document_id, entry in entries.items()}
+    to_id = id_by_path.__getitem__
+    library_id = ensure_library_label(metadata_file)
     keyword_queries = [
         {
             "query": text,
             "lane": f"query-{index}",
             "recall_count": 100,
             "document_keys": [
-                service_document_key(service_library_id(kb_name), key)
+                to_id(key)
                 for key in (scope_keys or searched_keys or [])
             ],
             "document_weights": {
-                service_document_key(service_library_id(kb_name), key): value
+                to_id(key): value
                 for key, value in weights.items()
             },
         }
@@ -497,11 +504,11 @@ async def _search_kb_service(
                 "lane": "fallback",
                 "recall_count": 100,
                 "document_keys": [
-                    service_document_key(service_library_id(kb_name), key)
+                    to_id(key)
                     for key in (scope_keys or searched_keys or [])
                 ],
                 "document_weights": {
-                    service_document_key(service_library_id(kb_name), key): value
+                    to_id(key): value
                     for key, value in weights.items()
                 },
             }
@@ -519,50 +526,55 @@ async def _search_kb_service(
         }
     payload = {
         "schema_version": "lib.search.v1",
-        "library_ids": [service_library_id(kb_name)],
+        "library_ids": [library_id],
         "plan": {
             "question": query,
             "keyword_queries": keyword_queries,
             "vector_mode": "eligible_documents",
             "reserved_chunk_ids": [
-                service_chunk_id(
-                    service_document_key(service_library_id(kb_name), str(row["document_key"])),
+                passage_id_for_position(
+                    metadata_file,
+                    str(row["document_key"]),
                     str(row.get("source_digest") or ""),
                     int(row.get("ordinal") or 0),
                 )
                 for row in located
                 if keep(row)
+                and passage_id_for_position(
+                    metadata_file,
+                    str(row["document_key"]),
+                    str(row.get("source_digest") or ""),
+                    int(row.get("ordinal") or 0),
+                )
             ],
             "in_scope_document_keys": [
-                service_document_key(service_library_id(kb_name), key) for key in (scope_keys or [])
+                to_id(key) for key in (scope_keys or [])
             ],
             "backfill": backfill,
             "secondary_document_keys": [
-                service_document_key(service_library_id(kb_name), key) for key in secondary
+                to_id(key) for key in secondary
             ],
             "secondary_weight": config.secondary_label_weight,
             "candidate_cap": 50,
         },
         "document_keys": [
-            service_document_key(service_library_id(kb_name), key) for key in (searched_keys or [])
+            to_id(key) for key in (searched_keys or [])
         ]
         if searched_keys is not None
         else None,
         "exclude_chunk_ids": list(excluded),
         "exclude_document_keys": [
-            service_document_key(service_library_id(kb_name), key)
+            to_id(key)
             for key in row_scope.exclude_documents
         ]
         if row_scope
         else [],
         "required_document_keys": [
-            service_document_key(service_library_id(kb_name), key) for key in row_scope.documents
+            to_id(key) for key in row_scope.documents
         ]
         if row_scope and row_scope.documents
         else None,
-        "page_document_key": service_document_key(
-            service_library_id(kb_name), row_scope.page_bounds.document_key
-        )
+        "page_document_key": to_id(row_scope.page_bounds.document_key)
         if row_scope and row_scope.page_bounds
         else None,
         "page_index_start": row_scope.page_bounds.start
@@ -593,15 +605,11 @@ async def _search_kb_service(
     local_keys = searched_keys
     if local_keys is None:
         local_keys, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir, directory)
-    backend_keys = {
-        service_document_key(service_library_id(kb_name), key): key for key in local_keys
-    }
+    backend_keys = {document_id: entry["path"] for document_id, entry in entries.items()}
     ranked = []
     for value in response["results"]:
         row = project_passage(value, library_ref=kb_name)
-        row["document_key"] = backend_keys.get(
-            row["service_document_key"], row["document_key"]
-        )
+        row["document_key"] = backend_keys[row["document_key"]]
         ranked.append(row)
     own_result = None
     failure = None
