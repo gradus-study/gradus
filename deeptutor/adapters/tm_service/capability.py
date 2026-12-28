@@ -288,10 +288,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v6 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v7 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v6") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v7") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):

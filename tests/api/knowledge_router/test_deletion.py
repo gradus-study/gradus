@@ -146,11 +146,6 @@ def test_a_legacy_name_with_a_slash_leaves_the_other_libraries_available() -> No
     assert library.status_code == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The deletion endpoint still returns 404 for a legacy name with a slash",
-)
 def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_path: Path) -> None:
     """A slash in the name breaks path addressing, not the manager.
 
@@ -161,6 +156,7 @@ def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_pa
     editing ``kb_config.json``. Deleting by body sidesteps the path entirely.
     """
     manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
     # Written straight into the config: registering it through the manager is
     # exactly what is refused now, and the point is to clean up what predates
     # that guard.
@@ -180,6 +176,176 @@ def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_pa
 
     assert removed.status_code == 200
     assert "数学/物理" not in manager._load_config().get("knowledge_bases", {})
+    assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
+    assert not (manager.base_dir / "数学" / "物理").exists()
+    assert (manager.base_dir / "Algebra").is_dir()
+
+
+def test_delete_slash_library_under_symlinked_workspace_parent(monkeypatch, tmp_path: Path) -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    real_root = tmp_path / "real" / "knowledge_bases"
+    real_root.mkdir(parents=True)
+    linked_parent = tmp_path / "linked"
+    linked_parent.symlink_to(tmp_path / "real", target_is_directory=True)
+    linked_root = linked_parent / "knowledge_bases"
+    manager.base_dir = linked_root
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    _store_entry(
+        manager,
+        "数学/物理",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "数学/物理"})
+
+    assert response.status_code == 200
+    assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
+    assert (real_root / "Algebra").is_dir()
+
+
+def test_delete_refuses_slash_library_through_symlink_inside_workspace(
+    monkeypatch, tmp_path: Path
+) -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    root = Path(manager.base_dir)
+    destination = root / "redirected"
+    destination.mkdir(parents=True)
+    (destination / "物理").mkdir()
+    (destination / "物理" / "raw").mkdir()
+    (destination / "物理" / "raw" / "keep.txt").write_text("synthetic", encoding="utf-8")
+    (root / "数学").symlink_to(destination, target_is_directory=True)
+    manager.config.setdefault("knowledge_bases", {})["数学/物理"] = {
+        "path": "数学/物理",
+        "rag_provider": "library_search",
+        "status": "ready",
+    }
+    manager._save_config()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "数学/物理"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Library cannot be safely deleted right now"
+    assert (destination / "物理" / "raw" / "keep.txt").read_text(encoding="utf-8") == "synthetic"
+    assert "数学/物理" in manager._load_config()["knowledge_bases"]
+
+
+def test_delete_refuses_a_slash_name_escaping_the_library_root() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    manager.config.setdefault("knowledge_bases", {})["../../outside"] = {
+        "path": "../../outside",
+        "rag_provider": "library_search",
+        "status": "ready",
+    }
+    manager._save_config()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "../../outside"})
+
+    assert response.status_code == 404
+    assert "../../outside" in manager._load_config()["knowledge_bases"]
+
+
+def test_delete_refuses_a_slash_name_with_parent_components() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    manager.config.setdefault("knowledge_bases", {})["missing/../outside"] = {
+        "path": "missing/../outside",
+        "rag_provider": "library_search",
+        "status": "ready",
+    }
+    manager._save_config()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/delete", json={"name": "missing/../outside"}
+        )
+
+    assert response.status_code == 404
+    assert "missing/../outside" in manager._load_config()["knowledge_bases"]
+
+
+def test_delete_unregistered_slash_name_preserves_the_existing_library() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    manager.set_default("Algebra")
+    material = manager.base_dir / "Algebra" / "notes.txt"
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "missing/child"})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Knowledge base not found"
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
+
+
+@pytest.mark.parametrize("invalid_context", ["different_manager", "missing_registration"])
+def test_slash_deletion_context_refuses_a_library_outside_the_current_catalog(
+    tmp_path: Path, invalid_context: str
+) -> None:
+    from deeptutor.access.library import deleting_registered_slash_library
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(
+        manager,
+        "Algebra/notes",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+    material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
+    material.parent.mkdir(parents=True)
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+    candidate = (
+        KnowledgeBaseManager(base_dir=str(tmp_path / "other-libraries"))
+        if invalid_context == "different_manager"
+        else manager
+    )
+    name = "Algebra/notes" if invalid_context == "different_manager" else "missing/notes"
+
+    with pytest.raises(PermissionError, match="^library is outside the current account$"):
+        with deleting_registered_slash_library(candidate, name):
+            pytest.fail("An invalid deletion context must not allow deletion")
+
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
+
+
+def test_delete_slash_library_refuses_an_unavailable_account_directory(monkeypatch) -> None:
+    from deeptutor.multi_user import paths
+
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(
+        manager,
+        "Algebra/notes",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+    material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
+    material.parent.mkdir(parents=True)
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+    paths.USERS_ROOT.mkdir(parents=True, exist_ok=True)
+    original_iterdir = Path.iterdir
+
+    def unavailable_accounts(path):
+        if path == paths.USERS_ROOT:
+            raise PermissionError("synthetic accounts unavailable")
+        return original_iterdir(path)
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "iterdir", unavailable_accounts)
+            response = client.post(
+                "/api/knowledge-bases/delete", json={"name": "Algebra/notes"}
+            )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Library cannot be safely deleted right now"
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
 
 
 def test_delete_reports_a_missing_knowledge_base_as_404(monkeypatch, tmp_path: Path) -> None:

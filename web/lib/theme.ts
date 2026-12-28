@@ -24,6 +24,8 @@ export type ThemePreference = Theme | "system";
 
 export const THEME_STORAGE_KEY = "deeptutor-theme";
 
+export const SIGNED_OUT_PATH_PREFIX = "/login";
+
 /** Same-tab notification after a browser-local palette write. */
 export const THEME_STORAGE_EVENT = "deeptutor:theme";
 
@@ -37,6 +39,13 @@ let systemMediaHandler: ((event: MediaQueryListEvent) => void) | null = null;
 
 function isExplicitTheme(value: string | null): value is Theme {
   return value !== null && EXPLICIT_THEMES.has(value);
+}
+
+/** Auth pages are always Clarity and follow the OS until an account exists. */
+export function isSignedOutPage(): boolean {
+  if (typeof window === "undefined") return false;
+  const path = window.location.pathname;
+  return path === SIGNED_OUT_PATH_PREFIX || path.startsWith(`${SIGNED_OUT_PATH_PREFIX}/`);
 }
 
 /** Whether a value is a preference this module can store. */
@@ -89,6 +98,7 @@ export function getStoredThemePreference(): ThemePreference | null {
  * can fall through to the live OS palette without treating it as a choice.
  */
 export function getStoredTheme(): Theme | null {
+  if (isSignedOutPage()) return null;
   const preference = getStoredThemePreference();
   if (!preference || preference === "system") return null;
   return preference;
@@ -172,12 +182,14 @@ const CLARITY_PREFERENCE: Record<ClarityAppearance, ThemePreference> = {
  * The account `theme` is never read here.
  */
 export function effectivePreference(skin: Skin = readStoredSkin()): ThemePreference | null {
+  if (isSignedOutPage()) return "system";
   if (skin !== "deeptutor") return CLARITY_PREFERENCE[readClarityAppearance(skin)];
   return getStoredThemePreference();
 }
 
 /** Repaint the document for the current skin and its preference. */
 function repaint(skin: Skin = readStoredSkin()): Theme {
+  if (isSignedOutPage()) skin = "clarity";
   const preference = effectivePreference(skin);
   const resolved = resolveTheme(preference);
   applyThemeToDocument(resolved, skin);
@@ -232,7 +244,7 @@ function syncSystemThemeSubscription(preference: ThemePreference | null): void {
       return;
     }
     const next: Theme = event.matches ? "dark" : "snow";
-    applyThemeToDocument(next);
+    applyThemeToDocument(next, isSignedOutPage() ? "clarity" : readStoredSkin());
     notifyThemeChange(next);
   };
   media.addEventListener("change", onChange);
@@ -246,7 +258,8 @@ function syncSystemThemeSubscription(preference: ThemePreference | null): void {
  * A missing value follows the OS and is not written back.
  */
 export function initializeTheme(): Theme {
-  const skin = initializeSkin();
+  const skin = isSignedOutPage() ? "clarity" : initializeSkin();
+  if (isSignedOutPage()) applySkinToDocument(skin);
   const preference = effectivePreference(skin);
   const resolved = resolveTheme(preference);
   applyThemeToDocument(resolved, skin);

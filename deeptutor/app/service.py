@@ -189,7 +189,6 @@ class TurnApplicationService:
             session["id"],
             {
                 "history_references": list(payload.get("history_references") or []),
-                "book_references": list(payload.get("book_references") or []),
                 "question_notebook_references": list(
                     payload.get("question_notebook_references") or []
                 ),
@@ -202,7 +201,6 @@ class TurnApplicationService:
         dependencies = {}
         for key in (
             "history_references",
-            "book_references",
             "question_notebook_references",
             "knowledge_bases",
         ):

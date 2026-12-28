@@ -198,7 +198,6 @@ async def test_build_inventory_fresh_attachments_only() -> None:
             {"id": "img", "type": "image", "filename": "p.png", "extracted_text": ""},  # skipped
         ],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -229,7 +228,6 @@ async def test_old_generated_book_snapshot_is_removed_without_resolving_content(
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -276,7 +274,6 @@ async def test_build_inventory_historical_attachment_visible_to_next_turn() -> N
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -351,7 +348,6 @@ async def test_build_inventory_branch_isolated() -> None:
         current_turn_ordinal=3,
         fresh_attachment_records=[],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -391,7 +387,6 @@ async def test_build_inventory_fresh_shadows_historical_on_same_sid() -> None:
             }
         ],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -676,7 +671,6 @@ async def test_fresh_attachment_without_extracted_text_shows_a_reason() -> None:
             }
         ],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -719,7 +713,6 @@ async def test_historical_attachment_without_extracted_text_shows_a_reason() -> 
         current_turn_ordinal=2,
         fresh_attachment_records=[],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
@@ -826,7 +819,6 @@ def test_retired_partner_fields_are_not_snapshotted() -> None:
         attachments=[],
         history_references=[],
         question_notebook_references=[],
-        book_references=[],
         persona="",
         llm_selection=None,
     )
@@ -867,7 +859,6 @@ async def test_a_file_without_text_in_the_message_gets_its_own_reason(
         current_turn_ordinal=2,
         fresh_attachment_records=[record] if fresh else [],
         fresh_book_context_text="",
-        fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
     )
