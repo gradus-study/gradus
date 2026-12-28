@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import contextvars
+import functools
 from hashlib import sha256
 import importlib
 import json
@@ -165,7 +166,15 @@ class Libraries:
                     embedding_model="",
                 )
 
-            with patch.object(provisioning, "library_publication", no_publication):
+            async def real_to_thread(func, /, *args, **kwargs):
+                context = contextvars.copy_context()
+                call = functools.partial(context.run, func, *args, **kwargs)
+                return await asyncio.get_running_loop().run_in_executor(None, call)
+
+            with (
+                patch.object(provisioning, "library_publication", no_publication),
+                patch.object(asyncio, "to_thread", real_to_thread),
+            ):
                 coroutine = create()
                 try:
                     asyncio.get_running_loop()
