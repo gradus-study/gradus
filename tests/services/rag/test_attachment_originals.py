@@ -16,6 +16,7 @@ import pytest
 from deeptutor.services.ocr.retention import stored_tasks
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
+    attachment_parse_attempt,
     attachment_parse_status,
     attachments,
     parse_attachment_records,
@@ -81,6 +82,32 @@ def product(world, request_id, page=0):
     )
 
 
+def products(world, request_id):
+    prefix = f"d_{attachments._product_prefix(request_id)}"
+    return {
+        path.name: path.read_bytes()
+        for path in (world.store.root / "s").glob(f"{prefix}*")
+    }
+
+
+def mark_each_recognition_attempt(world, monkeypatch):
+    transport = world.ocr.transport
+    real_run_job = transport.run_job
+    attempt = 0
+
+    def run_job(*args, **kwargs):
+        nonlocal attempt
+        result = real_run_job(*args, **kwargs)
+        marker = "firstrevision" if attempt == 0 else "secondrevision"
+        attempt += 1
+        pages = next(iter(result.books.values()))["ocr_pages"]["pages"]
+        for page in pages:
+            page["elements"][0]["content"] = f"{marker} page {page['page_index']}"
+        return result
+
+    monkeypatch.setattr(transport, "run_job", run_job)
+
+
 async def next_turn(world):
     await parse_attachment_records(
         [{"id": "d", "filename": "n.pdf", "mime_type": "application/pdf"}],
@@ -113,6 +140,15 @@ async def submit(content, **kwargs):
     return await submit_attachment_parse(
         "s", "d", filename="n.pdf", media_type="application/pdf", content=content, **kwargs
     )
+
+
+async def ended():
+    async with asyncio.timeout(30):
+        while True:
+            status = await refresh_attachment_parse("s", "d")
+            if attachment_parse_attempt(status)["state"] in {"parsed", "failed"}:
+                return status
+            await asyncio.sleep(0)
 
 
 async def failed_attempt(monkeypatch, content):
@@ -183,6 +219,74 @@ async def test_status_requests_during_a_retry_keep_the_original(world, monkeypat
     assert json.loads(response.text.splitlines()[-1])["metadata"]["phase"] == "parsed"
 
 
+async def test_replacing_recognition_rebuilds_the_current_search_chunks(world, monkeypatch):
+    mark_each_recognition_attempt(world, monkeypatch)
+    world.ocr.transport.missing = {24}
+    content = blank_pdf(25)
+
+    first = await submit(content)
+    scope = attachments._scope("s", "d")
+    completed = await world.ocr.get(first["request_id"], billing_context=scope)
+    async with asyncio.timeout(30):
+        while completed.state not in {"parsed", "failed"}:
+            await asyncio.sleep(0)
+            completed = await world.ocr.get(first["request_id"], billing_context=scope)
+    assert completed.state in {"parsed", "failed"}, completed.failure
+    await refresh_attachment_parse("s", "d")
+    assert len(search_attachment_chunks("s", "firstrevision", top_k=50)) == 24
+    world.ocr.transport.missing = set()
+    await submit(content, request_id="retry", retry_of=first["request_id"])
+    arrived, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_get(*_args, **_kwargs):
+        arrived.set()
+        await release.wait()
+        return completed
+
+    late = asyncio.create_task(
+        refresh_attachment_parse("s", "d", ocr=SimpleNamespace(get=delayed_get))
+    )
+    await arrived.wait()
+
+    current = await ended()
+
+    assert current["request_id"] == "retry"
+    carried = search_attachment_chunks("s", "firstrevision", top_k=50)
+    recognized = search_attachment_chunks("s", "secondrevision", top_k=50)
+    assert {hit["page_index"] for hit in carried} == set(range(24))
+    assert {hit["page_index"] for hit in recognized} == {24}
+    before_late_result = {
+        hit["chunk_id"]: hit["text"] for hit in [*carried, *recognized]
+    }
+    release.set()
+    assert (await late)["request_id"] == "retry"
+    after_late_result = {
+        hit["chunk_id"]: hit["text"]
+        for hit in [
+            *search_attachment_chunks("s", "firstrevision", top_k=50),
+            *search_attachment_chunks("s", "secondrevision", top_k=50),
+        ]
+    }
+    assert after_late_result == before_late_result
+
+
+async def test_successful_retry_removes_all_products_of_the_replaced_attempt(world):
+    content = blank_pdf(2)
+
+    world.ocr.transport.missing = {1}
+    first = await submit(content)
+    first = await ended()
+    assert products(world, first["request_id"])
+
+    world.ocr.transport.missing = set()
+    await submit(content, request_id="retry", retry_of=first["request_id"])
+    current = await ended()
+
+    assert current["request_id"] == "retry"
+    assert products(world, first["request_id"]) == {}
+    assert products(world, current["request_id"])
+
+
 @pytest.mark.parametrize("state", ["pending", "parsing"])
 async def test_a_late_answer_cannot_undo_a_finished_parse(world, state):
     """Two pollers overlap: the slower one still holds the answer from before completion."""
@@ -214,6 +318,36 @@ async def test_a_late_answer_cannot_undo_a_finished_parse(world, state):
     assert result["state"] == attachment_parse_status("s", "d")["state"] == "parsed"
     assert product(world, first["request_id"], 39).is_file()
     assert search_attachment_chunks("s", "resonance")
+
+
+async def test_a_late_reader_of_one_recognition_keeps_its_completed_products(world):
+    content = blank_pdf(25)
+    submitted = await submit(content)
+    scope = attachments._scope("s", "d")
+    completed = await world.ocr.get(submitted["request_id"], billing_context=scope)
+    async with asyncio.timeout(30):
+        while completed.state != "parsed":
+            await asyncio.sleep(0)
+            completed = await world.ocr.get(submitted["request_id"], billing_context=scope)
+    late_answer = replace(completed, state="parsing", result=None)
+    arrived, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_get(*_args, **_kwargs):
+        arrived.set()
+        await release.wait()
+        return late_answer
+
+    late = asyncio.create_task(
+        refresh_attachment_parse("s", "d", ocr=SimpleNamespace(get=delayed_get))
+    )
+    await arrived.wait()
+
+    current = await refresh_attachment_parse("s", "d")
+    assert current["state"] == "parsed" and product(world, submitted["request_id"], 24).is_file()
+    release.set()
+    assert (await late)["state"] == "parsed"
+    assert product(world, submitted["request_id"], 24).is_file()
+    assert len(search_attachment_chunks("s", "resonance", top_k=50)) == 25
 
 
 async def test_a_result_after_the_wait_limit_drops_only_its_own_products(world, monkeypatch):

@@ -33,6 +33,7 @@ import re
 import shutil
 import socket
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -52,7 +53,6 @@ LEAD = "SYNTH PAPER ALPHA GENERAL STUDY OF SYNTHETIC SIGNALS AND NOISE FIELDS IN
 LEAD_KEY = re.sub(r"[\W_]+", "", LEAD).lower()[:60]
 CJK_CHARS = "合成文字段落测试样本"
 OTHER_LEAD = "SYNTH PAPER BETA ENTIRELY DIFFERENT TOPIC WITH OTHER WORDS AND MORE TEXT TO FILL THE LINE"
-NOW = 1_700_000_000.0
 
 
 def _mod(name: str):
@@ -199,13 +199,13 @@ def _file(file_id, kb, sha, name, path):
 
 
 class _Clock:
-    """Fixed time plus an offset the test advances (queue staging uses file mtimes)."""
+    """Real time plus an offset the test advances (queue staging uses file mtimes)."""
 
     def __init__(self):
         self.offset = 0.0
 
     def now(self) -> float:
-        return NOW + self.offset
+        return 1_700_000_000 + self.offset
 
 
 class _ExcludingRunner:

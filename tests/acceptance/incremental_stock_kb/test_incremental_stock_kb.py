@@ -42,6 +42,7 @@ from pathlib import Path
 import shutil
 import socket
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -60,7 +61,6 @@ EXCLUDED_PREFIX = "excluded: "
 LOG_PREFIX = "ocr_incremental: "
 PARSE_SIG = "b824bca31da7ef16"
 DAY = 86400.0
-NOW = 1_700_000_000.0
 # Long enough (more than 60 normalised characters) that the lead window is exactly this text.
 LEAD = "SYNTH PAPER ALPHA GENERAL STUDY OF SYNTHETIC SIGNALS AND NOISE FIELDS IN MODEL SYSTEMS"
 CJK_CHARS = "合成文字段落测试样本"
@@ -355,13 +355,13 @@ def tree_bytes(root: Path) -> dict[str, str]:
 
 
 class _Clock:
-    """Fixed time plus an offset the test advances."""
+    """Real time plus an offset the test advances."""
 
     def __init__(self):
         self.offset = 0.0
 
     def now(self) -> float:
-        return NOW + self.offset
+        return 1_700_000_000 + self.offset
 
 
 # ---------------------------------------------------------------- guards and pinned names
@@ -807,15 +807,15 @@ def test_cleanup_keeps_a_complete_unadopted_book_for_seven_days(tmp_path, caplog
     (bad / "ocr_pages.json").write_text("{}", encoding="utf-8")  # incomplete: no status.json
     steps, _calls = recording_steps(_ingest())
     runner = make_runner([FakeEngine(), manual_engine()], base, steps, work=work)
-    old = NOW - 2 * DAY
+    old = 1_700_000_000 - 2 * DAY
     os.utime(work / ".work" / "batch-old", (old, old))
     os.utime(bad, (old, old))
-    removed = runner.cleanup_work(now=NOW)
+    removed = runner.cleanup_work(now=1_700_000_000)
     assert "batch-old" not in removed and (work / ".work" / "batch-old").is_dir()
     assert "batch-bad" in removed and not bad.exists()
 
     caplog.clear()
-    later = NOW + 8 * DAY
+    later = 1_700_000_000 + 8 * DAY
     removed = runner.cleanup_work(now=later)
     assert "batch-old" in removed
     assert any(r.levelno >= logging.WARNING and LOG_PREFIX in r.getMessage() for r in caplog.records)

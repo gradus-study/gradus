@@ -6,6 +6,7 @@ names its scenario, and the answer is made from that name, so a test knows every
     "case:tides"        streams "Opening of tides. Middle of tides. Ending of tides."
     "case:tides:hold"   stops after the opening until POST /release/tides
     "case:tides:ask"    first calls ask_user, then starts the answer with "You chose REPLY." and the student's reply
+    "case:tides:error"  returns an upstream provider error
 
 Holding makes "while the answer is still being written" a state the test controls instead of a race.
 GET /calls lists scenarios in order: "calls" for each answer asked for, "written" for each one written to its
@@ -26,7 +27,7 @@ sys.path[:0] = [str(TUTOR / "tests/stubs"), str(TUTOR / "plugin")]
 import dialogue_tool_protocol
 from local_teaching_backend import _judge_answers
 
-SCENARIO = re.compile(r"case:([a-z0-9-]+)(:hold|:ask)?")
+SCENARIO = re.compile(r"case:([a-z0-9-]+)(:hold|:ask|:error)?")
 # How the backend passes on the answer to one question of ask_user.
 REPLY = re.compile(r"-> (.*)")
 TITLE_REQUEST = "Generate a title for this conversation"
@@ -97,6 +98,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if TITLE_REQUEST in json.dumps(messages):
             self._stream([event(f"About {name}"), event("", last=True)])
+            return
+        if option == ":error":
+            self.server.calls.append(name)
+            self._error()
             return
         opening = f"Opening of {name}. "
         if option == ":ask":
@@ -170,6 +175,22 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, payload: dict) -> None:
         data = json.dumps(payload).encode()
         self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _error(self) -> None:
+        data = json.dumps(
+            {
+                "error": {
+                    "message": "Scripted provider failure.",
+                    "type": "server_error",
+                    "code": "server_error",
+                }
+            }
+        ).encode()
+        self.send_response(503)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
         self.end_headers()

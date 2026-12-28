@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import copy
 import importlib
-from itertools import count
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -42,7 +42,6 @@ ENV_FILE = "DEEPTUTOR_OCR_ENGINES_FILE"
 TOL = 0.1
 SYNTH_PDF_PT = (400.0, 600.0)  # page 0 of the synthetic PDF (V16, V31)
 V1_DIGEST = "6a87f4a942a7ac3407a54d3438ffbf6a9475355d29e1e4c94408100fa9b5eb60"  # HEAD 42361a1a, V15
-_TOUCH_STAMPS = count(2_000_000_000)
 
 
 # ---------------------------------------------------------------- helpers
@@ -173,7 +172,7 @@ def _pages_json(document: TmBlocksDocument) -> Any:
 
 
 def _touch_later(path: Path) -> None:
-    stamp = float(next(_TOUCH_STAMPS))
+    stamp = 1_700_000_005.0
     os.utime(path, (stamp, stamp))
 
 

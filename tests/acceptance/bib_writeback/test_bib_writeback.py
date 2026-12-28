@@ -2,8 +2,9 @@
 
 
 Offline only: Open Library and Crossref are reached through httpx.MockTransport. An autouse
-guard fails any test that opens a real socket. A fake clock replaces the lookup module's time
-reference for the rate limiter. No LLM. No book text: every string is SYNTH.
+guard fails any test that opens a real socket. The bib clock is a SimClock; time.monotonic and
+time.sleep are replaced with a fake clock for the rate limiter. No LLM. No book text: every
+string is SYNTH.
 
 Fixed public surface:
 
@@ -28,14 +29,14 @@ import ast
 import contextlib
 import dataclasses
 import importlib
-from itertools import count
 import json
 from pathlib import Path
 import socket
 import sys
 import threading
-from types import SimpleNamespace
+import time
 from urllib.parse import unquote
+import uuid
 
 import httpx
 import pytest
@@ -51,7 +52,6 @@ INGEST = "deeptutor.services.ocr_incremental.ingest"
 CLOCK = "tests._support.clock"
 LOOKUP = "deeptutor.services.rag.book_meta_lookup"
 PUBLISH = "deeptutor.services.rag.book_meta_publish"
-_SYNTHETIC_IDS = count()
 
 # Synthetic identifiers. ISBN-13 check digits verified. No real books.
 ISBN_A = "9787111000013"
@@ -127,16 +127,15 @@ class FakeClock:
 @pytest.fixture(autouse=True)
 def fake_time(monkeypatch):
     clk = FakeClock()
-    lookup = _need(LOOKUP)
-    monkeypatch.setattr(
-        lookup, "time", SimpleNamespace(monotonic=clk.monotonic, sleep=clk.sleep)
-    )
+    monkeypatch.setattr(time, "monotonic", clk.monotonic)
+    monkeypatch.setattr(time, "sleep", clk.sleep)
     return clk
 
 
 @pytest.fixture(autouse=True)
 def _inline_pdf_backend(monkeypatch):
-    """Run PDF calls in-process so no worker-pool process is needed for these fixtures."""
+    """Run PDF calls in-process: the fake clock freezes ``time.monotonic``, which the worker
+    pool's pipe waits rely on."""
     from deeptutor.utils import pdf_backend
     from deeptutor.utils.pdf_backend import _worker
 
@@ -290,19 +289,25 @@ def _job(
     raw = base / kb_id / "raw" / raw_name
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(b"SYNTH")
-    ocr = _ocr_file(base / "_ocr" / f"{next(_SYNTHETIC_IDS):032x}.json", texts, ocr_titles)
+    seed = f"{kb_id}:{raw_name}:{texts}:{ocr_titles}"
+    ocr = _ocr_file(
+        base / "_ocr" / f"{uuid.uuid5(uuid.NAMESPACE_URL, seed)}.json", texts, ocr_titles
+    )
     return ingest.IngestJob(
         owner=get_current_user().id,
         kb_id=kb_id,
         kb_base=base,
         raw_name=raw_name,
-        sha256=sha or (f"{next(_SYNTHETIC_IDS):032x}" + f"{next(_SYNTHETIC_IDS):032x}"),
+        sha256=sha or (uuid.uuid5(uuid.NAMESPACE_URL, seed + ":sha").hex * 2),
         source_pdf=base / "_missing.pdf",  # unreadable PDF: no text layer, no PDF metadata
         ocr_pages_path=ocr,
         tags=list(tags),
         discipline="synthetic",
         source_kind=source_kind,
-        upload_refs=[{"file_id": f"{next(_SYNTHETIC_IDS):032x}", "filename": raw_name}],
+        upload_refs=[{
+            "file_id": uuid.uuid5(uuid.NAMESPACE_URL, seed + ":file").hex,
+            "filename": raw_name,
+        }],
         replaces=replaces,
         replaces_sha256=replaces_sha256,
         kb_key=kb_key,

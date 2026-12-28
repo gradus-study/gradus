@@ -153,7 +153,7 @@ async def _wait_for(predicate, *, timeout: float = 2.0) -> None:
     while not predicate():
         if asyncio.get_running_loop().time() >= deadline:
             raise AssertionError("condition was not met in time")
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0)
 
 
 def _first_request(stub: TmServiceStub) -> StubRequest:

@@ -552,11 +552,12 @@ def test_editing_or_sending_a_message_again_saves_no_second_copy(chat):
 def test_stopping_the_turn_does_not_stop_or_repeat_the_copy(chat):
     from deeptutor.services.rag import attachment_library
 
-    started, copy = threading.Event(), attachment_library.shutil.copyfile
+    started, release = threading.Event(), threading.Event()
+    copy = attachment_library.shutil.copyfile
 
     def slow(source, target):
         started.set()
-        time.sleep(0.3)
+        assert release.wait(10)
         return copy(source, target)
 
     chat.monkeypatch.setattr(attachment_library.shutil, "copyfile", slow)
@@ -565,10 +566,11 @@ def test_stopping_the_turn_does_not_stop_or_repeat_the_copy(chat):
     async def stopped():
         path = tmp_book(chat)
         turn = asyncio.create_task(queue_attachment_parse("s", "a", NAME, "application/pdf", path))
-        await asyncio.to_thread(started.wait)
+        assert await asyncio.to_thread(started.wait, 1)
         turn.cancel()
         with pytest.raises(asyncio.CancelledError):
             await turn
+        release.set()
         await asyncio.gather(*library_copies._running.values())
 
     with account_context("bob"):
