@@ -29,8 +29,9 @@ def account(make_user, monkeypatch):
     async def inline_thread(function, *args, **kwargs):
         return function(*args, **kwargs)
 
-    # This sandbox cannot wake asyncio from executor threads.
-    monkeypatch.setattr(asyncio, "to_thread", inline_thread)
+    monkeypatch.setattr(
+        streams, "asyncio", SimpleNamespace(**{**vars(asyncio), "to_thread": inline_thread})
+    )
     return make_user("stream-user", username="alice")
 
 

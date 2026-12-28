@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
 import sqlite3
-import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -61,7 +60,7 @@ class Provider:
         }
         self.claims = {}
         self.alg = "RS256"
-        self.now = lambda: time.time()  # noqa: TID251 -- jose validates the signed token against system time
+        self.now = lambda: 4_100_000_000
         self.calls = []
         self.code_exchanges = 0
         self.down = False
@@ -175,6 +174,18 @@ def setup(make_user, monkeypatch):
     for key, value in values.items():
         monkeypatch.setenv(key, value)
     provider = Provider(account.id)
+    clock = SimpleNamespace(time=lambda: provider.now())
+    from deeptutor.multi_user import application_sessions
+
+    for module in (auth, oidc, oidc_state, application_sessions):
+        monkeypatch.setattr(module, "time", clock)
+
+    class TokenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(provider.now(), tz)
+
+    monkeypatch.setattr(jwt, "datetime", TokenDateTime)
     transport = httpx.MockTransport(provider.handle)
     monkeypatch.setattr(
         oidc, "client", lambda: oidc.OIDCClient(oidc.OIDCConfig.from_env(), transport=transport)
