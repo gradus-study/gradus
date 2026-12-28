@@ -25,7 +25,6 @@ from deeptutor.services.storage import get_attachment_store
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.adapters.test_tm_mastery_adapter import (
     _orchestrator,
-    _patch_event_bus,  # noqa: F401 - the real bus stays bound to the loop of one test
 )
 from tests.adapters.test_tm_source_attachment import (  # noqa: F401 - ``world`` is a fixture
     MARKER,
@@ -376,7 +375,14 @@ def _history(world, client):
     async def act():
         store = get_session_store()
         rows = await store.get_messages("s")
-        await store.delete_message(rows[-1]["id"])  # The stand-in reply of ``world.turn``.
+        await store.delete_turn_by_message("s", rows[-1]["id"])
+        await store.add_message(
+            "s",
+            "user",
+            "Synthetic question.",
+            capability="tm_mastery",
+            metadata={"turn_id": "t"},
+        )
         await store.add_message(
             "s",
             "assistant",

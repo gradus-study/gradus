@@ -26,7 +26,7 @@ import pytest
 from deeptutor.api.routers import space_mcp
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from deeptutor.services.auth import create_token
+from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
 
 KB = "/api/knowledge-bases"
@@ -166,7 +166,7 @@ def site(make_user, network, mu_isolated_root):
     clients = {
         name: TestClient(app, headers={"Authorization": f"Bearer {token}"})
         for name, user in users.items()
-        for token in [create_token(name, user.role, user.id)]
+        for token in [signed_session_token(user.id)]
     }
     return SimpleNamespace(
         clients=clients,

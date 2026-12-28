@@ -57,7 +57,7 @@ async def ended() -> dict:
             status = await refresh_attachment_parse("s", "d")
             if attachment_parse_attempt(status)["state"] in {"parsed", "failed"}:
                 return status
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 async def turn(world) -> str:  # noqa: F811
@@ -160,7 +160,7 @@ async def test_the_read_pages_stay_in_use_until_a_retry_reads_more(world):  # no
         status = await retry(world, old)
         async with asyncio.timeout(10):
             while len(world.ocr.transport.calls) < 2:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         attempt = attachment_parse_attempt(status)
         assert (attempt["request_id"], attempt["failure"]) == ("again", None)
         assert attempt["state"] in {"pending", "parsing"}
@@ -212,7 +212,7 @@ async def test_a_failed_retry_changes_nothing(world, monkeypatch, failure):  # n
         await retry(world, old)
         for _ in range(20 if failure == "disk" else 0):
             await refresh_attachment_parse("s", "d")
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
         if failure != "disk":
             status = await ended()
             for key in ("request_id", "state", "unread_pages", "page_count"):
@@ -284,7 +284,7 @@ async def test_the_page_sees_the_unread_pages_and_a_running_retry(world, monkeyp
         )
         async with asyncio.timeout(10):
             while len(world.ocr.transport.calls) < 2:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         shown = (await client.get(path)).json()
         assert shown["state"] in {"pending", "parsing"} and shown["request_id"] == "again"
         world.ocr.transport.gate.set()
@@ -379,10 +379,10 @@ async def test_a_full_disk_while_keeping_the_text_loses_nothing_paid(world, monk
     monkeypatch.setattr(world.store, "put", full)
     async with asyncio.timeout(10):
         while not world.ocr.accounting.ledger.entries():
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     for _ in range(20):
         assert (await refresh_attachment_parse("s", "d"))["state"] in {"pending", "parsing"}
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
     monkeypatch.setattr(world.store, "put", put)
     assert (await ended())["state"] == "parsed"
     assert len(world.ocr.transport.calls) == 1
@@ -449,7 +449,7 @@ async def test_a_result_that_came_after_the_time_limit_is_taken_not_paid_again(w
         world.ocr.transport.gate.set()
     async with asyncio.timeout(10):
         while not any(task.expires_at for task in retention.stored_tasks(world.ocr.root)):
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     await send(world, content, request_id="later", retry_of=old["request_id"])
     status = await ended()
     assert (status["state"], status["failure"]) == ("parsed", None)

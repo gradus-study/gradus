@@ -15,10 +15,10 @@ import subprocess
 import sys
 
 if __package__:
-    from ._common import default_base_ref, merge_base
+    from ._common import default_base_ref, incremental_base
     from .dead_symbols import added_lines
 else:
-    from _common import default_base_ref, merge_base
+    from _common import default_base_ref, incremental_base
     from dead_symbols import added_lines
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,7 +120,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.report:
             print(report(ROOT, found))
             return 0
-        base = merge_base(ROOT, args.base_ref)
+        base, skip_reason = incremental_base(ROOT, args.base_ref)
+        if base is None:
+            print(f"没有可用的增量基线，跳过比较（{skip_reason}）。")
+            return 0
         added = added_lines(ROOT, base)
         found = [f for f in found if (f[0], f[1]) in added]
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:

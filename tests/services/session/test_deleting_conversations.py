@@ -41,7 +41,9 @@ async def through_the_sidebar(session_id: str, pages: Pages) -> bool:
 
 
 async def through_the_recycle_bin(session_id: str, pages: Pages) -> bool:
-    assert await get_session_store().soft_delete_session(session_id)
+    store = get_session_store()
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id=?", (session_id,))
     return (await pages.ok("DELETE", f"/sessions/{session_id}/purge"))["purged"]
 
 

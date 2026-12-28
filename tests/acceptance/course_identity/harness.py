@@ -26,7 +26,7 @@ fails and the message says which assumption broke.
   A5  Turns. deeptutor.services.session.turn_runtime.TurnRuntimeManager(store).start_turn(payload) returns
       (session, turn) with session["id"] and turn["id"]. Payload keys follow TurnRequest: content,
       capability "tm_mastery", workspace_mode "mastery_path", session_id, mastery_path_id, mastery_session_mode,
-      language, knowledge_bases. subscribe_turn(turn_id, after_seq=0) yields events until done.
+      language, knowledge_bases. The application service subscription yields events until done.
   A6  Context. The executor hands the orchestrator a UnifiedContext whose metadata carries "course" (the
       data block of schema deeptutor.course.v1) and "superseded_turn_id". The harness replaces ChatOrchestrator with a fake that records the context by
       context.runtime.turn_id, optionally blocks on a gate, and yields CONTENT then DONE.
@@ -69,6 +69,7 @@ import httpx
 import pytest
 
 from tests.uploads import as_sent
+from tests.services.session.runtime_test_helpers import turn_application_service
 
 # Each send is a new submission, as a browser would make; an edit or a repeat of the same
 # text must not reuse an earlier id, and the field is capped at 100 characters.
@@ -374,7 +375,8 @@ class TurnDriver:
         return session["id"], turn["id"]
 
     async def drain(self, turn_id: str) -> None:
-        async for _event in self.runtime.subscribe_turn(turn_id, after_seq=0):
+        service = turn_application_service(self.runtime)
+        async for _event in service.subscribe_turn(turn_id, after_seq=0):
             pass
 
     async def send(self, session_id: str | None, content: str, **extra: Any) -> TurnResult:

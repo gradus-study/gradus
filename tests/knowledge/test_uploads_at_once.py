@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import time
+import threading
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -33,6 +33,7 @@ from tests.knowledge.test_textless_files import library as library
 
 # The shared accounts replace it.
 create_task = knowledge.run_initialization_task
+_BUILD_RELEASE = threading.Event()
 
 
 @pytest.fixture(autouse=True)
@@ -40,10 +41,12 @@ def slow_reading(monkeypatch):
     load = FulltextIndex._load_chunks
 
     def slow(self, *args, **kwargs):
-        time.sleep(0.8)
+        _BUILD_RELEASE.wait(timeout=20)
         return load(self, *args, **kwargs)
 
     monkeypatch.setattr(FulltextIndex, "_load_chunks", slow)
+    _BUILD_RELEASE.clear()
+    yield
 
 
 def one_during_the_other(folder, first, second) -> None:
@@ -54,7 +57,8 @@ def one_during_the_other(folder, first, second) -> None:
         async with asyncio.timeout(20):
             while not any(folder.glob("version-*/.building.json")):
                 assert not running.done()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
+        _BUILD_RELEASE.set()
         await asyncio.gather(running, second)
 
     asyncio.run(act())
@@ -156,7 +160,7 @@ def test_the_upload_page_takes_a_file_for_a_library_that_is_being_rebuilt(
         task = asyncio.create_task(rebuild(library))
         async with asyncio.timeout(20):
             while not any(library.folder.glob("version-*/.building.json")):
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
         code = await asyncio.to_thread(send)
         await task
         return code

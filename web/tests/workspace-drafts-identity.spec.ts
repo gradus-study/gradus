@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const { status } = vi.hoisted(() => ({ status: vi.fn() }))
 vi.mock('@/lib/auth', () => ({ fetchAuthStatus: status }))
@@ -6,7 +6,19 @@ vi.mock('@/lib/auth', () => ({ fetchAuthStatus: status }))
 import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import { currentWorkspaceDraftLocation, saveWorkspaceDraft } from '@/lib/workspace-drafts'
 
-beforeEach(() => status.mockReset())
+beforeEach(() => {
+  status.mockReset()
+  vi.stubGlobal('indexedDB', {
+    open: vi.fn(() => {
+      throw new Error('indexedDB should not be reached')
+    }),
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  updateRecoveryPrincipal(null)
+})
 
 it.each([
   null,

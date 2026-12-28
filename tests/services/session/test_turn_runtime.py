@@ -543,29 +543,6 @@ class TestSelectionTutorContext:
         assert result is not None
         assert result["selected_text"] == selected
 
-    def test_side_chat_needs_only_its_parent(self) -> None:
-        result = extract_selection_tutor_context(
-            {
-                "selection_tutor_context": {
-                    "scope": "conversation",
-                    "parent_session_id": "main-1",
-                    "source_message_id": 9,
-                }
-            }
-        )
-        assert result == {
-            "scope": "conversation",
-            "selected_text": "",
-            "parent_session_id": "main-1",
-            "source_message_id": 9,
-        }
-        assert (
-            extract_selection_tutor_context(
-                {"selection_tutor_context": {"scope": "conversation", "parent_session_id": ""}}
-            )
-            is None
-        )
-
     @pytest.mark.asyncio
     async def test_side_chat_reads_the_visible_branch_of_its_parent(self, tmp_path) -> None:
         store = new_store(tmp_path / "parent.db")

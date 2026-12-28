@@ -8,24 +8,10 @@ from typing import Any, Protocol
 
 from deeptutor.core.context import UnifiedContext
 
-# ── Legacy completion keys ──────────────────────────────────────────────────────────
-#
-# New capabilities use the typed ``interaction`` and ``capability_output``
-# fields. These names remain for one-version compatibility with extensions that
-# still publish completion values through serializable metadata.
-
 #: Set truthy during ``on_user_resume`` to end the turn without another LLM
 #: round — the capability owns the final message from that point on. The user's
 #: reply still reaches the transcript; only feeding it back to the model stops.
 END_LOOP = "end_loop"
-
-#: The body to publish as ``agent_output`` on the turn's CAPABILITY_COMPLETE
-#: event.
-AGENT_OUTPUT = "agent_output"
-
-#: A dict of extras to publish alongside it. Only this sub-dict is forwarded,
-#: so a capability states exactly what may leave the turn.
-EVENT_METADATA = "event_metadata"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,9 +152,7 @@ class KnowledgeCapability:
 
 
 __all__ = [
-    "AGENT_OUTPUT",
     "END_LOOP",
-    "EVENT_METADATA",
     "KnowledgeCapability",
     "LoopExtension",
     "PromptBlock",

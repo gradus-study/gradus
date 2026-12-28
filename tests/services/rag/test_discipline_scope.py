@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
+from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.services.rag.pipelines.library_search import discipline_scope as scope_module
 from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     FINE_PROMPT_LIMIT,
     MAIN_DISCIPLINES,
@@ -37,6 +38,13 @@ META = {
 
 def _catalog():
     return ScopeCatalog({key: BookLabels.of(key, entry) for key, entry in META.items()})
+
+
+def _fake_clock(monkeypatch, now: float = 100.0):
+    clock = SimpleNamespace(now=now)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(scope_module, "time", clock)
+    return clock
 
 
 def test_the_main_vocabulary_is_the_course_vocabulary():
@@ -236,15 +244,21 @@ def test_board_waits_for_both_lanes_and_applies_the_union_once():
         order = []
 
         async def lane(language, scope, delay):
-            await asyncio.sleep(delay)
+            if delay:
+                await release_other.wait()
             board.post(1, language, scope)
+            if language == "en":
+                release_other.set()
             order.append(("posted", language))
             await board.settle(1)
             order.append(("settled", language))
 
+        release_other = asyncio.Event()
+        other = asyncio.create_task(lane("zh", LaneScope((), ("signal",), "z"), 0.05))
+        await asyncio.sleep(0)
         await asyncio.gather(
             lane("en", LaneScope(("math",), (), "e"), 0.0),
-            lane("zh", LaneScope((), ("signal",), "z"), 0.05),
+            other,
         )
         return applied, order, board
 
@@ -269,30 +283,40 @@ def test_a_lane_that_gives_no_scope_does_not_block_the_round():
     assert asyncio.run(go()).main == ("math",)
 
 
-@pytest.mark.wall_clock
-def test_settle_gives_up_early_when_a_lane_is_cancelled_before_it_posts():
+def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
+    clock = _fake_clock(monkeypatch)
+    timeouts = []
+
+    class AsyncioWithRecordedWaitFor:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait_for(self, awaitable, timeout):
+            timeouts.append(timeout)
+            return await asyncio.wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(scope_module, "asyncio", AsyncioWithRecordedWaitFor())
+
     async def go():
         board = ScopeBoard(_catalog())
         board.begin_round(1, ["en", "zh"])
 
         async def cancelled_lane():
-            await asyncio.sleep(10)
+            await asyncio.Event().wait()
             board.post(1, "zh", LaneScope(("physics",)))
 
         task = asyncio.create_task(cancelled_lane())
         task.cancel()  # cancelled before its first step: it never posts
         board.post(1, "en", LaneScope(("math",)))
-        started = time.monotonic()
-        deadline = started + 0.8
+        deadline = clock.now + 0.4
         scope = await board.settle(1, deadline)
-        elapsed = time.monotonic() - started
         await asyncio.gather(task, return_exceptions=True)
-        return scope, elapsed, deadline, time.monotonic()
+        return scope, board
 
-    scope, elapsed, deadline, finished = asyncio.run(go())
+    scope, board = asyncio.run(go())
     assert scope.main == ("math",)  # the posted lane's scope is the round's scope
-    assert elapsed < 0.5  # a quarter of the 0.8 s budget, not the whole deadline
-    assert finished < deadline
+    assert board.record(1).scopes.keys() == {"en"}
+    assert timeouts == [pytest.approx(0.25 * 0.4)]
 
 
 def test_settle_without_a_deadline_still_waits_for_the_other_lane():
@@ -302,7 +326,7 @@ def test_settle_without_a_deadline_still_waits_for_the_other_lane():
         board.post(1, "en", LaneScope(("math",)))
 
         async def post_later():
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0)
             board.post(1, "zh", LaneScope((), ("signal",)))
 
         task = asyncio.create_task(post_later())
@@ -314,13 +338,19 @@ def test_settle_without_a_deadline_still_waits_for_the_other_lane():
     assert scope.main == ("math",) and scope.fine == ("signal",)
 
 
-def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scope_again():
+def test_a_post_after_a_settle_timeout_does_not_change_the_union_or_fire_on_scope_again(
+    monkeypatch,
+):
+    clock = _fake_clock(monkeypatch)
+
     async def go():
         applied = []
         board = ScopeBoard(_catalog(), on_scope=applied.append)
         board.begin_round(1, ["en", "zh"])
         board.post(1, "en", LaneScope(("math",)))
-        scope = await board.settle(1, time.monotonic() + 0.05)
+        deadline = clock.now + 1.0
+        clock.now = deadline + 1.0
+        scope = await board.settle(1, deadline)
         board.post(1, "zh", LaneScope((), ("signal",)))
         return scope, applied, board
 

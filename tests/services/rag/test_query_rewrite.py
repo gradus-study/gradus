@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the RAG query rewrite layer (``deeptutor.services.rag.query_rewrite``)."""
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ def _fail_complete() -> Callable[..., Awaitable[str]]:
 
 def _slow_complete() -> Callable[..., Awaitable[str]]:
     async def _fn(query: str, system_prompt: str | None = None, model: str | None = None) -> str:
-        await asyncio.sleep(10)
+        await asyncio.Event().wait()
         return "too late"
 
     return _fn
