@@ -18,20 +18,11 @@ import pytest
 from deeptutor.services.config import model_catalog, provider_runtime
 from deeptutor.services.config.model_catalog import ModelCatalogService
 from deeptutor.services.llm import image_description
-from deeptutor.services.llm.capabilities import set_catalog_capability_overrides
 from deeptutor.services.llm.image_description import resolve_image_description_config
 from deeptutor.services.model_selection.llm import list_llm_options
 
 GATEWAY_BASE_URL = "http://localhost:11434/v1"
 SELECTION = {"profile_id": "gateway", "model_id": "m"}
-
-
-@pytest.fixture(autouse=True)
-def _clean_capability_overrides():
-    """The override table is process-global; keep these tests independent."""
-    set_catalog_capability_overrides([])
-    yield
-    set_catalog_capability_overrides([])
 
 
 def _service(
