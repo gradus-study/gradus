@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Review interval strategy templates: presets, CRUD, validation, binding (#1908)."""
 
 import time
@@ -225,7 +226,7 @@ def test_scheduler_for_progress_follows_binding_snapshot():
         float(i) for i in INTERVAL_SEQUENCES[KnowledgeType.MEMORY]
     ]
     template = builtin_templates()["preset-exam-cramming"]
-    progress.review_strategy = template.as_binding(bound_at=time.time())
+    progress.review_strategy = template.as_binding(bound_at=1_700_000_000.0)
     scheduler = scheduler_for_progress(progress)
     assert scheduler.interval_sequences[KnowledgeType.MEMORY] == [
         float(i) for i in template.intervals[KnowledgeType.MEMORY]
@@ -239,7 +240,7 @@ def test_scheduler_for_path_loads_the_bound_strategy(tmp_path, path_id):
     )
     store.save_review_strategy(template)
     progress = store.load(path_id)
-    progress.review_strategy = template.as_binding(bound_at=time.time())
+    progress.review_strategy = template.as_binding(bound_at=1_700_000_000.0)
     store.save(progress)
 
     scheduler = scheduler_for_path(LearningStore(root=tmp_path), path_id)

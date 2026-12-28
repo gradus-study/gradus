@@ -8,8 +8,11 @@ All JEV traffic is stubbed; nothing touches the network.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import gc
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -197,7 +200,7 @@ def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(serv
     async def boom(question, answer):
         if question.question_id == "q1":
             raise RuntimeError("injected")
-        await asyncio.sleep(0.2)
+        await asyncio.Event().wait()
         raise RuntimeError("second injected")
 
     monkeypatch.setattr(sa, "exact_with_reason_async", boom)
@@ -211,7 +214,7 @@ def test_unretrieved_future_is_cancelled_and_retrieved_when_the_batch_fails(serv
                     "p", answer="", question_id="g", answers={"q1": "a", "q2": "b"}
                 )
             )
-        loop.run_until_complete(asyncio.sleep(0.5))
+        loop.run_until_complete(asyncio.sleep(0))
     finally:
         gc.collect()
         loop.close()
@@ -275,6 +278,8 @@ def test_route_and_grade_use_the_library_search_environment(monkeypatch):
 def test_default_client_retries_once_and_hides_the_key(monkeypatch):
     import httpx
 
+    from deeptutor.services.jev import client as jev_client
+
     monkeypatch.setenv("DEEPTUTOR_JEV_URL", "https://jev.example.invalid/v1")
     monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "SYNTH_TEST_KEY")
     monkeypatch.setenv("SYNTH_TEST_KEY", "secret-key-value")
@@ -290,8 +295,15 @@ def test_default_client_retries_once_and_hides_the_key(monkeypatch):
         "AsyncClient",
         lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handler)}),
     )
-    real_sleep = asyncio.sleep
-    monkeypatch.setattr(asyncio, "sleep", lambda s: real_sleep(0))
+    monkeypatch.setattr(
+        jev_client,
+        "asyncio",
+        SimpleNamespace(
+            sleep=lambda _: asyncio.sleep(0),
+            wait_for=asyncio.wait_for,
+            TimeoutError=asyncio.TimeoutError,
+        ),
+    )
     client = jev.default_client()
     assert asyncio.run(client({"model": "m"})) == {"answers": {}}
     assert len(seen) == 2
@@ -370,10 +382,29 @@ def test_bind_marks_unconfigured_blank_unavailable_and_keeps_going(service):
     assert question.grading_profile == {"version": 1, "status": "unavailable"}
 
 
-def test_queue_does_not_block_other_slots_while_one_is_slow():
-    start = time.monotonic()
-    assert fb.decide(["3"], "4").verdict == "incorrect"
-    assert time.monotonic() - start < 3
+def test_queue_does_not_block_other_slots_while_one_is_slow(monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def run(task):
+        if task["answer"] == "x+1":
+            entered.set()
+            assert release.wait(timeout=5)
+            return ["defer", "timeout"]
+        return ["correct", None]
+
+    monkeypatch.setattr(fb, "POOL_SIZE", 2)
+    monkeypatch.setattr(fb, "_run_pooled", run)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        slow = executor.submit(fb.decide, ["x"], "x+1")
+        try:
+            assert entered.wait(timeout=5)
+            quick = executor.submit(fb.decide, ["x"], "x")
+            assert quick.result(timeout=5).verdict == "correct"
+            assert not slow.done()
+        finally:
+            release.set()
+        assert slow.result(timeout=5).reason == "timeout"
 
 
 # --- failures and limits -----------------------------------------------------------------------------
@@ -466,36 +497,38 @@ def test_long_and_blank_answers_are_not_sent():
     assert out["q1"] is not None and len(sent) == 1
 
 
+@pytest.mark.wall_clock
 def test_slow_client_is_cut_off_per_request(monkeypatch):
     monkeypatch.setattr(jev, "CALL_TIMEOUT_S", 0.2)
 
     async def slow(body):
-        await asyncio.sleep(5)
+        await asyncio.Event().wait()
 
     question = blank()
-    start = time.monotonic()
+    start = time.monotonic()  # noqa: TID251 -- this test verifies the real request deadline.
     asyncio.run(sa.route_questions([question], client=slow))
     assert question.grading_profile == {"version": 1, "status": "unavailable"}
     out = asyncio.run(sa.jev_grade_fill_blanks([{"question": question, "answer": "x"}], client=slow))
     assert out == {"q1": None}
-    assert time.monotonic() - start < 2
+    assert time.monotonic() - start < 2  # noqa: TID251 -- this test verifies the real request deadline.
 
 
+@pytest.mark.wall_clock
 def test_whole_call_has_one_deadline(monkeypatch):
     monkeypatch.setattr(jev, "CALL_TIMEOUT_S", 30.0)
     monkeypatch.setattr(jev, "OVERALL_TIMEOUT_S", 0.3)
 
     async def slow(body):
-        await asyncio.sleep(5)
+        await asyncio.Event().wait()
 
     items = [{"question": blank(f"q{i}", prompt=f"p{i} ____"), "answer": "x"} for i in range(1, 7)]
-    start = time.monotonic()
+    start = time.monotonic()  # noqa: TID251 -- this test verifies the real overall deadline.
     out = asyncio.run(sa.jev_grade_fill_blanks(items, client=slow))
     assert all(v is None for v in out.values()) and len(out) == 6
     leaves = [blank(f"r{i}", prompt="long " * 200 + f" {i} ____") for i in range(1, 7)]
     asyncio.run(sa.route_questions(leaves, client=slow))
     assert all(q.grading_profile["status"] == "unavailable" for q in leaves)
-    assert time.monotonic() - start < 3
+    assert time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real overall deadline.
 
 
 def test_route_chunks_run_concurrently():
@@ -506,7 +539,7 @@ def test_route_chunks_run_concurrently():
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0)
         active -= 1
         return {"answers": {f"{k}{n}": {"noul": 0.9} for n in range(1, 5) for k in ("det", "form", "multi")}}
 
@@ -521,7 +554,7 @@ def test_global_jev_limit(monkeypatch):
         nonlocal active, peak
         active += 1
         peak = max(peak, active)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         active -= 1
         return {"answers": {"fb1": {"score": 2}}}
 
@@ -533,6 +566,7 @@ def test_global_jev_limit(monkeypatch):
     assert 0 < peak <= jev.JEV_GLOBAL_CONCURRENCY
 
 
+@pytest.mark.wall_clock
 def test_worker_write_has_a_deadline():
     """A frozen worker with a task bigger than the pipe buffer must not block the caller."""
     import os
@@ -540,12 +574,12 @@ def test_worker_write_has_a_deadline():
 
     assert fb.decide(["x+1"], "1+x").verdict == "correct"
     worker = fb._take_worker()
-    assert worker.wait_ready(time.monotonic() + 20)
+    assert worker.wait_ready(time.monotonic() + 20)  # noqa: TID251 -- this test verifies the real worker deadline.
     os.kill(worker.proc.pid, signal.SIGSTOP)
     try:
-        start = time.monotonic()
+        start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker deadline.
         status, _ = worker.run({"standards": ["x"] * 40000, "answer": "x"}, 0.5)
-        assert status == "timeout" and time.monotonic() - start < 3
+        assert status == "timeout" and time.monotonic() - start < 3  # noqa: TID251 -- this test verifies the real worker deadline.
     finally:
         os.kill(worker.proc.pid, signal.SIGCONT)
         fb._discard_worker(worker, "test")

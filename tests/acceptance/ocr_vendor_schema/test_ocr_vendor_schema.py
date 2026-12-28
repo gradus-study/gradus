@@ -172,7 +172,7 @@ def _pages_json(document: TmBlocksDocument) -> Any:
 
 
 def _touch_later(path: Path) -> None:
-    stamp = time.time() + 5
+    stamp = 1_700_000_005.0
     os.utime(path, (stamp, stamp))
 
 

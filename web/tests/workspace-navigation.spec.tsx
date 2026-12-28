@@ -49,7 +49,72 @@ it('writes the tab workspace into a URL that arrived without one', () => {
   fixture.query = new URLSearchParams()
   fixture.replace.mockClear()
   render(<WorkspaceNavigation />)
-  expect(fixture.replace).toHaveBeenCalledWith('/learning/books?dt_workspace=first')
+  expect(window.location.pathname + window.location.search).toBe('/learning/books?dt_workspace=first')
+  expect(fixture.replace).not.toHaveBeenCalled()
+})
+
+it('keeps a reading navigation target when workspace back-fill starts afterwards', async () => {
+  window.history.replaceState(null, '', '/learning/books?dt_workspace=first')
+  fixture.query = new URLSearchParams('dt_workspace=first')
+  let finishPush!: () => void
+  let cancelPush!: () => void
+  let pushCanceled = false
+  const pushNavigation = new Promise<void>(resolve => {
+    finishPush = () => {
+      if (!pushCanceled) {
+        window.history.replaceState(null, '', '/learning/books/next?dt_workspace=first')
+      }
+      resolve()
+    }
+    cancelPush = () => {
+      pushCanceled = true
+      resolve()
+    }
+  })
+  fixture.push.mockImplementation(() => pushNavigation)
+  fixture.replace.mockImplementation(path => {
+    cancelPush()
+    window.history.replaceState(null, '', path)
+  })
+
+  const view = render(
+    <>
+      <WorkspaceNavigation />
+      <a
+        href="/learning/books/next?dt_workspace=first"
+        onClick={event => {
+          event.preventDefault()
+          fixture.push('/learning/books/next?dt_workspace=first')
+        }}
+      >
+        Read
+      </a>
+    </>,
+  )
+
+  fireEvent.click(screen.getByRole('link', { name: 'Read' }))
+  window.history.replaceState(null, '', '/learning/books')
+  fixture.query = new URLSearchParams()
+  view.rerender(
+    <>
+      <WorkspaceNavigation />
+      <a
+        href="/learning/books/next?dt_workspace=first"
+        onClick={event => {
+          event.preventDefault()
+          fixture.push('/learning/books/next?dt_workspace=first')
+        }}
+      >
+        Read
+      </a>
+    </>,
+  )
+  finishPush()
+  await act(async () => pushNavigation)
+
+  expect(window.location.pathname + window.location.search).toBe(
+    '/learning/books/next?dt_workspace=first',
+  )
 })
 
 it('falls back to General once when the workspace no longer exists', async () => {
