@@ -26,6 +26,7 @@ BASELINES = (
     # Written by `npx knip --production --include files,dependencies,unlisted,binaries --suppress-all`.
     "web/.knip-suppressions.production.json",
     "scripts/checks/forwarding_modules.txt",
+    "web/scripts/i18n_unreferenced_keys.txt",
 )
 
 HELP = (
