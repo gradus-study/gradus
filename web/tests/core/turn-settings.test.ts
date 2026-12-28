@@ -48,6 +48,15 @@ test("a message sent again keeps the tutor and the tools it had", () => {
     ["mastery_path", "outline", ["reason"]]);
 });
 
+test("a stored message sent again leaves its retired book references behind", () => {
+  const { snapshot } = compose(learning());
+  const stored = { ...snapshot, bookReferences: [{ book_id: "bk_1", page_ids: ["p1"] }] };
+  const again = compose(learning(), { requestSnapshotOverride: stored });
+  assert.ok(!("bookReferences" in again.snapshot));
+  assert.ok(!("book_references" in again.command));
+  assert.equal(again.snapshot.capability, snapshot.capability);
+});
+
 test("the course path goes out with the first message only", () => {
   assert.equal(compose(learning()).command.mastery_path_id, "path");
   assert.ok(!("mastery_path_id" in compose(learning({ sessionId: "s1" })).command));

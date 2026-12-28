@@ -967,27 +967,6 @@
         "title": "BookPresenceModel",
         "type": "object"
       },
-      "BookReference": {
-        "additionalProperties": false,
-        "properties": {
-          "book_id": {
-            "title": "Book Id",
-            "type": "string"
-          },
-          "page_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Page Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "book_id"
-        ],
-        "title": "BookReference",
-        "type": "object"
-      },
       "BranchSelectionRequest": {
         "description": "Edit-branch picker state: `{parent_message_id: chosen_child_id}`.\n\nStored inside the session preferences blob so it survives reloads\nwithout a dedicated column.",
         "properties": {
@@ -9574,13 +9553,6 @@
             ],
             "default": null,
             "title": "Auto Route"
-          },
-          "book_references": {
-            "items": {
-              "$ref": "#/components/schemas/BookReference"
-            },
-            "title": "Book References",
-            "type": "array"
           },
           "capability": {
             "anyOf": [

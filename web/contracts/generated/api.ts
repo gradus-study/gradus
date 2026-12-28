@@ -7704,13 +7704,6 @@ export interface components {
       /** Present */
       readonly present: boolean;
     };
-    /** BookReference */
-    readonly BookReference: {
-      /** Book Id */
-      readonly book_id: string;
-      /** Page Ids */
-      readonly page_ids?: readonly string[];
-    };
     /**
      * BranchSelectionRequest
      * @description Edit-branch picker state: `{parent_message_id: chosen_child_id}`.
@@ -11513,8 +11506,6 @@ export interface components {
        * @default null
        */
       readonly auto_route: boolean | null;
-      /** Book References */
-      readonly book_references?: readonly components["schemas"]["BookReference"][];
       /**
        * Capability
        * @default chat
@@ -12292,7 +12283,6 @@ export type SchemaBodyUploadOcrReviewReplacementApiKnowledgeBasesKbNameOcrReview
   components["schemas"]["Body_upload_ocr_review_replacement_api_knowledge_bases__kb_name__ocr_review__file_id__replacement_post"];
 export type SchemaBookPresenceModel =
   components["schemas"]["BookPresenceModel"];
-export type SchemaBookReference = components["schemas"]["BookReference"];
 export type SchemaBranchSelectionRequest =
   components["schemas"]["BranchSelectionRequest"];
 export type SchemaBuiltinToolPayload =

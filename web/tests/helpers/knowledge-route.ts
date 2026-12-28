@@ -7,14 +7,9 @@ import {
   type RawBookOverrides, type RawLibraryOverrides, rawBook, rawCatalog, rawLibrary, rawQueueFile,
 } from "../knowledge-fixtures";
 import type { CatalogQuery } from "@/features/ui-layout/tm/knowledge/catalog-model";
+import { nav } from "./knowledge-nav";
 
-export const nav = {
-  kbName: null as string | null,
-  search: "",
-  pathname: "/knowledge-bases",
-  replace: vi.fn(),
-  push: vi.fn(),
-};
+export { nav, navigationModule } from "./knowledge-nav";
 export const auth = { isAdmin: false };
 export const queue = { list: vi.fn(), remove: vi.fn() };
 
@@ -163,15 +158,6 @@ export function resetRouteState() {
   vi.spyOn(KnowledgeCatalogClient, "bookPresence")
     .mockReset()
     .mockResolvedValue(null);
-}
-
-export function navigationModule() {
-  return {
-    useRouter: () => ({ replace: nav.replace, push: nav.push }),
-    usePathname: () => nav.pathname,
-    useSearchParams: () => new URLSearchParams(nav.search),
-    useParams: () => (nav.kbName ? { kbName: nav.kbName } : {}),
-  };
 }
 
 /**

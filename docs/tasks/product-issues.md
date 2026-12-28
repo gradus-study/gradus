@@ -99,7 +99,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `PI-28` | 共享服务 / 设置 | `deeptutor/api/routers/settings.py` 的公开读取 `GET /api/settings/ui` | 没登录时回 401：读主题要先有账号，登录页拿不到语言，只能显示英文。每个学生第一眼看到的就是登录页 | 访客回 200，语言按浏览器；主题用默认的 Clearity，明暗跟随用户系统（`prefers-color-scheme`，接口给 `system`），不读部署方存的任何设置。去掉 `tests/api/settings_router/test_public_read_and_permissions.py::test_sign_in_page_reads_its_language_before_anyone_signed_in` 的 xfail；改掉同文件 `test_visitor_gets_the_browser_language_and_nothing_about_the_deployment` 里期望管理员主题（`dark`）的断言，改为期望 `system`，并且管理员存了别的主题时访客也拿不到。浏览器里退出登录：中文浏览器看到中文登录页，系统切成深色时登录页跟着变深。弄坏确认：恢复要求账号，或改回读管理员的主题，测试失败 | P0 | 待做 |
+| `PI-28` | 共享服务 / 设置 | `deeptutor/api/routers/settings.py` 的公开读取 `GET /api/settings/ui` | 没登录时回 401：读主题要先有账号，登录页拿不到语言，只能显示英文。每个学生第一眼看到的就是登录页 | 访客回 200，语言按浏览器；主题用默认的 Clearity，明暗跟随用户系统（`prefers-color-scheme`，接口给 `system`），不读部署方存的任何设置。去掉 `tests/api/settings_router/test_public_read_and_permissions.py::test_sign_in_page_reads_its_language_before_anyone_signed_in` 的 xfail；改掉同文件 `test_visitor_gets_the_browser_language_and_nothing_about_the_deployment` 里期望管理员主题（`dark`）的断言，改为期望 `system`，并且管理员存了别的主题时访客也拿不到。浏览器里退出登录：中文浏览器看到中文登录页，系统切成深色时登录页跟着变深。弄坏确认：恢复要求账号，或改回读管理员的主题，测试失败 | P0 | 已完成 |
 | `PI-29` | 共享服务 / 普通模式 | `deeptutor/agents/loop/citation_numbers.py`（约 258 行，`_emitted_row_markers`） | 引用编号对到别的书：资料正文里以下一个编号开头的行（如参考文献页的 `[2] …`）被当成下一条来源，学生点开 `[4]` 是另一本书。只在一个引擎上实测过，其他引擎共用这段 | 只认来源行本身的编号，正文里的不算。去掉 `tests/agents/chat/test_citation_numbers_of_real_sources.py::test_a_page_of_references_does_not_take_the_number_of_the_next_row` 的 xfail。弄坏确认：恢复原判断，测试失败 | P0 | 已完成 |
 | `PI-30` | 共享服务 / 普通模式 | `deeptutor/agents/loop/loop_host.py` 的 `check_finish`、`redirect_finish`；`loop_state.py` 的 `_join_answer_parts` | 学习模式里“关于我”没存上时，会让模型补写一次，前后两段回答直接接在一起，中间没有空格或换行。拼接本来是给“输出到上限后接着写”用的 | 补写的一段和前一段之间分段；输出到上限的续写仍然直接接上。测试两种情况各一条，模型用替身。弄坏确认：恢复直接拼接，第一条测试失败 | P1 | 已完成 |
 | `PI-31` | 共享服务 / 设置 | `deeptutor/services/llm/cloud_provider.py` 的 `fetch_models`、`local_provider.py` | 管理员拉取模型列表时，供应商回 401、500 或连不上，页面得到 200 和空列表，看不出是密钥错了 | 接口和拉取函数删除，全仓找不到引用；模型页的发现列表不受影响 | P1 | 已完成 |
@@ -142,7 +142,6 @@
 
 - 接口层 1 MiB 的回答截断，前面已按 16 KB 截过。
 - `ConversationCleanup.abandon_turn_cards`。
-- 重新回答时：书籍引用照收照存，执行时总当作空的；这条链仍待清理，因为网页仍发送并读取书籍引用。
 
 **不列的：**
 
