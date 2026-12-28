@@ -26,7 +26,17 @@ vi.mock("next/navigation", async (importOriginal) =>
   (await import("./helpers/chat-page-route")).chatNavigation(importOriginal));
 vi.mock("next/dynamic", async () => (await import("./helpers/chat-page-route")).appDynamic());
 
-const pause = (ms: number) => act(() => new Promise<void>((done) => void setTimeout(done, ms)));
+const NOW = Date.UTC(2099, 0, 2, 3, 4, 5);
+let dateClockFrozen = false;
+let elapsedSinceAuthExpired = 0;
+const pause = (ms: number) =>
+  act(async () => {
+    await new Promise<void>((done) => void setTimeout(done, ms));
+    if (dateClockFrozen) {
+      elapsedSinceAuthExpired += ms;
+      vi.setSystemTime(NOW + 10_000 + elapsedSinceAuthExpired);
+    }
+  });
 const type = (text: string) => replaceComposerText(screen.getByRole("textbox"), text);
 const text = () => composerText(screen.getByRole("textbox"));
 const attach = (file: File | string) =>
@@ -73,22 +83,23 @@ class SlowImage {
   }
 }
 
-let nowOffset = 0;
 /** The server cannot say for a while who is signed in, once the page asks it again. */
 function delayAuthCheck(): () => void {
-  const realNow = Date.now.bind(Date);
-  vi.spyOn(Date, "now").mockImplementation(() => realNow() + nowOffset);
+  vi.setSystemTime(NOW + 10_000);
+  dateClockFrozen = true;
+  elapsedSinceAuthExpired = 0;
   let arrive!: () => void;
   server.authKnown = new Promise<void>((done) => (arrive = done));
-  // Expire `fetchAuthStatus`'s 5s cache without firing a principal-change event.
-  nowOffset += 10_000;
   return arrive;
 }
 
 let stored: Map<string, unknown>;
 beforeEach(() => {
   setupChatPage();
-  nowOffset = 0;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  dateClockFrozen = false;
+  elapsedSinceAuthExpired = 0;
   stored = installBrowserDatabase();
   decoder.waiting = [];
   URL.createObjectURL = () => "blob:local";
