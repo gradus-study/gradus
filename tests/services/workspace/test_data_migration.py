@@ -45,6 +45,7 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
         get_task_board_store,
         workspace_board,
     )
+    from deeptutor.services.mcp.session_state import load_loaded_tools, record_loaded_tools
     from deeptutor.services.workspace.data_migration import operations, recover_operation
     from deeptutor.services.workspace.session_move import move_chat
 
@@ -56,6 +57,7 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
     second = board.create(CreateCard(title="Latest")).cards[-1]
     board.link_tasks(session["id"], LinkTasks(task_ids=[first.id, second.id]))
     board.link_status(session["id"], LinkStatus(enabled=False))
+    record_loaded_tools(session["id"], {"search_web"})
     board.link_tasks(retained["id"], LinkTasks(task_ids=[first.id]))
     if interrupt_links:
         with sqlite3.connect(board.path) as connection:
@@ -77,6 +79,8 @@ async def test_conversation_move_detaches_source_tasks_and_recovers_cleanup(
     assert links[0].workspace_id == target
     assert links[0].task_ids == []
     assert not links[0].status_link_enabled
+    with workspace_context(target):
+        assert load_loaded_tools(session["id"]) == {"search_web"}
     assert all(card.workspace_id is None for card in board.read().cards)
     assert workspace_board(board.read(), target).cards == []
     assert board.context_text(target, session["id"]) == ""

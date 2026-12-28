@@ -259,7 +259,7 @@ class FakeGateway:
         self._pending = {"prompt_tokens": 10, "completion_tokens": 3}
         reply = self.replies.pop(0)
         if reply == HANG:
-            await asyncio.sleep(30)
+            await asyncio.Event().wait()
         if isinstance(reply, Exception):
             raise reply
         if len(reply) == 4:
