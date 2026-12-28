@@ -14,15 +14,16 @@ from pathlib import Path
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
+from tests._support.libraries import create_library
 
 
 def _make_kb(manager: KnowledgeBaseManager, name: str, *files: str) -> None:
     """Register a KB and stage documents into it, as an upload would."""
+    create_library(manager, name)
     raw = Path(manager.base_dir) / name / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     for filename in files:
         (raw / filename).write_bytes(b"x" * 512)
-    manager.register_knowledge_base(name, description=f"test KB {name}")
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
 

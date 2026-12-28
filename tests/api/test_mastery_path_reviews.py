@@ -1,6 +1,5 @@
+# Modified by the Gradus project, 2026.
 """The mastery review plan must not advertise objectives below the mastery gate."""
-
-import time
 
 from deeptutor.api.routers.mastery_path import _review_queue
 from deeptutor.learning.models import (
@@ -25,7 +24,7 @@ def test_review_queue_only_exposes_mastered_objectives():
         LearningModule(id="m1", name="Module", order=0, knowledge_points=[mastered, learning])
     ]
     progress.mastery_levels[mastered.id] = 0.95
-    now = time.time()
+    now = 1_800_000_000.0
     progress.review_queue = [
         ReviewTask(
             id=f"review_{kp.id}",

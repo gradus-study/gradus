@@ -248,6 +248,34 @@ def test_permission_read_filters_exact_subject_and_pages(server):
     )
 
 
+def test_default_grant_does_not_match_a_group_name_by_substring(server):
+    server.seed(
+        [
+            permission(
+                "lookalike-default",
+                "tool:reason",
+                groups=["gradus/all-users-archive"],
+            )
+        ]
+    )
+
+    loaded = casdoor_grants.load_default_grant()
+
+    assert loaded["configured"] is False
+    assert loaded["grant"]["enabled_tools"] == []
+
+
+def test_default_grant_includes_permission_to_create_a_library(server):
+    casdoor_grants.save_default_grant(grant(enabled_tools=[]), actor="operator-id")
+
+    assert any(
+        row["resources"] == ["system:create-knowledge-base"]
+        and row["groups"] == ["gradus/all-users"]
+        and row["actions"] == ["use"]
+        for row in server.permissions
+    )
+
+
 def projection_rows():
     everyone = ["gradus/all-users"]
     defaults = ["gradus/default-standard"]
@@ -694,6 +722,82 @@ def test_shared_permission_is_rejected_before_mutation(server):
     )
 
 
+def test_grant_writer_refuses_to_assign_an_administrator(server):
+    before = deepcopy(server.permissions)
+
+    with pytest.raises(ProvisioningError, match="administrators cannot receive grants"):
+        casdoor_grants.save_grant(
+            "operator-id",
+            grant(enabled_tools=["brainstorm"]),
+            actor="admin-id",
+        )
+
+    assert server.permissions == before
+    assert not any(operation in {"add-permission", "delete-permission"} for operation, _ in server.calls)
+
+
+def test_grant_save_rejects_a_changed_casdoor_account_identity(server, monkeypatch):
+    from deeptutor.multi_user import identity
+
+    real_lookup = identity.get_user_by_id
+
+    def renamed(user_id):
+        result = real_lookup(user_id)
+        if user_id == "alice-id":
+            return "different-name", result[1]
+        return result
+
+    monkeypatch.setattr(identity, "get_user_by_id", renamed)
+    before = deepcopy(server.permissions)
+
+    with pytest.raises(ProvisioningError, match="account identity mismatch"):
+        casdoor_grants.save_grant(
+            "alice-id",
+            grant(enabled_tools=["brainstorm"]),
+            actor="admin-id",
+        )
+
+    assert server.permissions == before
+    assert not any(operation in {"add-permission", "delete-permission"} for operation, _ in server.calls)
+
+
+def test_permission_deletion_audit_keeps_the_calling_actor(server, caplog):
+    row = permission("remove-me", "tool:reason", users=[SUBJECT])
+    server.seed([row])
+    selected = writer(server)
+    try:
+        with caplog.at_level(logging.INFO, logger="deeptutor.access.provisioning"):
+            selected.delete_permission(row, actor="operator-id")
+    finally:
+        selected.close()
+
+    assert all(item["name"] != "remove-me" for item in server.permissions)
+    event = next(
+        record for record in caplog.records if "operation=delete-permission" in record.message
+    )
+    assert event.args[0] == "operator-id"
+    assert event.args[1] == "delete-permission"
+    assert event.args[2] == "gradus/remove-me"
+
+
+def test_unconfirmed_permission_write_raises_and_is_audited(server, monkeypatch):
+    selected = writer(server)
+    monkeypatch.setattr(selected, "_request", lambda *_args, **_kwargs: None)
+
+    try:
+        with pytest.raises(ProvisioningError, match="unconfirmed permission write") as caught:
+            selected.add_permission(
+                permission("unconfirmed", "tool:reason", users=[SUBJECT]),
+                actor="operator-id",
+            )
+    finally:
+        selected.close()
+
+    assert caught.value.category == "uncertain_write"
+    assert selected.audit[0]["actor"] == "operator-id"
+    assert selected.audit[0]["outcome"] == "uncertain_write"
+
+
 async def editor_route(endpoint, user_id="alice-id"):
     principal = Principal("operator-id", "Local Admin")
     endpoints = multi_user_router.DefaultGrantEndpoints(multi_user_router.APIRouter())
@@ -732,6 +836,21 @@ def test_refusal_does_not_tell_which_accounts_exist(server, endpoint, user_id):
     assert error.value.detail == "Casdoor management authorization denied"
 
 
+def test_grant_route_rejects_an_administrator_after_editor_authorization(server):
+    management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
+    server.seed([management])
+
+    with pytest.raises(multi_user_router.HTTPException) as error:
+        asyncio.run(editor_route("put", user_id="operator-id"))
+
+    assert error.value.status_code == 403
+    assert error.value.detail == (
+        "Admin users use the main workspace and cannot receive assignments."
+    )
+    assert server.permissions == [management]
+    assert not any(operation in {"add-permission", "delete-permission"} for operation, _ in server.calls)
+
+
 @pytest.mark.parametrize("endpoint", ["get", "put", "delete", "get-default", "put-default"])
 def test_authorized_editor_receives_persisted_grant(server, endpoint):
     management = permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))
@@ -752,6 +871,22 @@ def test_authorized_editor_receives_persisted_grant(server, endpoint):
         assert server.permissions == [management]
     else:
         assert response["configured"] is False
+
+
+def test_grant_route_records_the_admin_action(server):
+    from deeptutor.multi_user import audit
+
+    server.seed(
+        [permission("editor", "system:*", users=["gradus/operator"], actions=("manage",))]
+    )
+    with account_context("operator-id"):
+        response = asyncio.run(editor_route("put"))
+
+    rows = [json.loads(line) for line in audit._audit_file().read_text().splitlines()]
+    event = next(row for row in rows if row["action"] == "grant_set")
+    assert response["grant"]["enabled_tools"] == ["brainstorm"]
+    assert event["actor_id"] == "operator-id"
+    assert event["target_user_id"] == "alice-id"
 
 
 def test_replacing_and_resetting_grants_preserves_other_accounts_and_libraries(server):
