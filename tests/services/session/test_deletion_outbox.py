@@ -231,7 +231,7 @@ def test_purge_only_routing_survives_retention_and_reenable(tmp_path):
     _subscribe(
         store,
         lambda e: remaining.discard(e.session_id),
-        subscriber="task-board",
+        subscriber="purge-only",
         enabled=False,
         operations=("purge",),
         references=lambda after, limit: tuple(sorted(s for s in remaining if s > after)[:limit]),
@@ -244,7 +244,7 @@ def test_purge_only_routing_survives_retention_and_reenable(tmp_path):
         conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
     assert store._hard_delete_session_sync("purged")
     assert store.deletions.prune(before="9999") == 2
-    store.deletions.set_consumer_enabled(subscriber_id="task-board", enabled=True)
+    store.deletions.set_consumer_enabled(subscriber_id="purge-only", enabled=True)
     assert remaining == {"ordinary"}
 
 
