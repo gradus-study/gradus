@@ -266,22 +266,13 @@
     },
     "DocumentVersion": {
       "additionalProperties": false,
-      "description": "One indexed source version, including the parse identity used by exercise caches.",
+      "description": "One source version the service holds passages for.\n\nParse identity (engine, parser signature) and which version is current stay with the\nbackend's parse artifacts; the backend joins them to this record by source_digest.",
       "properties": {
-        "current": {
-          "description": "Whether this is the document version selected by default reads.",
-          "title": "Current",
-          "type": "boolean"
-        },
-        "engine": {
-          "description": "Parser or OCR engine used for this version.",
-          "title": "Engine",
-          "type": "string"
-        },
-        "parser_signature": {
-          "description": "Parser configuration fingerprint; paired with source_digest by exercise_index.",
-          "title": "Parser Signature",
-          "type": "string"
+        "passage_count": {
+          "description": "Number of stored passages carrying this source_digest.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
         },
         "source_digest": {
           "description": "Content fingerprint of this source version.",
@@ -291,9 +282,7 @@
       },
       "required": [
         "source_digest",
-        "engine",
-        "parser_signature",
-        "current"
+        "passage_count"
       ],
       "title": "DocumentVersion",
       "type": "object"

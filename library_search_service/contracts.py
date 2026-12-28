@@ -745,15 +745,15 @@ class DocumentsRead(ReadBase):
 
 
 class DocumentVersion(ContractModel):
-    """One indexed source version, including the parse identity used by exercise caches."""
+    """One source version the service holds passages for.
+
+    Parse identity (engine, parser signature) and which version is current stay with the
+    backend's parse artifacts; the backend joins them to this record by source_digest.
+    """
 
     source_digest: StrictStr = Field(description="Content fingerprint of this source version.")
-    engine: StrictStr = Field(description="Parser or OCR engine used for this version.")
-    parser_signature: StrictStr = Field(
-        description="Parser configuration fingerprint; paired with source_digest by exercise_index."
-    )
-    current: bool = Field(
-        description="Whether this is the document version selected by default reads."
+    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of stored passages carrying this source_digest."
     )
 
 
