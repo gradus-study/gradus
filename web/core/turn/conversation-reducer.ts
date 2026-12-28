@@ -152,6 +152,7 @@ export type Action =
       userMessageId?: number | null;
       assistantMessageId?: number | null;
     }
+  | { type: "REPLACE_SAVED_MESSAGE"; key: string; message: MessageItem }
   | {
       type: "SET_MESSAGE_TRACE";
       key: string;
@@ -1094,6 +1095,28 @@ function reduce(
             ),
             updatedAt: Date.now(),
           },
+        },
+      };
+    }
+    case "REPLACE_SAVED_MESSAGE": {
+      const session = state.sessions[action.key];
+      if (!session || action.message.id == null) return state;
+      const messages = session.messages.map((message) =>
+        message.id === action.message.id && message.role === "assistant"
+          ? {
+              ...message,
+              content: action.message.content,
+              rawContent: action.message.rawContent,
+              events: action.message.events,
+              trace: action.message.trace,
+            }
+          : message,
+      );
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: { ...session, messages, updatedAt: Date.now() },
         },
       };
     }

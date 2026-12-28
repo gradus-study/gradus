@@ -118,6 +118,65 @@ it("uses the saved assistant message after a stopped turn is reconciled", async 
   });
 });
 
+it.each(["cancelled", "failed"])(
+  "uses the stored answer when the stop is confirmed before DONE (%s)",
+  async (status) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Partial answer");
+    server.session = {
+      id: "s1", session_id: "s1", status, preferences: {},
+      messages: [
+        saved(1, "user", "One", null),
+        saved(2, "assistant", "Stored answer", 1),
+      ],
+    };
+
+    await step(() => void chat.cancelStreamingTurn());
+    await confirmStop(first);
+    await step(() => first.receive(event("t1", "done", {
+      status, user_message_id: 1, assistant_message_id: 2,
+    })));
+    await pass(0);
+
+    expect(chat.state.messages.at(-1)).toMatchObject({
+      id: 2, content: "Stored answer",
+    });
+  },
+);
+
+it("updates the stopped answer without changing a turn started before its late DONE", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+
+  await send("Two");
+  await admit("t2", "New streamed answer");
+  server.session = {
+    id: "s1", session_id: "s1", status: "running", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+      saved(3, "user", "Two", 2),
+    ],
+  };
+
+  await step(() => first.receive(event("t1", "done", {
+    status: "cancelled", user_message_id: 1, assistant_message_id: 2,
+  })));
+  await pass(0);
+
+  expect(chat.state.messages.map(({ id, content }) => [id, content])).toEqual([
+    [1, "One"],
+    [2, "Stored answer"],
+    [expect.any(Number), "Two"],
+    [expect.any(Number), "New streamed answer"],
+  ]);
+  expect(chat.state.isStreaming).toBe(true);
+});
+
 it("uses the saved assistant message when a stop ends as a failure before it is confirmed", async () => {
   await open();
   await send("One");

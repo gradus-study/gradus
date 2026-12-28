@@ -30,6 +30,7 @@ export interface TurnEvents {
   /** Give this page's rows the ids a finished turn saved them under. Returns false when the turn
    *  reported none, which says nothing about other pages. */
   settleSavedRows(key: string, event: StreamEvent): boolean;
+  readStoppedAnswer(key: string, event: StreamEvent): boolean;
 }
 
 /** The server can write a conversation's title after its turn is over. It then sends it, but a
@@ -168,10 +169,8 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     else if (!meta?.mastery_path_id && !aboutCourse) dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
   }
 
-  /** A stopped stream can differ from the saved answer when stopping and saving overlap, so the
-   *  page shows the stored one. A stop can also end as a failure, when the server shuts down
-   *  meanwhile; a failure the student did not ask for keeps what is on screen, to be retried.
-   *  Returns whether it reads it. */
+  /** A stopped stream can differ from the saved answer when stopping and saving overlap. Refresh
+   *  only the saved assistant row so a later turn, queued question, or selected version stays put. */
   function readStoppedAnswer(key: string, event: StreamEvent): boolean {
     const meta = event.metadata as {
       status?: string;
@@ -184,11 +183,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     if (meta?.assistant_message_id == null || !Number.isFinite(assistantMessageId)) return false;
     const sessionId = sessionOf(key)?.sessionId;
     if (sessionId) {
-      reader.read(sessionId, {
-        revalidate: true,
-        transcriptOnly: true,
-        revealMessageId: assistantMessageId,
-      }).catch(() => {});
+      reader.readMessage(sessionId, assistantMessageId).catch(() => {});
     }
     return true;
   }
@@ -299,5 +294,6 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
       else onNews(key, event);
     },
     settleSavedRows,
+    readStoppedAnswer,
   };
 }
