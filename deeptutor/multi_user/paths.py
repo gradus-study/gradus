@@ -24,7 +24,7 @@ from typing import Iterator
 from deeptutor.runtime.home import get_runtime_home
 from deeptutor.services.path_service import PathService
 
-from .models import LOCAL_ADMIN_ID, LOCAL_ADMIN_USERNAME, CurrentUser, UserScope
+from .models import LOCAL_ADMIN_ID, CurrentUser, UserScope
 
 logger = logging.getLogger(__name__)
 
@@ -45,23 +45,10 @@ def admin_scope() -> UserScope:
     return UserScope(kind="admin", user_id=LOCAL_ADMIN_ID, root=ADMIN_WORKSPACE_ROOT.resolve())
 
 
-def local_admin_user() -> CurrentUser:
-    return CurrentUser(
-        id=LOCAL_ADMIN_ID,
-        username=LOCAL_ADMIN_USERNAME,
-        role="admin",
-        scope=admin_scope(),
-    )
-
-
 def scope_for_user(user_id: str, *, is_admin: bool) -> UserScope:
     if is_admin:
         return admin_scope()
     return UserScope(kind="user", user_id=user_id, root=(USERS_ROOT / user_id).resolve())
-
-
-def ensure_user_workspace(user_id: str) -> Path:
-    return ensure_scope_workspace(scope_for_user(user_id, is_admin=False))
 
 
 def ensure_scope_workspace(scope: UserScope) -> Path:
