@@ -4,7 +4,7 @@
 import os
 import subprocess
 import sys
-import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
@@ -177,9 +177,10 @@ def test_a_forged_session_is_signed_out(client, token):
 def test_an_expired_session_is_signed_out(client, token, monkeypatch):
     sign_in(client, token)
     assert client.get("/chat").status_code == 200
-    start = time.time()
     with monkeypatch.context() as patch:
-        patch.setattr(time, "time", lambda: start + 400 * 86400)
+        patch.setattr(
+            auth, "time", SimpleNamespace(time=lambda: jwt.get_unverified_claims(token)["exp"])
+        )
         assert next_of(client.get("/chat")) == "/chat"
 
 

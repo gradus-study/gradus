@@ -55,6 +55,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import importlib
+from itertools import count
 import json
 from pathlib import Path
 import re
@@ -62,7 +63,6 @@ import socket
 import sqlite3
 from types import SimpleNamespace
 from typing import Any
-import uuid
 
 from fastapi import FastAPI
 import httpx
@@ -70,6 +70,10 @@ import pytest
 
 from tests.uploads import as_sent
 from tests.services.session.runtime_test_helpers import turn_application_service
+
+# Each send is a new submission, as a browser would make; an edit or a repeat of the same
+# text must not reuse an earlier id, and the field is capped at 100 characters.
+_SUBMISSION_IDS = count(1)
 
 DT_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = DT_ROOT / "deeptutor" / "modules" / "manifests" / "mastery.json"
@@ -116,7 +120,7 @@ class ScriptedJev:
     async def __call__(self, body: dict[str, Any]) -> dict[str, Any]:
         self.bodies.append(body)
         if self.mode == "timeout":
-            await asyncio.sleep(60)  # the implementation must cut this at deadline_s
+            await asyncio.Event().wait()  # the implementation must cut this at deadline_s
         if self.mode == "error":
             raise RuntimeError("JEV HTTP 503")
         if self.mode == "missing":
@@ -358,7 +362,7 @@ class TurnDriver:
             "knowledge_bases": ["kb-a"],
             "tools": [],
             "attachments": [],
-            "client_submission_id": f"sub-{uuid.uuid4().hex}",
+            "client_submission_id": f"sub-{next(_SUBMISSION_IDS)}",
             "mastery_session_mode": "study",
         }
         data.update(extra)
@@ -667,4 +671,4 @@ async def eventually(predicate: Callable[[], Any], *, timeout: float = 2.0) -> b
             return True
         if loop.time() >= deadline:
             return False
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)

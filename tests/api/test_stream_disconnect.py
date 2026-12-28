@@ -6,6 +6,9 @@ import logging
 from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.access import streams
+from deeptutor.api.stream_guard import StreamGuardMiddleware
+
 
 @pytest.fixture
 def stream_client(mu_isolated_root, make_user):
@@ -30,6 +33,7 @@ def test_stream_disconnect_does_not_log_an_error(stream_client, caplog, path):
     assert not [record for record in caplog.records if record.levelname == "ERROR"]
     assert not any("No response returned" in record.getMessage() for record in caplog.records)
     assert not any(" 500" in record.getMessage() for record in caplog.records)
+    assert not streams.registry._leases
 
 
 @pytest.mark.asyncio
@@ -196,3 +200,72 @@ async def test_asgi_stream_disconnect_signal_is_not_logged(caplog):
         "http.response.body",
     ]
     assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancellation_during_cleanup_removes_the_stream_lease(monkeypatch):
+    response_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    cleanup_release = asyncio.Event()
+    app_cleanup_started = asyncio.Event()
+    app_cleanup_release = asyncio.Event()
+
+    async def paused_close(_lease):
+        cleanup_started.set()
+        await cleanup_release.wait()
+
+    monkeypatch.setattr(streams.StreamLease, "close", paused_close)
+
+    async def always_valid(_lease, *, fresh=False):
+        return True
+
+    monkeypatch.setattr(streams.StreamLease, "valid", always_valid)
+
+    async def stream_app(scope, receive, send):
+        try:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [(b"content-type", b"text/event-stream")],
+                }
+            )
+            response_started.set()
+            await asyncio.Event().wait()
+        finally:
+            app_cleanup_started.set()
+            await app_cleanup_release.wait()
+
+    async def send(_message):
+        return None
+
+    scope = {
+        "type": "http",
+        "state": {
+            "stream_identity": streams.StreamIdentity("synthetic-user", "digest", 2**31)
+        },
+    }
+    request = asyncio.create_task(
+        StreamGuardMiddleware(stream_app)(scope, asyncio.Queue().get, send)
+    )
+    await response_started.wait()
+    assert streams.registry._leases
+    request.cancel()
+
+    cleanup_waiters = {
+        asyncio.create_task(cleanup_started.wait()),
+        asyncio.create_task(app_cleanup_started.wait()),
+    }
+    _, pending = await asyncio.wait(
+        cleanup_waiters, return_when=asyncio.FIRST_COMPLETED
+    )
+    for waiter in pending:
+        waiter.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    request.cancel()
+    cleanup_release.set()
+    app_cleanup_release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert not streams.registry._leases

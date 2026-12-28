@@ -234,6 +234,41 @@ def knowledge_catalog() -> list[dict]:
     return items
 
 
+def knowledge_catalog_names() -> list[str]:
+    """Return visible library names without building the catalog's display rows."""
+    from deeptutor.access.knowledge import (
+        list_knowledge_bases_in_scope as _list_visible_knowledge_bases,
+    )
+    from deeptutor.services.workspace import get_content_workspace_service
+    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.services.workspace.models import WorkspaceError
+
+    rows = [{"workspace_id": ""}]
+    rows += [
+        {"workspace_id": r["workspace_id"]}
+        for r in get_content_workspace_service()._catalog()
+        if r["kind"] == "workspace" and not r.get("archived")
+    ]
+    libraries: dict[str, str] = {}
+    token = library_request.set(False)
+    try:
+        for row in rows:
+            try:
+                with workspace_context(row["workspace_id"]):
+                    for item in _list_visible_knowledge_bases():
+                        resource_id = (
+                            item["id"]
+                            if item.get("assigned")
+                            else qualified_kb_id(item["name"], row["workspace_id"])
+                        )
+                        libraries.setdefault(resource_id, item["name"])
+            except (WorkspaceError, OSError):
+                continue
+    finally:
+        library_request.reset(token)
+    return list(libraries.values())
+
+
 def resolve_selected(kb_ref: str, selected: list[str], *, require_write=False):
     from deeptutor.access.knowledge import (
         DEFAULT_KB_ALIASES,
@@ -258,7 +293,7 @@ def resolve_selected(kb_ref: str, selected: list[str], *, require_write=False):
         not matches
         and source is None
         and name.lower() in DEFAULT_KB_ALIASES
-        and name.lower() not in {row["name"].lower() for row in knowledge_catalog()}
+        and name.lower() not in {library_name.lower() for library_name in knowledge_catalog_names()}
     ):
         matches = selected[:1]
     if len(matches) == 1 and parse_kb_id(kb_ref) is None and not kb_ref.startswith("admin:kb:"):
