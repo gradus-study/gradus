@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -41,6 +42,20 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SQLiteSessionStore
         lambda: instance,
     )
     return instance
+
+
+def _attempt_ids(
+    store: SQLiteSessionStore, session_id: str, *, question_id: str = ""
+) -> list[str]:
+    # Product readers expose individual or pending attempts, not scoped counts or replay order.
+    with sqlite3.connect(f"{store.db_path.as_uri()}?mode=ro", uri=True) as conn:
+        rows = conn.execute(
+            "SELECT attempt_id FROM assessment_attempts "
+            "WHERE session_id = ? AND (? = '' OR question_id = ?) "
+            "ORDER BY occurred_at, rowid",
+            (session_id, question_id, question_id),
+        ).fetchall()
+    return [row[0] for row in rows]
 
 
 def _mastery_record(**overrides) -> AssessmentRecord:
@@ -168,8 +183,7 @@ def test_repeated_record_is_idempotent(store: SQLiteSessionStore) -> None:
         store.list_notebook_entries(source="mastery_path", session_id="session-1")
     )
     assert listing["total"] == 1
-    attempts = asyncio.run(store.list_assessment_attempts("session-1", question_id="q-1"))
-    assert len(attempts) == 1
+    assert _attempt_ids(store, "session-1", question_id="q-1") == [second.attempt_id]
 
 
 def test_document_assessment_persists_without_a_chat_session(
@@ -226,10 +240,11 @@ def test_reanswer_keeps_immutable_attempts_and_updates_latest_projection(
     )
 
     latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
-    attempts = asyncio.run(store.list_assessment_attempts("session-1", question_id="q-1"))
+    attempt_ids = _attempt_ids(store, "session-1", question_id="q-1")
+    attempts = [asyncio.run(store.get_assessment_attempt(attempt_id)) for attempt_id in attempt_ids]
     assert latest["user_answer"] == "4"
     assert latest["result"] == "correct"
-    assert [attempt["attempt_id"] for attempt in attempts] == ["attempt-1", "attempt-2"]
+    assert attempt_ids == ["attempt-1", "attempt-2"]
     assert [attempt["result"] for attempt in attempts] == ["incorrect", "correct"]
 
 
@@ -242,12 +257,11 @@ def test_old_submission_retry_cannot_overwrite_newer_answer(store: SQLiteSession
     retried = asyncio.run(record_assessment(wrong))
 
     latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
-    attempts = asyncio.run(store.list_assessment_attempts("session-1", question_id="q-1"))
     assert retried.attempt_recorded is False
     assert retried.upserted is False
     assert latest["user_answer"] == "4"
     assert latest["result"] == "correct"
-    assert len(attempts) == 2
+    assert _attempt_ids(store, "session-1", question_id="q-1") == ["old", "new"]
 
 
 def test_late_arriving_older_attempt_does_not_rewind_question_card(
@@ -268,11 +282,10 @@ def test_late_arriving_older_attempt_does_not_rewind_question_card(
     outcome = asyncio.run(record_assessment(older))
 
     latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
-    attempts = asyncio.run(store.list_assessment_attempts("session-1", question_id="q-1"))
     assert outcome.attempt_recorded is True
     assert outcome.upserted is False
     assert latest["result"] == "correct"
-    assert [item["attempt_id"] for item in attempts] == ["older", "newer"]
+    assert _attempt_ids(store, "session-1", question_id="q-1") == ["older", "newer"]
 
 
 def test_submission_id_cannot_be_reused_for_different_answer(store: SQLiteSessionStore) -> None:
@@ -280,7 +293,7 @@ def test_submission_id_cannot_be_reused_for_different_answer(store: SQLiteSessio
     asyncio.run(record_assessment(_mastery_record(attempt_id="same", user_answer="3")))
     with pytest.raises(RecordAssessmentError):
         asyncio.run(record_assessment(_mastery_record(attempt_id="same", user_answer="4")))
-    assert len(asyncio.run(store.list_assessment_attempts("session-1"))) == 1
+    assert _attempt_ids(store, "session-1") == ["same"]
 
 
 def test_projection_failure_rolls_back_event(
@@ -294,7 +307,7 @@ def test_projection_failure_rolls_back_event(
     monkeypatch.setattr(store, "_upsert_notebook_entries_in_conn", fail_projection)
     with pytest.raises(RecordAssessmentError):
         asyncio.run(record_assessment(_mastery_record(attempt_id="will-rollback")))
-    assert asyncio.run(store.list_assessment_attempts("session-1")) == []
+    assert _attempt_ids(store, "session-1") == []
     assert asyncio.run(store.list_notebook_entries(session_id="session-1"))["total"] == 0
 
 
@@ -309,11 +322,14 @@ def test_unknown_cross_surface_objective_keeps_unlinked_attempt(store: SQLiteSes
     outcome = asyncio.run(record_assessment(record))
     retry = asyncio.run(record_assessment(record))
     latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
-    attempts = asyncio.run(store.list_assessment_attempts("session-1", question_id="q-1"))
+    attempt = asyncio.run(store.get_assessment_attempt("unlinked"))
     assert "dropped_invalid_mastery_linkage" in outcome.diagnostics
     assert retry.attempt_recorded is False
     assert latest["mastery_path_id"] == ""
-    assert attempts[0]["mastery_path_id"] == ""
+    assert attempt is not None
+    assert attempt["session_id"] == "session-1"
+    assert attempt["question_id"] == "q-1"
+    assert attempt["mastery_path_id"] == ""
 
 
 def test_linked_book_assessment_updates_mastery_retention_once(
@@ -426,7 +442,10 @@ def test_linked_evidence_retries_after_restart_in_event_order(
     )
     with pytest.raises(RecordAssessmentError):
         asyncio.run(record_assessment(old))
-    assert len(asyncio.run(store.list_assessment_attempts("session-1"))) == 1
+    pending = asyncio.run(store.pending_linked_assessments())
+    assert [attempt["attempt_id"] for attempt in pending] == ["book-old"]
+    assert pending[0]["session_id"] == "session-1"
+    assert _attempt_ids(store, "session-1") == ["book-old"]
     assert initial_store.load("path-1").learning_evidence == []
 
     restarted_sessions = SQLiteSessionStore(db_path=store.db_path)

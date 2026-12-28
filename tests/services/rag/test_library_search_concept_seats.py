@@ -635,7 +635,7 @@ class _SlowClient:
     async def complete_with_usage(self, prompt: str, **kwargs: Any) -> tuple[str, dict[str, Any]]:
         del prompt, kwargs
         self.calls += 1
-        await asyncio.sleep(self.delays.pop(0))
+        await asyncio.sleep(self.delays.pop(0))  # noqa: TID251 -- exercises real shared-deadline retry behavior
         return "bad", {"input_tokens": 7, "output_tokens": 1, "cost": 0.001}
 
 

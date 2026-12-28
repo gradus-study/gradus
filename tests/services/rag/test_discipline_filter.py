@@ -654,7 +654,6 @@ def test_auto_mode_follows_the_textbook_purpose_and_caches_kb_config(tmp_path, m
     for _ in range(3):
         assert kb_purpose(base, "books") == "textbook"
     assert reads == []
-    time.sleep(0.01)
     config_path.write_text(json.dumps({"knowledge_bases": {"books": {"purpose": "manual"}}}))
     assert kb_purpose(base, "books") == "manual" and len(reads) == 1
 

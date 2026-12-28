@@ -201,7 +201,7 @@ def test_waiting_pictures_use_no_shared_thread_and_can_be_cancelled():
     async def scenario():
         first = asyncio.create_task(on_picture_thread(gate.wait, 20))
         waiting = [asyncio.create_task(on_picture_thread(ran.append, n)) for n in range(60)]
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         async with asyncio.timeout(5):
             await asyncio.to_thread(ran.append, "shared")
         for task in waiting[1:]:
