@@ -129,9 +129,18 @@ function reportUnreferencedKeys(english, roots) {
     PLURAL_SUFFIXES.some((form) => key.endsWith(`_${form}`) && used(key.slice(0, -(form.length + 1))));
   const unreferenced = new Set(Object.keys(english).filter((key) => !used(key)));
   const baselineFile = toRel(UNREFERENCED_BASELINE, webRoot);
-  const baseline = fs.existsSync(UNREFERENCED_BASELINE)
-    ? fs.readFileSync(UNREFERENCED_BASELINE, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+  const lines = fs.existsSync(UNREFERENCED_BASELINE)
+    ? fs.readFileSync(UNREFERENCED_BASELINE, "utf8").split("\n").filter(Boolean)
     : [];
+  const baseline = [];
+  for (const [index, line] of lines.entries()) {
+    try {
+      baseline.push(JSON.parse(line));
+    } catch {
+      process.exitCode = 1;
+      console.error(`[i18n:audit] ${baselineFile}:${index + 1} is not a JSON string: ${line}`);
+    }
+  }
   const listed = new Set(baseline);
   const added = [...unreferenced].filter((key) => !listed.has(key)).sort();
   const stale = baseline.filter((key) => !unreferenced.has(key)).sort();
