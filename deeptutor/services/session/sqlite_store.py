@@ -129,6 +129,13 @@ def _json_loads(value: str | None, default: Any) -> Any:
         return default
 
 
+def _stored_events(value: str | None) -> Any:
+    events = _json_loads(value, [])
+    if isinstance(events, list):
+        return [event for event in events if isinstance(event, dict)]
+    return events
+
+
 # Imported conversations share the session tables with native chats but carry
 # this id prefix as their discriminator (see ``SQLiteSessionStore._WHERE_*``).
 _IMPORTED_ID_PREFIX = "imported_"
@@ -2928,7 +2935,7 @@ class SQLiteSessionStore:
             "content": row["content"],
             "capability": row["capability"] or "",
             "events": (
-                without_raw_logs(_json_loads(row["events_json"], [])) if events is None else events
+                without_raw_logs(_stored_events(row["events_json"])) if events is None else events
             ),
             "attachments": _json_loads(row["attachments_json"], []),
             "metadata": _json_loads(row["metadata_json"], {}),
@@ -3026,6 +3033,7 @@ class SQLiteSessionStore:
     def _legacy_trace_preview_sync(
         self, events: list[dict[str, Any]], sent_files: SentFiles
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        events = [event for event in events if isinstance(event, dict)]
         preview, omitted = compact_trace_preview(sent_files.mark_events(events))
         stamps = [
             value for event in events if isinstance(value := event.get("timestamp"), (int, float))

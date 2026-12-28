@@ -290,7 +290,7 @@ async def adispatch(backend, module, name, args, kwargs):
         if name == "allowed_mcp_tools":
             return True, _shared_mcp(await backend.alist_visible(principal, ResourceType.mcp_tool))
         return True, await backend.atools(principal)
-    if module.endswith(".model_access") and name not in {"is_owner_bound", "owner_bound_bindings"}:
+    if module.endswith(".model_access") and name != "is_owner_bound":
         return True, await _amodels(backend, name, args, kwargs)
     return False, None
 
@@ -304,7 +304,7 @@ def dispatch(backend, module, name, args, kwargs):
         if name == "allowed_mcp_tools":
             return True, _shared_mcp(backend.list_visible(principal, ResourceType.mcp_tool))
         return True, backend.tools(principal)
-    if module.endswith(".model_access") and name not in {"is_owner_bound", "owner_bound_bindings"}:
+    if module.endswith(".model_access") and name != "is_owner_bound":
         return True, _models(backend, name, args, kwargs)
     if module.endswith(".knowledge_access") and name in {
         "resolve_kb",

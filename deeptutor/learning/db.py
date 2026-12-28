@@ -452,13 +452,6 @@ class LearningDatabase:
         )
 
     @staticmethod
-    def record_migration(conn: sqlite3.Connection, name: str) -> None:
-        conn.execute(
-            "INSERT OR IGNORE INTO mastery_schema_migrations(name,applied_at) VALUES (?,?)",
-            (name, time.time()),
-        )
-
-    @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
         """Bring an existing database onto the one-path-per-conversation rule.
 
@@ -666,9 +659,6 @@ class LearningDatabase:
 
     def checkpoint(self) -> None:
         _WorkspaceMigration._checkpoint_database(self.db_path)
-
-    def row_counts(self) -> dict[str, int]:
-        return _WorkspaceMigration._row_counts(self.db_path)
 
     def is_empty_scaffold(self) -> bool:
         if not self.db_path.exists():

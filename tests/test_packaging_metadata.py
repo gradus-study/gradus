@@ -80,7 +80,6 @@ def test_optional_sdk_constraints_remain_intact():
         "claude-code": ["claude-agent-sdk>=0.2.174,<0.3"],
         "edge-tts": ["edge-tts>=7.0,<8.0"],
         "rag-rerank": ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"],
-        "guard": ["fastapi-guard>=8.1.1,<9.0.0"],
     }
 
 

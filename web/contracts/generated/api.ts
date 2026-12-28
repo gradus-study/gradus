@@ -5138,30 +5138,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/settings/fetch-models": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Fetch Models From Provider
-     * @description List selectable model IDs using the provider's own authentication.
-     *
-     *     Thin HTTP surface over ``factory.fetch_models`` so the settings UI can
-     *     populate a model picker. Copilot uses the caller's owner-private CLI login,
-     *     not the profile's API key or base URL.
-     */
-    readonly post: operations["fetch_models_from_provider_api_settings_fetch_models_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/settings/language": {
     readonly parameters: {
       readonly query?: never;
@@ -9430,31 +9406,6 @@ export interface components {
        */
       readonly title: string;
     };
-    /** FetchModelsPayload */
-    readonly FetchModelsPayload: {
-      /** Api Format */
-      readonly api_format?: string | null;
-      /** Api Key */
-      readonly api_key?: string | null;
-      /**
-       * Base Url
-       * @default
-       */
-      readonly base_url: string;
-      /**
-       * Binding
-       * @default
-       */
-      readonly binding: string;
-      /** Profile Id */
-      readonly profile_id?: string | null;
-      /**
-       * Service
-       * @default llm
-       * @enum {string}
-       */
-      readonly service: "llm" | "task";
-    };
     /** FootprintDay */
     readonly FootprintDay: {
       /** Date */
@@ -12864,8 +12815,6 @@ export type SchemaEventPatchRequest =
 export type SchemaExpiryBody = components["schemas"]["ExpiryBody"];
 export type SchemaExportDocxRequest =
   components["schemas"]["ExportDocxRequest"];
-export type SchemaFetchModelsPayload =
-  components["schemas"]["FetchModelsPayload"];
 export type SchemaFootprintDay = components["schemas"]["FootprintDay"];
 export type SchemaFootprintSession = components["schemas"]["FootprintSession"];
 export type SchemaGeneratedOutputCleanupPayload =
@@ -24469,43 +24418,6 @@ export interface operations {
     readonly requestBody: {
       readonly content: {
         readonly "application/json": components["schemas"]["EnabledToolsUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly fetch_models_from_provider_api_settings_fetch_models_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["FetchModelsPayload"];
       };
     };
     readonly responses: {

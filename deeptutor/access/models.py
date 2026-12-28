@@ -59,10 +59,3 @@ async def aapply_allowed_llm_selection(
 @_delegate("deeptutor.multi_user.model_access")
 def is_owner_bound(profile: dict[str, Any]) -> bool:
     """Return whether a profile requires its owner's credential context."""
-
-
-def owner_bound_bindings() -> frozenset[str]:
-    """Return the existing binding names whose credentials remain owner-scoped."""
-    from deeptutor.multi_user.model_access import OWNER_BOUND_BINDINGS
-
-    return OWNER_BOUND_BINDINGS
