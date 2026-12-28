@@ -82,12 +82,93 @@ def _remote(url: str = "https://mcp.example.com/mcp") -> dict[str, Any]:
     return {"config": {"url": url}, "secrets": {}}
 
 
+@pytest.fixture
+def real_manager_client(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    from deeptutor.services.mcp.manager import MCPConnectionManager
+
+    manager = MCPConnectionManager()
+    monkeypatch.setattr(space_mcp, "get_mcp_manager", lambda: manager)
+    return client
+
+
 def test_a_server_is_visible_only_to_its_owner(client: TestClient, owner) -> None:
     assert client.put("/api/space/mcp/servers/mine", json=_remote()).status_code == 200
     assert list(client.get("/api/space/mcp/servers").json()["servers"]) == ["mine"]
 
     owner["id"] = "u_bob"
     assert client.get("/api/space/mcp/servers").json()["servers"] == {}
+
+
+def test_a_non_utf8_settings_file_keeps_the_page_usable(
+    real_manager_client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "data" / "system" / "user-mcp" / "u_ada.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"servers": "' + b"\x80" + b'"}')
+
+    response = real_manager_client.get("/api/space/mcp/servers")
+
+    assert response.status_code == 200
+    assert response.json()["servers"] == {}
+    assert (
+        response.json()["settings_notice"]
+        == "Your MCP settings file could not be read. It was treated as empty."
+    )
+    assert response.json()["rejected"] == []
+    assert path.read_bytes() == b'{"servers": "\x80"}'
+
+
+def test_saving_after_a_non_utf8_file_replaces_the_unreadable_file(
+    real_manager_client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "data" / "system" / "user-mcp" / "u_ada.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'{"servers": "' + b"\x80" + b'"}')
+
+    response = real_manager_client.put(
+        "/api/space/mcp/servers/recovered",
+        json={"config": {"url": "https://mcp.example.com/mcp", "enabled": False}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["servers"]["recovered"]["url"] == "https://mcp.example.com/mcp"
+    assert '"recovered"' in path.read_text(encoding="utf-8")
+    assert response.json()["settings_notice"] is None
+    assert response.json()["rejected"] == []
+
+
+def test_a_real_server_named_settings_remains_a_server(real_manager_client: TestClient) -> None:
+    response = real_manager_client.put(
+        "/api/space/mcp/servers/settings",
+        json={"config": {"url": "https://mcp.example.com/mcp", "enabled": False}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["servers"]["settings"]["url"] == "https://mcp.example.com/mcp"
+    assert response.json()["settings_notice"] is None
+    assert response.json()["rejected"] == []
+
+
+def test_a_rejected_server_named_settings_can_be_removed(
+    real_manager_client: TestClient, tmp_path: Path
+) -> None:
+    path = tmp_path / "data" / "system" / "user-mcp" / "u_ada.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"servers": {"settings": {"command": "/bin/sh"}}}', encoding="utf-8")
+
+    listed = real_manager_client.get("/api/space/mcp/servers").json()
+
+    assert listed["settings_notice"] is None
+    assert listed["servers"] == {}
+    assert [row["name"] for row in listed["rejected"]] == ["settings"]
+    assert "stdio" in listed["rejected"][0]["reason"]
+
+    removed = real_manager_client.delete("/api/space/mcp/servers/settings")
+
+    assert removed.status_code == 200
+    assert removed.json()["rejected"] == []
+    assert removed.json()["settings_notice"] is None
+    assert '"settings"' not in path.read_text(encoding="utf-8")
 
 
 def test_one_account_cannot_write_into_anothers_config(client: TestClient, owner) -> None:
