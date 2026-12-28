@@ -7,7 +7,7 @@ Handles knowledge base CRUD operations, file uploads, and initialization.
 """
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -1129,6 +1129,71 @@ def _end_if_deleted(kb_dir: Path, task_id: str, error: Exception) -> bool:
     return True
 
 
+def _persist_index_completion(
+    persist: Callable[[], None], tracker: ProgressTracker, *, published: bool
+) -> None:
+    """Retry completion records without treating a published index as a failed build."""
+    for attempt in range(2):
+        try:
+            persist()
+            progress = json.loads(tracker.progress_file.read_text(encoding="utf-8"))
+            manager = KnowledgeBaseManager(base_dir=str(tracker.base_dir))
+            entry = manager.get_kb_entry(tracker.kb_name)
+            if (
+                progress.get("stage") != "completed"
+                or progress.get("task_id") != tracker.task_id
+                or entry.get("status") != "ready"
+            ):
+                raise RuntimeError("Index completion records were not persisted.")
+            return
+        except Exception as exc:
+            if not published:
+                raise
+            logger.warning(
+                "[%s] Index for '%s' is published, but completion bookkeeping failed (%s); %s.",
+                tracker.task_id,
+                tracker.kb_name,
+                exc,
+                "retrying" if attempt == 0 else "keeping the completed task",
+            )
+
+
+def _completed_index_task(progress: dict | None) -> bool:
+    task_id = (progress or {}).get("task_id")
+    task = TaskIDManager.get_instance().get_task_metadata(task_id) if task_id else {}
+    return task.get("status") == "completed"
+
+
+def _index_info(manager: KnowledgeBaseManager, name: str, **kwargs) -> dict:
+    """Recover a completed task's view while its ready record cannot be written."""
+    info = manager.get_info(name, **kwargs)
+    entry = manager.config.get("knowledge_bases", {}).get(name, {})
+    if entry.get("status") in {"processing", "initializing"} and _completed_index_task(
+        entry.get("progress")
+    ):
+        info["status"] = "ready"
+        info["progress"] = None
+        info["metadata"]["needs_reindex"] = False
+    return info
+
+
+def _index_progress(tracker: ProgressTracker) -> dict | None:
+    progress = tracker.get_progress()
+    if progress and progress.get("stage") != "completed" and _completed_index_task(progress):
+        return {
+            **{
+                key: value
+                for key, value in progress.items()
+                if key not in {"message_key", "message_params", "error"}
+            },
+            "stage": "completed",
+            "message": "Knowledge-base processing completed.",
+            "progress_percent": 100,
+            "current": progress.get("total", 0),
+        }
+    return progress
+
+
 async def run_upload_processing_task(
     kb_name: str,
     base_dir: str,
@@ -1381,8 +1446,6 @@ async def run_upload_processing_task(
                 current=index_result.processed_count,
                 total=len(staged_files),
             )
-            await asyncio.to_thread(adder.update_metadata, index_result.processed_count)
-
             if folder_id:
                 try:
                     manager = await asyncio.to_thread(get_kb_manager)
@@ -1403,19 +1466,33 @@ async def run_upload_processing_task(
             num_textless = sum(
                 left.isdisjoint(_names_below_raw(kb_dir, [path])) for path in index_result.textless
             )
-            progress_tracker.update(
-                ProgressStage.COMPLETED,
-                message_key=(
-                    "Files the AI cannot read: {{count}}."
-                    if num_textless
-                    else "Successfully processed {{count}} files!"
-                ),
-                message_params={"count": num_textless or num_processed},
-                current=num_processed,
-                total=num_processed,
-                indexed_count=num_processed,
-                index_changed=num_processed > 0,
-                index_action="upload",
+            metadata_saved = False
+
+            def persist_upload_completion() -> None:
+                nonlocal metadata_saved
+                if not metadata_saved:
+                    adder.update_metadata(num_processed)
+                    metadata_saved = True
+                progress_tracker.update(
+                    ProgressStage.COMPLETED,
+                    message_key=(
+                        "Files the AI cannot read: {{count}}."
+                        if num_textless
+                        else "Successfully processed {{count}} files!"
+                    ),
+                    message_params={"count": num_textless or num_processed},
+                    current=num_processed,
+                    total=num_processed,
+                    indexed_count=num_processed,
+                    index_changed=num_processed > 0,
+                    index_action="upload",
+                )
+
+            await asyncio.to_thread(
+                _persist_index_completion,
+                persist_upload_completion,
+                progress_tracker,
+                published=num_processed > 0,
             )
 
             _task_log(
@@ -2772,6 +2849,15 @@ async def list_knowledge_bases():
     return await asyncio.to_thread(_list_knowledge_bases)
 
 
+def _catalogue_knowledge_base_id(name: str, workspace_id: str = "") -> str:
+    if workspace_id:
+        from deeptutor.services.workspace.knowledge import qualified_kb_id
+
+        return qualified_kb_id(name, workspace_id)
+    owner_prefix = "admin" if get_current_user().is_admin else "user"
+    return f"{owner_prefix}:kb:{name}"
+
+
 @router.get("/knowledge-bases/{kb_name}/access")
 async def list_library_access(kb_name: str):
     from deeptutor.access.library import list_access
@@ -2838,7 +2924,8 @@ def _list_knowledge_bases():
 
         for name in kb_names:
             try:
-                info = manager.get_info(
+                info = _index_info(
+                    manager,
                     name,
                     refresh_config=False,
                     default_name=default_name,
@@ -2846,7 +2933,7 @@ def _list_knowledge_bases():
                 logger.debug(f"Successfully got info for KB '{name}': {info.get('statistics', {})}")
                 result.append(
                     KnowledgeBaseInfo(
-                        id=f"{own_prefix}{info['name']}",
+                        id=_catalogue_knowledge_base_id(info["name"]),
                         name=info["name"],
                         is_default=info["is_default"],
                         statistics=info.get("statistics", {}),
@@ -3031,7 +3118,7 @@ async def get_knowledge_base_details(kb_name: str):
         resource = await asyncio.to_thread(resolve_kb, kb_name)
         view = KbRecordView.for_resource(resource)
         manager = manager_for_resource(resource)
-        info = view.info(await asyncio.to_thread(manager.get_info, resource.name))
+        info = view.info(await asyncio.to_thread(_index_info, manager, resource.name))
         info.update(
             {
                 "id": resource.id,
@@ -4514,7 +4601,7 @@ async def create_knowledge_base(
                     rel_paths,
                     embedding_model,
                 )
-                result["id"] = resource_id
+                result["id"] = _catalogue_knowledge_base_id(valid_name, current_workspace_id())
                 return result
             finally:
                 if token is not None:
@@ -4861,8 +4948,7 @@ async def run_reindex_task(
                         # An upload that waited for this rebuild may be done already.
                         held = (
                             indexed_documents(kb_dir)
-                            if resolve_bound_provider(base_path, kb_name)
-                            == LIBRARY_SEARCH_PROVIDER
+                            if resolve_bound_provider(base_path, kb_name) == LIBRARY_SEARCH_PROVIDER
                             else None
                         )
                         added = {
@@ -4875,51 +4961,11 @@ async def run_reindex_task(
                         metadata["file_hashes"] = {**added, **reindexed_hashes}
                     atomic_write_json(metadata_file, metadata)
 
-                progress_tracker.update(
-                    ProgressStage.COMPLETED,
-                    "Re-index complete",
-                    current=len(file_paths),
-                    total=len(file_paths),
-                    indexed_count=completed_count,
-                    index_changed=True,
-                    index_action="reindex",
-                )
-                try:
-                    with open(progress_tracker.progress_file, encoding="utf-8") as handle:
-                        persisted_progress = json.load(handle)
-                except Exception as progress_err:
-                    raise RuntimeError(
-                        f"Re-index terminal state was not persisted for '{kb_name}'."
-                    ) from progress_err
-                expected_terminal_progress = {
-                    "stage": ProgressStage.COMPLETED.value,
-                    "task_id": task_id,
-                    "progress_percent": 100,
-                    "current": len(file_paths),
-                    "total": len(file_paths),
-                    "indexed_count": completed_count,
-                    "index_changed": True,
-                    "index_action": "reindex",
-                }
-                if not isinstance(persisted_progress, dict) or any(
-                    persisted_progress.get(key) != value
-                    for key, value in expected_terminal_progress.items()
-                ):
-                    raise RuntimeError(
-                        f"Re-index terminal state was not persisted for '{kb_name}'."
-                    )
                 manager = KnowledgeBaseManager(base_dir=str(base_path))
-                # ProgressTracker persists through its own manager instance. Refresh
-                # this cached instance before clearing flags so stale processing
-                # state cannot overwrite the completed status it just wrote.
                 manager.config = manager._load_config()
-                # Clear the legacy mismatch / needs_reindex flags now that an
-                # index version matching the active config exists on disk.
+                # Clear rebuild flags independently of the progress snapshot: either
+                # completion sink may be temporarily unwritable after publication.
                 kb_entry = manager.config.get("knowledge_bases", {}).get(kb_name) or {}
-                if kb_entry.get("status") != "ready":
-                    raise RuntimeError(
-                        f"Re-index terminal state was not persisted for '{kb_name}'."
-                    )
                 mutated = False
                 if kb_entry.get("needs_reindex"):
                     kb_entry["needs_reindex"] = False
@@ -4929,6 +4975,15 @@ async def run_reindex_task(
                     mutated = True
                 if mutated:
                     manager._save_config()
+                progress_tracker.update(
+                    ProgressStage.COMPLETED,
+                    "Re-index complete",
+                    current=len(file_paths),
+                    total=len(file_paths),
+                    indexed_count=completed_count,
+                    index_changed=True,
+                    index_action="reindex",
+                )
 
             success = await rag_service.initialize(
                 task_id=task_id,
@@ -4954,7 +5009,12 @@ async def run_reindex_task(
                     hashes_for_indexed_files, sorted(indexed_files), raw_dir
                 )
 
-            persist_terminal_state()
+            await asyncio.to_thread(
+                _persist_index_completion,
+                persist_terminal_state,
+                progress_tracker,
+                published=success,
+            )
 
             if indexed_files is not None and len(indexed_files) < len(file_paths):
                 _task_log(
@@ -5196,7 +5256,7 @@ async def get_progress(kb_name: str):
     try:
         resource = await asyncio.to_thread(resolve_kb, kb_name)
         progress_tracker = ProgressTracker(resource.name, resource.base_dir)
-        progress = progress_tracker.get_progress()
+        progress = _index_progress(progress_tracker)
 
         if progress is None:
             return {"status": "not_started", "message": "Initialization not started"}

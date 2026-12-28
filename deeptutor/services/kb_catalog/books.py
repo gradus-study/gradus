@@ -988,12 +988,20 @@ class BookCatalog:
             return set(by_id)
         from deeptutor.services.workspace.knowledge import canonical_kb_id
 
+        prefix = "admin" if self.is_admin else "user"
+        aliases = {
+            f"{prefix}:kb:{library.name}": library.kb_id
+            for library in by_id.values()
+            if (self.is_admin and library.source == "admin")
+            or (not self.is_admin and library.source == "user")
+        }
         selected: set[str] = set()
         for value in requested:
             try:
                 canonical = canonical_kb_id(value)
             except ValueError:
                 raise UnknownLibrary(value) from None
+            canonical = aliases.get(canonical, canonical)
             if canonical not in by_id:
                 raise UnknownLibrary(value)
             selected.add(canonical)
