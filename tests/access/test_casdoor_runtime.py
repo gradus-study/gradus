@@ -175,6 +175,34 @@ def test_casdoor_knowledge_listing_matches_legacy(casdoor, monkeypatch, user_id)
         assert casdoor_names == {"visible"}
 
 
+def test_casdoor_knowledge_listing_omits_a_refused_shared_library(casdoor, server):
+    from deeptutor.access import knowledge
+    from deeptutor.access.casdoor_translation import Permission, encode
+    from deeptutor.access.entry import ResourceType
+
+    server.policies["permissions"] = [
+        row
+        for row in server.policies["permissions"]
+        if not (
+            encode(ResourceType.knowledge_base, "admin:kb:visible") in row.get("resources", [])
+            and row.get("effect") == "Allow"
+        )
+    ]
+    server.policies["permissions"].append(
+        Permission(
+            "gradus/learner",
+            encode(ResourceType.knowledge_base, "admin:kb:visible"),
+            ("read",),
+            effect="Deny",
+        ).object()
+    )
+
+    with account_context("d"):
+        rows = knowledge.list_visible_knowledge_bases()
+
+    assert {row["id"] for row in rows} == {"user:kb:own"}
+
+
 @pytest.mark.asyncio
 async def test_casdoor_knowledge_listing_awaits_on_the_loop(casdoor, client):
     from deeptutor.access import knowledge
