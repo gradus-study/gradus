@@ -18,6 +18,7 @@ import pytest
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
+from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 from tests.multi_user.conftest import (
     make_user as make_user,
 )
@@ -27,7 +28,8 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
-from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
+
+pytest_plugins = ["tests._support.library_search_service"]
 
 #: Operator overrides that runtime settings read from the process environment, the
 #: tm-service connection, and provider keys, whose presence turns on outside calls
@@ -146,12 +148,10 @@ def service_account_context(request):
 def synthetic_casdoor(request, monkeypatch):
     """Service callers use the Casdoor boundary with synthetic policy and transport."""
     relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
-    if (
-        relative.parts[0] == "access"
-        or relative.name in {
-            "test_oidc.py", "test_account_reconciliation.py",
-        }
-    ):
+    if relative.parts[0] == "access" or relative.name in {
+        "test_oidc.py",
+        "test_account_reconciliation.py",
+    }:
         yield
         return
     from tests.casdoor_fake import install
@@ -229,9 +229,6 @@ def _guard_real_owner_secrets():
                 "paths.ADMIN_WORKSPACE_ROOT (see "
                 "tests/services/codex_auth/test_credential_location.py)."
             )
-
-
-
 
 
 @pytest.fixture(autouse=True)

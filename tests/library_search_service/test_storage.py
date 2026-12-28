@@ -775,6 +775,31 @@ def test_status_distinguishes_missing_disabled_and_backfilling_libraries(
     )
 
 
+def test_empty_export_keeps_keyword_search_without_a_dense_index(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dimensions = manifest["dimensions"]
+    np.save(version / manifest["codes"], np.empty((0, dimensions), dtype=np.uint8))
+    np.save(version / manifest["ids"], np.empty(0, dtype=np.int64))
+    manifest["count"] = 0
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (0, 0)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    status = manager.statuses(["library"])[0]
+    assert (status.fulltext_available, status.vector_state, status.reason_code) == (
+        True,
+        "missing",
+        "vector_index_missing",
+    )
+    from library_search_service.storage.fulltext import search_database
+
+    hits = search_database(version / FULLTEXT_DATABASE, "synthetic", top_k=1)
+    assert [row["content"] for row in hits] == ["synthetic original"]
+
+
 def test_import_dry_run_is_read_only_and_repeat_is_noop(tmp_path: Path) -> None:
     version = tmp_path / "published"
     version.mkdir()

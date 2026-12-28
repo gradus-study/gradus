@@ -90,6 +90,18 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 
 改动时先跑相关的测试，全量交给 CI。测试不调用真实模型。
 
+后端的资料库检索集成测试会启动真实服务子进程，需要另外准备 CPython 3.14（带 GIL）
+并安装 `requirements/library-search-service.txt`。运行后端测试前设置
+`LIBRARY_SEARCH_TEST_PYTHON`，值为该环境中 Python 解释器的绝对路径；未设置会报错，不会跳过。
+服务进程、资料库和本地假模型 HTTP 服务由 fixture 创建，并在会话结束时清理。
+
+```bash
+python3.14 -m venv .venv-library-search
+.venv-library-search/bin/python -m pip install -r requirements/library-search-service.txt
+export LIBRARY_SEARCH_TEST_PYTHON="$PWD/.venv-library-search/bin/python"
+python -m pytest -q tests/fixtures/library_search_golden
+```
+
 | 改了什么 | 跑什么 |
 |---|---|
 | 后端 | `python -m pytest <相关目录>`、`ruff check deeptutor tutor scripts`、`lint-imports`、`python scripts/check_architecture.py`；全量是 `python -m pytest tests deeptutor/learning/tests` |
