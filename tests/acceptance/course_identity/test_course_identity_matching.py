@@ -177,12 +177,14 @@ async def test_create_when_all_below_candidate_min(course_env: CourseEnv):
                 return True
         return False
 
-    arrived = False
-    for _ in range(100):
-        if await name_arrived():
-            arrived = True
-            break
+    # The name comes from a background task: poll the observable card state, with the same
+    # 2 s budget the old fixed-interval loop had, measured on the event loop's clock.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 2.0
+    arrived = await name_arrived()
+    while not arrived and loop.time() < deadline:
         await asyncio.sleep(0)
+        arrived = await name_arrived()
     assert arrived, "the task-model name suggestion never reached the card"
 
 
