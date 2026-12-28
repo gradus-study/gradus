@@ -9,7 +9,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.access.account import Unauthenticated
 from deeptutor.api.routers.settings import router
 
 pytestmark = pytest.mark.no_account
@@ -22,11 +21,6 @@ DEPLOYMENT = {
 }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=Unauthenticated,
-    reason="Reading the theme needs an account, so visitors get 401 and the page stays English.",
-)
 def test_sign_in_page_reads_its_language_before_anyone_signed_in(visitor, admin):
     response = visitor.get("/api/settings/ui", headers={"Accept-Language": "zh-CN"})
 
@@ -37,7 +31,7 @@ def test_sign_in_page_reads_its_language_before_anyone_signed_in(visitor, admin)
 def test_visitor_gets_the_browser_language_and_nothing_about_the_deployment(
     visitor, admin_settings, as_user
 ):
-    """The account around the request stands in for the one that a real visitor lacks, see above."""
+    """An administrator's saved interface cannot affect an anonymous request."""
     (admin_settings / "interface.json").write_text(json.dumps(DEPLOYMENT), encoding="utf-8")
 
     with as_user("boss", role="admin"):
@@ -45,9 +39,26 @@ def test_visitor_gets_the_browser_language_and_nothing_about_the_deployment(
 
     assert response.status_code == 200
     assert response.json() == {
-        "theme": "dark",
+        "theme": "system",
         "language": "zh",
         "response_language": "zh",
+        "authenticated": False,
+        "language_configured": False,
+    }
+
+
+def test_visitor_without_accept_language_gets_product_language_and_system_theme(
+    visitor, admin_settings
+):
+    (admin_settings / "interface.json").write_text(json.dumps(DEPLOYMENT), encoding="utf-8")
+
+    response = visitor.get("/api/settings/ui")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "theme": "system",
+        "language": "en",
+        "response_language": "en",
         "authenticated": False,
         "language_configured": False,
     }

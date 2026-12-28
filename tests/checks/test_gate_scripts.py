@@ -3,16 +3,12 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import zipfile
 
 import pytest
-
-from scripts import build_modules, check_module_install, install_validation
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,107 +105,6 @@ def test_architecture_rejects_a_layer_cycle(tmp_path: Path) -> None:
     assert "architecture layers form a dependency cycle" in result.stderr
 
 
-def test_module_install_cli_rejects_a_wheelhouse_without_the_core_wheel(
-    tmp_path: Path,
-) -> None:
-    result = run_script("check_module_install.py", "--wheelhouse", str(tmp_path))
-
-    assert result.returncode != 0
-    assert "Wheelhouse must contain exactly one core version" in result.stderr
-
-
-def test_module_install_accepts_one_core_wheel(
-    tmp_path: Path,
-) -> None:
-    wheelhouse = tmp_path / "wheels"
-    wheelhouse.mkdir()
-    core = wheelhouse / "deeptutor-1.2.3-py3-none-any.whl"
-    core.write_bytes(b"fixture")
-    assert check_module_install.find_core_wheel(wheelhouse) == core
-
-
-def test_module_install_rejects_multiple_core_wheels(tmp_path: Path) -> None:
-    wheelhouse = tmp_path / "wheels"
-    wheelhouse.mkdir()
-    (wheelhouse / "deeptutor-1.2.3-py3-none-any.whl").write_bytes(b"fixture")
-    (wheelhouse / "deeptutor-1.2.4-py3-none-any.whl").write_bytes(b"fixture")
-    with pytest.raises(ValueError, match="exactly one core version"):
-        check_module_install.find_core_wheel(wheelhouse)
-
-
-def test_module_install_rejects_changed_data_but_ignores_module_registry(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    data = home / "state.json"
-    registry = home / "modules.json"
-    data.write_text('{"state":"before"}', encoding="utf-8")
-    registry.write_text('{"research":true}', encoding="utf-8")
-    before = check_module_install.data_snapshot(home)
-    assert set(before) == {Path("state.json")}
-    registry.write_text('{"research":false}', encoding="utf-8")
-    after_registry_change = check_module_install.data_snapshot(home)
-    assert after_registry_change == before
-    check_module_install.ensure_data_preserved("research", before, after_registry_change)
-
-    data.write_text('{"state":"after"}', encoding="utf-8")
-    after_data_change = check_module_install.data_snapshot(home)
-    with pytest.raises(RuntimeError, match="Removing research changed application data"):
-        check_module_install.ensure_data_preserved("research", before, after_data_change)
-
-
-def test_build_modules_plan_reports_ownership_and_dependencies() -> None:
-    result = run_script("build_modules.py", "--plan", "--module", "research")
-
-    assert result.returncode == 0
-    plan = json.loads(result.stdout)
-    assert plan["distribution"] == "deeptutor-research"
-    assert "deeptutor/agents/research/capability.py" in plan["files"]
-    assert "deeptutor/agents/chat/capability.py" not in plan["files"]
-    assert len(plan["requirements"]) == 1
-    assert plan["requirements"][0].startswith("deeptutor==")
-
-
-def test_build_modules_plan_keeps_own_and_module_requirements() -> None:
-    manifest = json.loads(
-        (ROOT / "deeptutor/modules/manifests/mastery.json").read_text(encoding="utf-8")
-    )
-    assert manifest["requirements"] and manifest["requires"] == ["knowledge"]
-
-    result = run_script("build_modules.py", "--plan", "--module", "mastery")
-
-    assert result.returncode == 0
-    requirements = json.loads(result.stdout)["requirements"]
-    assert requirements[: len(manifest["requirements"])] == manifest["requirements"]
-    assert [item.split("==")[0] for item in requirements[len(manifest["requirements"]) :]] == [
-        "deeptutor",
-        "deeptutor-knowledge",
-    ]
-
-
-def test_build_modules_plan_rejects_an_unknown_module() -> None:
-    result = run_script("build_modules.py", "--plan", "--module", "does-not-exist")
-
-    assert result.returncode != 0
-    assert "Unknown module: does-not-exist" in result.stderr
-
-
-def make_wheel(path: Path, *names: str) -> Path:
-    with zipfile.ZipFile(path, "w") as archive:
-        for name in names:
-            archive.writestr(name, "")
-    return path
-
-
-def test_two_wheels_may_not_install_the_same_file(tmp_path: Path) -> None:
-    core = make_wheel(tmp_path / "core.whl", "deeptutor/a.py", "core.dist-info/RECORD")
-    other = make_wheel(tmp_path / "other.whl", "deeptutor/b.py", "core.dist-info/RECORD")
-    build_modules.ensure_no_overlap([core, other])
-
-    clash = make_wheel(tmp_path / "clash.whl", "deeptutor/a.py")
-    with pytest.raises(RuntimeError, match="deeptutor/a.py in core.whl and clash.whl"):
-        build_modules.ensure_no_overlap([core, other, clash])
-
-
 def test_export_contracts_check_accepts_a_copy_of_current_contracts(tmp_path: Path) -> None:
     target = tmp_path / "contracts"
     shutil.copytree(ROOT / "contracts", target)
@@ -278,24 +173,3 @@ def test_export_contracts_never_writes_to_another_directory(tmp_path: Path) -> N
 
     assert result.returncode != 0
     assert [path for path in target.rglob("*") if path.is_file()] == [unrelated]
-
-
-def test_minimal_install_run_checks_the_installed_capabilities() -> None:
-    result = run_script(
-        "check_minimal_install.py", "--source-core", "--capability", "deep_research"
-    )
-
-    assert result.returncode != 0
-    assert "Installed capability contracts missing: deep_research" in result.stderr
-
-
-def test_minimal_install_rejects_an_unexpected_capability_contract() -> None:
-    with pytest.raises(RuntimeError, match="unexpected capability contracts"):
-        install_validation.validate_capability_contracts(
-            {"chat", "deep_research"}, "chat", full=False
-        )
-
-
-def test_minimal_install_rejects_a_missing_capability_contract() -> None:
-    with pytest.raises(RuntimeError, match="deep_research"):
-        install_validation.validate_capability_contracts({"chat"}, "deep_research", full=True)

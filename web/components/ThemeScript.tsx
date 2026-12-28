@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { SIGNED_OUT_PATH_PREFIX } from "@/lib/theme";
 import {
   DEFAULT_UI_LAYOUT,
   UI_LAYOUTS,
@@ -27,12 +28,17 @@ export default function ThemeScript() {
   const themeScript = `
     (function() {
       var html = document.documentElement;
+      function isSignedOutPage() {
+        var path = window.location.pathname;
+        return path === '${SIGNED_OUT_PATH_PREFIX}' || path.indexOf('${SIGNED_OUT_PATH_PREFIX}/') === 0;
+      }
+      var signedOutPage = isSignedOutPage();
       // Skin axis first (see lib/theme-skins.ts): it decides how the palette
       // below maps onto classes. A missing or unknown value gets the default.
       var skin = '${DEFAULT_SKIN}';
       try {
         var storedSkin = localStorage.getItem('${SKIN_STORAGE_KEY}');
-        if (${JSON.stringify(SKINS)}.indexOf(storedSkin) >= 0) skin = storedSkin;
+        if (!signedOutPage && ${JSON.stringify(SKINS)}.indexOf(storedSkin) >= 0) skin = storedSkin;
       } catch (e) {
         /* localStorage may be disabled */
       }
@@ -43,7 +49,9 @@ export default function ThemeScript() {
       // load only, never freezing it into localStorage.
       var theme;
       try {
-        if (skin !== 'deeptutor') {
+        if (signedOutPage) {
+          theme = null;
+        } else if (skin !== 'deeptutor') {
           var mode = localStorage.getItem(skin === 'radix' ? '${RADIX_APPEARANCE_STORAGE_KEY}' : '${CLARITY_APPEARANCE_STORAGE_KEY}');
           theme = mode === 'light' ? 'snow' : mode === 'dark' ? 'dark' : null;
         } else {
@@ -68,6 +76,18 @@ export default function ThemeScript() {
         html.classList.add('dark', 'theme-glass');
       } else if (theme === 'snow') {
         html.classList.add('theme-snow');
+      }
+      if (signedOutPage) {
+        try {
+          var systemMedia = window.matchMedia('(prefers-color-scheme: dark)');
+          systemMedia.addEventListener('change', function(event) {
+            if (!isSignedOutPage()) return;
+            html.classList.remove('dark', 'theme-glass', 'theme-snow');
+            if (event.matches) html.classList.add('dark');
+          });
+        } catch (e) {
+          /* matchMedia may be unavailable */
+        }
       }
       // UI layout tokens (see lib/ui-layout.ts) must also paint before React.
       try {

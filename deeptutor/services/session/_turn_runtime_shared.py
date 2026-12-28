@@ -523,7 +523,6 @@ def _request_snapshot_metadata(
     attachments: list[dict[str, Any]],
     history_references: list[Any],
     question_notebook_references: list[Any],
-    book_references: list[Any],
     persona: str,
     llm_selection: dict[str, str] | None,
 ) -> dict[str, Any]:
@@ -540,7 +539,6 @@ def _request_snapshot_metadata(
         "config": dict(config),
         "historyReferences": list(history_references),
         "questionNotebookReferences": list(question_notebook_references),
-        "bookReferences": list(book_references),
         "skills": _string_list(payload.get("skills")),
         "mcp": _string_list(payload.get("mcp")),
         "persona": persona,
@@ -1105,6 +1103,7 @@ class _TurnExecution:
     coordination_task: asyncio.Task[None] | None = None
     preparation_task: asyncio.Task[Any] | None = None
     cleanup_task: asyncio.Task[None] | None = None
+    late_save_task: asyncio.Task[None] | None = None
     lease_heartbeat: LeaseHeartbeat | None = None
     turn_admitted: bool = False
     terminal_persisted: bool = False

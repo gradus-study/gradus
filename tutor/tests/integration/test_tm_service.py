@@ -48,6 +48,7 @@ class _CancelRetryServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         self.request_count = 0
         self.first_seen = threading.Event()
+        self.release_first = threading.Event()
         self._lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _CancelRetryHandler)
 
@@ -64,6 +65,7 @@ class _CancelRetryHandler(BaseHTTPRequestHandler):
         self.rfile.read(length)
         count = self.server.record_request()
         if count == 1:
+            self.server.release_first.wait()
             self.send_response(503)
             self.end_headers()
             return
@@ -180,7 +182,7 @@ class TmServiceTests(unittest.TestCase):
         if deeptutor is not None:
             metadata["deeptutor"] = deeptutor
         return {
-            "schema_version": "tm.turn_request.v6",
+            "schema_version": "tm.turn_request.v7",
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
@@ -654,7 +656,7 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(*, session_id: str = "session-1", turn_id: str = "turn-1") -> dict[str, Any]:
         return {
-            "schema_version": "tm.turn_request.v6",
+            "schema_version": "tm.turn_request.v7",
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
@@ -882,6 +884,7 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
         from tm.infra.judge import JevClient
 
         instances = []
+        judge_done = threading.Event()
         server = _CancelRetryServer()
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
@@ -905,31 +908,45 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                     )
 
                 async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
+                    def score():
+                        try:
+                            return self.judge.score(
+                                "state",
+                                {"q1": {"type": "noul", "instructions": "test"}},
+                                1.0,
+                                self.cancel_event,
+                            )
+                        finally:
+                            # Cancelling to_thread does not stop its synchronous worker.
+                            judge_done.set()
+
                     yield "started"
                     try:
-                        result = await asyncio.to_thread(
-                            self.judge.score,
-                            "state",
-                            {"q1": {"type": "noul", "instructions": "test"}},
-                            1.0,
-                            self.cancel_event,
-                        )
+                        result = await asyncio.to_thread(score)
                     finally:
                         self.done.set()
                     yield json.dumps(result) if result else "none"
 
             client, owner = self._http_client(JudgePipe)
-            with self._stream_request(client, owner) as response:
-                first = json.loads(next(response.iter_lines()))
-                self.assertEqual(first["data"]["content"], "started")
-            self.assertTrue(await asyncio.to_thread(server.first_seen.wait, 2))
-            self.assertEqual(server.request_count, 1)
-            self.assertTrue(instances[0].done.wait(2))
-            self.assertEqual(server.request_count, 1)
+            # Keep the portal alive while the cancelled pipe's worker finishes.
+            with client:
+                try:
+                    with self._stream_request(client, owner) as response:
+                        first = json.loads(next(response.iter_lines()))
+                        self.assertEqual(first["data"]["content"], "started")
+                        await asyncio.to_thread(server.first_seen.wait)
+                        self.assertEqual(server.request_count, 1)
+                    self.assertTrue(instances[0].cancel_event.is_set())
+                finally:
+                    server.release_first.set()
+                await asyncio.to_thread(judge_done.wait)
+                await asyncio.to_thread(instances[0].done.wait)
+                self.assertEqual(server.request_count, 1)
         finally:
+            server.release_first.set()
             server.shutdown()
             server.server_close()
-            server_thread.join(timeout=2)
+            server_thread.join()
 
 
 if __name__ == "__main__":

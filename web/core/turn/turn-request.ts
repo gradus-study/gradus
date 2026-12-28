@@ -120,7 +120,6 @@ function settingsOf(
     resources: (replayed ? replayed.resourceSelection : session.resourceSelection) ??
       emptyResourceSelection(),
     createTarget: (replayed ? replayed.createTarget : session.createTarget) ?? null,
-    bookReferences: replayed ? replayed.bookReferences : options.bookReferences,
     config: replayed ? replayed.config : message.config,
     historyReferences: replayed ? replayed.historyReferences : message.historyReferences,
     questionNotebookReferences: replayed
@@ -140,11 +139,12 @@ function snapshotOf(
   const edited = options.editedMessageId !== undefined
     ? { editedSubmissionId: options.editedSubmissionId } : {};
   if (options.requestSnapshotOverride) {
-    return {
-      ...options.requestSnapshotOverride, ...(files ? { attachments: files } : {}), ...edited,
-    };
+    // Book references survive only in messages stored before they were retired; a new turn
+    // does not send them, so its snapshot does not carry them either.
+    const { bookReferences: _retired, ...replayed } = options.requestSnapshotOverride;
+    return { ...replayed, ...(files ? { attachments: files } : {}), ...edited };
   }
-  const { historyReferences, questionNotebookReferences, bookReferences } = settings;
+  const { historyReferences, questionNotebookReferences } = settings;
   // The bubble names who the message was handed to, as the one the server stores will.
   const config = session.answerBy && settings.config?.answer_by === undefined
     ? { ...settings.config, answer_by: session.answerBy }
@@ -163,7 +163,6 @@ function snapshotOf(
     ...(historyReferences?.length ? { historyReferences: [...historyReferences] } : {}),
     ...(questionNotebookReferences?.length
       ? { questionNotebookReferences: [...questionNotebookReferences] } : {}),
-    ...(bookReferences?.length ? { bookReferences } : {}),
     ...(settings.masteryPathId ? { masteryPathId: settings.masteryPathId } : {}),
     ...(settings.masterySessionMode ? { masterySessionMode: settings.masterySessionMode } : {}),
     ...(options.masteryAnswer ? { masteryAnswer: options.masteryAnswer } : {}),
@@ -247,7 +246,6 @@ export function composeTurnRequest({
     language: settings.language,
     historyReferences: settings.historyReferences,
     questionNotebookReferences: settings.questionNotebookReferences,
-    bookReferences: settings.bookReferences,
     masteryPathId: settings.masteryPathId || null,
     masterySessionMode: settings.masterySessionMode || null,
     createTarget: settings.createTarget,

@@ -43,12 +43,10 @@ def resolve_mastery_path_id(context: UnifiedContext) -> str:
 
     Prefers an explicit ``mastery_path_id`` set by the frontend (so the tutor
     and the build wizard / dashboard agree on one storage key), then the
-    session id for an ad-hoc path built inside a chat. A book reference no
-    longer selects a path.
+    session id for an ad-hoc path built inside a chat.
     """
     binding = resolve_mastery_path_binding(
         configured_path_id=str(context.metadata.get("mastery_path_id") or ""),
-        book_references=(context.metadata or {}).get("book_references", []),
         session_id=str(context.session_id or ""),
     )
     return binding.path_id
@@ -84,7 +82,6 @@ class MasteryPathCapability(TurnCapability):
     async def _run(self, context: UnifiedContext, stream: StreamBusProtocol) -> None:
         binding = resolve_mastery_path_binding(
             configured_path_id=str(context.metadata.get("mastery_path_id") or ""),
-            book_references=(context.metadata or {}).get("book_references", []),
             session_id=str(context.session_id or ""),
         )
         context.metadata["mastery_mode"] = True

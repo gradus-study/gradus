@@ -1,30 +1,12 @@
 # Modified by the Gradus project, 2026.
-"""Owner-bound LLM profiles an ordinary user signed in for themselves.
+"""Owner-bound LLM profiles an ordinary user keeps in their own catalog.
 
-An owner-bound profile — an OpenAI Codex OAuth login, today — authenticates
-one *person's* subscription rather than a billable team key, so it is never
-lent to another account through grants (see
-:func:`~deeptutor.multi_user.model_access.is_owner_bound`). Before this
-module that left ordinary users with no path to Codex at all: they could
-not be granted the administrator's profile (correctly withheld) and could
-not sign in for themselves either, because the OAuth endpoints were
-admin-only (#781).
-
-The rule that makes per-user sign-in safe is *where the profile lives*: an
-ordinary user's Codex profile is written to that user's OWN catalog
-(``data/users/<uid>/settings/model_catalog.json``), never into the shared
-admin catalog. Nothing an ordinary user does can therefore appear in the
-administrator's model list, in another user's options, or in the grant
-editor. The profile is merged into the catalog the runtime resolves against
-per request instead — which is safe because a managed Codex profile carries
-no secret at all (``api_key`` is empty; the token is read from the owner's
-credential store at call time by
-:class:`~deeptutor.services.llm.provider_core.openai_codex_provider.OpenAICodexProvider`).
-
-Ownership resolution is shared with the credential store via
-:func:`~deeptutor.multi_user.paths.get_owner_path_service`, so a profile and
-the token that authorizes it can never be resolved to different accounts —
-and a partner turn keeps inheriting the login of the human who owns it.
+An owner-bound profile authenticates one *person's* subscription rather than
+a billable team key, so it is never lent to another account through grants
+(see :func:`~deeptutor.multi_user.model_access.is_owner_bound`). It lives in
+that user's OWN catalog (``data/users/<uid>/settings/model_catalog.json``),
+never in the shared admin catalog, and is merged into the catalog the runtime
+resolves against per request.
 """
 
 from __future__ import annotations
@@ -34,17 +16,6 @@ from typing import Any
 from deeptutor.services.config.model_catalog import ModelCatalogService
 
 from .paths import get_owner_path_service
-
-_CODEX_MANAGED_BY = "openai_codex_oauth"
-
-
-def _codex_profile_is_current(profile: dict[str, Any]) -> bool:
-    try:
-        from deeptutor.services.codex_auth import get_codex_oauth_service
-
-        return get_codex_oauth_service().profile_matches_current_account(profile)
-    except Exception:
-        return False
 
 
 def owner_catalog_service() -> ModelCatalogService:
@@ -75,7 +46,7 @@ def _personal_catalog_profiles() -> list[dict[str, Any]]:
         return []
     service = owner_catalog_service()
     # Checked rather than loaded blind: ``load()`` writes a default catalog
-    # when the file is absent, and a user who never touched Codex should not
+    # when the file is absent, and a user without personal profiles should not
     # get a settings file created on every options request.
     if not service.path.exists():
         return []
@@ -85,7 +56,6 @@ def _personal_catalog_profiles() -> list[dict[str, Any]]:
         for profile in profiles
         if isinstance(profile, dict)
         and is_owner_bound(profile)
-        and (profile.get("managed_by") != _CODEX_MANAGED_BY or _codex_profile_is_current(profile))
     ]
 
 
@@ -115,7 +85,6 @@ def personal_llm_rows(*, profiles: list[dict[str, Any]] | None = None) -> list[d
                     "model": model.get("model") or "",
                     "provider": profile.get("binding") or "",
                     "reasoning_effort": model.get("reasoning_effort"),
-                    "supported_reasoning_efforts": model.get("codex_supported_reasoning_levels"),
                     **{
                         f"declared_{key}": value
                         for key, value in (model.get("capabilities") or {}).items()
@@ -137,11 +106,8 @@ def merge_personal_llm_profiles(catalog: dict[str, Any]) -> dict[str, Any]:
     the input untouched when there is nothing to add, and never mutates it.
 
     A personal profile *replaces* a shared one of the same id rather than
-    being skipped. Managed profile ids are per-provider constants, so an
-    administrator who also signed in to Codex holds a profile under the same
-    id — and that one lists the administrator's models, which the user's plan
-    may not include. The owner's own profile is the authority inside their
-    own scope; the token is resolved per owner regardless.
+    being skipped: the owner's own profile is the authority inside their own
+    scope.
     """
     personal = _personal_catalog_profiles()
     if not personal:

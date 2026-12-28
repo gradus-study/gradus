@@ -4,11 +4,86 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
+import json
+from pathlib import Path
 
 from .account import Principal, current_principal, registered_users
 from .casdoor_grants import RuntimeGrantWriter, _save_lock, _subject
 from .casdoor_translation import Permission, encode
 from .entry import Action, Resource, ResourceType, check
+
+
+class UnsafeLibraryDeletion(RuntimeError):
+    """A library deletion could not be checked safely against all registrations."""
+
+
+def registered_slash_library_for_deletion(name: str):
+    """Resolve an owned legacy slash name after checking its path and all parent registrations.
+
+    Returns:
+        The current manager and exact registered name, or None if the name is not owned.
+
+    Raises:
+        UnsafeLibraryDeletion: A path component is redirected or another catalog is unreadable.
+    """
+    from deeptutor.access.knowledge import current_kb_manager
+    from deeptutor.multi_user import paths
+    from deeptutor.services.file_io import shared_path_lock
+
+    manager = current_kb_manager()
+    try:
+        config = manager._load_config()
+        entries = config.get("knowledge_bases", {})
+        if not isinstance(entries, dict) or not isinstance(entries.get(name), dict):
+            return None
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise UnsafeLibraryDeletion from exc
+
+    root = Path(manager.base_dir).absolute()
+    real_root = root.resolve()
+    target = root / name
+    try:
+        if not target.resolve().is_relative_to(real_root):
+            return None
+        candidate = root
+        for component in name.split("/"):
+            if not component or component in {".", ".."}:
+                return None
+            candidate = candidate / component
+            if candidate.is_symlink():
+                raise UnsafeLibraryDeletion
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise UnsafeLibraryDeletion from exc
+
+    prefixes = {"/".join(name.split("/")[:index]) for index in range(1, len(name.split("/")))}
+    catalog_roots = [paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"]
+    try:
+        if paths.USERS_ROOT.is_dir():
+            catalog_roots.extend(
+                directory / "knowledge_bases"
+                for directory in paths.USERS_ROOT.iterdir()
+                if directory.is_dir() and not directory.is_symlink()
+            )
+    except OSError as exc:
+        raise UnsafeLibraryDeletion from exc
+
+    for catalog_root in catalog_roots:
+        catalog = catalog_root / "kb_config.json"
+        try:
+            if not catalog.is_file():
+                continue
+            with shared_path_lock(catalog):
+                stored = json.loads(catalog.read_text(encoding="utf-8"))
+            registered = stored.get("knowledge_bases", {}) if isinstance(stored, dict) else None
+            if not isinstance(registered, dict):
+                raise UnsafeLibraryDeletion
+        except UnsafeLibraryDeletion:
+            raise
+        except (OSError, ValueError, TypeError) as exc:
+            raise UnsafeLibraryDeletion from exc
+        if prefixes.intersection(registered):
+            raise UnsafeLibraryDeletion
+    return manager, name
 
 
 def _policy_resource(library_id: str, principal: Principal) -> str:
@@ -227,6 +302,30 @@ def deleting_library(kb_ref: str):
     resource, _ = _authorized(kb_ref)
     with library_lock(resource):
         resource, actor = _authorized(kb_ref)
+        yield lambda: _delete_library_access_locked(resource, actor)
+
+
+@contextmanager
+def deleting_registered_slash_library(manager, name: str):
+    """Lock and clear access for a slash name already verified in the caller's catalog."""
+    from deeptutor.access.knowledge import admin_kb_base_dir, current_kb_manager
+    from deeptutor.services.workspace.context import current_workspace_id
+    from deeptutor.services.workspace.knowledge import qualified_kb_id
+
+    actor = current_principal()
+    if manager is not current_kb_manager():
+        raise PermissionError("library is outside the current account")
+    manager.config = manager._load_config()
+    if not isinstance(manager.config.get("knowledge_bases", {}).get(name), dict):
+        raise PermissionError("library is outside the current account")
+    root = manager.base_dir.resolve()
+    if not (root / name).resolve().is_relative_to(root):
+        raise PermissionError("library is outside the current account")
+    if root == admin_kb_base_dir().resolve():
+        resource = "admin:kb:" + name
+    else:
+        resource = _policy_resource(qualified_kb_id(name, current_workspace_id()), actor)
+    with library_lock(resource):
         yield lambda: _delete_library_access_locked(resource, actor)
 
 

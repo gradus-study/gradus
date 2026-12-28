@@ -4,5 +4,5 @@ recursive-include deeptutor_web/.next *
 
 include build_metadata.py build_support.py setup.py
 recursive-include deeptutor *.py *.json *.jsonl *.yaml *.yml *.md *.ts *.tsx *.js *.mjs *.sh *.j2
-include scripts/build_modules.py scripts/check_minimal_install.py scripts/check_module_install.py scripts/install_validation.py scripts/sync_module_requirements.py
+include scripts/sync_module_requirements.py
 recursive-include packaging *.toml *.py

@@ -740,7 +740,7 @@ def _build_api_provider_presets() -> dict[str, ApiProviderPreset]:
         presets[spec.name] = {
             "name": spec.label,
             "base_url": spec.default_api_base,
-            "requires_key": not spec.is_oauth,
+            "requires_key": True,
             "models": [],
             "binding": spec.name,
         }

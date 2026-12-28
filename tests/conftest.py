@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,7 @@ import pytest
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
+from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 from tests.multi_user.conftest import (
     make_user as make_user,
 )
@@ -27,7 +29,6 @@ from tests.multi_user.conftest import (
 from tests.multi_user.conftest import (
     seed_user as seed_user,
 )
-from tests._support.ocr_incremental import reset_ocr_service as reset_ocr_service
 
 #: Operator overrides that runtime settings read from the process environment, the
 #: tm-service connection, and provider keys, whose presence turns on outside calls
@@ -145,6 +146,15 @@ def _fresh_jev_cooldowns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fake_upload_clock(monkeypatch):
+    from deeptutor.services.session import unsent_uploads
+
+    clock = SimpleNamespace(now=1_700_000_000.0)
+    monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: clock.now))
+    return clock
+
+
+@pytest.fixture(autouse=True)
 def service_account_context(request):
     """Service tests use a stored account; identity suites manage their own contexts."""
     relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
@@ -161,12 +171,10 @@ def service_account_context(request):
 def synthetic_casdoor(request, monkeypatch):
     """Service callers use the Casdoor boundary with synthetic policy and transport."""
     relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
-    if (
-        relative.parts[0] == "access"
-        or relative.name in {
-            "test_oidc.py", "test_account_reconciliation.py",
-        }
-    ):
+    if relative.parts[0] == "access" or relative.name in {
+        "test_oidc.py",
+        "test_account_reconciliation.py",
+    }:
         yield
         return
     from tests.casdoor_fake import install
@@ -241,38 +249,11 @@ def _guard_real_owner_secrets():
             pytest.fail(
                 "test wrote into the real per-account state tree "
                 f"{root}: {sorted(added)}. Redirect paths.SYSTEM_ROOT and "
-                "paths.ADMIN_WORKSPACE_ROOT (see "
-                "tests/services/codex_auth/test_credential_location.py)."
+                "paths.ADMIN_WORKSPACE_ROOT."
             )
 
 
 
-
-
-@pytest.fixture(autouse=True)
-def _isolate_codebuddy_login(monkeypatch):
-    """Hide the developer's real CodeBuddy session from every test.
-
-    The CodeBuddy provider reads the OAuth session the IDE plugin / CLI stores
-    outside the repo, so without this a developer who is signed in gets
-    different results than CI. Tests that exercise the signed-in path point the
-    override at a fixture file.
-    """
-    from deeptutor.services import codebuddy_credentials
-
-    monkeypatch.setenv(
-        "DEEPTUTOR_CODEBUDDY_AUTH_FILE", str(Path("/nonexistent/codebuddy-auth.info"))
-    )
-    monkeypatch.setattr(
-        codebuddy_credentials,
-        "_local_storage_dir",
-        lambda: Path("/nonexistent/codebuddy-local-storage"),
-    )
-    monkeypatch.delenv("CODEBUDDY_API_KEY", raising=False)
-    monkeypatch.delenv("CODEBUDDY_BASE_URL", raising=False)
-    monkeypatch.delenv("CODEBUDDY_INTERNET_ENVIRONMENT", raising=False)
-    monkeypatch.delenv("DEEPTUTOR_CODEBUDDY_BACKEND", raising=False)
-    yield
 
 
 # ---------------------------------------------------------------------------
