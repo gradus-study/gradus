@@ -168,6 +168,31 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     else if (!meta?.mastery_path_id && !aboutCourse) dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
   }
 
+  /** A stopped stream can differ from the saved answer when stopping and saving overlap, so the
+   *  page shows the stored one. A stop can also end as a failure, when the server shuts down
+   *  meanwhile; a failure the student did not ask for keeps what is on screen, to be retried.
+   *  Returns whether it reads it. */
+  function readStoppedAnswer(key: string, event: StreamEvent): boolean {
+    const meta = event.metadata as {
+      status?: string;
+      assistant_message_id?: number | string | null;
+    } | undefined;
+    const status = String(meta?.status || "completed");
+    const stopAsked = event.turn_id ? requests.stoppedTurns.delete(event.turn_id) : false;
+    if (status !== "cancelled" && !(stopAsked && status !== "completed")) return false;
+    const assistantMessageId = Number(meta?.assistant_message_id);
+    if (meta?.assistant_message_id == null || !Number.isFinite(assistantMessageId)) return false;
+    const sessionId = sessionOf(key)?.sessionId;
+    if (sessionId) {
+      reader.read(sessionId, {
+        revalidate: true,
+        transcriptOnly: true,
+        revealMessageId: assistantMessageId,
+      }).catch(() => {});
+    }
+    return true;
+  }
+
   function onDone(key: string, event: StreamEvent): void {
     const meta = event.metadata as {
       status?: string;
@@ -190,20 +215,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     // whole conversation for them would redraw all of it after every turn, so that is only for a
     // server that does not report them.
     const settled = settleSavedRows(key, event);
-    const assistantMessageId = Number(meta?.assistant_message_id);
-    // A stopped stream can differ from the saved answer when stopping and saving overlap.
-    if (status === "cancelled" &&
-        meta?.assistant_message_id != null && Number.isFinite(assistantMessageId)) {
-      const sessionId = sessionOf(key)?.sessionId;
-      if (sessionId) {
-        reader.read(sessionId, {
-          revalidate: true,
-          transcriptOnly: true,
-          revealMessageId: assistantMessageId,
-        }).catch(() => {});
-      }
-      return;
-    }
+    if (readStoppedAnswer(key, event)) return;
     if (settled || status !== "completed") return;
     const sessionId = sessionOf(key)?.sessionId;
     // Failing to is no harm: what is on screen stays usable.

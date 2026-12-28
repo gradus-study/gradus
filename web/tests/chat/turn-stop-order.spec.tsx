@@ -118,6 +118,31 @@ it("uses the saved assistant message after a stopped turn is reconciled", async 
   });
 });
 
+it("uses the saved assistant message when a stop ends as a failure before it is confirmed", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  server.session = {
+    id: "s1", session_id: "s1", status: "failed", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+    ],
+  };
+
+  await step(() => void chat.cancelStreamingTurn());
+  // The server shut down while stopping: the turn ends as failed, with what it stored.
+  await step(() => first.receive(event("t1", "done", {
+    status: "failed", user_message_id: 1, assistant_message_id: 2,
+  })));
+  await confirmStop(first);
+  await pass(0);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({
+    id: 2, content: "Stored answer",
+  });
+});
+
 it("reconciles an assistant message saved after the stopped turn ended", async () => {
   await open();
   await send("One");
