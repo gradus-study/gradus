@@ -87,6 +87,10 @@ def test_done_text_differing_from_deltas_wins():
     assert err is None and text == "x\\\\) y!"
 
 
+def test_matching_done_text_keeps_the_text():
+    assert _call(_stream('"\\\\\\\\(x\\\\\\\\) y"')) == ("\\\\(x\\\\) y", None)
+
+
 # ── logging never changes or aborts the turn ──────────────────
 
 class _Unprintable:
@@ -119,6 +123,12 @@ def test_gateway_stream_with_a_lone_surrogate_keeps_its_text():
                            '{"type":"response.output_text.done","text":"ab\\ud800c"}')
     text, err = _call(gateway)
     assert err is None and text == "ab\ud800c"
+
+
+def test_done_text_extending_the_deltas_wins():
+    gateway = _sse_gateway('{"type":"response.output_text.delta","delta":"ab"}',
+                           '{"type":"response.output_text.done","text":"abc"}')
+    assert _call(gateway) == ("abc", None)
 
 
 def test_later_done_snapshot_replacing_an_earlier_done_wins():
