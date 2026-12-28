@@ -55,6 +55,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import importlib
+from itertools import count
 import json
 from pathlib import Path
 import re
@@ -68,6 +69,10 @@ import httpx
 import pytest
 
 from tests.uploads import as_sent
+
+# Each send is a new submission, as a browser would make; an edit or a repeat of the same
+# text must not reuse an earlier id, and the field is capped at 100 characters.
+_SUBMISSION_IDS = count(1)
 
 DT_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = DT_ROOT / "deeptutor" / "modules" / "manifests" / "mastery.json"
@@ -356,7 +361,7 @@ class TurnDriver:
             "knowledge_bases": ["kb-a"],
             "tools": [],
             "attachments": [],
-            "client_submission_id": f"sub-{session_id or 'new'}-{content}",
+            "client_submission_id": f"sub-{next(_SUBMISSION_IDS)}",
             "mastery_session_mode": "study",
         }
         data.update(extra)

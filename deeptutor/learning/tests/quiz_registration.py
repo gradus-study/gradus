@@ -10,6 +10,7 @@ This is not product code and must not be imported from ``deeptutor`` itself.
 from __future__ import annotations
 
 import asyncio
+from itertools import count
 import random
 from typing import Any
 
@@ -21,6 +22,10 @@ from deeptutor.learning.models import PendingQuestion
 from deeptutor.learning.policy import find_knowledge_point
 from deeptutor.learning.semantic_assessment import AssessmentUnavailable
 from deeptutor.learning.service import MasteryInteractionError
+
+# Each registration gets a new id, as the uuid4 the production tool uses would; a fixed id
+# would collide with an earlier interaction for the same objective.
+_QUESTION_IDS = count(1)
 
 
 async def _build_leaf(kwargs: dict[str, Any], progress: Any, rng: random.Random):
@@ -44,7 +49,7 @@ async def _build_leaf(kwargs: dict[str, Any], progress: Any, rng: random.Random)
     if kp is None:
         return ToolResult(content=f"Unknown objective {kp_id!r}.", success=False)
     return PendingQuestion(
-        question_id=f"question-{kp_id}-{module_id}",
+        question_id=f"question-{next(_QUESTION_IDS)}",
         knowledge_point_id=kp_id,
         module_id=module_id,
         prompt=question,
@@ -83,7 +88,7 @@ async def register_quiz(**kwargs: Any) -> ToolResult:
                 return leaf
             leaves.append(leaf)
         pending = PendingQuestion(
-            question_id="question-group",
+            question_id=f"question-group-{next(_QUESTION_IDS)}",
             knowledge_point_id=leaves[0].knowledge_point_id,
             module_id=leaves[0].module_id,
             prompt=str(kwargs.get("question") or ""),
