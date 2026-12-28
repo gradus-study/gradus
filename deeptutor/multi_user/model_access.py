@@ -29,32 +29,6 @@ from deeptutor.access.models import (
 from deeptutor.access.models import (
     redacted_model_access as redacted_model_access,
 )
-from deeptutor.services.config.model_catalog import ModelCatalogService
-
-from .paths import get_admin_path_service
-
-
-def admin_catalog_service() -> ModelCatalogService:
-    return ModelCatalogService(path=get_admin_path_service().get_settings_file("model_catalog"))
-
-
-def admin_catalog() -> dict[str, Any]:
-    return admin_catalog_service().load()
-
-
-def _profile_by_id(catalog: dict[str, Any], service: str, profile_id: str) -> dict[str, Any] | None:
-    for profile in catalog.get("services", {}).get(service, {}).get("profiles", []) or []:
-        if str(profile.get("id") or "") == profile_id:
-            return profile
-    return None
-
-
-def _model_by_id(profile: dict[str, Any], model_id: str) -> dict[str, Any] | None:
-    for model in profile.get("models", []) or []:
-        if str(model.get("id") or "") == model_id:
-            return model
-    return None
-
 
 #: Bindings whose credential is one person's own subscription login rather than
 #: a billable team key. Codex stamps ``owner_bound`` onto the managed profile it

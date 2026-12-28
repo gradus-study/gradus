@@ -151,11 +151,6 @@ async def acurrent_kb_manager() -> KnowledgeBaseManager:
     """Await :func:`current_kb_manager` without a synchronous check on the event loop."""
 
 
-@_awaitable(account_kb_manager)
-async def aaccount_kb_manager() -> KnowledgeBaseManager:
-    """Await :func:`account_kb_manager` without a synchronous check on the event loop."""
-
-
 def single_access_decision() -> AbstractContextManager[None]:
     """Resolve storage scope and library as one decision, without repeated remote questions.
 
