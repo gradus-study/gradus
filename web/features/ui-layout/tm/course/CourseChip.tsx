@@ -1,11 +1,12 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 "use client";
 
-import { useId, useLayoutEffect, useState } from "react";
-import { Check, ChevronDown, Loader2 } from "lucide-react";
+import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { BookMarked, Check, ChevronDown, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { isCourseApiError, putCourseBinding, unbindCourse, type Course } from "@/lib/course-api";
+import Tooltip from "@/shared/ui/Tooltip";
 import { bindingModeFor } from "@/lib/course-binding";
 
 import { useTmMenu } from "../composer/useTmMenu";
@@ -14,6 +15,20 @@ import { chipCourse, courseChoices, useCourseChip } from "./course-choices";
 /** Upper bound for the menu's width; the viewport margin keeps it on screen. */
 const MENU_WIDTH = 260;
 const MENU_MARGIN = 16;
+const SMALL_SCREEN_QUERY = "(max-width: 639.98px)";
+
+function useBelowSm(): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === "undefined" || !window.matchMedia) return () => {};
+      const query = window.matchMedia(SMALL_SCREEN_QUERY);
+      query.addEventListener("change", onStoreChange);
+      return () => query.removeEventListener("change", onStoreChange);
+    },
+    () => typeof window !== "undefined" && window.matchMedia(SMALL_SCREEN_QUERY).matches,
+    () => false,
+  );
+}
 
 export interface CourseChipProps {
   /** The conversation on the server (the route's); null before its first message. */
@@ -59,6 +74,7 @@ export function CourseChip({
   onRemoved,
 }: CourseChipProps) {
   const { t } = useTranslation();
+  const belowSm = useBelowSm();
   const { courses, view, loaded, refresh } = useCourseChip(true, sessionId, refreshKey);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -154,37 +170,46 @@ export function CourseChip({
   const label = current ? current.canonical_name : t("shell.course.choose");
   // A conversation in an archived course still continues; the chip says the course is archived.
   const archived = current?.status === "archived";
+  const accessibleLabel = current
+    ? archived
+      ? t("shell.course.chipLabelArchived", { name: current.canonical_name })
+      : t("shell.course.chipLabel", { name: current.canonical_name })
+    : t("shell.course.choose");
+
+  const trigger = (
+    <button
+      type="button"
+      className="tm-course-chip"
+      data-course-entry
+      data-empty={current ? undefined : ""}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={open ? menuId : undefined}
+      aria-label={accessibleLabel}
+      disabled={disabled}
+      onClick={() => {
+        setError(null);
+        setOpen((value) => !value);
+      }}
+    >
+      {belowSm ? <BookMarked size={14} strokeWidth={1.8} aria-hidden /> : null}
+      {!belowSm ? <span className="tm-course-chip-name">{label}</span> : null}
+      {!belowSm && archived ? (
+        <span className="tm-course-chip-state" aria-hidden>
+          {t("shell.archived")}
+        </span>
+      ) : null}
+      {!belowSm ? <ChevronDown size={14} strokeWidth={1.8} aria-hidden /> : null}
+    </button>
+  );
 
   return (
     <div ref={rootRef} className="tm-course-chip-root">
-      <button
-        type="button"
-        className="tm-course-chip"
-        data-empty={current ? undefined : ""}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-label={
-          current
-            ? archived
-              ? t("shell.course.chipLabelArchived", { name: current.canonical_name })
-              : t("shell.course.chipLabel", { name: current.canonical_name })
-            : t("shell.course.choose")
-        }
-        disabled={disabled}
-        onClick={() => {
-          setError(null);
-          setOpen((value) => !value);
-        }}
-      >
-        <span className="tm-course-chip-name">{label}</span>
-        {archived ? (
-          <span className="tm-course-chip-state" aria-hidden>
-            {t("shell.archived")}
-          </span>
-        ) : null}
-        <ChevronDown size={14} strokeWidth={1.8} aria-hidden />
-      </button>
+      {belowSm ? (
+        <Tooltip label={accessibleLabel} side="bottom">
+          {trigger}
+        </Tooltip>
+      ) : trigger}
       {open && (
         <div
           className="dt-popover tm-course-menu"

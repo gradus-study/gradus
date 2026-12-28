@@ -82,6 +82,12 @@ test("an account with courses keeps the chat title readable and its four actions
     await expect(shown).toBeVisible();
     await expect(async () => {
       const titleBox = (await shown.boundingBox())!;
+      const picker = main(page).locator("[data-course-entry]");
+      await expect(picker).toBeVisible();
+      const pickerBox = (await picker.boundingBox())!;
+      const firstAction = main(page).getByRole("button", { name: headerActions[0], exact: true });
+      const firstActionBox = (await firstAction.boundingBox())!;
+      expect(pickerBox.x + pickerBox.width, `course picker and actions at ${width}px`).toBeLessThanOrEqual(firstActionBox.x);
       for (const name of headerActions) {
         const action = main(page).getByRole("button", { name, exact: true });
         await expect(action).toBeInViewport({ ratio: 1 });
@@ -91,10 +97,10 @@ test("an account with courses keeps the chat title readable and its four actions
           expect(Math.abs(titleBox.y - actionBox.y), `${name} stays on the title row at ${width}px`).toBeLessThanOrEqual(1);
         }
       }
-      if (width === 390) {
+      if (width <= 390) {
         const titleText = shown.locator("span.truncate");
         const textBox = (await titleText.boundingBox())!;
-        expect(textBox.width, "the title keeps room for several characters at 390px").toBeGreaterThanOrEqual(48);
+        expect(textBox.width, `the title keeps room for several characters at ${width}px`).toBeGreaterThanOrEqual(48);
       }
     }).toPass({ timeout: 5_000 });
   }

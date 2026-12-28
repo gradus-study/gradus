@@ -593,7 +593,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 @media (max-width: 1099px) { .dt-bar-tab > svg { display: none; } }
 .dt-page-bar-meta { display: flex; min-width: 0; align-items: center; gap: 6px; margin-left: 6px; }
 .dt-page-bar-meta:empty, .dt-page-bar-actions:empty { display: none; }
-.dt-page-bar-actions { display: flex; min-width: 0; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 2px; margin-left: auto; }
+.dt-page-bar-actions { display: flex; flex-shrink: 0; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 2px; margin-left: auto; }
 .dt-page-bar-actions > * { max-width: 100%; }
 /* Whatever a page hands up reads as one toolbar: the same 30px row as the
    crumbs, no borders or shadows, muted text that fills on hover. The page's
