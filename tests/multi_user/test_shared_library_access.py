@@ -22,14 +22,15 @@ from tests.rag_fixtures import seed_ready_library_search_version
 
 def make_kb(root: Path, name: str) -> Path:
     """A locally indexed KB with a current published LibrarySearch index."""
+    from deeptutor.knowledge import KnowledgeBaseManager
+    from tests._support.libraries import create_library
+
     kb = root / name
+    manager = KnowledgeBaseManager(base_dir=root)
+    create_library(manager, name)
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4\n")
     seed_ready_library_search_version(kb)
-    from deeptutor.knowledge import KnowledgeBaseManager
-
-    manager = KnowledgeBaseManager(base_dir=root)
-    manager.register_knowledge_base(name)
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
     return kb
@@ -100,16 +101,14 @@ def test_grants_stay_additive_and_still_cover_internal_libraries(as_user, seed_u
         assert "admin:kb:agent-x" not in visible_ids()
 
 
-def test_subagent_and_connected_admin_libraries_are_not_shared(as_user, seed_user) -> None:
+def test_subagent_and_connected_admin_libraries_are_not_shared(as_user, seed_user, tmp_path) -> None:
     accounts = seed_accounts(seed_user)
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
     manager = admin_kb_manager()
     manager.register_subagent_connection("agent-private", "codex")
-    manager.register_connected_entry("vault", {"type": "obsidian", "vault_path": "/unused"})
-    manager.register_connected_entry(
-        "remote", {"type": "lightrag_server", "server_url": "http://127.0.0.1:9"}
-    )
+    manager.register_obsidian_vault("vault", str(tmp_path))
+    manager.register_lightrag_server_kb("remote", "http://127.0.0.1:9")
     with as_user(accounts["alice"]["id"], username="alice"):
         ids = visible_ids()
         for name in ("admin:kb:agent-private", "admin:kb:vault", "admin:kb:remote"):

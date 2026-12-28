@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 from urllib.parse import unquote
 
 from .casdoor_client import Denied
 from .casdoor_translation import encode
 from .entry import Action, Resource, ResourceType
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -369,7 +372,12 @@ def knowledge_scope_candidates(principal, administrative=False):
     shared_root = contained(
         paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
     )
-    return root, tuple(sorted(KnowledgeBaseManager.metadata_candidates(shared_root)))
+    try:
+        shared = KnowledgeBaseManager.metadata_candidates(shared_root)
+    except (OSError, ValueError) as exc:
+        logger.warning("Shared knowledge catalog is unavailable: %s", type(exc).__name__)
+        return root, ()
+    return root, tuple(sorted(shared))
 
 
 def model_rows(principal, administrative=False):
