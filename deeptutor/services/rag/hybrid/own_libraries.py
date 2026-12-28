@@ -21,8 +21,7 @@ from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and
 from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
-from .other_language import other_language_test, with_other_language
-from .ranking import reciprocal_rank_fusion
+from .other_language import other_language_test
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +165,8 @@ class OwnLibraries:
         translated: bool,
         timeout: float,
         textbook: asyncio.Future[Any] | None = None,
+        exclude_chunk_ids: Sequence[str] = (),
+        exclude_content_hashes: Sequence[str] = (),
     ) -> OwnSearchResult:
         """Find passages with the queries written for the textbook and score them.
 
@@ -175,8 +176,6 @@ class OwnLibraries:
         Failures are reported in the result. ``textbook`` is the ranking of the textbook that runs
         meanwhile: after it, this search takes at most ``WAIT_SECONDS`` more.
         """
-        from .search import rank_passages
-
         result = OwnSearchResult(
             unread_files=self._unread,
             unsupported_files=self._unsupported,
@@ -198,39 +197,38 @@ class OwnLibraries:
         try:
             seconds = min(_STEP_SECONDS, timeout)
             direct = textbook is None or not translated
-            groups, (others, unranked) = await asyncio.gather(
-                self._recall(pipeline, queries, is_held, result, seconds),
-                self._other_language(pipeline, query, is_held, result, seconds)
+            others, unranked = (
+                await self._other_language(pipeline, query, is_held, result, seconds)
                 if direct
-                else _nothing(),
+                else ({}, 0)
             )
-            matched = {content_hash(copies[0]["content"]) for copies in groups}
-            unmatched = [copies for text, copies in others.items() if text not in matched]
-            ranked, left_out = with_other_language(groups, unmatched)
+            additional = [row for copies in others.values() for row in copies]
+            recall = asyncio.create_task(
+                self._recall(
+                    pipeline,
+                    queries,
+                    is_held,
+                    result,
+                    max(0.0, deadline - asyncio.get_running_loop().time()),
+                    additional_chunk_ids=[row["chunk_id"] for row in additional],
+                    exclude_chunk_ids=exclude_chunk_ids,
+                    exclude_content_hashes=exclude_content_hashes,
+                )
+            )
+            done, _ = await asyncio.wait({recall, stop}, return_when="FIRST_COMPLETED")
+            if recall not in done:
+                recall.cancel()
+                result.failure = "search_timeout"
+                ranked = []
+            else:
+                ranked = recall.result()
             if not translated:
-                result.unranked = unranked + left_out
+                result.unranked = unranked
             if not ranked:
                 return result
-            # Without a rerank answer a passage has no match score; its word score is none.
-            rows = [
-                dict(
-                    copies[0],
-                    text=copies[0]["content"],
-                    score=None,
-                    _copies=copies,
-                    _matched=index < len(groups),
-                )
-                for index, copies in enumerate(ranked)
-            ]
-            left = max(0.0, deadline - asyncio.get_running_loop().time())
-            rows, failures = await rank_passages(query, rows, timeout=left, stop=stop)
-            if failures:
-                result.failure = _reason(failures[0])
-            # Without a score nothing speaks for a passage that no word matched.
-            rows = [row for row in rows if row["score"] is not None or row["_matched"]][:OWN_POOL]
         finally:
             stop.cancel()
-        (sources,) = await _finished([(self._sources, pipeline, rows)], _SOURCES_SECONDS)
+        (sources,) = await _finished([(self._sources, pipeline, ranked)], _SOURCES_SECONDS)
         if isinstance(sources, Exception):
             result.failure = _reason(sources)
         else:
@@ -244,38 +242,80 @@ class OwnLibraries:
         is_held: Callable[[dict[str, Any]], bool],
         result: OwnSearchResult,
         timeout: float,
+        *,
+        additional_chunk_ids: Sequence[str],
+        exclude_chunk_ids: Sequence[str],
+        exclude_content_hashes: Sequence[str],
     ) -> list[list[dict[str, Any]]]:
         """The best passages, each with its copies in other files. A slow library is left out."""
         texts = list(dict.fromkeys(queries))
+        from deeptutor.services.rag.library_search_client import (
+            LibrarySearchServiceError,
+            project_passage,
+        )
+        from deeptutor.services.rag.library_search_client import from_env as library_search_client
 
-        def read(library: _OpenLibrary) -> list[list[dict[str, Any]]]:
-            return [
-                [
-                    _labelled(library, row)
-                    for row in pipeline._fts_queries(
-                        library.directory,
-                        queries=[text],
-                        per_query_limit=_PER_QUERY,
-                        document_keys=library.documents,
-                    )
+        from .search import _service_library_id
+
+        payload = {
+            "schema_version": "lib.search.v1",
+            "library_ids": [_service_library_id(library.ref) for library in self._opened],
+            "plan": {
+                "question": texts[0] if texts else "",
+                "keyword_queries": [
+                    {
+                        "query": text,
+                        "lane": f"own-{index}",
+                        "recall_count": _PER_QUERY,
+                        "document_keys": [
+                            key for library in self._opened for key in library.documents
+                        ],
+                        "document_weights": {},
+                    }
+                    for index, text in enumerate(texts)
                 ]
-                for text in texts
-            ]
-
-        rankings = []
-        for found in await _finished([(read, library) for library in self._opened], timeout):
-            if isinstance(found, Exception):
-                logger.warning("own_library_search_failed type=%s", type(found).__name__)
-                result.failure = _reason(found)
-                continue
-            for rows in found:
-                kept = [row for row in rows if not is_held(row)]
-                result.held = result.held or len(kept) < len(rows)
-                rankings.append(kept)
+                or [
+                    {
+                        "query": " ",
+                        "lane": "own-fallback",
+                        "recall_count": _PER_QUERY,
+                        "document_keys": [],
+                        "document_weights": {},
+                    }
+                ],
+                "vector_mode": "disabled",
+                "merge_mode": "keyword_groups",
+                "keyword_group_cap": OWN_POOL,
+                "candidate_cap": OWN_POOL,
+                "additional_chunk_ids": list(dict.fromkeys(additional_chunk_ids)),
+            },
+            "document_keys": [key for library in self._opened for key in library.documents],
+            "exclude_chunk_ids": list(exclude_chunk_ids),
+            "exclude_content_hashes": list(exclude_content_hashes),
+            "limit": OWN_POOL * len(self._opened) * 2,
+        }
+        try:
+            async with asyncio.timeout(timeout):
+                response = await library_search_client(timeout=max(timeout, 0.01)).search(payload)
+        except (LibrarySearchServiceError, TimeoutError) as exc:
+            logger.warning("own_library_service_failed type=%s", type(exc).__name__)
+            result.failure = _reason(exc)
+            return []
+        if response.get("degradations"):
+            result.failure = "search_failed"
+        by_label = {_service_library_id(library.ref): library for library in self._opened}
         groups: dict[str, list[dict[str, Any]]] = {}
-        for row in reciprocal_rank_fusion(rankings, limit=_PER_QUERY):
-            groups.setdefault(content_hash(row["content"]), []).append(row)
-        return list(groups.values())[:OWN_POOL]
+        for value in response["results"]:
+            library = by_label[value["library_id"]]
+            row = project_passage(value, library_ref=library.ref)
+            if is_held(row):
+                result.held = True
+                continue
+            groups.setdefault(content_hash(row["content"]), []).append(_labelled(library, row))
+        return [
+            dict(copies[0], score=copies[0]["score"], _copies=copies)
+            for copies in list(groups.values())[:OWN_POOL]
+        ]
 
     async def _other_language(
         self,
@@ -325,10 +365,6 @@ class OwnLibraries:
                 pipeline._attach_section_headers(library.directory, [candidate])
                 sources.append(pipeline._source(candidate) | {"library_ref": library.ref})
         return sources
-
-
-async def _nothing() -> tuple[dict[str, list[dict[str, Any]]], int]:
-    return {}, 0
 
 
 def _labelled(library: _OpenLibrary, row: dict[str, Any]) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachments
 from deeptutor.services.rag.hybrid import search as hybrid
-from deeptutor.services.rag.hybrid.client import SiliconFlow
+from deeptutor.services.rag.hybrid.client import HybridUnavailable, SiliconFlow
 from deeptutor.services.rag.hybrid.config import HybridConfig
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult

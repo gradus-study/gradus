@@ -72,6 +72,9 @@ with synthetic embedding and rerank HTTP replies, and replays
 `attachment_candidates` through `/internal/lib/rerank`. It compares ordered
 passage IDs exactly and scores within `1e-6`.
 
+The local live-service parity run is not in CI because the backend CI job does
+not provide Python 3.14.
+
 The mutation check changing fusion's default `k` from 60 to 61 fails five cases:
 `discipline_backfill`, `hybrid_en`, `figure_locator`, `or_fallback`, and
 `exclusions`. Fusion/rerank input ordering changes, and `exclusions` also changes

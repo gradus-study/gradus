@@ -81,7 +81,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 
 | 没设 | 少了什么 |
 |---|---|
-| `DEEPTUTOR_KB_EMBED_URL`、`DEEPTUTOR_KB_RERANK_URL`、`DEEPTUTOR_KB_API_KEY_ENV` | 只按关键词找书，不排序，后端日志有 `kb_hybrid_degraded`。按意思找还要先用 `scripts/build_kb_dense_index.py` 建索引 |
+| `LIBRARY_SEARCH_SERVICE_URL`、`LIBRARY_SEARCH_TOKEN` | 资料库检索服务的内网地址和令牌；缺少任一项时，资料库检索报不可用，不补搜网页 |
 | `DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER=deeptutor` | 不把问题改写成检索词，除非设了 `DEEPSEEK_API_KEY`。设了它就由后端自己的模型改写 |
 | `OPENROUTER_API_KEY`，并把 `TM_JEV_URL` 和 `DEEPTUTOR_JEV_URL` 都设成 `https://openrouter.ai/api/alpha/decisions` | 不判断材料是否相关，不选课本里的图；讲解的日志有 `[judge]`，学科靠关键词猜 |
 | `EXA_API_KEY`、`TAVILY_API_KEY` | 没有网页搜索 |

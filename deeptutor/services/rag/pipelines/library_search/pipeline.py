@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Hybrid KB recall with independent JEV figure retrieval and fulltext_index lifecycle."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -573,27 +574,6 @@ class LibrarySearchPipeline:
         candidate.setdefault("chunk_id", ChunkIdentity.of(candidate)[0])
         return candidate
 
-    def _fts_queries(
-        self,
-        storage_dir: Path,
-        *,
-        queries: list[str],
-        per_query_limit: int,
-        document_keys: list[str] | None,
-        doc_weights: Mapping[str, float] | None = None,
-    ) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for query in queries:
-            for row in storage.search_database(
-                storage.database_path(storage_dir),
-                query,
-                top_k=per_query_limit,
-                document_keys=document_keys,
-                doc_weights=doc_weights,
-            ):
-                rows.append(self._as_candidate(row, query))
-        return rows
-
     @staticmethod
     def _number(value: Any) -> float | None:
         if value is None or isinstance(value, bool):
@@ -739,7 +719,7 @@ class LibrarySearchPipeline:
             text = f"{header}\n{text}"
         else:
             header = ""
-        digest, _source_digest = ChunkIdentity.of(candidate)
+        digest = str(candidate.get("chunk_id") or ChunkIdentity.of(candidate)[0])
         relevance = self._number(candidate.get("score"))
         bm25 = float(candidate.get("bm25_score") or 0.0)
         chunk_types = [

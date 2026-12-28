@@ -6,10 +6,12 @@ from pathlib import Path
 import sqlite3
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from deeptutor.services.rag.hybrid import index, search
 from deeptutor.services.rag.hybrid.client import HybridUnavailable
+from deeptutor.services.rag.library_search_client import LibrarySearchClient
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.lanes import SourceLaneQueryWriter
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
@@ -58,6 +60,31 @@ def test_pipeline_configuration_is_not_misnamed_as_judge_failure(harness, tmp_pa
     assert (payload["outcome"], payload["reason_code"], payload["sources"]) == (
         "unavailable",
         "configuration_unavailable",
+        [],
+    )
+    assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
+    harness.web.assert_not_awaited()
+
+
+def test_library_service_503_is_unavailable_without_web_fallback(harness, tmp_path, monkeypatch):
+    pipeline, _, _ = _build(tmp_path, ["complex.pdf"], kb_name="kb-a")
+
+    def unavailable(_request):
+        return httpx.Response(503, json={"schema_version": "lib.error.v1"})
+
+    client = LibrarySearchClient(
+        "http://library-search.test",
+        "synthetic-token",
+        transport=httpx.MockTransport(unavailable),
+    )
+    monkeypatch.setattr(search, "library_search_client", lambda: client)
+    harness.service._searcher = pipeline
+    response = asyncio.run(post_asgi(harness, harness.request.model_dump()))
+    assert response.status_code == 200
+    payload = response.json()
+    assert (payload["outcome"], payload["reason_code"], payload["sources"]) == (
+        "unavailable",
+        "search_failed",
         [],
     )
     assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
