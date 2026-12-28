@@ -82,7 +82,7 @@ describe("ChatWorkspace persistent session switching", () => {
     await waitFor(() => expect(announcement()).toHaveTextContent(announcementText));
   });
 
-  it("opens a saved conversation containing a visual without displayable content", async () => {
+  it("opens a saved conversation from a retired capability as text", async () => {
     saveSession("visual-only", [
       saved(1, "user", "Show the chart"),
       saved(2, "assistant", "The chart was unavailable.", 1, {

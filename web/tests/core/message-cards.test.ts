@@ -274,11 +274,15 @@ test("says why an outside agent did not answer", () => {
   { state: "failed", answer: "Half.", problem: undefined });
 });
 
-test("shows a visualisation next to the text", () => {
+test("shows the text of a saved turn from a retired capability", () => {
   const drawing = event("result", { render_type: "svg", code: { language: "svg", content: "<svg/>" } });
-  const [visual] = draw({ capability: "visualize", events: [drawing] });
-  assert.deepEqual(kinds(visual), ["text", "visual"]);
-  assert.equal(part(visual, "visual").visual.code.content, "<svg/>");
+  const [message] = draw({
+    capability: "visualize",
+    content: "The figure shows a rising trend.",
+    events: [drawing],
+  });
+  assert.deepEqual(kinds(message), ["text"]);
+  assert.equal(part(message, "text").text, "The figure shows a rising trend.");
 });
 
 test("says who answered and what it cost", () => {

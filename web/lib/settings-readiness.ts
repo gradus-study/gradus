@@ -72,7 +72,6 @@ export const READINESS_SECTION_ORDER = [
   "knowledge",
   "document_parsing",
   "tools",
-  "visualizers",
   "runtime",
 ] as const;
 
@@ -157,8 +156,6 @@ export const EXPLAINED_DETAIL_CODES: ReadonlySet<string> = new Set([
   "knowledge_base_needs_reindex",
   "rag_prerequisite_missing",
   "knowledge_base_not_ready",
-  "visualizer_disabled",
-  "visualizer_not_installed",
   "tool_disabled",
   "tool_backend_not_configured",
   "enabled_tool_backend_failing",

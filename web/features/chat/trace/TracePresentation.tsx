@@ -293,12 +293,6 @@ function describeToolCall(
         chip: str(a.target) || null,
         mono: true,
       };
-    case "visualize":
-      return {
-        verb: t("Visualizing"),
-        chip: null,
-        mono: false,
-      };
     default:
       return {
         verb: titleCase(toolName),

@@ -84,7 +84,6 @@ test("every detail code the backend can emit has copy or is a running state", ()
     "configuration_verified",
     "remote_endpoint_verified",
     "knowledge_base_ready",
-    "visualizer_ready",
     "tool_ready",
     "coordination_ready",
   ]);
@@ -99,7 +98,7 @@ test("every detail code the backend can emit has copy or is a running state", ()
     ...declared.slice(0, declared.indexOf("\n)")).matchAll(/"([a-z0-9_]+)"/g),
   ].map((match) => match[1]);
 
-  assert.ok(codes.length >= 40, `expected the backend's set, found ${codes.length}`);
+  assert.ok(codes.length >= 38, `expected the backend's set, found ${codes.length}`);
   const unexplained = codes.filter(
     (code) => !EXPLAINED_DETAIL_CODES.has(code) && !RUNNING.has(code),
   );
@@ -121,7 +120,7 @@ test("every row label the backend writes itself has copy in both locales", () =>
   // Row labels arrive over the wire and go straight through `t()`, so a label
   // the backend adds without a locale entry renders as English inside a
   // Chinese page — the failure this panel shipped with. Third-party names
-  // (parser engines, visualizer manifests) and knowledge base names are not in
+  // (parser engines) and knowledge base names are not in
   // the declared set: `t()` returning them unchanged is the right answer.
   const en = locale("en");
   const zh = locale("zh");
