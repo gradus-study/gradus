@@ -146,6 +146,20 @@ def _document_inventory(store: LibraryStore) -> list[dict[str, Any]]:
     ]
 
 
+def _public_document_key(
+    connection: sqlite3.Connection, legacy_key: str, source_digest: str
+) -> str:
+    row = connection.execute(
+        """SELECT p.document_key
+           FROM library_passages AS p
+           JOIN chunks AS c ON c.id=p.internal_chunk_id
+           WHERE c.document_key=? AND c.source_digest=?
+           ORDER BY c.id LIMIT 1""",
+        (legacy_key, source_digest),
+    ).fetchone()
+    return str(row[0]) if row is not None else legacy_key
+
+
 def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
     """Execute one validated read request, enforcing label ownership."""
     item = request.root
@@ -321,14 +335,18 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
             digest = item.source_digest
             if digest is None:
                 current = connection.execute(
-                    "SELECT source_digest FROM chunks WHERE document_key=? ORDER BY id DESC LIMIT 1",
+                    """SELECT c.source_digest FROM library_passages AS p
+                       JOIN chunks AS c ON c.id=p.internal_chunk_id
+                       WHERE p.document_key=? ORDER BY c.id DESC LIMIT 1""",
                     (item.document_key,),
                 ).fetchone()
                 if current is None:
                     raise ReadFailure("document_not_found", "The requested document was not found.")
                 digest = str(current[0])
             elif not connection.execute(
-                "SELECT 1 FROM chunks WHERE document_key=? AND source_digest=? LIMIT 1",
+                """SELECT 1 FROM library_passages AS p
+                   JOIN chunks AS c ON c.id=p.internal_chunk_id
+                   WHERE p.document_key=? AND c.source_digest=? LIMIT 1""",
                 (item.document_key, digest),
             ).fetchone():
                 raise ReadFailure(
@@ -434,7 +452,14 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
             params = []
             if item.document_keys:
                 clauses.append(
-                    "b.document_key IN (" + ",".join("?" for _ in item.document_keys) + ")"
+                    """EXISTS (
+                       SELECT 1 FROM library_passages AS p
+                       JOIN chunks AS c ON c.id=p.internal_chunk_id
+                       WHERE c.document_key=b.document_key
+                         AND c.source_digest=b.source_digest
+                         AND p.document_key IN ("""
+                    + ",".join("?" for _ in item.document_keys)
+                    + "))"
                 )
                 params.extend(item.document_keys)
             if item.page_index_start is not None:
@@ -505,7 +530,14 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                         "weak_candidate": bool(row["weak_candidate"]),
                     },
                 }
-                visuals.append(ReadVisualBlock(document_key=row["document_key"], visual=visual))
+                visuals.append(
+                    ReadVisualBlock(
+                        document_key=_public_document_key(
+                            connection, str(row["document_key"]), str(row["source_digest"])
+                        ),
+                        visual=visual,
+                    )
+                )
             return ReadResponse(
                 passages=[],
                 visual_blocks=visuals,

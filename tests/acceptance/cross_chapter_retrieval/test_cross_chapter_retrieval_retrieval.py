@@ -201,6 +201,42 @@ def storage_db(root: Path) -> Path:
     return storage.database_path(next(root.rglob("fulltext_index.sqlite3")).parent)
 
 
+def exercise_rows_from_synthetic_index(
+    db_path: Path, document_keys: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Run the exercise section mapper on synthetic indexed rows."""
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+    from deeptutor.services.rag.pipelines.library_search.position import (
+        ExerciseSectionScanner,
+        chunk_row_from_db,
+    )
+
+    connection = storage.connect_database(db_path, read_only=True)
+    try:
+        raw = connection.execute(
+            "SELECT id, file_name, document_key, source_digest, page, page_label, page_index, "
+            "section, locator_kind, content, block_ids, page_source, alignment_score, "
+            "alignment_method, reference_text FROM chunks ORDER BY id"
+        ).fetchall()
+        rows = [chunk_row_from_db(item) for item in raw]
+        candidates = [
+            row
+            for row in rows
+            if (document_keys is None or row["document_key"] in document_keys)
+            and any(
+                marker in str(row.get(field) or "").casefold()
+                for field in ("section", "content")
+                for marker in ("习题", "练习", "exercise")
+            )
+        ]
+        sections = ExerciseSectionScanner(connection).sections(candidates)
+        by_id = {row["chunk_id"]: row for row in candidates}
+        by_id.update({row["chunk_id"]: row for row in sections})
+        return [by_id[key] for key in sorted(by_id)]
+    finally:
+        connection.close()
+
+
 def not_implemented(what: str) -> None:
     pytest.fail(NOT_IMPLEMENTED.format(what))
 
@@ -400,10 +436,11 @@ def _exercise_corpus() -> dict[str, list[SimpleNamespace]]:
 def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) -> None:
     """A page with no section label whose previous page is the chapter's 习题 section is an
     exercise candidate; the chapter-2 pages and the other book are not."""
-    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
-
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
-    texts = [str(item.get("content") or "") for item in load_exercise_rows(storage_db(tmp_path))]
+    texts = [
+        str(item.get("content") or "")
+        for item in exercise_rows_from_synthetic_index(storage_db(tmp_path))
+    ]
     joined = "\n".join(texts)
     assert any("PAGE1-EXERCISE-MARK" in text for text in texts), (
         "section-marked page stays a candidate"
@@ -420,10 +457,10 @@ def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) ->
 
 def test_continuation_rows_respect_document_scope(tmp_path: Path) -> None:
     """Document_keys still restricts exercise rows to the named book."""
-    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
-
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
-    rows = load_exercise_rows(storage_db(tmp_path), document_keys=["plainbook.md"])
+    rows = exercise_rows_from_synthetic_index(
+        storage_db(tmp_path), document_keys=["plainbook.md"]
+    )
     assert rows == []
 
 

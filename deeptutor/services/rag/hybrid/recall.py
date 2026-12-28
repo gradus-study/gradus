@@ -10,7 +10,6 @@ from deeptutor.services.rag.pipelines.library_search.figure_locator import (
     figure_locator_rows,
     merge_reserved,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.position import (
     load_exercise_rows,
     parse_position,
@@ -86,7 +85,7 @@ async def locator_hits(
     if ref is not None:
         rows = await asyncio.to_thread(
             load_exercise_rows,
-            storage.database_path(directory),
+            directory,
             document_keys=document_keys,
         )
         position = [
@@ -100,7 +99,7 @@ async def locator_hits(
     if labels:
         rows = await asyncio.to_thread(
             figure_locator_rows,
-            storage.database_path(directory),
+            directory,
             labels,
             document_keys=document_keys,
         )
@@ -134,34 +133,41 @@ async def book_languages(
 
     cache = pipeline._document_languages.setdefault(str(directory), DocumentLanguageCache())
 
-    def read() -> tuple[str, ...]:
-        connection = storage.connect_database(storage.database_path(directory), read_only=True)
-        try:
-            languages = []
-            for key in document_keys:
-                row = connection.execute(
-                    "SELECT source_digest FROM chunks WHERE document_key=? ORDER BY id LIMIT 1",
-                    (key,),
-                ).fetchone()
-                if row:
-                    source_digest = row[0]
-                    languages.append(
-                        cache.resolve(
-                            key,
-                            source_digest,
-                            lambda: [
-                                content_row[0]
-                                for content_row in connection.execute(
-                                    "SELECT content FROM chunks WHERE document_key=? ORDER BY id",
-                                    (key,),
-                                )
-                            ],
-                        )
-                    )
-            return tuple(
-                dict.fromkeys(language for language in languages if language in {"zh", "en"})
-            )
-        finally:
-            connection.close()
+    from deeptutor.services.rag.hybrid.search import _service_library_id
+    from deeptutor.services.rag.library_search_client import from_env
 
-    return await asyncio.to_thread(read)
+    async def read() -> tuple[str, ...]:
+        client = from_env()
+        library_id = _service_library_id(Path(directory).parent.name)
+        languages = []
+        for key in document_keys:
+            contents = []
+            cursor = None
+            digest = None
+            while True:
+                response = await client.read(
+                    {
+                        "schema_version": "lib.read.v1",
+                        "kind": "document_passages",
+                        "library_id": library_id,
+                        "document_key": key,
+                        "source_digest": digest,
+                        "start_ordinal": cursor,
+                        "limit": 500,
+                    }
+                )
+                digest = response["source_digest"]
+                contents.extend(item["passage"]["text"] for item in response["passages"])
+                if not response["truncated"]:
+                    break
+                cursor = response["next_start_ordinal"] + 1
+            languages.append(
+                cache.resolve(
+                    key,
+                    digest,
+                    lambda contents=contents: contents,
+                )
+            )
+        return tuple(dict.fromkeys(value for value in languages if value in {"zh", "en"}))
+
+    return await read()

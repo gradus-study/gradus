@@ -281,10 +281,10 @@ class ChapterMapper:
     def _run_chapters(self, rows: Sequence[dict[str, Any]]) -> dict[int, int]:
         """Row position -> chapter by run order, for exercise-section rows with int ids."""
         marked = [
-            (int(row["chunk_id"]), position)
+            (int(row.get("row_id", row["chunk_id"])), position)
             for position, row in enumerate(rows)
-            if isinstance(row.get("chunk_id"), int)
-            and not isinstance(row.get("chunk_id"), bool)
+            if isinstance(row.get("row_id", row.get("chunk_id")), int)
+            and not isinstance(row.get("row_id", row.get("chunk_id")), bool)
             and self._EXERCISE_SECTION.search(str(row.get("section") or ""))
         ]
         marked.sort()
@@ -964,67 +964,6 @@ class ExerciseHeaderLocator:
         return ""
 
 
-class ExerciseRowsCache:
-    """``load_exercise_rows`` results per (database, change stamp, scope).
-
-    The stamp is the size and modification time of the database file and its
-    ``-wal`` file, so a rebuilt or written index is read again. At most
-    ``MAX_ENTRIES`` scopes are kept (oldest first out); callers get fresh row
-    copies. One process-wide instance, like the document-language caches.
-    """
-
-    MAX_ENTRIES = 8
-
-    def __init__(self) -> None:
-        self._entries: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-
-    @staticmethod
-    def stamp(db_path: Path) -> tuple[Any, ...]:
-        parts: list[Any] = []
-        for path in (Path(db_path), Path(f"{db_path}-wal")):
-            try:
-                info = path.stat()
-            except OSError:
-                parts.append(None)
-                continue
-            parts.append((info.st_size, info.st_mtime_ns))
-        return tuple(parts)
-
-    def key(self, db_path: Path, document_keys: Sequence[str] | None) -> tuple[Any, ...]:
-        scope = None if document_keys is None else tuple(str(key) for key in document_keys)
-        return (str(Path(db_path).resolve()), self.stamp(db_path), scope)
-
-    def get(self, key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
-        rows = self._entries.get(key)
-        return None if rows is None else [dict(row) for row in rows]
-
-    def put(self, key: tuple[Any, ...], rows: list[dict[str, Any]]) -> None:
-        stale = [old for old in self._entries if old[0] == key[0] and old[1] != key[1]]
-        for old in stale:
-            del self._entries[old]
-        self._entries[key] = [dict(row) for row in rows]
-        while len(self._entries) > self.MAX_ENTRIES:
-            del self._entries[next(iter(self._entries))]
-
-
-EXERCISE_ROWS_CACHE = ExerciseRowsCache()
-
-_MARKER_SQL = (
-    "(instr(coalesce(section,''),'习题') > 0 OR instr(coalesce(section,''),'练习') > 0 "
-    "OR instr(lower(coalesce(section,'')),'exercise') > 0 "
-    "OR instr(substr(content,1,160),'习题') > 0 OR instr(substr(content,1,160),'练习') > 0 "
-    "OR instr(lower(substr(content,1,160)),'exercise') > 0)"
-)
-# Section starts beyond the opening text are heading lines, so they
-# follow a line break; opening-text starts are already in ``_MARKER_SQL``.
-_START_SQL = (
-    "(coalesce(section,'') = '' AND (instr(content, char(10) || '习题') > 0 "
-    "OR instr(content, char(10) || '练习') > 0 OR instr(content, char(10) || 'EXERCISE') > 0 "
-    "OR instr(content, char(10) || 'Exercise') > 0 OR instr(content, char(10) || '#') > 0 "
-    "AND (instr(content, '习题') > 0 OR instr(content, 'xercise') > 0)))"
-)
-
-
 def load_exercise_rows(
     db_path: Path,
     *,
@@ -1032,42 +971,123 @@ def load_exercise_rows(
 ) -> list[dict[str, Any]]:
     """Read rows whose section or opening text carries an exercise marker.
 
-    Rows have the same shape as ``fulltext_index.storage.search_database`` rows with a
-    zero score, so they become ordinary candidates. Rows of an
+    Returned passages keep their public service identifiers and carry a zero score.
+    Rows of an
     exercise section in a book without section labels (``ExerciseSectionScanner``)
     are added, and every row of such a section carries ``exercise_chapter`` and
-    ``exercise_label``. Results are cached per database state and scope
-    (``EXERCISE_ROWS_CACHE``).
+    ``exercise_label``.
     """
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
     if document_keys is not None and not document_keys:
         return []
-    cache_key = EXERCISE_ROWS_CACHE.key(db_path, document_keys)
-    cached = EXERCISE_ROWS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    sql = f"SELECT {_ROW_COLUMNS}, {_MARKER_SQL} FROM chunks WHERE ({_MARKER_SQL} OR {_START_SQL})"
-    params: list[Any] = []
-    if document_keys is not None:
-        sql += f" AND document_key IN ({','.join('?' for _ in document_keys)})"
-        params.extend(str(value) for value in document_keys)
-    sql += " ORDER BY id"
-    connection = storage.connect_database(db_path, read_only=True)
-    try:
-        storage.assert_current_schema(connection)
-        fetched = connection.execute(sql, params).fetchall()
-        candidates = [chunk_row_from_db(row) for row in fetched]
-        sections = ExerciseSectionScanner(connection).sections(candidates)
-    except sqlite3.Error:
-        raise
-    finally:
-        connection.close()
-    by_id = {row["chunk_id"]: row for row, found in zip(candidates, fetched, strict=True) if found[-1]}
-    by_id.update({row["chunk_id"]: row for row in sections})
-    rows = [by_id[chunk_id] for chunk_id in sorted(by_id)]
-    EXERCISE_ROWS_CACHE.put(cache_key, rows)
-    return [dict(row) for row in rows]
+    from deeptutor.services.rag.hybrid.search import _service_library_id
+    from deeptutor.services.rag.library_search_client import from_env
+
+    library_id = _service_library_id(Path(db_path).parent.name)
+
+    async def read_documents() -> list[dict[str, Any]]:
+        client = from_env()
+        keys = list(document_keys or ())
+        if document_keys is None:
+            cursor = None
+            while True:
+                response = await client.read(
+                    {
+                        "schema_version": "lib.read.v1",
+                        "kind": "documents",
+                        "library_id": library_id,
+                        "after_document_key": cursor,
+                        "limit": 500,
+                    }
+                )
+                keys.extend(response["document_keys"])
+                if not response["truncated"]:
+                    break
+                cursor = response["next_document_key"]
+        rows: list[dict[str, Any]] = []
+        for document_key in keys:
+            cursor: int | None = None
+            digest: str | None = None
+            while True:
+                response = await client.read(
+                    {
+                        "schema_version": "lib.read.v1",
+                        "kind": "document_passages",
+                        "library_id": library_id,
+                        "document_key": str(document_key),
+                        "source_digest": digest,
+                        "start_ordinal": cursor,
+                        "direction": "forward",
+                        "limit": 500,
+                    }
+                )
+                digest = response["source_digest"]
+                rows.extend(
+                    {
+                        "chunk_id": item["passage"]["chunk_id"],
+                        "row_id": item["row_id"],
+                        "document_key": item["document_key"],
+                        "file_name": item["passage"]["file_name"],
+                        "source_digest": item["passage"]["source_digest"],
+                        "page": item["passage"]["page"],
+                        "page_label": item["passage"]["page_label"],
+                        "page_index": item["passage"]["page_index"],
+                        "section": item["passage"]["section"],
+                        "locator_kind": item["passage"]["locator_kind"],
+                        "content": item["passage"]["text"],
+                        "block_ids": item["passage"]["block_ids"],
+                        "page_source": item["passage"]["page_source"],
+                        "alignment_score": item["passage"]["alignment_score"],
+                        "alignment_method": item["passage"]["alignment_method"],
+                        "reference_text": item["passage"]["reference_text"],
+                        "score": 0.0,
+                        "snippet": "",
+                    }
+                    for item in response["passages"]
+                )
+                if not response["truncated"]:
+                    break
+                cursor = response["next_start_ordinal"] + 1
+        return rows
+
+    import asyncio
+
+    all_rows = asyncio.run(read_documents())
+    candidates = [
+        row
+        for row in all_rows
+        if any(marker in str(row.get("section") or "").casefold() for marker in ("习题", "练习", "exercise"))
+        or any(marker in str(row.get("content") or "")[:160].casefold() for marker in ("习题", "练习", "exercise"))
+    ]
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+    for row in all_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"], row["file_name"], row["document_key"], row["source_digest"],
+                row["page"], row["page_label"], row["page_index"], row["section"],
+                row["locator_kind"], row["text"], json.dumps(row["block_ids"]),
+                row["page_source"], row["alignment_score"], row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    sections = ExerciseSectionScanner(connection).sections(candidates)
+    connection.close()
+    by_row_id = {int(row["row_id"]): row for row in all_rows}
+    selected = {str(row["chunk_id"]): row for row in candidates}
+    for section in sections:
+        original = by_row_id[int(section["chunk_id"])]
+        selected[str(original["chunk_id"])] = {
+            **original,
+            "exercise_chapter": section.get("exercise_chapter"),
+            "exercise_label": section.get("exercise_label"),
+        }
+    return sorted(selected.values(), key=lambda row: int(row["row_id"]))
 
 
 def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
@@ -1101,9 +1121,7 @@ def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
 
 __all__ = [
     "ChapterMapper",
-    "EXERCISE_ROWS_CACHE",
     "ExerciseHeading",
-    "ExerciseRowsCache",
     "ExerciseHeaderLocator",
     "ExerciseSectionScanner",
     "chunk_row_from_db",

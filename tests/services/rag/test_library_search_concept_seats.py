@@ -28,12 +28,9 @@ from deeptutor.services.rag.pipelines.library_search.lanes import (
 from deeptutor.services.rag.pipelines.library_search.language import QueryText
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.position import (
-    EXERCISE_ROWS_CACHE,
-    ExerciseRowsCache,
     ExerciseSectionScanner,
     PositionRef,
     chunk_row_from_db,
-    load_exercise_rows,
     position_matches,
 )
 from deeptutor.services.rag.pipelines.library_search.query_expander import (
@@ -186,6 +183,35 @@ def _db(root: Path) -> Path:
     return storage.database_path(next(root.rglob("fulltext_index.sqlite3")).parent)
 
 
+def _exercise_rows_from_synthetic_index(db_path: Path) -> list[dict[str, Any]]:
+    """Exercise the section mapper against a synthetic SQLite corpus."""
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+
+    connection = storage.connect_database(db_path, read_only=True)
+    try:
+        raw = connection.execute(
+            "SELECT id, file_name, document_key, source_digest, page, page_label, page_index, "
+            "section, locator_kind, content, block_ids, page_source, alignment_score, "
+            "alignment_method, reference_text FROM chunks ORDER BY id"
+        ).fetchall()
+        rows = [chunk_row_from_db(item) for item in raw]
+        candidates = [
+            row
+            for row in rows
+            if any(
+                marker in str(row.get(field) or "").casefold()
+                for field in ("section", "content")
+                for marker in ("习题", "练习", "exercise")
+            )
+        ]
+        sections = ExerciseSectionScanner(connection).sections(candidates)
+        by_id = {row["chunk_id"]: row for row in candidates}
+        by_id.update({row["chunk_id"]: row for row in sections})
+        return [by_id[key] for key in sorted(by_id)]
+    finally:
+        connection.close()
+
+
 def _row(key: str, bm25: float, **extra: Any) -> dict[str, Any]:
     return {"_key": key, "bm25_score": bm25, **extra}
 
@@ -304,7 +330,7 @@ def _english_book() -> dict[str, list[SimpleNamespace]]:
 
 def test_heading_line_sections_map_to_chapters_by_order(tmp_path: Path) -> None:
     _pipeline(tmp_path, _english_book(), queries=["rational"])
-    rows = load_exercise_rows(_db(tmp_path))
+    rows = _exercise_rows_from_synthetic_index(_db(tmp_path))
     by_text = {row["content"].split("\n")[0][:20]: row.get("exercise_chapter") for row in rows}
     assert by_text["End of the chapter b"] == 1 and by_text["2. Prove that there "] == 1
     assert by_text["More topology."] == 2 and by_text["2. Is every point of"] == 2
@@ -341,7 +367,7 @@ def test_numbered_headings_label_and_page_cap(tmp_path: Path) -> None:
     pages = [_page("ladr.pdf", "Body.\n\nExercises 3B\n\n1 Suppose T is linear.", 0)]
     pages += [_page("ladr.pdf", f"{n} Prove the claim number {n}.", n) for n in range(1, 14)]
     _pipeline(tmp_path, {"ladr.pdf": pages}, queries=["linear"])
-    rows = load_exercise_rows(_db(tmp_path))
+    rows = _exercise_rows_from_synthetic_index(_db(tmp_path))
     assert all(
         row.get("exercise_chapter") == 3 and row.get("exercise_label") == "B" for row in rows
     )
@@ -358,7 +384,7 @@ def test_english_chapter_in_opening_text_ends_a_numbered_section(tmp_path: Path)
         _page("book.pdf", "TAG-3 Chapter 2 Limits begin here.", 2),
     ]
     _pipeline(tmp_path, {"book.pdf": pages}, queries=["claim"])
-    texts = [row["content"] for row in load_exercise_rows(_db(tmp_path))]
+    texts = [row["content"] for row in _exercise_rows_from_synthetic_index(_db(tmp_path))]
     assert any(text.startswith("TAG-2") for text in texts)
     assert not any(text.startswith("TAG-3") for text in texts)
 
@@ -495,7 +521,11 @@ def _scan_texts(tmp_path: Path, pages: list[str], key: str = "book.pdf") -> list
         {key: [_page(key, text, index) for index, text in enumerate(pages)]},
         queries=["x"],
     )
-    return [row for row in load_exercise_rows(_db(tmp_path)) if "exercise_chapter" in row]
+    return [
+        row
+        for row in _exercise_rows_from_synthetic_index(_db(tmp_path))
+        if "exercise_chapter" in row
+    ]
 
 
 def test_section_stops_at_an_untitled_chapter_page_and_a_numbered_theorem(tmp_path: Path) -> None:
@@ -597,31 +627,6 @@ def test_exercise_section_rows_never_displace_legacy_rows_inside_the_cap() -> No
 
 
 # ------------------------------------------------------------------ Cache
-
-
-def test_exercise_rows_are_cached_until_the_database_changes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pipeline(tmp_path, _english_book(), queries=["rational"])
-    db = _db(tmp_path)
-    calls = []
-    original = ExerciseSectionScanner.sections
-
-    def counting(self: ExerciseSectionScanner, candidates: Any) -> Any:
-        calls.append(1)
-        return original(self, candidates)
-
-    monkeypatch.setattr(ExerciseSectionScanner, "sections", counting)
-    first = load_exercise_rows(db)
-    first[0]["content"] = "mutated by a caller"
-    second = load_exercise_rows(db)
-    assert len(calls) == 1 and second[0]["content"] != "mutated by a caller"
-    scoped = load_exercise_rows(db, document_keys=["analysis.pdf"])
-    assert len(calls) == 2 and len(scoped) == len(second)
-    key = EXERCISE_ROWS_CACHE.key(db, None)
-    assert EXERCISE_ROWS_CACHE.get(key) is not None
-    stamp = EXERCISE_ROWS_CACHE.stamp(db)
-    assert stamp == ExerciseRowsCache.stamp(db)
 
 
 # ------------------------------------------------------------------ Retry deadline

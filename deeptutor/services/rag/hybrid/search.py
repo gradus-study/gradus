@@ -388,7 +388,6 @@ async def _search_kb_service(
             intent=intent,
         )
     excluded = {str(value) for value in exclude_chunk_ids or ()}
-    ChunkRefReader.prewarm(directory)
     own = await OwnLibraries.open(own_libraries or {})
     held_here, held_unread = await _all_held_contents(
         excluded, [*own.directories, directory], remember=directory
@@ -517,7 +516,11 @@ async def _search_kb_service(
             "question": query,
             "keyword_queries": keyword_queries,
             "vector_mode": "eligible_documents",
-            "reserved_chunk_ids": [ChunkIdentity.of(row)[0] for row in located if keep(row)],
+            "reserved_chunk_ids": [
+                str(row.get("chunk_id") or ChunkIdentity.of(row)[0])
+                for row in located
+                if keep(row)
+            ],
             "in_scope_document_keys": scope_keys,
             "backfill": backfill,
             "secondary_document_keys": secondary,

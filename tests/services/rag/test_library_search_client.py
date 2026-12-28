@@ -49,6 +49,52 @@ async def test_search_rejects_missing_match_score() -> None:
 
 
 @pytest.mark.asyncio
+async def test_read_validates_both_contract_sides_and_surfaces_service_error() -> None:
+    request = example("read", "request.passages")
+    response = example("read", "response.passages")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert (await client.read(request))["passages"][0]["passage"]["reference_text"]
+
+    malformed = dict(response)
+    malformed["passages"] = [{**response["passages"][0], "row_id": None}]
+
+    def malformed_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=malformed)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(malformed_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="read_response_invalid"):
+        await client.read(request)
+
+    def service_error(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "code": "document_not_found",
+                    "message": "The synthetic document is absent.",
+                }
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(service_error)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="read_http_404_document_not_found: The synthetic document is absent.",
+    ):
+        await client.read(request)
+
+
+@pytest.mark.asyncio
 async def test_attachment_rerank_uses_service_match_score(monkeypatch) -> None:
     request = example("rerank", "request.basic")
     result = dict(request["passages"][0], match_score=0.82)

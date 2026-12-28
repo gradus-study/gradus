@@ -3,6 +3,8 @@
 import asyncio
 from functools import wraps
 import json
+from pathlib import Path
+import sqlite3
 from uuid import UUID, uuid5
 
 import pytest
@@ -120,8 +122,11 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
 
     @wraps(send)
     async def observe(client, operation, payload):
-        sent.append({"path": f"/internal/lib/{operation}", "body": payload})
-        return await send(client, operation, payload)
+        recorded = {"path": f"/internal/lib/{operation}", "body": payload}
+        sent.append(recorded)
+        response = await send(client, operation, payload)
+        recorded["response"] = response
+        return response
 
     monkeypatch.setattr(LibrarySearchClient, "_post", observe)
     library_search.models.failure = question.failure
@@ -198,7 +203,7 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
     return question, golden, corpus, sent, actual, library_search.models.requests
 
 
-def test_backend_sends_recorded_plan(golden_run):
+def test_backend_sends_recorded_plan(golden_run, library_search):
     question, golden, corpus, sent, _sources, model_requests = golden_run
     if question.mode == "attachment":
         assert [item["path"] for item in sent] == ["/internal/lib/rerank"]
@@ -207,10 +212,36 @@ def test_backend_sends_recorded_plan(golden_run):
         assert body["query"] == recorded["query"]
         assert [row["passage"]["text"] for row in body["passages"]] == recorded["documents"]
     else:
-        assert [item["path"] for item in sent] == ["/internal/lib/search"]
+        search = [item for item in sent if item["path"] == "/internal/lib/search"]
+        assert len(search) == 1
         library = corpus["own" if question.mode == "own" else question.library]
+        actual_plan = search[0]["body"]["plan"]
+        if question.name == "figure_locator":
+            label = next(
+                item["body"]["library_id"]
+                for item in sent
+                if item["path"] == "/internal/lib/read"
+            )
+            expected = expected_plan(golden, library)
+            legacy_ids = expected["reserved_chunk_ids"]
+            id_map_path = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / (
+                "service-row-ids.sqlite3"
+            )
+            connection = sqlite3.connect(id_map_path)
+            try:
+                mapping = dict(
+                    connection.execute(
+                        "SELECT old_id, new_id FROM library_id_map "
+                        "WHERE library_label=? AND entity_kind='passage'",
+                        (label,),
+                    )
+                )
+            finally:
+                connection.close()
+            expected["reserved_chunk_ids"] = [mapping[value] for value in legacy_ids]
         assert_same(
-            sent[0]["body"]["plan"], expected_plan(golden, library), question.name + ".plan"
+            actual_plan, expected_plan(golden, library) if question.name != "figure_locator" else expected,
+            question.name + ".plan",
         )
     assert [
         item["body"]["input"] for item in model_requests if item["kind"] == "embeddings"

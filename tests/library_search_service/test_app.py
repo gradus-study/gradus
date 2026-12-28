@@ -423,6 +423,63 @@ async def test_read_document_passages_text_and_visual_blocks(
     ]
 
 
+async def test_read_uses_service_document_id_after_import_renumbering(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("shared")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('global-doc', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, page_index, "
+            "locator_kind, content, section) VALUES (1, 'legacy-doc', 'v1', 'synthetic.pdf', "
+            "0, 'page', 'synthetic passage', 'Synthetic section')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('global-chunk', 1, 'global-doc', 71, ?, 0)",
+            (content_fingerprint("synthetic passage"),),
+        )
+        connection.execute(
+            """INSERT INTO visual_blocks VALUES
+               ('asset-a', 'legacy-doc', 'v1', 'parser-v1', 'synthetic.pdf', 'block-a', 0,
+                'image', 0, 1, 'Figure one', 'context', NULL, 'Fig. 1',
+                'sha', 'image/png', 12)"""
+        )
+        connection.execute(
+            "INSERT INTO visual_labels VALUES ('legacy-doc', 'v1', 'asset-a', 'block-a', "
+            "'figure', '1', 'Fig. 1', 0)"
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    passages = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": "shared",
+            "document_key": "global-doc",
+            "limit": 10,
+        },
+    )
+    assert passages.status_code == 200
+    assert passages.json()["passages"][0]["row_id"] == 71
+    assert passages.json()["passages"][0]["passage"]["chunk_id"] == "global-chunk"
+
+    visuals = await client.post(
+        "/internal/lib/read",
+        headers=headers,
+        json={
+            "schema_version": "lib.read.v1",
+            "kind": "visual_blocks",
+            "library_id": "shared",
+            "document_keys": ["global-doc"],
+            "labels": [{"kind": "figure", "label_key": "1"}],
+            "limit": 10,
+        },
+    )
+    assert visuals.status_code == 200
+    assert visuals.json()["visual_blocks"][0]["document_key"] == "global-doc"
 async def test_document_registered_without_text_returns_document_not_found(
     client: httpx.AsyncClient, tmp_path: Path
 ) -> None:

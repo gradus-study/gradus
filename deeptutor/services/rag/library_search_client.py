@@ -19,7 +19,7 @@ class LibrarySearchServiceError(RuntimeError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMAS = {
     name: json.loads((_ROOT / "contracts" / f"lib.{name}.v1.json").read_text(encoding="utf-8"))
-    for name in ("search", "rerank")
+    for name in ("search", "rerank", "read", "error")
 }
 
 
@@ -65,7 +65,20 @@ class LibrarySearchClient:
                     headers={"Authorization": f"Bearer {self.token}"},
                 )
             if response.is_error:
-                raise LibrarySearchServiceError(f"{operation}_http_{response.status_code}")
+                try:
+                    body = _validate("error", "envelope", response.json())
+                    error = body["error"]
+                    detail = error.get("code")
+                    message = error.get("message")
+                except (AttributeError, ValueError, LibrarySearchServiceError):
+                    detail = None
+                    message = None
+                suffix = f"_{detail}" if isinstance(detail, str) and detail else ""
+                if isinstance(message, str) and message:
+                    suffix += f": {message}"
+                raise LibrarySearchServiceError(
+                    f"{operation}_http_{response.status_code}{suffix}"
+                )
             body = response.json()
         except LibrarySearchServiceError:
             raise
@@ -78,6 +91,9 @@ class LibrarySearchClient:
 
     async def rerank(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("rerank", payload)
+
+    async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("read", payload)
 
 
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
