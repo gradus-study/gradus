@@ -496,6 +496,23 @@ class TestExtractPdf:
 
 
 class TestFailureModes:
+    def test_blank_pdf_preserves_page_markers_for_scan_detection(self, monkeypatch) -> None:
+        from deeptutor.utils import pdf_backend
+        from tests._support.pdf_fixtures import PDFBuilder
+
+        builder = PDFBuilder()
+        builder.add_page()
+        pdf = builder.to_bytes()
+
+        assert extract_text_from_bytes("blank.pdf", pdf).strip() == "--- Page 1 ---"
+
+        monkeypatch.setattr(
+            pdf_backend,
+            "page_texts",
+            lambda _source: (_ for _ in ()).throw(RuntimeError("use pypdf fallback")),
+        )
+        assert extract_text_from_bytes("blank.pdf", pdf).strip() == "--- Page 1 ---"
+
     def test_unsupported_extension(self) -> None:
         with pytest.raises(UnsupportedDocumentError):
             extract_text_from_bytes("foo.zip", b"\x00\x00")

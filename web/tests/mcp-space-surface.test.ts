@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -18,6 +19,7 @@ function storeState(servers: Record<string, McpServerConfig>) {
     status: [],
     configured_secrets: {},
     rejected: [],
+    settings_notice: null,
     deployment: { servers: [], status: [] },
     limits: { max_servers: 8 },
   };
@@ -92,6 +94,7 @@ test("the per-user surface reads its own route and keeps the additive fields", a
     ],
     configured_secrets: { exa: ["api_key"] },
     rejected: [{ name: "legacy", reason: "stdio is administrator-only" }],
+    settings_notice: "The settings file could not be read.",
     deployment: {
       servers: ["shared-docs"],
       status: [
@@ -114,6 +117,7 @@ test("the per-user surface reads its own route and keeps the additive fields", a
     assert.ok(state.user);
     // Field names only — the values never leave the backend.
     assert.deepEqual(state.user.configuredSecrets, { exa: ["api_key"] });
+    assert.equal(state.user.settingsNotice, "The settings file could not be read.");
     assert.deepEqual(state.user.rejected, [
       { name: "legacy", reason: "stdio is administrator-only" },
     ]);
