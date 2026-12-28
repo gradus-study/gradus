@@ -786,7 +786,7 @@ def test_visual_source_returns_access_checked_asset(libraries, student):
         image=visual.image,
         mime_type="image/webp",
         input_sha256=_digest(_png()),
-        source_text="Synthetic caption\n\n\n\n<table></table>\nSynthetic note",
+        source_text="Synthetic caption\nSynthetic note\n\n\n<table></table>\n",
         model_content=visual.model_content,
     )
 

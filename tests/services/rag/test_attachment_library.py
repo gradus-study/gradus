@@ -31,7 +31,7 @@ PERSONAL = "account:kb:personal"
 @pytest_asyncio.fixture
 async def recognition(monkeypatch):
     from deeptutor.services.ocr_incremental import service
-    from deeptutor.services.ocr_incremental.clock import SimClock
+    from tests._support.clock import SimClock
 
     service.reset_for_tests()
     clock = SimClock(0)

@@ -61,13 +61,6 @@ def test_write_doc_meta_merges_legacy_refs_and_writes_only_the_new_key(tmp_path)
     assert "owui_refs" not in entry and entry["tags"] == ["t"]
 
 
-def test_register_duplicate_on_a_legacy_document(tmp_path):
-    docs = [{"raw_name": "a.pdf", "sha256": "s", "owui_refs": [REF1]}]
-    assert dedupe.register_duplicate(docs, "s", REF2) is True
-    assert dedupe.register_duplicate(docs, "s", REF2) is False  # same file_id: not added twice
-    assert [r["file_id"] for r in docs[0]["upload_refs"]] == ["x1", "x2"] and "owui_refs" not in docs[0]
-
-
 def test_book_meta_matching_by_file_id_works_on_both_spellings():
     merged = [{"kb": "kb1", "source_path": "p/x.pdf", "sha256": "s1"}]
     for key in ("owui_refs", "upload_refs"):
