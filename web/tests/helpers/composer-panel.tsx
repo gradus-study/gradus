@@ -20,6 +20,7 @@ import { waitForEditor } from "./composer-editor";
 interface HarnessProps {
   sessionKey?: string;
   onSend?: (content: string) => void;
+  onOpenComposeTabRequest?: () => void;
   defaultWidth?: number;
   attachments?: number;
   viewerRef: RefObject<SessionViewerPanelHandle | null>;
@@ -33,6 +34,7 @@ interface HarnessProps {
 export function Harness({
   sessionKey = "conv-a",
   onSend = vi.fn(),
+  onOpenComposeTabRequest,
   defaultWidth,
   attachments = 0,
   viewerRef,
@@ -41,6 +43,7 @@ export function Harness({
   const [composeTab, setComposeTab] = useState<ComposeTabState>(noComposeTab);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const openComposeTab = () => {
+    onOpenComposeTabRequest?.();
     setOpen(true);
     viewerRef.current?.openComposeTab();
   };
