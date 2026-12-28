@@ -29,7 +29,7 @@ from tests.services.search.conftest import clock, fake_time, web  # noqa: F401 -
 
 # deeptutor.tools exports a function under the module's own name.
 web_search = importlib.import_module("deeptutor.tools.web_search")
-YEAR = datetime.now().year
+YEAR = 2026
 
 
 @pytest.fixture(autouse=True)
@@ -418,7 +418,7 @@ def test_literature_checks_its_queries_before_any_request(web, followups):  # no
 
 def test_literature_stops_at_its_total_budget(web, clock, fake_time):  # noqa: F811
     async def stuck(_request):
-        await asyncio.sleep(1000)
+        await asyncio.Future()
 
     web.handler = stuck
     tool = research_tools.ResearchLiteratureTool()
@@ -429,7 +429,7 @@ def test_literature_stops_at_its_total_budget(web, clock, fake_time):  # noqa: F
 
 def test_literature_does_not_start_a_search_after_its_budget(web, clock, fake_time, monkeypatch):  # noqa: F811
     async def slow(request):
-        await asyncio.sleep(40 if request.url.params["search_query"] == "a" else 1000)
+        await asyncio.Future()
         return httpx.Response(200, content=feed(("2601.00001v1", YEAR)))
 
     web.handler = slow
@@ -452,7 +452,7 @@ def test_literature_does_not_start_a_search_after_its_budget(web, clock, fake_ti
 @pytest.mark.parametrize("tool", ["literature", "frontier"])
 def test_stuck_searches_leave_no_empty_arxiv_slots(web, clock, fake_time, monkeypatch, tool):  # noqa: F811
     async def stuck(_request):
-        await asyncio.sleep(1000)
+        await asyncio.Future()
 
     loop = fake_time.get_loop()
     web.handler = stuck
@@ -480,7 +480,7 @@ def test_searches_do_not_queue_past_the_calls_own_budget(web, clock, fake_time, 
     queue_end = 95
 
     async def slow(_request):
-        await asyncio.sleep(35)
+        await asyncio.Future()
         if len(web.requests) == 2:  # 70 s used: others now fill the queue for 25 s more
             arxiv_source._NEXT_API = queue_end
         return httpx.Response(200, content=feed(("2601.00001v1", YEAR)))
@@ -624,7 +624,7 @@ def test_frontier_searches_share_the_arxiv_interval(web, clock):  # noqa: F811
 
 def test_frontier_does_not_start_a_search_after_its_budget(web, clock, fake_time):  # noqa: F811
     async def stuck(_request):
-        await asyncio.sleep(1000)
+        await asyncio.Future()
 
     web.handler = stuck
     _, errors = fake_time.run(frontier_search(queries=["a b", "c d", "e f"]))
@@ -635,7 +635,7 @@ def test_frontier_does_not_start_a_search_after_its_budget(web, clock, fake_time
 
 def test_frontier_stops_at_its_total_budget(web, fake_time):  # noqa: F811
     async def stuck(_request):
-        await asyncio.sleep(1000)
+        await asyncio.Future()
 
     web.handler = stuck
     _, errors = fake_time.run(frontier_search(queries=["a b", "c d", "e f"]))

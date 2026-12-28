@@ -182,7 +182,7 @@ async def test_office_attachments_are_read_elsewhere_while_the_service_answers(m
     async def ticker() -> None:
         while True:
             ticks.append(time.perf_counter())
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)  # noqa: TID251 -- loop-responsiveness probe has no event source
 
     records = [
         record("a.xlsx", workbook()),
@@ -333,7 +333,7 @@ async def test_cancelling_or_timing_out_also_stops_processes_the_reader_started(
     async def started(marker: str) -> None:
         async with asyncio.timeout(20):
             while not running(marker):
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess readiness has no event source
 
     call = asyncio.create_task(
         iw.run_in_isolated_process("subprocess:run", ["sleep", "3131.5"], timeout=60)
@@ -367,7 +367,7 @@ async def test_many_students_never_start_more_readers_than_the_limit() -> None:
         children = Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
         readers = set(map(int, children)) & set(running("deeptutor.runtime.worker_process"))
         most = max(most, len(readers))
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess slot observation has no event source
     await asyncio.gather(*calls)
     assert most == iw.MAX_CONCURRENT_ISOLATED_WORKERS
 
@@ -437,7 +437,7 @@ async def test_office_conversion_checks_archives_shares_slots_and_stops(
     held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
     try:
         call = asyncio.create_task(render(OLD_SLIDES, "a.ppt", tmp_path / "cache"))
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(0.2)  # noqa: TID251 -- verifies work is held before releasing the slots
         assert running("3434.5") == []
     finally:
         for taken in held:
@@ -445,7 +445,7 @@ async def test_office_conversion_checks_archives_shares_slots_and_stops(
                 iw._WORKER_SLOTS.release()
     async with asyncio.timeout(20):
         while not running("3434.5"):
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.02)  # noqa: TID251 -- subprocess readiness has no event source
     call.cancel()
     cancelled = time.perf_counter()
     with pytest.raises(asyncio.CancelledError):
@@ -535,7 +535,7 @@ async def test_a_file_that_never_got_its_turn_is_not_called_slow(no_free_reader)
 async def test_queueing_counts_as_the_reason_only_when_it_took_most_of_the_time() -> None:
     held = [iw._WORKER_SLOTS.acquire(blocking=False) for _ in range(2)]
     call = asyncio.create_task(iw.run_in_isolated_process("time:sleep", 30, timeout=30, wait=1.0))
-    await asyncio.sleep(0.8)
+    await asyncio.sleep(0.8)  # noqa: TID251 -- measures the real queueing boundary before release
     for taken in held:
         if taken:
             iw._WORKER_SLOTS.release()
@@ -614,14 +614,14 @@ def test_a_reader_outlives_a_killed_service_only_until_its_processor_limit(tmp_p
     marker = ""
     before = tempfile.tempdir
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 30  # noqa: TID251 -- real subprocess lifetime has no injectable clock
         while not (requests := list(tmp_path.glob("*/request.pickle"))):
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.02)  # noqa: TID251 -- real subprocess readiness has no event source
         marker = str(requests[0])
         while not (readers := running(marker)):
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.02)  # noqa: TID251 -- real subprocess readiness has no event source
         service.kill()
         service.wait()
         assert running(marker) == readers
@@ -630,12 +630,12 @@ def test_a_reader_outlives_a_killed_service_only_until_its_processor_limit(tmp_p
         tempfile.tempdir = str(tmp_path)
         assert iw.remove_abandoned_directories() == 0  # the reader still uses it
         while running(marker):
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.05)  # noqa: TID251 -- real subprocess readiness has no event source
         removed = 0
         while not removed:
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
+            assert time.monotonic() < deadline  # noqa: TID251 -- real subprocess lifetime has no injectable clock
+            time.sleep(0.05)  # noqa: TID251 -- real cleanup polling has no event source
             # The reader may have touched the directory while it ran.
             os.utime(directory, (0, 0))
             # A process that is ending leaves the process list before it lets go of its lock.
@@ -701,7 +701,7 @@ async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypat
         os.utime(left, (0, 0))  # The minute that makes it old enough has passed.
         async with asyncio.timeout(10):
             while left.exists():
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.05)  # noqa: TID251 -- real cleanup worker has no event source
     # Stopping the service does not wait for the second cleanup.
     monkeypatch.setattr(iw, "_SECOND_CLEANUP_SECONDS", 60)
     async with api_main.lifespan(FastAPI()):
