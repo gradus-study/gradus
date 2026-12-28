@@ -340,7 +340,8 @@ class MoveDocumentRequest(ContractModel):
         description="Identifies the exact move-document contract version.",
     )
     document_key: StrictStr = Field(
-        min_length=1, description="Globally unique document identifier; it is unchanged by the move."
+        min_length=1,
+        description="Globally unique document identifier; it is unchanged by the move.",
     )
     source_library_id: OpaqueLibraryId = Field(
         description="Current library label that must own the document."
@@ -598,7 +599,9 @@ class DocumentVersion(ContractModel):
     parser_signature: StrictStr = Field(
         description="Parser configuration fingerprint; paired with source_digest by exercise_index."
     )
-    current: bool = Field(description="Whether this is the document version selected by default reads.")
+    current: bool = Field(
+        description="Whether this is the document version selected by default reads."
+    )
 
 
 class DocumentInventory(ContractModel):
