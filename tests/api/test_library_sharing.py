@@ -224,6 +224,57 @@ def test_malformed_other_account_library_catalog_blocks_slash_deletion(shared, m
     assert "A/B" in json.loads((child_root / "kb_config.json").read_text())["knowledge_bases"]
 
 
+@pytest.mark.parametrize("failure", [OSError, ValueError, TypeError, AttributeError])
+def test_unreadable_current_catalog_blocks_slash_deletion(shared, monkeypatch, failure):
+    from deeptutor.access.account import account_context
+    from deeptutor.access.knowledge import account_kb_manager
+
+    shared.legacy("keep.txt")
+    slash_material = shared.root / "legacy" / "raw" / "keep.txt"
+    slash_material.parent.mkdir(parents=True)
+    slash_material.write_text("synthetic slash material")
+    with account_context("owner"):
+        manager = account_kb_manager()
+        manager.config["knowledge_bases"]["shared/legacy"] = {
+            "path": "shared/legacy",
+            "rag_provider": "library_search",
+            "status": "ready",
+        }
+        manager._save_config()
+    shared.grant("bob")
+    catalog = shared.users["owner"].scope.root / "knowledge_bases" / "kb_config.json"
+    catalog_before = catalog.read_bytes()
+    grants_before = shared("owner", "GET", f"/{SHARED}/access").json()
+
+    def unreadable():
+        raise failure("synthetic catalog failure")
+
+    monkeypatch.setattr(manager, "_load_config", unreadable)
+    refused = shared("owner", "POST", "/delete", json={"name": "shared/legacy"})
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "Library cannot be safely deleted right now"
+    assert catalog.read_bytes() == catalog_before
+    assert slash_material.read_text() == "synthetic slash material"
+    assert shared("owner", "GET", f"/{SHARED}/access").json() == grants_before
+
+
+def test_a_non_owner_cannot_delete_a_shared_library(shared):
+    shared.legacy("keep.txt")
+    shared.grant("bob", "write")
+    catalog = shared.users["owner"].scope.root / "knowledge_bases" / "kb_config.json"
+    catalog_before = catalog.read_bytes()
+    grants_before = shared("owner", "GET", f"/{SHARED}/access").json()
+
+    refused = shared("bob", "POST", "/delete", json={"name": SHARED})
+
+    assert refused.status_code == 403
+    assert "requires owner or administrator" in refused.json()["detail"]
+    assert catalog.read_bytes() == catalog_before
+    assert (shared.root / "raw" / "keep.txt").read_text() == "legacy"
+    assert shared("owner", "GET", f"/{SHARED}/access").json() == grants_before
+
+
 @pytest.mark.parametrize("content", ["{", "[]", '{"adders": ["bob"]}'])
 def test_unreadable_adder_records_do_not_pass_for_missing_ones(shared, content):
     shared.legacy("notes.txt")
