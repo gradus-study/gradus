@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the voice (TTS/STT) service layer.
 
 Covers Markdown cleaning, the OpenAI-compatible adapters' wire shape, the
