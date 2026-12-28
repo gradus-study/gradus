@@ -93,7 +93,7 @@ class FakeCasdoor:
         self.reply = None
         self.delay = 0
 
-    def enforce(self, request):
+    def enforce(self, request, model_id="gradus/model-gradus"):
         subject, obj, action = request
         reachable = {subject}
         while True:
@@ -105,15 +105,56 @@ class FakeCasdoor:
             reachable = updated
         allowed = False
         for permission in self.policies["permissions"]:
+            if permission.get("model") != model_id or permission.get("isEnabled") is not True:
+                continue
             subjects = set(permission.get("users", []) + permission.get("roles", []))
             subjects |= {"group:" + group for group in permission.get("groups", [])}
-            pattern = permission["resources"][0]
-            match = obj.startswith(pattern.split("*", 1)[0]) if "*" in pattern else obj == pattern
-            if subjects & reachable and match and action in permission["actions"]:
+            matches = any(
+                obj.startswith(pattern.split("*", 1)[0]) if "*" in pattern else obj == pattern
+                for pattern in permission.get("resources", [])
+            )
+            if subjects & reachable and matches and action in permission.get("actions", []):
                 if permission.get("effect") == "Deny":
                     return False
                 allowed = True
         return allowed
+
+
+def test_enforce_checks_every_resource_enabled_state_and_requested_model(server):
+    subject = "gradus/learner"
+    server.policies["permissions"] = [
+        {
+            "users": [subject],
+            "resources": ["tool:unrelated", "tool:allowed"],
+            "actions": ["use"],
+            "effect": "Allow",
+            "isEnabled": True,
+            "model": "gradus/model-gradus",
+        },
+        {
+            "users": [subject],
+            "resources": ["tool:disabled"],
+            "actions": ["use"],
+            "effect": "Allow",
+            "isEnabled": False,
+            "model": "gradus/model-gradus",
+        },
+        {
+            "users": [subject],
+            "resources": ["tool:wrong-model"],
+            "actions": ["use"],
+            "effect": "Allow",
+            "isEnabled": True,
+            "model": "gradus/another-model",
+        },
+    ]
+
+    assert server.enforce([subject, "tool:allowed", "use"]) is True
+    assert server.enforce([subject, "tool:disabled", "use"]) is False
+    assert server.enforce([subject, "tool:wrong-model", "use"]) is False
+    assert server.enforce(
+        [subject, "tool:wrong-model", "use"], model_id="gradus/another-model"
+    ) is True
 
 
 @pytest.fixture
@@ -156,8 +197,8 @@ def server(monkeypatch):
             if state.reply is not None:
                 return httpx.Response(200, json=state.reply)
             data = (
-                [state.enforce(body)] if operation == "enforce"
-                else [[state.enforce(row) for row in body]]
+                [state.enforce(body, params.get("modelId", ""))] if operation == "enforce"
+                else [[state.enforce(row, params.get("modelId", "")) for row in body]]
             )
         return httpx.Response(200, json={"status": "ok", "data": data})
 
