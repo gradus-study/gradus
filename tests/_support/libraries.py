@@ -5,12 +5,18 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import contextvars
+import functools
 from hashlib import sha256
+import importlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from deeptutor.access.account import resolve_user
 from deeptutor.knowledge.manager import KnowledgeBaseManager
@@ -22,6 +28,11 @@ from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFacto
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 from tests._support.visuals import visual_block
 from tests.casdoor_fake import load_grant, save_grant
+
+
+def create_library(manager: KnowledgeBaseManager, name: str) -> None:
+    """Create a library through the product knowledge creation service."""
+    Libraries._create_through_product(manager, name)
 
 
 class Library:
@@ -125,11 +136,57 @@ class Libraries:
 
     def _create(self, base, name, ref, documents, fields) -> Library:
         library = Library(base, name, ref)
+        self._create_through_product(KnowledgeBaseManager(base_dir=str(base)), name)
         library.add(documents or {})
-        KnowledgeBaseManager(base_dir=str(base)).register_knowledge_base(name)
         if fields:
             library.configure(**fields)
         return library
+
+    @staticmethod
+    def _create_through_product(manager: KnowledgeBaseManager, name: str) -> None:
+        """Create an empty library through the knowledge creation service."""
+        knowledge = importlib.import_module("deeptutor.api.routers.knowledge")
+
+        previous_manager = knowledge.kb_manager
+        knowledge.kb_manager = manager
+        try:
+            from deeptutor.access import provisioning
+
+            @contextmanager
+            def no_publication(*_args, **_kwargs):
+                yield
+
+            async def create() -> None:
+                await knowledge._create_knowledge_base_owned(
+                    knowledge._DetachedTasks(),
+                    name=name,
+                    files=[],
+                    rag_provider="library_search",
+                    rel_paths=None,
+                    embedding_model="",
+                )
+
+            async def real_to_thread(func, /, *args, **kwargs):
+                context = contextvars.copy_context()
+                call = functools.partial(context.run, func, *args, **kwargs)
+                return await asyncio.get_running_loop().run_in_executor(None, call)
+
+            with (
+                patch.object(provisioning, "library_publication", no_publication),
+                patch.object(asyncio, "to_thread", real_to_thread),
+            ):
+                coroutine = create()
+                try:
+                    asyncio.get_running_loop()
+                except RuntimeError:
+                    asyncio.run(coroutine)
+                else:
+                    context = contextvars.copy_context()
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        executor.submit(context.run, asyncio.run, coroutine).result()
+        finally:
+            knowledge.kb_manager = previous_manager
+        manager.config = manager._load_config()
 
     def linked(self, name: str, folder: Path) -> Library:
         """A library of the administrator whose files stay in ``folder``."""

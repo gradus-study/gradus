@@ -177,12 +177,14 @@ async def test_create_when_all_below_candidate_min(course_env: CourseEnv):
                 return True
         return False
 
-    arrived = False
-    for _ in range(100):
-        if await name_arrived():
-            arrived = True
-            break
-        await asyncio.sleep(0.02)
+    # The name comes from a background task: poll the observable card state, with the same
+    # 2 s budget the old fixed-interval loop had, measured on the event loop's clock.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 2.0
+    arrived = await name_arrived()
+    while not arrived and loop.time() < deadline:
+        await asyncio.sleep(0)
+        arrived = await name_arrived()
     assert arrived, "the task-model name suggestion never reached the card"
 
 
@@ -210,10 +212,12 @@ async def test_zero_courses_asks_only_the_discipline(course_env: CourseEnv):
         "missing",
         "nan",
         "out_of_range",
-        pytest.param("timeout", marks=pytest.mark.wall_clock),
+        "timeout",
         "unconfigured",
     ],
 )
+# Every failure mode below must finish within the wall-clock matching deadline.
+@pytest.mark.wall_clock
 async def test_jev_failure_falls_back_to_literal_match(course_env: CourseEnv, mode: str):
     """Case 3. A failing JEV never fails the turn. Literal hits decide, within deadline_s."""
     env = course_env
@@ -222,9 +226,9 @@ async def test_jev_failure_falls_back_to_literal_match(course_env: CourseEnv, mo
     env.jev.mode = mode
     env.jev.probs = {"线性代数": 0.99}
 
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- this marked wall-clock test verifies the real matching deadline.
     turn = await env.turns.send(None, "线性代数的特征值怎么求")
-    elapsed = time.monotonic() - started
+    elapsed = time.monotonic() - started  # noqa: TID251 -- this marked wall-clock test verifies the real matching deadline.
     assert elapsed <= DEADLINE_S + 2.0, f"matching took {elapsed:.2f}s, deadline_s is {DEADLINE_S}"
     assert is_done(turn.events[-1])
     assert "error" not in _types(turn.events), _types(turn.events)

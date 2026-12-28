@@ -17,6 +17,7 @@ from deeptutor.services.session.turns.lifecycle import TurnLifecycle
 async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
     events = []
     ready = asyncio.Event()
+    cleaning, finish_cleanup = asyncio.Event(), asyncio.Event()
     execution = SimpleNamespace(
         task=None,
         subscribers=[],
@@ -31,7 +32,8 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
             await asyncio.Event().wait()
         finally:
             assert execution.shutdown_requested
-            await asyncio.sleep(0.01)  # asynchronous persistence/subprocess cleanup
+            cleaning.set()
+            await finish_cleanup.wait()
             events.append("turn cleaned")
 
     async def close_store():
@@ -54,7 +56,14 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
     monkeypatch.setattr("deeptutor.runtime.ts_engine.close_engine_clients", AsyncMock())
 
     await ready.wait()
-    await asyncio.wait_for(container.close(), timeout=0.5)
+    closing = asyncio.create_task(container.close())
+    try:
+        await asyncio.wait_for(cleaning.wait(), timeout=1)
+        assert not closing.done()
+        assert events == []
+    finally:
+        finish_cleanup.set()
+        await asyncio.wait_for(closing, timeout=1)
 
     assert events == ["turn cleaned", "store closed"]
     assert execution.task.done()

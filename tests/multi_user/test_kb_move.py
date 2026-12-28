@@ -224,7 +224,6 @@ def test_moved_away_name_cannot_be_registered_by_connected_providers(as_user, tm
         move_kb(qualified_kb_id("atlas"), destination)
         manager = current_kb_manager()
         attempts = [
-            lambda: manager.register_connected_entry("atlas", {"type": "obsidian"}),
             lambda: manager.register_obsidian_vault("atlas", str(tmp_path)),
             lambda: manager.register_linked_kb("atlas", str(tmp_path), "library_search"),
             lambda: manager.register_lightrag_server_kb("atlas", "http://localhost:9621"),
@@ -242,7 +241,7 @@ def test_moved_away_name_cannot_be_registered_by_connected_providers(as_user, tm
         move_kb(qualified_kb_id("atlas", destination), second_destination)
         with workspace_context(destination):
             with pytest.raises(ValueError, match="reserved by an earlier move"):
-                current_kb_manager().register_connected_entry("atlas", {"type": "obsidian"})
+                current_kb_manager().register_obsidian_vault("atlas", str(tmp_path))
         assert resolve_kb("user:kb:atlas").id == qualified_kb_id("atlas", second_destination)
 
 
@@ -250,7 +249,7 @@ def test_marginnote_move_is_blocked_before_synced_database_is_lost(as_user):
     from deeptutor.capabilities.marginnote4.store import default_db_path
 
     with as_user("alice"):
-        current_kb_manager().register_connected_entry("notes", {"type": "marginnote4"})
+        current_kb_manager().register_marginnote4_kb("notes")
         database = default_db_path("notes")
         database.parent.mkdir(parents=True, exist_ok=True)
         database.write_bytes(b"synced-notes")

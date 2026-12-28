@@ -111,6 +111,6 @@ class StreamGuardMiddleware:
         finally:
             app_task.cancel()
             stop_task.cancel()
-            await asyncio.gather(app_task, stop_task, return_exceptions=True)
             if lease is not None:
                 await registry.unregister(lease)
+            await asyncio.gather(app_task, stop_task, return_exceptions=True)
