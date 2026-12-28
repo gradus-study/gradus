@@ -173,8 +173,18 @@ async def test_http_date_retry_after_is_honoured(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from email.utils import format_datetime
 
+    from deeptutor.services.search import page_reader as wf
+
     monkeypatch.delenv("JINA_API_KEY", raising=False)
-    retry_at = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=3))
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(wf, "datetime", FrozenDatetime)
+    retry_at = format_datetime(now + timedelta(seconds=3))
     client = _Client([_Response(429, headers={"Retry-After": retry_at}), _Response(200, "ok")])
     waits = []
 
@@ -269,10 +279,15 @@ async def test_logs_numeric_usage_without_logging_key(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_a_slow_trickle_cannot_outlast_the_fetch_deadline() -> None:
+async def test_a_slow_trickle_cannot_outlast_the_fetch_deadline(monkeypatch) -> None:
     import asyncio as _asyncio
 
     from deeptutor.services.search import page_reader as wf
+    from tests._support.timing import HeldAsyncioTimers
+
+    timers = HeldAsyncioTimers(monkeypatch, 0.2)
+    chunks = _asyncio.Queue()
+    consumed = _asyncio.Queue()
 
     class _SlowStream:
         status_code = 200
@@ -280,8 +295,8 @@ async def test_a_slow_trickle_cannot_outlast_the_fetch_deadline() -> None:
 
         async def aiter_bytes(self):
             while True:
-                await _asyncio.sleep(0.05)
-                yield b"x"
+                yield await chunks.get()
+                consumed.put_nowait(True)
 
         async def __aenter__(self):
             return self
@@ -293,5 +308,14 @@ async def test_a_slow_trickle_cannot_outlast_the_fetch_deadline() -> None:
         def stream(self, *args, **kwargs):
             return _SlowStream()
 
+    pending = _asyncio.create_task(
+        wf._jina_request(_Client(), "https://r.jina.ai/https://example.org/", {}, 0.2)
+    )
+    deadline = await timers.next()
+    for _ in range(3):
+        chunks.put_nowait(b"x")
+        await _asyncio.wait_for(consumed.get(), timeout=5)
+        assert not pending.done()
+    timers.fire(deadline)
     with pytest.raises(TimeoutError):
-        await wf._jina_request(_Client(), "https://r.jina.ai/https://example.org/", {}, 0.2)
+        await _asyncio.wait_for(pending, timeout=5)
