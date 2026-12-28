@@ -56,22 +56,6 @@ class TestExtractRegenerateFlag:
 
 
 class TestStoreTailRollback:
-    def test_delete_message_removes_only_target(self, store: SQLiteSessionStore) -> None:
-        session = asyncio.run(store.create_session())
-        sid = session["id"]
-        m1 = asyncio.run(store.add_message(sid, role="user", content="hi"))
-        m2 = asyncio.run(store.add_message(sid, role="assistant", content="hello"))
-
-        deleted = asyncio.run(store.delete_message(m2))
-        assert deleted is True
-
-        remaining = asyncio.run(store.get_messages(sid))
-        assert [m["id"] for m in remaining] == [m1]
-        assert remaining[0]["role"] == "user"
-
-    def test_delete_message_returns_false_when_missing(self, store: SQLiteSessionStore) -> None:
-        assert asyncio.run(store.delete_message(99999)) is False
-
     def test_get_last_message_no_filter(self, store: SQLiteSessionStore) -> None:
         session = asyncio.run(store.create_session())
         sid = session["id"]

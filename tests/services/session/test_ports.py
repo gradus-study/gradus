@@ -29,7 +29,8 @@ async def test_reads_visibility_order_and_detachment(store):
     await commands.create_session(session_id="native")
     await commands.create_session(session_id="imported_test")
     await commands.create_session(session_id="recycled")
-    await store.soft_delete_session("recycled")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='recycled'")
     first = await store.add_message("native", "user", "earlier ID, later clock")
     second = await store.add_message("native", "assistant", "later ID, earlier clock")
     with store._connect() as conn:
@@ -42,9 +43,9 @@ async def test_reads_visibility_order_and_detachment(store):
     assert (await reader.get_last_message("native"))["id"] == first
     assert [a.session_id for a in sync.activity(start=0, end=101)] == ["native"]
     await commands.update_preferences("native", SessionPreferences({"unknown": {"x": 1}}), touch=False)
-    snapshot = await reader.get_preferences("native")
+    snapshot = (await reader.get_session("native"))["preferences"]
     snapshot.values["unknown"]["x"] = 2
-    assert (await reader.get_preferences("native")).values["unknown"]["x"] == 1
+    assert (await reader.get_session("native"))["preferences"].values["unknown"]["x"] == 1
     with pytest.raises(ValueError):
         sync.list_sessions(limit=1001)
     assert await reader.get_session("absent") is None
@@ -55,7 +56,8 @@ async def test_reads_visibility_order_and_detachment(store):
 async def test_sqlite_summary_projections_preserve_deleted_at(store, projection):
     await store.create_session(session_id="active")
     await store.create_session(session_id="recycled")
-    await store.soft_delete_session("recycled")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='recycled'")
     with store._connect() as conn:
         deleted_at = conn.execute(
             "SELECT deleted_at FROM sessions WHERE id='recycled'"
