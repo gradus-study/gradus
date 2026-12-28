@@ -87,8 +87,10 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
   };
 
   /** Undefined: no confirmation came. False: the server runs no such turn. */
-  const cancel = (client: TurnClient, turnId: string) =>
-    client.sendAwaitingAck({ type: "cancel_turn", turn_id: turnId }).catch(() => undefined);
+  const cancel = (client: TurnClient, turnId: string) => {
+    requests.stoppedTurns.add(turnId);
+    return client.sendAwaitingAck({ type: "cancel_turn", turn_id: turnId }).catch(() => undefined);
+  };
 
   async function endTurn(key: string): Promise<boolean> {
     const turnId = conversations.get().sessions[key]?.activeTurnId;

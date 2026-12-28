@@ -251,7 +251,8 @@ describe("ChatWorkspace navigation", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
     });
-    await settle();
+    // The side panel is loaded on first use; its Compose tab appears once it has loaded.
+    await screen.findByRole("button", { name: "Compose" });
   }
 
   it("wires the composer expand to the sidebar Compose tab", async () => {
