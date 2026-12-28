@@ -35,7 +35,6 @@ DEFERRED_PREFIX = "deferred: "
 #: the outcome of a file whose library, or whose copy there, is gone
 CANCELLED = "cancelled: the document was deleted"
 
-_COMPARE_MARK = ".compare"
 _STOCK_CONSTANTS = ("TRANSLATION_TAG", "TRANSLATION_REASON", "COMPARE_DUPLICATE_REASON")
 
 
@@ -93,15 +92,6 @@ def is_literature_kb(kb_base: Path, kb_id: str) -> bool:
     Without the setting, or when the settings cannot be read, the library is not literature and
     its uploads are all kept."""
     return kb_config_entry(Path(kb_base), str(kb_id)).get("purpose") == LITERATURE_PURPOSE
-
-
-def compare_named(filenames) -> bool:
-    """True when every name carries the ``.compare`` marker; no name at all is never compare-named.
-
-    Stock ``_compare_named`` is ``all(...)`` over the refs, which is True for an empty list; that
-    must not exclude an upload that merely has no upload refs."""
-    names = [str(n) for n in (filenames or ())]
-    return bool(names) and all(_COMPARE_MARK in name.lower() for name in names)
 
 
 def _read_json(path: Path) -> dict:

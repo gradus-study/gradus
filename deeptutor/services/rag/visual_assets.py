@@ -681,13 +681,6 @@ class VisualAssetStore:
         """Stream the current manifest into a slim index (the single scan seam)."""
         return VisualAssetMemoryIndex.build(self.manifest)
 
-    def _slim_index(self) -> VisualAssetIndex:
-        """Slim index of the current manifest version, built once per version."""
-        if self.root.is_symlink() or not self.root.resolve().is_relative_to(self.kb_dir.resolve()):
-            return VisualAssetMemoryIndex()
-        result = self.index_cache.get(self.manifest, build=self._scan_manifest)
-        return result.index if result.index is not None else VisualAssetMemoryIndex()
-
     def resolve(self, asset_id: str, *, row: Mapping[str, Any] | None = None) -> VisualAssetRead:
         """Typed read: ``OK`` or why the bytes cannot be served right now.
 
