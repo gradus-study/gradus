@@ -379,11 +379,18 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
             for service in services
         ]
         assert states.count("pending") == 6
+        # Asking about waiting jobs did not queue them again: one running job per owner, none waiting.
+        with ocr_provider._scheduled_lock:
+            for service in services:
+                assert ocr_provider._running[service.owner] == 1
+                assert not ocr_provider._waiting.get(service.owner)
         # Held OCR jobs must not take the shared threads: if they did, these calls would wait for
         # the gate, which only opens below, and the guard would end the test.
         async with asyncio.timeout(HANG_GUARD_S):
             results = await asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40)))
         assert results == [1] * 40
+        assert not transport.gate.is_set()
+        assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
     finally:
         transport.gate.set()
     for service in services:
@@ -409,6 +416,9 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
         await wait_for_calls(transport, 2)
         await other.submit(request(pdf(1), "other"))
         await wait_for_calls(transport, 3)
+        # The other three of this student are queued, not started: that is why no fourth call comes.
+        with ocr_provider._scheduled_lock:
+            assert len(ocr_provider._waiting["student-1"]) == 3
         assert len(transport.calls) == 3
         states = [(await s.get(k, billing_context="opaque-scope")).state for s, k in keys]
         assert states == ["parsing", "parsing", "pending", "pending", "pending"]
