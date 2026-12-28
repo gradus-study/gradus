@@ -16,16 +16,13 @@ import unicodedata
 
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.doc_weights import doc_multipliers
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
-)
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_readers import (
     read_document_inventory,
     read_document_passages,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.source_pages import parse_artifacts_dir
 from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
 
 logger = logging.getLogger(__name__)
@@ -441,24 +438,9 @@ class TreeCatalogBuilder:
 
     @classmethod
     def _parse_storage_dir(cls, kb_dir: Path, *, immutable: bool = False) -> Path:
-        """Locate backend parse artefacts left beside a legacy index version.
-
-        Passage inventory and catalog caches belong to the service/cache path.
-        Parser identity and source page maps are backend parse artefacts, so
-        they remain read from the version directory that produced them.
-        """
-        version = (
-            latest_ready_provider_version(kb_dir, "library_search", immutable=True)
-            if immutable
-            else latest_ready_provider_version(kb_dir, "library_search")
-        ) or (
-            latest_published_fulltext_index_version(kb_dir, immutable=True)
-            if immutable
-            else latest_published_fulltext_index_version(kb_dir)
-        )
-        if version is not None and version.get("storage_path"):
-            return Path(str(version["storage_path"]))
-        return kb_dir / ".library_search_service"
+        """Return the fixed backend parse-artefact directory."""
+        del immutable
+        return parse_artifacts_dir(kb_dir)
 
     @classmethod
     def _kb_dir(cls, resource: Any) -> Path | None:
@@ -2832,14 +2814,14 @@ class TreeCatalogBuilder:
         read), so there is nothing to serve from a file. Callers treat a read
         failure as a cache miss rather than as a route failure. ``paths`` lets
         a caller that already resolved the library pass its ``_paths`` tuple in
-        instead of paying for the index and version lookup twice.
+        instead of resolving the service storage twice.
         """
         _kb_root, storage_dir, cache_root = paths or cls._paths(resource)
         row = cls._document_row(storage.database_path(storage_dir), document_key)
         if row is None:
             return None
         record = storage.read_parse_signatures(
-            cls._parse_storage_dir(Path(_kb_root))
+            cls._parse_storage_dir(cls._kb_dir(resource) or Path(_kb_root))
         ).get(str(document_key)) or {}
         parser_signature = ""
         engine = None
@@ -3833,7 +3815,7 @@ class TreeCatalogBuilder:
         database = storage.database_path(storage_dir)
         raw_documents, chunks = cls._chunk_catalog(database)
         parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(_kb_root)
+            cls._parse_storage_dir(cls._kb_dir(resource) or _kb_root)
         )
         cls._attach_parse_signatures(raw_documents, parse_records)
         raw_documents = cls._current_documents(raw_documents, parse_records)
@@ -3982,7 +3964,9 @@ class TreeCatalogBuilder:
         try:
             paths = cls._paths(resource, immutable=True) if immutable else cls._paths(resource)
             _kb_root, storage_dir, _cache_root = paths
-            parse_storage = cls._parse_storage_dir(_kb_root, immutable=immutable)
+            parse_storage = cls._parse_storage_dir(
+                cls._kb_dir(resource) or _kb_root, immutable=immutable
+            )
             payload = json.loads((parse_storage / CATALOG_FILENAME).read_text(encoding="utf-8"))
         except (OSError, TypeError, ValueError):
             return None
@@ -4033,7 +4017,9 @@ class TreeCatalogBuilder:
             else cls._chunk_catalog(database)
         )
         parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(_kb_root, immutable=immutable)
+            cls._parse_storage_dir(
+                cls._kb_dir(resource) or _kb_root, immutable=immutable
+            )
         )
         cls._attach_parse_signatures(raw_documents, parse_records)
         document = next(
@@ -4113,7 +4099,7 @@ class TreeCatalogBuilder:
             return None
         raw_documents, chunks = cls._chunk_catalog(database)
         parse_records = storage.read_parse_signatures(
-            cls._parse_storage_dir(kb_root)
+            cls._parse_storage_dir(cls._kb_dir(resource) or kb_root)
         )
         cls._attach_parse_signatures(raw_documents, parse_records)
         current = {

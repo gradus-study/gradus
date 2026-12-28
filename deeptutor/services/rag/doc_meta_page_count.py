@@ -73,10 +73,11 @@ import tempfile
 from typing import Any
 
 from .book_meta_publish import doc_meta_lock
+from .source_pages import CATALOG_FILENAME, parse_artifacts_dir
 
 DOC_META_NAME = "doc_meta.json"
 BACKUP_PREFIX = "doc_meta.json.bak-page-count-"
-SOURCE_PAGES_NAME = "source_pages.json"
+SOURCE_PAGES_NAME = CATALOG_FILENAME
 TEXT_LAYER_SAMPLE_PAGES = 5
 TEXT_LAYER_SCAN_BYTES_PER_PAGE = 16 * 1024
 #: A scanned page is one page-sized image; a figure inset covers much less.
@@ -123,7 +124,7 @@ class FactsUpdate:
 
 
 class IndexPageCounts:
-    """Per-document page counts recorded by a ready index's ``source_pages.json``.
+    """Per-document page counts recorded in a library's ``source_pages.json``.
 
     The same rule as :meth:`TreeCatalogBuilder.document_page_count`: one entry
     per physical page, each carrying the owning document's ``page_count``, so
@@ -140,12 +141,14 @@ class IndexPageCounts:
         self._by_key = dict(by_key or {})
 
     @classmethod
-    def of(cls, storage_dir: str | Path | None) -> "IndexPageCounts":
-        if storage_dir is None:
+    def of(cls, library_dir: str | Path | None) -> "IndexPageCounts":
+        if library_dir is None:
             return cls()
         try:
             payload = json.loads(
-                (Path(storage_dir) / SOURCE_PAGES_NAME).read_text(encoding="utf-8")
+                (parse_artifacts_dir(Path(library_dir)) / SOURCE_PAGES_NAME).read_text(
+                    encoding="utf-8"
+                )
             )
         except (OSError, ValueError):
             return cls()
@@ -186,7 +189,7 @@ class IndexPageCounts:
 
     @property
     def has_source_pages(self) -> bool:
-        """Whether the index published any ``source_pages.json`` lengths at all."""
+        """Whether the parse artefact catalog contains any recorded lengths."""
         return bool(self._by_key_digest or self._by_key)
 
     def as_dict(self) -> dict[str, int]:

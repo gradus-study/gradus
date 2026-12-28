@@ -16,6 +16,7 @@ from deeptutor.services.rag.source_pages import (
     SOURCE_SCHEMA_VERSION,
     SourcePageError,
     SourceRef,
+    parse_artifacts_dir,
     render_source_page,
     resolve_source,
 )
@@ -128,7 +129,7 @@ def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str
                 raise LessonUnavailable(
                     "A selected knowledge base has no compatible completed index. Re-index it or select a ready knowledge base."
                 )
-            catalog_dir = storage
+            catalog_dir = parse_artifacts_dir(directory)
             mode = "hybrid_page_index"
             if not (storage / CATALOG_FILENAME).is_file():
                 raise LessonUnavailable("Re-index the knowledge base to prepare located PDF pages.")

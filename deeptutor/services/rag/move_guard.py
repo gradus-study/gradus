@@ -46,6 +46,7 @@ def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
                     "fulltext_index.sqlite3",
                     "source_pages.json",
                     "parse_signatures.json",
+                    "parse_artifacts",
                 }
                 or child.name.startswith("p1b11d_")
             ):

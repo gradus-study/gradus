@@ -245,7 +245,7 @@ class PageCountBackfill:
         report = PageCountBackfillReport(kb_name=kb_dir.name, kb_dir=kb_dir, dry_run=dry_run)
         meta = DocMetaPageCount.read(kb_dir)
         storage_dir, signatures = cls._index_signatures(kb_dir, immutable=True)
-        index_counts = IndexPageCounts.of(storage_dir)
+        index_counts = IndexPageCounts.of(kb_dir)
         recorded_hashes = cls._recorded_hashes(kb_dir)
         cache = Path(cache_root) if cache_root is not None else cls.default_cache_root(kb_dir)
         resource = SimpleNamespace(name=kb_dir.name, base_dir=kb_dir)
@@ -469,31 +469,15 @@ class PageCountBackfill:
     def _index_signatures(
         cls, kb_dir: Path, *, immutable: bool = False
     ) -> tuple[Path | None, dict[str, dict[str, str]]]:
-        """The ready index's storage directory and its ``document_key -> signature`` map."""
+        """The fixed parse-artifact directory and its document signatures."""
         try:
-            from deeptutor.services.rag.index_probe import (
-                latest_published_fulltext_index_version,
-                latest_ready_provider_version,
-            )
             from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
                 read_parse_signatures,
             )
+            from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-            ready = (
-                latest_ready_provider_version(kb_dir, "library_search", immutable=True)
-                if immutable
-                else latest_ready_provider_version(kb_dir, "library_search")
-            )
-            version = ready or (
-                latest_published_fulltext_index_version(kb_dir, immutable=True)
-                if immutable
-                else latest_published_fulltext_index_version(kb_dir)
-            )
-            if version is None:
-                return None, {}
-            storage_dir = Path(str(version.get("storage_path") or ""))
-            if not storage_dir.is_dir():
-                return None, {}
+            del immutable
+            storage_dir = parse_artifacts_dir(kb_dir)
             return storage_dir, read_parse_signatures(storage_dir)
         except Exception:  # noqa: BLE001 - sources b and c still work
             return None, {}

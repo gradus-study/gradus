@@ -662,6 +662,7 @@ class ReflowPageReader:
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             read_parse_signatures,
         )
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
         from deeptutor.services.rag.source_visuals import _SOURCE_DIGESTS
         from deeptutor.services.workspace.context import current_workspace_id
         from deeptutor.utils import pdf_backend
@@ -669,7 +670,14 @@ class ReflowPageReader:
         if page < 1:
             raise ReflowPageError("page must be positive")
         missing = {"page": page, "quality": "missing", "blocks": []}
-        signature = read_parse_signatures(storage_dir).get(source_path)
+        library_dir = next(
+            (parent.parent for parent in source_file_path.parents if parent.name == "raw"),
+            None,
+        )
+        if library_dir is None:
+            return missing
+        parse_dir = parse_artifacts_dir(library_dir)
+        signature = read_parse_signatures(parse_dir).get(source_path)
         if not signature:
             return missing
         source_hash = signature.get("source_digest", "")
@@ -687,7 +695,7 @@ class ReflowPageReader:
             return missing
         stamp = artifact.stat()
         key = (
-            str(storage_dir.resolve()),
+            str(parse_dir.resolve()),
             str(artifact.resolve()),
             stamp.st_mtime_ns,
             stamp.st_size,

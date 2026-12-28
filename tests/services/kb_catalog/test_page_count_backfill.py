@@ -121,7 +121,7 @@ def write_index(
     signatures: dict[str, dict[str, str]] | None = None,
     digest: str = DIGEST,
 ) -> Path:
-    version = kb / "version-1"
+    version = kb / "parse_artifacts"
     version.mkdir()
     if page_counts is not None:
         pages = [
@@ -149,180 +149,6 @@ def signature(key: str) -> dict[str, str]:
         "engine": "ovisocr",
         "parser_signature": PARSE_SIG,
     }
-
-
-def write_published_index(
-    kb: Path, *, last_pages: dict[str, int], journal_mode: str = "DELETE"
-) -> Path:
-    """A published full-text index built before ``source_pages.json`` existed."""
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        for key, last_page in last_pages.items():
-            storage.replace_document(
-                connection,
-                document_key=key,
-                chunks=[
-                    {
-                        "document_key": key,
-                        "source_digest": DIGEST,
-                        "file_name": key,
-                        "page_index": last_page,
-                        "page": last_page + 1,
-                        "section": None,
-                        "locator_kind": "page",
-                        "content": "synthetic indexed chunk",
-                    }
-                ],
-            )
-        connection.commit()
-        if journal_mode != "WAL":
-            # The snapshot tests compare every file under the KB, so their
-            # fixtures stay in DELETE mode; the WAL test below adds a real WAL
-            # database instead of weakening those snapshots.
-            connection.execute("PRAGMA journal_mode=DELETE")
-            connection.commit()
-    finally:
-        connection.close()
-    (version / "parse_signatures.json").write_text(
-        json.dumps({"version": 1, "documents": {key: signature(key) for key in last_pages}}),
-        encoding="utf-8",
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version
-
-
-def write_reingested_index(kb: Path, *, superseded_last_page: int, current_last_page: int) -> Path:
-    """A published index still holding the superseded digest's chunks beside the current ones."""
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        chunks = [
-            {
-                "document_key": "a.pdf",
-                "source_digest": digest,
-                "file_name": "a.pdf",
-                "page_index": last_page,
-                "page": last_page + 1,
-                "section": None,
-                "locator_kind": "page",
-                "content": "synthetic indexed chunk",
-            }
-            for digest, last_page in (
-                (SUPERSEDED_DIGEST, superseded_last_page),
-                (CURRENT_DIGEST, current_last_page),
-            )
-        ]
-        storage.replace_document(connection, document_key="a.pdf", chunks=chunks)
-        connection.commit()
-        connection.execute("PRAGMA journal_mode=DELETE")
-        connection.commit()
-    finally:
-        connection.close()
-    (version / "parse_signatures.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "documents": {
-                    "a.pdf": {
-                        "source_digest": CURRENT_DIGEST,
-                        "engine": "ovisocr",
-                        "parser_signature": PARSE_SIG,
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version
-
-
-def write_stale_index(
-    kb: Path, *, last_page: int, record_digest: str | None
-) -> tuple[Path, dict[str, dict[str, str]]]:
-    """A published index whose only chunks carry the superseded digest.
-
-    ``record_digest`` names the digest in ``parse_signatures.json``; ``None``
-    leaves the key out, so only the recorded file hash identifies the current
-    version.
-    """
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        storage.replace_document(
-            connection,
-            document_key="a.pdf",
-            chunks=[
-                {
-                    "document_key": "a.pdf",
-                    "source_digest": SUPERSEDED_DIGEST,
-                    "file_name": "a.pdf",
-                    "page_index": last_page,
-                    "page": last_page + 1,
-                    "section": None,
-                    "locator_kind": "page",
-                    "content": "synthetic superseded chunk",
-                }
-            ],
-        )
-        connection.commit()
-        connection.execute("PRAGMA journal_mode=DELETE")
-        connection.commit()
-    finally:
-        connection.close()
-    records = (
-        {}
-        if record_digest is None
-        else {
-            "a.pdf": {
-                "source_digest": record_digest,
-                "engine": "ovisocr",
-                "parser_signature": PARSE_SIG,
-            }
-        }
-    )
-    (version / "parse_signatures.json").write_text(
-        json.dumps({"version": 1, "documents": records}), encoding="utf-8"
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version, records
 
 
 def snapshot_files(root: Path) -> dict[str, tuple[int, int]]:
@@ -492,16 +318,16 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
 
 
 def test_dry_run_never_rebuilds_the_tree_catalog_of_an_old_index(tmp_path):
-    """A dry run must not repair the catalog of an index that lacks source_pages.json."""
+    """A dry run reads the fixed parse artefacts without creating catalog state."""
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
     make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3})
+    artifacts = write_index(kb, page_counts={"a.pdf": 3}, signatures={"a.pdf": signature("a.pdf")})
     before = snapshot_files(kb)
 
     report = PageCountBackfill.run(kb, dry_run=True)
 
     assert snapshot_files(kb) == before
-    assert not (version / "p1b11d_tree_catalog.json").exists()
+    assert set(artifacts.iterdir()) == {artifacts / "source_pages.json", artifacts / "parse_signatures.json"}
     assert report.would_write == 1 and report.written == 0
     assert report.source_counts[SOURCE_INDEX] == 1
 
@@ -567,105 +393,6 @@ def test_index_helper_is_reused_when_source_pages_is_absent(tmp_path, monkeypatc
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 12
 
 
-def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(tmp_path, monkeypatch):
-    """A key with two digests must not report the superseded version's last page."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 9)
-    version = write_reingested_index(kb, superseded_last_page=3, current_last_page=8)
-    patch_index(
-        monkeypatch,
-        version,
-        {
-            "a.pdf": {
-                "source_digest": CURRENT_DIGEST,
-                "engine": "ovisocr",
-                "parser_signature": PARSE_SIG,
-            }
-        },
-    )
-
-    dry = PageCountBackfill.run(kb, dry_run=True)
-    real = PageCountBackfill.run(kb)
-
-    assert real.documents[0].candidates.index == dry.documents[0].candidates.index == 9
-
-
-@pytest.mark.parametrize("record_digest", [CURRENT_DIGEST, None])
-def test_stale_index_chunks_are_not_a_page_count_on_the_fallback(
-    tmp_path, monkeypatch, record_digest
-):
-    """Without ``source_pages.json`` only the current digest's chunks may count."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 2)
-    # The recorded file hash names the current version even when the parse
-    # record lacks the key.
-    (kb / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"a.pdf": CURRENT_DIGEST}}), encoding="utf-8"
-    )
-    version, records = write_stale_index(kb, last_page=40, record_digest=record_digest)
-    patch_index(monkeypatch, version, records)
-
-    dry = PageCountBackfill.run(kb, dry_run=True)
-    real = PageCountBackfill.run(kb)
-
-    assert dry.documents[0].candidates.index is None
-    assert real.documents[0].candidates.index is None
-    assert dry.source_counts[SOURCE_INDEX] == 0
-    assert real.source_counts[SOURCE_INDEX] == 0
-    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 2
-
-
-def test_matching_index_chunks_still_produce_the_last_page_candidate(tmp_path, monkeypatch):
-    """The digest filter must keep the fallback for the current version's chunks."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 2)
-    version = write_published_index(kb, last_pages={"a.pdf": 40})
-    patch_index(monkeypatch, version, {"a.pdf": signature("a.pdf")})
-
-    dry = PageCountBackfill.run(kb, dry_run=True)
-    real = PageCountBackfill.run(kb)
-
-    assert dry.documents[0].candidates.index == 41
-    assert real.documents[0].candidates.index == 41
-
-
-def test_dry_run_on_a_wal_index_leaves_no_sidecars(tmp_path):
-    """Reading a WAL index for a dry run must not create ``-wal``/``-shm``."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "fulltext_index.sqlite3"
-    # A WAL database's header keeps write/read version 2 after the writer closes.
-    assert database.read_bytes()[18:20] == b"\x02\x02"
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
-    before = snapshot_files(kb)
-
-    report = PageCountBackfill.run(kb, dry_run=True)
-
-    assert snapshot_files(kb) == before
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
-    assert report.would_write == 1 and report.written == 0
-
-
-def test_non_dry_run_never_builds_catalogs_or_writes_sidecars(tmp_path):
-    """The write pass may touch ``doc_meta`` only, never the index it reads."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "fulltext_index.sqlite3"
-    assert database.read_bytes()[18:20] == b"\x02\x02"
-
-    report = PageCountBackfill.run(kb)
-
-    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 4
-    assert report.written == 1
-    assert not (version / "p1b11d_tree_catalog.json").exists()
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
-
-
 def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch):
     """Batching keeps one locked atomic write and one backup for the whole KB."""
     _, kb = make_kb(tmp_path)
@@ -688,10 +415,11 @@ def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch
     assert len(list(kb.glob("doc_meta.json.bak-page-count-*"))) == 1
 
 
-def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path):
+def test_page_count_uses_the_fixed_parse_artifact_catalog(tmp_path, monkeypatch):
     _, kb = make_kb(tmp_path)
     make_pdf(kb / "raw" / "a.pdf", 3)
-    write_published_index(kb, last_pages={"a.pdf": 4})
+    artifacts = write_index(kb, page_counts={"a.pdf": 5}, signatures={"a.pdf": signature("a.pdf")})
+    patch_index(monkeypatch, artifacts, {"a.pdf": signature("a.pdf")})
 
     PageCountBackfill.run(kb)
 
@@ -699,8 +427,9 @@ def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path):
 
 
 def test_index_page_counts_match_the_document_digest(tmp_path):
-    version = tmp_path / "version-1"
-    version.mkdir()
+    library = tmp_path / "library"
+    version = library / "parse_artifacts"
+    version.mkdir(parents=True)
     pages = [
         {"document_key": "a.pdf", "source_digest": "d1", "page_count": 3},
         {"document_key": "a.pdf", "source_digest": "d1", "page_count": 5},
@@ -708,7 +437,7 @@ def test_index_page_counts_match_the_document_digest(tmp_path):
     ]
     (version / "source_pages.json").write_text(json.dumps({"pages": pages}), encoding="utf-8")
 
-    counts = IndexPageCounts.of(version)
+    counts = IndexPageCounts.of(library)
 
     assert counts.for_document("a.pdf", "d1") == 5
     assert counts.for_document("a.pdf", "d2") == 9
@@ -718,12 +447,13 @@ def test_index_page_counts_match_the_document_digest(tmp_path):
 
 
 def test_index_page_counts_reject_a_stale_digest(tmp_path):
-    version = tmp_path / "version-1"
-    version.mkdir()
+    library = tmp_path / "library"
+    version = library / "parse_artifacts"
+    version.mkdir(parents=True)
     pages = [{"document_key": "a.pdf", "source_digest": "d1", "page_count": 5}]
     (version / "source_pages.json").write_text(json.dumps({"pages": pages}), encoding="utf-8")
 
-    counts = IndexPageCounts.of(version)
+    counts = IndexPageCounts.of(library)
 
     assert counts.for_document("a.pdf", "d2") is None
 
@@ -785,7 +515,7 @@ def test_nested_document_with_a_matching_digest_uses_its_own_index_count(tmp_pat
     (kb / "metadata.json").write_text(
         json.dumps({"file_hashes": {"sub/book.pdf": CURRENT_DIGEST}}), encoding="utf-8"
     )
-    version = kb / "version-1"
+    version = kb / "parse_artifacts"
     version.mkdir()
     (version / "source_pages.json").write_text(
         json.dumps(
@@ -1896,26 +1626,6 @@ def test_measurement_only_bib_is_not_kept():
     assert not _is_kept({"status": "pending", "title": "Synthetic Title"})
     assert not _is_kept(None)
     assert not _is_kept({})
-
-
-def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(tmp_path):
-    """Both digests' chunks under one key: the catalogue and its sections name the current one."""
-    from types import SimpleNamespace
-
-    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-
-    _, kb = make_kb(tmp_path)
-    write_reingested_index(kb, superseded_last_page=40, current_last_page=4)
-    resource = SimpleNamespace(name=kb.name, base_dir=kb)
-
-    documents, _storage, _database = TreeCatalogBuilder.build(resource)
-    keyed = [item for item in documents if item.document_key == "a.pdf"]
-    assert [item.source_digest for item in keyed] == [CURRENT_DIGEST]
-    assert keyed[0].max_page == 4
-
-    catalog = TreeCatalogBuilder.document_sections(resource, "a.pdf")
-    assert catalog is not None
-    assert catalog.document.source_digest == CURRENT_DIGEST
 
 
 def test_current_documents_keep_the_first_entry_without_a_parse_record():

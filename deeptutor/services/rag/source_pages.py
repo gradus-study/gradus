@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +16,26 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SOURCE_SCHEMA_VERSION = 1
 CATALOG_FILENAME = "source_pages.json"
+PARSE_ARTIFACTS_DIRNAME = "parse_artifacts"
+PARSE_ARTIFACTS_LOCK_NAME = ".parse_artifacts.lock"
+
+
+def parse_artifacts_dir(library_dir: Path) -> Path:
+    """Return the fixed directory for backend-owned parse artefacts."""
+    return Path(library_dir) / PARSE_ARTIFACTS_DIRNAME
+
+
+@contextmanager
+def parse_artifacts_lock(storage_dir: Path) -> Iterator[None]:
+    """Serialize read-modify-write updates to a library's parse artefacts."""
+    root = Path(storage_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / PARSE_ARTIFACTS_LOCK_NAME, "a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class SourcePageError(ValueError):
@@ -174,22 +197,43 @@ def page_catalog(storage_dir: Path) -> list[dict[str, Any]]:
     return payload.get("pages", [])
 
 
-def persist_page_catalog(documents: list[Any], storage_dir: Path) -> None:
+def persist_page_catalog(
+    documents: list[Any], storage_dir: Path, *, replaced: set[str] | None = None
+) -> None:
     pages = []
     for document in documents:
         meta = getattr(document, "metadata", {})
         if meta.get("source_schema_version") == SOURCE_SCHEMA_VERSION and "page_index" in meta:
-            pages.append({k: v for k, v in meta.items() if k != "file_path"})
-    if not pages:
+            page = {k: v for k, v in meta.items() if k != "file_path"}
+            pages.append(page)
+    replaced_keys = {str(key) for key in (replaced or ())}
+    if not pages and not replaced_keys:
         return
     target = storage_dir / CATALOG_FILENAME
     if target.exists():
         old = page_catalog(storage_dir)
-        replaced = {p["document_key"] for p in pages}
-        pages = [p for p in old if p.get("document_key") not in replaced] + pages
+        replaced_keys.update(str(p["document_key"]) for p in pages)
+        pages = [p for p in old if p.get("document_key") not in replaced_keys] + pages
     temp = target.with_suffix(".tmp")
     temp.write_text(
         json.dumps({"schema_version": SOURCE_SCHEMA_VERSION, "pages": pages}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    temp.replace(target)
+
+
+def remove_page_catalog_documents(document_keys: set[str], storage_dir: Path) -> None:
+    """Remove the selected documents' pages while preserving other entries."""
+    target = Path(storage_dir) / CATALOG_FILENAME
+    if not target.is_file():
+        return
+    old = page_catalog(Path(storage_dir))
+    kept = [page for page in old if page.get("document_key") not in document_keys]
+    if len(kept) == len(old):
+        return
+    temp = target.with_suffix(".tmp")
+    temp.write_text(
+        json.dumps({"schema_version": SOURCE_SCHEMA_VERSION, "pages": kept}, ensure_ascii=False),
         encoding="utf-8",
     )
     temp.replace(target)

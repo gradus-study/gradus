@@ -34,6 +34,12 @@ from deeptutor.services.rag.library_search_readers import (
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.source_pages import (
+    parse_artifacts_dir,
+    parse_artifacts_lock,
+    persist_page_catalog,
+    remove_page_catalog_documents,
+)
 
 from .chunk_types import ChunkIdentity
 from .config import (
@@ -267,9 +273,9 @@ class LibrarySearchPipeline:
 
     def _prepared_documents(
         self, kb_name: str, file_paths: list[str], *, skip_unreadable: bool
-    ) -> tuple[dict[str, list[dict[str, Any]]], list[Any], set[str]]:
+    ) -> tuple[dict[str, list[dict[str, Any]]], list[Any], list[Any], set[str]]:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        _, chunks, accepted, visuals = self._fts._load_chunks(
+        catalog_documents, chunks, accepted, visuals = self._fts._load_chunks(
             file_paths,
             kb_dir,
             **self._fts._policy_args(kb_name),
@@ -279,7 +285,7 @@ class LibrarySearchPipeline:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for chunk in chunks:
             grouped.setdefault(str(chunk["document_key"]), []).append(chunk)
-        return grouped, visuals, {
+        return grouped, visuals, catalog_documents, {
             self._fts._document_key(Path(path), kb_dir) for path in accepted
         }
 
@@ -369,6 +375,7 @@ class LibrarySearchPipeline:
         kb_name: str,
         grouped: dict[str, list[dict[str, Any]]],
         visuals: list[Any],
+        catalog_documents: list[Any],
     ) -> bool:
         client = library_search_client()
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
@@ -414,6 +421,20 @@ class LibrarySearchPipeline:
                 except Exception:
                     self.logger.exception("Could not compensate a partial library write")
             raise
+        parse_dir = parse_artifacts_dir(kb_dir)
+        parse_dir.mkdir(parents=True, exist_ok=True)
+        signatures = {
+            key: value
+            for key, value in self._fts._parse_records.items()
+            if key in grouped
+        }
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            write_parse_signatures,
+        )
+
+        with parse_artifacts_lock(parse_dir):
+            write_parse_signatures(parse_dir, signatures, replaced=set(grouped), merge=True)
+            persist_page_catalog(catalog_documents, parse_dir, replaced=set(grouped))
         return True
 
     async def _prepare_and_write(
@@ -425,7 +446,7 @@ class LibrarySearchPipeline:
         indexed_file_callback: Any | None = None,
     ) -> bool:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        grouped, visuals, prepared = await asyncio.to_thread(
+        grouped, visuals, catalog_documents, prepared = await asyncio.to_thread(
             self._prepared_documents,
             kb_name,
             list(file_paths),
@@ -444,7 +465,7 @@ class LibrarySearchPipeline:
             raise LibrarySearchCoverageError(coverage)
         if not grouped:
             return False
-        success = await self._write_prepared(kb_name, grouped, visuals)
+        success = await self._write_prepared(kb_name, grouped, visuals, catalog_documents)
         if success and indexed_file_callback is not None:
             indexed_file_callback(
                 [
@@ -480,6 +501,10 @@ class LibrarySearchPipeline:
                 "document_key": None,
             }
         )
+        parse_dir = parse_artifacts_dir(kb_dir)
+        with parse_artifacts_lock(parse_dir):
+            for name in ("parse_signatures.json", "source_pages.json"):
+                (parse_dir / name).unlink(missing_ok=True)
         return True
 
     async def remove_document(self, kb_name: str, document_key: str) -> bool:
@@ -502,6 +527,16 @@ class LibrarySearchPipeline:
                 "document_key": entry["document_id"],
             }
         )
+        parse_dir = parse_artifacts_dir(kb_dir)
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            write_parse_signatures,
+        )
+
+        with parse_artifacts_lock(parse_dir):
+            write_parse_signatures(
+                parse_dir, {}, replaced={document_key}, merge=True
+            )
+            remove_page_catalog_documents({document_key}, parse_dir)
         from deeptutor.knowledge.document_registry import remove_library_document
 
         remove_library_document(kb_dir / "metadata.json", entry["document_id"])

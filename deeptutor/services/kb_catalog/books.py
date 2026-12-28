@@ -296,16 +296,6 @@ class DocMetaStore:
         return parsed
 
 
-def active_index_dir(kb_dir: Path) -> Path | None:
-    """The newest ready flat index version of a library."""
-    from deeptutor.services.rag.index_versioning import list_kb_versions
-
-    for entry in list_kb_versions(kb_dir):
-        if entry.get("layout") == "flat" and entry.get("ready"):
-            return Path(str(entry["storage_path"]))
-    return None
-
-
 class RecordedHashes:
     """``{raw name: sha256}`` from records only — never a streamed hash.
 
@@ -343,19 +333,18 @@ class RecordedHashes:
 
     @classmethod
     def _active_signatures(cls, kb_dir: Path) -> dict[str, str]:
-        """``raw name -> source_digest`` of the newest ready flat index version."""
+        """``raw name -> source_digest`` from the library's parse artefacts."""
         try:
             from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
                 read_parse_signatures,
             )
+            from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-            storage_dir = active_index_dir(kb_dir)
-            if storage_dir is not None:
-                records = read_parse_signatures(storage_dir)
-                return {
-                    str(key): str(value.get("source_digest") or "")
-                    for key, value in records.items()
-                }
+            records = read_parse_signatures(parse_artifacts_dir(kb_dir))
+            return {
+                str(key): str(value.get("source_digest") or "")
+                for key, value in records.items()
+            }
         except Exception:  # noqa: BLE001 - a broken version store only removes this source
             logger.warning("kb_catalog: could not read the parse signatures of %s", kb_dir.name)
         return {}
@@ -535,8 +524,9 @@ class IndexPageLengths:
     @classmethod
     def of(cls, kb_dir: Path) -> dict[str, int]:
         try:
-            storage_dir = active_index_dir(kb_dir)
-            return cls._read(storage_dir / SOURCE_PAGES_NAME) if storage_dir else {}
+            from deeptutor.services.rag.source_pages import parse_artifacts_dir
+
+            return cls._read(parse_artifacts_dir(kb_dir) / SOURCE_PAGES_NAME)
         except FileNotFoundError:
             return {}
         except (OSError, ValueError):
