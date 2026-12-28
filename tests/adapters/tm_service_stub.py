@@ -9,7 +9,6 @@ import json
 import select
 import socket
 import threading
-import time
 from typing import Any
 
 SYNTHETIC_TOKEN = "test-token-not-a-real-secret"
@@ -159,10 +158,6 @@ class TmServiceStub:
         self._stream_headers(handler, record)
         session_id = str(record.body.get("session_id") or "")
         turn_id = str(record.body.get("turn_id") or "")
-        delay = _float_param(tm_params, "chunk_delay", 0.0)
-        if delay > 0:
-            time.sleep(delay)
-
         if mode == "malformed":
             self._write_chunk(handler, b"this-is-not-json\n")
             self._finish(handler)
@@ -241,16 +236,14 @@ class TmServiceStub:
                 {"stage": "planning", "description": "starting", "done": False},
             )
             self._emit(handler, record, "content", {"content": "first"})
-            deadline = time.monotonic() + 15.0
-            interval = _float_param(tm_params, "chunk_delay", 0.05)
-            while time.monotonic() < deadline:
-                if self._peer_closed(handler):
+            # Keep the response open until the client-side timeout closes it.
+            # select() yields to the kernel and reports the peer close without
+            # adding a wall-clock delay to the test.
+            while True:
+                readable, _, _ = select.select([handler.connection], [], [], 0.1)
+                if readable and self._peer_closed(handler):
                     record.client_disconnected = True
                     return
-                if mode == "slow_drip":
-                    self._emit(handler, record, "content", {"content": "tick"})
-                time.sleep(max(0.01, interval))
-            return
 
         if mode == "upstream_error":
             self._emit(
@@ -387,8 +380,6 @@ class TmServiceStub:
                 {"stage": "planning", "description": "starting", "done": False},
             )
             for offset in (1, 2):
-                if delay > 0:
-                    time.sleep(delay)
                 self._emit(
                     handler,
                     record,
