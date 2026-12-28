@@ -33,11 +33,6 @@ log = logging.getLogger(__name__)
 #: ``fixture`` = controlled local material.
 RetrievalMode = Literal["normal", "off", "unrelated", "fixture"]
 
-#: Arm keys that no longer mean anything; a stored config may still carry them.
-_RETIRED_KEYS = ("claim_check", "mode")
-_logged_retired_keys: set[str] = set()
-
-
 class ArmConfig(BaseModel):
     """One experiment arm. Empty model ids mean the model registry default."""
 
@@ -52,17 +47,6 @@ class ArmConfig(BaseModel):
     unrelated_query: str = ""
     #: Fixture file name stem; required and constrained when retrieval is ``fixture``.
     fixture_set: str = ""
-
-    @model_validator(mode="before")
-    @classmethod
-    def _ignore_retired_keys(cls, value: Any) -> Any:
-        if not isinstance(value, Mapping):
-            return value
-        for key in _RETIRED_KEYS:
-            if key in value and key not in _logged_retired_keys:
-                log.info("dialogue_experiment_ignored_key key=%s", key)
-                _logged_retired_keys.add(key)
-        return {key: item for key, item in value.items() if key not in _RETIRED_KEYS}
 
     @model_validator(mode="after")
     def _retrieval_needs_configuration(self) -> "ArmConfig":
