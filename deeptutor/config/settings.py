@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Configuration Settings for DeepTutor
 
