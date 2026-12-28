@@ -105,10 +105,11 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     admin = make_user(accounts["admin"]["id"], username="admin", role="admin")
 
     kb = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases" / "shared-x"
-    (kb / "raw").mkdir(parents=True)
-    (kb / "raw" / "book.pdf").write_bytes(RAW_BYTES)
     manager = admin_kb_manager()
-    manager.register_knowledge_base("shared-x")
+    from tests._support.libraries import create_library
+
+    create_library(manager, "shared-x")
+    (kb / "raw" / "book.pdf").write_bytes(RAW_BYTES)
     manager.config["knowledge_bases"]["shared-x"]["rag_provider"] = "library_search"
     # Casdoor shares a library with students only once publication marks it
     # visible; the retired default-shared set did that implicitly.

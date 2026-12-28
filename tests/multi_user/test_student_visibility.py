@@ -36,6 +36,7 @@ from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigS
 from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.libraries import create_library
 from tests.casdoor_fake import save_grant
 from tests.rag_fixtures import seed_ready_library_search_version
 
@@ -66,6 +67,11 @@ class UserInstaller:
 
 
 def make_kb(root: Path, name: str) -> Path:
+    """Create and seed a library that the visibility tests can publish."""
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    manager = KnowledgeBaseManager(base_dir=root)
+    create_library(manager, name)
     kb = root / name
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
@@ -94,8 +100,6 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch):
     make_kb(admin_root, "shared-open")
     make_kb(admin_root, "shared-hidden")
     manager = admin_kb_manager()
-    manager.register_knowledge_base("shared-open")
-    manager.register_knowledge_base("shared-hidden")
     for name in ("shared-open", "shared-hidden"):
         manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
@@ -314,19 +318,11 @@ async def test_toggle_unknown_library_is_404(env) -> None:
     assert response.status_code == 404
 
 
-def test_re_registration_preserves_the_hidden_flag(mu_isolated_root) -> None:
-    """A wholesale entry rebuild (re-register / auto-register) keeps the flag."""
+def test_auto_registration_preserves_the_hidden_flag(mu_isolated_root) -> None:
     make_kb(admin_kb_base_dir(), "shared-x")
     manager = admin_kb_manager()
-    manager.register_knowledge_base("shared-x")
     set_flag("shared-x", False)
 
-    # Re-registering rebuilds the entry wholesale; the hidden flag must survive
-    # even though the toggle wrote it through a different writer (config service).
-    manager.register_knowledge_base("shared-x", description="registered again")
-    assert manager.get_kb_entry("shared-x")["visible_to_students"] is False
-
-    # Auto-register rebuilds likewise (rediscovery after a config reload).
     manager._auto_register_kb("shared-x")
     assert manager.get_kb_entry("shared-x")["visible_to_students"] is False
 

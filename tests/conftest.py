@@ -80,16 +80,17 @@ def explicit_account(make_user, monkeypatch):
 @pytest.fixture
 def casdoor_kbs(explicit_account, synthetic_casdoor):
     """Register only the synthetic libraries requested by a feature test."""
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.multi_user import paths
+    from tests._support.libraries import create_library
     from tests.casdoor_fake import load_grant, save_grant
 
     def register(*names):
         root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
+        from deeptutor.knowledge.manager import KnowledgeBaseManager
+
         manager = KnowledgeBaseManager(base_dir=str(root))
         for name in names:
-            (root / name).mkdir(parents=True, exist_ok=True)
-            manager.register_knowledge_base(name)
+            create_library(manager, name)
         grant = load_grant(explicit_account.id)
         grant["knowledge_bases"] += [{"resource_id": f"admin:kb:{name}"} for name in names]
         save_grant(explicit_account.id, grant)

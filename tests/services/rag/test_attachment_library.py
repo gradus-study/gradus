@@ -24,6 +24,7 @@ from deeptutor.services.rag.attachment_library import save_attachment_to_library
 from deeptutor.services.rag.upload_submission import UploadSubmission
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import get_attachment_store, resolve_attachment_original
+from tests._support.libraries import create_library
 
 PERSONAL = "account:kb:personal"
 
@@ -134,10 +135,10 @@ async def test_conversation_delete_leaves_library_with_unreadable_metadata(libra
 @pytest.fixture
 def library():
     manager = account_kb_manager()
+    create_library(manager, "personal")
     kb_dir = manager.base_dir / "personal"
-    (kb_dir / "raw").mkdir(parents=True)
     (kb_dir / "metadata.json").write_text("{}")
-    manager.register_knowledge_base("personal")
+
     manager.set_default("personal")
     configure_library(manager, rag_provider="library_search")
     return manager, kb_dir
@@ -344,8 +345,7 @@ async def test_target_access_uses_real_access_error(library, make_user):
 
     manager, _ = library
     shared = admin_kb_manager()
-    (shared.base_dir / "restricted" / "raw").mkdir(parents=True)
-    shared.register_knowledge_base("restricted")
+    create_library(shared, "restricted")
     student = make_user("saving-student", role="user")
     submit, calls = submission(manager)
     with account_context(student.id):
