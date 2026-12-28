@@ -330,6 +330,35 @@ async def test_a_model_that_is_not_granted_starts_nothing(student: Student) -> N
     assert UnsentUploads.of_account().get(upload_id("notes")) is not None
 
 
+async def test_a_rejected_first_message_does_not_leave_a_conversation(student: Student) -> None:
+    with pytest.raises(RuntimeError, match="denied"):
+        await student.runtime.send(llm_selection=OTHER_MODEL)
+    assert await student.runtime.store.list_sessions() == []
+
+
+async def test_a_rejected_message_keeps_its_existing_conversation_and_messages(
+    student: Student,
+) -> None:
+    sid = (await student.runtime.send())["session_id"]
+    before = await student.runtime.store.get_messages(sid)
+    with pytest.raises(RuntimeError, match="denied"):
+        await student.runtime.send(session_id=sid, llm_selection=OTHER_MODEL)
+    assert await student.runtime.store.get_session(sid) is not None
+    assert await student.runtime.store.get_messages(sid) == before
+
+
+async def test_a_cleanup_failure_does_not_hide_the_model_rejection(
+    student: Student, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def cannot_read_messages(_session_id: str) -> list[dict[str, Any]]:
+        raise RuntimeError("synthetic storage outage")
+
+    monkeypatch.setattr(student.runtime.store, "get_messages", cannot_read_messages)
+    with pytest.raises(RuntimeError, match="denied"):
+        await student.runtime.send(llm_selection=OTHER_MODEL)
+    assert "could not remove the empty conversation created for a rejected send" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("granted", "asked", "used"),
     [

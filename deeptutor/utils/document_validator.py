@@ -173,34 +173,3 @@ class DocumentValidator:
             "size_mb": round(file_size / (1024 * 1024), 2),
             "is_allowed": ext in DocumentValidator.ALLOWED_EXTENSIONS,
         }
-
-    @staticmethod
-    def validate_file(path: str) -> dict:
-        """
-        Validate that a file exists, is readable, and has valid content.
-
-        Args:
-            path: Path to the file to validate
-
-        Returns:
-            File info dictionary
-
-        Raises:
-            ValueError: If file is missing or validation fails
-        """
-        if not os.path.exists(path):
-            raise ValueError(f"File not found: {path}")
-
-        if not os.path.isfile(path):
-            raise ValueError(f"Not a file: {path}")
-
-        if not os.access(path, os.R_OK):
-            raise ValueError(f"File not readable: {path}")
-
-        size = os.path.getsize(path)
-        filename = os.path.basename(path)
-
-        # Validate using validate_upload_safety
-        safe_name = DocumentValidator.validate_upload_safety(filename, size)
-
-        return DocumentValidator.get_file_info(safe_name, size)

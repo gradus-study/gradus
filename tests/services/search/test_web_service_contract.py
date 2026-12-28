@@ -25,9 +25,9 @@ from deeptutor.services.search.web_service import (
     SourceInfo,
     SourceSpec,
     SourceStatus,
-    WebService,
     WebServiceError,
 )
+from deeptutor.services.search.web_service_impl import WebServiceFacade
 
 
 def test_search_defaults_and_full_query_round_trip():
@@ -305,7 +305,7 @@ def test_public_operations_are_async_and_have_no_credential_parameters():
         ("fetch", ["self", "query"]),
         ("list_sources", ["self"]),
     ]:
-        operation = getattr(WebService, name)
+        operation = getattr(WebServiceFacade, name)
         assert inspect.iscoroutinefunction(operation)
         assert list(inspect.signature(operation).parameters) == parameters
 

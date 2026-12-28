@@ -228,11 +228,15 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-py315t
       - name: Ruff (config in pyproject.toml)
         run: |
           pip install ruff==0.17.3
           ruff check deeptutor tutor scripts
+      - name: New backend test waits, clocks and randomness
+        run: python scripts/checks/test_determinism.py
 
   backend:
     needs: changes

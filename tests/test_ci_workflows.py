@@ -111,3 +111,10 @@ def test_the_split_check_reports_tests_that_are_missing_or_repeated() -> None:
     assert problems(["a", "b"], [["a"], []]) == ["no part runs b"]
     assert len(problems(["a"], [["a"], ["a"]])) == 1
     assert problems([], [[], []])
+
+
+def test_backend_tests_install_the_ruff_that_ci_lints_with() -> None:
+    # The test-determinism tests start Ruff from the development dependencies.
+    lint = re.search(r"pip install (ruff==\S+)", (ROOT / ".github/workflows/ci.yml").read_text())
+    development = (ROOT / "requirements/dev.txt").read_text(encoding="utf-8").splitlines()
+    assert lint and lint[1] in development
