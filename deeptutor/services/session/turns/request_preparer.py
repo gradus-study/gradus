@@ -446,12 +446,16 @@ class TurnRequestPreparer:
         # so that a turn never falls through to the site's default model.
         from deeptutor.access.entry import Busy
         from deeptutor.services.i18n import t
-        from deeptutor.services.model_selection.granted import agranted_llm_selection
+        from deeptutor.services.model_selection.granted import LLMNotGranted, agranted_llm_selection
 
         try:
             llm_selection = await agranted_llm_selection(llm_selection) or {}
         except Busy as exc:
             raise RuntimeError(t("api.access_busy")) from exc
+        except LLMNotGranted as exc:
+            raise RuntimeError(
+                t("model.no_model", language=str(payload.get("language") or "en"))
+            ) from exc
         except PermissionError as exc:
             raise RuntimeError(
                 t("model.selection_denied", language=str(payload.get("language") or "en"))
