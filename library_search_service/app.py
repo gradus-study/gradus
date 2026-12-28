@@ -11,10 +11,17 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from library_search_service.backfill import BackfillCoordinator
 from library_search_service.config import Settings
 from library_search_service.contracts import (
     SCHEMA_MODELS,
+    AddDocumentRequest,
+    AddDocumentResponse,
     ErrorEnvelope,
+    MoveDocumentRequest,
+    MoveDocumentResponse,
+    RemoveDocumentRequest,
+    RemoveDocumentResponse,
     RerankRequest,
     RerankResponse,
     SearchRequest,
@@ -27,7 +34,12 @@ from library_search_service.runner import BlockingWorkRunner
 from library_search_service.search import SearchExecutor
 from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
-from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.library import (
+    LibraryRegistry,
+    add_document,
+    move_document,
+    remove_documents,
+)
 from library_search_service.storage.recall import StorageUnavailable
 
 
@@ -43,15 +55,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     VOCABULARY_CACHE.max_terms = settings.bm25_cache_terms
     VOCABULARY_CACHE.max_bytes = settings.bm25_cache_bytes
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
-    app.state.index_manager = VectorIndexManager(LibraryRegistry(settings.data_directory))
+    registry = LibraryRegistry(settings.data_directory)
+    app.state.index_manager = VectorIndexManager(registry)
+    model_client = ModelClient(ModelSettings.from_environment())
     app.state.search_executor = SearchExecutor(
-        app.state.index_manager, app.state.runner, ModelClient(ModelSettings.from_environment())
+        app.state.index_manager, app.state.runner, model_client
+    )
+    app.state.backfill = BackfillCoordinator(
+        app.state.index_manager, app.state.runner, model_client
     )
     preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
+
+    async def finish_startup() -> None:
+        await preload
+        await app.state.backfill.schedule_pending()
+
+    startup = asyncio.create_task(finish_startup())
     try:
         yield
     finally:
-        await preload
+        await startup
+        await app.state.backfill.close()
         app.state.runner.close()
 
 
@@ -128,6 +152,83 @@ async def search(payload: SearchRequest, request: Request) -> SearchResponse:
 async def rerank(payload: RerankRequest, request: Request) -> RerankResponse:
     """Rerank supplied passages without reading library storage."""
     return await request.app.state.search_executor.rerank(payload)
+
+
+@app.post(
+    "/internal/lib/add_document",
+    response_model=AddDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def add(payload: AddDocumentRequest, request: Request) -> AddDocumentResponse:
+    """Atomically replace a document and queue its optional vector backfill."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    async with request.app.state.backfill.writing(payload.library_id):
+        count = await request.app.state.runner.run_blocking(
+            manager.write,
+            [payload.library_id],
+            add_document,
+            manager.registry,
+            payload.library_id,
+            payload.document_key,
+            payload.vector_enabled,
+            [passage.model_dump() for passage in payload.passages],
+            [figure.model_dump() for figure in payload.figures],
+        )
+        await request.app.state.backfill.schedule(payload.library_id)
+    state = "queued" if payload.vector_enabled and payload.passages else "not_applicable"
+    return AddDocumentResponse(
+        library_id=payload.library_id,
+        document_key=payload.document_key,
+        passage_count=count,
+        vector_backfill=state,
+    )
+
+
+@app.post(
+    "/internal/lib/remove_document",
+    response_model=RemoveDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def remove(payload: RemoveDocumentRequest, request: Request) -> RemoveDocumentResponse:
+    """Atomically remove one document or every document in a label."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    removed, count = await request.app.state.runner.run_blocking(
+        manager.write,
+        [payload.library_id],
+        remove_documents,
+        manager.registry,
+        payload.library_id,
+        payload.document_key,
+    )
+    return RemoveDocumentResponse(removed=removed, passage_count=count)
+
+
+@app.post(
+    "/internal/lib/move_document",
+    response_model=MoveDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def move(payload: MoveDocumentRequest, request: Request) -> MoveDocumentResponse:
+    """Atomically move a document, including its full-text and vector rows."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    count = await request.app.state.runner.run_blocking(
+        manager.write,
+        [payload.source_library_id, payload.target_library_id],
+        move_document,
+        manager.registry,
+        payload.source_library_id,
+        payload.target_library_id,
+        payload.document_key,
+    )
+    if count:
+        await request.app.state.backfill.schedule(payload.target_library_id)
+    return MoveDocumentResponse(
+        document_key=payload.document_key,
+        source_library_id=payload.source_library_id,
+        target_library_id=payload.target_library_id,
+        moved=bool(count),
+        passage_count=count,
+    )
 
 
 @app.post(

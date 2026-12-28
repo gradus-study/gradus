@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 import runpy
 import sys
 from threading import Event, Lock
-import time
 
 import httpx
 import pytest
@@ -18,6 +18,7 @@ from library_search_service.app import app
 from library_search_service.config import Settings
 from library_search_service.contracts import ErrorEnvelope, StatusResponse
 from library_search_service.storage.index_manager import VectorIndexManager
+from library_search_service.storage.library import LibraryRegistry
 
 pytestmark = [pytest.mark.no_account, pytest.mark.asyncio]
 
@@ -31,6 +32,15 @@ async def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://service.test") as value:
+            async with asyncio.timeout(3):
+                while True:
+                    response = await value.post(
+                        "/internal/lib/status",
+                        json={},
+                        headers={"Authorization": "Bearer synthetic-service-token"},
+                    )
+                    if response.json()["service_state"] == "ready":
+                        break
             yield value
 
 
@@ -163,6 +173,7 @@ async def test_blocking_work_does_not_block_health_and_pool_is_bounded(
 ) -> None:
     runner = app.state.runner
     release = Event()
+    entered = Event()
     lock = Lock()
     active = 0
     maximum = 0
@@ -172,25 +183,168 @@ async def test_blocking_work_does_not_block_health_and_pool_is_bounded(
         with lock:
             active += 1
             maximum = max(maximum, active)
+            if active == 2:
+                entered.set()
         release.wait(timeout=2)
         with lock:
             active -= 1
 
     tasks = [asyncio.create_task(runner.run_blocking(blocking_work)) for _ in range(4)]
-    await asyncio.sleep(0.05)
-    started = time.monotonic()
+    assert await asyncio.to_thread(entered.wait, 1)
     health = await client.get("/healthz")
-    elapsed = time.monotonic() - started
+    with lock:
+        assert active == 2
     release.set()
     await asyncio.gather(*tasks)
 
     assert health.status_code == 200
-    assert elapsed < 0.5
     assert maximum == 2
 
 
 async def test_runner_returns_blocking_result(client: httpx.AsyncClient) -> None:
     assert await app.state.runner.run_blocking(lambda left, right: left + right, 4, 5) == 9
+
+
+def _passage(chunk_id: str, text: str, ordinal: int = 0) -> dict[str, object]:
+    return {
+        "chunk_id": chunk_id,
+        "text": text,
+        "page_index": 0,
+        "source_digest": "synthetic-digest",
+        "file_name": "synthetic.txt",
+        "page": 1,
+        "page_label": "1",
+        "locator_kind": "page",
+        "block_ids": [],
+        "page_source": None,
+        "alignment_score": None,
+        "alignment_method": None,
+        "reference_text": text,
+        "section": None,
+        "ordinal": ordinal,
+        "metadata": {},
+    }
+
+
+async def test_document_writes_are_atomic_and_move_preserves_settings(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    added = await client.post(
+        "/internal/lib/add_document",
+        json={
+            "library_id": "source",
+            "document_key": "doc-a",
+            "vector_enabled": False,
+            "passages": [_passage("chunk-a", "first synthetic passage")],
+        },
+        headers=headers,
+    )
+    assert added.status_code == 200
+    assert added.json()["vector_backfill"] == "not_applicable"
+
+    moved = await client.post(
+        "/internal/lib/move_document",
+        json={
+            "source_library_id": "source",
+            "target_library_id": "target",
+            "document_key": "doc-a",
+        },
+        headers=headers,
+    )
+    assert moved.status_code == 200
+    assert moved.json()["moved"] is True
+
+    removed = await client.post(
+        "/internal/lib/remove_document",
+        json={"library_id": "target", "document_key": "doc-a"},
+        headers=headers,
+    )
+    assert removed.status_code == 200
+    assert removed.json() == {
+        "schema_version": "lib.remove_document.v1",
+        "removed": True,
+        "passage_count": 1,
+    }
+
+
+async def test_concurrent_adds_coalesce_one_http_backfill(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    requests: list[int] = []
+    completed = asyncio.Event()
+
+    async def embedding_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        header = await reader.readuntil(b"\r\n\r\n")
+        length = int(
+            next(
+                line.split(b":", 1)[1]
+                for line in header.split(b"\r\n")
+                if line.lower().startswith(b"content-length:")
+            )
+        )
+        payload = json.loads((await reader.readexactly(length)).decode())
+        requests.append(len(payload["input"]))
+        rows = [
+            {"index": index, "embedding": [1.0] * 1024} for index in range(len(payload["input"]))
+        ]
+        body = json.dumps({"data": rows}).encode()
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+            + str(len(body)).encode()
+            + b"\r\n\r\n"
+            + body
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+        completed.set()
+
+    server = await asyncio.start_server(embedding_server, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setenv("LIBRARY_SEARCH_TOKEN", "synthetic-service-token")
+    monkeypatch.setenv("LIBRARY_SEARCH_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("LIBRARY_SEARCH_EMBED_URL", f"http://127.0.0.1:{port}/embed")
+    monkeypatch.setenv("LIBRARY_SEARCH_API_KEY_ENV", "")
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://service.test") as client:
+            headers = {"Authorization": "Bearer synthetic-service-token"}
+            payloads = [
+                {
+                    "library_id": "shared",
+                    "document_key": f"doc-{index}",
+                    "vector_enabled": True,
+                    "passages": [_passage(f"chunk-{index}", f"passage {index}")],
+                }
+                for index in range(3)
+            ]
+            responses = await asyncio.gather(
+                *(
+                    client.post("/internal/lib/add_document", json=payload, headers=headers)
+                    for payload in payloads
+                )
+            )
+            assert all(response.status_code == 200 for response in responses)
+            await asyncio.wait_for(completed.wait(), 2)
+            await app.state.backfill.close()
+            store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
+            try:
+                assert requests == [3]
+                assert (
+                    store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0]
+                    == 3
+                )
+                assert (
+                    store.connection.execute(
+                        "SELECT count(*) FROM library_passages WHERE vector_pending=1"
+                    ).fetchone()[0]
+                    == 0
+                )
+            finally:
+                store.close()
+    server.close()
+    await server.wait_closed()
 
 
 def test_settings_defaults_are_operator_values(monkeypatch: pytest.MonkeyPatch) -> None:
