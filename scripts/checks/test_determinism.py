@@ -138,8 +138,15 @@ def scan(root: Path, paths: set[str] | None = None) -> list[Finding]:
                 capture_output=True,
                 text=True,
             )
-            if result.returncode not in (0, 1):
-                raise ValueError(f"Ruff 运行失败：{result.stderr.strip()}")
+            try:
+                issues = json.loads(result.stdout) if result.returncode in (0, 1) else None
+            except json.JSONDecodeError:
+                issues = None
+            # Exit code 1 also means Python could not start Ruff, e.g. when it is not installed.
+            if issues is None:
+                raise ValueError(
+                    f"Ruff 运行失败（退出码 {result.returncode}）：{result.stderr.strip()}"
+                )
             analysis_lines = analysis.splitlines()
             calls = {
                 (
@@ -159,7 +166,7 @@ def scan(root: Path, paths: set[str] | None = None) -> list[Finding]:
                     1
                 ].strip():
                     findings.append(Finding(path, row, "TID251 noqa 必须在同一行写明原因。"))
-            for issue in json.loads(result.stdout):
+            for issue in issues:
                 row = issue["location"]["row"]
                 call = calls.get((row, issue["location"]["column"]))
                 if "`asyncio.sleep`" in issue["message"] and call:

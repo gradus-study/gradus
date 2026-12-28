@@ -38,6 +38,7 @@ class TurnLifecycle:
         turn_engine: Any | None = None,
         explanation_history_factory: Callable | None = None,
         composition_providers: TurnCompositionProviders | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         from deeptutor.services.session import get_session_store
 
@@ -45,6 +46,7 @@ class TurnLifecycle:
         self.coordinator = coordinator
         self.owner_id = owner_id
         self._explanation_history_factory = explanation_history_factory
+        self._clock = clock
         if turn_engine is None:
             from deeptutor.runtime.turn_engine import get_turn_engine
 
@@ -112,6 +114,9 @@ class TurnLifecycle:
         cleanup_tasks = [e.cleanup_task for e in executions if e.cleanup_task is not None]
         if cleanup_tasks:
             await asyncio.gather(*cleanup_tasks, return_exceptions=True)
+        late_save_tasks = [e.late_save_task for e in executions if e.late_save_task is not None]
+        if late_save_tasks:
+            await asyncio.gather(*late_save_tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
 
@@ -141,7 +146,7 @@ class TurnLifecycle:
             await self.coordinator.close_tail(execution.turn_id)
 
     async def _release_turn_lease(self, execution: _TurnExecution) -> None:
-        """Release admission after terminal persistence and before ``done``."""
+        """Release admission once the terminal state is durable."""
         if execution.lease is None or self.coordinator is None or execution.lease_released:
             return
 
@@ -215,15 +220,25 @@ class TurnLifecycle:
             raise asyncio.CancelledError
 
     def _turn_task_done(self, execution: _TurnExecution, task: asyncio.Task[None]) -> None:
-        # Cancellation before the coroutine's first step skips its finally.
-        # The owner marker distinguishes that case from a finalized runner.
+        if execution.lease is None or execution.lease_released:
+            return
         if (
-            execution.lease_heartbeat is not None
-            and self._executions.get(execution.turn_id) is execution
+            self._executions.get(execution.turn_id) is execution
+            and execution.late_save_task is None
         ):
-            execution.cleanup_task = asyncio.create_task(
-                self._cleanup_unstarted_turn(execution, task)
-            )
+            # Cancellation before the coroutine's first step skips its finally.
+            # The owner marker distinguishes that case from a finalized runner;
+            # a runner still waiting on a late answer save stays listed until
+            # that save ends, but it has torn down everything else.
+            if execution.lease_heartbeat is not None:
+                execution.cleanup_task = asyncio.create_task(
+                    self._cleanup_unstarted_turn(execution, task)
+                )
+            return
+        # The runner has torn down and its workspace activity guard has exited
+        # before done callbacks run, so a lease still held here covers the
+        # whole teardown. This also retries a release that failed earlier.
+        execution.cleanup_task = asyncio.create_task(self._release_turn_lease(execution))
 
     async def _cleanup_unstarted_turn(
         self, execution: _TurnExecution, task: asyncio.Task[None]

@@ -42,7 +42,6 @@ _RAW_TOOL_RESULTS = tuple(
         ),
         (r"question_bank", r"Question bank error: "),
         (r"github", r"`gh` invocation failed: "),
-        (r"consult_subagent", r"\[The agent returned no answer: failed to start "),
     )
 )
 

@@ -20,7 +20,6 @@ heavy_roots = {
     "anthropic",
     "docx",
     "fitz",
-    "llama_index",
     "matplotlib",
     "networkx",
     "numpy",

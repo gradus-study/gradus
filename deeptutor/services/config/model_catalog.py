@@ -195,7 +195,7 @@ LLM_SHAPED_SERVICES: tuple[str, ...] = ("llm", "task")
 # built-in tables decide"; only explicit booleans are kept.
 MODEL_CAPABILITY_KEYS: tuple[str, ...] = ("tools", "vision", "json_output", "reasoning")
 
-_DASHSCOPE_VOICE_BINDINGS = {"dashscope", "aliyun", "bailian"}
+_DASHSCOPE_VOICE_BINDINGS = {"dashscope"}
 
 
 def _normalize_model_capabilities(model: dict[str, Any]) -> bool:

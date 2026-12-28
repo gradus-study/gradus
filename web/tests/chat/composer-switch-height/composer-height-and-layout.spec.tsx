@@ -1,10 +1,12 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Composer height, editor readiness, and layout continuity.
-import { render, waitFor } from "@testing-library/react";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import MarkdownEditorImpl from "@/components/editor/MarkdownEditorImpl";
-import { useLazyMarkdownEditor } from "@/components/editor/useLazyMarkdownEditor";
+import { installBrowserDatabase, waitForBrowserDatabase } from "@/tests/helpers/browser-database";
+import { replaceComposerText } from "@/tests/helpers/composer-editor";
 import {
   cleanupChatPage,
   composerSpacer,
@@ -25,26 +27,43 @@ describe("composer height and switch stability", () => {
   beforeEach(setupChatPage);
   afterEach(cleanupChatPage);
 
-  it("caches MarkdownEditorImpl in useLazyMarkdownEditor so subsequent mounts skip the textarea fallback", async () => {
-    const statuses: string[] = [];
-    function Probe() {
-      const { status, Editor } = useLazyMarkdownEditor();
-      statuses.push(`${status}:${Boolean(Editor)}`);
-      return <div data-status={status} />;
+  it("finishes saving the unmounted composer's draft before releasing its browser globals", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let writing!: () => void;
+    const started = new Promise<void>((resolve) => (writing = resolve));
+    const records = installBrowserDatabase({
+      transaction(mode) {
+        if (mode !== "readwrite") return;
+        writing();
+        return held;
+      },
+    });
+    await openChat();
+    await act(() => waitForBrowserDatabase());
+    act(() => replaceComposerText(screen.getByRole("textbox"), "Keep this unsent question"));
+    const socket = globalThis.WebSocket;
+
+    let finished = false;
+    const cleaning = cleanupChatPage().then(() => {
+      finished = true;
+    });
+    await started;
+    await vi.dynamicImportSettled();
+    await nextTurn();
+    try {
+      expect(finished).toBe(false);
+      expect(globalThis.WebSocket).toBe(socket);
+      expect([...records.values()]).toEqual([]);
+    } finally {
+      release();
+      await cleaning;
     }
 
-    const first = render(<Probe />);
-    await waitFor(() => {
-      expect(
-        first.container.querySelector("[data-status]")?.getAttribute("data-status"),
-      ).toBe("ready");
-    });
-    first.unmount();
-
-    statuses.length = 0;
-    const second = render(<Probe />);
-    expect(statuses[0]).toBe("ready:true");
-    second.unmount();
+    expect([...records.values()]).toEqual([
+      { text: "Keep this unsent question", attachments: [] },
+    ]);
+    expect(finished).toBe(true);
   });
 
   it("applies composer height synchronously on mount and updates minHeight and maxHeight", async () => {

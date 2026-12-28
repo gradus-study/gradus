@@ -46,8 +46,6 @@ tm_mastery = "deeptutor.adapters.tm_service.capability:TmMasteryCapability"
 
 [tool.deeptutor.optional-dependencies]
 # Optional modules own their code and dependencies. Full is an installation profile.
-codebuddy = ["codebuddy-agent-sdk>=0.3,<0.4"]
-claude-code = ["claude-agent-sdk>=0.2.174,<0.3"]
 edge-tts = ["edge-tts>=7.0,<8.0"]
 server = ["deeptutor-server=={version}"]
 dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "pytest-randomly==5.1.0", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "ruff==0.17.3", "pylint==4.2.1; python_version < '3.15'", "deptry==0.25.1; python_version < '3.15'", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
@@ -382,8 +380,7 @@ skips = ["B101", "B311", "B403", "B404", "B110", "B104", "B112", "B105", "B301",
 root_packages = [
     "deeptutor", "deeptutor_web", "scripts", "tests",
     # Grimp needs explicit roots for namespace directories without __init__.py.
-    "deeptutor.agents.research", "tests.multi_user", "tests.services.codex_auth",
-    "tests.services.workspace",
+    "deeptutor.agents.research", "tests.multi_user", "tests.services.workspace",
 ]
 contract_types = [
     "context-forbidden: scripts.checks.import_boundaries.ContextForbiddenContract",
@@ -482,7 +479,6 @@ ignore_imports = [
     "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.context",
     "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.model_access",
-    "tests.multi_user.test_personal_codex_models -> deeptutor.multi_user.model_access",
     "tests.multi_user.test_role_normalization -> deeptutor.multi_user.context",
     "tests.multi_user.test_shared_library_access -> deeptutor.multi_user.knowledge_access",
     "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.context",

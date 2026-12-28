@@ -150,12 +150,8 @@ function switchWorkspace(): Promise<void>[] {
 /**
  * Type into the input the composer is showing right now.
  *
- * `ComposerInput` renders a plain textarea until the lazily imported editor
- * chunk resolves, then replaces it. A node captured before an `await` can be
- * detached by the time the next keystroke is dispatched, and an event on a
- * detached node never reaches React — the text would vanish silently. Looking
- * the input up at dispatch time keeps the sequence identical to a real one,
- * whichever surface happens to be mounted.
+ * Resolve the current editor element at dispatch time so the helper remains
+ * correct if the composer surface is rerendered.
  */
 function typeIntoComposer(value: string): void {
   replaceComposerText(screen.getByRole("textbox"), value);

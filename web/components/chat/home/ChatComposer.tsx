@@ -878,7 +878,7 @@ const AccountComposer = memo(function AccountComposer({
   const focusTextarea = useCallback(() => {
     requestAnimationFrame(() => {
       // The imperative handle targets the live surface (the CodeMirror editor
-      // once it has replaced the fallback textarea, or the side panel).
+      // once the inline editor or side panel owns the writing surface).
       if (inputHandleRef.current) inputHandleRef.current.focus();
       else textareaRef.current?.focus();
     });

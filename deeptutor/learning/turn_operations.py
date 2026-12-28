@@ -143,7 +143,6 @@ class AcademicTurnService:
 
             binding = resolve_mastery_path_binding(
                 configured_path_id=request.path_hint,
-                book_references=[],
                 session_id=request.session_id,
             )
             await self.execution._validate_mastery_session_topic(

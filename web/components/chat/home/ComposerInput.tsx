@@ -22,8 +22,9 @@ import ChatSpaceMenu, {
 } from "@/components/chat/space/ChatSpaceMenu";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { MarkdownEditor } from "@/components/editor/MarkdownEditor";
-import type { MarkdownEditorApi } from "@/components/editor/MarkdownEditorImpl";
-import { useLazyMarkdownEditor } from "@/components/editor/useLazyMarkdownEditor";
+import MarkdownEditorImpl, {
+  type MarkdownEditorApi,
+} from "@/components/editor/MarkdownEditorImpl";
 import { useDevice } from "@/hooks/useDevice";
 
 import { isImeComposing, shouldSubmitOnEnter } from "@/lib/composer-keyboard";
@@ -35,7 +36,6 @@ import {
 import { useComposerDraft } from "@/lib/editor/useComposerDraft";
 import { imeCompositionField } from "@/lib/editor/imeComposition";
 import { SHORTCUTS } from "@/lib/shortcuts";
-import { useAutoSizedTextarea } from "@/lib/use-auto-sized-textarea";
 import { useImeComposing } from "@/lib/use-ime-composing";
 import { IconButton } from "@/shared/ui/IconButton";
 import { ComposerLead, type LeadToken } from "./ComposerLead";
@@ -119,8 +119,7 @@ interface ComposerInputProps {
   /** See `ChatComposer`. */
   draftConversation?: number;
   /**
-   * Put the caret in the composer on mount, and again when the lazy editor
-   * replaces the fallback textarea. A new conversation uses this; one that
+   * Put the caret in the composer on mount. A new conversation uses this; one that
    * already has messages does not.
    */
   autoFocus?: boolean;
@@ -329,11 +328,6 @@ export const ComposerInput = memo(
     const pendingComposerFocusRef = useRef(false);
     const restoreComposerSelectionRef = useRef<EditorSelection | null>(null);
     const composerRootRef = useRef<HTMLDivElement | null>(null);
-    const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
-    const fallbackResizeRef = useRef<(() => void) | null>(null);
-    const fallbackWasFocusedRef = useRef(false);
-    const [fallbackComposing, setFallbackComposing] = useState(false);
-    const commitFallbackRef = useRef<(() => void) | null>(null);
     const {
       isComposingRef,
       onCompositionStart,
@@ -343,15 +337,10 @@ export const ComposerInput = memo(
       onCompositionEvidence,
       runAfterComposition,
     } = useImeComposing(
-      () => {
-        commitFallbackRef.current?.();
-        fallbackResizeRef.current?.();
-        setFallbackComposing(false);
-      },
+      () => {},
       undefined,
       { deferCompositionEnd: true },
     );
-    const { Editor: LazyEditor, status: editorStatus } = useLazyMarkdownEditor();
 
     // Helper that always updates state and ref together so they can't drift.
     const setInputBoth = useCallback((value: string) => {
@@ -365,31 +354,6 @@ export const ComposerInput = memo(
         composerApiRef.current,
       [],
     );
-
-    const setFallbackRef = useCallback(
-      (node: HTMLTextAreaElement | null) => {
-        fallbackRef.current = node;
-        if (node && textareaRef) textareaRef.current = node;
-      },
-      [textareaRef],
-    );
-
-    // Uncontrolled while typing: React must never restore an old controlled
-    // value over WebKit's marked text. Only external/committed changes sync.
-    useLayoutEffect(() => {
-      const node = fallbackRef.current;
-      if (!node || isComposingRef.current || node.value === input) return;
-      node.value = input;
-    }, [input, isComposingRef]);
-
-    const resizeFallback = useAutoSizedTextarea(fallbackRef, input, {
-      min: minHeight,
-      max: COMPOSER_MAX_HEIGHT,
-      isComposingRef,
-    });
-    useLayoutEffect(() => {
-      fallbackResizeRef.current = resizeFallback;
-    }, [resizeFallback]);
 
     const closeAllPopups = useCallback(() => {
       setShowAtPopup(false);
@@ -423,16 +387,6 @@ export const ComposerInput = memo(
         textareaRef.current?.focus();
       });
     }, [activeEditorApi, onOpenComposeTab, runAfterComposition, textareaRef]);
-    const autoFocusRef = useRef(autoFocus);
-    useEffect(() => {
-      autoFocusRef.current = autoFocus;
-    }, [autoFocus]);
-    useEffect(() => {
-      if (!autoFocus) return;
-      const frame = requestAnimationFrame(focusActiveEditor);
-      return () => cancelAnimationFrame(frame);
-    }, [autoFocus, focusActiveEditor]);
-
     const replaceDocument = useCallback(
       (value: string, nextSelection?: EditorSelection) => {
         runAfterComposition(() => {
@@ -503,11 +457,6 @@ export const ComposerInput = memo(
                 api.focus();
                 api.setSelection(next);
               } else {
-                const el = fallbackRef.current;
-                if (el) {
-                  el.focus();
-                  el.setSelectionRange(text.length, text.length);
-                }
               }
             });
           });
@@ -545,17 +494,6 @@ export const ComposerInput = memo(
       [closeAllPopups, onInputChange, setInputBoth, syncPopups],
     );
 
-    useEffect(() => {
-      commitFallbackRef.current = () => {
-        const node = fallbackRef.current;
-        if (!node) return;
-        handleDocChange(node.value, {
-          anchor: node.selectionStart,
-          head: node.selectionEnd,
-        });
-      };
-    }, [handleDocChange]);
-
     const handleSelectionChange = useCallback(
       (nextSelection: EditorSelection) => {
         if (isComposingRef.current) return;
@@ -570,52 +508,6 @@ export const ComposerInput = memo(
         syncPopups(inputRef.current, nextSelection.head);
       },
       [closeAllPopups, isComposingRef, syncPopups],
-    );
-
-    const handleFallbackChange = useCallback(
-      (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        if (isComposingRef.current) return;
-        const value = e.target.value;
-        const cursorPos = e.target.selectionStart ?? value.length;
-        selectionRef.current = { anchor: cursorPos, head: cursorPos };
-        setSelection(selectionRef.current);
-        setArmed(false);
-        setInputBoth(value);
-        onInputChange(value);
-        syncPopups(value, cursorPos);
-      },
-      [isComposingRef, onInputChange, setInputBoth, syncPopups],
-    );
-    const handleFallbackCompositionStart = useCallback(() => {
-      fallbackWasFocusedRef.current =
-        document.activeElement === fallbackRef.current;
-      setFallbackComposing(true);
-      onCompositionStart();
-    }, [onCompositionStart]);
-    const handleFallbackCompositionEvidence = useCallback(
-      (event: React.SyntheticEvent<HTMLTextAreaElement>) => {
-        const nativeEvent = event.nativeEvent as KeyboardEvent | InputEvent;
-        if (
-          nativeEvent.isComposing === false &&
-          !("key" in nativeEvent && isImeComposing(nativeEvent))
-        ) {
-          onCompositionEvidence();
-        }
-      },
-      [onCompositionEvidence],
-    );
-
-    const handleFallbackClick = useCallback(
-      (e: React.MouseEvent<HTMLTextAreaElement>) => {
-        if (isComposingRef.current) return;
-        const target = e.currentTarget;
-        const cursorPos = target.selectionStart ?? target.value.length;
-        const next = { anchor: cursorPos, head: cursorPos };
-        selectionRef.current = next;
-        setSelection(next);
-        syncPopups(target.value, cursorPos);
-      },
-      [isComposingRef, syncPopups],
     );
 
     const handleSelectSlashCommand = useCallback(() => {
@@ -804,22 +696,6 @@ export const ComposerInput = memo(
       ],
     );
 
-    const handleFallbackKeyDown = useCallback(
-      (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        handleFallbackCompositionEvidence(event);
-        const start = event.currentTarget.selectionStart ?? 0;
-        const end = event.currentTarget.selectionEnd ?? start;
-        const consumed = handleComposerKey(
-          event.nativeEvent,
-          inputRef.current,
-          { anchor: start, head: end },
-          isComposingRef.current,
-        );
-        if (consumed) event.preventDefault();
-      },
-      [handleComposerKey, handleFallbackCompositionEvidence, isComposingRef],
-    );
-
     const handleEditorKeyDown = useCallback(
       (event: KeyboardEvent, view: EditorView) => {
         const main = view.state.selection.main;
@@ -846,37 +722,27 @@ export const ComposerInput = memo(
       (api: MarkdownEditorApi | null) => {
         composerApiRef.current = api;
         if (api) {
-          const restoreFallbackFocus = fallbackWasFocusedRef.current;
-          fallbackWasFocusedRef.current = false;
           const restored = restoreComposerSelectionRef.current;
           if (restored) {
             restoreComposerSelectionRef.current = null;
             api.setSelection(restored);
           }
           if (!composeOpenRef.current) textareaRef.current = api.getFocusElement();
-          // The lazy editor just replaced the fallback textarea; a new
-          // conversation keeps its caret in the box across that swap. A
-          // Compose tab elsewhere owns the writing surface, so mounting this
-          // inline editor must not take the caret from it.
+          // Take the caret only when nothing else holds it: a Compose tab or
+          // a dialog opened elsewhere keeps its own focus.
           const active = document.activeElement;
           const focusInsideComposer =
-            active instanceof Node && composerRootRef.current?.contains(active);
+            active instanceof Node && Boolean(composerRootRef.current?.contains(active));
           if (
-            (autoFocusRef.current ||
-              restoreFallbackFocus ||
-              focusInsideComposer) &&
+            autoFocus &&
             !composeTab.open &&
-            (!active ||
-              active === document.body ||
-              Boolean(focusInsideComposer))
+            (!active || active === document.body || focusInsideComposer)
           ) {
             api.focus();
           }
-        } else if (!composeOpenRef.current && textareaRef) {
-          textareaRef.current = fallbackRef.current;
         }
       },
-      [composeTab.open, textareaRef],
+      [autoFocus, composeTab.open, textareaRef],
     );
 
     const handlePanelEditorReady = useCallback(
@@ -966,7 +832,7 @@ export const ComposerInput = memo(
       requestAnimationFrame(() => {
         runAfterComposition(() => {
           const element =
-            composerApiRef.current?.getFocusElement() ?? fallbackRef.current;
+            composerApiRef.current?.getFocusElement();
           element?.focus();
         });
       });
@@ -975,7 +841,7 @@ export const ComposerInput = memo(
     // The lead strip hides once the first line scrolls out of view. The
     // textarea reported that itself; CodeMirror's scroller owns it now.
     useEffect(() => {
-      if (ownsComposeTab || editorStatus !== "ready") return;
+      if (ownsComposeTab) return;
       const scroller = composerApiRef.current
         ?.getFocusElement()
         ?.closest(".cm-scroller");
@@ -983,7 +849,7 @@ export const ComposerInput = memo(
       const onScroll = () => setScrolled(scroller.scrollTop > 0);
       scroller.addEventListener("scroll", onScroll);
       return () => scroller.removeEventListener("scroll", onScroll);
-    }, [editorStatus, ownsComposeTab]);
+    }, [ownsComposeTab]);
 
     const handleSelectSpaceItem = useCallback(
       (
@@ -1119,9 +985,8 @@ export const ComposerInput = memo(
           )
         : null;
 
-    const editor =
-      editorStatus === "ready" && LazyEditor && !fallbackComposing ? (
-        <LazyEditor
+    const editor = (
+        <MarkdownEditorImpl
           value={input}
           onChange={handleDocChange}
           onSelectionChange={handleSelectionChange}
@@ -1144,49 +1009,6 @@ export const ComposerInput = memo(
           indent={indent || undefined}
           ariaLabel={basePlaceholder}
           className="w-full"
-        />
-      ) : (
-        <textarea
-          ref={setFallbackRef}
-          // Each message takes the direction of what is typed, so Arabic and
-          // Hebrew lines start on the right without a setting.
-          dir="auto"
-          defaultValue=""
-          onChange={handleFallbackChange}
-          onKeyDown={handleFallbackKeyDown}
-          onBeforeInput={handleFallbackCompositionEvidence}
-          onCompositionStart={handleFallbackCompositionStart}
-          onCompositionUpdate={onCompositionUpdate}
-          onInput={(event) => {
-            if ((event.nativeEvent as InputEvent).isComposing) {
-              onCompositionUpdate();
-            } else {
-              handleFallbackCompositionEvidence(event);
-            }
-          }}
-          onCompositionEnd={onCompositionEnd}
-          onClick={handleFallbackClick}
-          onBlur={() => {
-            setArmed(false);
-            fallbackWasFocusedRef.current = false;
-            onCompositionBlur();
-          }}
-          onPaste={onPaste}
-          rows={1}
-          // Cap input at 32k chars. A bigger paste (e.g. an entire textbook
-          // dumped via Cmd+V) would force a layout reflow on every keystroke
-          // and lock the page; the cap is a defensive guard, not a real
-          // product limit. Users hit by this cap should be using the
-          // attachment path, not the composer body.
-          maxLength={COMPOSER_MAX_LENGTH}
-          suppressHydrationWarning
-          placeholder={basePlaceholder}
-          aria-label={basePlaceholder}
-          className="w-full resize-none overflow-hidden bg-transparent text-[16px] leading-relaxed text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
-          style={{
-            textIndent: indent || undefined,
-            transition: "height 0.15s ease-out, text-indent 0.18s cubic-bezier(0.16, 1, 0.3, 1)",
-          }}
         />
       );
 
