@@ -1606,6 +1606,7 @@ class _RawTrickleServer:
     def __exit__(self, *exc):
         self.closed.set()
         self.sock.close()
+        self.thread.join(timeout=2)
 
 
 #: a deadline that never decides: the request's own budget must
@@ -1731,11 +1732,15 @@ def test_slow_name_resolution_is_bounded(monkeypatch):
     import socket
 
     release, resolved = threading.Event(), threading.Event()
+    resolver_done = threading.Event()
 
     def stuck(*args, **kwargs):
-        release.wait(HANG_GUARD_S)
-        resolved.set()
-        return []
+        try:
+            release.wait(HANG_GUARD_S)
+            resolved.set()
+            return []
+        finally:
+            resolver_done.set()
 
     monkeypatch.setattr(socket, "getaddrinfo", stuck)
     transport = OvisHttpTransport(base_url="http://ovis.test:8080")
@@ -1745,6 +1750,7 @@ def test_slow_name_resolution_is_bounded(monkeypatch):
         assert not resolved.is_set()
     finally:
         release.set()
+        assert resolver_done.wait(1)
 
 
 def test_slow_loris_proxy_connect_is_bounded(monkeypatch):
