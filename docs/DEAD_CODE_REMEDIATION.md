@@ -138,7 +138,7 @@
 | `FN-25` | 讲解 / 学习记录读取 | `tutor/plugin/tm/host/ports.py`、`tutor/service/tm_service/bridge.py` 的 `learning_record` | 新增 | 只有测试调用 | 讲解有读 `dt.learning_record.v1` 的端口和实现，但规划器没有调用，`<learning_records>` 现在不提供；学生记录的设计里规划器要读学习记录，所以先不删 | 负责人定：近期要接，就随接上它的功能一起合入，本行改为不清理；不接，就删端口、实现和只测它的测试，后端接口另行判断 | P2 | 待确认 |
 | `FN-26` | 模型网关 | `tutor/plugin/tm/infra/model_gateway.py` 的 `stream_timeout_log_fields`、`take_snapshot_mismatches`、`last_usage` | 新增 | 同上 | 3 个只有 `tutor/tests/unit/` 调用 | 测试改断言网关实际写出的日志和用量；通用验收 | P2 | 已完成 |
 | `FN-27` | 用户界面 / 文案 | `web/locales/{en,ja,zh}/app.json` 的 `Question Generated`、`Research Report` | 上游 | 业务问题任务单转来 | 三种语言都有这两个词，`web/` 里没有任何代码用到 | 删掉三份文案里的这两项；`npm run check:fast` 和文案检查通过 | P2 | 已完成 |
-| `DEP-01` | 跨上下文 / 依赖 | `pyproject.toml` 和模块清单声明的依赖：`aiosqlite`、`nest_asyncio`、`bm25s`、`oauth-cli-kit`、`sentence-transformers`（`rag-rerank` 可选项）；`requirements/` 由它们生成 | 上游 | deptry 报声明了没导入，`git grep` 核对 | 产品代码都没有导入；`aiosqlite` 只有学务数据库边界测试导入，`oauth-cli-kit` 只有第三方 CLI 代理的测试导入（随 `RET-08`） | 从声明处删掉，再按[本机开发](development.md#测试)重新生成 `requirements/`；镜像构建和后端测试通过。deptry 报的其余几项是假阳性，见附录 F.2 | P2 | 待清理 |
+| `DEP-01` | 跨上下文 / 依赖 | `pyproject.toml` 和模块清单声明的依赖：`aiosqlite`、`nest_asyncio`、`bm25s`、`oauth-cli-kit`、`sentence-transformers`（`rag-rerank` 可选项）；`requirements/` 由它们生成 | 上游 | deptry 报声明了没导入，`git grep` 核对 | 已移除 `aiosqlite`、`nest_asyncio`、`bm25s`、`rag-rerank` 可选项及对应约束，重新生成模块依赖文件；学务边界测试只把 `aiosqlite` 当作待扫描的源码字符串，无须安装，保留检测。`oauth-cli-kit` 按要求保留，待 `RET-08` 决定第三方 CLI 代理去留后处理；镜像构建交 CI，本机未运行 | 从声明处删掉，再按[本机开发](development.md#测试)重新生成 `requirements/`；镜像构建和后端测试通过。deptry 报的其余几项是假阳性，见附录 F.2 | P2 | 待清理 |
 
 ---
 
