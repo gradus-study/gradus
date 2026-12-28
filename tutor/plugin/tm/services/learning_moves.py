@@ -95,12 +95,3 @@ class LearningMoveEmitter:
                 await emitter({"type": "learning_event", "data": data})
             except Exception as e:  # noqa: BLE001
                 log.warning("learning_event emit failed (ignored): %s: %s", type(e).__name__, e)
-
-    async def emit_planned(self, emitter: Any, contract: Mapping[str, Any]) -> None:
-        """Light templates are not planner-selected teaching moves."""
-        # Salvaged steps are accepted tool plans too; _planner_ran only governs card progress.
-        if not contract.get("_planner_tools") or not contract.get("_plan_steps"):
-            return
-        moves = contract.get("plan_step_moves") or ()
-        if moves:
-            await self.emit(emitter, moves[-1], "planner")

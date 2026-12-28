@@ -538,11 +538,6 @@ class SkillService:
             + "\n\n---\n\n".join(parts)
         )
 
-    def load_always_for_context(self) -> str:
-        """Eagerly render skills marked ``always: true`` (and available)."""
-        names = [e.name for e in self.summary_entries() if e.always and e.available]
-        return self.load_for_context(names)
-
     # ── public write API (user layer only) ──────────────────────────────
 
     def _assert_writable(self, slug: str) -> None:

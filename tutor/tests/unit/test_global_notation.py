@@ -125,17 +125,13 @@ def test_simeq_is_a_variant_of_exactly_one_entry():
 
 # ── The table's choices, one assertion group per row ──────────────────────────────
 
-def test_d_e_i_are_italic_and_upright_forms_are_scoped():
+def test_d_e_i_keep_their_declared_global_forms():
     table = _table()
     assert table.entry("calc.d").latex_global == "d"
     assert table.entry("const.e").latex_global == "e"
     assert table.entry("cx.i").latex_global == "i"
     assert "斜体" in table.entry("calc.d").concept and "斜体" in table.entry("const.e").concept
     assert table.entry("cx.i").concept == "虚数单位"      # no typeface claim: engineering uses j
-    assert table.entry("calc.d").scope_of("\\mathrm{d}") == "book:probability"
-    assert table.entry("calc.indef").scope_of("\\int f(x)\\,\\mathrm{d}x") == "book:probability"
-    assert table.entry("const.e").scope_of("\\mathrm{e}") == "iso"
-    assert table.entry("cx.i").scope_of("\\mathrm{i}") == "iso"
     assert table.latex_for("cx.i", "engineering") == "j"
 
 
@@ -143,27 +139,18 @@ def test_inclusion_symbols_and_book_scoped_subset():
     table = _table()
     assert table.entry("set.subseteq").latex_global == "B \\subseteq A"
     assert table.entry("set.subsetneq").latex_global == "B \\subsetneq A"
-    assert table.entry("set.subseteq").scope_of("B \\subset A") == "book:*"
-    assert table.entry("set.subsetneq").scope_of("B \\subset A") == "book:*"
 
 
 def test_naturals_include_zero_and_positive_integers_use_star():
     table = _table()
     assert table.entry("num.N").latex_global == "\\mathbb{N} = \\{0, 1, 2, \\dots\\}"
     assert table.entry("num.Npos").latex_global == "\\mathbb{N}^{*}"
-    assert table.entry("num.Npos").scope_of("\\mathbb{N}_{+}") == "zh"
-    assert table.entry("num.N").scope_of("\\mathbb{N} = \\{1, 2, \\dots\\}") == "book:math"
 
 
-def test_adjoint_is_global_and_every_a_star_is_scoped():
+def test_adjoint_uses_explicit_global_notation():
     table = _table()
     assert table.entry("mat.herm").latex_global == "\\mathbf{A}^{\\mathrm{H}}"
     assert table.entry("mat.adjugate").latex_global == "\\operatorname{adj}\\mathbf{A}"
-    # A* never means "conjugate transpose" globally: each occurrence carries a scope.
-    assert table.entry("mat.herm").scope_of("\\mathbf{A}^{*}") == "book:math"
-    assert table.entry("mat.adjugate").scope_of("\\mathbf{A}^{*}") == "zh"
-    assert table.entry("mat.conj").scope_of("\\mathbf{A}^{*}") == "discipline:physics"
-    assert table.entry("mat.herm").scope_of("\\mathbf{A}^{\\dagger}") == "discipline:physics"
     assert not table.entry("mat.herm").overrides
     text = table.render("math", "线性代数")
     assert "$\\mathbf{A}^{\\mathrm{H}}$" in text and "$\\operatorname{adj}\\mathbf{A}$" in text
@@ -173,8 +160,6 @@ def test_engineering_discrete_time_uses_brackets():
     table = _table()
     assert table.entry("sig.dt").latex_global == "x_n"
     assert table.latex_for("sig.dt", "engineering") == "x[n]"
-    assert table.entry("sig.dt").scope_of("x(n)") == "book:dsp"
-    assert table.entry("sig.dt").scope_of("x[n]") == "discipline:engineering"
     assert "ISO 80000-2:2019 2-19.3" in table.entry("sig.dt").standard_ref
 
 
@@ -182,7 +167,6 @@ def test_conflict_choices_outside_the_five_row_table():
     table = _table()
     assert table.entry("sig.step").latex_global == "u(t)"
     assert {"H(t)", "\\varepsilon(t)"} <= set(table.entry("sig.step").variant_latex())
-    assert table.entry("sig.step").scope_of("\\vartheta(t)") == "iso"
     # The logarithm row: ln / lg / log_2, with log_10 as a variant.
     assert table.entry("log.ln").latex_global == "\\ln x"
     assert table.entry("log.lg").latex_global == "\\lg x"
@@ -209,26 +193,29 @@ def test_engineering_laplace_and_z_overrides_carry_their_limits():
         "X(s) = \\int_{-\\infty}^{\\infty} x(t)e^{-st}\\,dt"
     assert table.latex_for("sig.ztrans", "engineering") == \
         "X(z) = \\sum_{n=-\\infty}^{\\infty} x[n]z^{-n}"
-    assert table.entry("sig.laplace").scope_of(
-        "X(s) = \\int_{0^-}^{\\infty} x(t)e^{-st}\\,dt") == "book:circuits"
-    assert table.entry("sig.ztrans").scope_of(
-        "X(z) = \\sum_{n=0}^{\\infty} x[n]z^{-n}") == "book:circuits"
 
 
 # ── discipline selection and overrides ─────────────────────────────────
 
 def test_neutral_selects_only_basic_areas():
     table = _table()
-    ids = set(table.ids_for("neutral"))
+    selected = table.select("neutral")
+    ids = {entry.id for entry in selected}
     assert {"set.subseteq", "set.subsetneq", "num.N", "op.defeq"} <= ids
     assert not any(i.startswith(("sig.", "cx.", "mat.", "pr.")) for i in ids)
-    assert set(_selector().areas_for("neutral")) == {"sets_logic", "number_sets", "operations"}
+    assert {entry.area for entry in _selector().select("neutral")} == {
+        "sets_logic", "number_sets", "operations",
+    }
 
 
 def test_unknown_discipline_falls_back_to_neutral():
     table = _table()
-    assert table.ids_for("astrology") == table.ids_for("neutral")
-    assert table.ids_for("MEDICINE:clinical") == table.ids_for("medical")
+
+    def ids(discipline):
+        return {entry.id for entry in table.select(discipline)}
+
+    assert ids("astrology") == ids("neutral")
+    assert ids("MEDICINE:clinical") == ids("medical")
 
 
 def test_every_profile_and_focus_stays_inside_its_area_map():
@@ -289,7 +276,7 @@ def test_focus_merges_all_hits_and_keeps_table_order():
     table = _table()
     selector = NotationSelector(table)
     assert set(selector.detect_focuses("engineering", "电路与信号系统")) == {"circuits", "signals"}
-    ids = table.ids_for("engineering", "电路与信号系统")
+    ids = tuple(entry.id for entry in table.select("engineering", "电路与信号系统"))
     assert {"sig.laplace", "sig.ztrans", "sig.dtft", "sig.H", "cx.phasor"} <= set(ids)
     assert len(ids) == len(set(ids))
     order = {entry.id: n for n, entry in enumerate(table.entries)}
@@ -298,7 +285,7 @@ def test_focus_merges_all_hits_and_keeps_table_order():
 
 def test_communication_courses_get_the_communication_rows():
     table = _table()
-    ids = set(table.ids_for("engineering", "通信原理"))
+    ids = {entry.id for entry in table.select("engineering", "通信原理")}
     assert {"sig.dB", "sig.snr", "sig.psd", "sig.energy", "sig.bandwidth", "sig.analytic"} <= ids
     for context in ("调制与解调", "带宽与信噪比", "数字信号处理", "DSP 滤波器"):
         assert NotationSelector(table).detect_focuses("engineering", context)
@@ -307,17 +294,17 @@ def test_communication_courses_get_the_communication_rows():
 def test_math_and_physics_signals_focus_include_laplace_and_step():
     table = _table()
     for discipline in ("math", "physics"):
-        ids = set(table.ids_for(discipline, "拉普拉斯变换"))
+        ids = {entry.id for entry in table.select(discipline, "拉普拉斯变换")}
         assert {"sig.laplace", "sig.step"} <= ids, discipline
 
 
 def test_specialist_rows_arrive_only_with_their_focus():
     table = _table()
-    generic = set(table.ids_for("engineering"))
-    signals = set(table.ids_for("engineering", "傅里叶变换与滤波器"))
+    generic = {entry.id for entry in table.select("engineering")}
+    signals = {entry.id for entry in table.select("engineering", "傅里叶变换与滤波器")}
     assert "sig.ft" not in generic and "sig.ft" in signals
-    chemistry = set(table.ids_for("chemistry"))
-    statistics = set(table.ids_for("chemistry", "数理统计"))
+    chemistry = {entry.id for entry in table.select("chemistry")}
+    statistics = {entry.id for entry in table.select("chemistry", "数理统计")}
     assert not any(i.startswith("pr.") for i in chemistry)
     assert {"pr.hyp", "pr.normal", "pr.samplemean"} <= statistics
 

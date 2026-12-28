@@ -228,11 +228,6 @@ class QueryText:
         )
 
     @property
-    def has_other(self) -> bool:
-        """Return whether unknown-script spans are present."""
-        return any(span.kind is SpanKind.OTHER for span in self.spans)
-
-    @property
     def content_languages(self) -> tuple[str, ...]:
         """Return content-bearing languages in stable zh/en order."""
         return tuple(

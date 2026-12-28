@@ -1,6 +1,7 @@
 // Modified by the Gradus project, 2026.
 import nextConfig from "eslint-config-next";
 import i18nPlugin from "./eslint/i18n-plugin.mjs";
+import testingLibrary from "eslint-plugin-testing-library";
 
 const config = [
   ...nextConfig,
@@ -48,6 +49,27 @@ const config = [
           message: "Icon button hints must use @/shared/ui/Tooltip so they work on keyboard and touch.",
         },
       ],
+    },
+  },
+  {
+    files: [
+      "tests/**/*.spec.{ts,tsx}",
+      "lib/reader/**/*.spec.ts",
+      "features/ui-layout/tm/reader/**/*.spec.tsx",
+    ],
+    plugins: {
+      "testing-library": testingLibrary,
+    },
+    rules: {
+      "testing-library/await-async-queries": "error",
+      "testing-library/await-async-utils": "error",
+      "testing-library/await-async-events": "error",
+      "testing-library/no-await-sync-queries": "error",
+      "testing-library/no-wait-for-side-effects": "error",
+      "testing-library/no-wait-for-multiple-assertions": "error",
+      "testing-library/prefer-find-by": "error",
+      "testing-library/prefer-presence-queries": "error",
+      "testing-library/no-render-in-lifecycle": "error",
     },
   },
   {

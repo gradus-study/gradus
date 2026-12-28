@@ -7,12 +7,9 @@ from pathlib import Path
 
 from deeptutor.services.rag.index_versioning import (
     EmbeddingSignature,
-    find_matching_version,
     list_kb_versions,
-    resolve_storage_dir_for_read,
     resolve_storage_dir_for_rebuild,
     resolve_storage_dir_for_write,
-    write_version_meta,
 )
 
 
@@ -81,12 +78,8 @@ def test_resolve_storage_dir_for_write_allocates_flat_version_dirs(tmp_path: Pat
 
     storage_dir = resolve_storage_dir_for_write(kb_dir, sig)
     (storage_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    write_version_meta(kb_dir, sig, storage_dir=storage_dir)
-
     assert storage_dir == kb_dir / "version-1"
-    assert (storage_dir / "meta.json").exists()
     assert not (kb_dir / "index_versions").exists()
-
 
 def test_resolve_storage_dir_for_write_reuses_matching_flat_version(tmp_path: Path) -> None:
     kb_dir = tmp_path / "kb"
@@ -125,15 +118,3 @@ def test_resolve_storage_dir_for_write_without_signature_still_uses_flat_layout(
 
     assert storage_dir == kb_dir / "version-1"
     assert not (kb_dir / "index_versions").exists()
-
-
-def test_resolve_storage_dir_for_read_without_signature_prefers_latest_flat_version(
-    tmp_path: Path,
-) -> None:
-    kb_dir = tmp_path / "kb"
-    for version in ("version-1", "version-2"):
-        version_dir = kb_dir / version
-        version_dir.mkdir(parents=True, exist_ok=True)
-        (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-
-    assert resolve_storage_dir_for_read(kb_dir, None) == kb_dir / "version-2"

@@ -37,13 +37,11 @@ def turn_admission(monkeypatch, make_user):
             }
         }
     }
-    monkeypatch.setattr("deeptutor.multi_user.model_access.admin_catalog", lambda: catalog)
     import json
 
     from deeptutor.multi_user import paths
     from tests.casdoor_fake import save_grant
 
-    # Casdoor model availability reads the admin catalog file, not the patched loader.
     settings = paths.ADMIN_WORKSPACE_ROOT / "user" / "settings"
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "model_catalog.json").write_text(json.dumps(catalog), encoding="utf-8")

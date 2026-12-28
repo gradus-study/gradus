@@ -6,7 +6,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import logging
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from deeptutor.services.config.embedding_endpoint import (
     redact_embedding_endpoint_for_display,
@@ -228,82 +228,6 @@ class EmbeddingClient:
 
         spec = EMBEDDING_PROVIDERS.get(self.config.binding)
         return bool(spec and spec.multimodal)
-
-    async def embed_contents(
-        self,
-        contents: List[Dict[str, Any]],
-        *,
-        progress_callback=None,
-    ) -> List[List[float]]:
-        """Embed provider-agnostic multimodal content items.
-
-        ``contents`` uses the same simple contract as ``EmbeddingRequest``:
-        ``[{"text": "..."}, {"image": "data:...|url"}, {"video": "..."}]``.
-        """
-        if not contents:
-            return []
-        if not self.supports_multimodal_contents():
-            raise ValueError(
-                "Configured embedding provider/model does not support multimodal contents."
-            )
-
-        spec = EMBEDDING_PROVIDERS.get(self.config.binding)
-        provider_max = spec.max_batch_items if spec else 256
-        batch_size = max(1, min(self.config.batch_size, provider_max))
-        all_embeddings: List[List[float]] = []
-        total_batches = (len(contents) + batch_size - 1) // batch_size
-
-        for i, start in enumerate(range(0, len(contents), batch_size)):
-            batch = contents[start : start + batch_size]
-            request = EmbeddingRequest(
-                texts=[],
-                model=self.config.model,
-                dimensions=self.config.dim or None,
-                contents=batch,
-                enable_fusion=False,
-            )
-            await self._wait_for_request_slot()
-            response = await self.adapter.embed(request)
-            validated = validate_embedding_batch(
-                response.embeddings,
-                expected_count=len(batch),
-                binding=self.config.binding,
-                model=self.config.model,
-                batch_index=i + 1,
-                total_batches=total_batches,
-                start_index=start,
-            )
-            all_embeddings.extend(validated)
-
-            if progress_callback:
-                try:
-                    progress_callback(i + 1, total_batches)
-                except Exception as exc:
-                    # Same contract as embed(): log and continue, so a broken
-                    # progress sink cannot stall multimodal indexing invisibly.
-                    self.logger.warning(
-                        f"Embedding progress callback failed "
-                        f"(batch {i + 1}/{total_batches}): {exc}",
-                        exc_info=True,
-                    )
-
-        return all_embeddings
-
-    def embed_sync(self, texts: List[str]) -> List[List[float]]:
-        import asyncio
-
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(self.embed(texts))
-
-        import concurrent.futures
-        from contextvars import copy_context
-
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            future = executor.submit(copy_context().run, asyncio.run, self.embed(texts))
-            return future.result()
-
 
 _client: Optional[EmbeddingClient] = None
 

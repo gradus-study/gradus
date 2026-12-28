@@ -219,9 +219,6 @@ class PluginRegistry:
     def get_plugin(self, plugin_id: str) -> PluginRecord | None:
         return next((record for record in self.list_plugins() if record.id == plugin_id), None)
 
-    def is_enabled(self, plugin_id: str) -> bool:
-        return plugin_id not in self._state().get("disabled", [])
-
     @serialized
     def set_enabled(self, plugin_id: str, enabled: bool) -> PluginRecord:
         record = self.get_plugin(plugin_id)
