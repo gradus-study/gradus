@@ -2,7 +2,6 @@
 """API endpoint tests for the mastery_path router."""
 
 import json
-import time
 from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
@@ -66,8 +65,9 @@ def test_path_retention_setting_persists_and_reschedules_review(client, tmp_path
     progress = LearningProgress(book_id="srs-path", name="SRS path")
     progress.knowledge_types["kp1"] = KnowledgeType.CONCEPT
     scheduler = SpacedRepetitionScheduler()
-    state = scheduler.get_initial_state(KnowledgeType.CONCEPT, now=time.time())
-    state.last_review_at = time.time()
+    now = 1_700_000_000.0
+    state = scheduler.get_initial_state(KnowledgeType.CONCEPT, now=now)
+    state.last_review_at = now
     state.next_review_at = state.last_review_at + 4 * 86400
     progress.repetition_states["kp1"] = state
     store.save(progress)

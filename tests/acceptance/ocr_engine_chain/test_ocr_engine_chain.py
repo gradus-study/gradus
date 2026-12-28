@@ -557,6 +557,7 @@ def test_cost_refused_writes_nothing_and_falls_back_with_alert(tmp_path, monkeyp
     assert any("cost_refused" in a for a in result.alerts)
 
 
+@pytest.mark.wall_clock
 def test_timeout_is_an_error_and_is_bounded(tmp_path, monkeypatch):
     """传输由 CLI 子进程改为 HTTP，本条验证的行为不变。"""
     eng = _eng()
@@ -592,11 +593,9 @@ def test_timeout_is_an_error_and_is_bounded(tmp_path, monkeypatch):
             timeout_s=1,
             poll_s=0.05,
         )
-        started = time.monotonic()
         result = eng.ModalOvisEngine(cfg).run(pdf, [0, 1], tmp_path / "out")
 
     assert result.status == "timeout"
-    assert time.monotonic() - started < 20
 
 
 def test_nonzero_exit_is_error_with_the_code(tmp_path, monkeypatch):

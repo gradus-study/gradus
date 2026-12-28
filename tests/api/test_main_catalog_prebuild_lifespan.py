@@ -170,7 +170,7 @@ def test_the_lifespan_starts_the_sweep_in_the_background_and_stops_it(
         await forever.wait()
 
     monkeypatch.setattr(BookCatalogPrebuild, "sweep", slow_sweep)
-    monkeypatch.setattr(BookCatalogPrebuild, "SWEEP_DELAY_SECONDS", 0.05)
+    monkeypatch.setattr(BookCatalogPrebuild, "SWEEP_DELAY_SECONDS", 0)
 
     async def run() -> None:
         app = FastAPI()
@@ -194,7 +194,7 @@ def test_the_lifespan_starts_the_sweep_in_the_background_and_stops_it(
             SimpleNamespace(name="kb", base_dir=tmp_path / "knowledge_bases"),
             "book.pdf",
         )
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
         assert scheduler._pending == set()
         assert scheduler._worker_task is None
         assert scheduler._queue is None or scheduler._queue.empty()

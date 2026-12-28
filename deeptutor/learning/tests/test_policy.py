@@ -248,9 +248,9 @@ def test_next_objective_due_review_beats_new_ground():
             id="r1",
             knowledge_point_id="kp1",
             knowledge_type=KnowledgeType.MEMORY,
-            due_at=time.time() - 10,
+            due_at=1_700_000_000.0 - 10,
             priority=1,
-            state=RepetitionState(next_review_at=time.time() - 10),
+            state=RepetitionState(next_review_at=1_700_000_000.0 - 10),
         )
     ]
     step = policy.next_objective(progress)
@@ -263,7 +263,7 @@ def test_due_reviews_order_by_forgetting_risk_before_priority():
     kp1, kp2 = _kp("kp_high", KnowledgeType.MEMORY), _kp("kp_low", KnowledgeType.MEMORY)
     progress = _progress(kp1, kp2)
     progress.mastery_levels.update(kp_high=0.95, kp_low=0.95)
-    now = time.time()
+    now = 1_700_000_000.0
     progress.review_queue = [
         ReviewTask(
             id="r_low",
@@ -300,7 +300,7 @@ def test_unmastered_due_tasks_do_not_become_review_work():
     progress.quiz_attempts.append(
         QuizAttempt(question_id="failed", knowledge_point_id="kp1", is_correct=False)
     )
-    now = time.time()
+    now = 1_700_000_000.0
     progress.review_queue = [
         ReviewTask(
             id="r1",

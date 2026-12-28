@@ -11,6 +11,7 @@ import asyncio
 import copy
 import json
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -131,9 +132,7 @@ class Desk:
                 status = await self.talk.status(self.turn)
                 runtime = self.talk.turns.runtime
                 # A durable waiting row may still describe the previous reply.
-                drained = not replies_drained or (
-                    runtime._reply_queues[self.turn].empty()
-                )
+                drained = not replies_drained or (runtime._reply_queues[self.turn].empty())
                 if len(shown) >= count and status == "waiting_input" and drained:
                     return shown
                 assert status in {"running", "waiting_input"}, status
@@ -280,7 +279,7 @@ async def test_a_stopped_turn_writes_nothing_and_takes_no_late_click(desk: Desk)
     assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
     async with asyncio.timeout(10):
         while await desk.talk.status(desk.turn) != "cancelled":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     assert not await desk.answer(card, YES)
     assert desk.everything() == before
 
@@ -621,7 +620,7 @@ class HeldWrite:
 async def _until(condition: Any) -> None:
     async with asyncio.timeout(10):
         while not condition():
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 async def _result_on_record(desk: Desk, call_id: str = "create") -> str:
@@ -635,8 +634,24 @@ async def test_a_turn_that_ended_during_the_write_says_to_look_first(
 ) -> None:
     from deeptutor.capabilities.academic import capability
 
+    limits = []
     if ended_by == "time limit":
-        monkeypatch.setattr(capability, "MAX_SECONDS", 1.5)
+
+        def controlled_timeout(seconds):
+            limit = asyncio.timeout(seconds)
+            limits.append(limit)
+            return limit
+
+        monkeypatch.setattr(
+            capability,
+            "asyncio",
+            SimpleNamespace(
+                **{
+                    **vars(asyncio),
+                    "timeout": controlled_timeout,
+                }
+            ),
+        )
     held = HeldWrite(monkeypatch)
     await desk.ask(*create(), _say("建好了。"))
     [card] = await desk.cards()
@@ -645,9 +660,11 @@ async def test_a_turn_that_ended_during_the_write_says_to_look_first(
     try:
         if ended_by == "stop":
             assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
+        else:
+            limits[-1].reschedule(asyncio.get_running_loop().time())
         async with asyncio.timeout(10):
             while await desk.talk.status(desk.turn) not in {"cancelled", "failed"}:
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
     finally:
         held.release.set()
     said = await _result_on_record(desk)
@@ -663,7 +680,7 @@ async def test_a_turn_stopped_right_after_the_write_says_what_was_written(
 
     async def hang(*_args: Any) -> None:
         entering.set()
-        await asyncio.sleep(60)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(AcademicLoopPipeline, "_enter_course", hang)
     await desk.ask(*create(), _say("建好了。"))
@@ -674,7 +691,7 @@ async def test_a_turn_stopped_right_after_the_write_says_what_was_written(
     assert await desk.talk.turns.runtime.cancel_turn(desk.turn)
     async with asyncio.timeout(10):
         while await desk.talk.status(desk.turn) != "cancelled":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     [course] = desk.courses()
     said = await _result_on_record(desk)
     assert "Written" in said and course["course_id"] in said

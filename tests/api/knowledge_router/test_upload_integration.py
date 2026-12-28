@@ -7,8 +7,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from deeptutor.access.account import account_context, get_current_user
-from deeptutor.access.knowledge import current_kb_manager
+from deeptutor.access.knowledge import admin_kb_manager, current_kb_manager
 from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
+from tests._support.libraries import create_library
 from tests.account_fixtures import auth_headers
 from tests.api.knowledge_router.support import _build_app
 
@@ -102,3 +103,44 @@ def test_text_upload_finishes_indexing_and_appears_in_book_catalog():
     assert [(book.kb_name, book.document_key) for book in catalog.items] == [
         ("notes", "synthetic.txt")
     ]
+
+
+def test_bare_default_upload_is_rejected_when_shared_library_has_the_same_name(
+    make_user,
+):
+    from deeptutor.api.routers.auth import require_auth
+    from deeptutor.api.routers.kb_catalog import router as catalog_router
+    from tests.api.knowledge_router.support import knowledge_router_module
+
+    user = make_user("student")
+    admin = make_user("library-owner", role="admin")
+    with account_context(admin.id):
+        shared = admin_kb_manager()
+        create_library(shared, "default")
+        shared.config = shared._load_config()
+        shared.config["knowledge_bases"]["default"]["visible_to_students"] = True
+        shared._save_config()
+
+    with account_context(user.id):
+        own = current_kb_manager()
+        create_library(own, "default")
+
+    from fastapi import Depends, FastAPI
+
+    app = FastAPI()
+    app.include_router(
+        knowledge_router_module.router, prefix="/api", dependencies=[Depends(require_auth)]
+    )
+    app.include_router(
+        catalog_router, prefix="/api/kb-catalog", dependencies=[Depends(require_auth)]
+    )
+    with account_context(user.id), TestClient(app, headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/default/upload",
+            files=[("files", ("private-note.txt", b"Student's synthetic note.", "text/plain"))],
+        )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Knowledge base 'default' not found"}
+    assert not (own.base_dir / "default" / "raw" / "private-note.txt").exists()
+    assert not (shared.base_dir / "default" / "raw" / "private-note.txt").exists()
