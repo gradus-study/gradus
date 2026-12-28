@@ -143,9 +143,11 @@ it("deduplicates panel Send double clicks during composition with attachments", 
     data: "汉字",
     isComposing: false,
   });
+  vi.useFakeTimers();
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await vi.advanceTimersByTimeAsync(30);
   });
+  vi.useRealTimers();
   expect(onSend).toHaveBeenCalledExactlyOnceWith("汉字");
 });
 

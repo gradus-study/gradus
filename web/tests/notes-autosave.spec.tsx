@@ -87,6 +87,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
   invalidateAuthStatusCache()
   invalidateClientCache('')
 })
@@ -115,10 +116,12 @@ it('preserves typing during a save and sends it with the acknowledged revision',
 
   render(<NoteWorkspace docId={page.id} />)
   const editor = await noteEditor()
+  vi.useFakeTimers()
   replaceComposerText(editor, 'First edit')
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 950))
+    await vi.advanceTimersByTimeAsync(950)
   })
+  vi.useRealTimers()
   await waitFor(() => expect(saveRequests()).toHaveLength(1))
   replaceComposerText(editor, 'Later **Markdown**')
   await act(async () => acknowledge({ ...page, content: 'First edit', revision: 2 }))
