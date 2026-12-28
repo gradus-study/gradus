@@ -48,6 +48,18 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+it("opens Compose once when expanded before the editor has loaded", async () => {
+  const openComposeTabRequest = vi.fn();
+  renderHarness({ onOpenComposeTabRequest: openComposeTabRequest });
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
+
+  expect(openComposeTabRequest).toHaveBeenCalledTimes(1);
+  await composeTabButton();
+  await composeEditor();
+  expect(openComposeTabRequest).toHaveBeenCalledTimes(1);
+});
+
 it("expand opens the sidebar on a Compose tab with the draft and caret", async () => {
   renderHarness();
   const composer = await waitForComposerEditor();
