@@ -210,6 +210,17 @@ class SearchExecutor:
         if plan.vector_mode == "disabled":
             nearest = []
         else:
+            vector_enabled = False
+            for label in request.library_ids:
+                enabled, _model = await self.runner.run_blocking(
+                    recall.vector_metadata, self.registry, label
+                )
+                vector_enabled = vector_enabled or enabled
+            if not vector_enabled:
+                return SearchResponse(
+                    results=[ranked_passage(row) for row in deduplicate(fts)[: request.limit]],
+                    degradations=[],
+                )
             nearest, degradations = await self._dense(request)
         if not degradations:
             keyword_ranks = {row["chunk_id"]: row["keyword_rank"] for row in fts}

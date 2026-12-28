@@ -87,6 +87,41 @@ def _single_export(root: Path) -> tuple[Path, LibraryRegistry]:
     return version, registry
 
 
+def _legacy_export_with_two_documents(
+    root: Path, exported_ids: list[int]
+) -> tuple[Path, LibraryRegistry]:
+    version, registry = _single_export(root)
+    add_passage(root, "library", "doc-b", "synthetic second document", registry=registry)
+    database = version / FULLTEXT_DATABASE
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["fingerprint"] = _legacy_fingerprint(database)
+    manifest["count"] = len(exported_ids)
+    np.save(
+        version / manifest["ids"],
+        np.asarray(exported_ids, dtype=np.int64),
+        allow_pickle=False,
+    )
+    np.save(
+        version / manifest["codes"],
+        np.ones((len(exported_ids), manifest["dimensions"]), dtype=np.uint8),
+        allow_pickle=False,
+    )
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    store = registry.open("library")
+    store.close()
+    with sqlite3.connect(database) as connection:
+        for table in (
+            "library_vector_order",
+            "library_vectors",
+            "library_vector_parameters",
+            "library_passages",
+            "library_documents",
+        ):
+            connection.execute(f"DROP TABLE {table}")
+    return version, registry
+
+
 def add_passage(
     root: Path,
     label: str,
@@ -1092,6 +1127,36 @@ def test_empty_export_keeps_keyword_search_without_a_dense_index(tmp_path: Path)
 
     hits = search_database(version / FULLTEXT_DATABASE, "synthetic", top_k=1)
     assert [row["content"] for row in hits] == ["synthetic original"]
+
+
+def test_legacy_empty_export_disables_every_document(tmp_path: Path) -> None:
+    version, registry = _legacy_export_with_two_documents(tmp_path, [])
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (0, 0)
+    store = registry.open("library")
+    rows = store.connection.execute(
+        "SELECT document_key, vector_enabled FROM library_documents ORDER BY document_key"
+    )
+    assert [tuple(row) for row in rows] == [
+        (deterministic_import_id("library", "document", "doc-a"), 0),
+        (deterministic_import_id("library", "document", "doc-b"), 0),
+    ]
+    store.close()
+
+
+def test_legacy_partial_export_enables_only_documents_with_codes(tmp_path: Path) -> None:
+    version, registry = _legacy_export_with_two_documents(tmp_path, [1])
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (1, 1)
+    store = registry.open("library")
+    rows = store.connection.execute(
+        "SELECT document_key, vector_enabled FROM library_documents ORDER BY document_key"
+    )
+    assert [tuple(row) for row in rows] == [
+        (deterministic_import_id("library", "document", "doc-a"), 1),
+        (deterministic_import_id("library", "document", "doc-b"), 0),
+    ]
+    store.close()
 
 
 def test_library_added_after_preload_is_reported_as_missing(tmp_path: Path) -> None:

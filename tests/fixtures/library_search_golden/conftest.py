@@ -188,6 +188,36 @@ def pytest_library_search_seed(service):
             version = prepare_library(service.root / name, label, corpus[kind])
             export_vectors(version, corpus[kind])
             service.seed(version, label=label)
+            vector_ids = set()
+            if corpus[kind].get("vectors"):
+                vector_ids = set(
+                    int(value)
+                    for value in np.frombuffer(
+                        base64.b64decode(corpus[kind]["vectors"]["ids"]["bytes"]),
+                        dtype=corpus[kind]["vectors"]["ids"]["dtype"],
+                    )
+                )
+            expected_enabled = {
+                str(
+                    uuid5(
+                        _IMPORT_NAMESPACE,
+                        f"gradus-library-import-v1\0{label}\0document\0{row['document_key']}",
+                    )
+                )
+                for row in corpus[kind]["chunks"]
+                if int(row["id"]) in vector_ids
+            }
+            with closing(
+                sqlite3.connect(version / storage.database_path(version).name)
+            ) as connection:
+                actual_enabled = {
+                    document_key
+                    for document_key, enabled in connection.execute(
+                        "SELECT document_key, vector_enabled FROM library_documents"
+                    )
+                    if enabled
+                }
+            assert actual_enabled == expected_enabled
             configuration[name] = label
             (version.parents[1] / "kb_config.json").write_text(
                 json.dumps(
@@ -234,8 +264,6 @@ def pytest_library_search_seed(service):
         next_id += 1
     read_label = "backend-reads"
     read_version = prepare_library(service.root / "backend-reads", read_label, read_corpus)
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
     connection = storage.connect_database(storage.database_path(read_version))
     try:
         connection.execute(

@@ -455,15 +455,13 @@ async def test_vector_model_mismatch_preserves_keyword_order_without_rerank(sear
 
 
 @pytest.mark.asyncio
-async def test_no_vector_enabled_documents_runs_keyword_then_rerank(
-    search_client, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_no_vector_enabled_documents_skips_model_requests(search_client) -> None:
     client, models = search_client
     _, payload = _request("hybrid_zh")
-    monkeypatch.setattr(
-        "library_search_service.search.recall.vector_metadata",
-        lambda *_args: (False, None),
-    )
+    store = app.state.search_executor.registry.open(payload.library_ids[0], create=False)
+    with store.transaction() as connection:
+        connection.execute("UPDATE library_documents SET vector_enabled=0")
+    store.close()
     response = await client.post(
         "/internal/lib/search",
         json=payload.model_dump(mode="json"),
@@ -471,8 +469,8 @@ async def test_no_vector_enabled_documents_runs_keyword_then_rerank(
     )
     assert response.status_code == 200
     result = SearchResponse.model_validate(response.json())
-    assert result.results and all(row.match_score is not None for row in result.results)
-    assert "embeddings" not in models.requests
+    assert result.results and all(row.match_score is None for row in result.results)
+    assert models.requests == []
 
 
 @pytest.mark.asyncio

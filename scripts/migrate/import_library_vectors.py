@@ -7,9 +7,11 @@ The service catalog keeps each label-scoped old-to-new mapping for later referen
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import sys
 
 import numpy as np
@@ -33,7 +35,12 @@ ARRAY_KEYS = ("codes", "ids", "parameters", "centroid")
 
 
 def _import_id_plan(
-    registry: LibraryRegistry, label: str, store: LibraryStore
+    registry: LibraryRegistry,
+    label: str,
+    store: LibraryStore,
+    *,
+    legacy_vector_documents: set[str],
+    had_document_settings: bool,
 ) -> tuple[
     list[tuple[str, str, int]],
     list[tuple[int, str, str, str, str]],
@@ -60,6 +67,8 @@ def _import_id_plan(
     )
     for current_id, vector_enabled in document_rows:
         current_id = str(current_id)
+        if not had_document_settings:
+            vector_enabled = int(current_id in legacy_vector_documents)
         old_id = reverse["document"].get(current_id, current_id)
         new_id = stored_map["document"].get(old_id) or deterministic_import_id(
             label, "document", old_id
@@ -206,6 +215,12 @@ def import_vectors(
         or not np.array_equal(np.sort(order), np.arange(count))
     ):
         raise ValueError("Dense export arrays do not match their manifest.")
+    registry._load_locations(recover=False)
+    database_path = registry._locations.get(label, registry.root / f"{label}.sqlite3")
+    with closing(sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)) as connection:
+        had_document_settings = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_documents'"
+        ).fetchone() is not None
     store = registry.open(label, create=False, read_only=dry_run)
     try:
         # Legacy exports bind codes to a whole snapshot, not to individual texts.
@@ -218,7 +233,23 @@ def import_vectors(
             digest.update(b"\n")
         if manifest.get("fingerprint") != digest.hexdigest():
             raise ValueError("Dense export fingerprint does not match the full-text snapshot.")
-        document_updates, passage_updates, id_mappings = _import_id_plan(registry, label, store)
+        legacy_vector_documents: set[str] = set()
+        if not had_document_settings and len(ids):
+            exported_ids = {int(internal_id) for internal_id in ids}
+            legacy_vector_documents = {
+                str(document_key)
+                for internal_id, document_key in store.connection.execute(
+                    "SELECT id, document_key FROM chunks ORDER BY id"
+                )
+                if int(internal_id) in exported_ids
+            }
+        document_updates, passage_updates, id_mappings = _import_id_plan(
+            registry,
+            label,
+            store,
+            legacy_vector_documents=legacy_vector_documents,
+            had_document_settings=had_document_settings,
+        )
         documents_renumbered = sum(old != new for old, new, _enabled in document_updates)
         passages_renumbered = sum(old != new for _, old, new, _, _ in passage_updates)
         if not dry_run:

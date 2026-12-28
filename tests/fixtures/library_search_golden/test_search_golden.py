@@ -272,6 +272,11 @@ def golden_run(request, library_search, monkeypatch, tmp_path, explicit_account)
 
 def test_backend_sends_recorded_plan(golden_run, library_search):
     question, golden, corpus, sent, _sources, model_requests = golden_run
+    if question.name == "keyword_library":
+        assert not any(
+            item["kind"] == "embeddings"
+            for item in library_search.startup_model_requests
+        )
     if question.mode == "attachment":
         assert [item["path"] for item in sent] == ["/internal/lib/rerank"]
         body = sent[0]["body"]

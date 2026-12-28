@@ -126,6 +126,7 @@ class SearchService:
         self._labels = count(1)
         self.process: subprocess.Popen | None = None
         self.url = ""
+        self.startup_model_requests: list[dict[str, Any]] = []
         self.stderr_path = root / "service.stderr"
         self.environment = {
             **os.environ,
@@ -212,6 +213,7 @@ class SearchService:
                             json={"schema_version": "lib.status.v1", "library_ids": []},
                         )
                         if status.status_code == 200 and status.json()["service_state"] == "ready":
+                            self.startup_model_requests = list(self.models.requests)
                             return
                 except httpx.TransportError:
                     pass
