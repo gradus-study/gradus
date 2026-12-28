@@ -73,27 +73,21 @@ def test_a_chain_save_keeps_a_key_written_by_another_process(tmp_path: Path):
             time.sleep(0.01)  # noqa: TID251 -- polls a cross-process filesystem handshake
 
         # The child has loaded its snapshot and is now waiting with the file lock held.
-        outcome: dict[str, bool] = {}
         attempted = threading.Event()
         acquired = threading.Event()
 
         def other_worker() -> None:
-            outcome["attempting"] = True
             attempted.set()
             with PathLock(target).locked():
-                outcome["locked"] = True
                 acquired.set()
                 data = json.loads(target.read_text(encoding="utf-8"))
                 data["cache_preference"] = ["paddlevl", "mineru"]
                 atomic_write_json(target, data)
-            outcome["done"] = True
 
         worker = threading.Thread(target=other_worker)
         worker.start()
         assert attempted.wait(timeout=1.0)
-        assert not acquired.is_set() and "locked" not in outcome and not outcome.get("done"), (
-            "the chain save did not hold the cross-process lock"
-        )
+        assert not acquired.wait(timeout=0.2), "the chain save did not hold the cross-process lock"
 
         gate.write_text("go", encoding="utf-8")
         worker.join(timeout=30)

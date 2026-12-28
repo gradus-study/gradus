@@ -285,6 +285,17 @@ def test_a_lane_that_gives_no_scope_does_not_block_the_round():
 
 def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
     clock = _fake_clock(monkeypatch)
+    timeouts = []
+
+    class AsyncioWithRecordedWaitFor:
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def wait_for(self, awaitable, timeout):
+            timeouts.append(timeout)
+            return await asyncio.wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(scope_module, "asyncio", AsyncioWithRecordedWaitFor())
 
     async def go():
         board = ScopeBoard(_catalog())
@@ -297,8 +308,7 @@ def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
         task = asyncio.create_task(cancelled_lane())
         task.cancel()  # cancelled before its first step: it never posts
         board.post(1, "en", LaneScope(("math",)))
-        deadline = clock.now + 100.0
-        clock.now = deadline + 1.0
+        deadline = clock.now + 0.4
         scope = await board.settle(1, deadline)
         await asyncio.gather(task, return_exceptions=True)
         return scope, board
@@ -306,6 +316,7 @@ def test_settle_gives_up_when_a_lane_is_cancelled_before_it_posts(monkeypatch):
     scope, board = asyncio.run(go())
     assert scope.main == ("math",)  # the posted lane's scope is the round's scope
     assert board.record(1).scopes.keys() == {"en"}
+    assert timeouts == [pytest.approx(0.25 * 0.4)]
 
 
 def test_settle_without_a_deadline_still_waits_for_the_other_lane():

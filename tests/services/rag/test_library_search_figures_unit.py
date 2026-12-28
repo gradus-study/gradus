@@ -398,32 +398,31 @@ class TestFigures:
     def test_ledger_counts_request_cancelled_by_deadline(self, monkeypatch) -> None:
         class SlowJudge:
             figure_requests_issued = 0
+            request_cancelled = False
 
             async def select_figures(self, *_args, **_kwargs):
                 self.figure_requests_issued += 1
-                await asyncio.Event().wait()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.request_cancelled = True
+                    raise
                 raise AssertionError("deadline should cancel this request")
 
-        self._fake_clock(monkeypatch)
-        class ImmediateTimeout:
-            async def __aenter__(self):
-                asyncio.current_task().cancel()
-
-            async def __aexit__(self, exc_type, _exc, _traceback):
-                if exc_type is asyncio.CancelledError:
-                    raise TimeoutError
-                return False
-
-        monkeypatch.setattr(lanes_module.asyncio, "timeout", lambda _seconds: ImmediateTimeout())
-        ledger = JudgeLedger(SlowJudge(), request_budget=48)
+        now = 100.0
+        self._fake_clock(monkeypatch, now)
+        judge = SlowJudge()
+        ledger = JudgeLedger(judge, request_budget=48)
         result = asyncio.run(
             ledger.select_figures(
                 [object()],
                 query="q",
-                deadline=100.05,
+                deadline=now + 0.05,
             )
         )
         assert result.reason == "unavailable"
+        assert judge.request_cancelled
+        assert judge.figure_requests_issued == 1
         assert ledger.requests_used == 1
 
     def test_ledger_counts_request_before_external_cancellation(self) -> None:
