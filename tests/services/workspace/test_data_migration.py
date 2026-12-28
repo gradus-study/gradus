@@ -111,14 +111,21 @@ async def test_migration_keeps_messages_branches_questions_and_source_backup(acc
             session["id"],
             [{"question_id": "question-one", "question": "Keep this question"}],
         )
-        notebook_id = (await store.find_notebook_entry(session["id"], "question-one"))["id"]
-        await store.append_assessment_attempt(
+        await store.record_assessment(
             session["id"],
-            notebook_id,
+            {
+                "question_id": "question-one",
+                "question": "Keep this question",
+                "source": "deep_question",
+                "assessment_type": "quiz",
+                "user_answer": "4",
+                "result": "correct",
+            },
             {
                 "attempt_id": "attempt-one",
                 "question_id": "question-one",
                 "result": "correct",
+                "user_answer": "4",
             },
         )
         paths = get_path_service()
@@ -146,15 +153,13 @@ async def test_migration_keeps_messages_branches_questions_and_source_backup(acc
         assert messages[1]["parent_message_id"] == user_id
         questions = await migrated.list_notebook_entries(session_id=session["id"])
         assert questions["items"][0]["question"] == "Keep this question"
-        attempts = await migrated.list_assessment_attempts(
-            session["id"], question_id="question-one"
-        )
-        assert attempts[0]["attempt_id"] == "attempt-one"
+        attempt = await migrated.get_assessment_attempt("attempt-one")
+        assert attempt is not None and attempt["question_id"] == "question-one"
         assert (get_path_service().get_co_writer_dir() / "book_one" / "inputs.json").exists()
     with workspace_context():
         assert await store.get_session(session["id"]) is None
         assert not (await store.list_notebook_entries(session_id=session["id"]))["items"]
-        assert not await store.list_assessment_attempts(session["id"], question_id="question-one")
+        assert await store.get_assessment_attempt("attempt-one") is None
         assert not book.exists()
 
 

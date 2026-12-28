@@ -1107,11 +1107,6 @@ def _format_side_chat_context(context: dict[str, Any], language: str = "en") -> 
 
 
 @dataclass
-class _LiveSubscriber:
-    queue: asyncio.Queue[dict[str, Any]]
-
-
-@dataclass
 class _TurnExecution:
     turn_id: str
     session_id: str
@@ -1121,11 +1116,6 @@ class _TurnExecution:
     abandoned_refs: AbandonedTurnRefs | None = None
     branch_user_message_id: int | None = None
     task: asyncio.Task[None] | None = None
-    # True while the turn is parked inside ``ask_user`` waiting for a learner
-    # reply. Such a turn holds its resources (notably a mastery path lease)
-    # but is doing no work, so another turn may take over from it.
-    awaiting_user_reply: bool = False
-    subscribers: list[_LiveSubscriber] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     next_seq: int = 1
     flush_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
