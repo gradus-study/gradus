@@ -128,13 +128,6 @@ class MasterySnapshotBuilder:
             or not OutlineGraph.points(progress.modules)
         ):
             return self.unavailable(path_id)
-        if progress._point_migration_pending:
-            # Production migrates legacy records before start; unmigrated history must
-            # not be presented as "not started".
-            logger.warning(
-                "mastery snapshot unavailable: point records of %s not migrated", path_id
-            )
-            return self.unavailable(path_id)
         snapshot = self.from_progress(progress)
         try:
             notation = self.notation_items(course_id=course_id, session_id=session_id)
@@ -195,11 +188,8 @@ class MasterySnapshotBuilder:
         return snapshot
 
     def from_progress(self, progress: Any) -> dict[str, Any]:
-        """The ready v3 view of a loaded path whose point records are projected and migrated."""
+        """The ready v3 view of a loaded path whose point records are projected."""
         from deeptutor.learning.turn_focus import TurnFocusProjection
-
-        if progress._point_migration_pending:
-            raise ValueError("point learning records are not migrated")
 
         located = {
             kp.id: (module, kp)
