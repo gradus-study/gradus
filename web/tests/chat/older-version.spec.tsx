@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   AppShellTestProvider,
   jsonResponse,
@@ -29,6 +29,8 @@ vi.mock("next/navigation", async (importOriginal) => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
+
+afterEach(() => vi.useRealTimers());
 
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
@@ -183,10 +185,18 @@ it("keeps the words in the box until the other version has stopped, then sends t
 
 it("does not send what the student has taken back meanwhile", async () => {
   const { input, write } = await backInOldVersion();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   await write("Go on");
-  await screen.findByText(stopping);
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(screen.getByText(stopping)).toBeInTheDocument();
+  // The composer ignores a second click for 500 ms after a manual send.
+  await act(() => vi.advanceTimersByTimeAsync(499));
   fireEvent.click(screen.getByText("Don't send yet", { selector: "[role=status] button" }));
+  expect(screen.getByText(stopping)).toBeInTheDocument();
+  expect(composerText(input)).toBe("Go on");
+  expect(commands("start_turn")).toHaveLength(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  fireEvent.click(screen.getByText("Don't send yet", { selector: "[role=status] button" }));
+  expect(screen.queryByText(stopping)).toBeNull();
   await confirmStop();
   await stopped();
   expect(composerText(input)).toBe("Go on");

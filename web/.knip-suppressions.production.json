@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "suppressions": {
+    "components/knowledge/EmbeddingModelSelector.tsx": {
+      "files": {
+        "components/knowledge/EmbeddingModelSelector.tsx": {}
+      }
+    },
+    "core/answer/presentation/parse.ts": {
+      "unlisted": {
+        "remark-parse": {},
+        "unified": {}
+      }
+    },
+    "hooks/useEmbeddingModels.ts": {
+      "files": {
+        "hooks/useEmbeddingModels.ts": {}
+      }
+    },
+    "package.json": {
+      "dependencies": {
+        "@recogito/text-annotator": {},
+        "epubjs": {},
+        "html2canvas": {},
+        "jspdf": {},
+        "react-chartjs-2": {}
+      }
+    },
+    "vendor/thinking-orbs/engine/index.ts": {
+      "files": {
+        "vendor/thinking-orbs/engine/index.ts": {}
+      }
+    }
+  }
+}

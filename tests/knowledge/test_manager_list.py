@@ -23,7 +23,7 @@ def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
     _seed_kb(manager, "registered")
     manager.config["knowledge_bases"].update({
         "missing": {"path": "missing"},
-        "initializing": {"updated_at": datetime.now().isoformat()},
+        "initializing": {"updated_at": datetime(2030, 1, 1).isoformat()},
         "connected": {"type": "obsidian", "external_path": "/unused-fixture"},
     })
     manager._save_config()
@@ -107,7 +107,7 @@ def test_list_keeps_recent_entry_with_missing_dir(tmp_path: Path) -> None:
     manager.config.setdefault("knowledge_bases", {})["in-flight"] = {
         "path": "in-flight",
         "status": "initializing",
-        "updated_at": datetime.now().isoformat(),
+        "updated_at": datetime(2030, 1, 1).isoformat(),
     }
     manager._save_config()
 

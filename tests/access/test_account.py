@@ -30,9 +30,16 @@ def test_current_principal_denies_missing_identity(mu_isolated_root):
 
 
 def test_current_principal_denies_unknown_identity(mu_isolated_root):
-    from deeptutor.multi_user.paths import local_admin_user, user_context
+    from deeptutor.multi_user.models import LOCAL_ADMIN_ID, CurrentUser
+    from deeptutor.multi_user.paths import admin_scope, user_context
 
-    with user_context(local_admin_user()):
+    unknown = CurrentUser(
+        id=LOCAL_ADMIN_ID,
+        username="local",
+        role="admin",
+        scope=admin_scope(),
+    )
+    with user_context(unknown):
         with pytest.raises(account.Unauthenticated):
             account.current_principal()
 

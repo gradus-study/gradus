@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import { initI18n } from "@/i18n/init";
-import { normalizeMathMarkup } from "@/lib/latex-normalize";
+import { normalizeMathMarkup } from "@/core/answer/latex-normalize";
 
 initI18n("zh");
 

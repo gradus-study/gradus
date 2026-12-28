@@ -10,8 +10,9 @@
 
 - **按上下文分块推进**：每个清理 PR 只改一个上下文（遵守 `scripts/checks/context_scope.py`）；清理完一项后在同一 PR 中将对应 `状态` 改为 `已完成`（或删掉已清理条目），并同步删除伴随死测试、文档链接与 `pyproject.toml` 中的失效 `ignore_imports` 条目。
 - **区分“静态死代码”与“待退场上游子系统”**：表 1–3 为静态扫描确认不可达或纯转发垫片，可直接按表删除或内联；表 4 为未接入 CI/构建的迁移与离线脚本，须先确认历史迁移或阶段评估已结束；表 5 为仍挂在路由或模块清单中的上游 DeepTutor 子系统，涉及产品边界或存量数据清理（见[怎么协作、怎么做决定](rules/working-together.md)），动手前须经对应上下文维护者或项目负责人确认。
-- **不认识的名字直接报错**：表 6 是对存量的一次扫描，列出把不认识或已删除的名字悄悄换成默认值、旧名对照表和读取时吞掉未知值的地方，以及已删除功能的名字残留。项目负责人定：这类名字应直接报错；CI 只管每个 PR 新增的，不维护“已删除名字”清单。涉及落盘数据的，先迁移再改读取。
-- **动态加载排除保护**：附录 E 列出经核实通过子进程、`importlib`、包 `__init__.py` 懒导出或 `web/probe/` 引用的模块，清理时切勿误删。
+- **死代码周报**：每周的死代码报告列出的新问题补进表 6（没人调用的函数、方法和分支）和表 1（不可达模块），逐个符号的明细、排除的假阳性和已归入其他条目的项见附录 F。
+- **不认识的名字直接报错**：表 7 是对存量的一次扫描，列出把不认识或已删除的名字悄悄换成默认值、旧名对照表和读取时吞掉未知值的地方，以及已删除功能的名字残留。项目负责人定：这类名字应直接报错；CI 只管每个 PR 新增的，不维护“已删除名字”清单。涉及落盘数据的，先迁移再改读取。
+- **动态加载排除保护**：子进程、`importlib`、包 `__init__.py` 懒导出等静态引用查不到的入口登记在[入口清单](../scripts/checks/entrypoints.toml)，清理时切勿误删。
 
 ## 全仓死代码基线概览
 
@@ -31,17 +32,20 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `PY-01` | 共享服务 / 核心与 LLM | `deeptutor/core/source_context.py`（11L）、`deeptutor/services/llm/provider_registry.py`（3L）、`deeptutor/services/rag/pipelines/base.py`（41L） | 上游 | 静态 0 生产引用且 AST 0 测试引用 | 全仓无任何代码、脚本或测试导入；其中 `provider_registry.py` 为空壳兼容转发，`base.py` 为未继承的旧抽象基类 | 直接删除 3 个文件，运行后端单测与 `import-linter` 通过 | P0 | 待清理 |
-| `PY-02` | 共享服务 / LLM | `deeptutor/services/llm/registry.py`（71L）、`deeptutor/services/llm/telemetry.py`（46L） | 上游 | 生产 0 引用，仅各有 1 个孤立单测 | `deeptutor/services/llm/__init__.py` 未导出、全仓生产代码 0 调用，仅被 `tests/services/llm/test_registry.py` 与 `test_telemetry.py` 导入 | 删除 2 个模块及对应 2 个孤立测试，确认 `tests/services/llm/` 通过 | P0 | 待清理 |
-| `PY-03` | 共享服务 / LLM | `deeptutor/services/llm/image_caption_batch.py`（135L）、`deeptutor/services/llm/image_caption_cache.py`（198L） | 上游 | 孤立死岛（仅内部互引 + 3 测试） | 两文件仅互相导入，全仓生产代码 0 调用；被 `test_image_caption_batch.py`、`test_image_caption_cache.py` 及 `test_image_description_vision_gate.py` 导入 | 核查 `test_image_description_vision_gate.py` 后删除 2 个模块与对应死测试，相关测试通过 | P0 | 待清理 |
-| `PY-04` | 共享服务 / 代理与工具 | `deeptutor/agents/_shared/json_output.py`（76L）、`deeptutor/services/singleflight_cache.py`（85L）、`deeptutor/services/model_selection/task_agent.py`（52L）、`deeptutor/utils/network/circuit_breaker.py`（88L） | 上游 | 生产 0 引用，仅各 1 个孤立单测 | 4 个独立上游辅助模块已不再被任何生产路径调用 | 逐个删除模块及对应单测（`test_shared_json_output.py`、`test_singleflight_cache.py`、`test_task_agent.py`、`test_circuit_breaker.py`），回归测试通过 | P0 | 待清理 |
-| `PY-05` | 共享服务 / 工具 | `deeptutor/tools/tex_chunker.py`（341L）、`deeptutor/tools/tex_downloader.py`（256L） | 上游 | 仅挂在 `deeptutor/tools/__init__.py` 懒导出，全仓生产 0 调用 | `TexChunker`、`TexDownloader`、`read_tex_file` 在生产代码与脚本中均 0 引用，仅被 `tests/tools/test_tex_tools.py` 导入 | 删除两文件、移除 `deeptutor/tools/__init__.py` 中的懒导出项并清理 `test_tex_tools.py` | P0 | 待清理 |
-| `PY-06` | 账号与会话 | `deeptutor/services/session/attachment_parsing.py`（201L）、`deeptutor/services/session/conversation_cleanup.py`（52L） | 上游 / 新增 | 生产 0 引用（`conversation_cleanup.py` 头部已标注 legacy） | 附件解析与会话清理已改走事件驱动与新链路；`attachments.py` 与 `executor.py` 仅保留字符串标签 `source="attachment_parsing"`，未导入该模块 | 确认 `test_attachment_parsing.py`、`test_chat_attachment_isolation.py` 与 `test_conversation_cleanup.py` 无需保留旧兼容行为后删除两模块及死测试 | P0 | 待清理 |
+| `PY-01` | 共享服务 / 核心与 LLM | `deeptutor/core/source_context.py`（11L）、`deeptutor/services/llm/provider_registry.py`（3L）、`deeptutor/services/rag/pipelines/base.py`（41L） | 上游 | 静态 0 生产引用且 AST 0 测试引用 | 全仓无任何代码、脚本或测试导入；其中 `provider_registry.py` 为空壳兼容转发，`base.py` 为未继承的旧抽象基类 | 直接删除 3 个文件，运行后端单测与 `import-linter` 通过 | P0 | 已完成 |
+| `PY-02` | 共享服务 / LLM | `deeptutor/services/llm/registry.py`（71L）、`deeptutor/services/llm/telemetry.py`（46L） | 上游 | 生产 0 引用，仅各有 1 个孤立单测 | `deeptutor/services/llm/__init__.py` 未导出、全仓生产代码 0 调用，仅被 `tests/services/llm/test_registry.py` 与 `test_telemetry.py` 导入 | 删除 2 个模块及对应 2 个孤立测试，确认 `tests/services/llm/` 通过 | P0 | 已完成 |
+| `PY-03` | 共享服务 / LLM | `deeptutor/services/llm/image_caption_batch.py`（135L）、`deeptutor/services/llm/image_caption_cache.py`（198L） | 上游 | 孤立死岛（仅内部互引 + 3 测试） | 两文件仅互相导入，全仓生产代码 0 调用；被 `test_image_caption_batch.py`、`test_image_caption_cache.py` 及 `test_image_description_vision_gate.py` 导入 | 核查 `test_image_description_vision_gate.py` 后删除 2 个模块与对应死测试，相关测试通过 | P0 | 已完成 |
+| `PY-04` | 共享服务 / 代理与工具 | `deeptutor/agents/_shared/json_output.py`（76L）、`deeptutor/services/singleflight_cache.py`（85L）、`deeptutor/services/model_selection/task_agent.py`（52L）、`deeptutor/utils/network/circuit_breaker.py`（88L） | 上游 | 生产 0 引用，仅各 1 个孤立单测 | 4 个独立上游辅助模块已不再被任何生产路径调用 | 逐个删除模块及对应单测（`test_shared_json_output.py`、`test_singleflight_cache.py`、`test_task_agent.py`、`test_circuit_breaker.py`），回归测试通过 | P0 | 已完成 |
+| `PY-05` | 共享服务 / 工具 | `deeptutor/tools/tex_chunker.py`（341L）、`deeptutor/tools/tex_downloader.py`（256L） | 上游 | 仅挂在 `deeptutor/tools/__init__.py` 懒导出，全仓生产 0 调用 | `TexChunker`、`TexDownloader`、`read_tex_file` 在生产代码与脚本中均 0 引用，仅被 `tests/tools/test_tex_tools.py` 导入 | 删除两文件、移除 `deeptutor/tools/__init__.py` 中的懒导出项并清理 `test_tex_tools.py` | P0 | 已完成 |
+| `PY-06` | 账号与会话 | `deeptutor/services/session/attachment_parsing.py`（201L）、`deeptutor/services/session/conversation_cleanup.py`（52L） | 上游 / 新增 | 生产 0 引用（`conversation_cleanup.py` 头部已标注 legacy） | 附件解析与会话清理已改走事件驱动与新链路；`attachments.py` 与 `executor.py` 仅保留字符串标签 `source="attachment_parsing"`，未导入该模块 | 确认 `test_attachment_parsing.py`、`test_chat_attachment_isolation.py` 与 `test_conversation_cleanup.py` 无需保留旧兼容行为后删除两模块及死测试 | P0 | 已完成 |
 | `PY-07` | 证据 / 资料目录 | `deeptutor/services/kb_catalog/page_count_backfill.py`（521L） | 新增 | 一次性历史回填模块，生产与脚本均 0 引用 | 头部注释已写明为一次性 `bib.page_count` / `has_text_layer` 回填工具，仅剩 `test_doc_meta_invariants.py`、`test_page_count_backfill.py` 及 `doc_meta_page_count.py` 注释提及 | 确认线上历史库回填已完成，删除模块、更新注释并清理 `test_page_count_backfill.py`（按需迁出通用不变量用例） | P1 | 待清理 |
-| `PY-08` | 证据 / `library_search` 检索 | `deeptutor/services/rag/pipelines/library_search/citation.py`（225L）、`gate.py`（158L）、`window_rescore.py`（227L）、`type_index.py`（225L） | 新增 | 实验或旧阶段遗留，运行时 0 导入 | 前 3 文件全仓生产与脚本 0 导入；`type_index.py` 虽在 `config.py` 残留 `DEEPTUTOR_LIBRARY_SEARCH_TYPE_INDEX` 常量，但仅被 `scripts/build_type_index.py` 使用，运行时从未加载 | 确认 `library_search` 不再启用这 4 个实验环节后删除模块、`scripts/build_type_index.py`、`config.py` 残留常量及对应单测 | P1 | 待清理 |
-| `PY-09` | 证据 / RAG 评估套件 | `deeptutor/services/rag/eval/` 下 6 个模块（`dataset.py` 244L、`diff.py` 312L、`matching.py` 219L、`metrics.py` 213L、`report.py` 111L、`runner.py` 309L，共 1,408L） | 上游 | 生产 0 引用，孤立评估子包 | 仅包内互相导入及 `eval/__init__.py` 导出，对应 `tests/services/rag/eval/` 下 7 个测试文件；`scripts/measure_dense_retrieval.py` 自建局部 `load_dataset` 也未导入该包 | 若不再使用上游 RAG 评估框架，整体移除 `deeptutor/services/rag/eval/` 及 `tests/services/rag/eval/`；若保留离线基准则迁出 `deeptutor/` 到 `scripts/` | P1 | 待清理 |
+| `PY-08` | 证据 / `library_search` 检索 | `deeptutor/services/rag/pipelines/library_search/citation.py`（225L）、`gate.py`（158L）、`window_rescore.py`（227L）、`type_index.py`（225L） | 新增 | 实验或旧阶段遗留，运行时 0 导入 | 前 3 文件全仓生产与脚本 0 导入；`type_index.py` 虽在 `config.py` 残留 `DEEPTUTOR_LIBRARY_SEARCH_TYPE_INDEX` 常量，但仅被 `scripts/build_type_index.py` 使用，运行时从未加载 | 确认 `library_search` 不再启用这 4 个实验环节后删除模块、`scripts/build_type_index.py`、`config.py` 残留常量及对应单测 | P1 | 已完成 |
+| `PY-09` | 证据 / RAG 评估套件 | `deeptutor/services/rag/eval/` 下 6 个模块（`dataset.py` 244L、`diff.py` 312L、`matching.py` 219L、`metrics.py` 213L、`report.py` 111L、`runner.py` 309L，共 1,408L） | 上游 | 生产 0 引用，孤立评估子包 | 仅包内互相导入及 `eval/__init__.py` 导出，对应 `tests/services/rag/eval/` 下 7 个测试文件；`scripts/measure_dense_retrieval.py` 自建局部 `load_dataset` 也未导入该包 | 若不再使用上游 RAG 评估框架，整体移除 `deeptutor/services/rag/eval/` 及 `tests/services/rag/eval/`；若保留离线基准则迁出 `deeptutor/` 到 `scripts/` | P1 | 已完成 |
 | `PY-10` | 学务 / 账号与会话 / 共享服务 | `deeptutor/learning/course_upgrade.py`（117L）、`deeptutor/services/session/legacy_academic_tables.py`（108L）、`deeptutor/utils/math_delimiters.py`（233L） | 新增 | 生产 0 引用，仅被一次性迁移脚本导入 | 分别只被 `scripts/course_upgrade.py`、`scripts/migrate/academic_tables.py`、`scripts/migrate/double_backslash.py` 导入 | 确认线上对应数据迁移全部完成后，随表 4 中的迁移脚本一并移除并删对应单测 | P2 | 待清理 |
-| `PY-11` | 讲解 | `tutor/plugin/tm/services/typesetter.py`（365L） | 新增 | 讲解运行时与脚本均 0 导入 | 仅被 `tutor/tests/unit/test_typesetter.py` 与 `test_presentation.py`（L193）导入，未接入 `dialogue_turn`、`presentation` 或 `PluginModules.load` | 确认讲解写作管线已由 `presentation.py` 替代该排版器后，删除 `typesetter.py`、`test_typesetter.py` 及 `test_presentation.py` 中对应引用，跑通 `tutor/` 全量单测 | P1 | 待清理 |
+| `PY-11` | 讲解 | `tutor/plugin/tm/services/typesetter.py`（365L） | 新增 | 讲解运行时与脚本均 0 导入 | 仅被 `tutor/tests/unit/test_typesetter.py` 与 `test_presentation.py`（L193）导入，未接入 `dialogue_turn`、`presentation` 或 `PluginModules.load` | 确认讲解写作管线已由 `presentation.py` 替代该排版器后，删除 `typesetter.py`、`test_typesetter.py` 及 `test_presentation.py` 中对应引用，跑通 `tutor/` 全量单测 | P1 | 已完成 |
+| `PY-12` | 学务 | `deeptutor/learning/mastery.py`（40L） | 上游 | 生产 0 引用，仅 1 个测试导入 | `compute_mastery` 只被 `deeptutor/learning/tests/test_guided_mastery_updates.py` 导入，学务不调用它（附录 E 已判定按死代码处理） | 删除模块，删掉或改写只测它的用例，学务测试通过 | P1 | 已完成 |
+| `PY-13` | 证据 / 教材章节重建 | `deeptutor/textbook_struct/` 整个包（4 文件 / 437L：`chapter_rebuild.py` 276L、`page_headers.py` 100L、`column_blacklist.py` 41L、`__init__.py` 20L） | 上游 | 孤立死岛（包内互引 + 测试） | 生产代码和脚本都不导入，只被 `tests/textbook_struct/` 的两个测试导入；`deeptutor/modules/manifests/parsing.json` 的打包路径、`contexts.yml` 和 `pyproject.toml` 的导入检查合约还登记着它 | 删除整个包和 `tests/textbook_struct/`，同步去掉 `parsing.json`、`contexts.yml`、`pyproject.toml` 里的登记，`lint-imports` 和后端测试通过 | P1 | 已完成 |
+| `PY-14` | 共享服务 / 模型选择 | `deeptutor/services/model_selection/reasoning.py`（126L） | 上游 | 生产 0 引用，仅测试导入 | 已删除模块和只测 `supported_reasoning_efforts` 的用例；保留 MiniMax 的发现、上下文窗口、SDK 序列化测试及模型选择返回字段测试 | 删除模块和只测它的用例，`tests/services/` 通过 | P1 | 已完成 |
 
 ---
 
@@ -51,11 +55,11 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `WEB-01` | 用户界面 / 设置组件 | `web/components/settings/` 下 8 文件（1,275L）：`AddProviderPanel.tsx`（227L）、`DimensionField.tsx`（176L）、`ModelCapabilityFields.tsx`（139L）、`ModelCards.tsx`（474L）、`ProviderServices.tsx`（136L）、`codex-profile.ts`（48L）、`profile-naming.ts`（25L）、`search-providers.ts`（50L） | 上游 | 静态不可达（0 生产引用） | 旧版设置面板遗留组件与工具，其中 4 个文件 0 测试、4 个文件仅被旧测试引用 | 删除 8 文件及仅测它们的旧单测，执行 `npm run check:fast` 通过 | P0 | 待清理 |
-| `WEB-02` | 用户界面 / 空间与话题向导 | `web/components/space/learning/CoverageNotice.tsx`（91L）、`TopicCourseStep.tsx`（153L）、`TopicWizardSteps.tsx`（499L）、`web/hooks/useTopicSourceLibrary.ts`（355L） | 上游 3 / 新增 1 | 孤立死岛（`useTopicSourceLibrary` 仅被死的 `TopicWizardSteps` 导入） | 旧版话题创建向导已被新课程流替代，页面入口不再挂载 | 删除 4 文件及对应孤立测试，`npm run check:fast` 通过 | P0 | 待清理 |
-| `WEB-03` | 用户界面 / 工作区组件与 Hook | `web/components/workspaces/WorkspacePill.tsx`（295L）、`web/hooks/useWorkspaceBinding.ts`（57L）、`web/hooks/useWorkspaceChatActions.ts`（138L） | 上游 | 静态不可达（0 生产引用，各仅 1 测试） | 选文件夹工作区 UI 残余组件与 Hook，页面已摘除（契合[通用服务](rules/shared-services.md)） | 删除 3 文件及对应单测，`npm run check:fast` 通过 | P0 | 待清理 |
-| `WEB-04` | 用户界面 / 聊天、研究与笔记残余 | `web/components/chat/home/ChatViewerBridges.tsx`（34L）、`web/features/chat/components/turn/ProtocolMismatchNotice.tsx`（39L）、`web/hooks/useResearchOutlineContinuation.ts`（51L）、`web/features/notes/model/learning-blocks.ts`（23L）、`web/features/notes/model/page-tree.ts`（15L） | 上游 4 / 新增 1 | 静态不可达（0 生产引用或死岛） | `ProtocolMismatchNotice` 仅被零引用桶 `turn/index.ts` 导出，`learning-blocks.ts` 仅被死的 `concept-graph.ts` 导入 | 删除 5 文件并联动清理 `turn/index.ts` 与 `concept-graph.ts`，`npm run check:fast` 通过 | P0 | 待清理 |
-| `WEB-05` | 用户界面 / 死工具库与 API | `web/lib/concept-graph.ts`（69L）、`epub-page-turn.ts`（70L）、`favorite-content.ts`（112L）、`route-params.ts`（8L）、`transcript-follow.ts`（34L）、`video-player-controller.ts`（38L）、`visualizers-api.ts`（78L）、`web/shared/api/runtime.ts`（13L） | 上游 | 静态不可达（0 生产引用；2 文件 0 测试，6 文件仅 1 测试） | 含已砍功能（收藏、视频播放、概念图、旧可视化接口）及未接线的工具模块 | 删除 8 文件及对应死单测，`npm run check:fast` 通过 | P0 | 待清理 |
+| `WEB-01` | 用户界面 / 设置组件 | `web/components/settings/` 下 8 文件（1,275L）：`AddProviderPanel.tsx`（227L）、`DimensionField.tsx`（176L）、`ModelCapabilityFields.tsx`（139L）、`ModelCards.tsx`（474L）、`ProviderServices.tsx`（136L）、`codex-profile.ts`（48L）、`profile-naming.ts`（25L）、`search-providers.ts`（50L） | 上游 | 静态不可达（0 生产引用） | 旧版设置面板遗留组件与工具，其中 4 个文件 0 测试、4 个文件仅被旧测试引用 | 删除 8 文件及仅测它们的旧单测，执行 `npm run check:fast` 通过 | P0 | 已完成 |
+| `WEB-02` | 用户界面 / 空间与话题向导 | `web/components/space/learning/CoverageNotice.tsx`（91L）、`TopicCourseStep.tsx`（153L）、`TopicWizardSteps.tsx`（499L）、`web/hooks/useTopicSourceLibrary.ts`（355L） | 上游 3 / 新增 1 | 孤立死岛（`useTopicSourceLibrary` 仅被死的 `TopicWizardSteps` 导入） | 旧版话题创建向导已被新课程流替代，页面入口不再挂载 | 删除 4 文件及对应孤立测试，`npm run check:fast` 通过 | P0 | 已完成 |
+| `WEB-03` | 用户界面 / 工作区组件与 Hook | `web/components/workspaces/WorkspacePill.tsx`（295L）、`web/hooks/useWorkspaceBinding.ts`（57L）、`web/hooks/useWorkspaceChatActions.ts`（138L） | 上游 | 静态不可达（0 生产引用，各仅 1 测试） | 选文件夹工作区 UI 残余组件与 Hook，页面已摘除（契合[通用服务](rules/shared-services.md)） | 删除 3 文件及对应单测，`npm run check:fast` 通过 | P0 | 已完成 |
+| `WEB-04` | 用户界面 / 聊天、研究与笔记残余 | `web/components/chat/home/ChatViewerBridges.tsx`（34L）、`web/features/chat/components/turn/ProtocolMismatchNotice.tsx`（39L）、`web/hooks/useResearchOutlineContinuation.ts`（51L）、`web/features/notes/model/learning-blocks.ts`（23L）、`web/features/notes/model/page-tree.ts`（15L） | 上游 4 / 新增 1 | 静态不可达（0 生产引用或死岛） | `ProtocolMismatchNotice` 仅被零引用桶 `turn/index.ts` 导出，`learning-blocks.ts` 仅被死的 `concept-graph.ts` 导入 | 删除 5 文件并联动清理 `turn/index.ts` 与 `concept-graph.ts`，`npm run check:fast` 通过 | P0 | 已完成 |
+| `WEB-05` | 用户界面 / 死工具库与 API | `web/lib/concept-graph.ts`（69L）、`epub-page-turn.ts`（70L）、`favorite-content.ts`（112L）、`route-params.ts`（8L）、`transcript-follow.ts`（34L）、`video-player-controller.ts`（38L）、`visualizers-api.ts`（78L）、`web/shared/api/runtime.ts`（13L） | 上游 | 静态不可达（0 生产引用；2 文件 0 测试，6 文件仅 1 测试） | 含已砍功能（收藏、视频播放、概念图、旧可视化接口）及未接线的工具模块 | 删除 8 文件及对应死单测，`npm run check:fast` 通过 | P0 | 已完成 |
 
 ---
 
@@ -65,9 +69,9 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `SHIM-01` | 用户界面 | 22 个零生产引用的前端纯转发垫片（45L，完整清单见附录 B.2，覆盖 `web/features/chat/`、`web/features/knowledge/components/engines/`、`web/i18n/index.ts`、`web/lib/`、`web/shared/storage/`） | 上游 / 新增 | 生产 0 引用，仅残留给旧测试或完全无引用 | `web/core/` 抽离后遗留的旧路径转发文件，生产代码已全量切至新路径 | 将仍引用这些 shim 的测试改为直接导入 `web/core/...` 目标路径，随后删除全部 24 个垫片，`npm run check:fast` 通过 | P1 | 待清理 |
-| `SHIM-02` | 用户界面 | 59 个仍在使用的非路由前端转发垫片（177L，完整清单见附录 C.1，如 `web/lib/api.ts`、`web/features/chat/model/protocol.ts`、`web/lib/presentation/*.ts`、`web/lib/reader/*.ts` 等） | 上游 / 新增 | 仅做 1–18 行 `export ... from` 转发，增加模块数与跳转噪音 | 生产代码与测试仍经旧路径导入目标模块（与 `web/app/(workspace)/calendar/page.tsx`、`kanban/page.tsx` 两个 Next.js 路由入口区分） | 按子目录分批将调用方与测试改写为直连目标模块并删除垫片（若旧 React 界面计划随 Vue 重写整体下线，可优先清理高频核心路径） | P2 | 待清理 |
-| `SHIM-03` | 跨上下文（后端） | 10 个后端纯转发垫片（131L，完整清单见附录 C.2，重点：`deeptutor/tools/mastery_tool.py` 40L、`deeptutor/api/routers/notes.py` 3L、`deeptutor/app/{contracts,engine}.py`、`deeptutor/learning/{course_schema,learning_data_schema}.py`、`deeptutor/response_languages.py`、`deeptutor/services/rag/file_routing.py`、`deeptutor/services/rag/pipelines/library_search/{jev_client,tree_fallback}.py`） | 上游 / 新增 | 仅做转发无业务逻辑 | 重构后保留的薄转发层，多数仅剩 1–4 处生产导入；`mastery_tool.py` 仅剩模块清单与 4 个测试引用 | 逐个评估：非对外稳定公开入口的转发文件改写调用方后删除，同步更新 `deeptutor/modules/manifests/` 与 `router_index.jsonl` | P2 | 待清理 |
+| `SHIM-01` | 用户界面 | 22 个零生产引用的前端纯转发垫片（45L，完整清单见附录 B.2，覆盖 `web/features/chat/`、`web/features/knowledge/components/engines/`、`web/i18n/index.ts`、`web/lib/`、`web/shared/storage/`） | 上游 / 新增 | 生产 0 引用，仅残留给旧测试或完全无引用 | `web/core/` 抽离后遗留的旧路径转发文件，生产代码已全量切至新路径 | 将仍引用这些 shim 的测试改为直接导入 `web/core/...` 目标路径，随后删除全部 24 个垫片，`npm run check:fast` 通过 | P1 | 已完成 |
+| `SHIM-02` | 用户界面 | 59 个仍在使用的非路由前端转发垫片（177L，完整清单见附录 C.1，如 `web/lib/api.ts`、`web/features/chat/model/protocol.ts`、`web/lib/presentation/*.ts`、`web/lib/reader/*.ts` 等） | 上游 / 新增 | 仅做 1–18 行 `export ... from` 转发，增加模块数与跳转噪音 | 生产代码与测试仍经旧路径导入目标模块（与 `web/app/(workspace)/calendar/page.tsx`、`kanban/page.tsx` 两个 Next.js 路由入口区分） | 按子目录分批将调用方与测试改写为直连目标模块并删除垫片（`web/components/common/motion-features.ts` 为 `<LazyMotion>` 异步分包边界，保留） | P2 | 已完成（已清理 58 项；保留 `motion-features.ts`） |
+| `SHIM-03` | 跨上下文（后端） | 10 个后端纯转发垫片（131L，完整清单见附录 C.2，重点：`deeptutor/tools/mastery_tool.py` 40L、`deeptutor/api/routers/notes.py` 3L、`deeptutor/app/{contracts,engine}.py`、`deeptutor/learning/{course_schema,learning_data_schema}.py`、`deeptutor/response_languages.py`、`deeptutor/services/rag/file_routing.py`、`deeptutor/services/rag/pipelines/library_search/{jev_client,tree_fallback}.py`） | 上游 / 新增 | 仅做转发无业务逻辑 | 重构后保留的薄转发层，多数仅剩 1–4 处生产导入；`mastery_tool.py` 仅剩模块清单与 4 个测试引用 | 逐个评估：非对外稳定公开入口的转发文件改写调用方后删除，同步更新 `deeptutor/modules/manifests/` 与 `router_index.jsonl`（`deeptutor/api/routers/notes.py` 为路由索引守卫要求保留的入口适配器） | P2 | 已完成（已清理 `app/contracts.py`、`app/engine.py`、`response_languages.py`、`file_routing.py`、`jev_client.py`、`course_schema.py`、`learning_data_schema.py`、`mastery_tool.py`、`tree_fallback.py`；`scripts/catalog_outline_eval.py`、`multi_user/knowledge_access.py` 已改直连 `book_catalog`；保留 `routers/notes.py`） |
 
 ---
 
@@ -77,10 +81,10 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `SCR-01` | 跨上下文 / 运维脚本 | 上游遗留与未引用辅助脚本：`scripts/start_backend.bat`（24L）、`scripts/start_frontend.bat`（12L）、`scripts/_cli_kit.py`（31L） | 上游 | 0 CI、0 文档、0 生产脚本引用 | DeepTutor 早期 Windows 批处理与 CLI 辅助壳，现行启动已转用其他方式 | 确认团队无人依赖 `.bat` 后删除 3 文件及 `test_cli_kit` 相关单测 | P1 | 待清理 |
-| `SCR-02` | 证据 / 学务 / 账号与会话 | 一次性历史数据迁移脚本（11 文件，3,829L）：`scripts/migrate/` 下 9 文件、`scripts/course_upgrade.py`（90L）、`scripts/migrate_legacy_material_adders.py`（173L） | 新增 | 一次性迁移脚本，0 CI/构建引用 | 线上数据结构升级时编写；部分脚本还拉着生产包内的死模块（见 `PY-10`） | 核对生产环境所有存量数据已完成迁移后，按迁移项逐批归档或删除脚本及 `PY-10` 对应模块（涉及存量数据须由负责人确认） | P2 | 待确认 |
-| `SCR-03` | 证据 / 运维工具 | 离线基准、探针与书目批处理脚本：`scripts/catalog_outline_eval.py`（500L）、`scripts/measure_kb_vs_tree.py`（858L）、`scripts/measure_dense_retrieval.py`（904L）、`scripts/measure_figure_index_peak.py`（181L）、`scripts/visual_asset_counts_probe.py`（210L）、`scripts/audit/bib_sources_count.py`（113L）、`scripts/add_book_labels.py`、`scripts/set_book_primary_labels.py`、`scripts/book_meta_*.py`（5 文件）、`scripts/rescan/`（7 文件）等 | 新增 | 非 CI、非构建脚本，多为阶段性实验或数据灌库工具 | 少数在局部 README 中有记录（如 `measure_dense_retrieval.py`、`measure_figure_index_peak.py`、`ocr_incremental_*.py`），其余无文档也无 CI 引用 | 区分“持续运维工具”（保留并补入 [docs/development.md](development.md) 或脚本 README）与“一次性实验探针”（直接删除并清理对应脚本测试） | P2 | 待确认 |
-| `SCR-04` | 用户界面 / 讲解 | 离线分析小脚本：`web/scripts/bench-presentation.mjs`（50L）、`web/scripts/contrast_report.mjs`（92L）、`tutor/scripts/survey/quote_check.py`（194L） | 新增 | 未接入 `package.json` 或 CI | 阶段性性能、对比度或引用调研脚本 | 确认不再复用则移除，若保留为开发工具则在对应目录 README 登记 | P2 | 待清理 |
+| `SCR-01` | 跨上下文 / 运维脚本 | 上游遗留与未引用辅助脚本：`scripts/start_backend.bat`（24L）、`scripts/start_frontend.bat`（12L）、`scripts/_cli_kit.py`（31L） | 上游 | 0 CI、0 文档、0 生产脚本引用 | DeepTutor 早期 Windows 批处理与 CLI 辅助壳，现行启动已转用其他方式 | 确认团队无人依赖 `.bat` 后删除 3 文件及 `test_cli_kit` 相关单测 | P1 | 已完成 |
+| `SCR-02` | 证据 / 学务 / 账号与会话 | 一次性历史数据迁移脚本（11 文件，3,829L）：`scripts/migrate/` 下 9 文件、`scripts/course_upgrade.py`（90L）、`scripts/migrate_legacy_material_adders.py`（173L） | 新增 | 一次性迁移脚本，0 CI/构建引用 | 线上数据结构升级时编写；部分脚本还拉着生产包内的死模块（见 `PY-10`）和只为它们服务的后端函数（见附录 F.3） | 核对生产环境所有存量数据已完成迁移后，按迁移项逐批归档或删除脚本及 `PY-10` 对应模块（涉及存量数据须由负责人确认） | P2 | 待确认 |
+| `SCR-03` | 证据 / 运维工具 | 离线基准、探针与书目批处理脚本：`scripts/catalog_outline_eval.py`（500L）、`scripts/measure_kb_vs_tree.py`（858L）、`scripts/measure_dense_retrieval.py`（904L）、`scripts/measure_figure_index_peak.py`（181L）、`scripts/visual_asset_counts_probe.py`（210L）、`scripts/audit/bib_sources_count.py`（113L）、`scripts/add_book_labels.py`、`scripts/set_book_primary_labels.py`、`scripts/book_meta_*.py`（5 文件）、`scripts/rescan/`（7 文件）等 | 新增 | 非 CI、非构建脚本，多为阶段性实验或数据灌库工具 | 少数在局部 README 中有记录（如 `measure_dense_retrieval.py`、`measure_figure_index_peak.py`、`ocr_incremental_*.py`），其余无文档也无 CI 引用；`scripts/book_meta_*.py` 等还拉着只为它们服务的后端函数（见附录 F.3、`FN-22`） | 区分“持续运维工具”（保留并补入 [docs/development.md](development.md) 或脚本 README）与“一次性实验探针”（直接删除并清理对应脚本测试） | P2 | 待确认 |
+| `SCR-04` | 用户界面 / 讲解 | 离线分析小脚本：`web/scripts/bench-presentation.mjs`（50L）、`web/scripts/contrast_report.mjs`（92L）、`tutor/scripts/survey/quote_check.py`（194L） | 新增 | 未接入 `package.json` 或 CI | 阶段性性能、对比度或引用调研脚本 | 确认不再复用则移除，若保留为开发工具则在对应目录 README 登记 | P2 | 已完成 |
 
 ---
 
@@ -101,7 +105,43 @@
 
 ---
 
-## 表 6：静默兜底与已删除名字残留
+## 表 6：死代码周报新增：没人调用的函数、方法和分支
+
+来源：死代码周报（vulture 未用函数、方法、类和属性，不可达模块，deptry），加上业务问题任务单整理时发现、还没进本清单的几处死分支。每项都在 `main` 上用 `git grep` 核对过调用方，逐个符号的明细见[附录 F](#附录-f死代码周报新增条目明细)：F.1 是本表各行的符号清单，F.2 是排除的假阳性和理由，F.3 是已归入已有条目或资料库检索服务任务单的项。
+
+通用验收（各行都要满足，行内只写额外的）：删掉附录 F.1 列出的符号；只测它们的测试一起删，测试里仍要守住的行为改从产品入口测；删掉后后端测试（或 `tutor/` 测试）、`lint-imports`、`python scripts/checks/dead_symbols.py` 和 `python scripts/checks/reachable_modules.py` 通过，不新增入口清单项。删掉一个符号后又有别的符号变成没人调用的，同一个 PR 里一起删。
+
+| 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
+|---|---|---|---|---|---|---|---|---|
+| `FN-01` | 共享服务 / 旧 agent 基类与深度研究 | `deeptutor/agents/base_agent.py`；`deeptutor/agents/research/data_structures.py`、`mode_strategy.py`、`utils/citation_manager.py`、`utils/token_tracker.py`（23 个方法） | 上游 | vulture 报未用，`git grep` 核对 | 已删除 23 个目标方法及失去调用方的队列反序列化、引用编号辅助；语言约束和错误追踪改从 `stream_llm` 验证 | 通用验收；深度研究能力（`research.json` 清单）照常可用 | P1 | 已完成 |
+| `FN-02` | 共享服务 / 对话循环与运行时 | `deeptutor/agents/loop/pipeline.py`；`deeptutor/runtime/orchestrator.py`、`stream_bus.py`、`worker_tasks.py`、`agentic/client.py`、`agentic/tool_arg_guard.py`、`ts_engine/client.py`；`deeptutor/tools/ask_user.py`（15 项） | 上游 | 同上 | 已清理 14 项，内存任务搬到 `tests/_support/worker_tasks.py`；`ts_engine/client.py` 的 `_terminate_children` 是假阳性，不删：它由 `atexit.register` 注册，进程退出时清理引擎子进程 | 通用验收；`test_allocate_bytes` 搬到测试目录里，由测试自己提供给子进程 | P1 | 已完成 |
+| `FN-03` | 共享服务 / 回合协调 | `deeptutor/runtime/coordination/protocol.py`、`memory.py`、`redis.py` 的 `renew_turn`、`renew_leader`；`journal.py` 的 `flush_terminal` 和整个模块 | 上游 | 同上 | 回合租约由 `turns/lifecycle.py` 启动 `LeaseHeartbeat` 续期，主节点租约由 `background_leader.py` 启动它续期；`TurnEventJournal` 没有产品调用，事件由回合流程发布和持久化，恢复由 `recovery.py` 负责 | 已移除异步续租接口和未使用的事件日志模块；保留同步续租辅助与其 Lua 脚本，并用协调入口和恢复逻辑覆盖产品行为；通用验收；本机带 `DEEPTUTOR_TEST_REDIS_URL` 跑 Redis 集成测试 | P1 | 已完成 |
+| `FN-04` | 共享服务 / 配置与设置 | `deeptutor/services/config/knowledge_base_config.py`、`loader.py`、`readiness.py`、`runtime_settings.py`、`settings_presets.py`、`settings_spec.py`；`deeptutor/config/settings.py`；`deeptutor/utils/config_manager.py`；`deeptutor/services/settings/interface_settings.py`；`deeptutor/api/routers/settings.py` 的 `UISettings`；`deeptutor/services/path_service.py`（28 项） | 上游 | 同上 | 17 个没有调用（含已标弃用的 `Settings.llm_retry`、旧路径辅助 `get_notebook_file` 等）；11 个只有测试调用，其中 `ConfigManager.reset_for_tests`、`replace_ui_settings` 是测试夹具在用；`PathService.reset_instance` 另被 `scripts/migrate/build_kbs.py` 调用 | 通用验收；测试夹具改用 `monkeypatch` 重置单例或走设置接口；`reset_instance` 等 `SCR-02` 删掉 `build_kbs.py` 后再删；`auth.private_login_hosts`（`AUTH_PRIVATE_LOGIN_HOSTS`）从未生效，一并删除；其余已删，只剩 `PathService.reset_instance` 等 `SCR-02` | P2 | 待清理 |
+| `FN-05` | 共享服务 / 模型调用与提示词 | `deeptutor/services/llm/client.py`、`config.py`、`image_description.py`、`provider_core/base.py`、`provider_core/openai_compat_provider.py`；`deeptutor/services/embedding/client.py`、`config.py`；`deeptutor/services/prompt/manager.py`（15 项） | 上游 | 同上 | 已按决定删除文档图片描述模型、`image_caption` 设置、校验和孤立测试；旧设置文件中的 `image_caption` 会在加载时归一化并丢弃；其余目标已清理，仅 `ToolCallRequest.to_openai_tool_call` 等待 RET-08 | 通用验收；`ToolCallRequest.to_openai_tool_call` 只被第三方 CLI 代理的测试用，若 RET-08 先做，随它删 | P1 | 待清理 |
+| `FN-06` | 共享服务 / 工具、MCP、技能和通用工具函数 | `deeptutor/services/mcp/oauth.py`、`catalog/models.py`；`deeptutor/services/skill/runtime.py`、`service.py`；`deeptutor/plugins/registry.py`；`deeptutor/tools/rag_tool.py`；`deeptutor/services/github_source/client.py`；`deeptutor/services/sandbox/spec.py`；`deeptutor/services/search/web_service.py` 的 `WebService`；`deeptutor/core/errors.py`、`tool_protocol.py`；`deeptutor/utils/document_extractor.py`、`document_validator.py`、`file_types.py`（18 项） | 上游 / 新增 | 已删除目标符号及仅测它们的用例；`OwnerTokenStorage` 的四个方法是 `mcp.client.auth.TokenStorage` 回调，由 `OAuthClientProvider` 通过 `storage` 调用，属于 SDK 协议入口，保留 | 通用验收；`WebService` 的契约测试改为测真实的搜索服务实现；OAuth 方法列入附录 F.2 的框架回调假阳性 | P1 | 已完成 |
+| `FN-07` | 共享服务 / 接口层工具和应用外壳 | `deeptutor/api/utils/progress_broadcaster.py`、`task_id_manager.py`、`task_log_stream.py`；`deeptutor/app/container.py` 的 `migrate_legacy_chat`；`deeptutor/adapters/tm_service/budget.py` 的 `remaining_seconds`；`deeptutor/services/auth.py` 的 `create_token` | 上游 / 新增 | 同上 | 4 个没有调用；`retained_task_count` 只有测试调用；`create_token` 只有测试在用（18 个测试文件和 `tests/_support/` 里的夹具），产品登录走 Casdoor | 通用验收；`create_token` 的夹具改成测试自己签令牌或走真实登录入口 | P2 | 已完成 |
+| `FN-08` | 共享服务 / 事件总线 | `deeptutor/events/event_bus.py`、`deeptutor/events/__init__.py`（共 220L）；`deeptutor/api/main.py` 启停它的两段；`deeptutor/runtime/orchestrator.py` 发布 `CAPABILITY_COMPLETE` 的一段 | 上游 | 业务问题任务单“不在本清单里”转来，和该单 `PI-37` 是同一件事 | 产品里没有订阅这条总线的代码，`orchestrator.py` 的 `bus.subscribe()` 是另一条 `StreamBus`；`EventBus.reset()` 没有调用者；有 8 个测试文件引用 | 按 `PI-37` 的结论处理：确认没有订阅者就在这里整个删掉，连同发布方、启停代码和只测它的测试；通用验收 | P2 | 已完成 |
+| `FN-09` | 共享服务 / 应用门面 | `deeptutor/app/facade.py` 的 `get_capability_contracts`、`get_capability_contract`、`stream_turn` | 上游 | 只被 `scripts/check_minimal_install.py` 和测试调用 | 业务问题任务单里分模块打包一项已定为删除：只装核心包跑不起来，Gradus 只发完整镜像 | 随业务问题任务单删除分模块打包（`scripts/check_minimal_install.py` 等）的那一行一起删掉这三个方法和只测它们的测试；通用验收 | P2 | 待清理 |
+| `FN-11` | 账号与会话 / 权限与登录 | `deeptutor/access/casdoor_grants.py`、`knowledge.py`、`models.py`、`provisioning.py`；`deeptutor/api/routers/auth.py`；`deeptutor/multi_user/device_credentials.py`、`knowledge_access.py`、`model_access.py`、`models.py`、`paths.py`、`session_handoff.py`（25 项） | 上游 / 新增 | 同上 | 已删除 25 项及随之失去调用方的模型目录加载、私有前端检查和会话交接存储；保留渲染存储接口使用的 `is_loopback_host`。删除只测旧登录模型和交接存储的用例，保留模型授权、路径隔离和未知身份拒绝的行为检查，去掉失效替身 | 通用验收；登录和设备登录的接口测试照常通过 | P1 | 已完成 |
+| `FN-12` | 账号与会话 / 会话存储与回合 | `deeptutor/services/session/protocol.py`、`sqlite_store.py`、`ports.py`、`port_adapters.py`、`events.py`、`deletion_outbox.py`；`turns/lifecycle.py` 的 `has_live_execution`、`has_live_executions`、`awaiting_user_reply`、`subscribe_turn`、`subscribe_session`（21 项） | 上游 / 新增 | 同上；两个订阅方法由业务问题任务单转来（与应用服务同名） | 已删除其余目标中的测试专用方法、outbox 的只测接口，以及回合运行时的本地订阅和存活查询。测试改用 `append_events`、`delete_turn_by_message` 和应用服务订阅；回收站状态只在验证旧数据/可见性时通过数据库夹具构造。应用服务的 `subscribe_turn`、`subscribe_session` 保留并继续供页面使用。`list_assessment_attempts` 暂保留，其唯一测试调用属于学务上下文，需由学务批次处理 | 全部目标已删除，含 `list_assessment_attempts` 及同步辅助；学务测试由独立学务提交改用产品读取入口和只读数据库夹具，在临时工作树组合验证；保留产品入口行为测试；`executor.py` 注释同步更新；通用验收 | P1 | 已完成 |
+| `FN-13` | 账号与会话 / 发消息与重新回答 | `deeptutor/services/session/_turn_runtime_shared.py` 的 `_extract_persist_user_message`、`_extract_regenerate_flag`、`extract_selection_tutor_context` 的 `scope == "conversation"` 分支；`turns/request_preparer.py` 的 `_regenerate_last_turn`；`turns/executor.py`；`deeptutor/app/service.py` | 上游 | vulture 和业务问题任务单 | 两个 `_extract_*` 没有产品调用（`_extract_regenerate_flag` 只有 `test_regenerate.py`）；旁支对话的 `conversation` 范围在调用前已分走，选段函数里的那一支走不到；重新回答时收集并存进快照的书籍引用，执行时总被 `executor.py` 设为空列表；重新回答时算出的语言，进入发消息流程后又被重算一遍 | 删掉两个函数、那一支和重新回答里多算的语言；书籍引用从请求、快照到执行整条删掉，涉及的接口字段按[接口换版本不留旧版](architecture.md#两个容器用同一个镜像接口换版本不留旧版)升版本；重新生成和旁支对话的接口测试照常通过；通用验收。已删两个 `_extract_*`、`conversation` 那一支和重新回答里多算的语言；书籍引用这条链网页仍在发送和读取，要和用户界面一起改，留待那边处理 | P1 | 待清理 |
+| `FN-14` | 账号与会话 / 对话详情接口 | `deeptutor/api/routers/sessions.py` 的 `MAX_EVENT_PAYLOAD` 和 `_truncate_oversized_events`；`tests/api/test_sessions_truncation.py` | 上游 | 业务问题任务单转来 | 已删除接口层 1 MiB 截断及仅验证它的用例；生产写入的非 assistant 消息没有工具事件，导入也不保留事件，assistant 事件由存储层按 16 KB 预览。仍有效的预览边界、元数据脱敏和损坏事件读取用例移到 `tests/api/test_sessions_event_preview.py` | 删掉这一层截断和只测它的用例；16 KB 预览的测试保留；通用验收 | P2 | 已完成 |
+| `FN-15` | 学务 / 仓储层没人调的查询 | `deeptutor/learning/course_repository.py`、`path_repository.py`、`teaching_repository.py`、`application.py` 的 `path_transaction`、`db.py`、`storage.py`（18 项） | 新增 | 同上 | 17 个查询或辅助方法没有调用（仓储方法都是直接按名字调用，没有按名字分派）；`LearningDatabase.row_counts` 只有测试调用 | 通用验收；学务数据库迁移的测试照常通过 | P1 | 已完成 |
+| `FN-16` | 学务 / 掌握度、判分与练习入口 | `deeptutor/learning/service.py`、`semantic_assessment.py`、`grader.py`、`scheduler.py`、`assessment.py`；`deeptutor/capabilities/mastery/tools.py`；`deeptutor/api/routers/mastery_path.py` 的 `_next_step_payload`（21 项）；外加 `service.py` 的模块函数 `abandon_turn_cards` | 上游 / 新增 | 同上 | 3 个没有调用；18 个只有测试调用，其中 `LearningService.grade_and_record`、`set_pending_question`、`repair_question_semantic` 等是 `deeptutor/learning/tests/` 大量用例的入口，`capabilities/mastery/tools.py` 的四个私有函数只被测试辅助 `quiz_registration.py` 调；`abandon_turn_cards` 只被 `PY-06` 要删的 `ConversationCleanup` 调用 | 先把这些用例改从学务实际的入口（讲解回合、练习卡片）测，改不过去的说明它测的行为已不存在，连用例删；和 `RET-04` 冲突时以 `RET-04` 的决定为准；通用验收 | P2 | 待清理 |
+| `FN-17` | 学务 / 讲解衔接与学习记录 | `deeptutor/adapters/tm_service/snapshot.py` 的 `needs_replan`；`deeptutor/learning/outline_graph.py`、`turn_focus.py`、`move_vocab.py`、`topic_generation.py`；`turn_hooks.py` 的 `TurnRuntimeControl`、`AcademicTurnHooks` 和 `awaiting_user_reply`（8 项） | 新增 | 同上 | 4 个没有调用（两个 Protocol 没有任何代码按它标注类型，只在注释里提到）；4 个只有测试调用 | 通用验收；`turn_operations.py` 里提到 `AcademicTurnHooks` 的说明改写 | P1 | 已完成 |
+| `FN-18` | 证据 / 资料库管理与入库 | `deeptutor/knowledge/add_documents.py`、`indexing_run.py`、`manager.py`、`progress_tracker.py`；`deeptutor/services/parsing/service.py`、`types.py`；`deeptutor/services/rag/service.py`、`doc_meta_page_count.py`；`deeptutor/services/kb_catalog/books.py`（22 项） | 上游 / 新增 | 同上 | 11 个没有调用；11 个只有测试调用，其中 `KnowledgeBaseManager.register_knowledge_base`、`register_connected_entry` 是 20 多个测试和 `tests/_support/libraries.py` 造库用的，产品建库走 `api/routers/knowledge.py`；`kb_catalog/books.py` 三个 `reset_for_tests` 是测试夹具 | 已删其余 20 项；两个注册方法仍被 40 多个测试文件及公共夹具调用，待迁移后删除；通用验收 | P2 | 待清理 |
+| `FN-19` | 证据 / 按嵌入签名分版本的旧机制 | `deeptutor/services/rag/factory.py` 的 `provider_uses_embedding_versions`；`deeptutor/knowledge/manager.py` 约 209、1658 行的两支；`deeptutor/api/routers/knowledge.py` 约 5095 行重建入口的“已有索引就跳过”一支；`deeptutor/services/rag/index_versioning.py` 的 5 个函数 | 上游 | vulture 和业务问题任务单 | `provider_uses_embedding_versions` 永远返回否，三处依它的分支都走不到；`index_versioning.py` 里 3 个函数没有调用、2 个只有测试调用 | 删掉这个判断和走不到的分支，只留现在实际走的路径；`knowledge.py` 那一支若 `LSS-06` 先改了重建入口，就随它删；通用验收 | P1 | 已完成 |
+| `FN-20` | 证据 / `library_search` 检索辅助 | `deeptutor/services/rag/pipelines/library_search/chunk_types.py`、`concept_rounds.py`、`discipline_scope.py`、`figures.py`、`intent.py`、`judge.py`、`language.py`、`query_expander.py`（30 项） | 新增 | 同上 | 14 个没有调用（其中 `concept_rounds.py` 里 10 个）；16 个只有测试调用，如块类型缓存的 8 个批量读写方法、`SubQuestion.targeted`、`ConceptCoverage.assign` | 通用验收；检索的验收测试（`tests/acceptance/cross_chapter_*`）照常通过。这些文件不在资料库检索服务任务单搬走的范围里 | P1 | 已完成 |
+| `FN-21` | 证据 / 识别增量与版面 | `deeptutor/services/ocr_incremental/clock.py`、`dedupe.py`、`plan_update.py`、`runner.py`、`service.py`、`translations.py`；`deeptutor/services/rag/tm_blocks/ocr_adapters.py`、`page_alignment.py`；`deeptutor/services/rag/source_pages.py`、`visual_assets.py`、`visual_coverage.py`（14 项） | 上游 / 新增 | 同上 | 5 个没有调用；9 个只有测试调用，其中 `SimClock` 是只给测试用的假时钟，`collect_visual_assets` 是测试造图片索引用的 | `collect_visual_assets` 及仅供它使用的解析和 bbox 辅助已删，相关用例改为直接构造 `TmVisualBlock` 或调用候选工厂；测试通过 monkeypatch fixture 管理 OCR 服务状态并已删除 `reset_for_tests`；`record_coverage` 按 Lead 决定保留：产品页面 `KbVisualCoverage` 读取其报告，是否接入产品流程另行判断；通用验收 | P2 | 已完成 |
+| `FN-22` | 证据 / 书目元数据 | `deeptutor/services/rag/book_meta.py`、`book_meta_lookup.py`、`book_meta_merge.py`；`deeptutor/learning/book_exercise.py` 的 `can_hold_answers`（8 项） | 新增 | 同上 | 3 个没有调用；5 个只有测试调用。这几个模块另有一批函数只被 `scripts/book_meta_*.py` 调用，随 `SCR-03` 处理（附录 F.3） | `SCR-03` 定了脚本去留后一起做：脚本删掉，就连同只为它们服务的函数一起删；脚本保留，只删本行这 8 项；通用验收 | P2 | 待清理 |
+| `FN-23` | 证据 / 识别服务的立即识别 | `deeptutor/services/ocr/interface.py`、`provider.py` 的 `recognize` | 新增 | 只有测试调用 | 识别服务的公开接口写了“`recognize` 等到做完，最多 8 页”（`deeptutor/services/ocr/README.md`），产品只用 `submit`；`LSS-25` 改成按页读原文时可能用到它，等那时再定 | 负责人定：不打算用就删掉接口、实现、README 里那一行和只测它的测试；要用就随用它的功能一起接上 | P2 | 待确认 |
+| `FN-24` | 讲解 / 旧入口和辅助 | `tutor/plugin/teaching_pipe.py`、`tutor/plugin/tm/infra/journal.py`、`tm/services/blueprint.py`、`conversation_context.py`、`course_source.py`、`learning_moves.py`、`notation.py`、`notation_first_use.py`、`turn_boundary.py`、`turn_model.py`（25 项） | 新增 | 同上 | 14 个没有调用，含 `teaching_pipe.py` 里搬到 `tm/infra/registry.py` 后留下的 `_key_for`、`_gen_for_model` 等和 `UserValves`；11 个只有测试调用，含 `turn_boundary.py` 的 `prepare_turn`、`retrieval_request`、`academic_outputs`（对话回合已不走这个入口） | 通用验收；在 `tutor/` 目录下跑讲解测试；`tests/contracts/` 里用 `retrieval_request` 造样例的改为用现行入口造；`turn_boundary.py` 开头说明“调用方只调用 `prepare_turn`”的注释改写 | P1 | 已完成 |
+| `FN-25` | 讲解 / 学习记录读取 | `tutor/plugin/tm/host/ports.py`、`tutor/service/tm_service/bridge.py` 的 `learning_record` | 新增 | 只有测试调用 | 讲解有读 `dt.learning_record.v1` 的端口和实现，但规划器没有调用，`<learning_records>` 现在不提供；学生记录的设计里规划器要读学习记录，所以先不删 | 负责人定：近期要接，就随接上它的功能一起合入，本行改为不清理；不接，就删端口、实现和只测它的测试，后端接口另行判断 | P2 | 待确认 |
+| `FN-26` | 模型网关 | `tutor/plugin/tm/infra/model_gateway.py` 的 `stream_timeout_log_fields`、`take_snapshot_mismatches`、`last_usage` | 新增 | 同上 | 3 个只有 `tutor/tests/unit/` 调用 | 测试改断言网关实际写出的日志和用量；通用验收 | P2 | 已完成 |
+| `FN-27` | 用户界面 / 文案 | `web/locales/{en,ja,zh}/app.json` 的 `Question Generated`、`Research Report` | 上游 | 业务问题任务单转来 | 三种语言都有这两个词，`web/` 里没有任何代码用到 | 删掉三份文案里的这两项；`npm run check:fast` 和文案检查通过 | P2 | 已完成 |
+| `DEP-01` | 跨上下文 / 依赖 | `pyproject.toml` 和模块清单声明的依赖：`aiosqlite`、`nest_asyncio`、`bm25s`、`oauth-cli-kit`、`sentence-transformers`（`rag-rerank` 可选项）；`requirements/` 由它们生成 | 上游 | deptry 报声明了没导入，`git grep` 核对 | 产品代码都没有导入；`aiosqlite` 只有学务数据库边界测试导入，`oauth-cli-kit` 只有第三方 CLI 代理的测试导入（随 `RET-08`） | 从声明处删掉，再按[本机开发](development.md#测试)重新生成 `requirements/`；镜像构建和后端测试通过。deptry 报的其余几项是假阳性，见附录 F.2。`aiosqlite`、`nest_asyncio`、`bm25s`、`rag-rerank` 已删；`oauth-cli-kit` 随 `RET-08` 再删 | P2 | 待清理 |
+
+## 表 7：静默兜底与已删除名字残留
 
 不认识的名字（引擎、供应商、工具、设置键、来源类型等）应当直接报错，不悄悄换成默认值，也不维护“已删除名字”清单（见[怎么防止死代码](rules/dead-code.md)中“不加转发层和兼容层”）。CI 只拦新增的；本表是对存量的一次扫描。例如生产共享库 `kb_config.json` 的 `defaults.rag_provider` 仍是早已删除的 `llamaindex`，就是靠 `FB-01`、`FB-02` 的兜底一直没暴露。
 
@@ -178,6 +218,11 @@
 | `PY-10` | `deeptutor/services/session/legacy_academic_tables.py` | 108 | 新增 | 0（仅 `scripts/migrate/academic_tables.py`）/ 1 | `tests/scripts/test_migrate_academic_tables.py` |
 | `PY-10` | `deeptutor/utils/math_delimiters.py` | 233 | 新增 | 0（仅 `scripts/migrate/double_backslash.py`）/ 1 | `tests/utils/test_math_delimiters.py` |
 | `PY-11` | `tutor/plugin/tm/services/typesetter.py` | 365 | 新增 | 0 / 2 | `tutor/tests/unit/test_typesetter.py`、`test_presentation.py` |
+| `PY-12` | `deeptutor/learning/mastery.py` | 40 | 上游 | 0 / 1 | `deeptutor/learning/tests/test_guided_mastery_updates.py` |
+| `PY-13` | `deeptutor/textbook_struct/chapter_rebuild.py` | 276 | 上游 | 0（仅包内）/ 2 | `tests/textbook_struct/test_chapter_rebuild.py`、`test_page_headers.py` |
+| `PY-13` | `deeptutor/textbook_struct/page_headers.py` | 100 | 上游 | 0（仅包内）/ 1 | `tests/textbook_struct/test_page_headers.py` |
+| `PY-13` | `deeptutor/textbook_struct/column_blacklist.py` | 41 | 上游 | 0（仅包内）/ 0 | 无 |
+| `PY-14` | `deeptutor/services/model_selection/reasoning.py` | 126 | 上游 | 0 / 1 | `tests/services/llm/test_minimax_current_models.py` |
 
 ### 附录 B：前端静态不可达模块清单（共 52 个文件 / 3,494 LOC）
 
@@ -253,7 +298,7 @@
 - **`web/lib/presentation/`（6 文件）**：`label.ts`（2L）、`math.ts`（2L）、`parse.ts`（2L）、`registry.ts`（2L）、`to-markdown.ts`（2L）、`types.ts`（2L）
 - **`web/lib/reader/`（9 文件）**：`attachment-file.ts`（2L）、`book-id.ts`（2L）、`catalog.ts`（2L）、`citation-targets.ts`（2L）、`existing-api.ts`（2L）、`page-cache.ts`（2L）、`preferences.ts`（2L）、`reflow-queue.ts`（2L）、`types.ts`（2L）
 
-#### C.2 后端仍在使用的纯转发垫片（`SHIM-03`，10 文件 / 131 LOC）
+#### C.2 清点时仍在使用的后端纯转发垫片（`SHIM-03`，10 文件 / 131 LOC；状态见表中 `SHIM-03`）
 
 - `deeptutor/api/routers/notes.py`（3L，仅由 `co-writer.json` 清单挂载）
 - `deeptutor/app/contracts.py`（24L，prod=4，test=1）
@@ -263,8 +308,8 @@
 - `deeptutor/response_languages.py`（6L，prod=1，test=0）
 - `deeptutor/services/rag/file_routing.py`（5L，prod=1，test=2）
 - `deeptutor/services/rag/pipelines/library_search/jev_client.py`（17L，prod=2，test=2）
-- `deeptutor/services/rag/pipelines/library_search/tree_fallback.py`（20L，prod=1，test=0）
 - `deeptutor/tools/mastery_tool.py`（40L，prod=0，仅模块清单与 4 测试引用）
+- `deeptutor/services/rag/pipelines/library_search/tree_fallback.py`（20L，已删除：调用方已改直连 `book_catalog`）
 
 ### 附录 D：未纳入 CI / 构建的一次性与离线脚本清单
 
@@ -279,18 +324,213 @@
   - 一次性默认配置与本地辅助：`scripts/ensure_create_library_default.py`（69L）、`scripts/checks/local_diff_coverage.sh`（71L）、`scripts/checks/session_storage.py`（263L）
 - **前端与讲解离线脚本（`SCR-04`，3 文件）**：`web/scripts/bench-presentation.mjs`（50L）、`web/scripts/contrast_report.mjs`（92L）、`tutor/scripts/survey/quote_check.py`（194L）
 
-### 附录 E：已核实存在动态加载 / 构建依赖的排除清单（切勿误删）
+### 附录 E：静态引用查不到、但业务在用的入口
 
-1. **子进程与沙箱入口**：
-   - `deeptutor/learning/fill_blank_worker.py`（90L）：由 `deeptutor/learning/fill_blank.py` 以子进程启动。
-   - `tutor/plugin/tm/services/calculation/{worker,sandbox,divergence,evaluate,sampling}.py`（共 1,970L）：由 `tutor/plugin/tm/services/calculation/runner.py` 通过子进程及 Linux 沙箱拉起，不经静态 `import` 链。
-2. **自定义动态模块加载与包 `__init__.py` 懒导出**：
-   - `tutor/plugin/tm/services/blueprint.py`（393L）：由 `tutor/plugin/tm/services/academic_contracts.py` 通过 `PluginModules.load("blueprint.py", ...)` 动态加载并供 `tutor/service/tm_service/contracts.py` 生成与校验 `tm.blueprint.v2.json`。
-   - `deeptutor/capabilities/registry.py`（222L）、`deeptutor/learning/mastery.py`（40L）、`deeptutor/runtime/agentic/{loop,labeled_step,labels}.py`（1,326L）、`deeptutor/services/config/{test_runner,context_window_detection}.py`（771L）：经各自所在包 `__init__.py` 的 `__getattr__` 懒导出并由运行时实际调用。
-3. **跨路由鉴权/存储复用与契约导出依赖**：
-   - `deeptutor/api/routers/ocr_admin.py`（53L）与 `deeptutor/api/routers/render_storage.py`（150L）：未在 `manifests/*.json` 直接注册路由，但被 `ocr_credentials.py`、`ocr_engines.py` 与 `workspace.py` 导入用作共享鉴权与存储辅助。
-   - `deeptutor/api/contracts/export.py`（121L）与 `deeptutor/adapters/tm_service/session_source_v2_contract.py`（71L）：由 `scripts/export_frontend_contracts.py` 与 `scripts/export_contracts.py` 在契约导出与一致性检查中调用。
-4. **前端战略共享核心、原型与构建期依赖**：
-   - `web/core/*` 与 `web/probe/*`：`web/core/` 为新旧界面共享逻辑核心，其中部分模块（如 `web/core/account/account.ts`、`web/core/conversations/list.ts`、`web/core/turn/chat.ts`、`web/core/turn/conversation.ts` 等）当前主要服务 `web/probe/` Vue 原型或正处于架构迁移期，不可作为死代码清理。
-   - `web/lib/brand-slugs.ts`（53L）：在构建期由 `web/scripts/build-brand-icons.mts` 读取以生成 `web/lib/brand-icons.generated.ts`。
-   - `web/app/presentation-demo/page.tsx`（8L）：开发态排版演示页面，生产态返回 `notFound()`。
+已搬到机器能读的[入口清单](../scripts/checks/entrypoints.toml)，每条写明类别和真实调用方，清理前先查它。原来列在这里的 `deeptutor/learning/mastery.py` 没有搬：业务代码不调它，只有测试在调，已按死代码随 `PY-12` 删除。
+
+### 附录 F：死代码周报新增条目明细
+
+按 `main` 上的代码逐个用 `git grep` 核对调用方。“没有任何调用”指仓库里除定义外找不到这个名字；“只有测试调用”的符号后面标 †。测试文件是按名字查出来的，常见的名字可能多列了几个不相干的文件，动手时以实际导入为准。
+
+#### F.1 表 6 和 `PY-13`、`PY-14` 的符号清单（共 321 项）
+
+只列 vulture 报出的符号。业务问题任务单转来的分支和方法（`FN-08`、`FN-12` 的两个订阅方法、`FN-13`、`FN-14`、`FN-16` 的 `abandon_turn_cards`、`FN-19`、`FN-27`）写在表 6 各行里。
+
+- **`FN-01`**（23 项：21 项没有任何调用，2 项只有测试调用）
+  - `deeptutor/agents/base_agent.py`：`reset_stats`、`print_stats`、`call_llm`†、`get_prompt`†、`has_prompts`、`is_enabled`；测试：`tests/agents/test_language_directive_enforcement.py`、`tests/core/test_prompt_manager.py`、`tests/services/test_public_errors.py`
+  - `deeptutor/agents/research/data_structures.py`：`get_latest_trace`、`get_all_summaries`、`set_state_file`、`has_topic`、`get_pending_block`、`is_all_completed`、`load_from_json`
+  - `deeptutor/agents/research/mode_strategy.py`：`subtopic_count`、`validate_output`
+  - `deeptutor/agents/research/utils/citation_manager.py`：`validate_citation_references`、`fix_invalid_citations`、`get_citations_file_path`、`get_ref_number`、`get_ref_number_map`、`generate_plan_citation_id_async`、`get_next_citation_id_async`
+  - `deeptutor/agents/research/utils/token_tracker.py`：`format_summary`
+- **`FN-02`**（15 项：5 项没有任何调用，10 项只有测试调用）
+  - `deeptutor/agents/loop/pipeline.py`：`exploring_max_tokens`、`_has_capability_finish_guard`、`_estimate_messages_tokens`†；测试：`tests/agents/chat/test_agent_loop_images.py`、`tests/agents/chat/test_context_window_guard.py`、`tests/services/rag/test_visual_assets.py`
+  - `deeptutor/runtime/agentic/client.py`：`agentic_client_pool_size`†；测试：`tests/core/test_agentic_client_provider_kwargs.py`
+  - `deeptutor/runtime/agentic/tool_arg_guard.py`：`missing_required_args`†；测试：`tests/core/agentic/test_tool_arg_guard.py`
+  - `deeptutor/runtime/orchestrator.py`：`get_capability_manifests`、`get_tool_schemas`†；测试：`tests/runtime/test_orchestrator.py`
+  - `deeptutor/runtime/stream_bus.py`：`latest_seq`、`wait_for_input`†、`submit_input`†、`event_to_json`†、`get_bus`†；测试：`tests/core/test_stream_bus.py`、`tests/core/test_stream_bus_cross_loop_input.py`、`tests/runtime/test_orchestrator.py`
+  - `deeptutor/runtime/ts_engine/client.py`：`_terminate_children`
+  - `deeptutor/runtime/worker_tasks.py`：`test_allocate_bytes`†；测试：`tests/runtime/test_isolated_worker.py`
+  - `deeptutor/tools/ask_user.py`：`question_ids`†；测试：`tests/tools/test_ask_user.py`
+- **`FN-03`**（7 项：3 项没有任何调用，4 项只有测试调用）
+  - `deeptutor/runtime/coordination/journal.py`：`flush_terminal`†；仅测未使用 journal 的测试已删，恢复行为测试由 `tests/runtime/coordination/test_recovery.py` 保留（原文件名为 `test_journal_recovery.py`）
+  - `deeptutor/runtime/coordination/memory.py`：`renew_turn`†、`renew_leader`；测试：`tests/runtime/coordination/test_memory_coordinator.py`、`tests/runtime/coordination/test_redis_integration.py`
+  - `deeptutor/runtime/coordination/protocol.py`：`renew_turn`†、`renew_leader`；测试：`tests/runtime/coordination/test_memory_coordinator.py`、`tests/runtime/coordination/test_redis_integration.py`
+  - `deeptutor/runtime/coordination/redis.py`：`renew_turn`†、`renew_leader`；测试：`tests/runtime/coordination/test_memory_coordinator.py`、`tests/runtime/coordination/test_redis_integration.py`
+- **`FN-04`**（28 项：17 项没有任何调用，11 项只有测试调用）
+  - `deeptutor/api/routers/settings.py`：`UISettings`
+  - `deeptutor/config/settings.py`：`llm_retry`
+  - `deeptutor/services/config/knowledge_base_config.py`：`get_rag_provider`†、`get_search_mode`†、`set_search_mode`†、`delete_kb_config`、`set_global_defaults`；测试：`tests/services/config/test_knowledge_base_config.py`
+  - `deeptutor/services/config/loader.py`：`load_config_with_main_async`
+  - `deeptutor/services/config/readiness.py`：`_module_available`
+  - `deeptutor/services/config/runtime_settings.py`：`save_auth`†、`save_integrations`†、`save_query_rewrite`、`settings_derived_keys`†、`_normalize_text_only_engine`；测试：`tests/api/settings_router/test_tools_network_and_attachments.py`、`tests/services/config/test_runtime_settings.py`、`tests/services/config/test_settings_profile.py`
+  - `deeptutor/services/config/settings_presets.py`：`draft_extensions`†；测试：`tests/services/config/test_settings_presets.py`
+  - `deeptutor/services/config/settings_spec.py`：`current_choice`
+  - `deeptutor/services/path_service.py`：`reset_instance`†、`get_agent_base_dir`、`get_notebook_file`、`get_notebook_index_file`、`get_chat_dir`、`get_chat_session_file`、`ensure_agent_dir`、`ensure_task_dir`；测试：`tests/api/test_marginnote4_router.py`、`tests/capabilities/marginnote4/test_store.py`、`tests/knowledge/test_marginnote4_kb.py`、`tests/services/test_path_service_runtime_home.py`
+  - `deeptutor/services/settings/interface_settings.py`：`replace_ui_settings`†；测试：`tests/agents/test_notebook_analysis_agent.py`、`tests/api/routers/test_quiz_judge_unit.py`、`tests/api/test_ws_new_answer.py`、`tests/api/test_ws_resend.py` 等 7 个
+  - `deeptutor/utils/config_manager.py`：`get_env_info`†、`validate_required_env`、`reset_for_tests`†；测试：`tests/access/test_deleted_account_data.py`、`tests/api/test_kb_catalog_search.py`、`tests/core/test_config_manager.py`、`tests/multi_user/test_kb_catalog_api.py` 等 11 个
+- **`FN-05`**（15 项：5 项没有任何调用，10 项只有测试调用）
+  - `deeptutor/services/embedding/client.py`：`embed_contents`†、`embed_sync`†；测试：`tests/services/embedding/test_client_runtime.py`、`tests/services/test_account_threads.py`
+  - `deeptutor/services/embedding/config.py`：`scoped_embedding_config`
+  - `deeptutor/services/llm/client.py`：`get_model_func`†、`get_vision_model_func`†、`supports_multimodal_images`†；测试：`tests/services/llm/test_client.py`、`tests/services/llm/test_image_description_vision_gate.py`
+  - `deeptutor/services/llm/config.py`：`initialize_environment`†；测试：`tests/services/llm/test_config_module.py`
+  - `deeptutor/services/llm/image_description.py`：`supports_multimodal_images`†、`get_image_description_client`†、`image_description_limits`；测试：`tests/services/llm/test_client.py`、`tests/services/llm/test_image_description_selection.py`、`tests/services/llm/test_image_description_vision_gate.py`
+  - `deeptutor/services/llm/provider_core/base.py`：`to_openai_tool_call`†、`has_tool_calls`；测试：`tests/services/llm/test_claude_code_provider.py`、`tests/services/llm/test_codebuddy_provider.py`、`tests/services/llm/test_native_web_search.py`
+  - `deeptutor/services/llm/provider_core/openai_compat_provider.py`：`_coerce_dict`、`_extract_text_content`
+  - `deeptutor/services/prompt/manager.py`：`reload_prompts`†；测试：`tests/core/test_prompt_manager.py`
+- **`FN-06`**（18 项：8 项没有任何调用，10 项只有测试调用）
+  - `deeptutor/core/errors.py`：`LLMContextError`†、`EnvironmentConfigError`†；测试：`tests/core/test_context.py`
+  - `deeptutor/core/tool_protocol.py`：`ToolEventSink`
+  - `deeptutor/plugins/registry.py`：`is_enabled`
+  - `deeptutor/services/github_source/client.py`：`get_default_branch`
+  - `deeptutor/services/mcp/catalog/models.py`：`secret_field_keys`
+  - `deeptutor/services/sandbox/spec.py`：`of_argv`†；测试：`tests/services/sandbox/test_argv_exec.py`、`tests/services/sandbox/test_process_cancellation.py`、`tests/services/sandbox/test_sandbox.py`
+  - `deeptutor/services/search/web_service.py`：`WebService`†；测试：`tests/services/search/test_web_service_contract.py`
+  - `deeptutor/services/skill/runtime.py`：`resolve_runtime_skill`
+  - `deeptutor/services/skill/service.py`：`load_always_for_context`†；测试：`tests/services/skill/test_skill_service_v2.py`
+  - `deeptutor/tools/rag_tool.py`：`initialize_rag`、`delete_rag`
+  - `deeptutor/utils/document_extractor.py`：`normalize_epub_archive`†；测试：`tests/utils/test_document_extractor.py`
+  - `deeptutor/utils/document_validator.py`：`validate_file`
+  - `deeptutor/utils/file_types.py`：`read_text_file`†、`needs_parser`†、`is_text_readable`†、`get_glob_patterns`†；测试：`tests/services/rag/test_file_routing.py`
+- **`FN-07`**（6 项：4 项没有任何调用，2 项只有测试调用）
+  - `deeptutor/adapters/tm_service/budget.py`：`remaining_seconds`
+  - `deeptutor/api/utils/progress_broadcaster.py`：`get_connection_count`
+  - `deeptutor/api/utils/task_id_manager.py`：`get_task_id`
+  - `deeptutor/api/utils/task_log_stream.py`：`retained_task_count`†；测试：`tests/logging/test_task_log_stream.py`
+  - `deeptutor/app/container.py`：`migrate_legacy_chat`
+  - `deeptutor/services/auth.py`：`create_token`†；测试：`tests/_support/conversation_files.py`、`tests/_support/lessons.py`、`tests/_support/recognized_books.py`、`tests/access/test_library_publication.py` 等 18 个
+- **`FN-09`**（3 项：2 项没有任何调用，1 项只有测试调用）
+  - `deeptutor/app/facade.py`：`get_capability_contracts`、`get_capability_contract`†、`stream_turn`；测试：`tests/app/test_capability_contracts.py`
+- **`FN-11`**（25 项：20 项没有任何调用，5 项只有测试调用）
+  - `deeptutor/access/casdoor_grants.py`：`_same_grant`
+  - `deeptutor/access/knowledge.py`：`aaccount_kb_manager`
+  - `deeptutor/access/models.py`：`owner_bound_bindings`
+  - `deeptutor/access/provisioning.py`：`activation_account`
+  - `deeptutor/api/routers/auth.py`：`_issue_application_session`、`_require_private_frontend`、`LoginRequest`†、`DeviceLoginRequest`、`DeviceCredentialCreateRequest`、`SessionHandoffCreateRequest`、`SessionHandoffExchangeRequest`、`SessionHandoffCompleteRequest`；测试：`tests/multi_user/test_login_username_contract.py`
+  - `deeptutor/multi_user/device_credentials.py`：`_hash_pairing_code`、`_charge_previous_lease`
+  - `deeptutor/multi_user/knowledge_access.py`：`_resolve_default_or_name`
+  - `deeptutor/multi_user/model_access.py`：`admin_catalog`†、`_profile_by_id`、`_model_by_id`；测试：`tests/multi_user/test_owner_bound_models.py`、`tests/multi_user/test_personal_codex_models.py`、`tests/multi_user/test_turn_language_scoping.py`
+  - `deeptutor/multi_user/models.py`：`physical_name`
+  - `deeptutor/multi_user/paths.py`：`local_admin_user`†、`ensure_user_workspace`†；测试：`tests/access/test_account.py`、`tests/multi_user/test_identity_and_paths.py`、`tests/services/workspace/test_account_and_scope_boundaries.py`
+  - `deeptutor/multi_user/session_handoff.py`：`public_origin`、`consume_ticket`†、`get_session_handoff_store`、`reset_session_handoff_store_for_tests`；测试：`tests/multi_user/test_handoff_connection_lifetime.py`
+- **`FN-12`**（19 项：2 项没有任何调用，17 项只有测试调用）
+  - `deeptutor/services/session/deletion_outbox.py`：`deletion`†、`deleted_sessions`†；测试：`tests/api/test_chat_attachment_session.py`、`tests/services/session/test_deletion_lifecycle.py`、`tests/services/session/test_deletion_outbox.py`
+  - `deeptutor/services/session/events.py`：`SessionDeletionOutbox`、`deletion`†、`deleted_sessions`†；测试：`tests/api/test_chat_attachment_session.py`、`tests/services/session/test_deletion_lifecycle.py`、`tests/services/session/test_deletion_outbox.py`
+  - `deeptutor/services/session/port_adapters.py`：`get_preferences`†；测试：`tests/services/session/test_ports.py`
+  - `deeptutor/services/session/ports.py`：`get_preferences`†；测试：`tests/services/session/test_ports.py`
+  - `deeptutor/services/session/protocol.py`：`soft_delete_session`×2†、`delete_message`†；测试：`tests/api/test_sessions_permanent_delete.py`、`tests/api/test_ws_new_answer.py`、`tests/capabilities/test_academic_sent_files.py`、`tests/services/conversation_files/test_files_sent_in_a_message.py` 等 12 个
+  - `deeptutor/services/session/sqlite_store.py`：`append_turn_events`†、`soft_delete_session`†、`delete_message`†、`get_message_path`†、`append_assessment_attempt`†、`list_assessment_attempts`†（已删除）；测试：`deeptutor/learning/tests/test_assessment.py`、`tests/agents/chat/test_user_inputs_between_steps.py`、`tests/api/test_sessions_permanent_delete.py`、`tests/api/test_sessions_trace.py` 等 22 个
+  - `deeptutor/services/session/turns/lifecycle.py`：`has_live_execution`†、`has_live_executions`†、`awaiting_user_reply`；测试：`tests/app/test_turn_pages.py`、`tests/services/session/test_turn_runtime_subscribe.py`
+- **`FN-13`**（2 项：1 项没有任何调用，1 项只有测试调用）
+  - `deeptutor/services/session/_turn_runtime_shared.py`：`_extract_persist_user_message`（已删）、`_extract_regenerate_flag`†（已删）；测试：`tests/services/session/test_regenerate.py`
+- **`FN-15`**（18 项：17 项没有任何调用，1 项只有测试调用）
+  - `deeptutor/learning/application.py`：`path_transaction`
+  - `deeptutor/learning/course_repository.py`：`course_for_native_path`、`course_commit_turn_update_session_courses`、`course_commit_turn_update_course_proposals`、`course_commit_turn_select_course_proposals`、`course_commit_turn_select_course_proposals_2`
+  - `deeptutor/learning/db.py`：`record_migration`、`row_counts`†；测试：`tests/learning/test_learning_database.py`
+  - `deeptutor/learning/path_repository.py`：`focus_apply_select_paths`、`focus_reproject_select_paths`、`focus_cursor_before_select_events`、`point_cursor_audits`、`reset_cursor_audits`
+  - `deeptutor/learning/storage.py`：`_ensure_initialized`
+  - `deeptutor/learning/teaching_repository.py`：`course_commit_turn_update_turn_records`、`teaching_apply_supersession_select_turn_records`、`focus_revoke_select_events`、`focus_reproject_select_events_effective`
+- **`FN-16`**（21 项：3 项没有任何调用，18 项只有测试调用）
+  - `deeptutor/api/routers/mastery_path.py`：`_next_step_payload`
+  - `deeptutor/capabilities/mastery/tools.py`：`_normalize_difficulty`†、`_normalize_quiz_contract`†、`_shuffle_choice_options`†、`_review_scope_refusal`†；测试：`deeptutor/learning/tests/quiz_registration.py`、`tests/capabilities/test_mastery_choice_shuffle.py`
+  - `deeptutor/learning/assessment.py`：`assessment_id`†；测试：`deeptutor/learning/tests/test_assessment.py`
+  - `deeptutor/learning/grader.py`：`_scoring_points`†；测试：`tests/learning/test_grader.py`
+  - `deeptutor/learning/scheduler.py`：`schedule_next`†、`get_due_tasks`†；测试：`deeptutor/learning/tests/test_scheduler.py`
+  - `deeptutor/learning/semantic_assessment.py`：`exact_verdict`†、`fallback_reason`†；测试：`deeptutor/learning/tests/test_fill_blank.py`、`deeptutor/learning/tests/test_fill_blank_jev.py`、`tests/adapters/test_tm_practice_cards.py`、`tests/fixtures/prompt_golden/learning_semantic_judge_reason.txt` 等 6 个
+  - `deeptutor/learning/service.py`：`read_point_learning_states`†、`read_point_learning_record`†、`init_modules`†、`advance_stage`、`switch_module`、`regrade_attempt`†、`grade_and_record`†、`set_pending_question`†、`clear_pending_question`†、`repair_question_semantic`†；测试：`deeptutor/learning/tests/test_fill_blank_jev.py`、`deeptutor/learning/tests/test_grading.py`、`deeptutor/learning/tests/test_guided_mastery_updates.py`、`deeptutor/learning/tests/test_mastery_state_integrity.py` 等 16 个
+- **`FN-17`**（8 项：4 项没有任何调用，4 项只有测试调用）
+  - `deeptutor/adapters/tm_service/snapshot.py`：`needs_replan`†；测试：`tests/adapters/test_tm_outline_snapshot.py`
+  - `deeptutor/learning/move_vocab.py`：`reset_cache`†；测试：`tests/acceptance/learning_data/test_move_validation_ingest.py`、`tests/learning/test_point_learning_record.py`
+  - `deeptutor/learning/outline_graph.py`：`next_needs`†；测试：`tests/adapters/test_tm_outline_snapshot.py`
+  - `deeptutor/learning/topic_generation.py`：`_generated_points`
+  - `deeptutor/learning/turn_focus.py`：`cursor_id`†；测试：`tests/learning/test_cursor_from_facts.py`
+  - `deeptutor/learning/turn_hooks.py`：`TurnRuntimeControl`、`awaiting_user_reply`、`AcademicTurnHooks`
+- **`FN-18`**（22 项：11 项没有任何调用，11 项只有测试调用）
+  - `deeptutor/knowledge/add_documents.py`：`_record_page_facts`（已删）
+  - `deeptutor/knowledge/indexing_run.py`：`set_candidate_storage`（已删）、`source_receipts`（已删）、`verify_sources`†（已删）；测试：`tests/knowledge/test_indexing_run.py`
+  - `deeptutor/knowledge/manager.py`：`file_lock_shared`（已删）、`register_knowledge_base`†（保留）、`register_connected_entry`†（保留）、`get_images_path`（已删）、`get_content_list_path`（已删）、`get_raw_path`（已删）、`scan_linked_folder`（已删）；测试：`tests/_support/libraries.py`、`tests/acceptance/kb_record_visibility/test_kb_record_visibility.py`、`tests/acceptance/ocr_queue_visibility/test_ocr_queue_visibility.py`、`tests/access/test_library_publication.py` 等 21 个
+  - `deeptutor/knowledge/progress_tracker.py`：`set_callback`†（已删）、`remove_callback`†（已删）；测试改为检查持久化进度
+  - `deeptutor/services/kb_catalog/books.py`：`reset_for_tests`×3†（已删）、`document_locations`†（已删）；测试：`tests/access/test_deleted_account_data.py`、`tests/api/test_kb_catalog_search.py`、`tests/api/test_library_path_access.py`、`tests/core/test_config_manager.py` 等 13 个
+  - `deeptutor/services/parsing/service.py`：`supports`†（已删）；测试：`tests/services/parsing/test_parse_service.py`
+  - `deeptutor/services/parsing/types.py`：`has_structure`（已删）
+  - `deeptutor/services/rag/doc_meta_page_count.py`：`pdf_count`（已删）
+  - `deeptutor/services/rag/service.py`：`smart_retrieve`†（已删，连同只被它用的 `smart_retriever.py`）、`has_provider`†（已删）；测试：`tests/services/rag/test_rag_pipelines.py`、`tests/tools/test_rag_tool.py`
+- **`FN-21`**（14 项：5 项没有任何调用，9 项只有测试调用）
+  - `deeptutor/services/ocr_incremental/clock.py`：`SimClock`†（已移入测试支持）、`advance`†（已移入测试支持）；测试：`tests/_support/timing.py`、`tests/acceptance/bib_writeback/test_bib_writeback.py`、`tests/adapters/test_tm_library_scans.py`、`tests/runtime/coordination/test_lease_heartbeat.py` 等 28 个
+  - `deeptutor/services/ocr_incremental/dedupe.py`：`register_duplicate`†（已删）；测试：`tests/acceptance/ocr_engine_chain/test_ocr_engine_chain.py`、`tests/services/ocr_incremental/test_upload_refs_compat.py`
+  - `deeptutor/services/ocr_incremental/plan_update.py`：`remove_documents`（已删）
+  - `deeptutor/services/ocr_incremental/runner.py`：`BatchStopped`（已删）
+  - `deeptutor/services/ocr_incremental/service.py`：`reset_for_tests`†（已删）；测试：`tests/access/test_deleted_account_data.py`、`tests/api/test_kb_catalog_search.py`、`tests/core/test_config_manager.py`、`tests/multi_user/test_kb_catalog_api.py` 等 11 个
+  - `deeptutor/services/ocr_incremental/translations.py`：`compare_named`†（已删）；测试：`tests/acceptance/incremental_upload/test_incremental_upload.py`
+  - `deeptutor/services/rag/source_pages.py`：`_is_page_furniture`（已删）
+  - `deeptutor/services/rag/tm_blocks/ocr_adapters.py`：`known_filenames`（已删）、`ordered_filenames`†（已删；测试辅助现用 `engine_order`）；测试：`tests/adapters/retrieval_fallback_support.py`、`tests/services/rag/tm_blocks/test_ocr_adapters.py`
+  - `deeptutor/services/rag/tm_blocks/page_alignment.py`：`build_pages`（已删）
+  - `deeptutor/services/rag/visual_assets.py`：`collect_visual_assets`†（已删）、`_slim_index`†（已删）；测试：`tests/_support/libraries.py`、`tests/acceptance/ocr_vendor_schema/test_ocr_vendor_schema.py`、`tests/services/rag/test_reader_webp_crops.py`、`tests/services/rag/test_source_visual_grounding.py` 等 9 个
+  - `deeptutor/services/rag/visual_coverage.py`：`record_coverage`†（暂留：仅测试调用，但写入的 coverage 报告由读取功能依赖，待确认产品接线）；测试：`tests/services/rag/test_source_visual_grounding.py`
+- **`FN-22`**（8 项：3 项没有任何调用，5 项只有测试调用）
+  - `deeptutor/learning/book_exercise.py`：`can_hold_answers`
+  - `deeptutor/services/rag/book_meta.py`：`find_isbns`†、`find_dois`†、`clean_filename_extra`†、`classify_document`†；测试：`tests/acceptance/book_meta_candidates/test_book_meta_candidates.py`、`tests/services/rag/test_book_meta.py`
+  - `deeptutor/services/rag/book_meta_lookup.py`：`_isbn10_form`
+  - `deeptutor/services/rag/book_meta_merge.py`：`_clean_ol_authors`、`apply_overrides`†；测试：`tests/acceptance/book_meta_merge/test_book_meta_merge.py`、`tests/services/rag/test_book_meta_merge.py`
+- **`FN-23`**（2 项：0 项没有任何调用，2 项只有测试调用）
+  - `deeptutor/services/ocr/interface.py`：`recognize`†；测试：`tests/adapters/test_tm_library_damaged_records.py`、`tests/adapters/test_tm_library_scans.py`、`tests/services/test_ocr_attachment_provider.py`
+  - `deeptutor/services/ocr/provider.py`：`recognize`†；测试：`tests/adapters/test_tm_library_damaged_records.py`、`tests/adapters/test_tm_library_scans.py`、`tests/services/test_ocr_attachment_provider.py`
+- **`FN-24`**（25 项：14 项没有任何调用，11 项只有测试调用）
+  - `tutor/plugin/teaching_pipe.py`：`UserValves`、`_key_for`、`_gen`†、`_gen_for_model`、`_apply_gen_responses`、`_apply_gen_chatc`、`_uid_of`、`_course_from_label`、`_sysone_cfg`；测试：`tutor/tests/unit/test_default_writer_registry.py`
+  - `tutor/plugin/tm/infra/journal.py`：`seed_file`
+  - `tutor/plugin/tm/services/blueprint.py`：`is_object`、`object_goal`
+  - `tutor/plugin/tm/services/conversation_context.py`：`attach_session_context`†、`recent_pairs`†；测试：`tutor/tests/unit/test_math_delimiter_repair.py`、`tutor/tests/unit/test_session_context.py`
+  - `tutor/plugin/tm/services/course_source.py`：`course_key`†；测试：`tutor/tests/unit/test_service_course_block.py`
+  - `tutor/plugin/tm/services/learning_moves.py`：`emit_planned`
+  - `tutor/plugin/tm/services/notation.py`：`scope_of`†、`ids_for`†、`areas_for`†；测试：`tutor/tests/unit/test_global_notation.py`
+  - `tutor/plugin/tm/services/notation_first_use.py`：`drop_known`
+  - `tutor/plugin/tm/services/turn_boundary.py`：`prepare_turn`†、`retrieval_request`†、`academic_outputs`†；测试：`tests/contracts/retrieval_v3_examples.py`、`tests/contracts/test_retrieval_v3_contract.py`、`tutor/tests/unit/test_turn_boundary.py`
+  - `tutor/plugin/tm/services/turn_model.py`：`RequestForm`、`reserved_requests`†；测试：`tutor/tests/unit/test_turn_boundary.py`
+- **`FN-25`**（2 项：0 项没有任何调用，2 项只有测试调用）
+  - `tutor/plugin/tm/host/ports.py`：`learning_record`†；测试：`tests/adapters/test_tm_learning_record.py`、`tests/contracts/learning_draft_examples.py`、`tests/contracts/test_about_me_v1_contract.py`、`tests/contracts/test_learning_draft_contract.py` 等 6 个
+  - `tutor/service/tm_service/bridge.py`：`learning_record`†；测试：`tests/adapters/test_tm_learning_record.py`、`tests/contracts/learning_draft_examples.py`、`tests/contracts/test_about_me_v1_contract.py`、`tests/contracts/test_learning_draft_contract.py` 等 6 个
+- **`FN-26`**（3 项：0 项没有任何调用，3 项只有测试调用）
+  - `tutor/plugin/tm/infra/model_gateway.py`：`stream_timeout_log_fields`†（已删除）、`take_snapshot_mismatches`†（已删除）、`last_usage`†（已删除）；测试：`tutor/tests/unit/test_gateway_first_token_timeout.py`、`tutor/tests/unit/test_math_log.py`、`tutor/tests/unit/test_truncated_writer_body.py`
+- **`PY-14`**（1 项：0 项没有任何调用，1 项只有测试调用）
+  - `deeptutor/services/model_selection/reasoning.py`：`supported_reasoning_efforts`†；测试：`tests/services/llm/test_minimax_current_models.py`、`tests/services/model_selection/test_llm_selection.py`
+
+#### F.2 排除的假阳性（vulture 74 项，deptry 9 项）
+
+这些是业务在用、只是静态引用查不到的，不列入清理：
+
+- **框架按方法名或注册回调（26 项）：** `HTMLParser` 的 `handle_*`（`deeptutor/services/rag/reflow_pages.py` 4 个、`rag/tm_blocks/table_markdown.py` 2 个、`deeptutor/utils/document_extractor.py` 1 个、`rag/pipelines/kiwix/client.py` 1 个）；`BaseHTTPRequestHandler` 的 `do_GET`、`do_POST`、`log_message`（`deeptutor/services/sandbox/runner/server.py`，文件已在入口清单）；`urllib` 处理器的 `redirect_request`、`http_open`、`https_open`（`deeptutor/services/ocr_incremental/cloud_http.py`）；枚举的 `_missing_`（`deeptutor/learning/models.py` 3 个）；pytest 自动夹具 `_loopback_only`（`tutor/gates/` 下 3 个 `conftest.py`；`[tool.vulture]` 的 `exclude` 写的是 `tutor/gates/*`，没有排掉更深一层的文件）；`@atexit.register` 注册的 `_atexit_cleanup`（`deeptutor/services/subagent/opencode_server.py`，随 `RET-01` 退场）；`atexit.register(_terminate_children)` 注册的 `_terminate_children`（`deeptutor/runtime/ts_engine/client.py`）；MCP SDK `TokenStorage` 回调 `get_tokens`、`set_tokens`、`get_client_info`、`set_client_info`（`deeptutor/services/mcp/oauth.py` 的 `OwnerTokenStorage`，由 `OAuthClientProvider(storage=...)` 调用）。
+- **按名字分派（19 项）：** `deeptutor/capabilities/academic/export/latex_omml.py` 的 `_do_*`，由 `getattr(self, f"_do_{plain}")` 调用。
+- **插件和模块清单注册（24 项）：** `deeptutor/modules/manifests/*.json` 里 `class_path`、`start`、`stop` 指向的 `ChatCapability`、`DeepResearchCapability`、`PreprintTool`、`ResearchAuditTool`、`ResearchLiteratureTool`、`CronTool`（随 `RET-05`）、`knowledge/module_service.py` 的 `start_github_sync` 和 `stop_github_sync`、`services/cron/module_service.py` 的 `start_cron` 和 `stop_cron`（随 `RET-05`）；用 `@register_provider` 注册的 14 个搜索供应商类（`deeptutor/services/search/providers/`）。
+- **按字符串路径交给子进程（1 项）：** `deeptutor/services/ocr/prepare.py` 的 `prepare_document`，`ocr/provider.py` 以 `"deeptutor.services.ocr.prepare:prepare_document"` 交给子进程运行。
+- **运维命令和镜像构建调用（4 项）：** `deeptutor/adapters/tm_service/session_source_v2_contract.py` 的 `build_draft_schema_documents`（文件已在入口清单，调用方 `scripts/export_contracts.py`）；`deeptutor/api/router_loader.py` 的 `unindexed_modules`、`render_index`（`scripts/build_router_index.py`，见[本机开发](development.md)，CI 用 `--check` 跑）；`deeptutor/services/setup/data_volume.py` 的 `check_container_data_volume`（`Dockerfile` 里调用）。后两处还没登记进[入口清单](../scripts/checks/entrypoints.toml)，有人改到这几行时死代码检查会报，应补登记。
+- **deptry 报的依赖：** `python-multipart`（FastAPI 解析表单时按需导入）；`uvloop`、`httptools`、`websockets`（uvicorn 运行时按需加载）；`tzdata`（`zoneinfo` 的时区数据）；`pywin32`（只在 Windows 上装）；`pdfplumber`、`reportlab`（沙盒镜像 `Dockerfile.runner` 给学生代码用）。`deepseek_harness`（导入了没声明）在 `deeptutor/services/subagent/`，随 `RET-01`。“只靠别的包间接装上”的一类不是死代码，不列。
+
+#### F.3 已归入已有条目或资料库检索服务任务单的项（53 项）
+
+这些不另列行，由括号里的条目或[资料库检索服务清单](tasks/library-search-service.md)的对应行一起处理：
+
+- 转为业务问题任务单的任务（让普通检索返回图）：`deeptutor/tools/builtin/__init__.py` 里 `RAGTool` 普通检索之后的 `visual_sources` 分支和 `_rag_visual_model_message`。普通检索的结果现在不带图的编号，这段走不到；项目负责人定了普通检索也要返回检索到的图，所以不按死代码删。编号 `FN-10` 空着不再用。
+
+- 随 `LSS-04`、`LSS-07`（2 项）：`deeptutor/services/rag/pipelines/library_search/pipeline.py` 的 `_concept_trace`、`deeptutor/services/rag/pipelines/library_search/pipeline.py` 的 `_generation_from_query_sources`
+- 随 `LSS-04`、`LSS-19`（1 项）：`deeptutor/services/rag/pipelines/library_search/fulltext_index/bm25_cache.py` 的 `_postings`
+- 随 `LSS-06`、`LSS-19`（1 项）：`deeptutor/services/rag/hybrid/index.py` 的 `build_index`
+- 随 `LSS-07`（3 项）：`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_catalog_is_trustworthy`、`deeptutor/services/rag/pipelines/library_search/book_catalog.py` 的 `_resource_doc_weights`、`deeptutor/services/rag/pipelines/library_search/position.py` 的 `is_start`
+- 随 `LSS-20`（1 项）：`deeptutor/services/storage/attachment_store.py` 的 `reset_attachment_store`
+- 随 `PY-06`（2 项）：`deeptutor/services/session/attachment_parsing.py` 的 `parse_chat_pdf_attachments`、`deeptutor/services/session/conversation_cleanup.py` 的 `ConversationCleanup`
+- 随 `PY-10`（1 项）：`deeptutor/learning/course_upgrade.py` 的 `read_map`
+- 随 `RET-02`（3 项）：`deeptutor/services/storage/file_library.py` 的 `_run_migrations`、`deeptutor/services/storage/file_library.py` 的 `hard_delete_file`、`deeptutor/services/workspace/service.py` 的 `list_entries`
+- 随 `RET-03`（4 项）：`deeptutor/capabilities/marginnote4/store.py` 的 `get_cursor`、`deeptutor/capabilities/marginnote4/tools.py` 的 `_clear_store_cache`、`deeptutor/services/rag/pipelines/ima/notes.py` 的 `list_notebooks`、`deeptutor/services/rag/pipelines/kiwix/client.py` 的 `read_article`
+- 随 `RET-04`（13 项）：`deeptutor/learning/qbank/practice.py` 的 `QuestionBankPicker`、`deeptutor/learning/qbank/practice.py` 的 `done_ids_async`、`deeptutor/learning/qbank/practice.py` 的 `pick_async`、`deeptutor/learning/qbank/store.py` 的 `mark_stale`、`deeptutor/learning/qbank/store.py` 的 `media_root`、`deeptutor/learning/qbank/store.py` 的 `replace_media`、`deeptutor/learning/qbank/store.py` 的 `replace_topics`、`deeptutor/learning/qbank/store.py` 的 `set_chapter_spans`、`deeptutor/learning/qbank/store.py` 的 `source_item_states`、`deeptutor/learning/qbank/store.py` 的 `upsert_batch`、`deeptutor/services/session/sqlite_store.py` 的 `ensure_notebook_session`、`deeptutor/services/session/sqlite_store.py` 的 `find_notebook_entry`、`deeptutor/services/session/sqlite_store.py` 的 `get_entry_categories`
+- 随 `RET-05`（3 项）：`deeptutor/services/calendar/recurrence.py` 的 `api_end`、`deeptutor/services/calendar/recurrence.py` 的 `api_start`、`deeptutor/services/cron/service.py` 的 `remove_owner_jobs`
+- 随 `RET-06`（2 项）：`deeptutor/visualizers/protocol.py` 的 `serialize_payload`、`deeptutor/visualizers/registry.py` 的 `prompt_catalog`
+- 随 `RET-08`（2 项）：`deeptutor/services/codex_auth/storage.py` 的 `save_catalog_cache`、`deeptutor/services/llm/provider_core/github_copilot_provider.py` 的 `validate_github_copilot_model`
+- 随 `SCR-02`（8 项）：`deeptutor/access/provisioning.py` 的 `configure_model`、`deeptutor/learning/application.py` 的 `apply_legacy_session_tables`、`deeptutor/learning/application.py` 的 `cursor_facts`、`deeptutor/learning/application.py` 的 `cursors_unowned`、`deeptutor/learning/application.py` 的 `migrate_point_learning_records`、`deeptutor/learning/application.py` 的 `plan_legacy_session_tables`、`deeptutor/learning/application.py` 的 `point_migration_applied`、`deeptutor/services/session/ports.py` 的 `shared_admin_migration_readers`
+- 随 `SCR-02`、`LSS-08`（1 项）：`deeptutor/knowledge/initializer.py` 的 `initialize_knowledge_base`
+- 随 `SCR-03`（6 项）：`deeptutor/services/ocr_incremental/service.py` 的 `preview_deleted_materials`、`deeptutor/services/rag/book_meta_lookup.py` 的 `lookup_all`、`deeptutor/services/rag/book_meta_lookup.py` 的 `plan_lookups`、`deeptutor/services/rag/book_meta_merge.py` 的 `classify_duplicate_groups`、`deeptutor/services/rag/book_meta_merge.py` 的 `esc`、`deeptutor/services/rag/book_meta_publish.py` 的 `match_documents`
+
+#### F.4 周报里没有列进本清单的部分
+
+- **业务代码到不了的模块（38 个）：** 25 个已按表 1 删掉；`course_upgrade.py`、`legacy_academic_tables.py`、`math_delimiters.py`（`PY-10`），`page_count_backfill.py`（`PY-07`），`attachment_parsing.py`、`conversation_cleanup.py`（`PY-06`，其中 `ConversationCleanup.abandon_turn_cards` 也在这一项里），`learning/qbank/practice.py`、`service.py`（`RET-04`）已有条目；新增的是 `PY-12`、`PY-13`（3 个文件）、`PY-14`。
+- **vulture 的未用变量和属性（594、112）：** 模型和数据类的字段按名字读，工具认不出，检查本身也不收这两类。
+- **重复代码（`web/` 113 处，后端 30 处）：** 不是没人调用，要逐对判断哪份是正本、调用方改到哪份，另开一张单处理；落在表 5 要退场的子系统里的，随该子系统删掉。
+- **knip 的未用导出和类型（466、710）：** 导出了但别的文件不用，不等于代码没人调用；前端门禁已拦新增，存量另议。
+- **ruff 的 `ARG`、`C901`：** 不是死代码。`ERA001` 报的 6 处都是说明格式的注释，不是注释掉的代码。

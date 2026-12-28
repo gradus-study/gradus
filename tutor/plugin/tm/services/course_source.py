@@ -115,11 +115,6 @@ class DeepTutorCourse:
         return self.canonical_name if self.bound else None
 
     @property
-    def course_key(self) -> str:
-        """日志的课程键：绑定时为 `course_id`，否则为空串。"""
-        return self.course_id if self.bound else ""
-
-    @property
     def confirmed_discipline(self) -> bool:
         """绑定且块内学科非空、也不是 `other`（未确认）。"""
         return self.bound and bool(self.discipline) and self.discipline != self.UNCONFIRMED

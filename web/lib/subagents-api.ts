@@ -1,5 +1,6 @@
-import { apiFetch, apiUrl } from "@/lib/api";
-import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
+// Modified by the Gradus project, 2026.
+import { apiFetch, apiUrl } from "@/core/http/client";
+import { invalidateClientCache, withClientCache } from "@/core/client-cache";
 
 const SUBAGENT_SETTINGS_CACHE_KEY = "subagents:settings";
 

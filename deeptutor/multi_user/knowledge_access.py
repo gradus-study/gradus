@@ -125,19 +125,6 @@ def _resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResourc
     return resolve_kb_in_scope(kb_ref, require_write=require_write)
 
 
-def _resolve_default_or_name(manager: KnowledgeBaseManager, name: str) -> str:
-    requested = str(name or "").strip()
-    names = manager.list_knowledge_bases()
-    if requested and requested in names:
-        return requested
-    if requested.lower() in DEFAULT_KB_ALIASES:
-        default_kb = manager.get_default()
-        if default_kb and default_kb in names:
-            return default_kb
-        raise AccessError(status_code=404, detail="No default knowledge base is configured")
-    raise AccessError(status_code=404, detail=f"Knowledge base '{requested}' not found")
-
-
 def manager_for_resource(resource: KnowledgeResource) -> KnowledgeBaseManager:
     return _manager_for(str(resource.base_dir.resolve()))
 
@@ -324,7 +311,7 @@ class KbDocumentToc:
             resource = resolve_kb(str(kb_ref), require_write=False)
         except AccessError:
             return None
-        from deeptutor.services.rag.pipelines.library_search.tree_fallback import (
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 

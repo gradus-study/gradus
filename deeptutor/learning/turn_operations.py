@@ -1,6 +1,6 @@
 """Academic turn operations: course context, first-turn matching and voiding.
 
-The session calls these through ``AcademicTurnHooks``. ``course_context``
+The session calls this service during turn preparation. ``course_context``
 reads, apart from confirming an outlined course still being planned when a ``tm_mastery``
 study turn starts on it; ``match_course`` and ``void_turn`` are the other
 turn-time academic writes, each in its own academic transaction. No academic occupancy
@@ -92,7 +92,7 @@ class TurnOperations:
 
 
 class AcademicTurnService:
-    """``AcademicTurnHooks`` bound to one authorized account and workspace."""
+    """Academic turn operations bound to one authorized account and workspace."""
 
     def __init__(
         self,

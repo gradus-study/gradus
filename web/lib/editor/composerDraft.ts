@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { recoveryPrincipal } from "@/lib/recovery-principal";
+import { recoveryPrincipal } from "@/core/account/recovery-principal";
 
 import { clampEditorSelection, type EditorSelection } from "./editorSelection";
 

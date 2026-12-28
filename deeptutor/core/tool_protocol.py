@@ -216,17 +216,6 @@ class ToolResult:
         return self.content
 
 
-class ToolEventSink(Protocol):
-    """Async callback used by tools to stream internal progress."""
-
-    async def __call__(
-        self,
-        event_type: str,
-        message: str = "",
-        metadata: dict[str, Any] | None = None,
-    ) -> None: ...
-
-
 class ToolLookup(Protocol):
     """Read-only surface of a tool registry, as its consumers actually use it.
 

@@ -11,7 +11,7 @@ import {
 import { ChevronDown } from "lucide-react";
 
 import { StatusDot } from "./StatusDot";
-import type { ActivityState } from "./types";
+import type { ActivityState } from "@/shared/ui/activity-state";
 
 /**
  * A scroll box that sticks to the bottom while work streams into it, and

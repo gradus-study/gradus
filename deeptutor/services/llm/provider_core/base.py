@@ -58,12 +58,6 @@ class LLMResponse:
     thinking_blocks: list[dict[str, Any]] | None = None
     provider_specific_fields: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def has_tool_calls(self) -> bool:
-        """Check if response contains tool calls."""
-        return len(self.tool_calls) > 0
-
-
 @dataclass(frozen=True)
 class GenerationSettings:
     """Default generation parameters for LLM calls."""

@@ -5,7 +5,7 @@ import { createRef } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeBookList } from "@/features/ui-layout/tm/knowledge/KnowledgeBookList";
 import { KnowledgeBookDetail } from "@/features/ui-layout/tm/knowledge/KnowledgeBookDetail";

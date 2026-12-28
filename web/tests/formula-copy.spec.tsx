@@ -12,7 +12,7 @@ import {
   FORMULA_HINT_ID,
 } from '@/components/common/FormulaCopy'
 import { formulaCopyText, formulaLineRects, formulaSource } from '@/lib/formula-copy'
-import { processMarkdownContent } from '@/lib/latex'
+import { processMarkdownContent } from '@/core/answer/latex'
 
 vi.mock('next/dynamic', () => ({
   default: () =>

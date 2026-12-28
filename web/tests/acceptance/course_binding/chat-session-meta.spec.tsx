@@ -33,6 +33,7 @@ const transport = vi.hoisted(() => {
   }
   return { state, MockUnifiedTurnClient };
 });
+const NOW = Date.UTC(2026, 0, 2, 3, 4, 5);
 
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
@@ -56,7 +57,7 @@ function tokenNow(): number {
 
 function emit(event: Record<string, unknown>): void {
   act(() => {
-    transport.state.emit?.({ turn_id: "turn_1", seq: 1, timestamp: Date.now() / 1000, content: "", source: "turn_runtime", stage: "", ...event });
+    transport.state.emit?.({ turn_id: "turn_1", seq: 1, timestamp: NOW / 1000, content: "", source: "turn_runtime", stage: "", ...event });
   });
 }
 

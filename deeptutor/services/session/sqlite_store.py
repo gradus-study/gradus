@@ -129,6 +129,13 @@ def _json_loads(value: str | None, default: Any) -> Any:
         return default
 
 
+def _stored_events(value: str | None) -> Any:
+    events = _json_loads(value, [])
+    if isinstance(events, list):
+        return [event for event in events if isinstance(event, dict)]
+    return events
+
+
 # Imported conversations share the session tables with native chats but carry
 # this id prefix as their discriminator (see ``SQLiteSessionStore._WHERE_*``).
 _IMPORTED_ID_PREFIX = "imported_"
@@ -1811,6 +1818,19 @@ class SQLiteSessionStore:
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         return await self._run(self._get_active_turn_sync, session_id)
 
+    def _has_turns_sync(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM turns WHERE session_id = ? LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                is not None
+            )
+
+    async def has_turns(self, session_id: str) -> bool:
+        return await self._run(self._has_turns_sync, session_id)
+
     def _list_active_turns_sync(self, session_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -2060,11 +2080,6 @@ class SQLiteSessionStore:
         payloads = await self.append_events(turn_id, [event])
         return payloads[0]
 
-    async def append_turn_events(
-        self, turn_id: str, events: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        return await self.append_events(turn_id, events)
-
     def _get_turn_events_sync(self, turn_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -2231,19 +2246,6 @@ class SQLiteSessionStore:
         # Waiting for the session fence must not hold the store's async mutex:
         # the turn owning that fence still needs ordinary store operations.
         return await asyncio.to_thread(self._delete_session_sync, session_id, operation)
-
-    def _soft_delete_session_sync(self, session_id: str) -> bool:
-        with self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE sessions SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
-                (time.time(), session_id),
-            )
-            conn.commit()
-        return cur.rowcount > 0
-
-    async def soft_delete_session(self, session_id: str) -> bool:
-        """Move a session to the recycle bin, where a restore can reach it."""
-        return await self._run(self._soft_delete_session_sync, session_id)
 
     def _restore_session_sync(self, session_id: str) -> bool:
         with self._connect() as conn:
@@ -2554,22 +2556,6 @@ class SQLiteSessionStore:
             )
             detached.append(row["id"])
         return detached
-
-    def _delete_message_sync(self, message_id: int | str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT session_id FROM messages WHERE id = ?", (int(message_id),)
-            ).fetchone()
-            cur = conn.execute("DELETE FROM messages WHERE id = ?", (int(message_id),))
-            if cur.rowcount > 0 and row is not None:
-                self._detach_threads_for_messages_sync(
-                    conn, str(row["session_id"]), [int(message_id)]
-                )
-            conn.commit()
-        return cur.rowcount > 0
-
-    async def delete_message(self, message_id: int | str) -> bool:
-        return await self._run(self._delete_message_sync, message_id)
 
     def _capture_turn_deletion_sync(self, session_id: str, message_id: int) -> dict[str, Any]:
         with self._connect() as conn:
@@ -2915,7 +2901,7 @@ class SQLiteSessionStore:
             "content": row["content"],
             "capability": row["capability"] or "",
             "events": (
-                without_raw_logs(_json_loads(row["events_json"], [])) if events is None else events
+                without_raw_logs(_stored_events(row["events_json"])) if events is None else events
             ),
             "attachments": _json_loads(row["attachments_json"], []),
             "metadata": _json_loads(row["metadata_json"], {}),
@@ -3013,6 +2999,7 @@ class SQLiteSessionStore:
     def _legacy_trace_preview_sync(
         self, events: list[dict[str, Any]], sent_files: SentFiles
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        events = [event for event in events if isinstance(event, dict)]
         preview, omitted = compact_trace_preview(sent_files.mark_events(events))
         stamps = [
             value for event in events if isinstance(value := event.get("timestamp"), (int, float))
@@ -3088,41 +3075,6 @@ class SQLiteSessionStore:
                     continue
                 result.append(self._serialize_message(row))
         return result
-
-    def _get_message_path_sync(self, session_id: str, leaf_message_id: int) -> list[dict[str, Any]]:
-        """Return the chain of messages from the session root down to
-        ``leaf_message_id`` (inclusive), in chronological order.
-
-        Used by the turn runtime to build LLM context for a branched
-        re-run: only ancestors of the new user message are included, so
-        sibling branches at any depth are excluded.
-        """
-        with self._connect() as conn:
-            chain: list[dict[str, Any]] = []
-            current: int | None = int(leaf_message_id)
-            # Bound the walk defensively in case of corrupted parent pointers.
-            safety = 10_000
-            while current is not None and safety > 0:
-                row = conn.execute(
-                    """
-                    SELECT id, session_id, role, content, capability, events_json,
-                           attachments_json, metadata_json, created_at, parent_message_id
-                    FROM messages
-                    WHERE id = ? AND session_id = ?
-                    """,
-                    (current, session_id),
-                ).fetchone()
-                if row is None:
-                    break
-                chain.append(self._serialize_message(row))
-                parent = row["parent_message_id"]
-                current = int(parent) if parent is not None else None
-                safety -= 1
-        chain.reverse()
-        return chain
-
-    async def get_message_path(self, session_id: str, leaf_message_id: int) -> list[dict[str, Any]]:
-        return await self._run(self._get_message_path_sync, session_id, int(leaf_message_id))
 
     async def usage_records(self, start_at: float, end_at: float) -> list[dict[str, Any]]:
         """Read usage from canonical turn events, with legacy message fallback."""
@@ -3233,7 +3185,7 @@ class SQLiteSessionStore:
                 row = conn.execute(
                     """
                     SELECT m.id, m.role, m.content, m.events_json, m.metadata_json, m.capability,
-                           m.parent_message_id, t.id AS turn_id
+                           m.parent_message_id, t.id AS turn_id, t.status AS turn_status
                     FROM messages AS m
                     LEFT JOIN turns AS t ON t.assistant_message_id = m.id
                     WHERE m.id = ? AND m.session_id = ?
@@ -3260,6 +3212,8 @@ class SQLiteSessionStore:
                         ),
                         "metadata": _json_loads(row["metadata_json"], {}),
                         "capability": row["capability"] or "",
+                        "parent_message_id": row["parent_message_id"],
+                        "turn_status": row["turn_status"],
                     }
                 )
         chain.reverse()
@@ -3871,69 +3825,6 @@ class SQLiteSessionStore:
     ) -> int:
         return await self._run(self._upsert_notebook_entries_sync, session_id, items)
 
-    def _append_assessment_attempt_sync(
-        self,
-        session_id: str | None,
-        notebook_entry_id: int | None,
-        attempt: dict[str, Any],
-    ) -> bool:
-        attempt_id = str(attempt.get("attempt_id") or "").strip()
-        question_id = str(attempt.get("question_id") or "").strip()
-        if not attempt_id or not question_id:
-            raise ValueError("attempt_id and question_id are required")
-        navigation_session, origin_type, origin_ref = self._notebook_origin(session_id, attempt)
-        with self._connect() as conn:
-            if navigation_session is not None and (
-                conn.execute(
-                    "SELECT id FROM sessions WHERE id = ?", (navigation_session,)
-                ).fetchone()
-                is None
-            ):
-                raise ValueError(f"Session not found: {navigation_session}")
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO assessment_attempts (
-                    attempt_id, notebook_entry_id, session_id, origin_type,
-                    origin_ref, turn_id, question_id, source, assessment_type, result,
-                    mastery_path_id, knowledge_point_id, occurred_at,
-                    assessment_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    attempt_id,
-                    notebook_entry_id,
-                    navigation_session,
-                    origin_type,
-                    origin_ref,
-                    str(attempt.get("turn_id") or ""),
-                    question_id,
-                    str(attempt.get("source") or "deep_question"),
-                    str(attempt.get("assessment_type") or "quiz"),
-                    str(attempt.get("result") or "ungraded"),
-                    str(attempt.get("mastery_path_id") or ""),
-                    str(attempt.get("knowledge_point_id") or ""),
-                    float(attempt.get("occurred_at") or time.time()),
-                    _json_dumps(attempt),
-                ),
-            )
-            inserted = bool(conn.execute("SELECT changes()").fetchone()[0])
-            conn.commit()
-        return inserted
-
-    async def append_assessment_attempt(
-        self,
-        session_id: str | None,
-        notebook_entry_id: int | None,
-        attempt: dict[str, Any],
-    ) -> bool:
-        """Append one immutable assessment event; duplicate ids are idempotent."""
-        return await self._run(
-            self._append_assessment_attempt_sync,
-            session_id,
-            notebook_entry_id,
-            attempt,
-        )
-
     def _record_assessment_sync(
         self,
         session_id: str | None,
@@ -4095,39 +3986,6 @@ class SQLiteSessionStore:
 
     async def pending_linked_assessments(self) -> list[dict[str, Any]]:
         return await self._run(self._pending_linked_assessments_sync)
-
-    def _list_assessment_attempts_sync(
-        self,
-        session_id: str,
-        question_id: str,
-    ) -> list[dict[str, Any]]:
-        clauses = ["session_id = ?"]
-        params: list[Any] = [session_id]
-        if question_id:
-            clauses.append("question_id = ?")
-            params.append(question_id)
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT assessment_json FROM assessment_attempts "
-                f"WHERE {' AND '.join(clauses)} ORDER BY occurred_at, rowid",  # nosec B608
-                tuple(params),
-            ).fetchall()
-        return [_json_loads(str(row["assessment_json"]), {}) for row in rows]
-
-    async def list_assessment_attempts(
-        self,
-        session_id: str,
-        *,
-        question_id: str = "",
-    ) -> list[dict[str, Any]]:
-        """Return immutable attempts in replay order for one session."""
-        return await self._run(
-            self._list_assessment_attempts_sync,
-            session_id,
-            question_id,
-        )
-
-
 
     @staticmethod
     def _serialize_notebook_entry(row: sqlite3.Row) -> dict[str, Any]:

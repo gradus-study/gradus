@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import { composeEditor, composeTabButton, expand, renderHarness } from "@/tests/helpers/composer-panel";
 import {
   composerSelection,
@@ -19,6 +19,7 @@ import {
   waitForComposerEditor,
   waitForEditor,
 } from "../helpers/composer-editor";
+import { installViewport } from "../helpers/viewport";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -26,15 +27,8 @@ vi.mock("react-i18next", () => ({
 
 const device = vi.hoisted(() => ({ mobile: false }));
 
-vi.mock("@/hooks/useDevice", () => ({
-  useDevice: () => ({
-    device: device.mobile ? "mobile" : "desktop",
-    isMobile: device.mobile,
-    isTablet: false,
-    isDesktop: !device.mobile,
-    isCompact: device.mobile,
-  }),
-}));
+// The screen width, read through the real useDevice.
+installViewport(() => device.mobile);
 
 beforeEach(() => {
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
@@ -52,6 +46,18 @@ afterEach(() => {
   device.mobile = false;
   delete (window as { visualViewport?: VisualViewport }).visualViewport;
   window.localStorage.clear();
+});
+
+it("opens Compose once when expanded before the editor has loaded", async () => {
+  const openComposeTabRequest = vi.fn();
+  renderHarness({ onOpenComposeTabRequest: openComposeTabRequest });
+
+  fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
+
+  expect(openComposeTabRequest).toHaveBeenCalledTimes(1);
+  await composeTabButton();
+  await composeEditor();
+  expect(openComposeTabRequest).toHaveBeenCalledTimes(1);
 });
 
 it("expand opens the sidebar on a Compose tab with the draft and caret", async () => {
@@ -149,9 +155,11 @@ it("deduplicates panel Send double clicks during composition with attachments", 
     data: "汉字",
     isComposing: false,
   });
+  vi.useFakeTimers();
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await vi.advanceTimersByTimeAsync(30);
   });
+  vi.useRealTimers();
   expect(onSend).toHaveBeenCalledExactlyOnceWith("汉字");
 });
 

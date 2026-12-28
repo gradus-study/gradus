@@ -88,7 +88,6 @@ peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 print(json.dumps({
     "baseline_mb": round(baseline, 1),
     "peak_mb": round(peak, 1),
-    "entries": len(store._slim_index()),
 }))
 """
 
@@ -112,6 +111,5 @@ print(json.dumps({
 @pytest.mark.skipif(not os.getenv("DEEPTUTOR_PERF"), reason="set DEEPTUTOR_PERF=1 to measure")
 def test_first_figure_cold_start_stays_bounded(tmp_path: Path) -> None:
     measured = FigurePeakChild.measure(tmp_path / "kb")
-    assert measured["entries"] == RECORDS + 1
     assert measured["peak_mb"] <= MAX_ABSOLUTE_MB, measured
     assert measured["peak_mb"] - measured["baseline_mb"] <= MAX_DELTA_MB, measured

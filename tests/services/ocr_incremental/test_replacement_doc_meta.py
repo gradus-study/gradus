@@ -11,8 +11,8 @@ from deeptutor.services.ocr_incremental import ingest
 from deeptutor.services.ocr_incremental import steps as steps_module
 from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 
-from .test_replacement_and_retries import job_for, kb
 from .test_incremental_runner import make_pdf, sha
+from .test_replacement_and_retries import job_for, kb
 
 
 def _doc_meta(kb_base: Path, kb_id: str = "kb1") -> dict:

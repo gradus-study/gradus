@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { startQuizJudge, type QuizJudgeRequest } from "@/lib/quiz-judge";
 
-vi.mock("@/lib/api", () => ({ wsUrl: (path: string) => path }));
+vi.mock("@/core/http/client", () => ({ wsUrl: (path: string) => path }));
 
 const sockets: { onopen?: () => void; onclose?: (event: { code: number }) => void; send: ReturnType<typeof vi.fn>; close: () => void }[] = [];
 beforeEach(() => {

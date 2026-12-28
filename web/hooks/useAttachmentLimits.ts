@@ -10,7 +10,7 @@ import {
   DEFAULT_ATTACHMENT_LIMITS,
   knownAttachmentLimits,
   loadAttachmentLimits,
-} from "@/lib/attachment-limits";
+} from "@/core/composer/limits";
 
 /**
  * Effective attachment limits for composer gating. Returns the built-in

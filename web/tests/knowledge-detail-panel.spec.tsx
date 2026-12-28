@@ -5,12 +5,11 @@ import { createRef } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeBookDetail } from "@/features/ui-layout/tm/knowledge/KnowledgeBookDetail";
 import { device, ownCatalog } from "./helpers/knowledge-detail";
 
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-detail")).deviceModule());
 
 describe("KnowledgeBookDetail", () => {
   beforeEach(() => {

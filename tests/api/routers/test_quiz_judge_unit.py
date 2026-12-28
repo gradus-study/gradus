@@ -25,7 +25,7 @@ from deeptutor.api.routers.quiz_judge import (
     build_judge_user_prompt,
 )
 from deeptutor.services.auth import issue_session
-from deeptutor.services.settings.interface_settings import replace_ui_settings
+from deeptutor.services.settings.interface_settings import update_ui_settings
 from deeptutor.services.storage.attachment_store import (
     get_attachment_store,
     reset_attachment_store,
@@ -370,7 +370,7 @@ class TestJudgeSignIn:
     def test_the_next_account_gets_nothing_of_the_one_before(self, judge_model):
         for_alice = _save_image("alice", b"alice's page")
         with account_context("alice"):
-            replace_ui_settings({"response_language": "zh"})
+            update_ui_settings({"response_language": "zh"})
         request = _judge_payload(
             user_answer="see my page", user_answer_images=[{"url": for_alice}], language=""
         )
@@ -516,7 +516,7 @@ class TestJudgeLanguage:
         self, judge_model, requested, saved, phrases
     ):
         with account_context("alice"):
-            replace_ui_settings({"response_language": saved})
+            update_ui_settings({"response_language": saved})
         judge_model.answer = "正解"
 
         assert _visit(_judge_payload(language=requested)).frames == _answer("正解")

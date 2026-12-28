@@ -8,7 +8,6 @@ import them without pulling in the backend implementations.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 import shlex
@@ -62,7 +61,7 @@ class ExecRequest:
     When ``argv`` is set a backend runs it **without a shell**, which is how a
     caller that assembles arguments from model output (a CLI app invocation)
     avoids shell metacharacters mattering at all. ``command`` still holds the
-    equivalent shell string, produced by :meth:`of_argv` via ``shlex.join``, so a
+    equivalent shell string, produced from ``argv`` via ``shlex.join``, so a
     runner sidecar built before ``argv`` existed keeps working — an older image is
     the normal state of affairs during a rolling deploy, and a request it does not
     fully understand must degrade to a correct execution rather than a wrong one.
@@ -83,18 +82,8 @@ class ExecRequest:
         # runner and a different thing on an old one.
         if self.argv and self.command != shlex.join(self.argv):
             raise ValueError(
-                "ExecRequest.argv and .command disagree; build argv requests with "
-                "ExecRequest.of_argv()"
+                "ExecRequest.argv and .command disagree; build them from the same arguments"
             )
-
-    @classmethod
-    def of_argv(cls, argv: Sequence[str], **kwargs: object) -> "ExecRequest":
-        """An exec request from an argument vector, with the shell form derived."""
-        items = tuple(str(item) for item in argv)
-        if not items:
-            raise ValueError("ExecRequest.of_argv needs at least one argument")
-        return cls(command=shlex.join(items), argv=items, **kwargs)  # type: ignore[arg-type]
-
 
 @dataclass(frozen=True)
 class ExecResult:

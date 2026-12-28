@@ -95,8 +95,6 @@ class _FakeStartTurnRecorder:
     ) -> tuple[dict, dict]:
         self.calls.append(payload)
         self.attachments = saved_attachments
-        if replace_assistant_message_id is not None:
-            await self.store.delete_message(replace_assistant_message_id)
         return (
             {"id": payload["session_id"]},
             {"id": "fake-turn", "session_id": payload["session_id"]},

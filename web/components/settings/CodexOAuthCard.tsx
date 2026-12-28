@@ -10,7 +10,7 @@ import {
   ImmediateSelect,
   useFieldSaveFeedback,
 } from "@/components/settings/InlineSettingField";
-import Button from "@/components/ui/Button";
+import Button from "@/shared/ui/Button";
 import { invalidateLLMOptionsCache } from "@/lib/llm-options";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { reasoningEffortOptionsFromSupportedLevels } from "@/lib/reasoning-effort";

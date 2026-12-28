@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import NoteWorkspace from '@/features/notes/components/NoteWorkspace'
 import { initI18n } from '@/i18n/init'
 import { invalidateAuthStatusCache } from '@/lib/auth'
-import { invalidateClientCache } from '@/lib/client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import type { NotePage } from '@/lib/notes-api'
 import { browserStorage } from '@/shared/storage'
 import { jsonResponse, stubFetch, type RecordedFetch } from '@/tests/helpers/boundary'
@@ -39,7 +39,7 @@ async function noteEditor(): Promise<HTMLElement> {
       editor = screen.getByRole('textbox', { name: 'Note content' })
       expect(composerText(editor)).not.toBe('')
     },
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   return editor!
 }
@@ -87,6 +87,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
   invalidateAuthStatusCache()
   invalidateClientCache('')
 })
@@ -115,10 +116,12 @@ it('preserves typing during a save and sends it with the acknowledged revision',
 
   render(<NoteWorkspace docId={page.id} />)
   const editor = await noteEditor()
+  vi.useFakeTimers()
   replaceComposerText(editor, 'First edit')
   await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 950))
+    await vi.advanceTimersByTimeAsync(950)
   })
+  vi.useRealTimers()
   await waitFor(() => expect(saveRequests()).toHaveLength(1))
   replaceComposerText(editor, 'Later **Markdown**')
   await act(async () => acknowledge({ ...page, content: 'First edit', revision: 2 }))
@@ -128,7 +131,7 @@ it('preserves typing during a save and sends it with the acknowledged revision',
     content: 'Later **Markdown**',
     expected_revision: 2,
   })
-  await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy())
+  expect(await screen.findByText('Saved')).toBeTruthy()
   expect(composerText(editor)).toBe('Later **Markdown**')
   expect(browserStorage.readRaw('local', draftKey)).toBeNull()
 })
@@ -181,7 +184,7 @@ it('restores a same-revision draft and flushes it before a workspace switch', as
       title: page.title,
       content: 'Recovered **Markdown**',
       revision: 1,
-    }),
+    })
   )
   const { calls } = installFetch({
     saveNote: () => jsonResponse({ ...page, content: 'Recovered **Markdown**', revision: 2 }),

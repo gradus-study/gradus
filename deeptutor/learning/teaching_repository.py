@@ -616,6 +616,87 @@ class TeachingRepository:
         return len(tags)
 
     def purge_session(self, session_id: str) -> None:
+        deleted_text = "[deleted]"
+
+        def scrub_payload(payload_json: str) -> str:
+            payload = json.loads(payload_json or "{}")
+
+            def scrub(value: Any) -> Any:
+                if isinstance(value, dict):
+                    return {
+                        key: deleted_text if key in {"learner_said", "taught"} else scrub(item)
+                        for key, item in value.items()
+                    }
+                if isinstance(value, list):
+                    return [scrub(item) for item in value]
+                return value
+
+            return json.dumps(scrub(payload), ensure_ascii=False, sort_keys=True)
+
+        event_ids = [
+            str(row[0])
+            for row in self._connection.execute(
+                "SELECT id FROM tm_events WHERE session_id = ?", (session_id,)
+            ).fetchall()
+        ]
+        if event_ids:
+            placeholders = ",".join("?" for _ in event_ids)
+            misconception_ids = [
+                int(row[0])
+                for row in self._connection.execute(
+                    f"""
+                    SELECT DISTINCT misconception_id
+                    FROM tm_misconception_evidence
+                    WHERE event_id IN ({placeholders})
+                    """,
+                    event_ids,
+                ).fetchall()
+            ]
+            self._connection.execute(
+                f"DELETE FROM tm_misconception_evidence WHERE event_id IN ({placeholders})",
+                event_ids,
+            )
+            if misconception_ids:
+                misconception_placeholders = ",".join("?" for _ in misconception_ids)
+                self._connection.execute(
+                    f"""
+                    DELETE FROM tm_misconceptions
+                    WHERE id IN ({misconception_placeholders})
+                      AND NOT EXISTS (
+                          SELECT 1 FROM tm_misconception_evidence
+                          WHERE misconception_id = tm_misconceptions.id
+                      )
+                    """,
+                    misconception_ids,
+                )
+        self._connection.execute(
+            "DELETE FROM mastery_learning_evidence WHERE session_id = ?", (session_id,)
+        )
+        self._connection.execute(
+            "UPDATE mastery_interactions SET user_answer = ? WHERE session_id = ?",
+            (deleted_text, session_id),
+        )
+        self._connection.execute(
+            """
+            UPDATE point_learning_records
+            SET learner_said = ?, taught = ?
+            WHERE session_id = ? AND entry_type = 'teaching_turn'
+            """,
+            (deleted_text, deleted_text, session_id),
+        )
+        self._connection.execute(
+            "UPDATE point_learning_navigation_facts SET note = '' WHERE session_id = ?",
+            (session_id,),
+        )
+        for table in ("mastery_events", "tm_events"):
+            rows = self._connection.execute(
+                f"SELECT id, payload_json FROM {table} WHERE session_id = ?", (session_id,)
+            ).fetchall()
+            for row in rows:
+                self._connection.execute(
+                    f"UPDATE {table} SET payload_json = ? WHERE id = ?",
+                    (scrub_payload(str(row["payload_json"])), row["id"]),
+                )
         self._connection.execute("DELETE FROM tm_turn_records WHERE session_id = ?", (session_id,))
 
     def course_bind_existing_update_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
@@ -661,15 +742,6 @@ class TeachingRepository:
     def course_correct_update_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             "UPDATE tm_turn_records SET course_id = ?, path_id = ? WHERE binding_id = ?", parameters
-        )
-
-    def course_commit_turn_update_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            """
-                    UPDATE tm_turn_records SET status = 'superseded', superseded_by_turn_id = ?
-                    WHERE turn_id = ? AND session_id = ?
-                    """,
-            parameters,
         )
 
     def course_books_for_turn_select_turn_records(self, parameters: Any = ()) -> sqlite3.Cursor:
@@ -1087,14 +1159,6 @@ class TeachingRepository:
     ) -> sqlite3.Cursor:
         return self._connection.execute("DELETE FROM tm_misconceptions WHERE id = ?", parameters)
 
-    def teaching_apply_supersession_select_turn_records(
-        self, parameters: Any = ()
-    ) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT turn_id, message_id FROM tm_turn_records WHERE session_id = ? AND turn_id != ?",
-            parameters,
-        )
-
     def teaching_exercise_history_select_attempt_meta(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
             """
@@ -1145,22 +1209,6 @@ class TeachingRepository:
     ) -> sqlite3.Cursor:
         return self._connection.execute(
             "SELECT COUNT(*) AS n FROM tm_misconception_evidence WHERE misconception_id = ?",
-            parameters,
-        )
-
-    def focus_revoke_select_events(self, placeholders: Any, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT path_id, session_id, turn_id, kp_id, payload_json FROM tm_events "  # nosec B608
-            f"WHERE producer = 'tm' AND event_type = 'turn_focus' AND path_id != '' "
-            f"AND turn_id IN ({placeholders})",
-            parameters,
-        )
-
-    def focus_reproject_select_events_effective(self, parameters: Any = ()) -> sqlite3.Cursor:
-        return self._connection.execute(
-            "SELECT turn_id, kp_id, payload_json, ingested_at FROM tm_events_effective "
-            "WHERE path_id = ? AND event_type = 'turn_focus' AND kp_id IS NOT NULL "
-            "ORDER BY ingested_at, id",
             parameters,
         )
 

@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { KnowledgeSearchBar } from "@/features/ui-layout/tm/knowledge/KnowledgeSearchBar";
 import i18n from "i18next";

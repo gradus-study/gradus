@@ -5,9 +5,11 @@ import { observeSequence } from "./helpers/turn-order";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Socket, admit, asked, chat, cleanupTurnOrder, comeBack, confirmStop, done, event, failedButNotOver, failed, giveUp, lastStarted, open, pass, retries, saved, send, server, setupTurnOrder, step } from "./helpers/turn-order";
 
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000;
 let seq = 0;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
   observeSequence(() => seq, value => { seq = value; });
   setupTurnOrder();
 });
@@ -64,7 +66,7 @@ it("leaves a turn of another page alone when the stop of the one before is confi
   server.session = {
     id: "s1", session_id: "s1", title: "", preferences: {},
     status: "running",
-    updated_at: Date.now() / 1000,
+    updated_at: NOW,
     active_turns: [{ id: "t2", turn_id: "t2" }],
     messages: [
       saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1),

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenAI-compatible client factory and completion kwargs.
 
 Lifted from chat's pipeline so any capability that wants a streaming LLM call
@@ -305,11 +306,6 @@ def reset_agentic_client_pool() -> None:
         return
     for client in clients:
         _schedule_client_close(client, loop)
-
-
-def agentic_client_pool_size() -> int:
-    with _agentic_client_pool_lock:
-        return len(_agentic_client_pool)
 
 
 def _build_anthropic_adapter(config: LLMClientConfig, spec: Any) -> Any:

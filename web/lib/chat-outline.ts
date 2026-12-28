@@ -15,9 +15,9 @@
 
 import { isSyntheticUserMessage } from "@/core/turn/message-content";
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
-import type { StreamEvent } from "@/features/chat/model/protocol";
-import { buildVisiblePath } from "@/lib/message-branches";
-import { toolResultPayload } from "@/lib/tool-event";
+import type { StreamEvent } from "@/core/turn/protocol";
+import { buildVisiblePath } from "@/core/turn/message-branches";
+import { toolResultPayload } from "@/core/turn/tool-event";
 
 export { isSyntheticUserMessage };
 

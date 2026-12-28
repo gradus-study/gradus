@@ -2,24 +2,33 @@
 // The messages of a conversation in which another version than the one on screen is being answered.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import QueuedMessages from "@/features/chat/components/QueuedMessages";
 import { ChatMessageList } from "@/features/chat/messages";
 import { initI18n } from "@/i18n/init";
-import { apiFetch } from "@/lib/api";
+import { apiFetch } from "@/core/http/client";
 
 initI18n("en");
-vi.mock("@/lib/api", async (original) => ({
-  ...(await original<typeof import("@/lib/api")>()),
-  apiFetch: vi.fn(() => new Promise(() => {})),
-}));
-vi.mock("@/hooks/useVoiceAutoplay", () => ({
-  useVoiceAutoplay: () => ({ autoplayEnabled: true }),
+vi.mock("@/core/http/client", async (original) => ({
+  ...(await original<typeof import("@/core/http/client")>()),
+  // The learner's settings turn reading aloud on; speech itself never answers.
+  apiFetch: vi.fn((url: string) =>
+    new URL(url, "http://localhost").pathname === "/api/settings"
+      ? Promise.resolve(Response.json({ ui: { voice_autoplay: true } }))
+      : new Promise(() => {})),
 }));
 /** What was asked to be read aloud. */
 const read = () => vi.mocked(apiFetch).mock.calls.flatMap(([, init]) =>
   typeof init?.body === "string" && init.body.includes("answer") ? [init.body] : []);
+
+afterEach(async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  vi.useRealTimers();
+});
 
 const list = (over: Partial<ComponentProps<typeof ChatMessageList>>) => (
   <ChatMessageList isStreaming={false} sessionId="a" conversationKey="a"
@@ -34,16 +43,20 @@ const list = (over: Partial<ComponentProps<typeof ChatMessageList>>) => (
 );
 
 it("reads an answer aloud when it is finished, not when another version comes on screen", async () => {
-  const later = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  vi.useFakeTimers();
   const { rerender } = render(list({ isStreaming: true }));
   rerender(list({ selectedBranches: { null: 1 }, isConversationBusy: true }));
   expect(screen.getByText("Old answer")).toBeInTheDocument();
-  await later();
+  await act(async () => {
+    await Promise.resolve();
+  });
   expect(read()).toEqual([]);
 
   rerender(list({ isStreaming: true }));
   rerender(list({}));
-  await later();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(20);
+  });
   expect(read()).toEqual([expect.stringContaining("New answer")]);
 });
 

@@ -424,11 +424,6 @@ class DocMetaPageCount:
         return PdfFacts(page_count=count, has_text_layer=layer)
 
     @classmethod
-    def pdf_count(cls, path: str | Path) -> int | None:
-        """The raw PDF's length through the shared PDF backend."""
-        return cls.pdf_facts(path).page_count
-
-    @classmethod
     def read(cls, kb_dir: str | Path) -> dict[str, Any]:
         """Parse a KB's ``doc_meta.json``; an absent file reads as empty, invalid JSON raises."""
         path = Path(kb_dir) / DOC_META_NAME

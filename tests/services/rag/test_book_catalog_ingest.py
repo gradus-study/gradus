@@ -138,7 +138,7 @@ def test_an_ingest_build_waits_for_a_slot_and_then_persists(
         )
         await eventually(lambda: bool(disk.begun))
         prebuild.schedule(resource(library), "earlier.pdf")
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         assert kept_catalogs(library) == {}
         assert prebuild._pending == {(str(library.base), "kb1", "earlier.pdf")}
         # The reader's build finishes and frees the slot.

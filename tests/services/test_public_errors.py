@@ -124,7 +124,7 @@ def test_any_other_failure_gets_a_reference(error: Exception) -> None:
     [
         CapabilityPrerequisiteError("Choose a course first."),
         LLMReasoningBudgetExhausted("模型没有写出回答。"),
-        LLMNotGranted(),
+        LLMNotGranted(language="zh"),
         WorkspaceError("The selected workspace folder does not exist."),
     ],
 )
@@ -266,8 +266,13 @@ async def test_the_trace_of_a_failed_agent_call_names_its_kind(monkeypatch) -> N
 
     async def refuse(**kwargs):
         raise LLMAPIError(f"weird {_ADDRESS}")
+        yield  # Make the provider stub an async generator, like the streaming boundary.
 
-    monkeypatch.setattr("deeptutor.agents.base_agent.llm_complete", refuse)
+    monkeypatch.setattr("deeptutor.agents.base_agent.llm_stream", refuse)
+    monkeypatch.setattr(
+        "deeptutor.agents.base_agent.get_agent_params",
+        lambda _module: {"temperature": 0.2, "max_tokens": 1024},
+    )
     agent = Agent(module_name="chat", agent_name="summary", api_key="k", base_url="http://x/v1")
     updates: list[dict] = []
 
@@ -276,6 +281,7 @@ async def test_the_trace_of_a_failed_agent_call_names_its_kind(monkeypatch) -> N
 
     agent.set_trace_callback(trace)
     with pytest.raises(LLMAPIError):
-        await agent.call_llm(user_prompt="u", system_prompt="s", model="m")
+        async for _ in agent.stream_llm(user_prompt="u", system_prompt="s", model="m"):
+            pass
     assert updates[-1]["state"] == "error"
     assert "10.0.0.7" not in updates[-1]["response"] and updates[-1]["response"]

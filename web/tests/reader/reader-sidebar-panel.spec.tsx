@@ -8,6 +8,7 @@ import SessionViewerPanel, {
   type SessionViewerPanelHandle,
 } from "@/components/chat/home/SessionViewerPanel";
 import { buildSessionActivity } from "@/lib/session-activity";
+import { signedIn, stubFetchWithAuth } from "@/tests/helpers/auth-status";
 import { readerTest as it, settleReaderPages } from "@/tests/helpers/reader";
 import { readerPanel, synthTarget, SYNTH_BOOK } from "@/tests/helpers/reader-sidebar";
 
@@ -16,16 +17,6 @@ const api = vi.hoisted(() => ({
   getSession: vi.fn(async () => ({ messages: [] as unknown[] })),
 }));
 
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({
-    enabled: false,
-    authenticated: false,
-    isAdmin: false,
-    userId: "learner-1",
-    statusAvailable: true,
-    loading: false,
-  }),
-}));
 vi.mock("@/lib/session-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/session-api")>()),
   listSessionThreads: api.listSessionThreads,
@@ -34,6 +25,7 @@ vi.mock("@/lib/session-api", async (importOriginal) => ({
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/chat?dt_workspace=");
+  stubFetchWithAuth(() => signedIn({ user_id: "learner-1" }));
 });
 
 // Tests that render the reader leave its remaining pages in flight; settle
@@ -43,6 +35,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await settleReaderPages();
   cleanup();
+  vi.unstubAllGlobals();
   api.listSessionThreads.mockReset().mockResolvedValue([]);
   api.getSession.mockReset().mockResolvedValue({ messages: [] });
 });
@@ -166,8 +159,10 @@ describe("side panel reader", () => {
     readerPanel();
 
     expect(await screen.findByRole("heading", { name: "铜锈与旧刻度" })).toBeInTheDocument();
-    expect(screen.getByTitle("Page 4 of 5")).toBeInTheDocument();
-    expect(screen.getByText("Cited page")).toBeInTheDocument();
+    // The page and the cited page in the URL are restored after the book
+    // loads, so they can commit after its heading.
+    expect(await screen.findByTitle("Page 4 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Cited page")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to cited page" })).toBeInTheDocument();
   });
 

@@ -264,14 +264,12 @@ def test_missing_artifacts(synthetic, tmp_path, key):
         dense.load_index(directory)
 
 
-def test_missing_database_file_error_is_invalid(synthetic, monkeypatch):
-    directory, _, _, _ = synthetic
+def test_missing_database_file_error_is_invalid(synthetic, tmp_path):
+    original, _, _, _ = synthetic
+    directory = tmp_path / original.name
+    shutil.copytree(original, directory)
     dense._load_numpy.cache_clear()
-
-    def missing(*args, **kwargs):
-        raise FileNotFoundError(storage.database_path(directory))
-
-    monkeypatch.setattr(dense, "_fingerprint", missing)
+    storage.database_path(directory).unlink()
     with pytest.raises(HybridUnavailable, match="^dense_index_invalid$"):
         dense.load_index(directory)
 

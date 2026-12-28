@@ -9,6 +9,7 @@ from deeptutor.services.llm.exceptions import LLMAPIError
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from tests.services.session.runtime_test_helpers import _configure_runtime
+from tests.services.session.runtime_test_helpers import turn_application_service
 
 _PAYLOAD = {
     "type": "start_turn",
@@ -49,13 +50,44 @@ async def test_a_crashed_turn_shows_and_stores_the_kind(runtime, monkeypatch, er
 
     monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", Broken)
     _session, turn = await runtime.start_turn(dict(_PAYLOAD))
-    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+    service = turn_application_service(runtime)
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
     failure = next(event for event in events if event["type"] == "error")
     stored = await runtime.store.get_turn(turn["id"])
     assert failure["content"].startswith(shown)
     assert stored["error"] == failure["content"]
     assert failure["metadata"]["error_code"] == stored["failure_code"] == "internal_error"
     assert failure["metadata"]["retryable"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_first_message_that_begins_then_fails_keeps_the_conversation_and_turn(
+    runtime, monkeypatch
+) -> None:
+    from deeptutor.services.workspace import activity
+
+    def broken(*args, **kwargs):
+        raise OSError(13, "Permission denied", "/srv/data/x")
+
+    session_ids: list[str] = []
+    turn_ids: list[str] = []
+    begin = runtime.store.begin_turn
+
+    async def spy(session_id, *args, **kwargs):
+        turn = await begin(session_id, *args, **kwargs)
+        session_ids.append(session_id)
+        turn_ids.append(turn["id"])
+        monkeypatch.setattr(activity, "acquire_activity", broken)
+        return turn
+
+    monkeypatch.setattr(runtime.store, "begin_turn", spy)
+    with pytest.raises(OSError):
+        await runtime.start_turn(dict(_PAYLOAD))
+
+    assert await runtime.store.get_session(session_ids[0]) is not None
+    stored = await runtime.store.get_turn(turn_ids[0])
+    assert stored is not None
+    assert stored["error"].startswith("服务器出错了，请重试。（编号：")
 
 
 @pytest.mark.asyncio

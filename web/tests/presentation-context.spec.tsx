@@ -32,24 +32,26 @@ describe('TM presentation boundary', () => {
           </TutorPresentationProvider>
         )
         await waitFor(() => {
-          expect(container.querySelector('details')).toHaveTextContent('内部推理')
           expect(container.querySelector(bodySelector)).toHaveTextContent('正文')
         })
+        expect(container.querySelector('details')).toHaveTextContent('内部推理')
         expect(container.querySelector('details')).not.toHaveAttribute('open')
         expect(container.querySelector(bodySelector)).not.toHaveTextContent('内部推理')
         expect(container.querySelector(bodySelector)).not.toHaveTextContent('<think>')
       }
     )
 
-    it('strips generated artifact annotations from presentation messages', () => {
+    it('strips generated artifact annotations from presentation messages', async () => {
       const content = '<think>内部推理</think>\n正文\n[Generated artifacts: result.png]'
       const { container } = render(
         <TutorPresentationProvider capability="tm_mastery" turnContent={content}>
           <AssistantResponse content={content} />
         </TutorPresentationProvider>
       )
+      await waitFor(() => {
+        expect(container.querySelector(bodySelector)?.textContent).toBe('正文')
+      })
       expect(container.querySelector('details')).toHaveTextContent('内部推理')
-      expect(container.querySelector(bodySelector)?.textContent).toBe('正文')
       expect(container).not.toHaveTextContent('Generated artifacts')
     })
 
@@ -68,8 +70,8 @@ describe('TM presentation boundary', () => {
       rerender(response(complete))
       await waitFor(() => {
         expect(container.querySelector(bodySelector)).toHaveTextContent('正文')
-        expect(container.querySelector('details')).not.toHaveAttribute('open')
       })
+      expect(container.querySelector('details')).not.toHaveAttribute('open')
       expect(container.querySelector(bodySelector)).not.toHaveTextContent('内部推理')
     })
   })

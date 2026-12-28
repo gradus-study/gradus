@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from 'vitest'
-import { CitationResolver } from '@/lib/reader/citation-targets'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import { CitationResolver } from '@/core/answer/citation-targets'
+import type { StreamEvent } from '@/core/turn/protocol'
 
 describe('presentation source numbering', () => {
   const events: StreamEvent[] = [

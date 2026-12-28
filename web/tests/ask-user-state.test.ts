@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -5,7 +6,7 @@ import {
   hasPendingAskUserInMessages,
   hasPendingUserCard,
 } from "../lib/ask-user-state";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 
 function event(
   type: StreamEvent["type"],

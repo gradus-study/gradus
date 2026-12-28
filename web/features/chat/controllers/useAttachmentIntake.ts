@@ -9,10 +9,10 @@ import {
   useState,
 } from "react";
 import type { TFunction } from "i18next";
-import { uploadExists } from "@/features/chat/api/file-uploads";
-import type { AttachmentLimits } from "@/lib/attachment-limits";
-import { inlineFile } from "@/lib/inline-files";
-import { pageAccount } from "@/lib/recovery-principal";
+import { uploadExists } from "@/core/turn/file-uploads";
+import type { AttachmentLimits } from "@/core/composer/limits";
+import { inlineFile } from "@/core/turn/inline-files";
+import { pageAccount } from "@/core/account/recovery-principal";
 import {
   addToWorkspaceDraft,
   conversationDraftLocation,

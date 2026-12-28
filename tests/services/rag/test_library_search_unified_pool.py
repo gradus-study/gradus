@@ -1,16 +1,13 @@
-"""Document-language cache, position matching, type-index store."""
+"""Document-language cache and position matching."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-
-import pytest
 
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
@@ -20,12 +17,7 @@ from deeptutor.services.rag.pipelines.library_search.query_expander import (
     ExpandedQueries,
     deterministic_split,
 )
-from deeptutor.services.rag.pipelines.library_search.type_index import (
-    TypeIndexLoader,
-    index_path,
-)
 
-ROOT = Path(__file__).resolve().parents[3]
 DIGEST = "b" * 64
 INTENT = {"intent_id": "definition_probe", "intent_text": "define", "required_types": ["定义"]}
 
@@ -154,76 +146,6 @@ def test_document_language_is_loaded_once_per_document(tmp_path: Path) -> None:
 def test_split_strips_compare_prefix_and_trailing_words() -> None:
     assert deterministic_split("比较 秩 和 零度") == ("秩", "零度")
     assert deterministic_split("eigenvalue vs. eigenvector?") == ("eigenvalue", "eigenvector")
-
-
-def _builder():
-    path = ROOT / "scripts" / "build_type_index.py"
-    spec = importlib.util.spec_from_file_location("build_type_index", path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
-
-
-class _Labeller:
-    def __init__(self, cost: float | None = 0.1) -> None:
-        self.cost = cost
-        self.calls: list[list[str]] = []
-
-    async def label_chunks(self, texts: list[str]) -> SimpleNamespace:
-        self.calls.append(list(texts))
-        return SimpleNamespace(
-            labels=[["定义", "不是类型"] for _ in texts],
-            requests_used=1,
-            input_tokens=5,
-            output_tokens=None,
-            cost=self.cost,
-        )
-
-
-def test_type_index_loader_requires_complete_matching_version(tmp_path: Path) -> None:
-    pipeline = _pipeline(
-        tmp_path, _filler_docs(3), config=_config(), judge=_Judge(), queries=["特征值"]
-    )
-    del pipeline
-    storage_dir = next(tmp_path.rglob("fulltext_index.sqlite3")).parent
-    builder = _builder()
-    partial = builder.build_type_index(
-        storage_dir=storage_dir,
-        judge=_Labeller(),
-        judge_model="m1",
-        batch_size=1,
-        stop_after_batches=1,
-    )
-    assert partial["complete"] is False
-    assert TypeIndexLoader.load(storage_dir, "m1")[1] is None, "a partial index is not used"
-    final = builder.build_type_index(storage_dir=storage_dir, judge=_Labeller(), judge_model="m1")
-    assert final["usage"]["output_tokens"] is None, "unknown usage stays unknown"
-    assert all(labels == ["定义"] for labels in final["labels"].values())
-    version, labels = TypeIndexLoader.load(storage_dir, "m1")
-    assert version == final["version"] and labels == final["labels"]
-    assert TypeIndexLoader.load(storage_dir, "m2")[1] is None, (
-        "another judge model is another version"
-    )
-    stored = json.loads(index_path(storage_dir, final["version"]).read_text(encoding="utf-8"))
-    assert stored["complete"] is True
-    assert not index_path(storage_dir, final["version"], partial=True).exists()
-
-
-def test_builder_stops_at_the_cost_ceiling(tmp_path: Path) -> None:
-    _pipeline(tmp_path, _filler_docs(4), config=_config(), judge=_Judge(), queries=["特征值"])
-    storage_dir = next(tmp_path.rglob("fulltext_index.sqlite3")).parent
-    labeller = _Labeller(cost=0.2)
-    result = _builder().build_type_index(
-        storage_dir=storage_dir, judge=labeller, judge_model="m1", batch_size=1, max_cost=0.3
-    )
-    assert result["complete"] is False
-    assert len(labeller.calls) == 2
-
-
-def test_builder_must_be_told_which_kb_to_label(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit):
-        _builder().main(["--storage-dir", str(tmp_path)])
 
 
 # ---- second-round skip and chapter mapping ----

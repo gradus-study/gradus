@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 import sys
 import threading
-import time
 from types import SimpleNamespace
 import unittest
 
@@ -95,9 +94,7 @@ class JudgeCancelTests(unittest.TestCase):
             cancelled.set()
             self.assertIsNone(future.result(timeout=2))
 
-        # The first 503 normally retries after 6 seconds.  Wait through that
-        # complete retry window and prove cancellation did not launch a retry.
-        time.sleep(6.4)
+        # The scoring worker has finished, so it cannot launch another retry.
         self.assertEqual(self.server.request_count, 1)
 
     def test_pre_cancelled_callback_skips_initial_request(self) -> None:

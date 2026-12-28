@@ -122,7 +122,6 @@ class TmServiceTests(unittest.TestCase):
         self.backend.model_error = False
         self.backend.model_error_echo_auth = False
         self.backend.echoed_model_errors = 0
-        self.backend.delay = 0.0
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -691,7 +690,7 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
                 self.teardown_started = threading.Event()
 
             async def pipe(self, *args: Any, **kwargs: Any) -> AsyncIterator[str]:
-                background = asyncio.create_task(asyncio.sleep(30))
+                background = asyncio.create_task(asyncio.Event().wait())
                 try:
                     yield "第一段"
                     await background
@@ -865,7 +864,7 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                 calls.append("started")
                 yield "first"
                 try:
-                    await asyncio.sleep(30)
+                    await asyncio.Event().wait()
                 finally:
                     closed.set()
                     calls.append("closed")

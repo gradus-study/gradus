@@ -1,12 +1,19 @@
 // Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import { StreamingStatus } from "@/features/chat/trace";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");
+
+const NOW = Date.UTC(2026, 11, 27, 3, 4, 5) / 1000;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW * 1000);
+});
+afterEach(() => vi.useRealTimers());
 
 describe("chat activity status", () => {
   it("keeps answer streaming inside the existing exploration surface", () => {
@@ -15,7 +22,7 @@ describe("chat activity status", () => {
         type: "content",
         stage: "responding",
         content: "Partial answer",
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
       },
     ] as StreamEvent[];
 
@@ -41,7 +48,7 @@ describe("chat activity status", () => {
         type: "tool_call",
         stage: "exploring",
         content: "",
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
       },
     ] as StreamEvent[];
 
@@ -74,7 +81,7 @@ describe("chat activity status", () => {
           reasoning_chars: 120,
           elapsed_s: 15,
         },
-        timestamp: Date.now() / 1000,
+        timestamp: NOW,
       },
     ] as StreamEvent[];
 
@@ -95,7 +102,7 @@ describe("chat activity status", () => {
             source: "chat",
             stage: "responding",
             content: "Acting now",
-            timestamp: Date.now() / 1000,
+            timestamp: NOW,
           },
         ] as StreamEvent[]}
         isStreaming

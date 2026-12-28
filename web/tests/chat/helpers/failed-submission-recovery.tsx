@@ -12,13 +12,13 @@ import { initI18n } from "@/i18n/init";
 import {
   readFailedSubmissions,
   storeFailedSubmission
-} from "@/lib/failed-submissions";
-import { buildVisiblePath } from "@/lib/message-branches";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+} from "@/core/turn/failed-submissions";
+import { buildVisiblePath } from "@/core/turn/message-branches";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   SUBMIT_CONNECT_RETRY_INTERVAL_MS,
   SUBMIT_CONNECT_RETRY_LIMIT,
-} from "@/lib/send-retry";
+} from "@/core/turn/send-retry";
 import { screen } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { vi } from "vitest";

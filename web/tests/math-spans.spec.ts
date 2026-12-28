@@ -1,10 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { describe, expect, it } from 'vitest'
-import { mathSpanMatcher } from '@/lib/math-spans'
-import { normalizeMathMarkup } from '@/lib/latex-normalize'
-import { normalizeMarkdownForDisplay } from '@/lib/markdown-display'
-import { labelTokens } from '@/lib/presentation/label'
-import { normalizePresentationProse } from '@/lib/presentation/normalize'
+import { mathSpanMatcher } from '@/core/answer/math-spans'
+import { normalizeMathMarkup } from '@/core/answer/latex-normalize'
+import { normalizeMarkdownForDisplay } from '@/core/answer/markdown-display'
+import { labelTokens } from '@/core/answer/presentation/label'
+import { normalizePresentationProse } from '@/core/answer/presentation/normalize'
 import { expectLinearScaling } from './helpers/linear-scaling'
 
 describe('linear formula scanning', () => {

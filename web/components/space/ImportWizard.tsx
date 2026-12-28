@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Modal from "@/components/common/Modal";
-import Button from "@/components/ui/Button";
+import Button from "@/shared/ui/Button";
 import ScopePicker from "@/components/space/ScopePicker";
 import {
   importChatHistory,

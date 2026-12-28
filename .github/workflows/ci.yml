@@ -34,6 +34,7 @@ env:
   # npm also fetches the registry.npmjs.org addresses of a lockfile from this registry.
   npm_config_registry: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://registry.npmmirror.com' || 'https://registry.npmjs.org' }}
   PYTEST_WORKERS: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && '8' || '4' }}
+  PYTEST_RANDOM_SEED: ${{ github.run_id }}
 
 jobs:
   # context-scope, contract-change and plain-comments judge one change at a time, so they run for pull requests into
@@ -48,6 +49,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-py315t
       - run: pip install PyYAML pytest pytest-asyncio
+      - name: Test web determinism filtering and context inventory
+        run: python -m unittest discover -s tests/checks -p test_web_test_determinism.py
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_context_scope.py
       - run: python scripts/checks/context_scope.py
 
@@ -82,6 +85,38 @@ jobs:
       - run: python scripts/checks/plain_comments.py
       - run: python scripts/checks/plain_comments.py --all
 
+  # Baselines of known dead code may lose entries in a pull request, never gain them; the entry list names
+  # real callers and existing files.
+  dead-code:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      # vulture's version is the one pinned in the development dependencies.
+      - run: pip install pytest pytest-asyncio "$(grep -x 'vulture==.*' requirements/dev.txt)"
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_baselines.py
+      - run: python scripts/checks/baselines.py
+      - name: Entry list (code that no static import reaches)
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_entrypoints.py
+          python scripts/checks/entrypoints.py
+      - name: New backend functions, classes and methods that nothing but tests calls (vulture)
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_dead_symbols.py
+          python scripts/checks/dead_symbols.py
+      - name: New files that only forward to code elsewhere
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_forwarding_modules.py
+          python scripts/checks/forwarding_modules.py
+      - name: New scripts say who runs them or when they go
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_registered_scripts.py
+          python scripts/checks/registered_scripts.py
+
   # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -114,6 +149,8 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 20  # first 3.15t install compiles psutil
+    env:
+      PYTEST_ADDOPTS: -p randomly --randomly-seed=${{ github.run_id }} --randomly-dont-reset-seed
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-py315t
@@ -123,6 +160,9 @@ jobs:
       # Production pins (constraints.txt): newer FastAPI/Pydantic change the exported schema.
       # Retried: large downloads from the mirror intermittently fail with SSL BAD_RECORD_MAC; finished files stay cached.
       - run: for _ in 1 2 3; do pip install -r requirements/dev.txt -c deploy/prod/constraints.txt && exit 0; done; exit 1
+      - name: Record pytest order
+        run: |
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (workers: 0)" >> "$GITHUB_STEP_SUMMARY"
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_import_boundaries.py
       # AST scan of every source file: also covers namespace directories Grimp cannot see.
       - run: python -m pytest -q -p no:cacheprovider --noconftest tests/access/test_import_baseline.py
@@ -165,7 +205,7 @@ jobs:
         # code: anything that is not documentation (import-boundaries).
         # backend: everything except documentation, tutor/ and web/ sources (web/contracts and web/package.json
         #   are read by backend tests).
-        # web: web/ and the shared contracts, minus documentation.
+        # web: web/, the shared contracts and the entry list knip reads, minus documentation.
         # tutor: tutor/, the shared contracts and the package versions it shares with the backend, minus
         #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
         #   inventory at startup, so both count as code here.
@@ -176,24 +216,31 @@ jobs:
           bash .github/scripts/changed-paths.sh
           'code=.@@(\.md$|^docs/|^tutor/docs/)'
           'backend=.@@(\.md$|^docs/|^tutor/|^web/(?!contracts/|package\.json$))'
-          'web=^(web/|contracts/)@@(\.md$|^docs/)'
+          'web=^(web/|contracts/|scripts/checks/(entrypoints\.toml|web_test_determinism\.py)$|tests/checks/test_web_test_determinism\.py$)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
-          'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
+          'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
           'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
+  # backend covers scripts/; tutor covers the tutor service, which the backend filter leaves out.
   lint:
     needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.backend == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.tutor == 'true')
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-py315t
       - name: Ruff (config in pyproject.toml)
         run: |
           pip install ruff==0.17.3
-          ruff check deeptutor/
+          ruff check deeptutor tutor scripts
+      - name: New backend test waits, clocks and randomness
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: python scripts/checks/test_determinism.py
 
   backend:
     needs: changes
@@ -260,11 +307,20 @@ jobs:
             cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
             append_args=(--cov-append)
           fi
-          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
-          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (workers: $PYTEST_WORKERS; wall_clock: 0)" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${cov_args[@]}" -m "not wall_clock"
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
       - name: Skipped tests
         if: always()
         run: python scripts/checks/run_summary.py "Backend tests, part ${{ matrix.shard }}" "$RUNNER_TEMP"/backend*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-backend-${{ strategy.job-index }}-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save Python coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -310,8 +366,9 @@ jobs:
             cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
             append_args=(--cov-append)
           fi
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (workers: $PYTEST_WORKERS; wall_clock and frozen gates: 0)" >> "$GITHUB_STEP_SUMMARY"
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed -m "not wall_clock" tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${append_args[@]}" -m wall_clock tests
       - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
@@ -325,13 +382,21 @@ jobs:
           fi
           for gate in gates/*/; do
             echo "::group::$gate"
-            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" "${append_args[@]}" "$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed "${append_args[@]}" "$gate"
             echo "::endgroup::"
           done
       - name: Skipped tests
         if: always()
         working-directory: .
         run: python scripts/checks/run_summary.py "Tutor tests" "$RUNNER_TEMP"/tutor*.xml >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-tutor-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tutor*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save tutor coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -353,6 +418,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -362,6 +429,12 @@ jobs:
       # optional peer deps (highlight.js, lowlight) as missing.
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
+      - name: New web test waits, clocks and randomness
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: python3 ../scripts/checks/web_test_determinism.py
+      - name: Test web determinism rules
+        run: node --test scripts/test-determinism.test.mjs
       # eslint's cache is keyed by file content, so an older one is still useful.
       - name: Restore the eslint cache
         if: runner.environment == 'github-hosted'
@@ -377,20 +450,50 @@ jobs:
           npm run contracts:check
           npm run architecture:check
           npm run typecheck
+          node --test ../scripts/checks/comment_only_lines.test.mjs
           if [ "$DIFF_COVERAGE" = true ]; then export NODE_TEST_COVERAGE_FILE="$RUNNER_TEMP/web-node.lcov"; fi
           npm run test:node -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/node.xml"
           npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
           npm run i18n:check
+      # Files only tests import, unused and undeclared packages. Known ones are in .knip-suppressions.production.json.
+      - name: Unused files and dependencies (knip)
+        run: |
+          npm run knip || {
+            echo "::error::删掉 knip 报出的没人用的文件或依赖；只被测试引用的文件连同测试一起删。业务确实在用、只是静态引用查不到的，按 docs/rules/dead-code.md 登记入口并写明调用方。存量问题已经改掉时，运行 npx knip --production --include files,dependencies,unlisted,binaries --prune-suppressions 删掉对应的基线条目。"
+            exit 1
+          }
       - name: Skipped tests
         if: always()
         working-directory: .
         run: python3 scripts/checks/run_summary.py "Node tests" "$RUNNER_TEMP/node.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-web-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/node.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save web Node coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: diff-coverage-web-node
           path: ${{ runner.temp }}/web-node.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+      - name: Scan changed web comment-only lines
+        if: success() && env.DIFF_COVERAGE == 'true'
+        run: |
+          git diff --relative --name-only -z --diff-filter=ACMR HEAD^1 -- . > "$RUNNER_TEMP/changed-web"
+          node ../scripts/checks/comment_only_lines.mjs "$RUNNER_TEMP/comment-only-lines-web.json" --files-from "$RUNNER_TEMP/changed-web"
+      - name: Save web comment-only lines
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-comment-only-lines-web
+          path: ${{ runner.temp }}/comment-only-lines-web.json
           if-no-files-found: error
           overwrite: true
           retention-days: 3
@@ -420,18 +523,35 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
+          seed="${{ github.run_id }}"
+          {
+            echo "### Vitest order"
+            echo
+            echo "- shuffle seed: \`$seed\`"
+            echo "- shard: \`${SHARD}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           report=(--reporter=default --reporter=junit --outputFile="$RUNNER_TEMP/vitest.xml")
           if [ "$DIFF_COVERAGE" = true ]; then
             npm run test:unit -- --coverage --coverage.reporter=json \
-              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" "${report[@]}"
+              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" \
+              --sequence.shuffle --sequence.seed="$seed" "${report[@]}"
             cp "$RUNNER_TEMP/web-coverage/coverage-final.json" "$RUNNER_TEMP/web.${{ strategy.job-index }}.json"
           else
-            npm run test:unit -- --shard="$SHARD" "${report[@]}"
+            npm run test:unit -- --shard="$SHARD" \
+              --sequence.shuffle --sequence.seed="$seed" "${report[@]}"
           fi
       - name: Skipped tests
         if: always()
         working-directory: .
         run: python3 scripts/checks/run_summary.py "Unit tests (vitest), part ${{ matrix.shard }}" "$RUNNER_TEMP/vitest.xml" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-web-unit-${{ strategy.job-index }}-${{ strategy.job-total }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/vitest.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save web coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -452,6 +572,8 @@ jobs:
         working-directory: packages/chat-engine
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
@@ -459,18 +581,41 @@ jobs:
       - name: Tests and coverage
         env:
           COVERAGE_DIR: ${{ runner.temp }}
+          JUNIT_OUTPUT: ${{ runner.temp }}/chat-engine.xml
         run: |
           if [ "$DIFF_COVERAGE" = true ]; then
             npm run test:coverage
           else
-            npm test
+            npm run test:junit
           fi
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-chat-engine-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/chat-engine.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save chat-engine coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: diff-coverage-chat-engine
           path: ${{ runner.temp }}/chat-engine.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+      - name: Scan changed chat-engine comment-only lines
+        if: success() && env.DIFF_COVERAGE == 'true'
+        run: |
+          git diff --relative --name-only -z --diff-filter=ACMR HEAD^1 -- src > "$RUNNER_TEMP/changed-chat-engine"
+          node ../../scripts/checks/comment_only_lines.mjs "$RUNNER_TEMP/comment-only-lines-chat-engine.json" --files-from "$RUNNER_TEMP/changed-chat-engine"
+      - name: Save chat-engine comment-only lines
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-comment-only-lines-chat-engine
+          path: ${{ runner.temp }}/comment-only-lines-chat-engine.json
           if-no-files-found: error
           overwrite: true
           retention-days: 3
@@ -525,10 +670,12 @@ jobs:
       - name: Engine tests
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
-        run: >-
-          python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS"
-          -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml"
-          tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
+        run: |
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (engine workers: $PYTEST_WORKERS; Redis and bridge: 0)" >> "$GITHUB_STEP_SUMMARY"
+          python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS" \
+            -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed \
+            -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml" \
+            tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
       - name: Redis tests
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
@@ -537,6 +684,7 @@ jobs:
           NO_PROXY: localhost,127.0.0.1,testserver
         run: >-
           python -m pytest -q -rs -p no:cacheprovider
+          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed
           -p pytest_cov --cov=deeptutor --cov-report= --cov-append --junitxml="$RUNNER_TEMP/runtime-redis.xml"
           -m redis_integration tests/runtime/coordination
       - name: Search bridge tests
@@ -545,64 +693,28 @@ jobs:
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: localhost,127.0.0.1,testserver
         run: >-
-          python -m pytest -q -rs -p no:cacheprovider --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
+          python -m pytest -q -rs -p no:cacheprovider
+          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
           deploy/tm-searxng/bridge/tests/test_bridge.py
       - name: Skipped tests
         if: always()
         run: >-
           python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-engine.xml"
           "$RUNNER_TEMP/runtime-redis.xml" "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-runtime-integration-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runtime-*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save Python coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: diff-coverage-backend-runtime
           path: ${{ runner.temp }}/.coverage.backend.runtime
-          if-no-files-found: error
-          include-hidden-files: true
-          overwrite: true
-          retention-days: 3
-
-  # fastapi-guard has no release for Python 3.15, which the other jobs and the production image use.
-  security-guard:
-    needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-        with:
-          enable-cache: false
-      - name: Install dependencies
-        run: |
-          uv venv --python 3.13 "$RUNNER_TEMP/guard"
-          uv pip install --python "$RUNNER_TEMP/guard" -r requirements/dev.txt \
-            -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt \
-            -r requirements/modules/calendar.txt -r requirements/guard.txt
-          uv pip install --python "$RUNNER_TEMP/guard" --no-deps -e .
-      - name: Security guard tests
-        env:
-          COVERAGE_CORE: sysmon
-          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.guard
-          HTTP_PROXY: http://127.0.0.1:9
-          HTTPS_PROXY: http://127.0.0.1:9
-          NO_PROXY: localhost,127.0.0.1,testserver
-        run: >-
-          "$RUNNER_TEMP/guard/bin/python" -m pytest -q -rs -p no:cacheprovider
-          -p pytest_cov --cov=deeptutor --cov-report=
-          --junitxml="$RUNNER_TEMP/guard.xml" tests/api/test_security_guard.py
-      - name: Skipped tests
-        if: always()
-        run: >-
-          python3 scripts/checks/run_summary.py "Security guard tests" "$RUNNER_TEMP/guard.xml"
-          --require-all >> "$GITHUB_STEP_SUMMARY"
-      - name: Save Python coverage
-        if: success() && env.DIFF_COVERAGE == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: diff-coverage-backend-guard
-          path: ${{ runner.temp }}/.coverage.backend.guard
           if-no-files-found: error
           include-hidden-files: true
           overwrite: true
@@ -616,6 +728,8 @@ jobs:
     # The Playwright version in web/package.json has no browsers for ubuntu-latest (26.04).
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 20
+    env:
+      PYTEST_ADDOPTS: -p randomly --randomly-seed=${{ github.run_id }} --randomly-dont-reset-seed
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-py315t
@@ -648,10 +762,20 @@ jobs:
       - name: Browser tests
         env:
           TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
-        run: bash .github/scripts/browser-tests.sh "$RUNNER_TEMP/browser"
+        run: |
+          echo "Pytest subprocess random seed: $PYTEST_RANDOM_SEED (workers: 0; browser tests use Playwright)" >> "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/browser-tests.sh "$RUNNER_TEMP/browser"
       - name: What did not run, and what needed a retry
         if: always()
         run: python scripts/checks/run_summary.py "Browser tests" "$RUNNER_TEMP/browser/results.json" --browser-tests web/tests >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-browser-0-1-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/browser/results.json
+          if-no-files-found: warn
+          retention-days: 14
       # Sessions and the password are taken out by tests/e2e/clean_artifacts.py. The program logs stay here.
       - name: Screenshots and traces of failures
         if: always()
@@ -663,7 +787,7 @@ jobs:
           retention-days: 7
 
   diff-coverage:
-    needs: [changes, backend, tutor-tests, web, web-unit, chat-engine, runtime-integration, security-guard]
+    needs: [changes, backend, tutor-tests, web, web-unit, chat-engine, runtime-integration]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
@@ -681,9 +805,7 @@ jobs:
       needs.chat-engine.result != 'failure' &&
       needs.chat-engine.result != 'cancelled' &&
       needs.runtime-integration.result != 'failure' &&
-      needs.runtime-integration.result != 'cancelled' &&
-      needs.security-guard.result != 'failure' &&
-      needs.security-guard.result != 'cancelled'
+      needs.runtime-integration.result != 'cancelled'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -715,6 +837,7 @@ jobs:
       - context-scope
       - contract-change
       - plain-comments
+      - dead-code
       - docs-site
       - import-boundaries
       - changes
@@ -725,7 +848,6 @@ jobs:
       - web-unit
       - chat-engine
       - runtime-integration
-      - security-guard
       - browser
       - diff-coverage
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)

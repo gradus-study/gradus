@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,10 +16,11 @@ from deeptutor.access.account import resolve_user
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.multi_user import paths
 from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
-from deeptutor.services.parsing.types import ParsedDocument
 from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
+from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
+from deeptutor.services.rag.visual_assets import VisualAssetStore
+from tests._support.visuals import visual_block
 from tests.casdoor_fake import load_grant, save_grant
 
 
@@ -72,13 +74,27 @@ class Library:
         with TemporaryDirectory() as cut:
             image = Path(cut) / "figure.png"
             image.write_bytes(png)
-            parsed = ParsedDocument(
-                markdown="",
-                blocks=[{"type": "image", "img_path": str(image), **block}],
-                asset_dir=Path(cut),
-                engine="mineru",
+            caption = block.get("caption") or block.get("image_caption") or []
+            if isinstance(caption, list):
+                caption = " ".join(str(value) for value in caption)
+            bbox = block.get("bbox")
+            figure = TmVisualAssetCandidateFactory().candidate(
+                visual_block(
+                    self.raw / key,
+                    image,
+                    kind=str(block.get("type") or "image"),
+                    page_index=int(block.get("page_idx") or 0),
+                    caption=str(caption),
+                    page_context=str(block.get("notes") or ""),
+                    bbox=tuple(float(value) for value in bbox) if bbox else None,
+                    table_html=str(block.get("table_body") or block.get("table_html") or ""),
+                    source_hash=sha256((self.raw / key).read_bytes()).hexdigest(),
+                    parser_engine="mineru",
+                    parser_signature="library-fixture",
+                ),
+                kb_dir=self.folder,
             )
-            [figure] = collect_visual_assets(parsed, self.raw / key, self.folder)
+            assert figure is not None
             VisualAssetStore(self.folder).publish([figure])
         return figure.record["asset_id"]
 

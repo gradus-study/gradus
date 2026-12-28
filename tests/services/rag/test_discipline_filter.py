@@ -39,12 +39,8 @@ from deeptutor.services.rag.pipelines.library_search.final_sources import (
     order_with_windows,
     select_layered,
 )
-from deeptutor.services.rag.pipelines.library_search.gate import (
-    rank_scored_candidates,
-)
 from deeptutor.services.rag.pipelines.library_search.lanes import LaneProposal, LaneQueryWriter
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
-from deeptutor.services.rag.pipelines.library_search.type_index import select_type_fit_pool
 from deeptutor.services.rag.pipelines.library_search.unified_pool import (
     phase_normalized,
 )
@@ -428,19 +424,6 @@ def test_backfill_is_dropped_with_a_status_when_the_search_budget_is_gone():
 # --------------------------------------------- layers in every ordering point (unchanged rules)
 
 
-def test_final_ranking_orders_by_layer_before_jev():
-    rows = [
-        {"_key": "bf", "jev_score": 2.9, "backfill": True, "bm25_score": 5.0},
-        {"_key": "in", "jev_score": 1.2, "bm25_score": 1.0},
-        {"_key": "in2", "jev_score": None, "bm25_score": 1.0},
-    ]
-    assert [r["_key"] for r in rank_scored_candidates(rows, required_types=())] == [
-        "in",
-        "in2",
-        "bf",
-    ]
-
-
 def test_a_window_from_a_backfill_seed_leads_only_the_backfill_layer():
     rows = [
         {"_key": "bf-w", "window_of": ["x"], "backfill": True, "chunk_id": "w1", "content": "w"},
@@ -466,21 +449,6 @@ def test_selection_fills_from_backfill_only_after_the_quota_pick():
     assert [r["_key"] for r in select_layered(rows, 3, lambda rs: rs[:2])] == ["i1", "i2", "b1"]
     assert [r["_key"] for r in select_layered(rows[:2], 3, lambda rs: rs[:1])] == ["i1"]
     assert [r["_key"] for r in select_layered(rows, 1, lambda rs: rs[:1])] == ["i1"]
-
-
-def test_type_fit_selection_is_layered_and_truncates_by_layer():
-    rows = [
-        {"chunk_id": "b1", "backfill": True},
-        {"chunk_id": "i1"},
-        {"chunk_id": "i2"},
-        {"chunk_id": "b2", "backfill": True},
-    ]
-    labels = {"b1": ["定理陈述"], "b2": ["定理陈述"], "i1": [], "i2": []}
-    picked = select_type_fit_pool(rows, labels_of=labels, required_types=["定理陈述"], limit=3)
-    assert [r["chunk_id"] for r in picked] == ["i1", "i2", "b1"]
-    assert [
-        r["chunk_id"] for r in select_type_fit_pool(rows, labels_of={}, required_types=[], limit=2)
-    ] == ["i1", "i2"]
 
 
 def test_content_for_the_answer_writer_marks_backfill_sources():
@@ -686,7 +654,6 @@ def test_auto_mode_follows_the_textbook_purpose_and_caches_kb_config(tmp_path, m
     for _ in range(3):
         assert kb_purpose(base, "books") == "textbook"
     assert reads == []
-    time.sleep(0.01)
     config_path.write_text(json.dumps({"knowledge_bases": {"books": {"purpose": "manual"}}}))
     assert kb_purpose(base, "books") == "manual" and len(reads) == 1
 

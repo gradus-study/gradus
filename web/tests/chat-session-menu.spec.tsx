@@ -14,7 +14,6 @@ const api = vi.hoisted(() => ({
   deleteSession: vi.fn(),
 }));
 vi.mock("@/lib/session-api", () => api);
-vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 
 afterEach(() => {
   cleanup();
