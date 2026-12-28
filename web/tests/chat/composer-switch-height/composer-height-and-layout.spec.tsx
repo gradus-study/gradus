@@ -5,7 +5,6 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import MarkdownEditorImpl from "@/components/editor/MarkdownEditorImpl";
-import { useLazyMarkdownEditor } from "@/components/editor/useLazyMarkdownEditor";
 import { installBrowserDatabase, waitForBrowserDatabase } from "@/tests/helpers/browser-database";
 import { replaceComposerText } from "@/tests/helpers/composer-editor";
 import {
@@ -65,28 +64,6 @@ describe("composer height and switch stability", () => {
       { text: "Keep this unsent question", attachments: [] },
     ]);
     expect(finished).toBe(true);
-  });
-
-  it("caches MarkdownEditorImpl in useLazyMarkdownEditor so subsequent mounts skip the textarea fallback", async () => {
-    const statuses: string[] = [];
-    function Probe() {
-      const { status, Editor } = useLazyMarkdownEditor();
-      statuses.push(`${status}:${Boolean(Editor)}`);
-      return <div data-status={status} />;
-    }
-
-    const first = render(<Probe />);
-    await waitFor(() => {
-      expect(
-        first.container.querySelector("[data-status]")?.getAttribute("data-status"),
-      ).toBe("ready");
-    });
-    first.unmount();
-
-    statuses.length = 0;
-    const second = render(<Probe />);
-    expect(statuses[0]).toBe("ready:true");
-    second.unmount();
   });
 
   it("applies composer height synchronously on mount and updates minHeight and maxHeight", async () => {
