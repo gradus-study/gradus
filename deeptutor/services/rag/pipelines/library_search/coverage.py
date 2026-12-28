@@ -14,10 +14,7 @@ from deeptutor.knowledge.library_work import is_worked_on
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.rag.doc_weights import kb_config_entry
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
-)
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.library_search_readers import read_documents
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
 
@@ -82,14 +79,8 @@ def _cov(
 
 
 def _fulltext_index_storage(kb_dir: Path) -> Path | None:
-    """Return a stable backend cache location for the service-owned inventory."""
-    entry = latest_ready_provider_version(
-        kb_dir, "library_search"
-    ) or latest_published_fulltext_index_version(kb_dir)
-    if entry is None:
-        return kb_dir / ".library_search_service"
-    storage_dir = Path(str(entry.get("storage_path") or ""))
-    return storage_dir
+    """Return the backend cache location used by catalog and coverage reports."""
+    return kb_dir / ".library_search_service"
 
 
 def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
@@ -109,15 +100,17 @@ def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
     return supported, unsupported
 
 
-def _indexed_documents(storage_dir: Path) -> set[str]:
-    kb_dir = storage_dir.parent
+def _indexed_documents(kb_dir: Path) -> set[str]:
     registry = document_registry(kb_dir / "metadata.json")
     paths = {
         str(entry["path"]): document_id
         for document_id, entry in registry.items()
         if isinstance(entry.get("path"), str)
     }
-    indexed_ids = set(read_documents(kb_dir))
+    try:
+        indexed_ids = set(read_documents(kb_dir))
+    except LibrarySearchServiceError:
+        return set()
     return {path for path, document_id in paths.items() if document_id in indexed_ids}
 
 
@@ -129,13 +122,14 @@ def indexed_and_unread_documents(
     Unlike :func:`audit_kb_coverage`, one missing file does not rule out the others. Files that
     are only in the index were deleted and are not named.
     """
+    del storage_dir
     raw_dir = kb_dir / "raw"
     if not raw_dir.is_dir():
         return [], 0, 0
     supported, unsupported = _source_inventory(raw_dir)
-    if not supported or storage_dir is None:
+    if not supported:
         return [], len(supported), len(unsupported)
-    present = _indexed_documents(storage_dir) & set(supported)
+    present = _indexed_documents(kb_dir) & set(supported)
     return sorted(present), len(supported) - len(present), len(unsupported)
 
 
@@ -153,17 +147,12 @@ def failed_documents(kb_dir: Path) -> set[str]:
     entry = kb_config_entry(kb_dir.parent, kb_dir.name)
     if entry.get("rag_provider") != "library_search" or is_worked_on(kb_dir, entry):
         return set()
-    storage_dir = _fulltext_index_storage(kb_dir)
-    if storage_dir is None and entry.get("status") != "error":
-        return set()
     supported, _ = _source_inventory(kb_dir / "raw")
     try:
-        indexed = _indexed_documents(storage_dir) if storage_dir else set()
+        indexed = _indexed_documents(kb_dir)
     except (OSError, ValueError, RuntimeError):
         return set()
     failed = set(supported) - indexed - textless_files(kb_dir)
-    if storage_dir is None:
-        return failed & _unread_by_last_run(kb_dir)
     if entry.get("status") == "error":
         # Those may be fine: only the index could not be written.
         return failed.difference(unfinished_files(kb_dir))
@@ -214,8 +203,7 @@ def unread_note(result: Mapping[str, Any]) -> str:
 
 def indexed_documents(kb_dir: Path) -> set[str]:
     """The files that the published index holds."""
-    storage_dir = _fulltext_index_storage(kb_dir)
-    return _indexed_documents(storage_dir) if storage_dir else set()
+    return _indexed_documents(kb_dir)
 
 
 def audit_kb_coverage(
@@ -251,23 +239,12 @@ def audit_kb_coverage(
             detail=f"The raw/ directory could not be audited: {type(exc).__name__}",
         )
 
-    audited_storage = (
-        Path(storage_dir) if storage_dir is not None else _fulltext_index_storage(root)
-    )
+    audited_storage = _fulltext_index_storage(root)
     if prepared_document_keys is not None:
         index_keys = {str(key) for key in prepared_document_keys}
-    elif audited_storage is None:
-        return _cov(
-            "missing_index",
-            storage_dir=None,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail="No ready fulltext_index SQLite index was found for this knowledge base.",
-        )
     else:
         try:
-            index_keys = _indexed_documents(audited_storage)
+            index_keys = _indexed_documents(root)
         except (OSError, ValueError, RuntimeError) as exc:
             return _cov(
                 "schema_mismatch",

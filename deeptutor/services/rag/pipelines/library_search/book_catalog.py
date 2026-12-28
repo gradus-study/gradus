@@ -436,22 +436,29 @@ class TreeCatalogBuilder:
         base = Path(resource.base_dir)
         kb_root = base.parent if base.name == resource.name else base
         kb_dir = resolve_kb_dir(kb_root, resource.name)
+        del immutable
+        return kb_root, kb_dir / ".library_search_service", kb_root.parent / "parse_cache"
+
+    @classmethod
+    def _parse_storage_dir(cls, kb_dir: Path, *, immutable: bool = False) -> Path:
+        """Locate backend parse artefacts left beside a legacy index version.
+
+        Passage inventory and catalog caches belong to the service/cache path.
+        Parser identity and source page maps are backend parse artefacts, so
+        they remain read from the version directory that produced them.
+        """
         version = (
             latest_ready_provider_version(kb_dir, "library_search", immutable=True)
             if immutable
             else latest_ready_provider_version(kb_dir, "library_search")
+        ) or (
+            latest_published_fulltext_index_version(kb_dir, immutable=True)
+            if immutable
+            else latest_published_fulltext_index_version(kb_dir)
         )
-        if version is None:
-            version = (
-                latest_published_fulltext_index_version(kb_dir, immutable=True)
-                if immutable
-                else latest_published_fulltext_index_version(kb_dir)
-            )
-        if version is None:
-            storage_dir = kb_dir / ".library_search_service"
-        else:
-            storage_dir = Path(str(version.get("storage_path") or ""))
-        return kb_root, storage_dir, kb_root.parent / "parse_cache"
+        if version is not None and version.get("storage_path"):
+            return Path(str(version["storage_path"]))
+        return kb_dir / ".library_search_service"
 
     @classmethod
     def _kb_dir(cls, resource: Any) -> Path | None:
@@ -2831,7 +2838,9 @@ class TreeCatalogBuilder:
         row = cls._document_row(storage.database_path(storage_dir), document_key)
         if row is None:
             return None
-        record = storage.read_parse_signatures(storage_dir).get(str(document_key)) or {}
+        record = storage.read_parse_signatures(
+            cls._parse_storage_dir(Path(_kb_root))
+        ).get(str(document_key)) or {}
         parser_signature = ""
         engine = None
         if record.get("source_digest") == row["source_digest"]:
@@ -3823,7 +3832,9 @@ class TreeCatalogBuilder:
         _kb_root, storage_dir, cache_root = cls._paths(resource)
         database = storage.database_path(storage_dir)
         raw_documents, chunks = cls._chunk_catalog(database)
-        parse_records = storage.read_parse_signatures(storage_dir)
+        parse_records = storage.read_parse_signatures(
+            cls._parse_storage_dir(_kb_root)
+        )
         cls._attach_parse_signatures(raw_documents, parse_records)
         raw_documents = cls._current_documents(raw_documents, parse_records)
         signatures = {
@@ -3971,7 +3982,8 @@ class TreeCatalogBuilder:
         try:
             paths = cls._paths(resource, immutable=True) if immutable else cls._paths(resource)
             _kb_root, storage_dir, _cache_root = paths
-            payload = json.loads((storage_dir / CATALOG_FILENAME).read_text(encoding="utf-8"))
+            parse_storage = cls._parse_storage_dir(_kb_root, immutable=immutable)
+            payload = json.loads((parse_storage / CATALOG_FILENAME).read_text(encoding="utf-8"))
         except (OSError, TypeError, ValueError):
             return None
         pages = payload.get("pages") if isinstance(payload, Mapping) else None
@@ -4020,7 +4032,9 @@ class TreeCatalogBuilder:
             if immutable
             else cls._chunk_catalog(database)
         )
-        parse_records = storage.read_parse_signatures(storage_dir)
+        parse_records = storage.read_parse_signatures(
+            cls._parse_storage_dir(_kb_root, immutable=immutable)
+        )
         cls._attach_parse_signatures(raw_documents, parse_records)
         document = next(
             (
@@ -4086,6 +4100,9 @@ class TreeCatalogBuilder:
         result is flagged ``truncated``.
         """
         documents, storage_dir, database = cls.build(resource)
+        kb_root = cls._kb_dir(resource)
+        if kb_root is None:
+            return None
         document = next(
             (item for item in documents if item.document_key == document_key),
             None,
@@ -4095,7 +4112,9 @@ class TreeCatalogBuilder:
             # of the library for a document that is not indexed.
             return None
         raw_documents, chunks = cls._chunk_catalog(database)
-        parse_records = storage.read_parse_signatures(storage_dir)
+        parse_records = storage.read_parse_signatures(
+            cls._parse_storage_dir(kb_root)
+        )
         cls._attach_parse_signatures(raw_documents, parse_records)
         current = {
             str(item["document_key"]): str(item["source_digest"])
