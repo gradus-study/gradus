@@ -14,10 +14,11 @@ Interface assumptions beyond the course identity harness (A1-A12):
 from __future__ import annotations
 
 import asyncio
-import time
+from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.learning import course_repository
 from tests.acceptance.course_identity.harness import CourseEnv
 
 pytestmark = pytest.mark.asyncio
@@ -73,17 +74,16 @@ async def test_v11_field_appears_in_list_lookup_and_patch(course_env: CourseEnv)
     assert_has_outline_field(patched.json()["course"])
 
 
-async def test_v11_first_call_sets_current_time(course_env: CourseEnv):
+async def test_v11_first_call_sets_current_time(course_env: CourseEnv, monkeypatch: pytest.MonkeyPatch):
     course = await course_env.create_course("线性代数")
-    before = time.time()  # noqa: TID251 -- this verifies the production timestamp is current.
+    expected_time = 1_800_000_000.25
+    monkeypatch.setattr(course_repository, "time", SimpleNamespace(time=lambda: expected_time))
     response = await course_env.api.post(f"/api/courses/{course['course_id']}/outline-prompted")
-    after = time.time()  # noqa: TID251 -- this verifies the production timestamp is current.
     assert response.status_code == 200, response.text
     body = response.json()
     assert "course" in body, body
     value = body["course"]["outline_prompted_at"]
-    assert isinstance(value, (int, float)) and not isinstance(value, bool), value
-    assert before - 5 <= value <= after + 5, (value, before, after)
+    assert value == expected_time
 
 
 async def test_v11_second_call_is_idempotent(course_env: CourseEnv):

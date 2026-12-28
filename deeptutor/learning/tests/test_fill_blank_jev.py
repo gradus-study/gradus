@@ -370,6 +370,7 @@ def test_bind_marks_unconfigured_blank_unavailable_and_keeps_going(service):
     assert question.grading_profile == {"version": 1, "status": "unavailable"}
 
 
+@pytest.mark.wall_clock
 def test_queue_does_not_block_other_slots_while_one_is_slow():
     start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker timeout budget.
     assert fb.decide(["3"], "4").verdict == "incorrect"
@@ -466,6 +467,7 @@ def test_long_and_blank_answers_are_not_sent():
     assert out["q1"] is not None and len(sent) == 1
 
 
+@pytest.mark.wall_clock
 def test_slow_client_is_cut_off_per_request(monkeypatch):
     monkeypatch.setattr(jev, "CALL_TIMEOUT_S", 0.2)
 
@@ -481,6 +483,7 @@ def test_slow_client_is_cut_off_per_request(monkeypatch):
     assert time.monotonic() - start < 2  # noqa: TID251 -- this test verifies the real request deadline.
 
 
+@pytest.mark.wall_clock
 def test_whole_call_has_one_deadline(monkeypatch):
     monkeypatch.setattr(jev, "CALL_TIMEOUT_S", 30.0)
     monkeypatch.setattr(jev, "OVERALL_TIMEOUT_S", 0.3)
@@ -533,6 +536,7 @@ def test_global_jev_limit(monkeypatch):
     assert 0 < peak <= jev.JEV_GLOBAL_CONCURRENCY
 
 
+@pytest.mark.wall_clock
 def test_worker_write_has_a_deadline():
     """A frozen worker with a task bigger than the pipe buffer must not block the caller."""
     import os

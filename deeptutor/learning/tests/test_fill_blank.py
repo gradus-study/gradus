@@ -57,6 +57,7 @@ def test_item_fallback_reason_hides_not_fill_blank():
     assert sa.item_fallback_reason("timeout") == "timeout"
 
 
+@pytest.mark.wall_clock
 def test_batch_path_runs_concurrently_and_off_the_loop():
     slow = "(x+y+z+1)^60*(x+y+z+2)^60*(x+y+z+3)^60"
     slow_answer = "(x+y+z+1)^60*(x+y+z+2)^60*(x+y+z+4)^60"
@@ -190,6 +191,7 @@ def test_high_fd_numbers_work():
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
+@pytest.mark.wall_clock
 def test_queue_wait_is_bounded_and_reports_busy(monkeypatch):
     monkeypatch.setattr(fb, "POOL_SIZE", 1)
     monkeypatch.setattr(fb, "QUEUE_WAIT_S", 0.3)
