@@ -265,6 +265,89 @@ def test_delete_refuses_a_slash_name_with_parent_components() -> None:
     assert "missing/../outside" in manager._load_config()["knowledge_bases"]
 
 
+def test_delete_unregistered_slash_name_preserves_the_existing_library() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    manager.set_default("Algebra")
+    material = manager.base_dir / "Algebra" / "notes.txt"
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "missing/child"})
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Knowledge base not found"
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
+
+
+@pytest.mark.parametrize("invalid_context", ["different_manager", "missing_registration"])
+def test_slash_deletion_context_refuses_a_library_outside_the_current_catalog(
+    tmp_path: Path, invalid_context: str
+) -> None:
+    from deeptutor.access.library import deleting_registered_slash_library
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(
+        manager,
+        "Algebra/notes",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+    material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
+    material.parent.mkdir(parents=True)
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+    candidate = (
+        KnowledgeBaseManager(base_dir=str(tmp_path / "other-libraries"))
+        if invalid_context == "different_manager"
+        else manager
+    )
+    name = "Algebra/notes" if invalid_context == "different_manager" else "missing/notes"
+
+    with pytest.raises(PermissionError, match="^library is outside the current account$"):
+        with deleting_registered_slash_library(candidate, name):
+            pytest.fail("An invalid deletion context must not allow deletion")
+
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
+
+
+def test_delete_slash_library_refuses_an_unavailable_account_directory(monkeypatch) -> None:
+    from deeptutor.multi_user import paths
+
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(
+        manager,
+        "Algebra/notes",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+    material = manager.base_dir / "Algebra" / "notes" / "keep.txt"
+    material.parent.mkdir(parents=True)
+    material.write_text("synthetic notes", encoding="utf-8")
+    catalog_before = manager.config_file.read_bytes()
+    paths.USERS_ROOT.mkdir(parents=True, exist_ok=True)
+    original_iterdir = Path.iterdir
+
+    def unavailable_accounts(path):
+        if path == paths.USERS_ROOT:
+            raise PermissionError("synthetic accounts unavailable")
+        return original_iterdir(path)
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "iterdir", unavailable_accounts)
+            response = client.post(
+                "/api/knowledge-bases/delete", json={"name": "Algebra/notes"}
+            )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Library cannot be safely deleted right now"
+    assert manager.config_file.read_bytes() == catalog_before
+    assert material.read_text(encoding="utf-8") == "synthetic notes"
+
+
 def test_delete_reports_a_missing_knowledge_base_as_404(monkeypatch, tmp_path: Path) -> None:
     """The catch-all used to swallow the 404 and answer 500 with it inside."""
     knowledge_router_module.current_kb_manager()
