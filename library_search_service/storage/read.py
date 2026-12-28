@@ -124,11 +124,68 @@ def _owned_store(
     return None
 
 
+def _document_inventory(store: LibraryStore) -> list[dict[str, Any]]:
+    rows = store.connection.execute(
+        """SELECT p.document_key, c.source_digest, count(*) AS passage_count
+           FROM library_passages AS p
+           JOIN chunks AS c ON c.id=p.internal_chunk_id
+           GROUP BY p.document_key, c.source_digest
+           ORDER BY p.document_key, c.source_digest"""
+    ).fetchall()
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["document_key"]), []).append(
+            {
+                "source_digest": str(row["source_digest"]),
+                "passage_count": int(row["passage_count"]),
+            }
+        )
+    return [
+        {"document_key": document_key, "versions": versions}
+        for document_key, versions in grouped.items()
+    ]
+
+
 def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
     """Execute one validated read request, enforcing label ownership."""
     item = request.root
     if item.kind == "documents":
-        raise ReadFailure("bad_request", "The documents read kind is not served yet.")
+        labels = [item.library_id] if item.library_id is not None else registry.labels()
+        inventories: list[dict[str, Any]] = []
+        for label in labels:
+            try:
+                store = registry.open(label, create=False, read_only=True)
+            except FileNotFoundError as exc:
+                raise ReadFailure(
+                    "library_not_found", "The requested library does not exist."
+                ) from exc
+            try:
+                inventories.extend(_document_inventory(store))
+            finally:
+                store.close()
+        inventories.sort(key=lambda value: str(value["document_key"]))
+        if item.after_document_key is not None:
+            inventories = [
+                value
+                for value in inventories
+                if str(value["document_key"]) > item.after_document_key
+            ]
+        page = inventories[: item.limit]
+        truncated = len(inventories) > item.limit
+        next_document_key = str(page[-1]["document_key"]) if truncated and page else None
+        return ReadResponse(
+            passages=[],
+            visual_blocks=[],
+            document_keys=[str(value["document_key"]) for value in page],
+            documents=page,
+            full_text=None,
+            source_digest=None,
+            missing_chunk_ids=[],
+            next_start_ordinal=None,
+            next_document_key=next_document_key,
+            next_offset=None,
+            truncated=truncated,
+        )
     if isinstance(item, PassagesRead) and item.library_id is None:
         found: dict[str, ReadPassage] = {}
         missing: list[str] = []

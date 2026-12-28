@@ -435,11 +435,25 @@ async def test_document_text_reads_one_selected_source_version(
     assert response.json()["full_text"] == "new text"
 
 
-async def test_read_auth_ownership_and_documents_hold(
+async def test_read_auth_ownership_and_documents_inventory(
     client: httpx.AsyncClient, tmp_path: Path
 ) -> None:
     registry = LibraryRegistry(tmp_path)
     store = registry.open("owner")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        for index, (digest, text) in enumerate(
+            (("version-a", "first"), ("version-a", "second"), ("version-b", "replacement")), 1
+        ):
+            connection.execute(
+                "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+                "VALUES (?, 'doc-a', ?, 'synthetic', 'page', ?)",
+                (index, digest, text),
+            )
+            connection.execute(
+                "INSERT INTO library_passages VALUES (?, ?, 'doc-a', ?, ?, 0)",
+                (f"chunk-{index}", index, index, content_fingerprint(text)),
+            )
     store.close()
     payload = {
         "kind": "document_text",
@@ -457,16 +471,89 @@ async def test_read_auth_ownership_and_documents_hold(
     )
     assert wrong_owner.status_code == 404
     assert wrong_owner.json()["error"]["code"] == "document_not_found"
-    held = await client.post(
+    inventory = await client.post(
         "/internal/lib/read",
         json={"kind": "documents", "library_id": "owner", "limit": 10},
         headers={"Authorization": "Bearer synthetic-service-token"},
     )
-    assert held.status_code == 400
-    assert held.json()["error"] == {
-        "code": "bad_request",
-        "message": "The documents read kind is not served yet.",
-    }
+    assert inventory.status_code == 200
+    assert inventory.json()["document_keys"] == ["doc-a"]
+    assert inventory.json()["documents"] == [
+        {
+            "document_key": "doc-a",
+            "versions": [
+                {"source_digest": "version-a", "passage_count": 2},
+                {"source_digest": "version-b", "passage_count": 1},
+            ],
+        }
+    ]
+
+
+async def test_documents_read_empty_and_missing_labels(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+    empty_store = LibraryRegistry(tmp_path).open("empty")
+    empty_store.close()
+
+    empty = await client.post(
+        "/internal/lib/read",
+        json={"kind": "documents", "library_id": "empty", "limit": 10},
+        headers=headers,
+    )
+    assert empty.status_code == 200
+    assert empty.json()["documents"] == []
+    assert empty.json()["document_keys"] == []
+
+    missing = await client.post(
+        "/internal/lib/read",
+        json={"kind": "documents", "library_id": "missing", "limit": 10},
+        headers=headers,
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "library_not_found"
+
+
+async def test_documents_read_by_key_without_label_and_wrong_label_ownership(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("actual")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 0)")
+        connection.execute(
+            "INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind, content) "
+            "VALUES (1, 'doc-a', 'version-a', 'synthetic', 'page', 'text')"
+        )
+        connection.execute(
+            "INSERT INTO library_passages VALUES ('chunk-a', 1, 'doc-a', 1, ?, 0)",
+            (content_fingerprint("text"),),
+        )
+    store.close()
+    headers = {"Authorization": "Bearer synthetic-service-token"}
+
+    unlabelled = await client.post(
+        "/internal/lib/read",
+        json={"kind": "documents", "limit": 10},
+        headers=headers,
+    )
+    assert unlabelled.status_code == 200
+    assert unlabelled.json()["document_keys"] == ["doc-a"]
+
+    wrong_label_store = registry.open("wrong")
+    wrong_label_store.close()
+    wrong_label = await client.post(
+        "/internal/lib/read",
+        json={
+            "kind": "document_passages",
+            "library_id": "wrong",
+            "document_key": "doc-a",
+            "limit": 10,
+        },
+        headers=headers,
+    )
+    assert wrong_label.status_code == 404
+    assert wrong_label.json()["error"]["code"] == "document_not_found"
 
 
 async def test_label_mismatch_for_existing_passage_is_not_disclosed(
