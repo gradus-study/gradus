@@ -136,13 +136,6 @@ class NotationEntry:
                 return value
         return self.latex_global
 
-    def scope_of(self, latex: str) -> str:
-        """Scope recorded for one variant writing, or "" when it is not a variant."""
-        for variant in self.variants:
-            if variant.latex == latex:
-                return variant.scope
-        return ""
-
     def variant_latex(self) -> Tuple[str, ...]:
         return tuple(variant.latex for variant in self.variants)
 
@@ -249,9 +242,6 @@ class NotationTable:
             return self._by_id[entry_id]
         except KeyError as exc:
             raise NotationSchemaError(f"unknown notation entry: {entry_id}") from exc
-
-    def ids_for(self, discipline: str, context: str = "") -> Tuple[str, ...]:
-        return tuple(entry.id for entry in NotationSelector(self).select(discipline, context))
 
     def latex_for(self, entry_id: str, discipline: str, area: str = "") -> str:
         entry = self.entry(entry_id)
@@ -534,11 +524,6 @@ class NotationSelector:
         low = str(context).lower()
         return tuple(focus for focus in self.focuses(disc)
                      if any(word in low for word in self.FOCUS_KEYWORDS[focus]))
-
-    def areas_for(self, discipline: str, context: str = "") -> Tuple[str, ...]:
-        selected = {entry.area for entry in self.select(discipline, context)}
-        return tuple(area for area in NotationTable.AREA_ORDER if area in selected)
-
 
 class NotationConvention:
     """Runtime facade: resolve the data file, load the table, render the writer section."""
