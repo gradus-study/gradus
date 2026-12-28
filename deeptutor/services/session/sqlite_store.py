@@ -2222,21 +2222,24 @@ class SQLiteSessionStore:
             limit,
         )
 
-    def _update_session_title_sync(self, session_id: str, title: str) -> bool:
+    def _update_session_title_sync(
+        self, session_id: str, title: str, only_if_unnamed: bool = False
+    ) -> bool:
+        # A generated title must not replace a name the student gave while it was being written.
+        unnamed = " AND (title IS NULL OR TRIM(title) IN ('', 'New conversation'))"
         with self._connect() as conn:
             cur = conn.execute(
-                """
-                UPDATE sessions
-                SET title = ?, updated_at = ?
-                WHERE id = ?
-                """,
+                "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?"
+                + (unnamed if only_if_unnamed else ""),
                 ((title.strip() or "New conversation")[:100], time.time(), session_id),
             )
             conn.commit()
         return cur.rowcount > 0
 
-    async def update_session_title(self, session_id: str, title: str) -> bool:
-        return await self._run(self._update_session_title_sync, session_id, title)
+    async def update_session_title(
+        self, session_id: str, title: str, *, only_if_unnamed: bool = False
+    ) -> bool:
+        return await self._run(self._update_session_title_sync, session_id, title, only_if_unnamed)
 
     def _delete_session_sync(self, session_id: str, operation: str = "delete") -> bool:
         return self.deletions.delete_session(session_id, operation=operation)
