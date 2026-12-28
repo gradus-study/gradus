@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import { checkAccount } from "../../core/account/account";
+import { ApiError } from "../../core/http/errors";
 import { listConversations } from "../../core/conversations/list";
 import { standInBrowser } from "./stand-ins";
 
@@ -50,7 +51,8 @@ test("goes to the sign-in page, and back to this one afterwards", async () => {
 test("a server that cannot be asked says nothing about the account", async () => {
   answer({ detail: "no" }, 500);
   const location = openAt("/talk");
-  await assert.rejects(checkAccount());
+  await assert.rejects(checkAccount(), (error: unknown) =>
+    error instanceof ApiError && error.status === 500 && error.message === "no");
   assert.equal(location.href, "http://localhost/talk");
 });
 

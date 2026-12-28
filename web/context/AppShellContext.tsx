@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { usePathname } from "next/navigation";
 import { apiFetch, apiUrl } from "@/core/http/client";
 import {
   getStoredTheme,
@@ -95,6 +96,7 @@ interface AppShellContextValue {
 export const AppShellContext = createContext<AppShellContextValue | null>(null);
 
 export function AppShellProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [theme, setThemeState] = useState<Theme>(() => {
     return getStoredTheme() ?? getSystemTheme();
   });
@@ -327,7 +329,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
     // ThemeScript paints before hydration. This starts the live
     // prefers-color-scheme listener when the choice is system or unset.
     setThemeState(initializeTheme());
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     return subscribeToThemeChanges((nextTheme) => {

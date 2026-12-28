@@ -103,14 +103,13 @@ def _patch_runtime(
     )
 
 
-def test_web_search_rejects_deprecated_provider(monkeypatch) -> None:
+def test_web_search_rejects_unknown_provider(monkeypatch) -> None:
     _patch_runtime(
         monkeypatch,
         ResolvedSearchConfig(
-            provider="exa",
-            requested_provider="exa",
+            provider="unknown-search-engine",
+            requested_provider="unknown-search-engine",
             unsupported_provider=True,
-            deprecated_provider=True,
         ),
     )
     with pytest.raises(ValueError):

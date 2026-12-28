@@ -86,7 +86,3 @@ def test_dashscope_voice_is_left_for_the_administrator_to_pick(providers):
 )
 def test_only_some_providers_offer_a_choice_of_protocol(providers, provider, selectable):
     assert providers["llm"][provider]["supports_wire_api_selection"] is selectable
-
-
-def test_provider_with_an_api_key_says_so(providers):
-    assert providers["llm"]["openai"]["auth_mode"] == "api_key"

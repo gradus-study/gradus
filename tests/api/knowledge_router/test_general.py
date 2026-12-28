@@ -146,7 +146,7 @@ def test_supported_file_types_returns_upload_policy() -> None:
         ".vsdx",
         ".sqlite3",
     }
-    assert ".cbz" not in payload["extensions"]  # dropped with PyMuPDF4LLM
+    assert ".cbz" not in payload["extensions"]  # comic archives are not supported upload formats
     assert payload["max_file_size_bytes"] > 0
     assert "max_pdf_size_bytes" not in payload
     assert ".pdf" in payload["accept"]

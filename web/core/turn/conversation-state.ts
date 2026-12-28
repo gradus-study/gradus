@@ -29,7 +29,6 @@ export interface SendMessageOptions {
   replacesSubmissionId?: string;
   replacementRootSubmissionId?: string;
   replacedMessageId?: number;
-  bookReferences?: BookReferencePayload[];
   /** Edit-branching: when set, the new user message is inserted as a
    *  sibling under this parent rather than appended to the session tail.
    *  ``null`` means "explicitly attach to the session root". */

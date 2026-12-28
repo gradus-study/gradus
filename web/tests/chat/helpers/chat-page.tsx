@@ -20,7 +20,7 @@ import {
   stubFetch,
   type RecordedFetch,
 } from "@/tests/helpers/boundary";
-import { installBrowserDatabase } from "@/tests/helpers/browser-database";
+import { installBrowserDatabase, waitForBrowserDatabase } from "@/tests/helpers/browser-database";
 import { replaceComposerText, waitForComposerEditor } from "@/tests/helpers/composer-editor";
 import { followHistory } from "./chat-page-route";
 
@@ -320,9 +320,13 @@ export function setupChatPage() {
 
 let stopFollowingHistory = () => {};
 
-export function cleanupChatPage() {
+export async function cleanupChatPage() {
   // The page goes first: it would otherwise follow what is reset below.
   cleanup();
+  await act(async () => {
+    await vi.dynamicImportSettled();
+    await waitForBrowserDatabase();
+  });
   stopFollowingHistory();
   vi.unstubAllGlobals();
   localStorage.clear();

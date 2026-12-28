@@ -114,13 +114,12 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
 
 SUPPORTED_SEARCH_PROVIDERS = frozenset(SEARCH_PROVIDERS)
 NONE_SEARCH_PROVIDER = "none"
+# Exa runs only inside ``auto``, which watches its free quota; it has no entry of its own.
 DEFAULT_SEARCH_PROVIDER = "auto"
-# Exa runs only inside ``auto``, which watches its free quota; it cannot be chosen alone.
-DEPRECATED_SEARCH_PROVIDERS = frozenset({"exa", "baidu", "openrouter", "duckduckgo"})
 
 
 def search_provider_spec(provider: str | None) -> SearchProviderSpec | None:
-    """Look up a provider's spec, or ``None`` for unknown/deprecated names."""
+    """Look up a provider's spec, or ``None`` for an unknown name."""
     return SEARCH_PROVIDERS.get((provider or "").strip().lower())
 
 
@@ -485,26 +484,15 @@ STT_PROVIDERS: dict[str, VoiceProviderSpec] = {
     ),
 }
 
-# Provider-name aliases accepted from older/loose catalog values.
-VOICE_PROVIDER_ALIASES = {
-    "volcengine": "volcengine_speech",
-    "doubao": "volcengine_speech",
-    "aliyun": "dashscope",
-    "bailian": "dashscope",
-    "azure": "azure_openai",
-    "aoai": "azure_openai",
-    "openai_compatible": "custom",
-    "lmstudio": "vllm",
-    "voxtral": "mistral",
-    "x_ai": "xai",
-    "grok": "xai",
-}
-
-
-def _canonical_voice_provider(name: str | None, table: dict[str, VoiceProviderSpec]) -> str:
+def _canonical_voice_provider(
+    name: str | None, table: dict[str, VoiceProviderSpec], *, service: str
+) -> str:
     key = (name or "").strip().lower().replace("-", "_")
-    key = VOICE_PROVIDER_ALIASES.get(key, key)
-    return key if key in table else "custom"
+    if not key:
+        return "custom"
+    if key not in table:
+        raise ValueError(f"Unknown {service} voice provider {name!r}.")
+    return key
 
 
 @dataclass(slots=True)
@@ -572,15 +560,12 @@ class ResolvedSearchConfig:
     max_results: int = 5
     proxy: str | None = None
     unsupported_provider: bool = False
-    deprecated_provider: bool = False
     missing_credentials: bool = False
 
     @property
     def status(self) -> str:
         if self.unsupported_provider:
             return "unsupported"
-        if self.deprecated_provider:
-            return "deprecated"
         if self.missing_credentials:
             return "missing_credentials"
         return "ok"
@@ -629,7 +614,7 @@ def _load_catalog(catalog: dict[str, Any] | None) -> dict[str, Any]:
 def _with_personal_llm_profiles(catalog: dict[str, Any]) -> dict[str, Any]:
     """Add the current owner's own owner-bound LLM profiles to *catalog*.
 
-    An ordinary user's Codex profile lives in their own catalog rather than
+    An ordinary user's owner-bound profile lives in their own catalog rather than
     the shared one (see :mod:`deeptutor.multi_user.personal_models`), so
     resolving a personal selection against the shared catalog alone would
     fail to find the profile it names. Imported lazily and guarded: the LLM
@@ -757,7 +742,7 @@ def _choose_resolved_provider(
             continue
         if spec.is_local and configured.api_base:
             return spec
-        if not spec.is_oauth and configured.api_key:
+        if configured.api_key:
             return spec
 
     return find_by_name("openai") or PROVIDERS[0]
@@ -1168,7 +1153,9 @@ def resolve_tts_runtime_config(
     if not resolved_model:
         raise ValueError("No active TTS model is configured. Set it in Settings > Voice.")
 
-    provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), TTS_PROVIDERS)
+    provider = _canonical_voice_provider(
+        _as_str((profile or {}).get("binding")), TTS_PROVIDERS, service="TTS"
+    )
     spec = TTS_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
     api_key = _as_str((profile or {}).get("api_key"))
@@ -1222,7 +1209,9 @@ def resolve_stt_runtime_config(
     if not resolved_model:
         raise ValueError("No active STT model is configured. Set it in Settings > Voice.")
 
-    provider = _canonical_voice_provider(_as_str((profile or {}).get("binding")), STT_PROVIDERS)
+    provider = _canonical_voice_provider(
+        _as_str((profile or {}).get("binding")), STT_PROVIDERS, service="STT"
+    )
     spec = STT_PROVIDERS[provider]
     api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
     api_key = _as_str((profile or {}).get("api_key"))
@@ -1411,7 +1400,6 @@ def resolve_search_runtime_config(
             max_results=max_results,
             proxy=proxy,
             unsupported_provider=True,
-            deprecated_provider=provider in DEPRECATED_SEARCH_PROVIDERS,
         )
 
     if provider == NONE_SEARCH_PROVIDER:
@@ -1436,26 +1424,12 @@ def resolve_search_runtime_config(
         max_results=max_results,
         proxy=proxy,
         unsupported_provider=False,
-        deprecated_provider=False,
         missing_credentials=missing,
     )
 
 
-def search_provider_state(provider: str | None) -> str:
-    """Return provider status class for UI/CLI/system output."""
-    value = (provider or "").strip().lower()
-    if not value:
-        return "not_configured"
-    if value in DEPRECATED_SEARCH_PROVIDERS:
-        return "deprecated"
-    if value not in SUPPORTED_SEARCH_PROVIDERS:
-        return "unsupported"
-    return "supported"
-
-
 __all__ = [
     "SUPPORTED_SEARCH_PROVIDERS",
-    "DEPRECATED_SEARCH_PROVIDERS",
     "SEARCH_PROVIDERS",
     "SearchProviderSpec",
     "search_provider_spec",
@@ -1485,7 +1459,6 @@ __all__ = [
     "resolve_llm_runtime_config",
     "resolve_embedding_runtime_config",
     "resolve_search_runtime_config",
-    "search_provider_state",
 ]
 
 

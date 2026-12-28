@@ -10,7 +10,7 @@ import { rawCatalog, rawLibrary } from "./knowledge-fixtures";
 import { nav, resetRouteState } from "./helpers/knowledge-route";
 import { installViewport } from "./helpers/viewport";
 
-vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
+vi.mock("next/navigation", async () => (await import("./helpers/knowledge-nav")).navigationModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
 
 // A wide screen, read through the real useDevice.

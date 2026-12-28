@@ -22,6 +22,12 @@ afterEach(() => cleanupMyLearningTest());
 
 describe("course page", () => {
   it("loads a course with removed generated material while keeping textbook links", async () => {
+    api.courses[0].books = [{
+      kb_name: "Calculus shelf",
+      document_key: "bk_deleted",
+      unavailable_reason: "deleted",
+      unresolved: false,
+    }];
     api.topics[0].sources.push({
       ...api.topics[0].sources[0],
       id: "legacy-generated",
@@ -33,10 +39,61 @@ describe("course page", () => {
     render(<TmCourseDetail courseId="calc" />);
     fireEvent.click(await screen.findByRole("tab", { name: /Books/ }));
     expect(screen.getByText("Removed material")).toBeTruthy();
+    expect(screen.getByText("Deleted")).toBeTruthy();
     expect(screen.getByText("Old generated material")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /Old generated material/ })).toBeNull();
     expect(screen.getByRole("link", { name: /Thomas' Calculus/ }).getAttribute("href"))
       .toBe("/knowledge-bases/Calculus%20shelf");
+  });
+
+  it("matches course book availability by library when document keys collide", async () => {
+    api.courses[0].books = [
+      {
+        kb_name: "revoked-library",
+        document_key: "same.pdf",
+        unavailable_reason: "revoked",
+        unresolved: false,
+        available: false,
+      },
+      {
+        kb_name: "available-library",
+        document_key: "same.pdf",
+        unavailable_reason: null,
+        unresolved: false,
+        available: true,
+      },
+    ];
+    api.topics = [
+      {
+        ...api.topics[0],
+        sources: [
+          {
+            ...api.topics[0].sources[0],
+            id: "src_revoked",
+            source_id: "same.pdf",
+            label: "SYNTH Revoked Library Book",
+            available: true,
+            metadata: { kb_name: "revoked-library" },
+          },
+          {
+            ...api.topics[0].sources[0],
+            id: "src_available",
+            source_id: "same.pdf",
+            label: "SYNTH Available Library Book",
+            available: true,
+            metadata: { kb_name: "available-library" },
+          },
+        ],
+      },
+    ];
+
+    render(<TmCourseDetail courseId="calc" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Books/ }));
+
+    const revokedRow = screen.getByText("SYNTH Revoked Library Book").closest("li")!;
+    const availableRow = screen.getByText("SYNTH Available Library Book").closest("li")!;
+    expect(within(revokedRow).getByText("Shared access revoked")).toBeTruthy();
+    expect(within(availableRow).queryByText("Shared access revoked")).toBeNull();
   });
 
   it("shows progress, the outline with the current section, and the course's conversations, books and reviews", async () => {

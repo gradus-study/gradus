@@ -27,8 +27,6 @@ def _record(owner_files, uid, **entry):
 
 
 def _entry(kind, folder=OUTSIDE):
-    if kind == "subagent":
-        return {"type": "subagent", "agent_kind": "claude_code", "cwd": str(folder)}
     if kind == "obsidian":
         return {"type": "obsidian", "vault_path": str(folder)}
     if kind == "ima":
@@ -78,7 +76,6 @@ async def mounted(casdoor, client, owner_files, monkeypatch):
 
 def _owned(kind, tools):
     prefix = {
-        "subagent": "consult_subagent",
         "obsidian": "obsidian_",
         "marginnote4": "marginnote_",
         "ima": "ima_",
@@ -87,9 +84,9 @@ def _owned(kind, tools):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["subagent", "obsidian"])
+@pytest.mark.parametrize("kind", ["obsidian"])
 async def test_student_record_of_a_server_folder_mounts_nothing(mounted, owner_files, kind):
-    """A student's own record must not open the server's folders or run its agents."""
+    """A student's own record must not open the server's folders."""
     _record(owner_files, "d", **_entry(kind))
     tools = await mounted("d")
     assert tools
@@ -97,7 +94,7 @@ async def test_student_record_of_a_server_folder_mounts_nothing(mounted, owner_f
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["subagent", "obsidian"])
+@pytest.mark.parametrize("kind", ["obsidian"])
 async def test_administrator_keeps_connected_libraries(mounted, owner_files, tmp_path, kind):
     _record(owner_files, "a", **_entry(kind, tmp_path))
     assert _owned(kind, await mounted("a"))
@@ -119,7 +116,7 @@ def _busy_reads(monkeypatch, category, times):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("category", ["saturated", "deadline"])
-@pytest.mark.parametrize("kind", ["subagent", "obsidian", "marginnote4", "ima"])
+@pytest.mark.parametrize("kind", ["obsidian", "marginnote4", "ima"])
 async def test_busy_check_is_retried_before_tools_are_fixed(
     casdoor, owner_files, tmp_path, monkeypatch, kind, category
 ):

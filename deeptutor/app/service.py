@@ -189,7 +189,6 @@ class TurnApplicationService:
             session["id"],
             {
                 "history_references": list(payload.get("history_references") or []),
-                "book_references": list(payload.get("book_references") or []),
                 "question_notebook_references": list(
                     payload.get("question_notebook_references") or []
                 ),
@@ -202,7 +201,6 @@ class TurnApplicationService:
         dependencies = {}
         for key in (
             "history_references",
-            "book_references",
             "question_notebook_references",
             "knowledge_bases",
         ):
@@ -281,8 +279,9 @@ class TurnApplicationService:
     @staticmethod
     def _done_has_tail(event: dict[str, Any]) -> bool:
         """Can more events follow this DONE?"""
-        status = str((event.get("metadata") or {}).get("status") or "completed")
-        return status == "completed"
+        metadata = event.get("metadata") or {}
+        status = str(metadata.get("status") or "completed")
+        return status == "completed" or bool(metadata.get("assistant_message_pending"))
 
     async def _is_owned(self, turn_id: str) -> bool:
         """Can a worker still publish events of this turn?"""
@@ -496,9 +495,11 @@ class TurnApplicationService:
                 break
             await asyncio.sleep(self._CANCEL_WAIT_INTERVAL_SECONDS)
         if released:
-            # Lease release happens just before the owner's activity guard
-            # exits. Leave one polling interval so deletion does not race that
-            # final unwind.
+            # A cancelled turn keeps its lease until its owner has torn it
+            # down. A turn that completed or failed on its own just before the
+            # cancel arrived released its lease before DONE, so its next turn
+            # can be admitted at once; give that owner one more interval to
+            # finish unwinding.
             await asyncio.sleep(self._CANCEL_WAIT_INTERVAL_SECONDS)
         return released
 

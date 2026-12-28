@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 import hashlib
 import json
 import logging
@@ -45,10 +45,7 @@ from deeptutor.learning.course_models import (
 )
 from deeptutor.learning.course_repository import CourseRepository
 from deeptutor.learning.course_store import BindingChange, BindingDraft, BindingRemoval, TurnCommit
-from deeptutor.learning.db import (
-    CourseSchema,
-    LearningDatabase,
-)
+from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.learning_data import (
     AttemptRecord,
     DtEvent,
@@ -600,10 +597,6 @@ class _CourseOperations:
 
     def _is_legacy_plan(self, conn: sqlite3.Connection, path_id: str) -> bool:
         return CourseRepository(conn)._is_legacy_plan(path_id)
-
-    def legacy_plan_paths(self) -> list[dict[str, Any]]:
-        with self._read() as conn:
-            return CourseRepository(conn).legacy_plan_paths()
 
     def _open_binding(self, conn: sqlite3.Connection, session_id: str) -> CourseBinding | None:
         return CourseRepository(conn)._open_binding(session_id)
@@ -3433,72 +3426,6 @@ class _ImportReadProbe:
         return PathRepository(self._connection).imported_path_state(path_id, event_type)
 
 
-#: How far before a course's first cursor-moving fact the legacy-cursor fact is placed.
-LEGACY_CURSOR_LEAD = 0.001
-
-
-@dataclass(frozen=True, slots=True)
-class LegacyCursor:
-    """A course outline whose stored state still carries the retired cursor keys."""
-
-    path_id: str
-    state_json: str = field(repr=False)
-    #: The point the stored cursor named; empty when it names no point of the outline.
-    kp_id: str
-    #: ``(course_id, user_id)`` of each owned course on this path; none for a legacy plan path.
-    owners: tuple[tuple[str, str], ...]
-    #: Per owner, when the first fact that can move the cursor happened (a navigation fact
-    #: or a complete main-explanation turn), if the code that records cursor facts may have run after
-    #: the keys froze; ``None`` otherwise, and the fact goes at migration time.
-    first_cursor_fact: tuple[float | None, ...] = ()
-
-    @staticmethod
-    def point_of(state_json: str) -> str:
-        """The point named by the retired ``current_module_id`` / ``current_kp_index`` pair."""
-        try:
-            state = json.loads(state_json)
-            module_id = str(state.get("current_module_id") or "")
-            index = int(state.get("current_kp_index") or 0)
-        except (TypeError, ValueError, json.JSONDecodeError, AttributeError):
-            return ""
-        for module in state.get("modules") or []:
-            if isinstance(module, dict) and module_id and str(module.get("id") or "") == module_id:
-                points = module.get("knowledge_points") or []
-                if 0 <= index < len(points) and isinstance(points[index], dict):
-                    return str(points[index].get("id") or "")
-        return ""
-
-
-@dataclass(frozen=True, slots=True)
-class AcademicTablesPlan:
-    """What the academic-tables migration would change in one academic database."""
-
-    retired_tables: tuple[str, ...]
-    cursors: tuple[LegacyCursor, ...]
-    bookref_pin_due: bool
-    path_ids: frozenset[str] = field(repr=False)
-
-    @property
-    def cursor_facts(self) -> int:
-        return sum(len(c.owners) for c in self.cursors if c.kp_id)
-
-    @property
-    def cursors_stripped(self) -> int:
-        return sum(1 for c in self.cursors if c.owners)
-
-    @property
-    def cursors_unowned(self) -> int:
-        return sum(1 for c in self.cursors if not c.owners)
-
-    def changes(self, *, bookref_pinned: bool = False) -> bool:
-        """Whether applying writes anything (unowned cursors stay as they are)."""
-        return bool(
-            self.retired_tables
-            or self.cursors_stripped
-            or (bookref_pinned and self.bookref_pin_due)
-        )
-
-
 class LearningApplication(
     TurnOperations, _CourseOperations, _TeachingOperations, _PathOperations, _DraftOperations
 ):
@@ -3745,124 +3672,6 @@ class LearningApplication(
     def point_migration_applied(self, user_id: str) -> bool:
         with self._database.connect(initialize=False, read_only=True) as conn:
             return self._database.point_legacy_migration_applied(conn, user_id=user_id)
-
-    def plan_legacy_session_tables(self, *, workspace_id: str) -> AcademicTablesPlan:
-        """Read-only plan of the academic changes for this database."""
-        with self._database.connect(initialize=False, read_only=True) as conn:
-            with self._database.transaction(connection=conn, mode="DEFERRED"):
-                return self._legacy_tables_plan(
-                    conn, workspace_id, self._cursor_facts_recorded(conn)
-                )
-
-    @staticmethod
-    def _cursor_facts_recorded(conn: sqlite3.Connection) -> bool:
-        """Whether the code that records cursor facts already opened this database (its navigation table exists).
-
-        Only then can facts recorded after the stored cursor froze exist. Read before
-        schema initialization, which creates the table.
-        """
-        return (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='point_learning_navigation_facts'"
-            ).fetchone()
-            is not None
-        )
-
-    def _legacy_tables_plan(
-        self,
-        conn: sqlite3.Connection,
-        workspace_id: str,
-        cursor_facts_recorded: bool,
-    ) -> AcademicTablesPlan:
-        """Plan against tables as they are; a missing table reads as empty, so the plan
-        made before schema initialization equals the one made inside the apply."""
-        database = self._database
-        tables = {
-            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
-        cursors: list[LegacyCursor] = []
-        path_ids: frozenset[str] = frozenset()
-        bookref_pin_due = False
-        if {"mastery_paths", "tm_courses"} <= tables:
-            path_ids = frozenset(
-                str(row[0]) for row in conn.execute("SELECT path_id FROM mastery_paths")
-            )
-            teaching = TeachingRepository(conn)
-            for row in PathRepository(conn).legacy_cursor_paths():
-                owners = tuple(row["owners"])
-                cursors.append(
-                    LegacyCursor(
-                        path_id=row["path_id"],
-                        state_json=row["state_json"],
-                        kp_id=LegacyCursor.point_of(row["state_json"]),
-                        owners=owners,
-                        first_cursor_fact=tuple(
-                            teaching.earliest_cursor_fact(row["path_id"], user_id, workspace_id)
-                            if cursor_facts_recorded
-                            else None
-                            for _course_id, user_id in owners
-                        ),
-                    )
-                )
-            bookref_pin_due = bool(path_ids) and not database.migration_applied(
-                conn, CourseSchema.BOOKREF_PIN_PASS
-            )
-        return AcademicTablesPlan(
-            retired_tables=database.retired_tables(conn),
-            cursors=tuple(cursors),
-            bookref_pin_due=bookref_pin_due,
-            path_ids=path_ids,
-        )
-
-    def apply_legacy_session_tables(
-        self,
-        plan: AcademicTablesPlan,
-        *,
-        workspace_id: str,
-        bookref_pinned: bool,
-    ) -> None:
-        """Apply a plan in one academic transaction; the caller holds a verified backup.
-
-        Drops the retired coordination tables, records each owned course's stored
-        cursor as a navigation fact and strips the retired keys, and records the
-        book-reference pin pass when the caller completed it. A database that code never
-        opened had its keys current until the stop, so the cursor fact goes at migration
-        time. Otherwise facts may have moved the cursor after the keys froze, and the fact
-        goes just before the course's first navigation fact or complete main-explanation
-        turn, so it never overrides them. A changed
-        database or a failed verification raises and rolls back everything.
-        """
-        with self._database.connect(initialize=False, read_only=True) as probe:
-            cursor_facts_recorded = self._cursor_facts_recorded(probe)
-        self._database.ensure_current_schema()
-        with self._write() as conn:
-            replanned = self._legacy_tables_plan(conn, workspace_id, cursor_facts_recorded)
-            if replanned != plan:
-                raise ValueError("Academic database changed after planning")
-            database = self._database
-            database.drop_retired_tables(conn)
-            now = time.time()
-            teaching, paths = TeachingRepository(conn), PathRepository(conn)
-            for cursor in plan.cursors:
-                if not cursor.owners:
-                    continue
-                if cursor.kp_id:
-                    for (course_id, user_id), first in zip(
-                        cursor.owners, cursor.first_cursor_fact, strict=True
-                    ):
-                        teaching.append_legacy_cursor(
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            course_id=course_id,
-                            path_id=cursor.path_id,
-                            kp_id=cursor.kp_id,
-                            occurred_at=now if first is None else first - LEGACY_CURSOR_LEAD,
-                            now=now,
-                        )
-                paths.strip_legacy_cursor(cursor.path_id, cursor.state_json)
-            if bookref_pinned:
-                CourseSchema.record(conn, CourseSchema.BOOKREF_PIN_PASS)
 
     def turn_course_id(self, session_id: str, turn_id: str) -> str:
         """The course a recorded turn ran in, or ``""`` when the turn has none or is unknown."""

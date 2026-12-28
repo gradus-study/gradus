@@ -71,6 +71,7 @@ import {
   selectedCandidateCount,
 } from "@/lib/course-draft-selection";
 import { demoCanDoOverlay } from "@/lib/kp-can-do";
+import { courseBookUnavailableLabel, findCourseBook } from "@/lib/course-book-availability";
 import {
   abandonCourseDraft,
   addCourseDraftSource,
@@ -83,6 +84,7 @@ import {
   restoreCourseDraftVersion,
   saveCourseDraftOutline,
   setCourseDraftCandidate,
+  type CourseBook,
   type CourseDraft,
   type CourseDraftCandidate,
   type CourseDraftSnapshot,
@@ -821,6 +823,7 @@ export function CourseDraftPanel({
     detail,
     recommended = false,
     unavailable = false,
+    unavailableLabel = "",
   }: {
     rowKey: string;
     icon: ReactNode;
@@ -829,6 +832,7 @@ export function CourseDraftPanel({
     detail?: string;
     recommended?: boolean;
     unavailable?: boolean;
+    unavailableLabel?: string;
   }) => (
     <li
       key={rowKey}
@@ -845,6 +849,11 @@ export function CourseDraftPanel({
       </span>
       {detail ? (
         <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">{detail}</span>
+      ) : null}
+      {unavailableLabel ? (
+        <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+          {unavailableLabel}
+        </span>
       ) : null}
       {recommended ? (
         <span className="shrink-0 rounded-full bg-[var(--primary)]/10 px-1.5 py-0.5 text-[10.5px] text-[var(--primary)]">
@@ -901,6 +910,13 @@ export function CourseDraftPanel({
     const match = findLibraryBook(source.kb_id, source.kb_name, source.document_key);
     return match ? formatAuthors(match.authors, match.authors_et_al, t) : "";
   };
+
+  const courseBookReason = (kbName: string | undefined, documentKey: string) =>
+    courseBookUnavailableLabel(
+      findCourseBook(draft.course?.books ?? [], { kb_name: kbName, document_key: documentKey })
+        ?.unavailable_reason,
+      t,
+    );
 
   const addTextbook = (book: PickerBook) => {
     const candidate = [...textbooks, ...uploads].find(
@@ -1166,8 +1182,12 @@ export function CourseDraftPanel({
                       {heading(t("Reference textbooks"))}
                       {listedTextbooks.length || attachedBooks.length || addedBooks.length ? (
                         <ul>
-                          {listedTextbooks.map((candidate) =>
-                            removableRow({
+                          {listedTextbooks.map((candidate) => {
+                            const attached = draft.attached.find(
+                              (source) => source.candidate_id === candidate.id,
+                            );
+                            const unavailable = attached?.available === false;
+                            return removableRow({
                               rowKey: candidate.id,
                               icon: (
                                 <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--muted-foreground)]" />
@@ -1181,13 +1201,17 @@ export function CourseDraftPanel({
                                   authors: candidate.authors,
                                   authors_et_al: candidate.authors_et_al,
                                 }) || undefined,
+                              unavailable,
+                              unavailableLabel: unavailable
+                                ? courseBookReason(candidate.kb_name, candidate.source_id) || t("Unavailable")
+                                : "",
                               recommended: Boolean(
                                 candidate.recommended && candidate.group !== "upload",
                               ),
                               onRemove: () =>
                                 setChecked((current) => ({ ...current, [candidate.id]: false })),
-                            }),
-                          )}
+                            });
+                          })}
                           {attachedBooks.map((source) =>
                             removableRow({
                               rowKey: `attached-${source.id}`,
@@ -1204,6 +1228,9 @@ export function CourseDraftPanel({
                                   authors_et_al: source.authors_et_al,
                                 }) || undefined,
                               unavailable: !source.available,
+                              unavailableLabel: !source.available
+                                ? courseBookReason(source.kb_name, source.source_id) || t("Unavailable")
+                                : "",
                               onRemove: () =>
                                 setRemovedSources((current) => [...current, source.id]),
                             }),

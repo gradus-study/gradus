@@ -24,6 +24,7 @@ from deeptutor.services.ocr.interface import OcrDocument, OcrError, OcrFailure, 
 from deeptutor.services.ocr.provider import SqliteOcrService
 from deeptutor.services.ocr.retention import discard_billing_contexts, stored_tasks
 from tests._support.pdf_fixtures import PDFBuilder
+from tests._support.timing import HANG_GUARD_S
 
 
 def pdf(pages):
@@ -38,14 +39,22 @@ def pdf(pages):
 class FakeGradusOcr:
     def __init__(self):
         self.calls = []
+        self.calls_lock = threading.Lock()
+        self.calls_changed = threading.Event()
         self.gate = threading.Event()
         self.gate.set()
+        # Cleared, a job that has started waits here before it reaches the OCR service.
+        self.entry = threading.Event()
+        self.entry.set()
         self.status = "ok"
         self.amount = 0.03
         self.missing = set()
 
     def run_job(self, pdfs, **kwargs):
-        self.calls.append(kwargs)
+        assert self.entry.wait(HANG_GUARD_S)
+        with self.calls_lock:
+            self.calls.append(kwargs)
+            self.calls_changed.set()
         assert self.gate.wait(10)
         with pikepdf.Pdf.open(io.BytesIO(pdfs[0][1])) as source:
             pages = len(source.pages)
@@ -115,6 +124,26 @@ async def finish(service, key="request-1", scope="opaque-scope"):
             if task.state in {"parsed", "failed"}:
                 return task
             await asyncio.sleep(0)
+
+
+class _ShutilWith:
+    """The provider's shutil with some functions replaced; the module itself stays untouched."""
+
+    def __init__(self, **replaced):
+        self._replaced = replaced
+
+    def __getattr__(self, name):
+        return self._replaced.get(name) or getattr(shutil, name)
+
+
+async def wait_for_calls(transport, count):
+    async with asyncio.timeout(10):
+        while True:
+            with transport.calls_lock:
+                if len(transport.calls) >= count:
+                    return
+                transport.calls_changed.clear()
+            assert await asyncio.to_thread(transport.calls_changed.wait, 10)
 
 
 @pytest.mark.asyncio
@@ -347,6 +376,7 @@ def test_native_pages_fall_back_to_pypdf_inside_the_reading_process():
 async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     transport = FakeGradusOcr()
     transport.gate.clear()
+    transport.entry.clear()
     services = [
         provider(tmp_path / str(index), transport, budget=ServerBudget(50, 100))
         for index in range(ocr_provider.MAX_CONCURRENT_JOBS + 6)
@@ -355,25 +385,36 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     try:
         for service in services:
             await service.submit(item)
-        async with asyncio.timeout(60):
-            while len(transport.calls) < ocr_provider.MAX_CONCURRENT_JOBS:
-                # Polling the status of waiting jobs must not queue them again.
+        # No job has reached the OCR service yet: polling every job now must not queue any again.
+        for service in services:
+            await service.get(item.request_id, billing_context=item.billing_context)
+        assert transport.calls == []
+        transport.entry.set()
+        async with asyncio.timeout(HANG_GUARD_S):
+            while True:
+                with transport.calls_lock:
+                    if len(transport.calls) >= ocr_provider.MAX_CONCURRENT_JOBS:
+                        break
+                    transport.calls_changed.clear()
+                # Polling the status of waiting jobs while they start must not queue them again.
                 for service in services:
                     await service.get(item.request_id, billing_context=item.billing_context)
-                await asyncio.sleep(0)
+                await asyncio.to_thread(transport.calls_changed.wait, HANG_GUARD_S)
         assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
         states = [
             (await service.get(item.request_id, billing_context=item.billing_context)).state
             for service in services
         ]
         assert states.count("pending") == 6
+        # Asking about waiting jobs did not queue them again: one running job per owner, none waiting.
         with ocr_provider._scheduled_lock:
             for service in services:
                 assert ocr_provider._running[service.owner] == 1
                 assert not ocr_provider._waiting.get(service.owner)
-        results = await asyncio.wait_for(
-            asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40))), timeout=60
-        )
+        # Held OCR jobs must not take the shared threads: if they did, these calls would wait for
+        # the gate, which only opens below, and the guard would end the test.
+        async with asyncio.timeout(HANG_GUARD_S):
+            results = await asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40)))
         assert results == [1] * 40
         assert not transport.gate.is_set()
         assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
@@ -399,13 +440,10 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
     try:
         for service, key in keys:
             await service.submit(request(pdf(1), key))
-        async with asyncio.timeout(60):
-            while len(transport.calls) < 2:
-                await asyncio.sleep(0)
+        await wait_for_calls(transport, 2)
         await other.submit(request(pdf(1), "other"))
-        async with asyncio.timeout(60):
-            while len(transport.calls) < 3:
-                await asyncio.sleep(0)
+        await wait_for_calls(transport, 3)
+        # The other three of this student are queued, not started: that is why no fourth call comes.
         with ocr_provider._scheduled_lock:
             assert len(ocr_provider._waiting["student-1"]) == 3
         assert len(transport.calls) == 3
@@ -423,9 +461,7 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
     try:
         for service, key in again:
             await service.submit(request(pdf(1), key))
-        async with asyncio.timeout(60):
-            while len(transport.calls) < 8:
-                await asyncio.sleep(0)
+        await wait_for_calls(transport, 8)
     finally:
         transport.gate.set()
     for service, key in again:
@@ -525,7 +561,7 @@ async def test_a_full_disk_costs_nothing_and_the_student_can_retry(tmp_path, mon
         copy(source, target, *args)
 
     with monkeypatch.context() as disk:
-        disk.setattr(shutil, "copyfileobj", full)
+        disk.setattr(ocr_provider, "shutil", _ShutilWith(copyfileobj=full))
         await service.submit(request(pdf(1)))
         task = await finish(service)
     assert task.state == "failed" and task.failure.retryable
@@ -553,7 +589,7 @@ async def test_no_large_file_is_written_after_the_payment(tmp_path, monkeypatch)
             order.append(("paid", spending()))
             return super().run_job(pdfs, **kwargs)
 
-    monkeypatch.setattr(shutil, "copyfileobj", recorded)
+    monkeypatch.setattr(ocr_provider, "shutil", _ShutilWith(copyfileobj=recorded))
     service = provider(tmp_path, Paid())
     await service.submit(request(pdf(1)))
     task = await finish(service)
@@ -571,10 +607,12 @@ class StoppedServer(BaseException):
 @pytest.mark.parametrize("earlier_format", [False, True])
 async def test_an_interrupted_job_sends_exactly_the_same_pages_again(tmp_path, earlier_format):
     sent = []
+    sent_event = threading.Event()
 
     class Recording(FakeGradusOcr):
         def run_job(self, pdfs, **kwargs):
             sent.append((kwargs["client_job_id"], pdfs[0][1]))
+            sent_event.set()
             if len(sent) == 1:
                 raise StoppedServer
             return super().run_job(pdfs, **kwargs)
@@ -582,8 +620,7 @@ async def test_an_interrupted_job_sends_exactly_the_same_pages_again(tmp_path, e
     service = provider(tmp_path, Recording())
     await service.submit(request(pdf(3), page_indexes=(0, 2)))
     async with asyncio.timeout(20):
-        while not sent:
-            await asyncio.sleep(0)
+        assert await asyncio.to_thread(sent_event.wait, 20)
     job, pages = sent[0]
     with pikepdf.Pdf.open(io.BytesIO(pages)) as document:
         assert len(document.pages) == 2

@@ -30,6 +30,7 @@ export interface TurnEvents {
   /** Give this page's rows the ids a finished turn saved them under. Returns false when the turn
    *  reported none, which says nothing about other pages. */
   settleSavedRows(key: string, event: StreamEvent): boolean;
+  readStoppedAnswer(key: string, event: StreamEvent): boolean;
 }
 
 /** The server can write a conversation's title after its turn is over. It then sends it, but a
@@ -128,7 +129,20 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
       mastery_session_mode?: string;
       tm_course?: unknown;
       tm_course_proposal_update?: unknown;
+      assistant_message_id?: number | string | null;
     } | undefined;
+    const assistantMessageId = Number(meta?.assistant_message_id);
+    if (meta?.assistant_message_id != null && Number.isFinite(assistantMessageId)) {
+      settleSavedRows(key, event);
+      const sessionId = sessionOf(key)?.sessionId;
+      if (sessionId) {
+        reader.read(sessionId, {
+          revalidate: true,
+          transcriptOnly: true,
+          revealMessageId: assistantMessageId,
+        }).catch(() => {});
+      }
+    }
     if (meta && "tm_course" in meta) {
       dispatch({ type: "SET_TM_COURSE", key, course: sessionCourseMetaOf(meta.tm_course) });
     }
@@ -155,10 +169,30 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     else if (!meta?.mastery_path_id && !aboutCourse) dispatch({ type: "BUMP_SIDEBAR_REFRESH" });
   }
 
+  /** A stopped stream can differ from the saved answer when stopping and saving overlap. Refresh
+   *  only the saved assistant row so a later turn, queued question, or selected version stays put. */
+  function readStoppedAnswer(key: string, event: StreamEvent): boolean {
+    const meta = event.metadata as {
+      status?: string;
+      assistant_message_id?: number | string | null;
+    } | undefined;
+    const status = String(meta?.status || "completed");
+    const stopAsked = event.turn_id ? requests.stoppedTurns.delete(event.turn_id) : false;
+    if (status !== "cancelled" && !(stopAsked && status !== "completed")) return false;
+    const assistantMessageId = Number(meta?.assistant_message_id);
+    if (meta?.assistant_message_id == null || !Number.isFinite(assistantMessageId)) return false;
+    const sessionId = sessionOf(key)?.sessionId;
+    if (sessionId) {
+      reader.readMessage(sessionId, assistantMessageId).catch(() => {});
+    }
+    return true;
+  }
+
   function onDone(key: string, event: StreamEvent): void {
     const meta = event.metadata as {
       status?: string;
       user_message_id?: number | string | null;
+      assistant_message_id?: number | string | null;
     } | undefined;
     const status = String(meta?.status || "completed");
     // Only this message is known to have arrived. Earlier unsent ones keep their copies.
@@ -175,7 +209,9 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     // Without the saved ids a message cannot be edited, nor its versions switched. Reading the
     // whole conversation for them would redraw all of it after every turn, so that is only for a
     // server that does not report them.
-    if (settleSavedRows(key, event) || status !== "completed") return;
+    const settled = settleSavedRows(key, event);
+    if (readStoppedAnswer(key, event)) return;
+    if (settled || status !== "completed") return;
     const sessionId = sessionOf(key)?.sessionId;
     // Failing to is no harm: what is on screen stays usable.
     if (sessionId) {
@@ -258,5 +294,6 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
       else onNews(key, event);
     },
     settleSavedRows,
+    readStoppedAnswer,
   };
 }

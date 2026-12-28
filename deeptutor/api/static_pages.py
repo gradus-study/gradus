@@ -26,15 +26,14 @@ from starlette.routing import Match, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
-from deeptutor.api.routers.auth import AUTH_COOKIE_NAME, receive_codex_oauth_callback
+from deeptutor.api.routers.auth import AUTH_COOKIE_NAME
 from deeptutor.multi_user import oidc
 from deeptutor.services.auth import decode_token
 
 logger = logging.getLogger(__name__)
 
 STATIC_DIR_ENV = "GRADUS_STATIC_DIR"
-_CODEX_CALLBACK = "/auth/callback"
-_BACKEND_PATHS = ("/api", "/ws", "/files", "/health", "/internal", _CODEX_CALLBACK)
+_BACKEND_PATHS = ("/api", "/ws", "/files", "/health", "/internal")
 _LOGIN_PATH = "/login"
 _RETIRED_PAGES = frozenset({"/partners/groups"})
 _MOVED_PAGES = ("/books", "/mastery")
@@ -195,9 +194,6 @@ def mount_static_pages(app: FastAPI) -> bool:
     # Slim images have no system MIME table, and with nosniff a wrong type is not corrected.
     mimetypes.add_type("image/webp", ".webp")
     mimetypes.add_type("font/woff2", ".woff2")
-    app.add_api_route(
-        _CODEX_CALLBACK, receive_codex_oauth_callback, methods=["GET"], include_in_schema=False
-    )
     app.router.routes.insert(0, _StaticPages(root))
     logger.info("Serving the web interface from %s", root)
     return True

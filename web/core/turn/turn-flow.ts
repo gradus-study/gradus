@@ -153,6 +153,9 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
       events.settleSavedRows(key, event);
       options.onTurnOver?.(key);
     },
+    readStoppedAnswer(key, event) {
+      events.readStoppedAnswer(key, event);
+    },
     generation: getGeneration,
     mayOpen: isRunning,
   });

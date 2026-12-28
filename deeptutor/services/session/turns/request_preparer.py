@@ -58,7 +58,6 @@ _REPLAY_SNAPSHOT_FIELDS: dict[str, str] = {
     "config": "config",
     "history_references": "historyReferences",
     "question_notebook_references": "questionNotebookReferences",
-    "book_references": "bookReferences",
     "skills": "skills",
     "mcp": "mcp",
     "persona": "persona",
@@ -471,8 +470,8 @@ class TurnRequestPreparer:
             try:
                 # Personal (owner-bound) profiles live in the user's own
                 # catalog, so validating against the shared one alone would
-                # reject a Codex model the user signed in for themselves —
-                # the same merge the resolution path performs (#781).
+                # reject the user's own model — the same merge the
+                # resolution path performs.
                 apply_llm_selection_to_catalog(
                     merge_personal_llm_profiles(get_model_catalog_service().load()),
                     LLMSelection.from_payload(llm_selection),
@@ -1311,11 +1310,6 @@ class TurnRequestPreparer:
                     for reference in preferences.get("history_references") or []
                     if not str(reference).startswith("partner:")
                 ]
-            ),
-            "book_references": list(
-                overrides.get("book_references")
-                if overrides.get("book_references") is not None
-                else snapshot.get("bookReferences") or []
             ),
             "mastery_path_id": mastery_path_id,
             # A regenerate must run as the same kind of conversation the turn
