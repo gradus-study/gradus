@@ -69,7 +69,7 @@ def expected_plan(golden, corpus):
             "vector_mode": "disabled",
             "merge_mode": "keyword_groups",
             "keyword_group_cap": trace["own_group_cap"],
-            "candidate_cap": trace["own_group_cap"],
+            "candidate_cap": trace["rerank_pool"],
             "additional_chunk_ids": [identity for copies in groups.values() for identity in copies],
         }
     return {

@@ -131,7 +131,13 @@ def project_passage(value: dict[str, Any], *, library_ref: str | None = None) ->
         "score": value["match_score"],
         "keyword_rank": value["keyword_rank"],
         "vector_rank": value["vector_rank"],
-        "library_ref": library_ref or value["library_id"],
+        "library_ref": (
+            library_ref
+            if library_ref is not None
+            else None
+            if value["library_id"] == "attachment"
+            else value["library_id"]
+        ),
         "bm25_score": 0.0,
     }
     if passage.get("metadata"):
@@ -173,7 +179,7 @@ async def rerank_rows(
             ranked.extend(dict(row, score=None) for row in batch)
         else:
             ranked.extend(
-                project_passage(row, library_ref=str(source.get("library_ref") or "attachment"))
+                project_passage(row, library_ref=source.get("library_ref"))
                 for row, source in zip(response["results"], batch, strict=True)
             )
     return ranked, failures

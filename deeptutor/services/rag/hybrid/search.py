@@ -472,6 +472,13 @@ async def _search_kb_service(
         )
     except BaseException:
         raise
+    lane_queries = [
+        entry["query"]
+        for lane in lanes
+        for entry in lane.state.trace
+        if entry.get("status") == "executed"
+    ]
+    query_order = list(dict.fromkeys([*lane_queries, *executor.executed_queries]))
     keyword_queries = [
         {
             "query": text,
@@ -480,7 +487,7 @@ async def _search_kb_service(
             "document_keys": scope_keys or searched_keys,
             "document_weights": weights,
         }
-        for index, text in enumerate(dict.fromkeys(executor.executed_queries))
+        for index, text in enumerate(query_order)
     ]
     if not keyword_queries:
         keyword_queries = [
@@ -510,7 +517,7 @@ async def _search_kb_service(
             "question": query,
             "keyword_queries": keyword_queries,
             "vector_mode": "eligible_documents",
-            "reserved_chunk_ids": [row["chunk_id"] for row in located if keep(row)],
+            "reserved_chunk_ids": [ChunkIdentity.of(row)[0] for row in located if keep(row)],
             "in_scope_document_keys": scope_keys,
             "backfill": backfill,
             "secondary_document_keys": secondary,
