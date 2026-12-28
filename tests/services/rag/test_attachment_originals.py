@@ -37,6 +37,17 @@ pytestmark = pytest.mark.asyncio
 ORIGINAL = {"session_id": "s", "attachment_id": "d", "filename": "n.pdf"}
 
 
+class FakeClock:
+    def __init__(self):
+        self.now = 1_700_000_000.0
+
+    def time(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 def text_pdf(pages=2):
     builder = PDFBuilder()
     for index in range(pages):
@@ -342,12 +353,12 @@ async def test_a_late_reader_of_one_recognition_keeps_its_completed_products(wor
 async def test_a_result_after_the_wait_limit_drops_only_its_own_products(world, monkeypatch):
     content = text_pdf()
     await world.store.put(**ORIGINAL, data=content)
+    clock = FakeClock()
+    monkeypatch.setattr(attachments, "time", SimpleNamespace(time=clock.time))
     started, gate = slow_extraction(monkeypatch)
     submitting = asyncio.create_task(submit(content))
     await asyncio.to_thread(started.wait, 20)
-    monkeypatch.setenv("DEEPTUTOR_ATTACHMENT_PARSE_MAX_WAIT_S", "0")
-    now = 1_800_000_000.0
-    monkeypatch.setattr(attachments.time, "time", lambda: now + 3600)
+    clock.advance(3600)
     assert (await refresh_attachment_parse("s", "d"))["state"] == "failed"
     gate.set()
     result = await submitting
@@ -359,12 +370,13 @@ async def test_a_result_after_the_wait_limit_drops_only_its_own_products(world, 
 async def test_a_submission_lost_with_its_process_becomes_retryable(world, monkeypatch):
     content = text_pdf()
     await world.store.put(**ORIGINAL, data=content)
+    clock = FakeClock()
+    monkeypatch.setattr(attachments, "time", SimpleNamespace(time=clock.time))
     started, gate = slow_extraction(monkeypatch)
     submitting = asyncio.create_task(submit(content))
     await asyncio.to_thread(started.wait, 20)
     assert (await refresh_attachment_parse("s", "d"))["state"] == "pending"
-    now = 1_800_000_000.0
-    monkeypatch.setattr(attachments.time, "time", lambda: now + 3600)
+    clock.advance(3600)
     lost = await refresh_attachment_parse("s", "d")
     assert lost["state"] == "failed" and lost["failure"]["retryable"]
     gate.set()

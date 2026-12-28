@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Official version discovery stays bounded and independent of OAuth."""
 
 from __future__ import annotations
@@ -145,6 +146,7 @@ async def test_cancellation_is_not_swallowed() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.wall_clock
 @pytest.mark.parametrize("stall", [False, True])
 async def test_stream_is_closed_at_size_limit_or_total_deadline(stall: bool) -> None:
     class MetadataStream(httpx.AsyncByteStream):
@@ -154,7 +156,7 @@ async def test_stream_is_closed_at_size_limit_or_total_deadline(stall: bool) -> 
 
         async def __aiter__(self) -> AsyncIterator[bytes]:
             if stall:
-                await asyncio.sleep(60)
+                await asyncio.Event().wait()
             yield b" " * CODEX_MAX_VERSION_BYTES
             yield b"x"
             pytest.fail("Metadata discovery must stop consuming the oversized body")

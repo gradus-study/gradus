@@ -1,13 +1,16 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
 from pathlib import Path
 import shutil
+from typing import Any
 
 import pytest
 import pytest_asyncio
 
+from deeptutor.runtime.ts_engine import client as client_module
 from deeptutor.runtime.ts_engine.client import EngineClient, EngineUnavailableError
 
 pytestmark = pytest.mark.skipif(
@@ -116,10 +119,24 @@ async def test_close_terminates_child_and_fails_pending_turn(client):
 
 @pytest.mark.asyncio
 async def test_idle_worker_releases_memory_and_a_new_turn_restarts_it(client, monkeypatch):
-    monkeypatch.setattr("deeptutor.runtime.ts_engine.client._IDLE_WORKER_SECONDS", 0.01)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    idle_handles = []
+
+    def capture(delay: float, callback: Any, *args: Any, **kwargs: Any):
+        handle = call_later(delay, callback, *args, **kwargs)
+        if delay == client_module._IDLE_WORKER_SECONDS:
+            idle_handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(loop, "call_later", capture)
     await client.run(Host(), CONFIG)
     first = client._process
-    await asyncio.sleep(0.1)
+    assert len(idle_handles) == 1
+    idle_handles[0]._run()
+    idle_handles[0].cancel()
+    assert first is not None
+    await asyncio.wait_for(first.wait(), timeout=5)
     assert first is not None and first.returncode is not None
     await client.run(Host(), CONFIG)
     assert client._process is not None and client._process.pid != first.pid
@@ -127,17 +144,30 @@ async def test_idle_worker_releases_memory_and_a_new_turn_restarts_it(client, mo
 
 @pytest.mark.asyncio
 async def test_idle_cleanup_never_interrupts_a_waiting_peer(client, monkeypatch):
-    monkeypatch.setattr("deeptutor.runtime.ts_engine.client._IDLE_WORKER_SECONDS", 0.01)
+    loop = asyncio.get_running_loop()
+    call_later = loop.call_later
+    idle_handles = []
+
+    def capture(delay: float, callback: Any, *args: Any, **kwargs: Any):
+        handle = call_later(delay, callback, *args, **kwargs)
+        if delay == client_module._IDLE_WORKER_SECONDS:
+            idle_handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(loop, "call_later", capture)
     gate = asyncio.Event()
     host = Host(gate=gate)
     waiting = asyncio.create_task(client.run(host, CONFIG))
     await host.entered.wait()
     process = client._process
     await client.run(Host(), CONFIG)
-    await asyncio.sleep(0.03)
+    # The finished peer must not start the idle countdown while another turn still waits.
+    assert idle_handles == []
     assert process is not None and process.returncode is None
     gate.set()
     assert (await waiting)["rounds"] == 1
+    assert len(idle_handles) == 1
+    idle_handles[0].cancel()
 
 
 @pytest.mark.asyncio

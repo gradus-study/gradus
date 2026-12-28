@@ -114,7 +114,7 @@ async def finish(service, key="request-1", scope="opaque-scope"):
             task = await service.get(key, billing_context=scope)
             if task.state in {"parsed", "failed"}:
                 return task
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio
@@ -126,7 +126,7 @@ async def test_three_pages_states_assets_restart_and_idempotency(tmp_path):
     assert submitted.state == "pending"
     async with asyncio.timeout(10):
         while (await service.get("request-1", billing_context="opaque-scope")).state != "parsing":
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     transport.gate.set()
     task = await finish(service)
     assert task.state == "parsed"
@@ -355,23 +355,28 @@ async def test_many_ocr_jobs_leave_the_shared_threads_free(tmp_path):
     try:
         for service in services:
             await service.submit(item)
-        deadline = asyncio.get_running_loop().time() + 60
-        while len(transport.calls) < ocr_provider.MAX_CONCURRENT_JOBS:
-            assert asyncio.get_running_loop().time() < deadline
-            # Polling the status of waiting jobs must not queue them again.
-            for service in services:
-                await service.get(item.request_id, billing_context=item.billing_context)
-            await asyncio.sleep(0.05)
+        async with asyncio.timeout(60):
+            while len(transport.calls) < ocr_provider.MAX_CONCURRENT_JOBS:
+                # Polling the status of waiting jobs must not queue them again.
+                for service in services:
+                    await service.get(item.request_id, billing_context=item.billing_context)
+                await asyncio.sleep(0)
         assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
         states = [
             (await service.get(item.request_id, billing_context=item.billing_context)).state
             for service in services
         ]
         assert states.count("pending") == 6
-        names = {thread.name for thread in threading.enumerate() if "asyncio_" in thread.name}
-        started = asyncio.get_running_loop().time()
-        await asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40)))
-        assert asyncio.get_running_loop().time() - started < 2, names
+        with ocr_provider._scheduled_lock:
+            for service in services:
+                assert ocr_provider._running[service.owner] == 1
+                assert not ocr_provider._waiting.get(service.owner)
+        results = await asyncio.wait_for(
+            asyncio.gather(*(asyncio.to_thread(int, "1") for _ in range(40))), timeout=60
+        )
+        assert results == [1] * 40
+        assert not transport.gate.is_set()
+        assert len(transport.calls) == ocr_provider.MAX_CONCURRENT_JOBS
     finally:
         transport.gate.set()
     for service in services:
@@ -396,12 +401,13 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
             await service.submit(request(pdf(1), key))
         async with asyncio.timeout(60):
             while len(transport.calls) < 2:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0)
         await other.submit(request(pdf(1), "other"))
         async with asyncio.timeout(60):
             while len(transport.calls) < 3:
-                await asyncio.sleep(0.02)
-        await asyncio.sleep(0.3)
+                await asyncio.sleep(0)
+        with ocr_provider._scheduled_lock:
+            assert len(ocr_provider._waiting["student-1"]) == 3
         assert len(transport.calls) == 3
         states = [(await s.get(k, billing_context="opaque-scope")).state for s, k in keys]
         assert states == ["parsing", "parsing", "pending", "pending", "pending"]
@@ -419,7 +425,7 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
             await service.submit(request(pdf(1), key))
         async with asyncio.timeout(60):
             while len(transport.calls) < 8:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0)
     finally:
         transport.gate.set()
     for service, key in again:
@@ -435,7 +441,7 @@ async def test_a_removed_file_can_be_recognised_again(tmp_path):
     discard_billing_contexts(service.root, ["opaque-scope"])
     async with asyncio.timeout(10):
         while stored_tasks(service.root):
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
     await service.submit(request(pdf(1)))
     assert (await finish(service)).state == "parsed"
@@ -577,7 +583,7 @@ async def test_an_interrupted_job_sends_exactly_the_same_pages_again(tmp_path, e
     await service.submit(request(pdf(3), page_indexes=(0, 2)))
     async with asyncio.timeout(20):
         while not sent:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
     job, pages = sent[0]
     with pikepdf.Pdf.open(io.BytesIO(pages)) as document:
         assert len(document.pages) == 2
