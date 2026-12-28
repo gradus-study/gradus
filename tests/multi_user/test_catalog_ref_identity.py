@@ -28,9 +28,7 @@ def _linked(name: str, folder: Path, files: dict[str, str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for filename, text in files.items():
         (folder / filename).write_text(text, encoding="utf-8")
-    current_kb_manager().register_connected_entry(
-        name, {"type": "linked", "external_path": str(folder)}
-    )
+    current_kb_manager().register_linked_kb(name, str(folder), "library_search")
 
 
 def test_explicit_learning_source_outside_the_workspace_selection_grounds(

@@ -10,8 +10,8 @@ import pytest
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.coordination.memory import MemoryCoordinator
-from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.llm.metrics import CallMeasurement, current_usage
+from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import (
     TurnRuntimeManager,
@@ -182,7 +182,7 @@ async def test_a_remote_turn_that_ends_without_a_done_event_still_ends_for_the_p
             events.append(event)
 
     task = asyncio.create_task(_collect())
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0)
 
     persisted = await store.get_turn(turn["id"])
     assert persisted is not None
@@ -358,7 +358,7 @@ async def test_reconnect_after_turn_completion_still_carries_message_ids(tmp_pat
     # No one ever subscribed while the turn ran.
     async with asyncio.timeout(10):
         while (await store.get_turn(turn["id"]))["status"] in {"queued", "running"}:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0)
 
     messages = await store.get_messages(session["id"])
     assert [m["role"] for m in messages] == ["user", "assistant"]

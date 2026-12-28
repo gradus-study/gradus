@@ -757,6 +757,9 @@ class LibrarySearchPipeline:
             # None when the row has no exercise section header (no empty string).
             "section_header": header or None,
         }
+        visual_asset_ids = candidate.get("visual_asset_ids") or []
+        if visual_asset_ids:
+            source["visual_asset_id"] = str(visual_asset_ids[0])
         if candidate.get("merged_neighbour"):
             # JEV read this chunk with the named next chunk appended.
             source["merged_neighbour"] = candidate["merged_neighbour"]

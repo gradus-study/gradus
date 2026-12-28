@@ -78,6 +78,7 @@ def ranked_passage(row: dict[str, Any]) -> RankedPassage:
             **{name: row[name] for name in PassageInput.model_fields if name != "text"},
             text=row["content"],
         ),
+        visual_asset_ids=row.get("visual_asset_ids", []),
         keyword_rank=row.get("keyword_rank"),
         vector_rank=row.get("vector_rank"),
         match_score=row.get("score"),

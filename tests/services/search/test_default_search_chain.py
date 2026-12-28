@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import json
 import logging
+import queue
 import socket
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -71,13 +71,11 @@ def search(**kwargs):
 
 
 def used(provider, *, after: int = 0):
-    """This month's use. The count follows the answer, so wait for the ``after``-th request."""
-    until = time.monotonic() + 20
-    while True:
-        month = quota.MonthlyUsage(quota.usage_file()).this_month(provider)
-        if month[0] >= after or time.monotonic() > until:
-            return month
-        time.sleep(0.01)
+    """This month's use after any provider worker has finished its write."""
+    wait_for_searches()
+    month = quota.MonthlyUsage(quota.usage_file()).this_month(provider)
+    assert month[0] >= after
+    return month
 
 
 def wait_for_searches() -> None:
@@ -85,6 +83,7 @@ def wait_for_searches() -> None:
     for thread in threading.enumerate():
         if thread.name == "web-search":
             thread.join(timeout=10)
+            assert not thread.is_alive(), "web search worker did not finish"
 
 
 def restart() -> None:
@@ -161,43 +160,94 @@ def test_a_provider_without_a_key_is_left_out(net, monkeypatch, name) -> None:
     assert net.names() == [{"exa": "tavily", "tavily": "exa"}[name]]
 
 
-def test_a_slow_exa_leaves_time_for_tavily(net, monkeypatch) -> None:
-    monkeypatch.setitem(auto.STEP_SECONDS, "exa", 0.6)
+@pytest.fixture
+def expired_exa(monkeypatch):
+    """Expire the Exa queue deadline only after its HTTP call is blocked."""
+    started, release = threading.Event(), threading.Event()
+    now = [1000.0]
+    queues = []
+
+    class DeadlineQueue:
+        def __init__(self):
+            self.queue = queue.SimpleQueue()
+            queues.append(self)
+
+        def put(self, value):
+            self.queue.put(value)
+
+        def get(self, *, timeout):
+            if self is queues[0]:
+                assert started.wait(5), "Exa did not start"
+                now[0] += timeout
+                raise queue.Empty
+            return self.queue.get(timeout=5)
+
+    monkeypatch.setattr(auto, "queue", SimpleNamespace(SimpleQueue=DeadlineQueue, Empty=queue.Empty))
+    monkeypatch.setattr(auto, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    try:
+        yield started, release
+    finally:
+        release.set()
+        wait_for_searches()
+
+
+def test_a_slow_exa_leaves_time_for_tavily(net, expired_exa) -> None:
+    started, release = expired_exa
 
     def slow():
-        time.sleep(3)
+        started.set()
+        assert release.wait(30)
         return exa_reply()
 
     net.exa = slow
-    started = time.monotonic()
-    assert search()["search_chain"] == {"used": "tavily", "skipped": ["exa: TimeoutError"]}
-    assert time.monotonic() - started < 2.5
+    try:
+        assert search()["search_chain"] == {"used": "tavily", "skipped": ["exa: TimeoutError"]}
+    finally:
+        release.set()
+        wait_for_searches()
 
 
-def test_the_callers_time_limit_covers_the_whole_chain(net) -> None:
+def test_the_callers_time_limit_covers_the_whole_chain(net, expired_exa) -> None:
+    started, release = expired_exa
+
     def slow():
-        time.sleep(3)
+        started.set()
+        assert release.wait(30)
         return exa_reply()
 
     net.exa = slow
-    started = time.monotonic()
-    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
-        search(time_limit=0.7)
-    assert type(caught.value) is Exception
-    assert time.monotonic() - started < 2.5
-    # A caller in a hurry says nothing about Exa.
-    assert not quota.PAUSES.active("exa")
+    try:
+        with pytest.raises(
+            Exception,
+            match="web search failed: auto: exa: TimeoutError; tavily: no time left",
+        ) as caught:
+            search(time_limit=0.7)
+        assert type(caught.value) is Exception
+        assert not quota.PAUSES.active("exa")
+    finally:
+        release.set()
+        wait_for_searches()
 
 
-def test_a_late_answer_is_still_counted(net) -> None:
+def test_a_late_answer_is_still_counted(net, expired_exa) -> None:
+    started, release = expired_exa
+
     def slow():
-        time.sleep(1)
+        started.set()
+        assert release.wait(30)
         return exa_reply(total=0.007)
 
     net.exa = slow
-    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
-        search(time_limit=0.6)
-    assert type(caught.value) is Exception
+    try:
+        with pytest.raises(
+            Exception,
+            match="web search failed: auto: exa: TimeoutError; tavily: no time left",
+        ) as caught:
+            search(time_limit=0.6)
+        assert type(caught.value) is Exception
+    finally:
+        release.set()
+        wait_for_searches()
     assert used("exa", after=1) == (1, 0.007)
 
 

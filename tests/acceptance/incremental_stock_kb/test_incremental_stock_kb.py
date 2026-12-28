@@ -361,7 +361,7 @@ class _Clock:
         self.offset = 0.0
 
     def now(self) -> float:
-        return time.time() + self.offset
+        return 1_700_000_000 + self.offset
 
 
 # ---------------------------------------------------------------- guards and pinned names
@@ -807,15 +807,15 @@ def test_cleanup_keeps_a_complete_unadopted_book_for_seven_days(tmp_path, caplog
     (bad / "ocr_pages.json").write_text("{}", encoding="utf-8")  # incomplete: no status.json
     steps, _calls = recording_steps(_ingest())
     runner = make_runner([FakeEngine(), manual_engine()], base, steps, work=work)
-    old = time.time() - 2 * DAY
+    old = 1_700_000_000 - 2 * DAY
     os.utime(work / ".work" / "batch-old", (old, old))
     os.utime(bad, (old, old))
-    removed = runner.cleanup_work(now=time.time())
+    removed = runner.cleanup_work(now=1_700_000_000)
     assert "batch-old" not in removed and (work / ".work" / "batch-old").is_dir()
     assert "batch-bad" in removed and not bad.exists()
 
     caplog.clear()
-    later = time.time() + 8 * DAY
+    later = 1_700_000_000 + 8 * DAY
     removed = runner.cleanup_work(now=later)
     assert "batch-old" in removed
     assert any(r.levelno >= logging.WARNING and LOG_PREFIX in r.getMessage() for r in caplog.records)

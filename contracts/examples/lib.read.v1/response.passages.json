@@ -18,9 +18,7 @@
         "chunk_id": "chunk-synthetic-001",
         "file_name": "synthetic.pdf",
         "locator_kind": "page",
-        "metadata": {
-          "kind": "theorem"
-        },
+        "metadata": {},
         "ordinal": 0,
         "page": 11,
         "page_index": 10,

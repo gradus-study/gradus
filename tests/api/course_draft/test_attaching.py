@@ -62,11 +62,17 @@ async def test_course_api_keeps_kb_pairs_and_flags_legacy_rows(env: CourseEnv):
     )
     assert response.status_code == 201, response.text
     assert response.json()["course"]["books"] == [
-        {"kb_name": None, "document_key": "missing.pdf", "unresolved": True}
+        {
+            "kb_name": None,
+            "document_key": "missing.pdf",
+            "unresolved": True,
+        }
     ]
     response = await env.api.get("/api/courses")
     listed = {course["canonical_name"]: course["books"] for course in response.json()["courses"]}
-    assert listed["Synthetic references"] == books
+    assert listed["Synthetic references"] == [
+        {**book, "available": False, "unavailable_reason": "revoked"} for book in books
+    ]
     assert listed["Legacy references"][0]["unresolved"] is True
 
 
@@ -83,7 +89,13 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
         ],
     )
     created = CourseDraft.build_draft(LearningStore(), path_id)["course"]
-    assert created["books"] == [{"kb_name": None, "document_key": "bk-a", "unresolved": True}], (
+    assert created["books"] == [{
+        "kb_name": None,
+        "document_key": "bk-a",
+        "unresolved": True,
+        "available": False,
+        "unavailable_reason": "unresolved",
+    }], (
         "creation attaches nothing beyond the wizard's sources"
     )
     built = await MasteryBuildTool().execute(
@@ -123,7 +135,10 @@ async def test_first_build_attaches_defaults_and_confirm_changes_only_the_status
     response = await env.api.post(f"/api/courses/{course['course_id']}/confirm")
     assert response.status_code == 200, response.text
     assert response.json()["course"]["path_status"] == "final"
-    assert response.json()["course"]["books"] == before_books
+    assert response.json()["course"]["books"] == [
+        {key: value for key, value in book.items() if key in {"kb_name", "document_key", "unresolved"}}
+        for book in before_books
+    ]
     after_topic = (await env.api.get(f"/api/mastery-paths/topics/{path_id}")).json()["sources"]
     assert [s["id"] for s in after_topic] == [s["id"] for s in before_topic]
 
@@ -451,7 +466,13 @@ async def test_document_attach_survives_a_candidate_lookup_outage(
     sources = [s for s in LearningStore().get_topic(path_id).sources if s.source_id == "u1"]
     assert len(sources) == 1
     assert response.json()["course"]["books"] == [
-        {"kb_name": "user:kb:mine", "document_key": "u1", "unresolved": False}
+        {
+            "kb_name": "user:kb:mine",
+            "document_key": "u1",
+            "unresolved": False,
+            "available": True,
+            "unavailable_reason": None,
+        }
     ]
     assert "adding the book without candidate lookup" in caplog.text
 

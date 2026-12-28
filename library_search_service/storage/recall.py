@@ -51,6 +51,20 @@ def _hydrate(store: Any, ids: list[str] | None = None) -> list[dict[str, Any]]:
             score=None,
             metadata={},
         )
+        row["visual_asset_ids"] = [
+            str(visual[0])
+            for visual in store.connection.execute(
+                """SELECT asset_id FROM visual_blocks
+                   WHERE document_key=? AND source_digest=?
+                     AND block_id IN (SELECT value FROM json_each(?))
+                   ORDER BY block_order, asset_id""",
+                (
+                    row["document_key"],
+                    row["source_digest"],
+                    json.dumps(row["block_ids"]),
+                ),
+            )
+        ]
         result.append(row)
     return result
 

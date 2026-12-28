@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 #: They have rerank requests of their own, so they never take a place from the textbook or fail
 #: with it.
 OWN_POOL = 20
+# Why: the service scores the wider candidate set before returning at most OWN_POOL groups.
+OWN_RERANK_POOL = 50
 #: The first passages of a library in another language than the question's that may be ranked.
 _MAX_READ = 3000
 _PER_QUERY = 100
@@ -286,7 +288,7 @@ class OwnLibraries:
                 "vector_mode": "disabled",
                 "merge_mode": "keyword_groups",
                 "keyword_group_cap": OWN_POOL,
-                "candidate_cap": OWN_POOL,
+                "candidate_cap": OWN_RERANK_POOL,
                 "additional_chunk_ids": list(dict.fromkeys(additional_chunk_ids)),
             },
             "document_keys": [key for library in self._opened for key in library.documents],
@@ -354,6 +356,8 @@ class OwnLibraries:
         return groups, unread
 
     def _sources(self, pipeline: Any, ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        from .search import _keep_available_visuals
+
         sources = []
         for passage in ranked:
             for row in passage["_copies"]:
@@ -362,6 +366,7 @@ class OwnLibraries:
                 if not (library.raw / str(row["document_key"])).is_file():
                     continue
                 candidate = dict(row["_row"], score=passage["score"])
+                _keep_available_visuals(library.raw.parent, candidate)
                 pipeline._attach_section_headers(library.directory, [candidate])
                 sources.append(pipeline._source(candidate) | {"library_ref": library.ref})
         return sources

@@ -168,12 +168,14 @@
         },
         "schema_version": {
           "const": "lib.status.v1",
-          "default": "lib.status.v1",
           "description": "Identifies the exact status contract version.",
           "title": "Schema Version",
           "type": "string"
         }
       },
+      "required": [
+        "schema_version"
+      ],
       "title": "StatusRequest",
       "type": "object"
     },

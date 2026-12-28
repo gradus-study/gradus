@@ -1,6 +1,8 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -45,6 +47,7 @@ class _Stream:
         self._chunks = list(chunks)
         self.stall_after_chunks = stall_after_chunks
         self.closed = False
+        self._release = threading.Event()
 
     def __aiter__(self) -> "_Stream":
         return self
@@ -53,11 +56,12 @@ class _Stream:
         if self._chunks:
             return self._chunks.pop(0)
         if self.stall_after_chunks:
-            await asyncio.sleep(60)
+            assert await asyncio.to_thread(self._release.wait, 60) is False
         raise StopAsyncIteration
 
     async def close(self) -> None:
         self.closed = True
+        self._release.set()
 
 
 class _Client:

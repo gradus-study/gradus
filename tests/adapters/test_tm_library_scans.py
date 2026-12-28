@@ -16,7 +16,8 @@ import re
 import shutil
 import subprocess
 import sys
-import time
+import threading
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -434,11 +435,14 @@ def test_a_file_that_cannot_be_read_is_not_tried_again_at_each_use(chat, ocr, mo
 def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, monkeypatch):
     chat.send(("a", "scan.pdf", SCAN), ("b", "book.pdf", book(152)))
     load, at_once, most = FulltextIndex._load_chunks, [], []
+    first_started, release_first = threading.Event(), threading.Event()
 
     def slow(self, *args, **kwargs):
         at_once.append(1)
         most.append(len(at_once))
-        time.sleep(0.3)
+        if len(most) == 1:
+            first_started.set()
+            assert release_first.wait(10)
         try:
             return load(self, *args, **kwargs)
         finally:
@@ -448,7 +452,10 @@ def test_two_long_files_sent_together_are_read_one_after_the_other(chat, ocr, mo
     monkeypatch.setattr(knowledge, "run_upload_processing_task", upload_task)
 
     async def both():
-        await asyncio.gather(*(upload_task(*args, **kwargs) for args, kwargs in chat.indexed))
+        tasks = [asyncio.create_task(upload_task(*args, **kwargs)) for args, kwargs in chat.indexed]
+        assert await asyncio.to_thread(first_started.wait, 1)
+        release_first.set()
+        await asyncio.gather(*tasks)
 
     with account_context("bob"):
         asyncio.run(both())
@@ -732,7 +739,7 @@ def test_two_looks_at_once_do_not_take_each_other_for_a_task(tmp_path, monkeypat
         fcntl.flock(other, fcntl.LOCK_EX)
         # The other look ends while this one waits.
         ends = lambda _seconds: fcntl.flock(other, fcntl.LOCK_UN)  # noqa: E731
-        monkeypatch.setattr(time, "sleep", ends)
+        monkeypatch.setattr(library_work, "time", SimpleNamespace(sleep=ends))
         assert not library_work.is_worked_on(tmp_path, entry)
 
 
