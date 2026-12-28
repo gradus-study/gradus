@@ -119,10 +119,11 @@ it("preserves every typed character across the fallback-to-editor swap", async (
   expect(document.activeElement).toBe(fallback);
   expect(fallback.selectionStart).toBe(2);
 
-  await act(async () => {
-    releaseEditor();
-    await user.keyboard("cd");
-  });
+  // user-event already wraps each key in act; wrapping it again in an outer act
+  // makes React warn that the environment does not support act when the editor
+  // finishes loading in the middle of the keys.
+  releaseEditor();
+  await user.keyboard("cd");
   await waitForComposerEditor();
   await user.keyboard("ef");
 
