@@ -1,37 +1,24 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { expect } from "vitest";
 
 /**
- * Read and replace the composer document in either mounting state.
- *
- * `ComposerInput` starts on a plain textarea and swaps in CodeMirror once its
- * chunk resolves. Tests that only need "the user typed this" should not care
- * which one is mounted; assertions about editor behaviour wait for the view
- * explicitly.
+ * Read and replace the CodeMirror document in the composer.
  */
 export function editorViewFor(element: HTMLElement): EditorView | null {
   return EditorView.findFromDOM(element);
 }
 
 /**
- * Wait for the lazily imported editor to replace the composer's placeholder.
- *
- * The query has to run on every tick: the element that exists before the chunk
- * resolves is the fallback textarea, and it is unmounted when CodeMirror takes
- * over. Capturing it once would wait forever. The longer timeout covers a
- * parallel suite where several workers compile the editor chunk at once.
+ * Find the focusable CodeMirror input mounted by the composer.
  */
 export async function waitForComposerEditor(): Promise<HTMLElement> {
   let element: HTMLElement | null = null;
   await waitFor(
     () => {
-      element =
-        screen
-          .queryAllByRole("textbox")
-          .find((candidate) => editorViewFor(candidate) !== null) ?? null;
+      element = screen.queryAllByRole("textbox").find((candidate) => editorViewFor(candidate) !== null) ?? null;
       expect(element).not.toBeNull();
     },
     { timeout: 5000 },
@@ -49,13 +36,7 @@ export async function waitForEditor(element: HTMLElement): Promise<void> {
 
 export function replaceComposerText(element: HTMLElement, value: string): void {
   const view = EditorView.findFromDOM(element);
-  if (!view) {
-    if (element instanceof HTMLTextAreaElement) {
-      fireEvent.change(element, { target: { value } });
-      return;
-    }
-    throw new Error("The composer is neither a CodeMirror editor nor a textarea");
-  }
+  if (!view) throw new Error("The composer CodeMirror editor is not mounted");
   act(() => {
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: value },

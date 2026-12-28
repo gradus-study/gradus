@@ -14,9 +14,9 @@ const NEXT_BIN = path.join(WEB_ROOT, "node_modules", "next", "dist", "bin", "nex
 // notebook home 450KB, mastery 1063KB. These measurements
 // are identical on preview before the Edge TTS change; retain ~2–4% headroom.
 const ROUTE_TARGETS = [
-  // Chat measures about 1,539 KB today; shrinking its bundle is tracked separately.
-  { route: "/chat", requestPath: "/chat", budgetKb: 1_600 },
-  { route: "/chat/[sessionId]", requestPath: "/chat/perf-budget", budgetKb: 1_600 },
+  // Static CodeMirror in the composer is accepted; bundle reduction is separate work.
+  { route: "/chat", requestPath: "/chat", budgetKb: 3_104 },
+  { route: "/chat/[sessionId]", requestPath: "/chat/perf-budget", budgetKb: 3_104 },
   { route: "/settings", requestPath: "/settings", budgetKb: 840 },
   { route: "/knowledge-bases", requestPath: "/knowledge-bases", budgetKb: 550 },
   { route: "/co-writer", requestPath: "/co-writer", budgetKb: 470 },

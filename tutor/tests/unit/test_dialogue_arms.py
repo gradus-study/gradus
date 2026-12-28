@@ -21,7 +21,7 @@ from tm.services.source_identity import MODEL_LABELS
 
 ARMS = {
     "a_base": {"planner_model": "p1", "jev": True,
-               "writer_model": "w1", "claim_check": True},
+               "writer_model": "w1"},
     "b_other_model": {"planner_model": "p2", "jev": False,
              "writer_model": "w2"},
     "c_defaults": {},
@@ -215,15 +215,19 @@ def test_the_clinical_statement_is_asked_for_in_one_place():
     assert holders == ["dialogue/writer/core"]
 
 
-def test_retired_arm_keys_are_ignored_and_logged_once_each(caplog, monkeypatch):
-    from tm.services import dialogue_arms
-    monkeypatch.setattr(dialogue_arms, "_logged_retired_keys", set())
-    caplog.set_level(logging.INFO)
-    for mode in ("handout", "dialogue"):
-        experiment = _experiment(accounts=["u1"], arms={"a": {"mode": mode, "claim_check": True, "writer_model": "w"}})
-        assert resolve_arm(_valves(experiment), "u1") == EffectiveArm(arm="a", writer_model="w")
+@pytest.mark.parametrize("retired_key", ["claim_check", "mode"])
+def test_retired_arm_key_invalidates_experiment_and_is_logged(retired_key, caplog):
+    experiment = _experiment(
+        accounts=["u1"],
+        arms={"a": {"writer_model": "w", retired_key: True}},
+    )
+    with caplog.at_level(logging.WARNING, logger="tm.services.dialogue_arms"):
+        assert parse_experiment(experiment) is None
+        assert resolve_arm(_valves(experiment), "u1") == EffectiveArm(arm="")
     messages = [record.getMessage() for record in caplog.records]
-    assert messages == [f"dialogue_experiment_ignored_key key={key}" for key in ("claim_check", "mode")]
+    assert len(messages) == 2
+    assert all(message.startswith("dialogue_experiment_invalid") for message in messages)
+    assert all("arms.a." + retired_key in message for message in messages)
 
 
 def test_removed_planner_prompt_is_rejected():

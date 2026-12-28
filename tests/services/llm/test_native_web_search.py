@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for native server-side web_search support (#846).
 
 Covers the four seams a native web search crosses:
@@ -19,6 +20,7 @@ import pytest
 
 from deeptutor.runtime.agentic import client as client_module
 from deeptutor.runtime.agentic.client import LLMClientConfig
+from deeptutor.runtime.agentic.messages import assistant_message_with_tool_calls
 from deeptutor.services.llm.provider_core.openai_compat_provider import (
     OpenAICompatProvider,
 )
@@ -286,12 +288,17 @@ async def test_deepseek_reasoning_items_are_replayed_after_a_local_tool_call() -
         max_tokens=256,
     )
     native_items = first.provider_specific_fields["native_output_items"]
-    assistant = {
-        "role": "assistant",
-        "content": first.content,
-        "tool_calls": [first.tool_calls[0].to_openai_tool_call()],
-        "_provider_response_state": {"responses_output_items": native_items},
-    }
+    assistant = assistant_message_with_tool_calls(
+        first.content,
+        [
+            {
+                "id": first.tool_calls[0].id,
+                "name": first.tool_calls[0].name,
+                "arguments": json.dumps(first.tool_calls[0].arguments, ensure_ascii=False),
+            }
+        ],
+    )
+    assistant["_provider_response_state"] = {"responses_output_items": native_items}
 
     followup = provider._build_responses_body(
         [

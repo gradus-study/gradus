@@ -9,15 +9,6 @@ export type NormalizedQuizQuestionType =
   | "written"
   | "coding";
 
-export const QUIZ_QUESTION_TYPES: ReadonlyArray<NormalizedQuizQuestionType> = [
-  "choice",
-  "concept",
-  "fill_in_blank",
-  "short_answer",
-  "written",
-  "coding",
-];
-
 const QUESTION_TYPE_ALIASES: Record<string, NormalizedQuizQuestionType> = {
   choice: "choice",
   multiple_choice: "choice",
