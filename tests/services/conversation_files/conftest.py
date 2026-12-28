@@ -13,6 +13,9 @@ import shutil
 
 import pytest
 
+from deeptutor.services.ocr import provider
+from deeptutor.services.rag import attachment_retention, attachments
+from deeptutor.services.session import sqlite_store
 from tests._support.conversation_files import Clock, Conversation
 from tests._support.recognition_server import TOKEN, RecognitionServer
 
@@ -54,7 +57,7 @@ def start(explicit_account, recognition):
 
 @pytest.fixture
 def clock(monkeypatch):
-    return Clock(monkeypatch)
+    return Clock(monkeypatch, attachments, attachment_retention, provider, sqlite_store)
 
 
 class Office:
