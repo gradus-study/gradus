@@ -296,17 +296,6 @@
       },
       "auth": "public",
       "order": 838
-    },
-    {
-      "reference": "deeptutor.api.routers.quiz_judge:router",
-      "options": {
-        "prefix": "/ws",
-        "tags": [
-          "quiz-judge"
-        ]
-      },
-      "auth": "public",
-      "order": 842
     }
   ],
   "commands": [],

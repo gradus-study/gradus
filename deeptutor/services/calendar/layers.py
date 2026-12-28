@@ -27,7 +27,6 @@ def owner_key():
 def read_layers(workspace_id, start, end, tzid):
     from deeptutor.modules.catalog import module_enabled
     from deeptutor.services.cron.service import compute_next_run, get_cron_service
-    from deeptutor.services.practice.analytics import calendar_timestamps
     from deeptutor.services.session.ports import session_reader_factory
 
     tz = zone(tzid)
@@ -72,11 +71,6 @@ def read_layers(workspace_id, start, end, tzid):
         for timestamp in LearningService(learning).evidence_timestamps(lo, hi):
             footprint(timestamp).mastery_evidence += 1
 
-    due, reviewed = calendar_timestamps(lo, hi)
-    for timestamp in due:
-        review(timestamp).practice += 1
-    for timestamp in reviewed:
-        footprint(timestamp).practice_reviews += 1
     sessions_by_day = {}
     for activity in session_reader_factory().sync_reader(workspace_id).activity(start=lo, end=hi):
         sessions_by_day.setdefault(day(activity.created_at), {})[activity.session_id] = (

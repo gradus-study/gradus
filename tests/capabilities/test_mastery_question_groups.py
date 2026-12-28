@@ -258,12 +258,6 @@ async def test_partial_grade_tool_and_status_preserve_child_identity(service, mo
     from deeptutor.capabilities.mastery import tools
 
     monkeypatch.setattr(tools, "_new_service", lambda: service)
-    synced = []
-
-    async def sync(**kwargs):
-        synced.append(kwargs["pending"].question_id)
-
-    monkeypatch.setattr(tools, "_sync_mastery_attempt_to_question_bank", sync)
     service.register_question("p", group())
     graded = await tools.MasteryGradeTool().execute(
         _mastery_path_id="p", question_id="g", answers={"q2": "beta"}
@@ -271,7 +265,6 @@ async def test_partial_grade_tool_and_status_preserve_child_identity(service, mo
     assert graded.success
     assert graded.metadata["mastery_grade"]["complete"] is False
     assert graded.metadata["mastery_grade"]["remaining_question_ids"] == ["q1"]
-    assert synced == ["q2"]
     status = await tools.MasteryStatusTool().execute(_mastery_path_id="p")
     pending = status.metadata["mastery_status"]["pending_interaction"]
     assert pending["answers"] == {"q2": "beta"}
@@ -334,12 +327,6 @@ async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, 
     from deeptutor.capabilities.mastery import tools
 
     monkeypatch.setattr(tools, "_new_service", lambda: service)
-    synced = []
-
-    async def sync(**kwargs):
-        synced.append(kwargs["pending"].question_id)
-
-    monkeypatch.setattr(tools, "_sync_mastery_attempt_to_question_bank", sync)
     result = await register_quiz(
         _mastery_path_id="p",
         questions=[
@@ -359,7 +346,6 @@ async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, 
     assert graded.success
     payload = graded.metadata["mastery_grade"]
     assert len(payload["result"]["results"]) == 2
-    assert set(synced) == {q.question_id for q in leaves}
 
 
 def test_committed_group_answers_are_authoritative_after_reload(service, judge):

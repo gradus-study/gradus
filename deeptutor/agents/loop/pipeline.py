@@ -34,7 +34,6 @@ from deeptutor.agents._shared.tool_composition import (
     compose_enabled_tools,
     default_optional_tools,
     user_has_mastery_topics,
-    user_has_question_bank,
 )
 from deeptutor.agents._shared.tool_runtime import bind_workspace_tool_runtime
 from deeptutor.agents.loop.citation_numbers import TurnCitationLedger
@@ -727,7 +726,6 @@ class AgenticLoopPipeline:
                 # the investigation over attached sources), not the answer loop.
                 # Keep it off the answer surface even when sources are present.
                 has_sources=False,
-                has_question_bank=user_has_question_bank(),
                 has_skills=bool(context.skills_manifest),
                 has_deferred_tools=getattr(self, "_deferred_loader", None) is not None,
                 has_exec=getattr(self, "_exec_enabled", False),
