@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from deeptutor.runtime.coordination import MemoryCoordinator, RuntimeCoordinator
+from deeptutor.runtime.coordination import memory as memory_module
 
 
 @pytest.mark.asyncio
@@ -114,11 +116,17 @@ async def test_background_command_ack_rejects_stale_leader_fence() -> None:
 
 
 @pytest.mark.asyncio
-async def test_expired_lease_is_reported_without_changing_turn_state() -> None:
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.01)
+async def test_expired_lease_is_reported_without_changing_turn_state(monkeypatch) -> None:
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(
+        memory_module,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
+    coordinator = MemoryCoordinator()
     lease = await coordinator.acquire_turn("turn-a", "session-1", "worker-a")
     assert lease is not None
-    await asyncio.sleep(0.02)
+    now[0] += coordinator.lease_ttl_seconds + 1
 
     assert await coordinator.get_lease("turn-a") is None
     assert await coordinator.list_expired_turn_ids() == ["turn-a"]
@@ -216,7 +224,13 @@ async def test_acknowledged_turn_releases_payloads_but_live_owner_keeps_them() -
 
 
 @pytest.mark.asyncio
-async def test_a_tail_outlives_the_lease_until_it_is_closed_or_forgotten() -> None:
+async def test_a_tail_outlives_the_lease_until_it_is_closed_or_forgotten(monkeypatch) -> None:
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(
+        memory_module,
+        "time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
     coordinator = MemoryCoordinator()
     lease = await coordinator.acquire_turn("turn-a", "session-1", "worker-a")
     assert lease is not None
@@ -229,7 +243,6 @@ async def test_a_tail_outlives_the_lease_until_it_is_closed_or_forgotten() -> No
     await coordinator.close_tail("turn-a")
     assert await coordinator.is_tail_open("turn-a") is False
 
-    coordinator.tail_ttl_seconds = 0.02
     await coordinator.open_tail("turn-a")
-    await asyncio.sleep(0.04)
+    now[0] += coordinator.tail_ttl_seconds + 1
     assert await coordinator.is_tail_open("turn-a") is False

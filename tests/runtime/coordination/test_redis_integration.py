@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
-import uuid
 
 import pytest
 import pytest_asyncio
@@ -20,7 +20,9 @@ async def coordinator():
     url = os.environ.get("DEEPTUTOR_TEST_REDIS_URL", "")
     if not url:
         pytest.skip("DEEPTUTOR_TEST_REDIS_URL is not configured")
-    prefix = f"deeptutor-test-{uuid.uuid4().hex}"
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    suffix = hashlib.sha256(f"{os.getpid()}-{worker}".encode()).hexdigest()[:16]
+    prefix = f"deeptutor-test-{suffix}"
     instance = RedisCoordinator(url, key_prefix=prefix, lease_ttl_seconds=10)
     if not await instance.health():
         pytest.skip("test Redis is unavailable")
@@ -112,6 +114,7 @@ async def test_two_redis_coordinators_share_turn_and_background_streams(coordina
         await second.close()
 
 
+@pytest.mark.wall_clock
 async def test_recovery_preserves_shared_events_and_live_owner(coordinator, tmp_path) -> None:
     store = SQLiteSessionStore(tmp_path / "recovery.db")
     session = await store.ensure_session(None)
@@ -132,7 +135,7 @@ async def test_recovery_preserves_shared_events_and_live_owner(coordinator, tmp_
     # expired-candidate index). Keep the shared event stream intact.
     await coordinator.client.pexpire(coordinator._key("lease", "turn", lease.turn_id), 1)
     await coordinator.client.zadd(coordinator._key("leases", "turns"), {lease.turn_id: 0})
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.02)  # noqa: TID251 -- Redis applies expiry using its server clock.
     assert await recovery.recover_once() == 1
     events = await store.get_events(lease.turn_id)
     assert [event["type"] for event in events] == ["content", "error", "done"]
@@ -154,9 +157,14 @@ async def test_a_tail_is_shared_and_outlives_the_lease(coordinator) -> None:
         await coordinator.close_tail("turn-tail")
         assert await second.is_tail_open("turn-tail") is False
 
-        coordinator.tail_ttl_seconds = 0.05
         await coordinator.open_tail("turn-tail")
-        await asyncio.sleep(0.1)
+        await coordinator.client.pexpire(coordinator._key("tail", "turn-tail"), 1)
+
+        async def wait_for_expiry():
+            while await second.is_tail_open("turn-tail"):
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait_for_expiry(), timeout=5)
         assert await second.is_tail_open("turn-tail") is False
     finally:
         await second.close()

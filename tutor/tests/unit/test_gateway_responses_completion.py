@@ -9,6 +9,16 @@ from test_gateway_first_token_timeout import _COMPLETED, _FakeStream
 from virtual_time import run_virtual
 
 
+async def _virtual_delay(seconds: float) -> None:
+    loop = asyncio.get_running_loop()
+    reached = loop.create_future()
+    timer = loop.call_later(seconds, reached.set_result, None)
+    try:
+        await reached
+    finally:
+        timer.cancel()
+
+
 def _item(kind, index, *, content=None, item_type="message"):
     value = {"type": item_type, "id": f"item-{index}"}
     if item_type == "message":
@@ -41,7 +51,7 @@ class _DelayedStream(_FakeStream):
     async def __aiter__(self):
         for index, data in enumerate(self.events):
             if index in self.delays:
-                await asyncio.sleep(self.delays[index])
+                await _virtual_delay(self.delays[index])
             self.seen.append(data)
             yield SimpleNamespace(model_dump=lambda exclude_none, value=data: value)
 

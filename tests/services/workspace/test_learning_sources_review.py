@@ -2,7 +2,7 @@
 """Discovery reads one workspace; saved material references and reviews keep their origin."""
 
 import asyncio
-import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,10 +10,17 @@ from deeptutor.api.routers import dashboard, practice
 from deeptutor.learning.models import TopicSource
 from deeptutor.learning.topic_materials import build_topic_materials, render_topic_manifest
 from deeptutor.services.practice.storage import PracticeStore
-from deeptutor.services.session import get_sqlite_session_store
+from deeptutor.services.practice import storage as practice_storage
+from deeptutor.services.session import get_sqlite_session_store, sqlite_store
 from deeptutor.services.workspace.context import current_workspace_id, workspace_context
 from tests.services.workspace.test_data_scope import account as account
 from tests.services.workspace.test_http_scope import scoped_client as scoped_client
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(sqlite_store, "time", SimpleNamespace(time=lambda: 1_800_000_000.0))
+    monkeypatch.setattr(practice_storage, "time", SimpleNamespace(time=lambda: 1_800_000_000.0))
 
 
 async def seed_question(origin, text):
@@ -86,7 +93,7 @@ def test_recent_system_assessed_correct_question_is_scheduled_for_later(account)
         store = get_sqlite_session_store()
         asyncio.run(store.update_notebook_entry(entry["id"], {"is_correct": True}))
         repo = PracticeStore(store.db_path)
-        now = time.time()
+        now = 1_800_000_000.0
         assert repo.queue("UTC", now=now) == []
         assert repo.queue("UTC", now=now + 4 * 86400) == [entry["id"]]
 
@@ -123,7 +130,7 @@ def test_correct_answers_leave_queue_and_forgotten_questions_return_soon(account
     entry = asyncio.run(seed_question("", "Arithmetic"))
     with workspace_context(""):
         repo = PracticeStore(get_sqlite_session_store().db_path)
-        now = time.time()
+        now = 1_800_000_000.0
         failed = repo.review(entry["id"], "wrong", 0, "again", "A", now=now)
         assert 0 < failed["due_at"] - now < 15 * 60
         assert repo.queue("UTC", now=now + 15 * 60) == [entry["id"]]
