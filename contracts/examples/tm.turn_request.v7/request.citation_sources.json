@@ -12,6 +12,7 @@
   ],
   "metadata": {
     "deeptutor": {
+      "citation_sources": true,
       "course": {
         "aliases": [],
         "binding_id": "bind-tm-service",
@@ -36,7 +37,7 @@
       "course": "数学"
     }
   },
-  "schema_version": "tm.turn_request.v6",
+  "schema_version": "tm.turn_request.v7",
   "session_id": "session-1",
   "style_card": {
     "description": "",
