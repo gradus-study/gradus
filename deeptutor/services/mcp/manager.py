@@ -342,11 +342,11 @@ class MCPConnectionManager:
         from deeptutor.services.mcp.user_config import load_user_mcp_config
 
         async with self._lock_for(owner):
-            config, _rejected = load_user_mcp_config(owner)
-            if not config.servers and not self._has_scope(owner):
+            loaded = load_user_mcp_config(owner)
+            if not loaded.config.servers and not self._has_scope(owner):
                 self._scope_used.pop(owner, None)
                 return []
-            await self._sync_to_config(config, owner=owner)
+            await self._sync_to_config(loaded.config, owner=owner)
             await self._retry_failed_locked(owner)
             self._scope_used[owner] = asyncio.get_running_loop().time()
         await self._evict_cold_scopes(keep=owner)
@@ -364,8 +364,8 @@ class MCPConnectionManager:
         from deeptutor.services.mcp.user_config import load_user_mcp_config
 
         async with self._lock_for(owner):
-            config, _rejected = load_user_mcp_config(owner)
-            await self._sync_to_config(config, owner=owner)
+            loaded = load_user_mcp_config(owner)
+            await self._sync_to_config(loaded.config, owner=owner)
             self._scope_used[owner] = asyncio.get_running_loop().time()
 
     def _has_scope(self, owner: str) -> bool:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A user's own MCP servers: where they live, and what is refused.
 
 Two invariants carry the whole self-service feature. The file must sit outside
@@ -79,9 +80,10 @@ def test_stdio_in_a_hand_edited_file_is_dropped_and_reported(system_root: Path) 
         encoding="utf-8",
     )
 
-    config, rejected = load_user_mcp_config("u_ada")
-    assert set(config.servers) == {"ok"}
-    assert [row.name for row in rejected] == ["evil"]
+    loaded = load_user_mcp_config("u_ada")
+    assert set(loaded.config.servers) == {"ok"}
+    assert [row.name for row in loaded.rejected] == ["evil"]
+    assert loaded.settings_notice is None
 
 
 def test_reserved_tool_name_prefixes_are_refused(system_root: Path) -> None:
@@ -107,8 +109,9 @@ def test_saving_one_server_preserves_the_others(system_root: Path) -> None:
     save_user_server("u_ada", "first", _remote("https://a.example/mcp"))
     save_user_server("u_ada", "second", _remote("https://b.example/mcp"))
 
-    config, _ = load_user_mcp_config("u_ada")
-    assert set(config.servers) == {"first", "second"}
+    loaded = load_user_mcp_config("u_ada")
+    assert set(loaded.config.servers) == {"first", "second"}
+    assert loaded.rejected == []
 
 
 def test_fields_the_editor_does_not_model_survive_a_save(system_root: Path) -> None:
@@ -120,14 +123,14 @@ def test_fields_the_editor_does_not_model_survive_a_save(system_root: Path) -> N
     )
     save_user_server("u_ada", "other", _remote("https://b.example/mcp"))
 
-    config, _ = load_user_mcp_config("u_ada")
-    assert config.servers["kept"].disabled_tools == ["noisy_tool"]
+    loaded = load_user_mcp_config("u_ada")
+    assert loaded.config.servers["kept"].disabled_tools == ["noisy_tool"]
 
 
 def test_owners_are_isolated_from_each_other(system_root: Path) -> None:
     save_user_server("u_ada", "mine", _remote("https://a.example/mcp"))
-    config, _ = load_user_mcp_config("u_bob")
-    assert config.servers == {}
+    loaded = load_user_mcp_config("u_bob")
+    assert loaded.config.servers == {}
 
 
 def test_two_owners_may_use_the_same_server_name(system_root: Path) -> None:
@@ -135,8 +138,8 @@ def test_two_owners_may_use_the_same_server_name(system_root: Path) -> None:
     save_user_server("u_ada", "notion", _remote("https://a.example/mcp"))
     save_user_server("u_bob", "notion", _remote("https://b.example/mcp"))
 
-    assert load_user_mcp_config("u_ada")[0].servers["notion"].url == "https://a.example/mcp"
-    assert load_user_mcp_config("u_bob")[0].servers["notion"].url == "https://b.example/mcp"
+    assert load_user_mcp_config("u_ada").config.servers["notion"].url == "https://a.example/mcp"
+    assert load_user_mcp_config("u_bob").config.servers["notion"].url == "https://b.example/mcp"
 
 
 def test_a_name_colliding_with_a_deployment_server_is_refused() -> None:
@@ -161,12 +164,28 @@ def test_delete_removes_only_that_server(system_root: Path) -> None:
 
     delete_user_server("u_ada", "first")
 
-    config, _ = load_user_mcp_config("u_ada")
-    assert set(config.servers) == {"second"}
+    loaded = load_user_mcp_config("u_ada")
+    assert set(loaded.config.servers) == {"second"}
 
 
 def test_an_unreadable_file_reads_as_empty_rather_than_crashing(system_root: Path) -> None:
     user_mcp_path("u_ada").write_text("{not json", encoding="utf-8")
-    config, rejected = load_user_mcp_config("u_ada")
-    assert config.servers == {}
-    assert rejected == []
+    loaded = load_user_mcp_config("u_ada")
+    assert loaded.config.servers == {}
+    assert loaded.rejected == []
+    assert (
+        loaded.settings_notice
+        == "Your MCP settings file could not be read. It was treated as empty."
+    )
+
+
+def test_invalid_server_settings_read_as_empty_without_a_file_notice(system_root: Path) -> None:
+    user_mcp_path("u_ada").write_text(
+        '{"servers": {"broken": {"tool_timeout": 0}}}', encoding="utf-8"
+    )
+
+    loaded = load_user_mcp_config("u_ada")
+
+    assert loaded.config.servers == {}
+    assert loaded.rejected == []
+    assert loaded.settings_notice is None

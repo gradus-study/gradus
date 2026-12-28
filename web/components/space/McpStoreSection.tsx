@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useState } from "react";
 import { AlertTriangle, Loader2, Plug, Plus } from "lucide-react";
@@ -100,6 +101,15 @@ export default function McpStoreSection() {
           ) : (
             mcp.servers && (
               <>
+                {view?.settingsNotice && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-[var(--warning)] bg-[var(--warning-surface)] px-3 py-2 text-[12px] text-[var(--warning-foreground)]"
+                  >
+                    {view.settingsNotice}
+                  </div>
+                )}
+
                 <McpServerList
                   surface={SPACE_MCP_SURFACE}
                   servers={mcp.servers}
