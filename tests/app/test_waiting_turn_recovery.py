@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A ``waiting_input`` turn whose waiter is gone must not block the session.
 
 #1297: the row says ``waiting_input`` after the worker that owned the turn
@@ -204,9 +205,8 @@ async def test_live_owner_still_receives_replies(tmp_path, llm_and_context) -> N
     # The owner consumes the routed command, the pipeline resumes, and the
     # turn leaves waiting_input on its own — reap never interfered.
     row = await store_b.get_turn(turn["id"])
-    for _ in range(100):
-        row = await store_b.get_turn(turn["id"])
-        if row["status"] != "waiting_input":
-            break
-        await asyncio.sleep(0.05)
+    async with asyncio.timeout(5):
+        while row["status"] == "waiting_input":
+            await asyncio.sleep(0)
+            row = await store_b.get_turn(turn["id"])
     assert row["status"] in ("running", "completed")
