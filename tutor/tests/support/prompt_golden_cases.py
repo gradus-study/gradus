@@ -21,7 +21,6 @@ from typing import Any, Dict
 
 import teaching_pipe
 from tm.services import (
-    conversation_context,
     discipline,
     notation,
     notation_first_use,
@@ -153,13 +152,6 @@ def collect() -> Dict[str, str]:
     cases["practice/requirements_choice"] = practice.PracticeCardPlanner._requirements(
         "practice", "特征值", "choice")
 
-    cases["conversation_context/context"] = conversation_context.ConversationContext.render([
-        {"student": "特征值是什么？", "teacher": "先看定义。"},
-        {"student": "那怎么算？", "teacher": "解特征方程。"},
-    ])
-    cases["conversation_context/compress"] = _dump(conversation_context.ConversationContext.compress(
-        {"student": "那怎么算？", "teacher": "解特征方程。\n第二行不保留。"}))
-
     # ── discipline ────────────────────────────────────────────────────────────
     discipline_prompts = _discipline_questions()
     cases["discipline/jev_questions"] = _dump({
@@ -169,18 +161,6 @@ def collect() -> Dict[str, str]:
     cases["student_information"] = student_information({
         "_about_me": {"address": "同学", "free_text": "我学物理，喜欢先看具体例子。\n<quoted text>"}},
         str(_runtime_dir()))
-
-    # New ACL prompts have no pre-refactor baseline; pin their production composition.
-    try:
-        from tm.services.turn_prompts import turn_judgment_questions
-    except ImportError:
-        pass
-    else:
-        cases["turn_boundary/jev_questions"] = _dump(turn_judgment_questions(
-            {"kp1": "复数极限与连续", "kp2": "复数导数"},
-            2,
-        ))
-        cases["turn_boundary/jev_questions_no_candidates"] = _dump(turn_judgment_questions({}, 0))
 
     # Pin every dialogue asset, including the resident index and on-demand wiki pages.
     from prompt_layout import PromptLayout

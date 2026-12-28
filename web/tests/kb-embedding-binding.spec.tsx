@@ -27,7 +27,7 @@ vi.mock("@/features/knowledge/api/engines", () => ({
   getEngineModelOptions: fixtures.models,
   getEmbeddingUsage: fixtures.usage,
 }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: (...args: unknown[]) => fixtures.fetch(...args),
   apiUrl: (url: string) => url,
 }));

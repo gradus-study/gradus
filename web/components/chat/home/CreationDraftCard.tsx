@@ -14,7 +14,7 @@ import Link from "next/link";
 import { useTranslation } from "react-i18next";
 
 import Tooltip from "@/shared/ui/Tooltip";
-import type { CreationDraftData } from "@/lib/creation-draft";
+import type { CreationDraft as CreationDraftData } from "@/core/turn/creation-draft";
 import {
   approveCreationDraft,
   CreationApiError,

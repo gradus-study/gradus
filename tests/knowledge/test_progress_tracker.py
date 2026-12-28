@@ -91,9 +91,7 @@ def test_update_carries_a_translatable_template(tmp_path) -> None:
     """
     from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 
-    seen: list[dict] = []
     tracker = ProgressTracker("kb", tmp_path)
-    tracker.set_callback(seen.append)
 
     tracker.update(
         ProgressStage.PROCESSING_DOCUMENTS,
@@ -103,7 +101,7 @@ def test_update_carries_a_translatable_template(tmp_path) -> None:
         total=7,
     )
 
-    payload = seen[-1]
+    payload = json.loads(tracker.progress_file.read_text(encoding="utf-8"))
     assert payload["message_key"] == "Describing images: {{current}}/{{total}}"
     assert payload["message_params"] == {"current": 3, "total": 7}
     assert payload["message"] == "Describing images: 3/7"
@@ -112,11 +110,10 @@ def test_update_carries_a_translatable_template(tmp_path) -> None:
 def test_update_keeps_an_explicit_message_verbatim(tmp_path) -> None:
     from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 
-    seen: list[dict] = []
     tracker = ProgressTracker("kb", tmp_path)
-    tracker.set_callback(seen.append)
 
     tracker.update(ProgressStage.INITIALIZING, "already rendered")
 
-    assert seen[-1]["message"] == "already rendered"
-    assert "message_key" not in seen[-1]
+    payload = json.loads(tracker.progress_file.read_text(encoding="utf-8"))
+    assert payload["message"] == "already rendered"
+    assert "message_key" not in payload

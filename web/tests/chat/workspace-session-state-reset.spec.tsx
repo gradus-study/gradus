@@ -131,8 +131,8 @@ describe("ChatWorkspace persistent session switching", () => {
       fireEvent.click(screen.getByRole("button", { name: "Expand editor" }));
     });
     await settle();
-    expect(screen.getByRole("button", { name: "Compose" })).toBeInTheDocument();
-    expect(screen.getByText("Editing in the side panel")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Compose" })).toBeInTheDocument();
+    expect(await screen.findByText("Editing in the side panel")).toBeInTheDocument();
 
     await goTo("session-b");
     await waitFor(() => expect(chat.state.sessionId).toBe("session-b"));

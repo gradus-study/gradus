@@ -163,7 +163,7 @@ async def test_send_from_an_unrefreshed_page_keeps_every_taught_point(talk: Conv
     assert (await talk.row(turn_id))["parent_message_id"] == before[-1]["id"]
     # The page compares this with the parent it named and reloads the middle turns.
     assert talk.done(turn_id)["parent_message_id"] == before[-1]["id"]
-    path = await talk.env.turns.store.get_message_path(talk.sid, after[-1]["id"])
+    path = await talk.env.turns.store.get_messages_for_context(talk.sid, after[-1]["id"])
     assert [m["id"] for m in path] == [m["id"] for m in after]
 
 
@@ -328,7 +328,7 @@ async def assert_continues_after(talk: Conversation, turn_id: str, newest: int) 
     history = [m["content"] for m in talk.env.turns.contexts[turn_id].conversation_history]
     assert "继续1" in history
     rows = await talk.messages()
-    path = await talk.env.turns.store.get_message_path(talk.sid, rows[-1]["id"])
+    path = await talk.env.turns.store.get_messages_for_context(talk.sid, rows[-1]["id"])
     assert path[0]["id"] == rows[0]["id"], "the new turn is reachable from the first message"
 
 

@@ -5,7 +5,7 @@ import {
   filesTakenBy,
   messageFiles,
   wireAttachments,
-} from '@/features/chat/model/attachments'
+} from '@/core/turn/attachments'
 
 const uploaded = { type: 'file', filename: 'a b.pdf', id: 'u1', upload: true }
 

@@ -1593,9 +1593,7 @@ class MasteryBuildTool(BaseTool):
             )
         except ObjectiveRelationError as exc:
             return report(ToolResult(content=str(exc), success=False))
-        await asyncio.to_thread(
-            _advance_course_on_build, service, path_id, had_outline=had_outline
-        )
+        await asyncio.to_thread(_advance_course_on_build, service, path_id, had_outline=had_outline)
         kp_count = sum(len(m.knowledge_points) for m in new_modules)
         payload: dict[str, Any] = {
             "status": "built",
@@ -2318,7 +2316,7 @@ class MasterySourcesTool(BaseTool):
             name="mastery_sources",
             description=(
                 "Change which materials this mastery goal uses. Outline mode only. "
-                "Call with action='preview' and add=[{kind, source_id, label}] or "
+                "Call with action='preview' and add=[{kind, source_id, label, metadata?}] or "
                 "add=[{candidate_id}] (usually copied from material_candidates in "
                 "mastery_status; any library, library document or book the learner can access "
                 "is allowed) and/or remove=[topic source ids from mastery_status sources, or "
@@ -2350,8 +2348,9 @@ class MasterySourcesTool(BaseTool):
                     name="add",
                     type="array",
                     description=(
-                        "Preview only: materials to add, each {kind, source_id, label} or "
-                        "{candidate_id} from material_candidates."
+                        "Preview only: materials to add, each {kind, source_id, label, "
+                        "metadata?} or {candidate_id} from material_candidates. Set "
+                        "metadata.kb_name to the candidate's kb_name when supplied."
                     ),
                     required=False,
                     nullable=True,
@@ -2362,6 +2361,10 @@ class MasterySourcesTool(BaseTool):
                             "source_id": {"type": "string"},
                             "label": {"type": "string"},
                             "candidate_id": {"type": "string"},
+                            "metadata": {
+                                "type": "object",
+                                "properties": {"kb_name": {"type": "string"}},
+                            },
                         },
                     },
                 ),

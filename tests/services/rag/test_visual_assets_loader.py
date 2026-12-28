@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 from pathlib import Path
@@ -77,7 +78,15 @@ def test_loader_prepare_uses_candidate_row_fields(tmp_path: Path) -> None:
     fallbacks = FigureVisionRequestBuilder.prepare(
         [cand], mode="image_all", loader=FigureVisionAssetLoader(kb)
     )
-    assert fallbacks == 0 and cand.image_asset is not None
+    assert fallbacks == 0
+    assert cand.image_asset is not None
+    assert cand.image_asset.image_format == "png"
+    assert (cand.image_asset.width, cand.image_asset.height) == (300, 300)
+    encoded = base64.b64decode(cand.image_asset.data_base64)
+    assert cand.image_asset.encoded_size == len(encoded)
+    with Image.open(io.BytesIO(encoded)) as image:
+        assert image.size == (300, 300)
+        assert image.getpixel((0, 0)) == (9, 8, 7)
 
 
 def _manifest_kb(tmp_path: Path, name: str = "kb"):
@@ -147,7 +156,6 @@ def test_concurrent_reads_scan_the_manifest_exactly_once(tmp_path: Path, monkeyp
     def worker():
         store = va.VisualAssetStore(kb)
         results.append(store.read(sha))
-        store._slim_index()
 
     threads = [threading.Thread(target=worker) for _ in range(8)]
     [t.start() for t in threads]

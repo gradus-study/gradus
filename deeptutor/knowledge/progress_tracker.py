@@ -4,7 +4,6 @@ Progress Tracker - Tracks knowledge base initialization progress
 """
 
 import asyncio
-from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 import json
@@ -56,21 +55,10 @@ class ProgressTracker:
         self.base_dir = base_dir
         self.kb_dir = base_dir / kb_name
         self.progress_file = self.kb_dir / ".progress.json"
-        self._callbacks: list = []  # Support multiple callbacks
         self.task_id: str | None = None  # Task ID (for log identification)
 
-    def set_callback(self, callback: Callable[[dict], None]):
-        """Set progress callback function (can be called multiple times to add multiple callbacks)"""
-        if callback not in self._callbacks:
-            self._callbacks.append(callback)
-
-    def remove_callback(self, callback: Callable[[dict], None]):
-        """Remove progress callback function"""
-        if callback in self._callbacks:
-            self._callbacks.remove(callback)
-
     def _notify(self, progress: dict):
-        """Notify progress update (call all callbacks)"""
+        """Publish progress updates to the active server event stream."""
         from deeptutor.runtime.mode import is_server
 
         if is_server():
@@ -84,13 +72,6 @@ class ProgressTracker:
                     pass
             except (ImportError, Exception):
                 pass
-
-        for callback in self._callbacks:
-            try:
-                callback(progress)
-            except Exception as e:
-                _logger_instance().debug("Progress callback error: %s", e)
-
     def _save_progress(self, progress: dict):
         """Save progress to kb_config.json and local .progress.json file"""
         # Save to kb_config.json (centralized config)

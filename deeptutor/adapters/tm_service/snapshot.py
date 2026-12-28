@@ -79,10 +79,6 @@ class MasterySnapshotBuilder:
             return str(course.get("path_id") or "").strip()
         return str(metadata.get("mastery_path_id") or "").strip()
 
-    def needs_replan(self, path_id: str) -> bool:
-        """Whether ``path_id`` has an outline that must be re-planned before a snapshot can be sent."""
-        return self._learning_store().path_requires_replan(path_id)
-
     def build(self, path_id: str) -> dict[str, Any]:
         """Snapshot ``path_id``; an unreadable, empty or ``replan_required`` path yields an explicit status."""
         try:

@@ -3,11 +3,8 @@
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useEffect, useMemo, useState } from "react";
-import {
-  knowledgeBaseFilePath,
-  knowledgeBaseFilePreviewTextPath,
-  type KnowledgeBaseFile,
-} from "@/features/knowledge/api/files";
+import { knowledgeBaseFilePath, knowledgeBaseFilePreviewTextPath } from "@/features/knowledge/api/client";
+import { type KnowledgeBaseFile } from "@/features/knowledge/model/types";
 import type { KnowledgeBase } from "@/lib/knowledge-helpers";
 import type { TaskState } from "@/hooks/useKnowledgeProgress";
 import type { FilePreviewSource } from "@/components/chat/preview/previewerFor";

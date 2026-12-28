@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { SettingsAccess } from "@/features/settings/navigation/settings-access";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 
 export type LibraryLoadState = "loading" | "ready" | "unavailable" | "error";
 

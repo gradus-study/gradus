@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import SettingsPageContent from "@/components/settings/SettingsPageContent";
 import ShortcutHelpDialog from "@/components/common/ShortcutHelpDialog";
 import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";
@@ -293,7 +293,6 @@ describe("admin deep links redirect to the /admin panel", () => {
     const admin = renderPage(<SettingsPageContent section="kb" />);
     await screen.findByText("Storage usage");
     expect(screen.queryByText("Engine")).toBeNull();
-    expect(screen.queryByText("Image description model")).toBeNull();
     expect(screen.queryByText("Document parsing settings")).toBeNull();
     admin.unmount();
 

@@ -1,4 +1,5 @@
-import { apiFetch, apiUrl } from "@/lib/api";
+// Modified by the Gradus project, 2026.
+import { apiFetch, apiUrl } from "@/core/http/client";
 
 export type McpTransport = "stdio" | "sse" | "streamableHttp";
 
@@ -80,6 +81,8 @@ export interface McpRejectedServer {
  * `servers` + `status` shape (see `deeptutor/api/routers/space_mcp.py`).
  */
 export interface McpUserView {
+  /** A file-level warning; it does not name or remove any server. */
+  settingsNotice: string | null;
   /**
    * Server name → the credential fields that have a stored value. The values
    * themselves never leave the backend, so this is only ever a "configured"
@@ -445,6 +448,8 @@ function normalizeStoreState(raw: unknown): McpStoreState {
     servers: normalizeServers(data.servers),
     status: normalizeStatusRows(data.status),
     user: {
+      settingsNotice:
+        typeof data.settings_notice === "string" ? data.settings_notice : null,
       configuredSecrets: Object.fromEntries(
         Object.entries(secrets).map(([name, fields]) => [
           name,

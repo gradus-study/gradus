@@ -31,7 +31,7 @@ from deeptutor.services.settings import interface_settings
     ],
 )
 def test_turn_language_uses_resolved_interface_settings(saved, expected):
-    interface_settings.replace_ui_settings(saved)
+    interface_settings.update_ui_settings(saved)
     assert interface_settings.get_turn_response_language() == expected
 
 
@@ -41,7 +41,7 @@ def test_unset_turn_language_defaults_to_english_without_settings():
 
 
 def test_turn_language_preserves_saved_answer_language():
-    interface_settings.replace_ui_settings({"response_language": "fr"})
+    interface_settings.update_ui_settings({"response_language": "fr"})
     assert interface_settings.get_turn_response_language() == "fr"
 
 
@@ -101,7 +101,7 @@ async def test_fresh_account_turn_inherits_admission_locale(
 @pytest.mark.parametrize("action", ["new", "continue", "regenerate", "resend"])
 @pytest.mark.asyncio
 async def test_saved_language_ignores_retired_session_preference(monkeypatch, tmp_path, action):
-    interface_settings.replace_ui_settings({"response_language": "zh"})
+    interface_settings.update_ui_settings({"response_language": "zh"})
     store = SQLiteSessionStore(tmp_path / "retired-preference.db")
     session = await store.ensure_session(None)
     # Retain the old on-disk key to exercise reads without a migration.
@@ -165,7 +165,7 @@ async def test_saved_language_ignores_retired_session_preference(monkeypatch, tm
 async def test_turn_language_reaches_chat_plan_prompts_and_explanation_request(
     monkeypatch, tmp_path, capability, saved, language, message, expected
 ):
-    interface_settings.replace_ui_settings(saved)
+    interface_settings.update_ui_settings(saved)
     store = SQLiteSessionStore(tmp_path / "language.db")
     runtime = TurnRuntimeManager(store)
     application = TurnApplicationService(
@@ -224,7 +224,7 @@ async def test_turn_language_follows_current_saved_setting(monkeypatch, tmp_path
     session_id = session["id"]
     await store.add_message(session_id, role="user", content="请帮我制定学习计划")
     for language in ["zh", "fr", "en"]:
-        interface_settings.replace_ui_settings({"response_language": language})
+        interface_settings.update_ui_settings({"response_language": language})
         if action == "submit":
             session, turn = await runtime.start_turn(
                 {
@@ -262,7 +262,7 @@ async def test_client_and_session_language_do_not_override_saved_settings(
     if saved is None:
         assert not interface_settings._interface_settings_file().exists()
     else:
-        interface_settings.replace_ui_settings(saved)
+        interface_settings.update_ui_settings(saved)
     store = SQLiteSessionStore(tmp_path / "regenerate-language.db")
     session = await store.ensure_session(None)
     await store.update_session_preferences(session["id"], {"language": "en"})

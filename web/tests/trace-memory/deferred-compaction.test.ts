@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { StreamEvent } from "../../features/chat/model/protocol";
-import { traceSettleAction } from "../../features/chat/trace/memory";
+import type { StreamEvent } from "@/core/turn/protocol";
+import { traceSettleAction } from "@/core/turn/trace-memory";
 import { event } from "../helpers/trace-memory-support";
 
 /* ------------------------------------------------------------------ */

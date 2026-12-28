@@ -1,8 +1,8 @@
 // Modified by the Gradus project, 2026.
-import { invalidateClientCache } from './client-cache'
+import { invalidateClientCache } from '@/core/client-cache'
 import { browserStorage } from '@/shared/storage'
-import { apiFetch, apiUrl } from '@/lib/api'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { apiFetch, apiUrl } from '@/core/http/client'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import type { components } from '@/contracts/generated/api'
 
 export type AccountConfig = components['schemas']['AccountConfigResponse']

@@ -3,7 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import KbIndexingRun from "@/components/knowledge/KbIndexingRun";
-import { apiFetch } from "@/shared/api/client";
+import { apiFetch } from "@/core/http/client";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/core/http/client", () => ({ apiFetch: vi.fn() }));

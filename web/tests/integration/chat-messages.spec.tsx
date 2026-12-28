@@ -1,8 +1,9 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ChatMessageList } from '@/features/chat/messages'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import type { StreamEvent } from '@/core/turn/protocol'
 import type { SessionSummary } from '@/lib/session-api'
 import { initI18n } from '@/i18n/init'
 

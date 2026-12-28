@@ -539,7 +539,6 @@ def test_forced_cited_figure_cut_by_truncation_is_restored_from_universe() -> No
 # ---- figure reference index (thread-safe prewarm) ------------------------------
 
 import threading
-import time
 
 from deeptutor.services.rag.pipelines.library_search import figure_refs as figure_refs_module
 from deeptutor.services.rag.pipelines.library_search.figures import (
@@ -808,7 +807,9 @@ def test_borrow_path_judge_failure_borrows_nothing(kb: Path, reason: str) -> Non
     assert choice.viz_suggested is False
 
 
-def _fresh_cache(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+def _fresh_cache(
+    monkeypatch: pytest.MonkeyPatch, scan_release: threading.Event | None = None
+) -> list[int]:
     monkeypatch.setattr(ChunkRefReader, "_indexes", {})
     monkeypatch.setattr(ChunkRefReader, "_building", {})
     scans: list[int] = []
@@ -816,7 +817,8 @@ def _fresh_cache(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     def counting(cls, connection):
         scans.append(1)
-        time.sleep(0.05)
+        if scan_release is not None:
+            scan_release.wait(timeout=2)
         return original(cls, connection)
 
     monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(counting))
@@ -824,10 +826,11 @@ def _fresh_cache(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def test_concurrent_cold_calls_scan_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scans = _fresh_cache(monkeypatch)
+    scan_release = threading.Event()
+    scans = _fresh_cache(monkeypatch, scan_release)
     storage_dir = kb / KB / "fulltext_index_v1"
     results: list[Any] = []
-    barrier = threading.Barrier(8)
+    barrier = threading.Barrier(8, action=scan_release.set)
 
     def call() -> None:
         barrier.wait()
@@ -924,16 +927,31 @@ def test_scan_failure_reaches_every_waiter_and_next_call_retries(
     original = ChunkRefReader._scan.__func__
     attempts: list[int] = []
     started = threading.Event()
+    waiters_ready = threading.Event()
+    waiter_lock = threading.Lock()
+    waiter_seen = 0
+    from concurrent.futures import Future
+
+    class ObservedFuture(Future):
+        def result(self, *args, **kwargs):
+            nonlocal waiter_seen
+            if threading.current_thread() is not owner:
+                with waiter_lock:
+                    waiter_seen += 1
+                    if waiter_seen == 4:
+                        waiters_ready.set()
+            return super().result(*args, **kwargs)
 
     def flaky(cls, connection):
         attempts.append(1)
         if len(attempts) == 1:
             started.set()
-            time.sleep(0.2)
+            waiters_ready.wait(timeout=10)
             raise RuntimeError("scan failed")
         return original(cls, connection)
 
     monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(flaky))
+    monkeypatch.setattr(figure_refs_module, "Future", ObservedFuture)
     storage_dir = kb / KB / "fulltext_index_v1"
     errors: list[str] = []
 

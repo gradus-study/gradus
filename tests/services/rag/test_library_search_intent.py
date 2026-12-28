@@ -39,7 +39,7 @@ def test_intent_normalizes_text_and_deduplicates_types_in_order() -> None:
 
     assert intent.intent_text == "prove the theorem"
     assert intent.required_types == ("定理陈述", "证明")
-    assert intent.is_unconstrained is False
+    assert intent.required_types
     assert intent.to_public() == {
         "intent_id": "work_proof",
         "intent_text": "prove the theorem",
@@ -49,7 +49,6 @@ def test_intent_normalizes_text_and_deduplicates_types_in_order() -> None:
 
 def test_empty_required_types_are_unconstrained() -> None:
     intent = RetrievalIntent.from_mapping({"intent_id": "none"})
-    assert intent.is_unconstrained is True
     assert intent.to_public()["required_types"] == []
 
 

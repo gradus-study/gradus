@@ -13,11 +13,11 @@ import zipfile
 from PIL import Image
 import pytest
 
-from deeptutor.services.parsing.types import ParsedDocument
+from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
 from deeptutor.services.rag.visual_assets import (
     VisualAssetStore,
-    collect_visual_assets,
 )
+from tests._support.visuals import visual_block
 
 
 def _fixture(tmp_path: Path, *, suffix: str = ".pdf", engine: str = "mineru"):
@@ -30,27 +30,16 @@ def _fixture(tmp_path: Path, *, suffix: str = ".pdf", engine: str = "mineru"):
     assets.mkdir(parents=True)
     image = assets / "figure.png"
     Image.new("RGB", (3, 2), color=(17, 99, 211)).save(image)
-    parsed = ParsedDocument(
-        markdown="The learning curve is shown below.\n\n![Learning curve](images/figure.png)",
-        blocks=(
-            [
-                {
-                    "type": "image",
-                    "img_path": str(image),
-                    "page_idx": 2,
-                    "bbox": [10, 20, 100, 200],
-                    "image_caption": ["Learning curve"],
-                }
-            ]
-            if engine == "mineru"
-            else None
-        ),
-        asset_dir=assets,
-        source_hash="source-hash",
+    block = visual_block(
+        source,
+        image,
+        caption="Learning curve",
+        page_index=2 if engine == "mineru" else 0,
+        bbox=(10, 20, 100, 200) if engine == "mineru" else None,
         parser_signature=f"{engine}-signature",
-        engine=engine,
+        parser_engine=engine,
     )
-    return kb_dir, source, image, parsed
+    return kb_dir, source, image, block
 
 
 @pytest.mark.parametrize(
@@ -58,11 +47,14 @@ def _fixture(tmp_path: Path, *, suffix: str = ".pdf", engine: str = "mineru"):
     [(".pdf", "mineru"), (".epub", "text_only")],
 )
 def test_verified_source_visual_contract_and_lifecycle(tmp_path: Path, suffix: str, engine: str):
-    kb_dir, source, image, parsed = _fixture(tmp_path, suffix=suffix, engine=engine)
-    candidates = collect_visual_assets(parsed, source, kb_dir)
-    assert len(candidates) == 1
+    kb_dir, source, image, block = _fixture(tmp_path, suffix=suffix, engine=engine)
+    candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert candidate is not None
+    candidates = [candidate]
     record = candidates[0].record
-    assert record["asset_id"] == collect_visual_assets(parsed, source, kb_dir)[0].record["asset_id"]
+    repeated = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert repeated is not None
+    assert record["asset_id"] == repeated.record["asset_id"]
     assert record["source_path"] == source.name
     assert record["source_document_id"]
     assert record["parser_engine"] == engine
@@ -71,10 +63,10 @@ def test_verified_source_visual_contract_and_lifecycle(tmp_path: Path, suffix: s
         assert record["page_index"] == 2
         assert record["page_number"] == 3
         assert record["bbox"] == [10, 20, 100, 200]
-        assert record["source_locator"] == "blocks.json#/0"
+        assert record["source_locator"] == "tm_blocks:figure-0"
     else:
-        assert record["page_index"] is None
-        assert record["source_locator"].startswith("markdown:")
+        assert record["page_index"] == 0
+        assert record["source_locator"] == "tm_blocks:figure-0"
 
     store = VisualAssetStore(kb_dir)
     store.publish(candidates, replace=True)
@@ -86,14 +78,18 @@ def test_verified_source_visual_contract_and_lifecycle(tmp_path: Path, suffix: s
     persisted.write_bytes(b"\x89PNG\r\n\x1a\ncorrupted")
     assert store.read(record["asset_id"]) is None
     store.publish(candidates, replace=True)
-    newer = ParsedDocument(
-        markdown=parsed.markdown,
-        blocks=parsed.blocks,
-        asset_dir=parsed.asset_dir,
+    newer = visual_block(
+        source,
+        image,
+        caption=block.caption,
+        page_index=block.page_index,
+        bbox=block.bbox,
+        source_hash=block.source_hash,
         parser_signature="new-parser-signature",
-        engine=parsed.engine,
+        parser_engine=block.parser_engine,
     )
-    newer_candidate = collect_visual_assets(newer, source, kb_dir)[0]
+    newer_candidate = TmVisualAssetCandidateFactory().candidate(newer, kb_dir=kb_dir)
+    assert newer_candidate is not None
     store.publish([newer_candidate])
     assert store.read(record["asset_id"]) is not None  # older index version remains valid
     assert store.read(newer_candidate.record["asset_id"]) is not None
@@ -112,8 +108,9 @@ def test_large_existing_manifest_remains_readable_and_accepts_more_figures(tmp_p
     """#1802: a corpus beyond the old 16 MiB limit must retain every reference."""
     import deeptutor.services.rag.visual_assets as assets_module
 
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    original = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, image, block = _fixture(tmp_path)
+    original = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert original is not None
     store = VisualAssetStore(kb_dir)
     store.publish([original])
     # Model a legacy manifest from a figure-heavy KB without 15,000 image copies.
@@ -139,8 +136,9 @@ def test_large_existing_manifest_remains_readable_and_accepts_more_figures(tmp_p
 
 @pytest.mark.parametrize("operation", ["publish", "remove_source", "move_source"])
 def test_unreadable_manifest_is_reported_and_never_overwritten(tmp_path: Path, caplog, operation):
-    kb_dir, source, _image, parsed = _fixture(tmp_path)
-    candidate = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, _image, block = _fixture(tmp_path)
+    candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert candidate is not None
     store = VisualAssetStore(kb_dir)
     store.publish([candidate])
     store.manifest_path.write_bytes(b"{broken manifest")
@@ -158,8 +156,9 @@ def test_unreadable_manifest_is_reported_and_never_overwritten(tmp_path: Path, c
 
 
 def test_changed_image_does_not_replace_existing_manifest(tmp_path: Path):
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    candidate = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, image, block = _fixture(tmp_path)
+    candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert candidate is not None
     store = VisualAssetStore(kb_dir)
     store.publish([candidate])
     before = store.manifest_path.read_bytes()
@@ -173,9 +172,10 @@ def test_changed_image_does_not_replace_existing_manifest(tmp_path: Path):
 def test_size_count_and_rebuild_cleanup(tmp_path: Path, monkeypatch):
     import deeptutor.services.rag.visual_assets as assets_module
 
-    kb_dir, source, image, parsed = _fixture(tmp_path)
+    kb_dir, source, image, block = _fixture(tmp_path)
     store = VisualAssetStore(kb_dir)
-    first = collect_visual_assets(parsed, source, kb_dir)[0]
+    first = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert first is not None
     store.publish([first])
     source.unlink()
     store.publish([], prune_missing=True)
@@ -183,12 +183,29 @@ def test_size_count_and_rebuild_cleanup(tmp_path: Path, monkeypatch):
 
     source.write_bytes(b"source document with a figure")
     monkeypatch.setattr(assets_module, "MAX_IMAGE_BYTES", 10)
-    assert collect_visual_assets(parsed, source, kb_dir) == []
+    assert TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir) is None
     monkeypatch.setattr(assets_module, "MAX_IMAGE_BYTES", 5 * 1024 * 1024)
+    extra_blocks = [block]
     for index in range(2):
-        Image.new("RGB", (3, 2), color=(index * 60, 0, 0)).save(image.parent / f"extra-{index}.png")
-    monkeypatch.setattr(assets_module, "_visual_assets_referenced_blocks_only", lambda: False)
-    assert len(collect_visual_assets(parsed, source, kb_dir)) == 3
+        extra = image.parent / f"extra-{index}.png"
+        Image.new("RGB", (3, 2), color=(index * 60, 0, 0)).save(extra)
+        extra_blocks.append(
+            visual_block(
+                source,
+                extra,
+                block_id=f"extra-{index}",
+                block_order=index + 1,
+                caption=f"Extra {index}",
+                source_hash=block.source_hash,
+            )
+        )
+    factory = TmVisualAssetCandidateFactory()
+    candidates = [
+        candidate
+        for item in extra_blocks
+        if (candidate := factory.candidate(item, kb_dir=kb_dir)) is not None
+    ]
+    assert len(candidates) == 3
 
 
 def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, monkeypatch):
@@ -201,8 +218,9 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     monkeypatch.setattr(config_module, "load_config_with_main", lambda *_args: {})
     knowledge = importlib.import_module("deeptutor.api.routers.knowledge")
 
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    candidate = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, image, block = _fixture(tmp_path)
+    candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert candidate is not None
     VisualAssetStore(kb_dir).publish([candidate])
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", lambda _kb_name: kb_dir / "raw")
     response = asyncio.run(knowledge.serve_kb_visual_asset("kb", candidate.record["asset_id"]))
@@ -219,7 +237,9 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     assert exc.value.status_code == 403
 
 
-def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(tmp_path, monkeypatch):
+def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(
+    tmp_path, monkeypatch
+):
     from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
     from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
@@ -312,8 +332,9 @@ def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, m
     from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
 
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    record = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, image, block = _fixture(tmp_path)
+    record = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert record is not None
     VisualAssetStore(kb_dir).publish([record], replace=True)
     monkeypatch.setattr(
         knowledge_access,
@@ -381,20 +402,28 @@ def test_rag_model_payload_is_bounded_to_two_images(tmp_path: Path, monkeypatch)
     from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
 
-    kb_dir, source, image, parsed = _fixture(tmp_path)
+    kb_dir, source, image, block = _fixture(tmp_path)
+    blocks = [block]
     for index in range(2):
         extra = image.parent / f"extra-{index}.png"
         Image.new("RGB", (3, 2), color=(0, index * 60, 10)).save(extra)
-        assert parsed.blocks is not None
-        parsed.blocks.append(
-            {
-                "type": "image",
-                "img_path": str(extra),
-                "page_idx": 2,
-                "image_caption": [f"Extra figure {index}"],
-            }
+        blocks.append(
+            visual_block(
+                source,
+                extra,
+                block_id=f"extra-{index}",
+                block_order=index + 1,
+                page_index=block.page_index,
+                caption=f"Extra figure {index}",
+                source_hash=block.source_hash,
+            )
         )
-    candidates = collect_visual_assets(parsed, source, kb_dir)
+    factory = TmVisualAssetCandidateFactory()
+    candidates = [
+        candidate
+        for item in blocks
+        if (candidate := factory.candidate(item, kb_dir=kb_dir)) is not None
+    ]
     assert len(candidates) == 3
     VisualAssetStore(kb_dir).publish(candidates)
     monkeypatch.setattr(
@@ -416,8 +445,9 @@ def test_rag_model_payload_is_bounded_to_two_images(tmp_path: Path, monkeypatch)
 
 @pytest.fixture
 def visual_model_message(tmp_path: Path) -> tuple[dict, bytes]:
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    candidate = collect_visual_assets(parsed, source, kb_dir)[0]
+    kb_dir, source, image, block = _fixture(tmp_path)
+    candidate = TmVisualAssetCandidateFactory().candidate(block, kb_dir=kb_dir)
+    assert candidate is not None
     VisualAssetStore(kb_dir).publish([candidate], replace=True)
     record, pixels = VisualAssetStore(kb_dir).read(candidate.record["asset_id"])
     return {
@@ -623,7 +653,9 @@ def test_visual_images_are_bounded_across_tool_rounds(monkeypatch):
 
     class Host:
         async def guard_context_window(self, messages):
-            guard_estimates.append(AgenticLoopPipeline._estimate_messages_tokens(messages))
+            guard_estimates.append(
+                sum(AgenticLoopPipeline._request_message_tokens(msg) for msg in messages)
+            )
 
         def build_iteration_trace_meta(self, _iteration):
             return {}, {}

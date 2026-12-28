@@ -5,9 +5,9 @@ import test from "node:test";
 import {
   buildStartTurnInput,
   legacySendMessageInput,
-} from "../features/chat/controllers/buildStartTurnInput";
-import type { StartTurnInput } from "../features/chat/model/start-turn";
-import { ApiError } from "../shared/api/errors";
+} from "@/core/turn/start-turn-command";
+import type { StartTurnInput } from "@/core/turn/start-turn";
+import { ApiError } from "@/core/http/errors";
 
 test("media-only turns are valid while a completely empty turn is rejected", () => {
   const attachments = [{ type: "upload" as const, upload_id: "u1" }];

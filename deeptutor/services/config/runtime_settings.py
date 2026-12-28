@@ -12,7 +12,6 @@ from typing import Any, Callable
 from deeptutor.services.file_io import atomic_write_json as _atomic_write_json
 from deeptutor.services.path_service import get_path_service
 
-from .image_description import normalize_image_description_model
 from .origins import normalize_origins
 
 logger = logging.getLogger(__name__)
@@ -60,26 +59,6 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, Any] = {
     # earlier images ride along on every later turn — a re-sent payload, so
     # it is a policy like the caps above, not an LLM budget.
     "chat_prior_image_reinject_max": 4,
-    # Opt-in fastapi-guard request screening (deeptutor/api/security_guard.py).
-    # Off by default: when disabled, the package is never imported and the
-    # middleware stack is unchanged. ``trusted_proxies`` are the only peers
-    # whose X-Forwarded-For is believed; an empty list means the socket peer is
-    # always the client. The rate limit counts every HTTP request from one
-    # client address, so it is sized for the frontend's polling, not for one
-    # call per page view.
-    "security_guard": {
-        "enabled": False,
-        "rate_limit": 300,
-        "rate_limit_window": 60,
-        "trusted_proxies": ["127.0.0.1", "::1"],
-        # Skip the rate limit only. The bundled frontend hides browser
-        # addresses, so its traffic arrives as loopback and would share one
-        # bucket; loopback requests that carry X-Forwarded-For still resolve
-        # to, and are limited as, the forwarded client.
-        "exempt_ips": ["127.0.0.1", "::1"],
-        "whitelist": [],
-        "blacklist": [],
-    },
 }
 
 # Clamp bounds for the chat attachment knobs. The MB ceilings are deliberately
@@ -98,7 +77,6 @@ DEFAULT_AUTH_SETTINGS: dict[str, Any] = {
     "password_hash": "",
     "token_expire_hours": 720,
     "cookie_secure": False,
-    "private_login_hosts": [],
 }
 
 DEFAULT_INTEGRATIONS_SETTINGS: dict[str, Any] = {
@@ -120,20 +98,15 @@ DOCUMENT_PARSING_ENGINE_TEXT_ONLY = "text_only"
 _DOCUMENT_PARSING_ENGINES = frozenset({DOCUMENT_PARSING_ENGINE_TEXT_ONLY})
 _WARNED_RETIRED_ENGINES: set[str] = set()
 _DEFAULT_DOCUMENT_PARSING_ENGINE = DOCUMENT_PARSING_ENGINE_TEXT_ONLY
-_DEFAULT_TEXT_ONLY_ENGINE: dict[str, Any] = {}
 
 DEFAULT_DOCUMENT_PARSING_SETTINGS: dict[str, Any] = {
     "version": 2,
     "engine": _DEFAULT_DOCUMENT_PARSING_ENGINE,
     # Automatic scanned-PDF fallback is opt-in.
     "auto_ocr_fallback": False,
-    # Caption embedded figures with a vision model at ingest, so a text-only
-    # model reading the material can still describe its images.
-    "image_caption": False,
-    "image_description_model": None,
     "visual_assets_referenced_blocks_only": True,
     "engines": {
-        DOCUMENT_PARSING_ENGINE_TEXT_ONLY: _DEFAULT_TEXT_ONLY_ENGINE,
+        DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {},
     },
 }
 
@@ -182,16 +155,6 @@ IGNORE_PROCESS_OVERRIDES_ENV = "DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES"
 # can never win again: toggling "check for updates" wrote system.json while the
 # live API kept answering with the value captured at startup (#1536).
 SETTINGS_DERIVED_ENV_KEYS = "DEEPTUTOR_SETTINGS_DERIVED_ENV_KEYS"
-# (process env name, security_guard key) deployment overrides.
-_SECURITY_GUARD_ENV_KEYS = (
-    ("DEEPTUTOR_GUARD_ENABLED", "enabled"),
-    ("DEEPTUTOR_GUARD_RATE_LIMIT", "rate_limit"),
-    ("DEEPTUTOR_GUARD_RATE_LIMIT_WINDOW", "rate_limit_window"),
-    ("DEEPTUTOR_GUARD_TRUSTED_PROXIES", "trusted_proxies"),
-    ("DEEPTUTOR_GUARD_EXEMPT_IPS", "exempt_ips"),
-    ("DEEPTUTOR_GUARD_WHITELIST", "whitelist"),
-    ("DEEPTUTOR_GUARD_BLACKLIST", "blacklist"),
-)
 TRUTHY = {"1", "true", "yes", "on"}
 FALSY = {"0", "false", "no", "off"}
 
@@ -244,17 +207,6 @@ def _json_object(path: Path) -> dict[str, Any]:
 
 def _string(value: Any) -> str:
     return "" if value is None else str(value).strip()
-
-
-def _host_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [item for raw in value if (item := _string(raw).lower().rstrip("."))]
-    raw = _string(value)
-    return [
-        item
-        for piece in raw.replace(";", ",").split(",")
-        if (item := piece.strip().lower().rstrip("."))
-    ]
 
 
 def _string_or_list(value: Any) -> str | list[str]:
@@ -334,11 +286,6 @@ class RuntimeSettingsService:
             payload = self._apply_auth_process_overrides(payload)
         return payload
 
-    def save_auth(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_auth({**DEFAULT_AUTH_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("auth"), payload)
-        return payload
-
     def load_integrations(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
         payload = self._load_or_create(
             "integrations",
@@ -347,11 +294,6 @@ class RuntimeSettingsService:
         )
         if include_process_overrides:
             payload = self._apply_integrations_process_overrides(payload)
-        return payload
-
-    def save_integrations(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_integrations({**DEFAULT_INTEGRATIONS_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("integrations"), payload)
         return payload
 
     def load_document_parsing(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
@@ -380,11 +322,6 @@ class RuntimeSettingsService:
         )
         if include_process_overrides:
             payload = self._apply_query_rewrite_process_overrides(payload)
-        return payload
-
-    def save_query_rewrite(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_query_rewrite({**DEFAULT_QUERY_REWRITE_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("query_rewrite"), payload)
         return payload
 
     def load_ima(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
@@ -440,7 +377,6 @@ class RuntimeSettingsService:
             "AUTH_PASSWORD_HASH": auth["password_hash"],
             "AUTH_TOKEN_EXPIRE_HOURS": str(auth["token_expire_hours"]),
             "AUTH_COOKIE_SECURE": _bool_env(auth["cookie_secure"]),
-            "AUTH_PRIVATE_LOGIN_HOSTS": ",".join(auth["private_login_hosts"]),
             # Consumed server-side by the Next.js middleware (web/proxy.ts) at
             # request time — NOT inlined into the browser bundle. The proxy
             # rewrites /api/* and /ws/* to DEEPTUTOR_API_BASE_URL. The launcher and
@@ -476,16 +412,6 @@ class RuntimeSettingsService:
                 if key not in self._external_process_keys:
                     self._internal_exported_values[key] = value
         return env
-
-    def settings_derived_keys(self) -> frozenset[str]:
-        """Variables this process exported out of the settings files.
-
-        What a child needs in order to read its inherited environment correctly
-        (see :data:`SETTINGS_DERIVED_ENV_KEYS`). Anything the operator had
-        already set is excluded: there the environment is the authority and the
-        child must keep honouring it, exactly as this process does.
-        """
-        return frozenset(self._internal_exported_values)
 
     def _process_env_value(self, key: str) -> str:
         if self._ignore_process_overrides():
@@ -581,11 +507,6 @@ class RuntimeSettingsService:
             payload["chat_attachment_max_chars_total"] = value
         if value := self._process_env_value("CHAT_PRIOR_IMAGE_REINJECT_MAX"):
             payload["chat_prior_image_reinject_max"] = value
-        guard = dict(payload.get("security_guard") or {})
-        for env_name, key in _SECURITY_GUARD_ENV_KEYS:
-            if value := self._process_env_value(env_name):
-                guard[key] = value
-        payload["security_guard"] = guard
         return self._normalize_system(payload)
 
     def _apply_auth_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -598,8 +519,6 @@ class RuntimeSettingsService:
             payload["token_expire_hours"] = value
         if value := self._process_env_value("AUTH_COOKIE_SECURE"):
             payload["cookie_secure"] = value
-        if value := self._process_env_value("AUTH_PRIVATE_LOGIN_HOSTS"):
-            payload["private_login_hosts"] = value
         return self._normalize_auth(payload)
 
     def _apply_integrations_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -691,18 +610,11 @@ class RuntimeSettingsService:
             "version": 2,
             "engine": engine,
             "auto_ocr_fallback": _coerce_bool(settings.get("auto_ocr_fallback"), False),
-            "image_caption": _coerce_bool(settings.get("image_caption"), False),
-            "image_description_model": normalize_image_description_model(
-                settings.get("image_description_model")
-            ),
             "visual_assets_referenced_blocks_only": _coerce_bool(
                 settings.get("visual_assets_referenced_blocks_only"), True
             ),
             "engines": {DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {}},
         }
-
-    def _normalize_text_only_engine(self, _settings: dict[str, Any]) -> dict[str, Any]:
-        return {}
 
     def _normalize_system(self, settings: dict[str, Any]) -> dict[str, Any]:
         public_api_base = _string(settings.get("next_public_api_base_external")) or _string(
@@ -722,9 +634,6 @@ class RuntimeSettingsService:
         )
         # A per-message total below the per-file cap is contradictory; lift it.
         max_total_mb = max(max_total_mb, max_file_mb)
-        raw_guard = settings.get("security_guard")
-        guard = raw_guard if isinstance(raw_guard, dict) else {}
-        guard_defaults = DEFAULT_SYSTEM_SETTINGS["security_guard"]
         return {
             "version": 1,
             "backend_port": _coerce_port(settings.get("backend_port"), 8001),
@@ -766,25 +675,6 @@ class RuntimeSettingsService:
                 DEFAULT_SYSTEM_SETTINGS["chat_attachment_max_chars_total"],
                 *CHAT_ATTACHMENT_CHARS_RANGE,
             ),
-            "security_guard": {
-                "enabled": _coerce_bool(guard.get("enabled"), False),
-                "rate_limit": _coerce_clamped_int(
-                    guard.get("rate_limit"), guard_defaults["rate_limit"], 1, 1_000_000
-                ),
-                "rate_limit_window": _coerce_clamped_int(
-                    guard.get("rate_limit_window"), guard_defaults["rate_limit_window"], 1, 86_400
-                ),
-                # An absent key keeps the loopback default; an explicit empty
-                # list means "trust no proxy".
-                "trusted_proxies": _host_list(guard["trusted_proxies"])
-                if "trusted_proxies" in guard
-                else list(guard_defaults["trusted_proxies"]),
-                "exempt_ips": _host_list(guard["exempt_ips"])
-                if "exempt_ips" in guard
-                else list(guard_defaults["exempt_ips"]),
-                "whitelist": _host_list(guard.get("whitelist")),
-                "blacklist": _host_list(guard.get("blacklist")),
-            },
         }
 
     def _normalize_auth(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -794,7 +684,6 @@ class RuntimeSettingsService:
             "password_hash": _string(settings.get("password_hash")),
             "token_expire_hours": max(1, _coerce_int(settings.get("token_expire_hours"), 720)),
             "cookie_secure": _coerce_bool(settings.get("cookie_secure"), False),
-            "private_login_hosts": _host_list(settings.get("private_login_hosts")),
         }
 
     def _normalize_integrations(self, settings: dict[str, Any]) -> dict[str, Any]:

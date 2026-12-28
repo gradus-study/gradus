@@ -8,7 +8,7 @@ pytestmark = pytest.mark.no_account
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bridge", ["embedding", "ocr", "course"])
+@pytest.mark.parametrize("bridge", ["ocr", "course"])
 async def test_worker_bridges_keep_account(bridge, make_user, monkeypatch):
     user = make_user("worker-owner")
 
@@ -16,13 +16,7 @@ async def test_worker_bridges_keep_account(bridge, make_user, monkeypatch):
         return current_principal().user_id
 
     with account_context(user.id):
-        if bridge == "embedding":
-            from deeptutor.services.embedding.client import EmbeddingClient
-
-            client = object.__new__(EmbeddingClient)
-            monkeypatch.setattr(client, "embed", principal)
-            result = client.embed_sync(["input"])
-        elif bridge == "ocr":
+        if bridge == "ocr":
             from deeptutor.services.ocr_incremental import service
 
             monkeypatch.setattr(service, "_inflight", None)

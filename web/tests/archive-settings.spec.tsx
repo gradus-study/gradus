@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
 
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import ArchiveSettingsSection from "@/features/settings/sections/ArchiveSettingsSection";
 import { useArchiveData } from "@/features/settings/sections/use-archive-data";
 import type { SessionSummary } from "@/lib/session-api";

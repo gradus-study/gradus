@@ -7,9 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
-import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   AppShellTestProvider,
   jsonResponse,
@@ -23,6 +23,7 @@ import {
 
 initI18n("en");
 
+const NOW = Date.UTC(2099, 0, 2, 3, 4, 5);
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -110,7 +111,7 @@ const uploaded = (id: string) =>
     request.status = 201;
     request.response = {
       upload_id: id, filename: "photo.png", mime_type: "image/png", size_bytes: 1,
-      expires_at: Date.now() / 1000 + 3600,
+      expires_at: NOW / 1000 + 3600,
     };
     request.onload?.();
     request.onloadend?.();

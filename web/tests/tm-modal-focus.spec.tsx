@@ -13,7 +13,7 @@ import { initI18n } from "@/i18n/init";
 import { Dialog } from "@/shared/ui";
 
 const metadata = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({
+vi.mock("@/core/http/client", () => ({
   apiFetch: () =>
     metadata.fetch().then((data: typeof ACADEMIC_METADATA) => ({
       ok: true,
@@ -35,6 +35,15 @@ beforeEach(async () => {
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 initI18n("en");
+
+// The shared dialog's Close is an icon button: focusing it shows its hint from a
+// lazily loaded layer. Waiting for the layer keeps that load inside the test;
+// otherwise it finishes during a later test, outside act.
+async function expectHintShown(label: string) {
+  await waitFor(() =>
+    expect(document.querySelector('[role="tooltip"][data-side]')).toHaveTextContent(label),
+  );
+}
 
 function SharedDialogHarness() {
   const [open, setOpen] = useState(false);
@@ -59,6 +68,7 @@ it("the shared dialog traps Tab, closes on Escape and returns focus", async () =
   const close = await screen.findByRole("button", { name: "Close" });
   const inside = screen.getByRole("button", { name: "inside" });
   await waitFor(() => expect(close).toHaveFocus());
+  await expectHintShown("Close");
 
   await act(async () => inside.focus());
   fireEvent.keyDown(inside, { key: "Tab" });

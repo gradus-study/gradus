@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Per-session deferred-tool state.
 
@@ -56,4 +57,13 @@ def record_loaded_tools(session_id: str, names: set[str]) -> None:
         logger.warning("failed to persist loaded-tools state for %s", session_id, exc_info=True)
 
 
-__all__ = ["load_loaded_tools", "record_loaded_tools"]
+def delete_loaded_tools(session_id: str) -> None:
+    if not session_id:
+        return
+    try:
+        _state_file(session_id).unlink(missing_ok=True)
+    except OSError:
+        logger.warning("failed to remove loaded-tools state for %s", session_id, exc_info=True)
+
+
+__all__ = ["delete_loaded_tools", "load_loaded_tools", "record_loaded_tools"]

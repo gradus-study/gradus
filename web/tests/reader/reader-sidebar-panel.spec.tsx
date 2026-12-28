@@ -159,8 +159,10 @@ describe("side panel reader", () => {
     readerPanel();
 
     expect(await screen.findByRole("heading", { name: "铜锈与旧刻度" })).toBeInTheDocument();
-    expect(screen.getByTitle("Page 4 of 5")).toBeInTheDocument();
-    expect(screen.getByText("Cited page")).toBeInTheDocument();
+    // The page and the cited page in the URL are restored after the book
+    // loads, so they can commit after its heading.
+    expect(await screen.findByTitle("Page 4 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Cited page")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to cited page" })).toBeInTheDocument();
   });
 

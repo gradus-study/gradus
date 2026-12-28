@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol, Required, TypedDict
+from typing import Required, TypedDict
 
 from deeptutor.core.stream import StreamEvent
-from deeptutor.services.session.events import AbandonedTurnRefs, TurnVoided
-from deeptutor.services.session.ports import JsonValue, MessageId
+from deeptutor.services.session.ports import JsonValue
 
 
 class CourseBlock(TypedDict):
@@ -131,113 +130,3 @@ class TopicManifest:
 
     manifest: str
     source_index: Mapping[str, str]
-
-
-class TurnRuntimeControl(Protocol):
-    """Coordinator-owned liveness/cancellation; never infer death from a local task map."""
-
-    async def awaiting_user_reply(self, turn_id: str) -> bool:
-        """Return coordinated waiting state, not local Python task presence."""
-        ...
-
-    async def cancel_turn_and_wait(self, turn_id: str) -> bool:
-        """Wait until the prior writer stops; False means it could not be stopped."""
-        ...
-
-
-class AcademicTurnHooks(Protocol):
-    """Academic application operations bound to one explicit user/workspace.
-
-    Composition injects scoped reads, runtime control and event registry.
-    LearningApplication alone owns academic writes; no SQL, execution mixin or
-    tutoring-history builder crosses this interface. All event handlers use
-    explicit scope even in workers; never instantiate an ambient default store.
-    """
-
-    async def course_context(self, request: CourseContextRequest) -> CourseContext:
-        """Read the current binding and mode without writing academic state.
-
-        A native mastery-path mismatch raises instead of rebinding silently.
-        """
-        ...
-
-    async def match_course(self, request: CourseMatchRequest) -> CourseContext:
-        """Bind or attach candidate cards on the first learning-mode turn only.
-
-        Writes the first turn's academic record with the binding. A repeat for
-        the same turn, or a call on an already bound session, writes nothing.
-        """
-        ...
-
-    def void_turn(self, voided: TurnVoided) -> None:
-        """Void turn facts and unanswered cards atomically; repeats write nothing.
-
-        Reject foreign scope before storage access. Preserve graded answers,
-        mastery and course bindings. The session acknowledges after return.
-        """
-        ...
-
-    async def record_answer(
-        self, *, path_id: str, session_id: str, turn_id: str, answer: CardAnswer
-    ) -> None:
-        """Record before first context build; duplicate answers do not re-score.
-
-        A stale card or storage failure is logged and does not fail the turn.
-        """
-        ...
-
-    async def grade_or_skip(
-        self,
-        *,
-        path_id: str,
-        session_id: str,
-        turn_id: str,
-        answer: CardAnswer | None,
-        skip: CardSkip | None,
-        course_block: CourseBlock | None,
-        superseded_turn_id: str = "",
-        abandoned_refs: AbandonedTurnRefs | None = None,
-    ) -> CardTurnOutcome:
-        """Grade then skip before model output, returning traces AND structured seeds.
-
-        Executor directly seeds mastery_card_grade/mastery_card_skip from the
-        named results. The session supplies superseded_turn_id/abandoned_refs to
-        DT event writers and ingest unchanged; no runtime payload is inspected.
-        Grade commits before derived learning events; model/JEV calls stay out
-        of academic writes. Existing stale/ungradable best effort remains; replay
-        returns the committed attempt without changing mastery twice.
-        """
-        ...
-
-    async def opening_events(self, context: CourseContext) -> tuple[StreamEvent, ...]:
-        """Start the context's tasks once, then return its events for before content."""
-        ...
-
-    async def closing_events(self, turn_id: str) -> tuple[StreamEvent, ...]:
-        """Return proposals after content/before done with existing best effort."""
-        ...
-
-    async def finish(
-        self, turn_id: str, *, status: str = "", message_id: MessageId | None = None
-    ) -> None:
-        """Close after the session turn lease is released; failure/cancellation revokes derived facts.
-
-        Same terminal outcome is idempotent; scored answers are retained.
-        """
-        ...
-
-    async def turn_for_message(self, session_id: str, message_id: MessageId) -> str | None:
-        """Resolve legacy regeneration references from scoped academic records."""
-        ...
-
-    async def topic_manifest(self, path_id: str) -> TopicManifest:
-        """Read only material manifest/index for read_source; no action context."""
-        ...
-
-    async def topic_action_context(self, path_id: str, *, materials: TopicManifest) -> str:
-        """Read bounded goal/stage/module/objective facts for standalone actions.
-
-        Render using the supplied manifest/index, matching _mastery_action_context.
-        Never return repositories or merge this output with the material index.
-        """
-        ...

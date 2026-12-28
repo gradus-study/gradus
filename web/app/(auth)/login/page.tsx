@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
 import { Wordmark } from '@/components/layout/Wordmark'
 import { fetchAuthStatus, fetchAccountConfig, unifiedLoginHref } from '@/lib/auth'
-import { inheritLoginHash, normalizeInternalReturnPath } from '@/shared/auth/return-url'
+import { inheritLoginHash, normalizeInternalReturnPath } from '@/core/account/return-url'
 import { browserStorage, defineStorageKey } from '@/shared/storage'
 
 // If the browser does not keep the session, signing in leads straight back here.

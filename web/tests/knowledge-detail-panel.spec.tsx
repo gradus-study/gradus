@@ -10,7 +10,6 @@ import { LibraryPermissions } from "@/features/ui-layout/tm/knowledge/catalog-mo
 import { KnowledgeBookDetail } from "@/features/ui-layout/tm/knowledge/KnowledgeBookDetail";
 import { device, ownCatalog } from "./helpers/knowledge-detail";
 
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-detail")).deviceModule());
 
 describe("KnowledgeBookDetail", () => {
   beforeEach(() => {

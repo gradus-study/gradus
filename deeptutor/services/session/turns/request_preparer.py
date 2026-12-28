@@ -194,15 +194,29 @@ class TurnRequestPreparer:
             and await self.store.get_session(payload["session_id"]) is None
         ):
             raise RuntimeError("Conversation not found in this workspace.")
+        created_for_request = not bool(payload.get("session_id"))
         session = await self.store.ensure_session(payload.get("session_id"))
         payload["session_id"] = session["id"]
         lifecycle = compose_turn_changes(self.store)
-        async with lifecycle.exclusion(session["id"]):
-            return await self._start_turn(
-                payload,
-                replace_assistant_message_id=replace_assistant_message_id,
-                persist_llm_selection_only=persist_llm_selection_only,
-            )
+        try:
+            async with lifecycle.exclusion(session["id"]):
+                return await self._start_turn(
+                    payload,
+                    replace_assistant_message_id=replace_assistant_message_id,
+                    persist_llm_selection_only=persist_llm_selection_only,
+                )
+        except Exception:
+            if created_for_request:
+                try:
+                    messages = await self.store.get_messages(session["id"])
+                    if not messages and not await self.store.has_turns(session["id"]):
+                        await self.store.delete_session(session["id"])
+                except Exception:
+                    logger.warning(
+                        "could not remove the empty conversation created for a rejected send",
+                        exc_info=True,
+                    )
+            raise
 
     async def _edited_message_parent(self, session_id: str, payload: dict[str, Any]) -> int | None:
         """Return the parent of the user message an edit replaces, or refuse the edit."""
@@ -432,14 +446,20 @@ class TurnRequestPreparer:
         # so that a turn never falls through to the site's default model.
         from deeptutor.access.entry import Busy
         from deeptutor.services.i18n import t
-        from deeptutor.services.model_selection.granted import agranted_llm_selection
+        from deeptutor.services.model_selection.granted import LLMNotGranted, agranted_llm_selection
 
         try:
             llm_selection = await agranted_llm_selection(llm_selection) or {}
         except Busy as exc:
             raise RuntimeError(t("api.access_busy")) from exc
+        except LLMNotGranted as exc:
+            raise RuntimeError(
+                t("model.no_model", language=str(payload.get("language") or "en"))
+            ) from exc
         except PermissionError as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise RuntimeError(
+                t("model.selection_denied", language=str(payload.get("language") or "en"))
+            ) from exc
         if llm_selection:
             from deeptutor.multi_user.personal_models import merge_personal_llm_profiles
             from deeptutor.services.config import get_model_catalog_service
@@ -482,7 +502,14 @@ class TurnRequestPreparer:
 
         try:
             allowed_tools = await aallowed_optional_tools()
-        except Busy:
+        except Busy as exc:
+            from deeptutor.services.i18n import t
+
+            payload["_tool_permission_notice"] = t(
+                "turn.tools_unavailable",
+                language=str(payload.get("language") or "en"),
+            )
+            logger.warning("tool permissions unavailable for this turn: %s", exc)
             allowed_tools = set()  # Undecided: the turn runs without them.
         if allowed_tools is not None:
             payload = {
@@ -589,7 +616,11 @@ class TurnRequestPreparer:
                         session_id=session["id"],
                         parent_session_id=parent_session_id,
                     )
-                except (LookupError, ValueError) as exc:
+                except LookupError as exc:
+                    raise RuntimeError(
+                        t("turn.parent_missing", language=str(payload.get("language") or "en"))
+                    ) from exc
+                except ValueError as exc:
                     raise RuntimeError(str(exc)) from exc
                 parent_preferences = parent_session.get("preferences") or {}
                 if "workspace_id" in parent_preferences:
@@ -1234,10 +1265,6 @@ class TurnRequestPreparer:
             if overrides.get("mcp") is not None
             else preferences.get("mcp") or []
         )
-        from deeptutor.services.settings.interface_settings import get_turn_response_language
-
-        language = get_turn_response_language()
-
         config: dict[str, Any] = dict(overrides.get("config") or {})
         consultation_fields = {}
         snapshot_config = snapshot.get("config") or {}
@@ -1276,7 +1303,6 @@ class TurnRequestPreparer:
             "knowledge_bases": knowledge_bases,
             "skills": skills,
             "mcp": mcp,
-            "language": language,
             "history_references": list(
                 overrides.get("history_references")
                 if overrides.get("history_references") is not None

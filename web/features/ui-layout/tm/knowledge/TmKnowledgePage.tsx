@@ -6,7 +6,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { deleteKbFile } from "@/features/knowledge/api/files";
+import { deleteKbFile } from "@/features/knowledge/api/client";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { readerPageRoute } from "@/lib/learning-routes";

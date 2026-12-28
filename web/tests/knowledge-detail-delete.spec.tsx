@@ -14,7 +14,6 @@ import { OcrQueueFile, OcrQueueIndex } from "@/features/ui-layout/tm/knowledge/o
 import { rawBook, rawCatalog, rawLibrary, rawQueueFile } from "./knowledge-fixtures";
 import { device, ownCatalog } from "./helpers/knowledge-detail";
 
-vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-detail")).deviceModule());
 
 describe("KnowledgeBookDetail", () => {
   beforeEach(() => {

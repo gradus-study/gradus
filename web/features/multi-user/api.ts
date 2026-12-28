@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import type {
   DefaultGrantView,
   GrantPayload,

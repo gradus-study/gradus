@@ -108,7 +108,9 @@ it("restores the add panel from the URL so a refresh shows the same surface", as
     "/settings/llm?add=1&provider=llm%3Alegacy",
   );
   await mountHarness("llm");
-  expect(screen.getByRole("region", { name: "Add model" })).toBeTruthy();
+  // The surface named in the URL is restored by an effect after the settings
+  // load, so it may commit after mountHarness returns.
+  expect(await screen.findByRole("region", { name: "Add model" })).toBeTruthy();
   expect(screen.getByLabelText("Configured provider")).toHaveValue("llm:legacy");
 });
 
@@ -119,7 +121,7 @@ it("opens exactly the model named by profile and model query parameters", async 
     "/settings/llm?profile=legacy&model=two",
   );
   await mountHarness("llm");
-  const editor = screen.getByRole("region", { name: "Model settings" });
+  const editor = await screen.findByRole("region", { name: "Model settings" });
   expect(within(editor).getByRole("heading", { name: "Two" })).toBeTruthy();
   expect(within(editor).getByLabelText("Model ID")).toHaveValue("model-two");
 });
@@ -131,7 +133,7 @@ it("rejects a blank model ID on inline Apply without saving", async () => {
     "/settings/llm?profile=legacy&model=two",
   );
   await mountHarness("llm");
-  const editor = screen.getByRole("region", { name: "Model settings" });
+  const editor = await screen.findByRole("region", { name: "Model settings" });
   fireEvent.change(within(editor).getByLabelText("Model ID"), {
     target: { value: "" },
   });

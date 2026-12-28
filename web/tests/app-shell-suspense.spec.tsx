@@ -1,12 +1,15 @@
+// Modified by the Gradus project, 2026.
 import { act, render, screen } from '@testing-library/react'
 import { lazy, Suspense, type ComponentType } from 'react'
 import { expect, it, vi } from 'vitest'
 import AppShell from '@/components/layout/AppShell'
+import { installViewport } from './helpers/viewport'
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/learning' }))
 vi.mock('next/image', () => ({ default: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@/hooks/useDevice', () => ({ useDevice: () => ({ isMobile: false }) }))
+// A wide screen, read through the real useDevice.
+installViewport(() => false)
 
 it('keeps the application navigation visible while a feature module loads', async () => {
   let finish!: (module: { default: ComponentType }) => void

@@ -1,4 +1,5 @@
-import { apiFetch } from '@/shared/api/client'
+// Modified by the Gradus project, 2026.
+import { apiFetch } from '@/core/http/client'
 import { activeWorkspaceId, scopedUrl } from '@/lib/workspace-scope'
 
 export type TaskStatus = 'todo' | 'doing' | 'done'

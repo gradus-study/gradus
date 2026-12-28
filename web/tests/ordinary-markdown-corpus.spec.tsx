@@ -8,7 +8,7 @@ import AssistantResponse from '@/components/common/AssistantResponse'
 import { TutorPresentationProvider } from '@/components/common/presentation/PresentationContext'
 import { initI18n } from '@/i18n/init'
 import { AppShellTestProvider } from '@/tests/helpers/boundary'
-import type { StreamEvent } from '@/features/chat/model/protocol'
+import type { StreamEvent } from '@/core/turn/protocol'
 import {
   COLON_MATH_CASES,
   ESCAPED_BRACKET_CASES,

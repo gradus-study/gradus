@@ -27,7 +27,6 @@ from deeptutor.utils.document_extractor import (
     extract_text_from_bytes,
     extract_text_from_path,
     is_document_extension,
-    normalize_epub_archive,
 )
 from tests.attachments import stored
 from tests.docx_math_fixture import (
@@ -379,37 +378,6 @@ class TestExtractEpub:
 
         assert [unit.href for unit in units] == ["OEBPS/a.xhtml"]
 
-    def test_archive_normalization_preserves_a_root_level_book(self) -> None:
-        data = _make_epub({"a.xhtml": "<p>Readable.</p>"})
-
-        assert normalize_epub_archive(data, "book.epub") is data
-
-    def test_archive_normalization_rejects_a_bad_zip(self) -> None:
-        with pytest.raises(CorruptDocumentError, match="failed to open"):
-            normalize_epub_archive(b"not a zip", "book.epub")
-
-    def test_archive_normalization_repairs_a_finder_package(self) -> None:
-        data = _make_epub(
-            {"a.xhtml": "<p>Readable.</p>"},
-            wrapper="MyBook",
-            with_macosx=True,
-        )
-
-        normalized = normalize_epub_archive(data, "book.epub")
-
-        with zipfile.ZipFile(io.BytesIO(normalized)) as zf:
-            infos = zf.infolist()
-            mimetype = zf.read("mimetype")
-
-        assert [info.filename for info in infos] == [
-            "mimetype",
-            "META-INF/container.xml",
-            "OEBPS/content.opf",
-            "OEBPS/a.xhtml",
-        ]
-        assert infos[0].compress_type == zipfile.ZIP_STORED
-        assert mimetype == b"application/epub+zip"
-
     def test_malformed_xhtml_uses_tolerant_html_fallback(self) -> None:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
@@ -528,6 +496,23 @@ class TestExtractPdf:
 
 
 class TestFailureModes:
+    def test_blank_pdf_preserves_page_markers_for_scan_detection(self, monkeypatch) -> None:
+        from deeptutor.utils import pdf_backend
+        from tests._support.pdf_fixtures import PDFBuilder
+
+        builder = PDFBuilder()
+        builder.add_page()
+        pdf = builder.to_bytes()
+
+        assert extract_text_from_bytes("blank.pdf", pdf).strip() == "--- Page 1 ---"
+
+        monkeypatch.setattr(
+            pdf_backend,
+            "page_texts",
+            lambda _source: (_ for _ in ()).throw(RuntimeError("use pypdf fallback")),
+        )
+        assert extract_text_from_bytes("blank.pdf", pdf).strip() == "--- Page 1 ---"
+
     def test_unsupported_extension(self) -> None:
         with pytest.raises(UnsupportedDocumentError):
             extract_text_from_bytes("foo.zip", b"\x00\x00")
