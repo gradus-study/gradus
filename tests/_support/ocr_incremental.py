@@ -12,10 +12,16 @@ def reset_ocr_service(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     """Reset OCR service process state and restore it after the test."""
     from deeptutor.services.ocr_incremental import service
 
-    def reset() -> None:
+    def release_leader() -> None:
+        # Cleared directly, not through monkeypatch, so that teardown cannot restore a closed
+        # descriptor for the next test to close again.
         leader_fd = service._leader_fd
         if leader_fd is not None:
             os.close(leader_fd)
+            service._leader_fd = None
+
+    def reset() -> None:
+        release_leader()
 
         for name, value in {
             "_deleted_materials": None,
@@ -38,6 +44,4 @@ def reset_ocr_service(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     reset()
     yield reset
 
-    leader_fd = service._leader_fd
-    if leader_fd is not None:
-        os.close(leader_fd)
+    release_leader()
