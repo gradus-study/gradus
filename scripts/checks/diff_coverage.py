@@ -20,9 +20,10 @@ ROOT = Path(__file__).resolve().parents[2]
 THRESHOLD = 95
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EXCLUSION_MARKER = re.compile(
-    r"(?:#\s*pragma\s*:?\s*no\s*cover(?:age)?|"
+    # Coverage.py matches a prefix ending at "cover", with no suffix boundary.
+    r"(?:#\s*pragma\s*:?\s*no\s*cover\S*|"
     r"(?:istanbul|v8|c8|node:coverage)\s+ignore"
-    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?)\b",
+    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?\b)",
     re.IGNORECASE,
 )
 

@@ -265,12 +265,14 @@ def test_added_exclusion_marker_requires_a_same_line_reason():
     ]
 
 
-def test_coverage_wording_requires_a_reason_even_without_the_word_cover():
-    diff = """diff --git a/deeptutor/example.py b/deeptutor/example.py
+@pytest.mark.parametrize("suffix", ["age", "ing", "age_note"])
+def test_coverage_prefix_suffixes_require_a_reason(suffix):
+    diff = f"""diff --git a/deeptutor/example.py b/deeptutor/example.py
 --- a/deeptutor/example.py
 +++ b/deeptutor/example.py
-@@ -0,0 +1 @@
-+value = 1  # pragma: no coverage
+@@ -0,0 +1,2 @@
++value = 1  # pragma: no cover{suffix}
++other = 2  # pragma: no cover{suffix} -- interpreter-only fallback
 """
     _, markers = changed_sources(diff)
 

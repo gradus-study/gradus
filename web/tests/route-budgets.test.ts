@@ -15,6 +15,7 @@ function runCheck(
   options: {
     rootDestination?: string;
     omitSettingsScript?: boolean;
+    missingSettingsChunk?: boolean;
     sharedShell?: boolean;
     requireAuth?: boolean;
   } = {},
@@ -55,6 +56,10 @@ function runCheck(
           } else if (request.url === "/settings" && ${Boolean(options.omitSettingsScript)}) {
             response.writeHead(200, { "Content-Type": "text/html" });
             response.end("<main>settings</main>");
+            return;
+          } else if (request.url === "/settings" && ${Boolean(options.missingSettingsChunk)}) {
+            response.writeHead(200, { "Content-Type": "text/html" });
+            response.end('<script src="/_next/static/chunks/missing-settings.js"></script>');
             return;
           } else {
             response.writeHead(200, { "Content-Type": "text/html" });
@@ -100,7 +105,7 @@ test("route budget check rejects a checkout without a production build", () => {
 });
 
 test("route budget check rejects an over-budget route and names it", () => {
-  const result = runCheck("x".repeat(1_200_000));
+  const result = runCheck("x".repeat(1_700_000));
 
   assert.equal(result.status, 1);
   assert.match(result.stdout, /FAIL\s+\/chat\s+/);
@@ -132,4 +137,11 @@ test("route budget check rejects a route with no client chunk instead of measuri
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /\/settings.*no client chunks/);
+});
+
+test("route budget check rejects HTML referencing a missing chunk and names the file", () => {
+  const result = runCheck("x", { missingSettingsChunk: true });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing client chunk static\/chunks\/missing-settings\.js/);
 });

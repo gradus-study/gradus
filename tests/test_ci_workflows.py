@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 
 import pytest
@@ -56,7 +57,9 @@ def test_machines_come_from_the_repository_variable(path: Path) -> None:
 
 def run_ci_result(results: dict[str, str]) -> int:
     script = load(ROOT / ".github/workflows/ci.yml")["jobs"]["ci-result"]["steps"][0]["run"]
-    needs = json.dumps({name: {"result": result, "outputs": {}} for name, result in results.items()})
+    needs = json.dumps(
+        {name: {"result": result, "outputs": {}} for name, result in results.items()}
+    )
     return subprocess.run(
         ["bash", "-e", "-c", script], env={**os.environ, "NEEDS": needs}, capture_output=True
     ).returncode
@@ -105,8 +108,71 @@ def test_runtime_integration_steps_run_after_cancellation_and_install_pinned_dep
     )
     for name in ("Redis tests", "Search bridge tests"):
         assert by_name[name]["if"] == "${{ !cancelled() }}"
-    install = by_name["Install Python dependencies"]["run"]
-    assert re.search(r"pip install flask==\S+ requests==\S+", install)
+    assert_runtime_dependency_pins(by_name["Install Python dependencies"]["run"])
+
+
+def run_lines(script: str) -> list[list[str]]:
+    """Tokenize shell lines without treating comments or quoted text as commands."""
+    lines = []
+    for line in script.replace("\\\n", " ").splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        if tokens:
+            lines.append(tokens)
+    return lines
+
+
+def assert_runtime_dependency_pins(script: str) -> None:
+    required = {"flask", "requests"}
+    installed = set()
+    for tokens in run_lines(script):
+        commands = [[]]
+        for token in tokens:
+            if token in {";", "&&", "||", "|", "&"}:
+                commands.append([])
+            else:
+                commands[-1].append(token)
+        for command in commands:
+            if command[:2] == ["pip", "install"]:
+                arguments = command[2:]
+            elif command[:4] == ["python", "-m", "pip", "install"]:
+                arguments = command[4:]
+            else:
+                continue
+            for argument in arguments:
+                package = re.split(r"[<>=!~\[]", argument, maxsplit=1)[0].lower()
+                if package in required:
+                    assert re.fullmatch(rf"{package}==\d+\.\d+\.\d+", argument), (
+                        f"Expected an exact version pin: {argument}"
+                    )
+                    installed.add(package)
+    assert installed == required, "Missing executable pinned Flask/Requests install"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "pip install flask==3.* requests==2.34.2",
+        "pip install flask==3.1.3 requests==2.*",
+        "pip install flask requests",
+        "# pip install flask==3.1.3 requests==2.34.2\npip install flask requests",
+        "# pip install flask==3.1.3 requests==2.34.2",
+        'echo "pip install flask==3.1.3 requests==2.34.2"',
+        "pip install flask==3.1.3 requests==2.34.2\npip install flask requests",
+    ],
+)
+def test_runtime_dependency_pin_check_rejects_unpinned_or_non_executable_installs(script):
+    with pytest.raises(AssertionError, match="exact version pin|Missing executable"):
+        assert_runtime_dependency_pins(script)
+
+
+def test_runtime_dependency_pin_check_accepts_exact_executable_installs_with_comments():
+    assert_runtime_dependency_pins(
+        "# pip install flask requests\n"
+        "python -m pip install \\\n"
+        "  flask==3.1.3 requests==2.34.2 # pip install flask requests"
+    )
 
 
 def test_runtime_integration_path_filter_includes_shared_test_support() -> None:
@@ -121,7 +187,49 @@ def test_runtime_integration_path_filter_includes_shared_test_support() -> None:
 def test_web_job_runs_production_route_budgets() -> None:
     steps = load(ROOT / ".github/workflows/ci.yml")["jobs"]["web"]["steps"]
 
-    assert any("npm run build && npm run perf:check" in step.get("run", "") for step in steps)
+    step = next(step for step in steps if step.get("name") == "Production route budgets")
+    assert_route_budget_enforcement(step)
+
+
+def assert_route_budget_enforcement(step: dict) -> None:
+    assert "if" not in step, "Route budgets must run unconditionally"
+    assert step.get("continue-on-error", False) is False, "Route budgets must propagate failure"
+    assert run_lines(step["run"]) == [["npm", "run", "build", "&&", "npm", "run", "perf:check"]], (
+        "Route budgets must build and check without swallowing failure"
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"if": False},
+        {"if": "${{ false }}"},
+        {"continue-on-error": True},
+        {"run": "npm run build && npm run perf:check || true"},
+        {"run": "npm run build && npm run perf:check; true"},
+        {"run": "# npm run build && npm run perf:check"},
+        {"run": 'echo "npm run build && npm run perf:check"'},
+    ],
+)
+def test_route_budget_enforcement_check_rejects_disabled_or_swallowed_failures(override):
+    step = yaml.safe_load("run: npm run build && npm run perf:check")
+    step.update(override)
+
+    with pytest.raises(
+        AssertionError, match="unconditionally|propagate failure|swallowing failure"
+    ):
+        assert_route_budget_enforcement(step)
+
+
+def test_route_budget_enforcement_check_accepts_comments_and_explicit_failure_propagation():
+    assert_route_budget_enforcement(
+        yaml.safe_load(
+            "continue-on-error: false\n"
+            "run: |\n"
+            "  # Enforce the production bundle budgets.\n"
+            "  npm run build && npm run perf:check # Fail the job on excess size.\n"
+        )
+    )
 
 
 def test_parts_cover_every_file_once_and_are_the_same_whatever_the_listing_order() -> None:
