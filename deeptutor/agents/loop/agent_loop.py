@@ -1148,7 +1148,7 @@ class AgentLoop:
                     default=(
                         "The model provider interrupted this response. Please retry."
                         if partial_response
-                        else "Unable to reach the model provider. Please retry."
+                        else "Something went wrong."
                     ),
                 )
                 if not partial_response:
@@ -1246,7 +1246,7 @@ class AgentLoop:
             raise LLMProviderTransportError(
                 self.pipeline._t(
                     "notices.provider_unavailable",
-                    default="Unable to reach the model provider. Please retry.",
+                    default="Something went wrong.",
                 ),
             )
 
