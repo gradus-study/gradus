@@ -16,6 +16,7 @@ from deeptutor.services.session.turn_runtime import TurnRuntimeManager, _TurnExe
 
 pytestmark = pytest.mark.asyncio
 
+
 def _buffered(session_id: str, turn_id: str, count: int) -> list[dict]:
     return [
         {
@@ -113,8 +114,10 @@ async def test_non_batch_flush_retry_continues_after_committed_prefix(
     )
     execution.events = _buffered(session["id"], turn["id"], 3)
 
+    append_events = store.append_events
+
     async def real_append(turn_id, payload):
-        return (await store._run(store._append_turn_events_sync, turn_id, [payload], None))[0]
+        return (await append_events(turn_id, [payload]))[0]
 
     calls = 0
 
@@ -125,7 +128,6 @@ async def test_non_batch_flush_retry_continues_after_committed_prefix(
             raise RuntimeError("transient persistence failure")
         return await real_append(turn_id, payload)
 
-    monkeypatch.setattr(store, "append_turn_events", None)
     monkeypatch.setattr(store, "append_events", None)
     monkeypatch.setattr(store, "append_turn_event", flaky_append)
 

@@ -372,7 +372,9 @@ async def test_files_of_a_conversation_in_the_recycle_bin_are_not_shown(start):
     chat = await start("binned")
     await chat.send_file("notes.txt", b"Text of the student")
     assert (await chat.status())["state"] == "parsed"
-    assert await get_session_store().soft_delete_session("binned")
+    store = get_session_store()
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='binned'")
     for path in ("binned/doc/parse", "binned/doc/notes.txt"):
         response = await chat.request("GET", path)
         assert (response.status_code, response.json()["detail"]) == (404, "Attachment not found")

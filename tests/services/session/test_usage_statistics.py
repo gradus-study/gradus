@@ -112,7 +112,7 @@ async def test_sqlite_reads_saved_usage_and_activity_without_transcripts(tmp_pat
     native = await store.add_message(session["id"], "assistant", "native reply")
     turn = await store.create_turn(session["id"])
     await store.link_turn_message(turn["id"], native)
-    await store.append_turn_events(turn["id"], events(summary(prompt=700)))
+    await store.append_events(turn["id"], events(summary(prompt=700)))
     records = await store.usage_records(0, 9999999999)
     assert len(records) == 3
     assert records[-1]["summaries"][0]["total_tokens"] == 720

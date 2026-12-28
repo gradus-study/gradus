@@ -1,9 +1,7 @@
 """Session-owned durable notifications bound to an explicit account/workspace."""
-
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -69,46 +67,4 @@ class SessionEventSubscriptions(Protocol):
         self, event: SessionEvent, payload: SessionDeleted, *, subscriber_id: str
     ) -> None:
         """Deliver after the owner commit; acknowledgement belongs to the dispatcher."""
-        ...
-
-
-@dataclass(frozen=True, slots=True)
-class DeletionCursor:
-    sequence: int
-
-
-@dataclass(frozen=True, slots=True)
-class DeletedSessionPage:
-    items: tuple[SessionDeleted, ...]
-    next_cursor: DeletionCursor | None
-
-
-class SessionDeletionOutbox(Protocol):
-    """SQLite deletion delivery; batches are bounded to 1..1000 detached values."""
-
-    @property
-    def scope(self) -> SessionScope: ...
-
-    def deletion(self, payload: SessionDeleted) -> AbstractContextManager[None]:
-        """Bind enqueue and owner deletion to one transaction; deliver after commit."""
-        ...
-
-    def pending(self, *, subscriber_id: str, limit: int = 100) -> tuple[SessionDeleted, ...]: ...
-
-    def acknowledge(self, *, event_id: str, subscriber_id: str) -> None: ...
-
-    def set_consumer_enabled(self, *, subscriber_id: str, enabled: bool) -> None:
-        """Reconcile before re-enabling; disabled consumers never block retention."""
-        ...
-
-    def deleted_sessions(
-        self, *, cursor: DeletionCursor | None = None, limit: int = 100
-    ) -> DeletedSessionPage: ...
-
-    def missing_sessions(self, session_ids: Sequence[str]) -> tuple[str, ...]:
-        """Return absent IDs even after tombstone expiry; recycled sessions remain present."""
-        ...
-
-    def prune(self, *, before: str, limit: int = 100) -> int:
-        """Prune expired rows only when all enabled consumers acknowledged them."""
         ...
