@@ -7,6 +7,7 @@ import asyncio
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,6 +58,7 @@ def test_item_fallback_reason_hides_not_fill_blank():
     assert sa.item_fallback_reason("timeout") == "timeout"
 
 
+@pytest.mark.wall_clock
 def test_batch_path_runs_concurrently_and_off_the_loop():
     slow = "(x+y+z+1)^60*(x+y+z+2)^60*(x+y+z+3)^60"
     slow_answer = "(x+y+z+1)^60*(x+y+z+2)^60*(x+y+z+4)^60"
@@ -68,16 +70,16 @@ def test_batch_path_runs_concurrently_and_off_the_loop():
         async def ticker():
             nonlocal ticks
             while not stop:
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0)
                 ticks += 1
 
         task = asyncio.create_task(ticker())
-        start = time.monotonic()
+        start = time.monotonic()  # noqa: TID251 -- this test verifies the real worker timeout budget.
         a, b = await asyncio.gather(
             sa.exact_with_reason_async(blank(slow), slow_answer),
             sa.exact_with_reason_async(blank("x^2"), "x"),
         )
-        elapsed = time.monotonic() - start
+        elapsed = time.monotonic() - start  # noqa: TID251 -- this test verifies the real worker timeout budget.
         stop = True
         await task
         return a, b, ticks, elapsed
@@ -190,15 +192,23 @@ def test_high_fd_numbers_work():
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
-def test_queue_wait_is_bounded_and_reports_busy(monkeypatch):
+@pytest.mark.parametrize("overrun", [0.0, 0.01])
+def test_queue_wait_is_bounded_and_reports_busy(monkeypatch, overrun):
     monkeypatch.setattr(fb, "POOL_SIZE", 1)
     monkeypatch.setattr(fb, "QUEUE_WAIT_S", 0.3)
     assert fb._acquire_slot()
     try:
-        start = time.monotonic()
-        decision = fb.decide(["x+1"], "1+x")
+        clock = SimpleNamespace(now=0.0)
+
+        def wait(timeout):
+            clock.now += timeout + overrun
+
+        with monkeypatch.context() as patch:
+            patch.setattr(fb, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(fb._POOL, "wait", wait)
+            decision = fb.decide(["x+1"], "1+x")
         assert (decision.verdict, decision.reason) == (None, "busy")
-        assert time.monotonic() - start < 1.5
+        assert clock.now == 0.3 + overrun
     finally:
         fb._release_slot()
     assert fb.decide(["x+1"], "1+x").verdict == "correct"

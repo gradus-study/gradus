@@ -69,7 +69,9 @@ describe('PathTitle', () => {
 
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onRename).toHaveBeenCalledWith('Real Analysis'))
-    expect(screen.queryByRole('textbox', { name: 'Topic name' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Topic name' })).toBeNull(),
+    )
   })
 })
 

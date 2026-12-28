@@ -13,6 +13,7 @@ import http.client
 import io
 import json
 import sqlite3
+import threading
 from types import SimpleNamespace
 import zipfile
 
@@ -30,6 +31,7 @@ from deeptutor.services.ocr_incremental.cloud_types import CloudResult
 from deeptutor.services.ocr_incremental.split import page_count
 from deeptutor.services.path_service import PathService
 from deeptutor.utils import pdf_backend
+from tests._support.timing import eventually
 from tests.services.test_ocr_attachment_provider import (
     FakeGradusOcr,
     finish,
@@ -114,6 +116,7 @@ class Attachments:
         """A new process on the same files."""
         self.service = provider(self.root, self.own, budget=self.budget)
         self.service.route = self.route
+        self.work_finished = threading.Event()
 
     async def read(self, pages: int, key: str = "request-1", **kwargs):
         await self.service.submit(request(pdf(pages), key), **kwargs)
@@ -128,7 +131,17 @@ class Attachments:
 def files(tmp_path, monkeypatch) -> Attachments:
     for name in ("MINERU_API_KEY", "PADDLE_OCR_TOKEN"):
         monkeypatch.setenv(name, "not-a-real-key")
-    return Attachments(tmp_path)
+    attachments = Attachments(tmp_path)
+    executor = ocr_provider._JOBS
+    submit = executor.submit
+
+    def tracked_submit(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        future.add_done_callback(lambda _future: attachments.work_finished.set())
+        return future
+
+    monkeypatch.setattr(ocr_provider, "_JOBS", SimpleNamespace(submit=tracked_submit))
+    return attachments
 
 
 @pytest.mark.asyncio
@@ -220,9 +233,7 @@ async def test_a_restart_waits_for_the_running_job_instead_of_paying_again(files
     getattr(files, dies).dies = True
     await files.service.submit(request(pdf(3)))
     key = files.service._key("request-1", "opaque-scope")
-    async with asyncio.timeout(30):
-        while (files.root, key) in ocr_provider._scheduled:
-            await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(files.work_finished.wait, 30)
     assert (await asyncio.to_thread(files.service._load, key)).state == "parsing"
     files.start()
     task = await finish(files.service)
@@ -239,22 +250,25 @@ async def test_an_unknown_charge_asks_only_the_own_service_again(files):
     files.mineru.unread = files.paddle.unread = {0}
     files.own.amount = None
     await files.service.submit(request(pdf(2)))
-    async with asyncio.timeout(30):
-        # ``order`` gets its entry when a call returns, later than ``own.calls`` does.
-        while [name for name, *_ in files.order].count("own") < 2:
-            await files.service.get("request-1", billing_context="opaque-scope")
-            await asyncio.sleep(0.01)
+    assert await asyncio.to_thread(files.work_finished.wait, 30)
+    assert [name for name, *_ in files.order].count("own") == 1
+
+    # A completed sweep is the signal to ask again; each next call is released by its own
+    # completion event instead of polling the worker's state.
+    files.work_finished.clear()
+    await files.service.get("request-1", billing_context="opaque-scope")
+    assert await asyncio.to_thread(files.work_finished.wait, 30)
     assert [name for name, *_ in files.order[:3]] == ["mineru", "paddle", "own"]
     assert {name for name, *_ in files.order[3:]} == {"own"}
     # The same job, although its file was cut again.
     assert len({call["client_job_id"] for call in files.own.calls}) == 1
     files.own.amount = 0.01
-    async with asyncio.timeout(30):
-        while (
-            task := await files.service.get("request-1", billing_context="opaque-scope")
-        ).billing.state != "settled":
-            await asyncio.sleep(0.01)
-    assert task.state == "parsed"
+    files.work_finished.clear()
+    task = await files.service.get("request-1", billing_context="opaque-scope")
+    assert task.billing.state == "pending"
+    assert await asyncio.to_thread(files.work_finished.wait, 30)
+    task = await files.service.get("request-1", billing_context="opaque-scope")
+    assert (task.state, task.billing.state) == ("parsed", "settled")
 
 
 @pytest.mark.asyncio
@@ -388,21 +402,19 @@ async def sent_before_the_upgrade(files, state: str = "parsing") -> str:
 
 
 async def idle(files, key: str) -> None:
-    async with asyncio.timeout(30):
-        while (files.root, key) in ocr_provider._scheduled:
-            await asyncio.sleep(0.01)
+    # The shared completion event may already be set by an earlier job of the same test.
+    await eventually(lambda: (files.root, key) not in ocr_provider._scheduled)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["parsing", "failed"])
 async def test_a_file_the_own_service_already_has_is_not_sent_to_a_cloud(files, state):
     key = await sent_before_the_upgrade(files, state)
-    async with asyncio.timeout(30):
-        while (
-            task := await files.service.get("request-1", billing_context="opaque-scope")
-        ).billing.state != "settled":
-            await asyncio.sleep(0.01)
-    assert (task.state, files.order) == ("parsed", [("own", 2)])
+    task = await files.service.get("request-1", billing_context="opaque-scope")
+    assert task.billing.state == "pending"
+    assert await asyncio.to_thread(files.work_finished.wait, 30)
+    task = await files.service.get("request-1", billing_context="opaque-scope")
+    assert (task.state, task.billing.state, files.order) == ("parsed", "settled", [("own", 2)])
     assert files.own.calls[0]["client_job_id"] == key
     assert task.expires_at and files.spent() == [("own", 2, "ok")]
 

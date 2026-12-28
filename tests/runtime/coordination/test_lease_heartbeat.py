@@ -4,7 +4,7 @@ import asyncio
 from contextlib import contextmanager
 import logging
 import threading
-import time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -110,10 +110,20 @@ async def test_thread_heartbeat_failure_notifies_loop_and_closes(monkeypatch, fa
 
 
 @pytest.mark.asyncio
-async def test_thread_heartbeat_cannot_revive_expired_or_successor_lease():
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.01)
+async def test_thread_heartbeat_cannot_revive_expired_or_successor_lease(monkeypatch):
+    now = [1_700_000_000.0]
+    monkeypatch.setattr(
+        heartbeat_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: now[0]),
+    )
+    monkeypatch.setattr(
+        "deeptutor.runtime.coordination.memory.time",
+        SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+    )
+    coordinator = MemoryCoordinator()
     old = await coordinator.acquire_turn("old", "s", "owner")
-    await asyncio.sleep(0.02)
+    now[0] += coordinator.lease_ttl_seconds + 1
     successor = await coordinator.acquire_turn("new", "s", "other")
     assert old is not None and successor is not None
     with coordinator.lease_renewal(old) as renew:
@@ -240,9 +250,9 @@ async def test_heartbeat_renews_with_independent_sync_connection(
     original_options = dict(injected.connection_pool.connection_kwargs)
     coordinator = RedisCoordinator(url if with_url else "", client=injected, lease_ttl_seconds=0.3)
     lease = (
-        TurnLease("t", "s", "owner", 42, time.time())
+        TurnLease("t", "s", "owner", 42, 1_700_000_000.0)
         if kind == "turn"
-        else LeaderLease("owner", 42, time.time())
+        else LeaderLease("owner", 42, 1_700_000_000.0)
     )
     commands = []
     connections = []
@@ -258,7 +268,7 @@ async def test_heartbeat_renews_with_independent_sync_connection(
     def read_response(connection, **kwargs):
         if len(commands) > 1:
             renewed.set()  # the first renewal was applied before the second was sent
-        return round((time.time() + coordinator.lease_ttl_seconds) * 1000)
+        return round((1_700_000_000.0 + coordinator.lease_ttl_seconds) * 1000)
 
     monkeypatch.setattr(connection_class, "connect", connect)
     monkeypatch.setattr(connection_class, "can_read", lambda self: False)

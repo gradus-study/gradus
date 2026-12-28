@@ -226,12 +226,20 @@ def _writable_kb(kb_name: str) -> tuple[KnowledgeBaseManager, str, Path]:
 
 def _writable_kb_and_owner(kb_name: str) -> tuple[KnowledgeBaseManager, str, Path, str | None]:
     """The writable library and the account that owns it; None for administrator libraries."""
+    from deeptutor.access.knowledge import DEFAULT_KB_ALIASES
     from deeptutor.access.library import storage_owner_id
+    from deeptutor.services.workspace.knowledge import knowledge_catalog_names
 
     manager = _overridden_kb_manager()
     if manager is not None:
         resolved_name = _resolve_registered_kb_name(manager, kb_name)
         return manager, resolved_name, Path(manager.base_dir), None
+    requested = str(kb_name or "").strip()
+    if (
+        requested.lower() in DEFAULT_KB_ALIASES
+        and sum(name.lower() == requested.lower() for name in knowledge_catalog_names()) > 1
+    ):
+        raise HTTPException(status_code=404, detail=f"Knowledge base '{requested}' not found")
     resource = assert_writable(kb_name)
     owner_id = storage_owner_id(resource.id)
     return manager_for_resource(resource), resource.name, resource.base_dir, owner_id

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from deeptutor.learning.academic_metadata import AcademicMetadata
 from deeptutor.learning.course_binding import CourseBindingService
-from deeptutor.learning.course_books import CourseBook
+from deeptutor.learning.course_books import CourseBook, CourseBookAvailability
 from deeptutor.learning.course_models import CourseError, SessionNotFoundError
 
 
@@ -141,7 +141,20 @@ class CourseRouter:
         courses = await asyncio.to_thread(
             store.list_courses, q=q, discipline=discipline, status=status
         )
-        return {"courses": [course.model_dump() for course in courses]}
+        def project():
+            availability = CourseBookAvailability(
+                (book.get("kb_name"), book.get("document_key"))
+                for course in courses
+                for book in course.books
+            )
+            return {
+                "courses": [
+                    {**course.model_dump(), "books": availability.books(course.books)}
+                    for course in courses
+                ]
+            }
+
+        return await asyncio.to_thread(project)
 
     async def create_course(self, body: CourseCreateBody) -> dict[str, Any]:
         try:

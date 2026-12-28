@@ -711,7 +711,9 @@ class CasdoorBackend:
         administrative = yield from self._enforce(
             subject, Action.manage, Resource(ResourceType.system, "*")
         )
-        root, shared = yield Local(knowledge_scope_candidates, (principal, administrative))
+        root, shared, shared_unreadable = yield Local(
+            knowledge_scope_candidates, (principal, administrative)
+        )
         allowed = []
         if shared:
             data = yield RPC(
@@ -734,7 +736,10 @@ class CasdoorBackend:
             )
             permitted = [pid for pid in permitted if shown[pid] or pid in explicit]
         scope = KnowledgeScope(
-            root, administrative, tuple(pid.removeprefix("admin:kb:") for pid in permitted)
+            root,
+            administrative,
+            tuple(pid.removeprefix("admin:kb:") for pid in permitted),
+            shared_unreadable=shared_unreadable,
         )
         return scope, subject, groups
 

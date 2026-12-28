@@ -116,32 +116,23 @@ class TestKbRecordVisibility:
     @pytest.fixture
     def libraries(self, users, tmp_path):
         """One local shared library, one granted pointer library, one private one."""
+        from tests._support.libraries import create_library
+
         external = tmp_path / "external-index"
         external.mkdir()
         token = set_current_user(users["admin"])
         try:
             admin_manager = knowledge_access.admin_kb_manager()
+            create_library(admin_manager, SHARED)
+            admin_manager.config = admin_manager._load_config()
             shared_dir = admin_manager.base_dir / SHARED
-            (shared_dir / "raw").mkdir(parents=True)
             (shared_dir / "raw" / "book.pdf").write_bytes(b"%PDF-1.4\n")
             (shared_dir / "version-1").mkdir()
             (shared_dir / "version-1" / "meta.json").write_text(
                 json.dumps({"signature": "sig", "embedding_model": "embed-secret"}),
                 encoding="utf-8",
             )
-            admin_manager.register_knowledge_base(SHARED, description=SHARED)
-            admin_manager.register_connected_entry(
-                LINKED,
-                {
-                    "type": "linked",
-                    "external_path": str(external),
-                    "vault_path": "/srv/secret/vault",
-                    "db_path": "/srv/secret/db.sqlite",
-                    "server_url": "http://127.0.0.1:9099",
-                    "rag_provider": "library_search",
-                    "description": LINKED,
-                },
-            )
+            admin_manager.register_linked_kb(LINKED, str(external), "library_search")
             for name in (SHARED, LINKED):
                 entry = admin_manager.config["knowledge_bases"][name]
                 entry.update(
@@ -154,6 +145,9 @@ class TestKbRecordVisibility:
                         "server_url": "http://127.0.0.1:9099",
                     }
                 )
+            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = (
+                "/srv/secret/vault"
+            )
             admin_manager.config["knowledge_bases"][SHARED]["visible_to_students"] = True
             admin_manager._save_config()
             shared_tracker = ProgressTracker(SHARED, admin_manager.base_dir)
@@ -172,8 +166,8 @@ class TestKbRecordVisibility:
         token = set_current_user(users["owner"])
         try:
             owner_manager = knowledge_access.current_kb_manager()
-            (owner_manager.base_dir / OWN / "raw").mkdir(parents=True)
-            owner_manager.register_knowledge_base(OWN, description=OWN)
+            create_library(owner_manager, OWN)
+            owner_manager.config = owner_manager._load_config()
             entry = owner_manager.config["knowledge_bases"][OWN]
             entry["last_error"] = "Traceback: /srv/secret/owner/secret.pdf"
             # No embedding precheck on the upload/reindex routes under test.
@@ -586,16 +580,17 @@ class TestKbRecordVisibility:
 
     async def test_ws_bare_name_stays_inside_the_callers_account(self, ws_app, users):
         """A private library named like a shared one must not cross-talk."""
+        from tests._support.libraries import create_library
+
         token = set_current_user(users["owner"])
         try:
             manager = knowledge_access.current_kb_manager()
-            (manager.base_dir / SHARED / "raw").mkdir(parents=True)
-            manager.register_knowledge_base(SHARED, description="owner copy")
+            create_library(manager, SHARED)
         finally:
             reset_current_user(token)
         frames = await self.ws_frames(ws_app, f"/ws/knowledge-bases/{SHARED}/progress", "owner")
         assert frames, "expected the owner's own empty library state"
-        assert frames[0]["data"]["message"] == "Knowledge base needs reindex or initialization."
+        assert frames[0]["data"]["message"] == "Knowledge base created (no documents yet)."
         for leaked in LEAKS:
             assert leaked not in json.dumps(frames)
 

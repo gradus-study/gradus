@@ -213,7 +213,7 @@ def test_cleanup_keeps_a_dir_it_cannot_check(tmp_path, monkeypatch, caplog):
     runner = runner_for(tmp_path)
     old = tmp_path / "work" / ".work" / "batch-x"
     old.mkdir(parents=True)
-    t = time.time() - 30 * 86400
+    t = 1_700_000_000 - 30 * 86400
     os.utime(old, (t, t))
 
     def broken(*_a, **_k):
