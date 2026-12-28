@@ -10,6 +10,7 @@ import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 import { renderWithSettings } from "@/tests/helpers/settings-shell";
 import {
   THEME_STORAGE_KEY,
+  getStoredTheme,
   initializeTheme,
   paletteClasses,
   setClarityAppearance,
@@ -113,6 +114,7 @@ function runThemeScript() {
 }
 
 afterEach(() => {
+  window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
   localStorage.clear();
   document.documentElement.className = "";
@@ -227,6 +229,106 @@ describe("theme script before hydration", () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
     expect(document.documentElement.classList.contains("theme-glass")).toBe(true);
     expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("forces signed-out pages to Clarity and follows a stored palette's OS changes", () => {
+    const media = installColorScheme(false);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    window.history.replaceState({}, "", "/login");
+
+    runThemeScript();
+
+    expect(html().getAttribute("data-skin")).toBe("clarity");
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe("deeptutor");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+
+    media.setDark(true);
+
+    expect(html().className).toBe("dark");
+  });
+
+  it.each([
+    ["light", ""],
+    ["dark", "dark"],
+    ["glass", "dark theme-glass"],
+    ["snow", "theme-snow"],
+  ])("leaves the signed-in %s palette alone after client navigation", (palette, classes) => {
+    const media = installColorScheme(false);
+    localStorage.setItem(THEME_STORAGE_KEY, palette);
+    window.history.replaceState({}, "", "/login");
+    runThemeScript();
+
+    window.history.replaceState({}, "", "/chat");
+    initializeTheme();
+    expect(html().className).toBe(classes);
+
+    media.setDark(true);
+    expect(html().className).toBe(classes);
+    media.setDark(false);
+    expect(html().className).toBe(classes);
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe(palette);
+  });
+
+  it("keeps the stored palette on signed-in pages", () => {
+    installColorScheme(true);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    window.history.replaceState({}, "", "/chat");
+
+    runThemeScript();
+
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(html().className).toBe("");
+  });
+});
+
+describe("signed-out runtime theme", () => {
+  it("uses Clarity live without changing storage and restores the choice on chat", () => {
+    const media = installColorScheme(false);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    window.history.replaceState({}, "", "/login");
+
+    expect(getStoredTheme()).toBeNull();
+    expect(initializeTheme()).toBe("snow");
+    expect(html().getAttribute("data-skin")).toBe("clarity");
+    expect(html().className).toBe("");
+
+    media.setDark(true);
+    expect(html().getAttribute("data-skin")).toBe("clarity");
+    expect(html().className).toBe("dark");
+    media.setDark(false);
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe("deeptutor");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+
+    window.history.replaceState({}, "", "/chat");
+    expect(getStoredTheme()).toBe("light");
+    expect(initializeTheme()).toBe("light");
+    media.setDark(true);
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe("deeptutor");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+  });
+
+  it.each(["/login/register", "/loginx"])("agrees with the script on path %s", (path) => {
+    installColorScheme(true);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    window.history.replaceState({}, "", path);
+    const signedOut = path === "/login/register";
+
+    runThemeScript();
+    expect(html().getAttribute("data-skin")).toBe(signedOut ? "clarity" : "deeptutor");
+    expect(html().className).toBe(signedOut ? "dark" : "");
+
+    expect(initializeTheme()).toBe(signedOut ? "dark" : "light");
+    expect(html().getAttribute("data-skin")).toBe(signedOut ? "clarity" : "deeptutor");
+    expect(html().className).toBe(signedOut ? "dark" : "");
   });
 });
 

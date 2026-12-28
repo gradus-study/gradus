@@ -24,7 +24,7 @@ import {
 import { installViewport } from './helpers/viewport'
 
 vi.mock('next/navigation', async () =>
-  (await import('./helpers/knowledge-route')).navigationModule()
+  (await import('./helpers/knowledge-nav')).navigationModule()
 )
 vi.mock('@/features/knowledge/api/ocrQueue', async () =>
   (await import('./helpers/knowledge-route')).queueModule()

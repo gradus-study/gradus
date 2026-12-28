@@ -21,7 +21,7 @@
 
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
-| `tm.turn_request.v6` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.turn_request.v7` | 把一轮对话交给讲解 | 讲解 | 后端 |
 | `tm.stream_event.v7` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
@@ -224,7 +224,7 @@
 
 ### 请求
 
-`tm.turn_request.v6`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+`tm.turn_request.v7`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
 
 - `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
 - `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
