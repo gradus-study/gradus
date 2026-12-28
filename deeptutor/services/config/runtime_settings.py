@@ -77,7 +77,6 @@ DEFAULT_AUTH_SETTINGS: dict[str, Any] = {
     "password_hash": "",
     "token_expire_hours": 720,
     "cookie_secure": False,
-    "private_login_hosts": [],
 }
 
 DEFAULT_INTEGRATIONS_SETTINGS: dict[str, Any] = {
@@ -99,7 +98,6 @@ DOCUMENT_PARSING_ENGINE_TEXT_ONLY = "text_only"
 _DOCUMENT_PARSING_ENGINES = frozenset({DOCUMENT_PARSING_ENGINE_TEXT_ONLY})
 _WARNED_RETIRED_ENGINES: set[str] = set()
 _DEFAULT_DOCUMENT_PARSING_ENGINE = DOCUMENT_PARSING_ENGINE_TEXT_ONLY
-_DEFAULT_TEXT_ONLY_ENGINE: dict[str, Any] = {}
 
 DEFAULT_DOCUMENT_PARSING_SETTINGS: dict[str, Any] = {
     "version": 2,
@@ -108,7 +106,7 @@ DEFAULT_DOCUMENT_PARSING_SETTINGS: dict[str, Any] = {
     "auto_ocr_fallback": False,
     "visual_assets_referenced_blocks_only": True,
     "engines": {
-        DOCUMENT_PARSING_ENGINE_TEXT_ONLY: _DEFAULT_TEXT_ONLY_ENGINE,
+        DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {},
     },
 }
 
@@ -211,17 +209,6 @@ def _string(value: Any) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _host_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [item for raw in value if (item := _string(raw).lower().rstrip("."))]
-    raw = _string(value)
-    return [
-        item
-        for piece in raw.replace(";", ",").split(",")
-        if (item := piece.strip().lower().rstrip("."))
-    ]
-
-
 def _string_or_list(value: Any) -> str | list[str]:
     if isinstance(value, list):
         return [item for raw in value if (item := _string(raw))]
@@ -299,11 +286,6 @@ class RuntimeSettingsService:
             payload = self._apply_auth_process_overrides(payload)
         return payload
 
-    def save_auth(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_auth({**DEFAULT_AUTH_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("auth"), payload)
-        return payload
-
     def load_integrations(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
         payload = self._load_or_create(
             "integrations",
@@ -312,11 +294,6 @@ class RuntimeSettingsService:
         )
         if include_process_overrides:
             payload = self._apply_integrations_process_overrides(payload)
-        return payload
-
-    def save_integrations(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_integrations({**DEFAULT_INTEGRATIONS_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("integrations"), payload)
         return payload
 
     def load_document_parsing(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
@@ -345,11 +322,6 @@ class RuntimeSettingsService:
         )
         if include_process_overrides:
             payload = self._apply_query_rewrite_process_overrides(payload)
-        return payload
-
-    def save_query_rewrite(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_query_rewrite({**DEFAULT_QUERY_REWRITE_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("query_rewrite"), payload)
         return payload
 
     def load_ima(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
@@ -405,7 +377,6 @@ class RuntimeSettingsService:
             "AUTH_PASSWORD_HASH": auth["password_hash"],
             "AUTH_TOKEN_EXPIRE_HOURS": str(auth["token_expire_hours"]),
             "AUTH_COOKIE_SECURE": _bool_env(auth["cookie_secure"]),
-            "AUTH_PRIVATE_LOGIN_HOSTS": ",".join(auth["private_login_hosts"]),
             # Consumed server-side by the Next.js middleware (web/proxy.ts) at
             # request time — NOT inlined into the browser bundle. The proxy
             # rewrites /api/* and /ws/* to DEEPTUTOR_API_BASE_URL. The launcher and
@@ -441,16 +412,6 @@ class RuntimeSettingsService:
                 if key not in self._external_process_keys:
                     self._internal_exported_values[key] = value
         return env
-
-    def settings_derived_keys(self) -> frozenset[str]:
-        """Variables this process exported out of the settings files.
-
-        What a child needs in order to read its inherited environment correctly
-        (see :data:`SETTINGS_DERIVED_ENV_KEYS`). Anything the operator had
-        already set is excluded: there the environment is the authority and the
-        child must keep honouring it, exactly as this process does.
-        """
-        return frozenset(self._internal_exported_values)
 
     def _process_env_value(self, key: str) -> str:
         if self._ignore_process_overrides():
@@ -558,8 +519,6 @@ class RuntimeSettingsService:
             payload["token_expire_hours"] = value
         if value := self._process_env_value("AUTH_COOKIE_SECURE"):
             payload["cookie_secure"] = value
-        if value := self._process_env_value("AUTH_PRIVATE_LOGIN_HOSTS"):
-            payload["private_login_hosts"] = value
         return self._normalize_auth(payload)
 
     def _apply_integrations_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -657,9 +616,6 @@ class RuntimeSettingsService:
             "engines": {DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {}},
         }
 
-    def _normalize_text_only_engine(self, _settings: dict[str, Any]) -> dict[str, Any]:
-        return {}
-
     def _normalize_system(self, settings: dict[str, Any]) -> dict[str, Any]:
         public_api_base = _string(settings.get("next_public_api_base_external")) or _string(
             settings.get("public_api_base")
@@ -728,7 +684,6 @@ class RuntimeSettingsService:
             "password_hash": _string(settings.get("password_hash")),
             "token_expire_hours": max(1, _coerce_int(settings.get("token_expire_hours"), 720)),
             "cookie_secure": _coerce_bool(settings.get("cookie_secure"), False),
-            "private_login_hosts": _host_list(settings.get("private_login_hosts")),
         }
 
     def _normalize_integrations(self, settings: dict[str, Any]) -> dict[str, Any]:

@@ -118,8 +118,8 @@ assert not result.reviews
     "server": """
 from fastapi.testclient import TestClient
 from deeptutor.api.main import app
-from deeptutor.services.auth import create_token
-headers = {"Authorization": f"Bearer {create_token('module-test', 'admin', record['id'])}"}
+from tests._support.auth import signed_session_token
+headers = {"Authorization": f"Bearer {signed_session_token(record['id'])}"}
 with TestClient(app, headers=headers) as client:
     for path in ("/", "/api/modules", "/api/sessions", "/api/settings/readiness", "/api/dashboard/learning-index"):
         response = client.get(path)

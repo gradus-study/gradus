@@ -178,7 +178,7 @@ async def test_what_is_chosen_for_the_new_answer_wins_over_the_conversation(
     open_chat, add_library
 ) -> None:
     add_library("kb1")
-    interface_settings.replace_ui_settings({"response_language": "zh"})
+    interface_settings.update_ui_settings({"response_language": "zh"})
     tutor = RecordingTutor()
     # Ordinary chat has no options of its own, so another capability takes them here.
     chat = open_chat(tutor=tutor, capability="lesson")
