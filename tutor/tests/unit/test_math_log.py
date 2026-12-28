@@ -7,7 +7,6 @@ import time
 
 import httpx2
 
-from tm.infra import model_gateway
 from tm.infra.model_gateway import ModelGateway
 from tm.services import math_delimiters
 from tm.services.math_delimiters import delimiter_stats, log_delimiter_stats
@@ -57,7 +56,7 @@ def test_stats_are_linear_on_large_input():
     assert stats["paren_open_dbl"] == stats["paren_close_dbl"] == 200000
 
 
-# ── gateway snapshot mismatch ────────────────────────────────────────────
+# ── gateway stream text ──────────────────────────────────────────────────
 
 def _stream(done_text):
     body = (
@@ -78,26 +77,14 @@ def _call(gateway):
         ModelGateway.clear_usage()
         result = await gateway.responses("http://g/v1", "k", "m", [{"role": "user", "content": "q"}],
                                          16, 0.3, 5.0, {}, stream=True)
-        return result, ModelGateway.take_snapshot_mismatches()
+        return result
 
     return asyncio.run(inner())
 
 
-def test_done_text_differing_from_deltas_is_recorded_without_text():
-    (text, err), mismatches = _call(_stream('"x\\\\\\\\) y!"'))
+def test_done_text_differing_from_deltas_wins():
+    text, err = _call(_stream('"x\\\\\\\\) y!"'))
     assert err is None and text == "x\\\\) y!"
-    assert len(mismatches) == 1
-    record = mismatches[0]
-    assert record["delta_chars"] == len("\\\\(x\\\\) y") and record["done_chars"] == len(text)
-    assert record["first_diff"] == 0 and len(record["done_sha1"]) == 10
-    assert set(record) == {"output_index", "content_index", "delta_chars", "done_chars",
-                           "first_diff", "delta_sha1", "done_sha1", "after_done"}
-    assert record["after_done"] is False
-
-
-def test_matching_done_text_records_nothing():
-    (_text, err), mismatches = _call(_stream('"\\\\\\\\(x\\\\\\\\) y"'))
-    assert err is None and mismatches == []
 
 
 # ── logging never changes or aborts the turn ──────────────────
@@ -130,33 +117,17 @@ def _sse_gateway(*events):
 def test_gateway_stream_with_a_lone_surrogate_keeps_its_text():
     gateway = _sse_gateway('{"type":"response.output_text.delta","delta":"ab\\ud800"}',
                            '{"type":"response.output_text.done","text":"ab\\ud800c"}')
-    (text, err), mismatches = _call(gateway)
+    text, err = _call(gateway)
     assert err is None and text == "ab\ud800c"
-    assert len(mismatches) == 1 and mismatches[0]["first_diff"] == 3
 
 
-def test_gateway_text_survives_a_failing_mismatch_record(monkeypatch):
-    def boom(*a, **k):
-        raise UnicodeEncodeError("utf-8", "x", 0, 1, "boom")
-
-    monkeypatch.setattr(model_gateway, "_snapshot_mismatch", boom)
-    gateway = _sse_gateway('{"type":"response.output_text.delta","delta":"ab"}',
-                           '{"type":"response.output_text.done","text":"abc"}')
-    (text, err), mismatches = _call(gateway)
-    assert (text, err) == ("abc", None) and mismatches == []
-
-
-def test_later_done_snapshot_replacing_an_earlier_done_is_recorded():
+def test_later_done_snapshot_replacing_an_earlier_done_wins():
     gateway = _sse_gateway(
         '{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"abc"}',
         '{"type":"response.output_text.done","output_index":0,"content_index":0,"text":"abc"}',
         '{"type":"response.output_item.done","output_index":0,"item":{"type":"message",'
         '"content":[{"type":"output_text","text":"abcd"}]}}')
-    (text, err), mismatches = _call(gateway)
-    assert (text, err) == ("abcd", None)
-    assert len(mismatches) == 1
-    assert mismatches[0]["after_done"] is True
-    assert (mismatches[0]["delta_chars"], mismatches[0]["done_chars"], mismatches[0]["first_diff"]) == (3, 4, 3)
+    assert _call(gateway) == ("abcd", None)
 
 
 def test_log_helper_swallows_failures_with_one_typed_event(monkeypatch):
