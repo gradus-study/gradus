@@ -12,9 +12,8 @@ from deeptutor.services.provider_registry import find_by_name
 # What a conversation-level override (#641) is allowed to ask for. This is a
 # request-validation vocabulary, deliberately the union of every level any
 # provider understands — `services/llm/reasoning_params.py` is what maps a
-# level onto a given provider's actual knob, and the per-backend `efforts`
-# lists in `services/subagent/models.py` describe what each subagent CLI
-# accepts. Neither of those is interchangeable with this one. Not every
+# level onto a given provider's actual knob, and it is not interchangeable
+# with this one. Not every
 # provider/model supports every value, so callers that can offer a narrower,
 # model-specific list should filter before submitting a selection.
 VALID_REASONING_EFFORTS: tuple[str, ...] = (
@@ -151,11 +150,6 @@ def list_llm_options(catalog: dict[str, Any]) -> dict[str, Any]:
             reasoning_effort = str(model.get("reasoning_effort") or "").strip().lower()
             if reasoning_effort:
                 option["reasoning_effort"] = reasoning_effort
-            supported_levels = model.get("codex_supported_reasoning_levels")
-            if isinstance(supported_levels, list):
-                option["supported_reasoning_efforts"] = [
-                    str(level).strip().lower() for level in supported_levels if str(level).strip()
-                ]
             declared = model.get("capabilities") or {}
             for capability in ("reasoning", "vision"):
                 if type(declared.get(capability)) is bool:

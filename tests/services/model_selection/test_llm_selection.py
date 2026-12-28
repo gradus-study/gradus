@@ -29,7 +29,6 @@ def _catalog():
                                 "model": "google/gemini-3-flash-preview",
                                 "context_window": "1000000",
                                 "reasoning_effort": "high",
-                                "codex_supported_reasoning_levels": ["low", "high"],
                             },
                             {
                                 "id": "m2",
@@ -63,7 +62,6 @@ def test_list_llm_options_is_redacted_and_marks_active_default():
     assert payload["options"][0]["is_active_default"] is True
     assert payload["options"][0]["context_window"] == 1000000
     assert payload["options"][0]["reasoning_effort"] == "high"
-    assert payload["options"][0]["supported_reasoning_efforts"] == ["low", "high"]
     assert "api_key" not in payload["options"][0]
     assert "base_url" not in payload["options"][0]
     assert "extra_headers" not in payload["options"][0]

@@ -74,8 +74,6 @@ def test_optional_sdk_constraints_remain_intact():
         if not any(Requirement(raw).name.startswith("deeptutor") for raw in rows)
     }
     assert third_party == {
-        "codebuddy": ["codebuddy-agent-sdk>=0.3,<0.4"],
-        "claude-code": ["claude-agent-sdk>=0.2.174,<0.3"],
         "edge-tts": ["edge-tts>=7.0,<8.0"],
     }
 

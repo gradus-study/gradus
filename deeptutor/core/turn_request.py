@@ -196,8 +196,6 @@ class TurnRequest(BaseModel):
     selection_tutor_context: dict[str, Any] | None = None
     subagent_consult_budget: int | None = Field(default=None, ge=0)
     # Who answers this turn: ``subagent:<connection>``.
-    # The turn is handed over whole — see
-    # ``deeptutor.capabilities.handoff``.
     answer_by: str | None = Field(default=None, pattern=r"^subagent:\S.*$")
     auto_route: bool | None = None
 
