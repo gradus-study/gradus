@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import runpy
 import sqlite3
 import sys
 
@@ -18,17 +19,19 @@ from library_search_service.storage.library import (
     FULLTEXT_DATABASE,
     LibraryRegistry,
     OperationConflict,
+    _recover_move_targets,
     content_fingerprint,
     deterministic_import_id,
     move_document,
     read_migration_id_map,
+    record_migration_id_map,
 )
 from library_search_service.storage.vectors import (
     load_faiss_index,
     search,
     store_vector_parameters,
 )
-from scripts.migrate.import_library_vectors import import_vectors
+from scripts.migrate.import_library_vectors import _apply_import_id_plan, import_vectors
 from scripts.migrate.import_library_vectors import main as import_main
 
 
@@ -532,6 +535,164 @@ def test_pending_backfill_refuses_a_passage_changed_after_listing(tmp_path: Path
     store.close()
 
 
+def test_backfill_refuses_missing_disabled_or_completed_passages(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    enabled_id = add_passage(tmp_path, "library", "enabled", "enabled passage")
+    disabled_id = add_passage(tmp_path, "library", "disabled", "disabled passage", enabled=False)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            2,
+            "synthetic-model",
+            np.zeros(2, dtype=np.float32),
+            np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        )
+    pending = {item.chunk_id: item for item in store.list_pending_passages()}
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.write_passage_code("missing", content_fingerprint("missing"), bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="not pending"):
+        store.write_passage_code(
+            disabled_id, content_fingerprint("disabled passage"), bytes((1, 2))
+        )
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(
+            enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2, 3))
+        )
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1,)))
+    store.connection.execute("DELETE FROM library_vector_parameters")
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            2,
+            "synthetic-model",
+            np.zeros(2, dtype=np.float32),
+            np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        )
+    store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.clear_passage_pending("missing", content_fingerprint("missing"))
+    with pytest.raises(OperationConflict, match="changed during vector backfill"):
+        store.clear_passage_pending(enabled_id, content_fingerprint("wrong passage"))
+    store.clear_passage_pending(enabled_id, pending[enabled_id].content_fingerprint)
+    with pytest.raises(OperationConflict, match="not pending"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.clear_passage_pending("missing", content_fingerprint("missing"))
+    with pytest.raises(OperationConflict, match="changed during vector backfill"):
+        store.clear_passage_pending(enabled_id, content_fingerprint("wrong passage"))
+    store.close()
+
+
+def test_empty_registry_and_migration_id_inputs_have_stable_public_results(
+    tmp_path: Path,
+) -> None:
+    assert LibraryRegistry(tmp_path / "not-created").labels() == []
+    assert read_migration_id_map(tmp_path, "library") == {"document": {}, "passage": {}}
+    for invalid_label in ("../outside", ""):
+        with pytest.raises(ValueError, match="Invalid library label"):
+            deterministic_import_id(invalid_label, "document", "legacy-id")
+        with pytest.raises(ValueError, match="Invalid library label"):
+            read_migration_id_map(tmp_path, invalid_label)
+        with pytest.raises(ValueError, match="Invalid library label"):
+            record_migration_id_map(tmp_path, invalid_label, [])
+    for kind, old_id in (("unknown", "legacy-id"), ("document", "")):
+        with pytest.raises(ValueError, match="Invalid migration identifier"):
+            deterministic_import_id("library", kind, old_id)
+
+
+def test_migration_mapping_refuses_non_deterministic_and_conflicting_ids(tmp_path: Path) -> None:
+    expected = deterministic_import_id("library", "document", "legacy-id")
+    with pytest.raises(ValueError, match="does not match"):
+        record_migration_id_map(tmp_path, "library", [("document", "legacy-id", "wrong-id")])
+    record_migration_id_map(tmp_path, "library", [("document", "legacy-id", expected)])
+    catalog = sqlite3.connect(tmp_path / "service-row-ids.sqlite3")
+    catalog.execute(
+        "UPDATE library_id_map SET new_id='conflicting-id' WHERE library_label='library'"
+    )
+    catalog.commit()
+    catalog.close()
+    with pytest.raises(ValueError, match="already maps"):
+        record_migration_id_map(tmp_path, "library", [("document", "legacy-id", expected)])
+    assert read_migration_id_map(tmp_path, "library")["document"]["legacy-id"] == "conflicting-id"
+
+
+def test_migration_id_collision_rolls_back_document_rewrite(tmp_path: Path) -> None:
+    store = LibraryRegistry(tmp_path).open("library")
+    current_id = "old-document"
+    new_id = deterministic_import_id("library", "document", current_id)
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES (?, 1)", (current_id,))
+        connection.execute("INSERT INTO library_documents VALUES (?, 0)", (new_id,))
+    with pytest.raises(ValueError, match="already belongs to another record"):
+        _apply_import_id_plan(store, [(current_id, new_id, 1)], [])
+    assert (
+        store.connection.execute(
+            "SELECT vector_enabled FROM library_documents WHERE document_key=?", (current_id,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        store.connection.execute(
+            "SELECT vector_enabled FROM library_documents WHERE document_key=?", (new_id,)
+        ).fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+def test_import_cli_rejects_missing_database_and_direct_entrypoint_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    version, _registry = _single_export(tmp_path)
+    missing_version = tmp_path / "missing"
+    missing_version.mkdir()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(missing_version),
+            "--store-root",
+            str(tmp_path / "unused"),
+            "--library-id",
+            "library",
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        import_main()
+    assert error.value.code == 2
+    assert "no full-text database" in capsys.readouterr().err
+
+    repository_root = str(Path(__file__).resolve().parents[2])
+    monkeypatch.setattr(sys, "path", [entry for entry in sys.path if entry != repository_root])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(tmp_path / "unused-root"),
+            "--library-id",
+            "library",
+            "--dry-run",
+        ],
+    )
+    with pytest.raises(SystemExit) as entrypoint:
+        runpy.run_path(
+            str(Path(repository_root) / "scripts/migrate/import_library_vectors.py"),
+            run_name="__main__",
+        )
+    assert entrypoint.value.code == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
+
+
 def _exit_during_move(root: str, failed_stage: str) -> None:
     def exit_at_stage(stage: str) -> None:
         if stage == failed_stage:
@@ -672,6 +833,20 @@ def test_library_label_is_opaque_and_never_resolved_as_a_path(tmp_path: Path) ->
         LibraryRegistry(tmp_path).open("../outside")
 
 
+def test_recovery_and_move_reject_invalid_or_unopenable_targets(tmp_path: Path) -> None:
+    _recover_move_targets(tmp_path)
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "origin", "doc-a", "synthetic")
+    with pytest.raises(ValueError, match="Invalid library label"):
+        move_document(registry, "origin", "../invalid", "doc-a")
+    invalid_target = tmp_path / "missing-parent" / "destination.sqlite3"
+    broken_registry = LibraryRegistry(tmp_path, {"unopenable": invalid_target})
+    before = _snapshot(tmp_path, "origin", "doc-a")
+    with pytest.raises(sqlite3.OperationalError, match="unable to open database"):
+        move_document(broken_registry, "origin", "unopenable", "doc-a")
+    assert _snapshot(tmp_path, "origin", "doc-a") == before
+
+
 def test_storage_uses_rollback_journal_mode(tmp_path: Path) -> None:
     store = LibraryRegistry(tmp_path).open("library")
     assert store.connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
@@ -738,6 +913,39 @@ def test_startup_continues_loading_other_libraries_after_database_corruption(
     assert manager.statuses(["aaa-corrupt"])[0].reason_code == "vector_index_corrupt"
 
 
+def test_startup_reports_missing_vector_table_without_stopping_other_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import library_search_service.storage.index_manager as index_manager
+
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "broken", "doc-broken", "synthetic")
+    add_passage(tmp_path, "healthy", "doc-healthy", "synthetic")
+    for label in ("broken", "healthy"):
+        store = registry.open(label)
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                1,
+                "synthetic-model",
+                np.zeros(1, dtype=np.float32),
+                np.asarray([[0], [1]], dtype=np.float32),
+            )
+        store.close()
+    original_loader = index_manager.load_faiss_index
+
+    def fail_missing_table(connection: sqlite3.Connection):
+        if connection.execute("PRAGMA database_list").fetchone()[2].endswith("broken.sqlite3"):
+            raise sqlite3.OperationalError("no such table: library_vectors")
+        return original_loader(connection)
+
+    monkeypatch.setattr(index_manager, "load_faiss_index", fail_missing_table)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    assert manager.statuses(["broken"])[0].reason_code == "vector_index_missing"
+    assert manager.statuses(["healthy"])[0].vector_state == "backfilling"
+
+
 def test_status_distinguishes_missing_disabled_and_backfilling_libraries(
     tmp_path: Path,
 ) -> None:
@@ -773,6 +981,15 @@ def test_status_distinguishes_missing_disabled_and_backfilling_libraries(
         "backfilling",
         "vector_index_missing",
     )
+
+
+def test_library_added_after_preload_is_reported_as_missing(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    add_passage(tmp_path, "created-later", "doc", "synthetic")
+    status = manager.statuses(["created-later"])[0]
+    assert (status.vector_state, status.reason_code) == ("missing", "vector_index_missing")
 
 
 def test_import_dry_run_is_read_only_and_repeat_is_noop(tmp_path: Path) -> None:
