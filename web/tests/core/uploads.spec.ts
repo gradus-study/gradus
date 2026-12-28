@@ -57,12 +57,13 @@ class FakeRequest {
   }
 }
 
+const NOW = Date.UTC(2026, 0, 2, 3, 4, 5)
 const stored = (id: string, over = {}) => ({
   upload_id: id,
   filename: 'notes.pdf',
   mime_type: 'application/pdf',
   size_bytes: 4,
-  expires_at: Date.now() / 1000 + 3600,
+  expires_at: NOW / 1000 + 3600,
   ...over,
 })
 const file = (name = 'notes.pdf') => new File(['abcd'], name, { type: 'application/pdf' })
@@ -204,7 +205,7 @@ it('frees the place of a removed file, also when its answer comes too late', asy
 
 it('treats an expired file as one to upload again', async () => {
   const key = start()
-  FakeRequest.all[0].answer(201, stored('u1', { expires_at: Date.now() / 1000 - 1 }))
+  FakeRequest.all[0].answer(201, stored('u1', { expires_at: NOW / 1000 - 1 }))
   await settled()
   const upload = { type: 'file', filename: 'notes.pdf' }
   expect(pendingUpload({ ...upload, uploadKey: key })).toMatchObject({
