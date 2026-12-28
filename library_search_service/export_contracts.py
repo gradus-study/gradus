@@ -83,9 +83,68 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "lib.search.v1/request.basic.json": {
             "schema_version": "lib.search.v1",
             "library_ids": ["library-synthetic"],
-            "query": "synthetic theorem",
+            "plan": {
+                "question": "How does the synthetic theorem relate to the synthetic lemma?",
+                "keyword_queries": [
+                    {
+                        "query": "synthetic theorem",
+                        "lane": "language-primary",
+                        "weight": 1.0,
+                        "recall_count": 100,
+                        "document_keys": ["document-synthetic"],
+                        "document_weights": {"document-synthetic": 1.5},
+                    },
+                    {
+                        "query": "synthetic lemma",
+                        "lane": "concept-round",
+                        "weight": 1.0,
+                        "recall_count": 100,
+                        "document_keys": ["document-synthetic"],
+                        "document_weights": {"document-synthetic": 1.5},
+                    },
+                ],
+                "vector_recall_count": 100,
+                "vector_mode": "eligible_documents",
+                "reserved_chunk_ids": ["chunk-synthetic-001"],
+                "in_scope_document_keys": ["document-synthetic"],
+                "backfill": {
+                    "minimum_candidates": 100,
+                    "ordering": "phase_normalized",
+                    "queries": [
+                        {
+                            "query": "synthetic theorem",
+                            "lane": "language-primary",
+                            "weight": 1.0,
+                            "recall_count": 100,
+                            "document_keys": None,
+                            "document_weights": {"document-synthetic": 1.5},
+                        },
+                        {
+                            "query": "synthetic lemma",
+                            "lane": "concept-round",
+                            "weight": 1.0,
+                            "recall_count": 100,
+                            "document_keys": None,
+                            "document_weights": {"document-synthetic": 1.5},
+                        },
+                    ],
+                },
+                "keyword_candidate_cap": 100,
+                "fusion_candidate_cap": 200,
+                "candidate_cap": 50,
+                "secondary_document_keys": ["document-synthetic-secondary"],
+                "secondary_weight": 0.8,
+                "merge_mode": "hybrid",
+                "keyword_group_cap": 20,
+                "additional_chunk_ids": [],
+            },
             "document_keys": [],
             "exclude_chunk_ids": [],
+            "exclude_document_keys": [],
+            "required_document_keys": None,
+            "page_document_key": None,
+            "exclude_pages": {},
+            "exclude_content_hashes": [],
             "page_index_start": None,
             "page_index_end": None,
             "limit": 10,
@@ -399,6 +458,32 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 ],
             }
         ],
+    }
+    own = examples["lib.search.v1/request.basic.json"]
+    examples["lib.search.v1/request.own.json"] = {
+        **own,
+        "plan": {
+            **own["plan"],
+            "keyword_queries": [
+                {
+                    "query": "synthetic theorem",
+                    "lane": "language-primary",
+                    "weight": 1.0,
+                    "recall_count": 100,
+                    "document_keys": None,
+                    "document_weights": {},
+                }
+            ],
+            "reserved_chunk_ids": [],
+            "in_scope_document_keys": None,
+            "backfill": None,
+            "vector_mode": "disabled",
+            "candidate_cap": 300,
+            "secondary_document_keys": [],
+            "secondary_weight": 1.0,
+            "merge_mode": "keyword_groups",
+            "additional_chunk_ids": ["chunk-synthetic-002"],
+        },
     }
     return examples
 

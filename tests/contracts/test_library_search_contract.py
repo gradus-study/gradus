@@ -108,7 +108,6 @@ def test_status_counts_vector_policy_per_document() -> None:
     assert status["vector_documents_backfilling"] == 0
 
 
-
 def test_read_request_does_not_accept_a_filesystem_path() -> None:
     body = {
         "schema_version": "lib.read.v1",
@@ -158,9 +157,7 @@ def test_document_passages_expose_server_side_exercise_filters() -> None:
         ("document_passages", "passage_kinds", ["exercise"] * 21),
     ],
 )
-def test_read_filter_lists_have_bounded_lengths(
-    kind: str, field: str, value: list[object]
-) -> None:
+def test_read_filter_lists_have_bounded_lengths(kind: str, field: str, value: list[object]) -> None:
     body = example("lib.read.v1", f"request.{kind}.json")
     body[field] = value
     assert errors(CONTRACTS / "lib.read.v1.json", "request", body)
@@ -275,7 +272,7 @@ def test_read_variants_reject_missing_keys_and_unrelated_fields() -> None:
 def test_reversed_page_range_is_rejected_at_request_validation(kind: str) -> None:
     if kind == "search":
         model = SearchRequest
-        body = {"library_ids": ["library-synthetic"], "query": "synthetic", "limit": 10}
+        body = example("lib.search.v1", "request.basic.json")
     else:
         model = ReadRequest
         body = {"library_id": "library-synthetic", "kind": kind, "limit": 10}
@@ -301,11 +298,73 @@ def test_wrong_schema_version_is_rejected() -> None:
     body = {
         "schema_version": "lib.search.v0",
         "library_ids": ["library-synthetic"],
-        "query": "synthetic",
+        "plan": example("lib.search.v1", "request.basic.json")["plan"],
         "limit": 1,
     }
     assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
     with pytest.raises(ValidationError, match="schema_version"):
+        SearchRequest.model_validate(body)
+
+
+def test_search_plan_accepts_multiple_weighted_queries_and_backend_filters() -> None:
+    body = example("lib.search.v1", "request.basic.json")
+
+    request = SearchRequest.model_validate(body)
+
+    assert [query.lane for query in request.plan.keyword_queries] == [
+        "language-primary",
+        "concept-round",
+    ]
+    assert request.plan.keyword_queries[0].document_weights == {"document-synthetic": 1.5}
+    assert request.plan.backfill is not None
+    assert request.plan.vector_recall_count == 100
+    assert request.plan.vector_mode == "eligible_documents"
+
+
+def test_search_plan_rejects_empty_keyword_queries() -> None:
+    body = example("lib.search.v1", "request.basic.json")
+    body["plan"]["keyword_queries"] = []
+
+    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    with pytest.raises(ValidationError, match="keyword_queries"):
+        SearchRequest.model_validate(body)
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "field"),
+    [
+        (("plan", "keyword_queries", 0, "weight"), 0, "weight"),
+        (
+            ("plan", "keyword_queries", 0, "document_weights", "document-synthetic"),
+            0,
+            "document_weights",
+        ),
+        (("plan", "keyword_queries", 0, "recall_count"), 101, "recall_count"),
+        (("plan", "vector_recall_count"), 0, "vector_recall_count"),
+        (("plan", "candidate_cap"), 301, "candidate_cap"),
+        (("plan", "fusion_candidate_cap"), 201, "fusion_candidate_cap"),
+    ],
+)
+def test_search_plan_rejects_out_of_range_weights_recall_counts_and_caps(
+    path: tuple[object, ...], value: object, field: str
+) -> None:
+    body = example("lib.search.v1", "request.basic.json")
+    target: object = body
+    for key in path[:-1]:
+        target = target[key]  # type: ignore[index]
+    target[path[-1]] = value  # type: ignore[index]
+
+    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    with pytest.raises(ValidationError, match=field):
+        SearchRequest.model_validate(body)
+
+
+def test_search_plan_rejects_extra_fields() -> None:
+    body = example("lib.search.v1", "request.basic.json")
+    body["plan"]["keyword_queries"][0]["unexpected"] = "not part of the plan"
+
+    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    with pytest.raises(ValidationError, match="unexpected"):
         SearchRequest.model_validate(body)
 
 
