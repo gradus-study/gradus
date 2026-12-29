@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 function listCodeFiles(dir) {
@@ -116,7 +117,9 @@ function codeStrings(file, content) {
 // The baseline lists the keys that were already unused when this check came in; it may only shrink.
 // The backend writes some messages for the interface to translate, so no web code spells them. The
 // backend lists them itself, from its own source, and the same list is what its test checks.
-const SERVER_MESSAGES = path.join(webRoot, "..", "deeptutor", "services", "voice", "translated_hints.py");
+const SERVER_MESSAGES = fileURLToPath(
+  new URL("../../deeptutor/services/voice/translated_hints.py", import.meta.url),
+);
 
 function serverMessages() {
   return JSON.parse(execFileSync("python3", [SERVER_MESSAGES], { encoding: "utf8" }));
