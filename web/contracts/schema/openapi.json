@@ -2634,37 +2634,12 @@
         "type": "object"
       },
       "CreateDocumentRequest": {
+        "additionalProperties": false,
         "properties": {
-          "blocks": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Blocks"
-          },
           "content": {
             "default": "",
             "title": "Content",
             "type": "string"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
           },
           "title": {
             "anyOf": [
@@ -3027,21 +3002,6 @@
       },
       "DocumentResponse": {
         "properties": {
-          "blocks": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Blocks"
-          },
           "content": {
             "default": "",
             "title": "Content",
@@ -3064,17 +3024,6 @@
           "id": {
             "title": "Id",
             "type": "string"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
           },
           "pinned": {
             "default": false,
@@ -3126,17 +3075,6 @@
           "id": {
             "title": "Id",
             "type": "string"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
           },
           "pinned": {
             "default": false,
@@ -8815,22 +8753,8 @@
         "type": "object"
       },
       "UpdateDocumentRequest": {
+        "additionalProperties": false,
         "properties": {
-          "blocks": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Blocks"
-          },
           "content": {
             "anyOf": [
               {
@@ -8865,17 +8789,6 @@
             "maxLength": 100,
             "title": "Icon",
             "type": "string"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
           },
           "pinned": {
             "default": false,
