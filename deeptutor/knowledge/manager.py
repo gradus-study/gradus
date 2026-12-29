@@ -483,17 +483,11 @@ class KnowledgeBaseManager:
                     kb_config["embedding_model"], kb_config["embedding_dim"] = fp
             # Record the active signature + the on-disk version registry so
             # the UI can render version chips without recomputing.
-            try:
-                from deeptutor.services.rag.embedding_binding import entry_signature
+            from deeptutor.services.rag.embedding_binding import entry_signature
 
-                sig = entry_signature(kb_config)
-                if sig is not None and not kb_config.get("embedding_selection"):
-                    kb_config["embedding_signature"] = sig.hash()
-            except Exception as exc:  # best-effort metadata
-                logger.warning(
-                    f"Failed to refresh embedding metadata for KB '{name}' "
-                    f"on ready transition: {exc}"
-                )
+            sig = entry_signature(kb_config)
+            if sig is not None and not kb_config.get("embedding_selection"):
+                kb_config["embedding_signature"] = sig.hash()
 
         try:
             self._save_config()
@@ -1332,7 +1326,16 @@ class KnowledgeBaseManager:
         has_ready_provider = False
         provider_error_summary = ""
         status_error: Exception | None = None
-        if dir_exists and rag_provider == LIBRARY_SEARCH_PROVIDER and has_library_identity(kb_dir):
+        service_managed = (
+            kb_config.get("type") == LINKED_KB_TYPE
+            or has_library_identity(kb_dir)
+        )
+        if (
+            dir_exists
+            and rag_provider == LIBRARY_SEARCH_PROVIDER
+            and service_managed
+            and has_library_identity(kb_dir)
+        ):
             try:
                 service_status = (
                     self._library_status_snapshot.get(kb_dir)
@@ -1360,6 +1363,10 @@ class KnowledgeBaseManager:
             status_error is None
             and dir_exists
             and rag_provider == LIBRARY_SEARCH_PROVIDER
+            and (
+                service_managed
+                or (not external and (kb_dir / "metadata.json").is_file())
+            )
             and not has_ready_provider
             and not index_versions
             and status in {None, "ready"}

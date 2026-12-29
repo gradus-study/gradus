@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -483,7 +484,8 @@ def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, art
         if artifact == "fts":
             from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
-            conn = storage.create_database(version / storage.DB_FILENAME)
+            conn = sqlite3.connect(version / storage.DB_FILENAME)
+            storage.LocatorSchema.define(conn)
             storage.replace_document(
                 conn,
                 document_key="Folder/book.txt",

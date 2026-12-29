@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.knowledge.document_registry import ensure_library_label
+from deeptutor.knowledge.metadata import MetadataReadError
+from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.rag.library_search_client import LibrarySearchServiceError, from_env
 
 
@@ -25,7 +27,8 @@ def _library_id(directory: Path) -> str:
     for parent in (Path(directory), *Path(directory).parents):
         metadata_file = parent / "metadata.json"
         if metadata_file.is_file():
-            return ensure_library_label(metadata_file)
+            with shared_path_lock(metadata_file):
+                return ensure_library_label(metadata_file)
     raise ValueError(
         "Library metadata.json was not found for the library search index; run the library migration."
     )
@@ -35,7 +38,7 @@ def has_library_identity(directory: str | Path) -> bool:
     """Whether backend metadata contains the stored service label for this library."""
     try:
         _library_id(Path(directory))
-    except ValueError:
+    except (MetadataReadError, ValueError):
         return False
     return True
 

@@ -50,31 +50,6 @@ def test_persist_failure_is_logged_and_raised(
     )
 
 
-def test_ready_metadata_failure_is_logged(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from deeptutor.services.rag import embedding_binding
-
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    monkeypatch.setattr(
-        embedding_binding,
-        "entry_signature",
-        lambda _entry: (_ for _ in ()).throw(ValueError("synthetic signature failure")),
-    )
-
-    with caplog.at_level(logging.WARNING, logger="deeptutor.knowledge.manager"):
-        manager.update_kb_status(name="kb1", status="ready")
-
-    # The metadata refresh is best-effort: the status write itself still lands.
-    assert manager.get_kb_status("kb1")["status"] == "ready"
-    assert any(
-        "synthetic signature failure" in record.message and record.levelno == logging.WARNING
-        for record in caplog.records
-    )
-
-
 def test_save_merges_into_a_fresh_read_and_drops_deleted_entries(tmp_path: Path) -> None:
     import json
 
