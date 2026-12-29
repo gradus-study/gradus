@@ -47,14 +47,31 @@ def _registry():
 HANG = "hang"  # a scripted reply that never arrives within the test budget
 
 
-class FakeGateway:
-    """Scripted gateway: each call pops the next reply; usage is one token pair per call."""
+def names_search(choice):
+    """Whether a ``tool_choice`` of either protocol names the search."""
+    return isinstance(choice, dict) and dp.SEARCH_TOOL_NAME in (choice.get("name"), (choice.get("function") or {}).get("name"))
 
-    def __init__(self, replies, delay=0.0):
+
+def answers_without_search(reply):
+    """Whether a scripted reply comes back without a search; a failure or a hang would come whatever was asked."""
+    return (isinstance(reply, tuple) and reply[1] is None and isinstance(reply[0], dict)
+            and not any((c.get("function") or {}).get("name") == dp.SEARCH_TOOL_NAME
+                        for c in reply[0].get("tool_calls") or []))
+
+
+class FakeGateway:
+    """Scripted gateway: each call pops the next reply; usage is one token pair per call.
+
+    Like a provider, it answers a ``tool_choice`` that names the search with a search, before the scripted
+    reply when that is something else; ``obeys_choice=False`` is a relay that passes the choice by.
+    """
+
+    def __init__(self, replies, delay=0.0, *, obeys_choice=True):
         self.registry = _registry()
         self.replies = list(replies)
         self.calls = []
         self.delay = delay
+        self.obeys_choice = obeys_choice
         self._pending = None
 
     def take_usage(self):
@@ -66,6 +83,9 @@ class FakeGateway:
         self._pending = {"prompt_tokens": 10, "completion_tokens": 3}
         if self.delay:
             await asyncio.sleep(self.delay)  # noqa: TID251 -- run_virtual drives the page-call budget test.
+        if (self.obeys_choice and names_search(kwargs.get("tool_choice"))
+                and answers_without_search(self.replies[0] if self.replies else None)):
+            return search_call(FORCED_REQUEST, "chat" if name == "chat_tools" else "responses", "forced_search")
         reply = self.replies.pop(0)
         if reply == HANG:
             await asyncio.Event().wait()
@@ -548,6 +568,8 @@ def test_real_determinant_counterexample_has_signed_difference_without_proof_war
     assert "not a proof" not in json.dumps(result)
 
 
+#: What a planner searches for when it is made to search first and the script has no search of its own.
+FORCED_REQUEST = {"material": "reference", "content": "A textbook definition of aliasing"}
 SEARCH_REQUEST = {"material": "reference", "content": "Find an independent reference for the derivation", "criteria": {
     "content_types": ["证明"], "discipline": None}}
 
@@ -808,14 +830,14 @@ def test_a_search_dropped_unread_is_noted(protocol, monkeypatch):
     monkeypatch.setattr(dp._Caller, "short_of_time", lambda self: True)
     assert reasons(FakeGateway([call, plan_call]), search=search) == [["short_of_time"]]
     monkeypatch.undo()
-    pages = [page_call("A1", protocol, call_id=f"p{i}") for i in range(18)]
+    pages = [page_call("A1", protocol, call_id=f"p{i}") for i in range(17)]
     assert reasons(FakeGateway([*pages, call, plan_call]), search=search) == [["tool_limit"]]
     # One reply may ask for more than what is left.
     many = search_call(asked, protocol)
     first = many[0]["tool_calls"][0]
     many[0]["tool_calls"] = [{**first, "id": f"m{i}"} for i in range(2)]
-    assert reasons(FakeGateway([*pages[:17], many, plan_call]), search=search) == [["tool_limit"]] * 2
-    search.assert_not_awaited()
+    assert reasons(FakeGateway([*pages, many, plan_call]), search=search) == [["tool_limit"]] * 2
+    assert search.await_count == 2
 
 
 def test_the_search_notes_are_bounded():
@@ -909,20 +931,25 @@ def test_an_attached_page_leaves_both_page_calls_and_all_searches():
 
 
 def test_the_page_comes_with_a_search_after_both_page_calls_are_used():
-    gateway = FakeGateway([page_call("A1", call_id="p1"), page_call("D2", call_id="p2"), search_call(),
-                           responses_call(GOOD)])
+    gateway = FakeGateway([search_call(call_id="initial"), page_call("A1", call_id="p1"),
+                           page_call("D2", call_id="p2"), search_call(), responses_call(GOOD)])
     result = run(gateway, search=found_nothing)
-    assert tool_results(gateway)["search_1"]["wiki_page"]["text"] == T6_TEXT
+    results = tool_results(gateway)
+    assert results["initial"]["wiki_page"]["text"] == T6_TEXT
+    assert "wiki_page" not in results["search_1"]
     assert result.wiki_opened == ("A1", "D2") and result.t6 == "attached"
 
 
-def test_a_page_the_planner_opened_itself_counts_and_is_not_attached_again():
-    gateway = FakeGateway([page_call("T6", call_id="p1"), search_call(), page_call("A1", call_id="p2"),
-                           page_call("D2", call_id="p3"), responses_call(GOOD)])
+def test_a_page_attached_by_the_first_search_is_not_attached_again():
+    gateway = FakeGateway([search_call(call_id="initial"), page_call("T6", call_id="p1"),
+                           search_call(), page_call("A1", call_id="p2"), page_call("D2", call_id="p3"),
+                           page_call("T1", call_id="p4"),
+                           responses_call(GOOD)])
     result = run(gateway, search=found_nothing)
     results = tool_results(gateway)
-    assert "wiki_page" not in results["search_1"] and "limit" in results["p3"]["error"]
-    assert result.wiki_opened == ("T6", "A1") and result.t6 == "opened"
+    assert results["initial"]["wiki_page"]["text"] == T6_TEXT
+    assert "wiki_page" not in results["search_1"] and "limit" in results["p4"]["error"]
+    assert result.wiki_opened == ("A1", "D2") and result.t6 == "attached"
 
 
 def test_opening_the_attached_page_again_says_so_and_takes_no_call():
@@ -967,7 +994,7 @@ def test_the_page_also_comes_with_a_search_that_brings_nothing(failure, monkeypa
 
 
 def test_a_turn_without_the_page_records_none():
-    assert run(FakeGateway([page_call("A1"), responses_call(GOOD)]), search=found_nothing).t6 == ""
+    assert run(FakeGateway([page_call("A1"), responses_call(GOOD)]), search=None).t6 == ""
 
 
 def test_the_fixed_part_of_a_planner_request_fits_its_reserve():
