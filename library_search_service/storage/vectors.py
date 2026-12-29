@@ -144,13 +144,12 @@ def load_faiss_index(
     return index, chunk_by_id
 
 
-def append_faiss_codes(
+def read_faiss_codes(
     connection: sqlite3.Connection,
-    index: Any,
-    chunk_by_id: dict[int, str],
+    dimensions: int,
     row_ids: list[int] | None = None,
-) -> None:
-    """Append only selected durable codes, preserving their stored scan order."""
+) -> tuple[np.ndarray, np.ndarray, list[tuple[int, str]]]:
+    """Read and validate durable SQ8 codes from SQLite without touching a FAISS index."""
     restriction = "" if row_ids is None else "AND v.row_id IN (SELECT value FROM json_each(?))"
     rows = connection.execute(
         f"""SELECT v.row_id, v.chunk_id, v.content_fingerprint, v.code, p.content
@@ -165,8 +164,9 @@ def append_faiss_codes(
            ORDER BY coalesce(o.position, v.row_id), v.row_id""",
         () if row_ids is None else (json.dumps(row_ids),),
     ).fetchall()
-    row_ids: list[int] = []
+    selected_ids: list[int] = []
     codes: list[bytes] = []
+    pairs: list[tuple[int, str]] = []
     import hashlib
 
     for row_id, chunk_id, vector_fp, code, content in rows:
@@ -174,16 +174,48 @@ def append_faiss_codes(
         if current_fp != vector_fp:
             continue
         raw = bytes(code)
-        if len(raw) != index.d:
+        if len(raw) != dimensions:
             raise ValueError("Stored SQ8 code has invalid dimensions.")
-        row_ids.append(int(row_id))
+        int_id = int(row_id)
+        selected_ids.append(int_id)
         codes.append(raw)
-        chunk_by_id[int(row_id)] = str(chunk_id)
-    if codes:
-        packed = np.frombuffer(b"".join(codes), dtype=np.uint8).reshape(-1, index.d).copy()
-        ids = np.asarray(row_ids, dtype=np.int64)
-        index.invlists.add_entries(0, len(ids), faiss.swig_ptr(ids), faiss.swig_ptr(packed))
-        index.ntotal += len(ids)
+        pairs.append((int_id, str(chunk_id)))
+    if not codes:
+        return (
+            np.empty(0, dtype=np.int64),
+            np.empty((0, dimensions), dtype=np.uint8),
+            [],
+        )
+    packed = np.frombuffer(b"".join(codes), dtype=np.uint8).reshape(-1, dimensions).copy()
+    ids = np.asarray(selected_ids, dtype=np.int64)
+    return ids, packed, pairs
+
+
+def apply_faiss_codes(
+    index: Any,
+    chunk_by_id: dict[int, str],
+    ids: np.ndarray,
+    packed: np.ndarray,
+    pairs: list[tuple[int, str]],
+) -> None:
+    """Append pre-validated SQ8 codes to an in-memory FAISS index."""
+    if not pairs:
+        return
+    for row_id, chunk_id in pairs:
+        chunk_by_id[row_id] = chunk_id
+    index.invlists.add_entries(0, len(ids), faiss.swig_ptr(ids), faiss.swig_ptr(packed))
+    index.ntotal += len(ids)
+
+
+def append_faiss_codes(
+    connection: sqlite3.Connection,
+    index: Any,
+    chunk_by_id: dict[int, str],
+    row_ids: list[int] | None = None,
+) -> None:
+    """Append only selected durable codes, preserving their stored scan order."""
+    ids, packed, pairs = read_faiss_codes(connection, index.d, row_ids)
+    apply_faiss_codes(index, chunk_by_id, ids, packed, pairs)
 
 
 def search(
