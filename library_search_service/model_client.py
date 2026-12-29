@@ -138,7 +138,14 @@ class ModelClient:
         self.admitted += 1
         try:
             deadline = self.clock() + self.config.timeout
-            async with self.semaphore:
+            # Waiting for a slot counts against the same budget as the request and its retries.
+            try:
+                await asyncio.wait_for(
+                    self.semaphore.acquire(), timeout=max(0.0, deadline - self.clock())
+                )
+            except TimeoutError:
+                raise ModelUnavailable("hybrid_queue_full") from None
+            try:
                 async with httpx.AsyncClient(transport=self.transport, trust_env=False) as client:
                     for attempt in range(self.config.attempts):
                         try:
@@ -173,6 +180,8 @@ class ModelClient:
                             if not isinstance(result, dict):
                                 raise ValueError
                             return result
+            finally:
+                self.semaphore.release()
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise ModelUnavailable("hybrid_request_failed") from None
         finally:

@@ -151,6 +151,25 @@ async def test_retry_after_wait_is_limited_by_the_total_call_budget() -> None:
     assert client.admitted == 0
 
 
+@pytest.mark.asyncio
+async def test_waiting_for_a_model_slot_counts_against_the_call_budget() -> None:
+    times = iter([0.0, 5.0])
+    called = []
+    client = ModelClient(
+        settings(concurrency=1, queue_size=1, timeout=2.0),
+        transport=httpx.MockTransport(
+            lambda request: called.append(request) or httpx.Response(200)
+        ),
+        clock=lambda: next(times),
+    )
+    await client.semaphore.acquire()  # another call holds the only slot past the deadline
+    with pytest.raises(ModelUnavailable, match="hybrid_queue_full"):
+        await client.post(client.endpoint("rerank"), {})
+    assert called == []
+    assert client.admitted == 0
+    client.semaphore.release()
+
+
 def test_environment_values_use_documented_names_and_safe_defaults(monkeypatch) -> None:
     monkeypatch.setenv("LIBRARY_SEARCH_API_KEY_ENV", "SYNTHETIC_KEY")
     monkeypatch.setenv("LIBRARY_SEARCH_CONCURRENCY", "not-an-integer")
