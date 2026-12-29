@@ -1,0 +1,72 @@
+{
+  "document_key": "document-synthetic",
+  "figures": [
+    {
+      "asset_id": "asset-synthetic-001",
+      "bbox": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "block_id": "block-synthetic-001",
+      "block_order": 0,
+      "caption": "Synthetic figure caption.",
+      "extras": {
+        "bind_caption_block_id": "caption-1",
+        "bind_gap": null,
+        "bind_panel": false,
+        "bind_side": "below",
+        "bound_caption": "Synthetic figure caption.",
+        "caption_source": "layout",
+        "front_matter": false,
+        "weak_candidate": false
+      },
+      "figure_label_display": "Figure 1",
+      "file_name": "synthetic.pdf",
+      "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "image",
+      "labels": [
+        {
+          "kind": "figure",
+          "label_display": "Figure 1",
+          "label_key": "1",
+          "occurrence": 0
+        }
+      ],
+      "mime_type": "image/png",
+      "page": 11,
+      "page_context": "Synthetic page context.",
+      "page_index": 10,
+      "parser_signature": "parser-synthetic",
+      "size": 100,
+      "source_digest": "digest-synthetic-v1"
+    }
+  ],
+  "library_id": "library-synthetic",
+  "passages": [
+    {
+      "alignment_method": "synthetic",
+      "alignment_score": 0.9,
+      "block_ids": [
+        "block-synthetic-001"
+      ],
+      "chunk_id": "chunk-synthetic-001",
+      "file_name": "synthetic.pdf",
+      "locator_kind": "page",
+      "metadata": {},
+      "ordinal": 0,
+      "page": 11,
+      "page_index": 10,
+      "page_label": "11",
+      "page_source": "parsed",
+      "reference_text": "See synthetic figure 1.",
+      "search_view": "Synthetic passage about a fictional theorem.",
+      "section": "Synthetic section",
+      "source_digest": "digest-synthetic-v1",
+      "text": "Synthetic passage about a fictional theorem."
+    }
+  ],
+  "schema_version": "lib.add_document.v1",
+  "vector_enabled": false
+}

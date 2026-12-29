@@ -1,0 +1,41 @@
+{
+  "degradation": {
+    "behavior": "keyword_only",
+    "library_id": null,
+    "reason_code": "rerank_service_unavailable",
+    "stage": "rerank"
+  },
+  "results": [
+    {
+      "document_key": "document-synthetic",
+      "keyword_rank": 1,
+      "library_id": "library-synthetic",
+      "match_score": null,
+      "passage": {
+        "alignment_method": "synthetic",
+        "alignment_score": 0.9,
+        "block_ids": [
+          "block-synthetic-001"
+        ],
+        "chunk_id": "chunk-synthetic-001",
+        "file_name": "synthetic.pdf",
+        "locator_kind": "page",
+        "metadata": {},
+        "ordinal": 0,
+        "page": 11,
+        "page_index": 10,
+        "page_label": "11",
+        "page_source": "parsed",
+        "reference_text": "See synthetic figure 1.",
+        "section": "Synthetic section",
+        "source_digest": "digest-synthetic-v1",
+        "text": "Synthetic passage about a fictional theorem."
+      },
+      "vector_rank": 2,
+      "visual_asset_ids": [
+        "asset-synthetic-001"
+      ]
+    }
+  ],
+  "schema_version": "lib.rerank.v1"
+}

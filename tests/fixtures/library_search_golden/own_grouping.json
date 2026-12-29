@@ -291,6 +291,12 @@
  "plan": {
   "rerank_pool": 50,
   "own_group_cap": 20,
+  "query_order": [
+   "星砂如何形成回声",
+   "star sand echo",
+   "星砂 回声",
+   "sand resonance"
+  ],
   "dense_inputs": [],
   "dense_calls": [],
   "keyword_calls": [

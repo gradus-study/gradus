@@ -1,0 +1,10 @@
+{
+  "chunk_ids": [
+    "chunk-synthetic-001"
+  ],
+  "include_adjacent": true,
+  "kind": "passages",
+  "library_id": "library-synthetic",
+  "limit": 100,
+  "schema_version": "lib.read.v1"
+}
