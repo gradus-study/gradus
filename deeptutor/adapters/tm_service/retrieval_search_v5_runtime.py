@@ -806,7 +806,8 @@ async def handle_search_v5(
                 vector_codes = [
                     code for code in facts.get("warnings") or [] if code in _VECTOR_DEGRADATIONS
                 ]
-                if vector_codes:
+                # After a failed rerank the unmeasured-match notes already say what happened.
+                if vector_codes and not _safe_code(facts.get("hybrid_failure")):
                     notes.append(
                         f"Semantic recall unavailable ({', '.join(vector_codes)}); "
                         "keyword candidates were still reranked."

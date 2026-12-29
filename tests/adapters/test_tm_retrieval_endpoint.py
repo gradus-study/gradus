@@ -974,6 +974,26 @@ def test_failed_reranking_is_unmeasured_and_skips_web(
     assert web_queries == []
 
 
+def test_lost_vector_recall_and_failed_reranking_is_unmeasured_without_a_rerank_note(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+) -> None:
+    body, web_queries = _search_real_library(
+        monkeypatch,
+        library_search,
+        tmp_path,
+        score=0.8,
+        vector_enabled=True,
+        failure="embeddings,rerank",
+    )
+    assert (body["outcome"], body["reason_code"]) == ("weak", "match_unmeasured"), body
+    assert [source["score"] for source in body["sources"]] == [None]
+    assert "Search diagnostic: dependency_unavailable." in body["notes"]
+    assert not any("still reranked" in note for note in body["notes"]), body["notes"]
+    assert web_queries == []
+
+
 def test_an_undegraded_low_match_still_goes_to_web(
     monkeypatch: pytest.MonkeyPatch,
     library_search,

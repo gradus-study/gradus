@@ -51,7 +51,7 @@ class ModelServer:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 kind = self.path.rsplit("/", 1)[-1]
                 owner.requests.append({"kind": kind, "body": body})
-                if kind == owner.failure:
+                if kind in owner.failure.split(","):
                     status, result = 503, {"error": "synthetic unavailable"}
                 elif kind == "embeddings":
                     status, result = (
