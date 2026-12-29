@@ -37,8 +37,8 @@ it('keeps links that name no workspace in the current one', () => {
   window.history.replaceState(null, '', '/chat?dt_workspace=first')
   fixture.query = new URLSearchParams('dt_workspace=first')
   fixture.push.mockClear()
-  render(<><WorkspaceNavigation /><a href="/kanban" onClick={event => event.preventDefault()}>Board</a></>)
-  fireEvent.click(screen.getByText('Board'))
+  render(<><WorkspaceNavigation /><a href="/co-writer" onClick={event => event.preventDefault()}>Notebook</a></>)
+  fireEvent.click(screen.getByText('Notebook'))
   expect(fixture.push).not.toHaveBeenCalled()
 })
 

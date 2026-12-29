@@ -103,7 +103,7 @@ async def test_background_commands_are_deduplicated_and_acknowledged_globally() 
 @pytest.mark.asyncio
 async def test_background_command_ack_rejects_stale_leader_fence() -> None:
     coordinator = MemoryCoordinator()
-    await coordinator.submit_background_command("cron_reload", command_id="reload-1")
+    await coordinator.submit_background_command("partner_start", command_id="reload-1")
     cursor, _ = (await coordinator.read_background_commands())[0]
     leader = await coordinator.acquire_leader("worker-a")
     assert leader is not None
@@ -194,12 +194,12 @@ async def test_replays_and_reads_use_the_sequence_not_a_scan() -> None:
 async def test_acknowledged_background_commands_are_released() -> None:
     coordinator = MemoryCoordinator()
     for index in range(3):
-        await coordinator.submit_background_command("cron_reload", command_id=f"reload-{index}")
+        await coordinator.submit_background_command("partner_start", command_id=f"reload-{index}")
     rows = await coordinator.read_background_commands()
     await coordinator.acknowledge_background_command(rows[1][0])
 
     assert [command.command_id for _, command in coordinator._background_commands] == ["reload-2"]
-    later = await coordinator.submit_background_command("cron_reload", command_id="reload-3")
+    later = await coordinator.submit_background_command("partner_start", command_id="reload-3")
     assert later is not None
     # Numbering keeps counting after the list was trimmed.
     assert [cursor for cursor, _ in await coordinator.read_background_commands()] == ["3-0", "4-0"]

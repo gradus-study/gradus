@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI
 import httpx
 
 from deeptutor.access.account import account_context, resolve_user
-from deeptutor.api.routers import courses, sessions, task_board
+from deeptutor.api.routers import courses, sessions
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.learning.course_store import BindingDraft
 from deeptutor.learning.learning_data import LearningDataStore
@@ -30,7 +30,6 @@ class Pages:
         for name, router in {
             "sessions": sessions.router,
             "courses": courses.router,
-            "task-board": task_board.router,
         }.items():
             self._app.include_router(
                 router, prefix=f"/{name}", dependencies=[Depends(require_auth)]

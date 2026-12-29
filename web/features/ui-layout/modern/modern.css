@@ -600,8 +600,8 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
    primary action keeps its weight through ink, not a blue slab — it takes
    the feature chip's soft fill, so the bar's two ends match. Pages style
    their buttons for their own header; in the bar this wins (menus, tab
-   strips and the calendar's own toolbar keep theirs). */
-.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *, .dt-cal-toolbar *) {
+   strips keep theirs). */
+.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *) {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 30px; min-height: 30px; min-width: 30px; padding: 0 9px;
   border: 0; border-radius: var(--dt-radius-sm); box-shadow: none; outline-offset: -2px;
@@ -609,16 +609,16 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
   font-size: 13px; font-weight: 450; line-height: 1; white-space: nowrap; opacity: 1;
   transition: background-color 120ms, color 120ms;
 }
-.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *, .dt-cal-toolbar *):is(:hover, [aria-expanded="true"], [aria-pressed="true"]) {
+.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *):is(:hover, [aria-expanded="true"], [aria-pressed="true"]) {
   background: var(--accent); color: var(--foreground);
 }
-.dt-page-bar .dt-page-bar-actions :is(a, button):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *, .dt-cal-toolbar *):is([class*="bg-[var(--primary)]"], [class~="bg-primary"]) {
+.dt-page-bar .dt-page-bar-actions :is(a, button):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *):is([class*="bg-[var(--primary)]"], [class~="bg-primary"]) {
   background: rgb(var(--dt-ink) / 0.05); color: var(--foreground); font-weight: 500;
 }
-.dt-page-bar .dt-page-bar-actions :is(a, button):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *, .dt-cal-toolbar *):is([class*="bg-[var(--primary)]"], [class~="bg-primary"]):hover {
+.dt-page-bar .dt-page-bar-actions :is(a, button):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *):is([class*="bg-[var(--primary)]"], [class~="bg-primary"]):hover {
   background: rgb(var(--dt-ink) / 0.085);
 }
-.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *, .dt-cal-toolbar *) > svg { width: 15px; height: 15px; flex-shrink: 0; }
+.dt-page-bar .dt-page-bar-actions :is(a, button, summary):not(.absolute *, .dt-popover *, [role="menu"] *, [role="tablist"] *, [role="dialog"] *) > svg { width: 15px; height: 15px; flex-shrink: 0; }
 .dt-page-bar .dt-page-bar-actions :is(a, button, summary):disabled { opacity: .45; background: transparent; }
 /* The row's own wrappers add no spacing of their own. */
 .dt-page-bar-actions > div { gap: 2px; }

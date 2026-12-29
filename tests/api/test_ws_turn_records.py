@@ -103,24 +103,6 @@ async def test_the_choices_of_a_message_are_saved_with_the_conversation(chat) ->
     }
 
 
-async def test_the_tutor_sees_the_tasks_of_the_workspace_and_of_the_conversation(chat) -> None:
-    from deeptutor.services.task_board import CreateCard, UpdateCard, get_task_board_store
-
-    board = get_task_board_store()
-    shared = board.create(CreateCard(title="Shared workspace task")).cards[-1]
-    board.update(shared.id, UpdateCard(workspace_id=""))
-    linked = board.create(CreateCard(title="Conversation task")).cards[-1]
-
-    turn = await chat.ask(config={"linked_task_ids": [linked.id]})
-
-    task = '"title": "%s", "status": "todo", "note": "", "linked_to_conversation": %s'
-    assert task % ("Shared workspace task", "false") in chat.model.prompt
-    assert task % ("Conversation task", "true") in chat.model.prompt
-    [link] = board.read().session_links
-    assert (link.session_id, link.task_ids) == (turn.session_id, [linked.id])
-    assert (await chat.snapshot(turn))["config"] == {}
-
-
 async def test_a_conversation_is_named_after_its_first_answer_was_shown(chat) -> None:
     """The page would otherwise wait for the title before it can send the next message."""
     chat.titles.may_finish.clear()

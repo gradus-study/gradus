@@ -1,5 +1,4 @@
 // Modified by the Gradus project, 2026.
-import { CalendarDays } from 'lucide-react'
 import { LEARNING_HUB } from '@/lib/learning-routes'
 import {
   Bot,
@@ -7,7 +6,6 @@ import {
   HeartHandshake,
   House,
   LayoutGrid,
-  ListTodo,
   PenLine,
   Settings,
   type LucideIcon,
@@ -49,15 +47,6 @@ export const PRIMARY_NAV: NavEntry[] = [
     tooltipKey: 'One tutor, your own way to learn.',
   },
   { href: '/space', label: 'Learning Space', icon: LayoutGrid, tooltipKey: 'Space tooltip' },
-  {
-    href: '/calendar', label: 'Calendar', icon: CalendarDays,
-  },
-  {
-    href: '/kanban',
-    label: 'Task Board',
-    icon: ListTodo,
-    tooltipKey: 'kanban.intro',
-  },
   {
     href: '/co-writer',
     label: 'Notebook workspace',
