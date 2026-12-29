@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from typing import Any
 import unicodedata
 
@@ -21,6 +22,8 @@ from library_search_service.ranking import reciprocal_rank_fusion
 from library_search_service.runner import BlockingWorkRunner
 from library_search_service.storage import recall
 from library_search_service.storage.index_manager import VectorIndexManager
+
+logger = logging.getLogger(__name__)
 
 
 def content_hash(text: str) -> str:
@@ -87,6 +90,22 @@ def ranked_passage(row: dict[str, Any]) -> RankedPassage:
 
 def degradation(stage: str, reason: str, label: str | None = None) -> Degradation:
     return Degradation(library_id=label, stage=stage, reason_code=reason, behavior="keyword_only")
+
+
+def _log_degradation(item: Degradation, library_ids: list[str] | None = None) -> None:
+    if item.library_id is not None:
+        affected = [item.library_id]
+    elif library_ids:
+        affected = list(dict.fromkeys(library_ids))
+    else:
+        affected = ["<none>"]
+    for library_id in affected:
+        logger.warning(
+            "search degraded stage=%s reason_code=%s library_id=%s",
+            item.stage,
+            item.reason_code,
+            library_id,
+        )
 
 
 class SearchExecutor:
@@ -257,6 +276,9 @@ class SearchExecutor:
                 )
             )
             fts = ranked
+        rerank_libraries = sorted({row["library_id"] for row in candidates}) or request.library_ids
+        for item in degradations:
+            _log_degradation(item, rerank_libraries if item.stage == "rerank" else None)
         return SearchResponse(
             results=[ranked_passage(row) for row in deduplicate(fts)[: request.limit]],
             degradations=degradations,
@@ -339,18 +361,28 @@ class SearchExecutor:
             : request.plan.keyword_group_cap
         ]
         expanded = [dict(copy, score=row["score"]) for row in ranked for copy in row["copies"]]
+        degradations = [degradation("rerank", "rerank_service_unavailable")] if failed else []
+        group_libraries = (
+            sorted({copy["library_id"] for row in rows for copy in row["copies"]})
+            or request.library_ids
+        )
+        for item in degradations:
+            _log_degradation(item, group_libraries)
         return SearchResponse(
             results=[ranked_passage(row) for row in expanded[: request.limit]],
-            degradations=[degradation("rerank", "rerank_service_unavailable")] if failed else [],
+            degradations=degradations,
         )
 
     async def rerank(self, request: RerankRequest) -> RerankResponse:
         """Score supplied candidates in transport batches without performing recall."""
         rows = [dict(content=hit.passage.text, original=hit) for hit in request.passages]
         ranked, failed = await self._score_batches(request.query, rows)
+        item = degradation("rerank", "rerank_service_unavailable") if failed else None
+        if item is not None:
+            _log_degradation(item)
         return RerankResponse(
             results=[
                 row["original"].model_copy(update={"match_score": row["score"]}) for row in ranked
             ],
-            degradation=degradation("rerank", "rerank_service_unavailable") if failed else None,
+            degradation=item,
         )

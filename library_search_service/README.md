@@ -37,9 +37,21 @@
 
 ## 检索
 
-`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行全文检索；每次先取 AND 命中，再用 OR 命中补到该条 `recall_count`。资料权重、资料范围和行排除条件在 SQLite FTS5 `bm25()` 排序和 `LIMIT` 截断前应用。关键词列表和保留的定位段按 RRF 合并；可选学科补搜按各查询的 AND/OR 阶段归一分数后补足候选。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
+`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行一次 OR 全文检索（SQLite FTS5），取 `recall_count` 条命中。资料权重、资料范围和行排除条件在 SQLite FTS5 `bm25()` 排序和 `LIMIT` 截断前应用。关键词列表和保留的定位段按 RRF 合并；可选学科补搜同样以 RRF 合并宽查询结果并补足候选缺口。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
 
-降级策略如下：向量阶段失败（索引缺失、加载中、损坏、模型不匹配或向量服务不可用）时，按库记录向量降级并保留可用向量结果，仍对关键词（或已融合）候选执行精排；只有精排本身失败时才退回关键词顺序并返回空匹配分。失败原因在 `degradations` 中说明。精排按 50 条分批并发调用，并共用单次总超时预算（`LIBRARY_SEARCH_TIMEOUT`）。SQLite 与 FAISS 工作经有界线程池运行。
+降级策略如下：向量阶段失败（索引缺失、加载中、损坏、模型不匹配或向量服务不可用）时，按库记录向量降级并保留可用向量结果，仍对关键词（或已融合）候选执行精排；只有精排本身失败时才退回关键词顺序并返回空匹配分。失败原因在 `degradations` 中说明，并按库记录警告日志（不含查询词和正文）。精排按 50 条分批并发调用，并共用单次总超时预算（`LIBRARY_SEARCH_TIMEOUT`）。SQLite 与 FAISS 工作经有界线程池运行。
+
+### 各种情况下的降级行为
+
+| 情况 | `reason_code` | 向量召回 | 关键词召回 | 精排 / `match_score` | 日志记录 |
+|---|---|---|---|---|---|
+| 没建（已启用向量但尚无索引） | `vector_index_missing` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 补算中（部分段仍待补算） | 无（不触发整库降级） | 已完成段正常召回 | 正常（含待补算段） | 正常执行，返回 `match_score` | 不记降级警告 |
+| 损坏（索引文件或数据不可读） | `vector_index_corrupt` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 模型不符（索引与配置模型不一致） | `vector_model_mismatch` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 外部向量服务不可用 | `vector_service_unavailable` | 跳过受影响库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 载入中（启动预加载未完成） | `service_loading` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 精排失败（不可用或超时） | `rerank_service_unavailable` | 不受影响 | 正常 | 退回关键词顺序，`match_score` 为 `null` | 按实际提供候选的库逐库记录警告（`stage=rerank`）；`/internal/lib/rerank` 无库标签时记 `<none>` |
 
 检索模型的运维配置均从服务环境读取：`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_CONCURRENCY`、`LIBRARY_SEARCH_QUEUE_SIZE`、`LIBRARY_SEARCH_ATTEMPTS` 和 `LIBRARY_SEARCH_TIMEOUT`。前四项分别给出端点和模型标识；令牌值只在请求时从 `LIBRARY_SEARCH_API_KEY_ENV` 指定的环境变量读取，不写日志。未设置时默认变量名为 `LIBRARY_SEARCH_API_KEY`。重试次数、超时、并发和排队上限沿用原有默认值。全文检索直接使用 SQLite FTS5 内置 `bm25()` 打分，不再需要额外缓存或 `b` 参数配置。
 
