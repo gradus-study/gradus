@@ -58,7 +58,7 @@ HIDDEN_METADATA = {
     "server_url",
 }
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 
 class FakeParseService:
@@ -145,9 +145,7 @@ class TestKbRecordVisibility:
                         "server_url": "http://127.0.0.1:9099",
                     }
                 )
-            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = (
-                "/srv/secret/vault"
-            )
+            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = "/srv/secret/vault"
             admin_manager.config["knowledge_bases"][SHARED]["visible_to_students"] = True
             admin_manager._save_config()
             shared_tracker = ProgressTracker(SHARED, admin_manager.base_dir)

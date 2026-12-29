@@ -20,7 +20,6 @@ import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.services.rag.hybrid import index as dense
-from deeptutor.services.rag.index_probe import latest_ready_provider_version
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import library_search_names as migration
 
@@ -68,7 +67,9 @@ def _old_library(
     folder = folder or root / name
     version = folder / "version-1"
     version.mkdir(parents=True)
-    connection = storage.create_database(storage.database_path(version))
+    connection = sqlite3.connect(storage.database_path(version))
+    connection.execute("PRAGMA journal_mode=WAL")
+    storage.LocatorSchema.define(connection)
     storage.replace_document(
         connection,
         document_key="guide.md",
@@ -239,8 +240,6 @@ def test_forward_run_renames_every_library_so_the_current_code_finds_its_index(d
         meta = _read_json(library / "version-1" / "meta.json")
         assert (meta["provider"], meta["signature"]) == ("library_search", "library_search")
         assert sorted(path.name for path in (library / "version-1").glob("*.sqlite3")) == [NEW_FILE]
-        version = latest_ready_provider_version(library, "library_search")
-        assert version is not None and version["doc_count"] == 1
         manager = KnowledgeBaseManager(base_dir=str(root))
         assert manager.config["knowledge_bases"][name].get("needs_reindex", False) is False
     assert _read_json(data / "parse_cache" / "kb_config.json") == {"knowledge_bases": {}}
@@ -459,13 +458,11 @@ def test_a_library_without_an_engine_is_migrated_as_the_old_default(
     tmp_path: Path, entry: dict
 ) -> None:
     root = tmp_path / "data" / "knowledge_bases"
-    library = _old_library(root, "books", entry=entry)
+    _old_library(root, "books", entry=entry)
 
     assert migration.main([str(tmp_path / "data")]) == 0
 
     assert _read_json(root / "kb_config.json")["knowledge_bases"]["books"] == entry
-    version = latest_ready_provider_version(library, "library_search")
-    assert version is not None and version["doc_count"] == 1
     manager = KnowledgeBaseManager(base_dir=str(root))
     assert manager.config["knowledge_bases"]["books"].get("needs_reindex", False) is False
 

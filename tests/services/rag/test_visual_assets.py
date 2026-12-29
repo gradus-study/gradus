@@ -238,18 +238,15 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
 
 
 def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, library_search
 ):
     from deeptutor.access import knowledge as knowledge_access
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
+    from deeptutor.services.rag.library_search_readers import ServiceVisualBlockReader
     from deeptutor.services.rag.source_pages import source_digest
     from deeptutor.services.rag.tm_blocks.page_text import PageText
     from deeptutor.services.rag.tm_blocks.visuals import TmVisualBlock
-    from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
+    from tests.services.rag._rag_index_support import parsing_pipeline, seed_visuals
 
     kb_dir, source, image, _parsed = _fixture(tmp_path)
     digest = source_digest(source)
@@ -290,15 +287,17 @@ def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access
                 visual_blocks=(visual,),
             )
         )
-    pipeline = FulltextIndex(str(tmp_path), cache_root=tmp_path / "cache")
-    monkeypatch.setattr(pipeline, "_load_source_documents", lambda *_args, **_kwargs: pages)
-    assert pipeline._initialize_sync("kb", [str(source)])
-    version = next(kb_dir.glob("version-*"))
-    with storage.VisualBlockReader(storage.database_path(version)) as reader:
-        records = reader.block_ids(source.name, digest, ["figure-99"])
+    visuals = [visual for page in pages for visual in page.visual_blocks]
+    ids = seed_visuals(kb_dir, library_search.fresh_label(), visuals)
+    pipeline = parsing_pipeline(str(tmp_path), kb_name="kb")
+    reader = ServiceVisualBlockReader(kb_dir)
+    assert len(reader.page_window(ids[source.name], digest, list(range(100)))) == 100
+    records = reader.block_ids(ids[source.name], digest, ["figure-99"])
     assert len(records) == 1 and records[0]["page_index"] == 99
     record = records[0]
-    retrieved = pipeline._search_sync("latefigure100", "kb", top_k=1, document_keys=[source.name])
+    retrieved = asyncio.run(
+        pipeline.search("latefigure100", "kb", top_k=1, document_keys=[source.name])
+    )
     assert retrieved["sources"][0]["page_index"] == 99
     assert "latefigure100" in retrieved["content"]
     asset_id = record["asset_id"]
@@ -311,15 +310,13 @@ def test_hundred_figure_fulltext_index_index_delivers_late_pixels_through_access
         lambda _name: SimpleNamespace(name="kb", base_dir=tmp_path),
     )
 
-    async def search(**_kwargs):
-        return {
-            **retrieved,
-            "sources": [{**retrieved["sources"][0], "visual_asset_id": asset_id}],
-        }
-
-    monkeypatch.setattr(rag_tool, "rag_search", search)
     result = asyncio.run(
-        RAGTool().execute(query="latefigure100", kb_name="kb", _vision_supported=True)
+        RAGTool().execute(
+            query="latefigure100",
+            kb_name="kb",
+            kb_base_dir=str(tmp_path),
+            _vision_supported=True,
+        )
     )
     assert result.sources[0]["page_index"] == 99
     uri = result.model_message["content"][1]["image_url"]["url"]

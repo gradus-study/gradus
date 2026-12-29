@@ -12,7 +12,6 @@ import shutil
 import threading
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
 from deeptutor.access import knowledge as access
@@ -23,20 +22,19 @@ from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag import attachments
 from deeptutor.services.rag.hybrid import search as hybrid
-from deeptutor.services.rag.hybrid.client import SiliconFlow
-from deeptutor.services.rag.hybrid.config import HybridConfig
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 from deeptutor.services.session import get_session_store
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_retrieval_endpoint import _ticket
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
 from tests.contracts.helpers import CONTRACTS, errors
 from tests.services.rag.long_attachment import CROSS_QUESTIONS, store_attachment
 
-API_ROOT = "https://provider.example/v1"
 QUESTION = "什么是频谱泄漏"
 OFF_TOPIC = "光合作用是怎么进行的"
+_MODEL_SERVER = None
 
 
 class _ImmediateTimeout:
@@ -121,28 +119,45 @@ def conversation(harness):
 
 
 class Reranker:
-    """Stands in for the paid reranker and records the passages of each request."""
+    """Controls and records the real search service's synthetic model boundary."""
+
+    @classmethod
+    def bind_models(cls, models):
+        global _MODEL_SERVER
+        _MODEL_SERVER = models
 
     def __init__(self, monkeypatch, scores=None, status=200):
-        self.requests: list[list[str]] = []
+        del monkeypatch
+        self.models = _MODEL_SERVER
+        assert self.models is not None
+        self.requests.clear()
         self.scores = scores or (lambda text: 0.8 if "频谱泄漏" in text else 0.1)
         self.status = status
-        monkeypatch.setenv("DEEPTUTOR_KB_EMBED_URL", API_ROOT + "/embeddings")
-        monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", API_ROOT + "/rerank")
-        monkeypatch.setenv("SILICONFLOW_API_KEY", "synthetic")
-        monkeypatch.delenv("DEEPTUTOR_KB_API_KEY_ENV", raising=False)
-        config = replace(HybridConfig.from_env(), attempts=1)
-        self.client = SiliconFlow(config, transport=httpx.MockTransport(self.handle))
-        monkeypatch.setattr(hybrid, "shared_client", lambda: self.client)
 
-    def handle(self, request):
-        assert request.url.path.endswith("rerank")
-        documents = json.loads(request.content)["documents"]
-        self.requests.append(documents)
-        rows = [
-            {"index": i, "relevance_score": self.scores(text)} for i, text in enumerate(documents)
-        ]
-        return httpx.Response(self.status, json={"results": rows})
+        async def unused_model_call(*_args, **_kwargs):
+            raise AssertionError("the real library search service owns model requests")
+
+        self.client = SimpleNamespace(embed=unused_model_call, rerank=unused_model_call)
+        self.models.score = lambda _query, text: self.scores(text)
+        if status != 200:
+            self.models.failure = "rerank"
+
+    @property
+    def requests(self) -> list[list[str]]:
+        return [row["body"]["documents"] for row in self.models.requests if row["kind"] == "rerank"]
+
+    @requests.setter
+    def requests(self, value):
+        if not value:
+            self.models.requests.clear()
+
+
+@pytest.fixture(autouse=True)
+def use_real_library_search_models(library_search):
+    global _MODEL_SERVER
+    _MODEL_SERVER = library_search.models
+    yield
+    _MODEL_SERVER = None
 
 
 @pytest.fixture
@@ -155,7 +170,6 @@ def nothing_else(conversation, monkeypatch):
     for name in ("search", "_lane_writer_map", "_judge_client", "_retrieve_figures"):
         monkeypatch.setattr(LibrarySearchPipeline, name, used)
     monkeypatch.setattr(hybrid, "search_kb", used)
-    monkeypatch.setattr(conversation.service, "_resolve_route", used)
     conversation.search.side_effect = used
     yield conversation
     conversation.search.assert_not_awaited()
@@ -188,7 +202,7 @@ def test_a_match_is_returned_without_any_other_search(nothing_else, monkeypatch)
     response = ask(nothing_else)
     assert outcome(response) == ("results", "retrieved")
     first = response["sources"][0]
-    assert (first["page"], first["score"], first["title"]) == (1, 0.8, "lecture.pdf")
+    assert (first["page"], first["score"], first["file_name"]) == (1, 0.8, "attachment:a1")
     assert {row["source_identity"] for row in response["sources"]} == {"from_student"}
     assert (response["query"], response["requested_top_k"]) == (QUESTION, 10)
     assert response["returned_count"] == len(response["sources"]) == 10
@@ -345,7 +359,7 @@ def test_only_files_on_the_branch_of_the_turn_are_searched(nothing_else, monkeyp
     Reranker(monkeypatch)
 
     response = ask(nothing_else, **in_turn(turn))
-    assert [row["title"] for row in response["sources"]] == ["new.pdf"]
+    assert [row["file_name"] for row in response["sources"]] == ["attachment:new"]
     assert response["notes"] == []
     given = [response["sources"][0]["chunk_id"]]
     again = ask(nothing_else, **in_turn(turn), exclude_chunk_ids=given)
@@ -371,7 +385,10 @@ def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypa
     response = ask(nothing_else)
     assert outcome(response) == ("weak", "match_unmeasured")
     assert response["sources"][0]["page"] == 1
-    assert f"部分检索不可用:{code}" in response["notes"]
+    assert response["sources"][0].get("score") is None
+    assert response["notes"] == [
+        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+    ]
 
 
 def test_held_passages_are_excluded_and_further_matches_counted(nothing_else, monkeypatch):
@@ -513,7 +530,10 @@ def test_a_file_that_no_request_could_rank_is_not_passed_off_as_searched(nothing
     Reranker(monkeypatch, status=400)
     response = ask(nothing_else, query=CROSS)
     assert outcome(response) == ("weak", "match_unmeasured")
-    assert "部分检索不可用:search_failed" in response["notes"]
+    assert all(row.get("score") is None for row in response["sources"])
+    assert response["notes"] == [
+        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+    ]
 
 
 def test_requests_for_one_question_run_one_at_a_time(nothing_else, monkeypatch):

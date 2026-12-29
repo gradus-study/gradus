@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
+from deeptutor.knowledge.document_registry import document_registry, register_library_document
 from deeptutor.services.kb_catalog.page_count_backfill import (
     SOURCE_INDEX,
     SOURCE_PARSE_CACHE,
@@ -24,6 +25,7 @@ from deeptutor.services.rag.doc_meta_page_count import (
     IndexPageCounts,
     PdfFacts,
 )
+from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
 PARSE_SIG = "b824bca31da7ef16"
 DIGEST = hashlib.sha256(b"synthetic source bytes").hexdigest()
@@ -107,7 +109,10 @@ def make_kb(tmp_path: Path, *, entries: dict[str, dict] | None = None) -> tuple[
     base = tmp_path / "data" / "knowledge_bases"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
-    (kb / "metadata.json").write_text("{}", encoding="utf-8")
+    (kb / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-page-count"}),
+        encoding="utf-8",
+    )
     (kb / "doc_meta.json").write_text(
         json.dumps(entries or {}, ensure_ascii=False), encoding="utf-8"
     )
@@ -121,12 +126,18 @@ def write_index(
     signatures: dict[str, dict[str, str]] | None = None,
     digest: str = DIGEST,
 ) -> Path:
-    version = kb / "version-1"
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    version = kb / "parse_artifacts"
     version.mkdir()
+    ids = {
+        key: register_library_document(kb / "metadata.json", key)[1]
+        for key in set(page_counts or {}) | set(signatures or {})
+    }
     if page_counts is not None:
         pages = [
             {
-                "document_key": key,
+                "document_key": ids[key],
                 "source_digest": digest,
                 "page_index": 0,
                 "page_count": count,
@@ -138,9 +149,50 @@ def write_index(
         )
     if signatures is not None:
         (version / "parse_signatures.json").write_text(
-            json.dumps({"version": 1, "documents": signatures}), encoding="utf-8"
+            json.dumps(
+                {
+                    "version": 1,
+                    "documents": {ids[key]: value for key, value in signatures.items()},
+                }
+            ),
+            encoding="utf-8",
         )
     return version
+
+
+def test_empty_parse_artifacts_do_not_require_a_library_label(tmp_path):
+    from deeptutor.services.kb_catalog.books import RecordedHashes
+
+    kb = tmp_path / "unindexed"
+    kb.mkdir()
+    (kb / "metadata.json").write_text("{}", encoding="utf-8")
+    assert RecordedHashes.of(kb) == {}
+
+
+def test_parse_signature_for_an_unknown_document_id_is_an_error(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-page-count"}),
+        encoding="utf-8",
+    )
+    artifacts = parse_artifacts_dir(kb)
+    artifacts.mkdir()
+    (artifacts / "parse_signatures.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "documents": {
+                    "synthetic-unknown-document-id": {
+                        "source_digest": DIGEST,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(KeyError, match="unknown documents"):
+        PageCountBackfill._index_signatures(kb)
 
 
 def signature(key: str) -> dict[str, str]:
@@ -149,180 +201,6 @@ def signature(key: str) -> dict[str, str]:
         "engine": "ovisocr",
         "parser_signature": PARSE_SIG,
     }
-
-
-def write_published_index(
-    kb: Path, *, last_pages: dict[str, int], journal_mode: str = "DELETE"
-) -> Path:
-    """A published full-text index built before ``source_pages.json`` existed."""
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        for key, last_page in last_pages.items():
-            storage.replace_document(
-                connection,
-                document_key=key,
-                chunks=[
-                    {
-                        "document_key": key,
-                        "source_digest": DIGEST,
-                        "file_name": key,
-                        "page_index": last_page,
-                        "page": last_page + 1,
-                        "section": None,
-                        "locator_kind": "page",
-                        "content": "synthetic indexed chunk",
-                    }
-                ],
-            )
-        connection.commit()
-        if journal_mode != "WAL":
-            # The snapshot tests compare every file under the KB, so their
-            # fixtures stay in DELETE mode; the WAL test below adds a real WAL
-            # database instead of weakening those snapshots.
-            connection.execute("PRAGMA journal_mode=DELETE")
-            connection.commit()
-    finally:
-        connection.close()
-    (version / "parse_signatures.json").write_text(
-        json.dumps({"version": 1, "documents": {key: signature(key) for key in last_pages}}),
-        encoding="utf-8",
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version
-
-
-def write_reingested_index(kb: Path, *, superseded_last_page: int, current_last_page: int) -> Path:
-    """A published index still holding the superseded digest's chunks beside the current ones."""
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        chunks = [
-            {
-                "document_key": "a.pdf",
-                "source_digest": digest,
-                "file_name": "a.pdf",
-                "page_index": last_page,
-                "page": last_page + 1,
-                "section": None,
-                "locator_kind": "page",
-                "content": "synthetic indexed chunk",
-            }
-            for digest, last_page in (
-                (SUPERSEDED_DIGEST, superseded_last_page),
-                (CURRENT_DIGEST, current_last_page),
-            )
-        ]
-        storage.replace_document(connection, document_key="a.pdf", chunks=chunks)
-        connection.commit()
-        connection.execute("PRAGMA journal_mode=DELETE")
-        connection.commit()
-    finally:
-        connection.close()
-    (version / "parse_signatures.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "documents": {
-                    "a.pdf": {
-                        "source_digest": CURRENT_DIGEST,
-                        "engine": "ovisocr",
-                        "parser_signature": PARSE_SIG,
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version
-
-
-def write_stale_index(
-    kb: Path, *, last_page: int, record_digest: str | None
-) -> tuple[Path, dict[str, dict[str, str]]]:
-    """A published index whose only chunks carry the superseded digest.
-
-    ``record_digest`` names the digest in ``parse_signatures.json``; ``None``
-    leaves the key out, so only the recorded file hash identifies the current
-    version.
-    """
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    version = kb / "version-1"
-    version.mkdir()
-    connection = storage.create_database(version / "fulltext_index.sqlite3")
-    try:
-        storage.replace_document(
-            connection,
-            document_key="a.pdf",
-            chunks=[
-                {
-                    "document_key": "a.pdf",
-                    "source_digest": SUPERSEDED_DIGEST,
-                    "file_name": "a.pdf",
-                    "page_index": last_page,
-                    "page": last_page + 1,
-                    "section": None,
-                    "locator_kind": "page",
-                    "content": "synthetic superseded chunk",
-                }
-            ],
-        )
-        connection.commit()
-        connection.execute("PRAGMA journal_mode=DELETE")
-        connection.commit()
-    finally:
-        connection.close()
-    records = (
-        {}
-        if record_digest is None
-        else {
-            "a.pdf": {
-                "source_digest": record_digest,
-                "engine": "ovisocr",
-                "parser_signature": PARSE_SIG,
-            }
-        }
-    )
-    (version / "parse_signatures.json").write_text(
-        json.dumps({"version": 1, "documents": records}), encoding="utf-8"
-    )
-    (version / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "state": "published",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return version, records
 
 
 def snapshot_files(root: Path) -> dict[str, tuple[int, int]]:
@@ -492,16 +370,16 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
 
 
 def test_dry_run_never_rebuilds_the_tree_catalog_of_an_old_index(tmp_path):
-    """A dry run must not repair the catalog of an index that lacks source_pages.json."""
+    """A dry run reads the fixed parse artefacts without creating catalog state."""
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
     make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3})
+    artifacts = write_index(kb, page_counts={"a.pdf": 3}, signatures={"a.pdf": signature("a.pdf")})
     before = snapshot_files(kb)
 
     report = PageCountBackfill.run(kb, dry_run=True)
 
     assert snapshot_files(kb) == before
-    assert not (version / "p1b11d_tree_catalog.json").exists()
+    assert set(artifacts.iterdir()) == {artifacts / "source_pages.json", artifacts / "parse_signatures.json"}
     assert report.would_write == 1 and report.written == 0
     assert report.source_counts[SOURCE_INDEX] == 1
 
@@ -567,15 +445,71 @@ def test_index_helper_is_reused_when_source_pages_is_absent(tmp_path, monkeypatc
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 12
 
 
-def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(tmp_path, monkeypatch):
-    """A key with two digests must not report the superseded version's last page."""
+def _write_current_parse_records(
+    kb: Path,
+    *,
+    pages: list[dict],
+    signatures: dict[str, dict[str, str]],
+) -> dict[str, str]:
+    ids = {
+        name: register_library_document(kb / "metadata.json", name)[1]
+        for name in {str(row["document_key"]) for row in pages} | set(signatures)
+    }
+    artifact_dir = parse_artifacts_dir(kb)
+    artifact_dir.mkdir(exist_ok=True)
+    (artifact_dir / "source_pages.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "pages": [{**row, "document_key": ids[str(row["document_key"])]} for row in pages],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (artifact_dir / "parse_signatures.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "documents": {ids[name]: record for name, record in signatures.items()},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ids
+
+
+def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(
+    tmp_path, library_search
+):
+    from tests._support.library_seed import seed_library
+
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 9)
-    version = write_reingested_index(kb, superseded_last_page=3, current_last_page=8)
-    patch_index(
-        monkeypatch,
-        version,
+    seed_library(
+        kb,
+        library_search.fresh_label(),
         {
+            "a.pdf": [
+                {
+                    "text": "synthetic superseded passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 3,
+                },
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 8,
+                },
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 9)
+    _write_current_parse_records(
+        kb,
+        pages=[
+            {"document_key": "a.pdf", "source_digest": SUPERSEDED_DIGEST, "page_count": 4},
+            {"document_key": "a.pdf", "source_digest": CURRENT_DIGEST, "page_count": 9},
+        ],
+        signatures={
             "a.pdf": {
                 "source_digest": CURRENT_DIGEST,
                 "engine": "ovisocr",
@@ -583,7 +517,6 @@ def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(tmp_pat
             }
         },
     )
-
     dry = PageCountBackfill.run(kb, dry_run=True)
     real = PageCountBackfill.run(kb)
 
@@ -592,22 +525,38 @@ def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(tmp_pat
 
 @pytest.mark.parametrize("record_digest", [CURRENT_DIGEST, None])
 def test_stale_index_chunks_are_not_a_page_count_on_the_fallback(
-    tmp_path, monkeypatch, record_digest
+    tmp_path, library_search, record_digest
 ):
-    """Without ``source_pages.json`` only the current digest's chunks may count."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 2)
-    # The recorded file hash names the current version even when the parse
-    # record lacks the key.
-    (kb / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"a.pdf": CURRENT_DIGEST}}), encoding="utf-8"
-    )
-    version, records = write_stale_index(kb, last_page=40, record_digest=record_digest)
-    patch_index(monkeypatch, version, records)
+    from tests._support.library_seed import seed_library
 
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic stale passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 40,
+                }
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 2)
+    current_digest = file_digest(kb / "raw" / "a.pdf")
+    metadata_path = kb / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["file_hashes"] = {"a.pdf": current_digest}
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    if record_digest:
+        _write_current_parse_records(
+            kb,
+            pages=[],
+            signatures={"a.pdf": {"source_digest": current_digest}},
+        )
     dry = PageCountBackfill.run(kb, dry_run=True)
     real = PageCountBackfill.run(kb)
-
     assert dry.documents[0].candidates.index is None
     assert real.documents[0].candidates.index is None
     assert dry.source_counts[SOURCE_INDEX] == 0
@@ -615,55 +564,107 @@ def test_stale_index_chunks_are_not_a_page_count_on_the_fallback(
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 2
 
 
-def test_matching_index_chunks_still_produce_the_last_page_candidate(tmp_path, monkeypatch):
-    """The digest filter must keep the fallback for the current version's chunks."""
-    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 2)
-    version = write_published_index(kb, last_pages={"a.pdf": 40})
-    patch_index(monkeypatch, version, {"a.pdf": signature("a.pdf")})
+def test_matching_index_chunks_still_produce_the_last_page_candidate(
+    tmp_path, library_search
+):
+    from tests._support.library_seed import seed_library
 
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 40,
+                }
+            ]
+        },
+    )
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
     dry = PageCountBackfill.run(kb, dry_run=True)
     real = PageCountBackfill.run(kb)
-
     assert dry.documents[0].candidates.index == 41
     assert real.documents[0].candidates.index == 41
 
 
-def test_dry_run_on_a_wal_index_leaves_no_sidecars(tmp_path):
-    """Reading a WAL index for a dry run must not create ``-wal``/``-shm``."""
+def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path, library_search):
+    from tests._support.library_seed import seed_library
+
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "fulltext_index.sqlite3"
-    # A WAL database's header keeps write/read version 2 after the writer closes.
-    assert database.read_bytes()[18:20] == b"\x02\x02"
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
-    before = snapshot_files(kb)
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": {
+                "source_digest": CURRENT_DIGEST,
+                "passages": [{"text": "synthetic indexed", "page_index": 4}],
+            }
+        },
+    )
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
+    PageCountBackfill.run(kb)
+    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 5
 
-    report = PageCountBackfill.run(kb, dry_run=True)
 
-    assert snapshot_files(kb) == before
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
-    assert report.would_write == 1 and report.written == 0
+def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(
+    tmp_path, library_search
+):
+    from types import SimpleNamespace
 
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from tests._support.library_seed import seed_library
 
-def test_non_dry_run_never_builds_catalogs_or_writes_sidecars(tmp_path):
-    """The write pass may touch ``doc_meta`` only, never the index it reads."""
     _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
-    make_pdf(kb / "raw" / "a.pdf", 4)
-    version = write_published_index(kb, last_pages={"a.pdf": 3}, journal_mode="WAL")
-    database = version / "fulltext_index.sqlite3"
-    assert database.read_bytes()[18:20] == b"\x02\x02"
-
-    report = PageCountBackfill.run(kb)
-
-    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 4
-    assert report.written == 1
-    assert not (version / "p1b11d_tree_catalog.json").exists()
-    assert not (version / "fulltext_index.sqlite3-wal").exists()
-    assert not (version / "fulltext_index.sqlite3-shm").exists()
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic superseded passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 40,
+                },
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 4,
+                },
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 5)
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
+    resource = SimpleNamespace(name=kb.name, base_dir=kb)
+    document_id = next(iter(document_registry(kb / "metadata.json")))
+    documents, _storage, _database = TreeCatalogBuilder.build(resource)
+    keyed = [item for item in documents if item.document_key == document_id]
+    assert [item.source_digest for item in keyed] == [CURRENT_DIGEST]
+    assert keyed[0].max_page == 4
+    catalog = TreeCatalogBuilder.document_sections(resource, document_id)
+    assert catalog is not None
+    assert catalog.document.source_digest == CURRENT_DIGEST
+    assert (
+        TreeCatalogBuilder.indexed_page_count(
+            resource, document_id, CURRENT_DIGEST, immutable=True
+        )
+        == 5
+    )
 
 
 def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch):
@@ -688,10 +689,11 @@ def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch
     assert len(list(kb.glob("doc_meta.json.bak-page-count-*"))) == 1
 
 
-def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path):
+def test_page_count_uses_the_fixed_parse_artifact_catalog(tmp_path, monkeypatch):
     _, kb = make_kb(tmp_path)
     make_pdf(kb / "raw" / "a.pdf", 3)
-    write_published_index(kb, last_pages={"a.pdf": 4})
+    artifacts = write_index(kb, page_counts={"a.pdf": 5}, signatures={"a.pdf": signature("a.pdf")})
+    patch_index(monkeypatch, artifacts, {"a.pdf": signature("a.pdf")})
 
     PageCountBackfill.run(kb)
 
@@ -699,8 +701,9 @@ def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path):
 
 
 def test_index_page_counts_match_the_document_digest(tmp_path):
-    version = tmp_path / "version-1"
-    version.mkdir()
+    library = tmp_path / "library"
+    version = library / "parse_artifacts"
+    version.mkdir(parents=True)
     pages = [
         {"document_key": "a.pdf", "source_digest": "d1", "page_count": 3},
         {"document_key": "a.pdf", "source_digest": "d1", "page_count": 5},
@@ -708,7 +711,7 @@ def test_index_page_counts_match_the_document_digest(tmp_path):
     ]
     (version / "source_pages.json").write_text(json.dumps({"pages": pages}), encoding="utf-8")
 
-    counts = IndexPageCounts.of(version)
+    counts = IndexPageCounts.of(library)
 
     assert counts.for_document("a.pdf", "d1") == 5
     assert counts.for_document("a.pdf", "d2") == 9
@@ -718,12 +721,13 @@ def test_index_page_counts_match_the_document_digest(tmp_path):
 
 
 def test_index_page_counts_reject_a_stale_digest(tmp_path):
-    version = tmp_path / "version-1"
-    version.mkdir()
+    library = tmp_path / "library"
+    version = library / "parse_artifacts"
+    version.mkdir(parents=True)
     pages = [{"document_key": "a.pdf", "source_digest": "d1", "page_count": 5}]
     (version / "source_pages.json").write_text(json.dumps({"pages": pages}), encoding="utf-8")
 
-    counts = IndexPageCounts.of(version)
+    counts = IndexPageCounts.of(library)
 
     assert counts.for_document("a.pdf", "d2") is None
 
@@ -767,7 +771,13 @@ def test_nested_document_with_changed_content_gets_no_stale_index_candidate(tmp_
     base, kb = make_kb(tmp_path)
     make_pdf(kb / "raw" / "sub" / "book.pdf", 4)
     (kb / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"sub/book.pdf": CURRENT_DIGEST}}), encoding="utf-8"
+        json.dumps(
+            {
+                "library_search_label": "synthetic-page-count",
+                "file_hashes": {"sub/book.pdf": CURRENT_DIGEST},
+            }
+        ),
+        encoding="utf-8",
     )
     version = write_index(kb, page_counts={"sub/book.pdf": 99}, digest=SUPERSEDED_DIGEST)
     patch_index(monkeypatch, version, {})
@@ -785,7 +795,7 @@ def test_nested_document_with_a_matching_digest_uses_its_own_index_count(tmp_pat
     (kb / "metadata.json").write_text(
         json.dumps({"file_hashes": {"sub/book.pdf": CURRENT_DIGEST}}), encoding="utf-8"
     )
-    version = kb / "version-1"
+    version = kb / "parse_artifacts"
     version.mkdir()
     (version / "source_pages.json").write_text(
         json.dumps(
@@ -1031,69 +1041,6 @@ def test_write_missing_adds_the_digest_to_matching_facts_that_have_none(tmp_path
     assert entry["sha256"] == DIGEST
 
 
-@pytest.mark.parametrize(("stored", "measured"), [(True, False), (False, True)])
-def test_seed_replaces_the_text_layer_when_the_digest_changed(stored, measured):
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": stored},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": measured},
-        digests={"a.pdf": CURRENT_DIGEST},
-    )
-
-    assert changed == 1
-    assert meta["a.pdf"]["bib"]["page_count"] == 3
-    assert meta["a.pdf"]["bib"]["has_text_layer"] is measured
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
-def test_seed_keeps_the_text_layer_for_the_same_digest():
-    meta = {
-        "a.pdf": {
-            "sha256": DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": False},
-        digests={"a.pdf": DIGEST},
-    )
-
-    assert changed == 0
-    assert meta["a.pdf"]["bib"]["has_text_layer"] is True
-    assert meta["a.pdf"]["sha256"] == DIGEST
-
-
-def test_seed_clears_the_text_layer_when_the_new_measurement_is_unknown():
-    """A new version's unknown text layer replaces the old version's value."""
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(
-        meta,
-        {"a.pdf": 3},
-        text_layers={"a.pdf": None},
-        digests={"a.pdf": CURRENT_DIGEST},
-    )
-
-    assert changed == 1
-    assert meta["a.pdf"]["bib"] == {"page_count": 3}
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
 def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_path):
     """Both derived facts belong to the old version; an unknown one goes absent."""
     _, kb = make_kb(
@@ -1119,30 +1066,6 @@ def test_write_missing_clears_unknown_measurements_when_the_digest_changed(tmp_p
     assert entry["sha256"] == CURRENT_DIGEST
 
 
-def test_seed_with_only_a_new_digest_clears_both_old_facts():
-    meta = {
-        "a.pdf": {
-            "sha256": SUPERSEDED_DIGEST,
-            "bib": {"page_count": 3, "has_text_layer": True},
-        }
-    }
-
-    changed = DocMetaPageCount.seed(meta, {}, digests={"a.pdf": CURRENT_DIGEST})
-
-    assert changed == 1
-    assert "bib" not in meta["a.pdf"]  # an emptied bib is removed
-    assert meta["a.pdf"]["sha256"] == CURRENT_DIGEST
-
-
-def test_seed_without_measurements_does_not_create_a_bib():
-    meta = {"a.pdf": {"tags": []}}
-
-    changed = DocMetaPageCount.seed(meta, {}, digests={"a.pdf": DIGEST})
-
-    assert changed == 0
-    assert meta["a.pdf"] == {"tags": []}
-
-
 def test_backfill_records_the_digest_so_a_later_build_replaces_derived_facts(tmp_path, monkeypatch):
     _, kb = make_kb(tmp_path)
     (kb / "metadata.json").write_text(
@@ -1158,17 +1081,16 @@ def test_backfill_records_the_digest_so_a_later_build_replaces_derived_facts(tmp
     assert "sha256" not in entry["bib"]
     assert entry["bib"]["has_text_layer"] is True
 
-    # The same path now holds different content. ``build_kbs`` seeds through
-    # ``DocMetaPageCount.seed`` with the plan's new digest.
-    meta = read_meta(kb)
-    changed = DocMetaPageCount.seed(
-        meta,
+    # The new digest must invalidate facts measured from the previous content.
+    result = DocMetaPageCount.write_missing(
+        kb,
         {"book.pdf": 5},
         text_layers={"book.pdf": False},
         digests={"book.pdf": CURRENT_DIGEST},
     )
 
-    assert changed == 1
+    assert result.written == 1
+    meta = read_meta(kb)
     assert meta["book.pdf"]["bib"]["page_count"] == 5
     assert meta["book.pdf"]["bib"]["has_text_layer"] is False
 
@@ -1341,20 +1263,17 @@ def test_ingest_digest_survives_the_bib_rebuild_and_invalidates_old_facts(tmp_pa
     assert "sha256" not in bib
     assert rebuilt_entry["sha256"] == first
 
-    # The same path now holds a different, image-only file. ``build_kbs``
-    # republishes through ``DocMetaPageCount.seed`` with the plan's digest.
+    # An image-only replacement must discard the previous content's generated title.
     make_image_pdf(kb / "raw" / name, pages=5)
     facts = DocMetaPageCount.pdf_facts(kb / "raw" / name)
     second = file_digest(kb / "raw" / name)
     assert second != first
-    meta = read_meta(kb)
-    DocMetaPageCount.seed(
-        meta,
+    DocMetaPageCount.write_missing(
+        kb,
         {name: facts.page_count},
         text_layers={name: facts.has_text_layer},
         digests={name: second},
     )
-    (kb / "doc_meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
     final_entry = read_meta(kb)[name]
     rebuilt = final_entry["bib"]
@@ -1531,21 +1450,6 @@ def test_ingest_skips_the_write_when_the_file_changes_while_measured(tmp_path, m
     ]
     assert any("Skipped 1 page-count write" in message for message in messages)
     assert all("book.pdf" not in message for message in messages)
-
-
-def test_build_time_seed_only_fills_missing_counts():
-    meta = {
-        "a.pdf": {"bib": {"title": "A"}},
-        "b.pdf": {"bib": {"title": "B", "page_count": 10}},
-        "c.pdf": {"tags": []},
-    }
-
-    changed = DocMetaPageCount.seed(meta, {"a.pdf": 3, "b.pdf": 4, "c.pdf": 5})
-
-    assert changed == 2
-    assert meta["a.pdf"]["bib"] == {"title": "A", "page_count": 3}
-    assert meta["b.pdf"]["bib"]["page_count"] == 10
-    assert meta["c.pdf"]["bib"] == {"page_count": 5}
 
 
 # ------------------------------------------------------------------ ingest / publish hand-over
@@ -2002,26 +1906,6 @@ def test_measurement_only_bib_is_not_kept():
     assert not _is_kept({"status": "pending", "title": "Synthetic Title"})
     assert not _is_kept(None)
     assert not _is_kept({})
-
-
-def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(tmp_path):
-    """Both digests' chunks under one key: the catalogue and its sections name the current one."""
-    from types import SimpleNamespace
-
-    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-
-    _, kb = make_kb(tmp_path)
-    write_reingested_index(kb, superseded_last_page=40, current_last_page=4)
-    resource = SimpleNamespace(name=kb.name, base_dir=kb)
-
-    documents, _storage, _database = TreeCatalogBuilder.build(resource)
-    keyed = [item for item in documents if item.document_key == "a.pdf"]
-    assert [item.source_digest for item in keyed] == [CURRENT_DIGEST]
-    assert keyed[0].max_page == 4
-
-    catalog = TreeCatalogBuilder.document_sections(resource, "a.pdf")
-    assert catalog is not None
-    assert catalog.document.source_digest == CURRENT_DIGEST
 
 
 def test_current_documents_keep_the_first_entry_without_a_parse_record():

@@ -13,23 +13,28 @@ from datetime import datetime
 import json
 from pathlib import Path
 import shutil
+import socket
+import sqlite3
 
+import httpx
+
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from tests.rag_fixtures import seed_ready_library_search_version
+from deeptutor.services.rag import library_search_readers
+from deeptutor.services.rag.library_search_client import LibrarySearchClient
+from tests._support.library_seed import seed_library
 
 
-def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
+def test_metadata_preserves_listing_discovery_without_writing(tmp_path, library_search):
     manager = KnowledgeBaseManager(base_dir=tmp_path)
-    _seed_kb(manager, "registered")
+    _seed_kb(manager, "registered", library_search)
     manager.config["knowledge_bases"].update({
         "missing": {"path": "missing"},
         "initializing": {"updated_at": datetime(2030, 1, 1).isoformat()},
         "connected": {"type": "obsidian", "external_path": "/unused-fixture"},
     })
     manager._save_config()
-    seed_ready_library_search_version(tmp_path / "discovered")
-    # Probing the ready FTS index opens SQLite, which may add its own -shm/-wal
-    # sidecars; the check is that discovery writes no KB files of its own.
+    _seed_kb(manager, "discovered", library_search)
     def snapshot():
         return {
             p: p.read_bytes()
@@ -47,15 +52,15 @@ def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
     assert "missing" not in candidates
 
 
-def _seed_kb(manager: KnowledgeBaseManager, name: str) -> Path:
+def _seed_kb(manager: KnowledgeBaseManager, name: str, service) -> Path:
     kb_dir = manager.base_dir / name
     (kb_dir / "raw").mkdir(parents=True, exist_ok=True)
-    (kb_dir / "version-1").mkdir(parents=True, exist_ok=True)
-    (kb_dir / "version-1" / "docstore.json").write_text("{}", encoding="utf-8")
+    seed_library(kb_dir, service.fresh_label(), {"book.txt": "Synthetic service passage."})
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
         "description": "",
         "status": "ready",
+        "rag_provider": "library_search",
     }
     manager._save_config()
     return kb_dir
@@ -65,10 +70,10 @@ def _read_config(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_list_prunes_orphan_config_entries(tmp_path: Path) -> None:
+def test_list_prunes_orphan_config_entries(tmp_path: Path, library_search) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    _seed_kb(manager, "alive")
-    _seed_kb(manager, "ghost")
+    _seed_kb(manager, "alive", library_search)
+    _seed_kb(manager, "ghost", library_search)
     shutil.rmtree(manager.base_dir / "ghost")
 
     listed = manager.list_knowledge_bases()
@@ -79,9 +84,9 @@ def test_list_prunes_orphan_config_entries(tmp_path: Path) -> None:
     assert "alive" in persisted
 
 
-def test_list_keeps_entries_when_directory_present(tmp_path: Path) -> None:
+def test_list_keeps_entries_when_directory_present(tmp_path: Path, library_search) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    _seed_kb(manager, "kept")
+    _seed_kb(manager, "kept", library_search)
 
     assert manager.list_knowledge_bases() == ["kept"]
     assert "kept" in _read_config(manager.config_file).get("knowledge_bases", {})
@@ -115,52 +120,134 @@ def test_list_keeps_recent_entry_with_missing_dir(tmp_path: Path) -> None:
     assert "in-flight" in _read_config(manager.config_file).get("knowledge_bases", {})
 
 
-def test_repeated_catalog_reads_reuse_probes_and_return_independent_results(tmp_path, monkeypatch):
-    """A slow index is probed once per snapshot, not per list request (#1711)."""
-    from deeptutor.knowledge import manager as module
-
+def test_catalog_listing_batches_service_status_and_returns_independent_results(
+    tmp_path, monkeypatch, library_search
+):
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    _seed_kb(manager, "book")
-    original = module.inspect_kb_versions
-    probes = []
+    first_dir = _seed_kb(manager, "first-book", library_search)
+    second_dir = _seed_kb(manager, "second-book", library_search)
+    assert not list(tmp_path.rglob("version-*"))
+    requests = []
 
-    def inspect(*args, **kwargs):
-        probes.append(args)
-        return original(*args, **kwargs)
+    class CountingTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request):
+            requests.append((request.url.path, json.loads(request.content)))
+            return await super().handle_async_request(request)
 
-    monkeypatch.setattr(module, "inspect_kb_versions", inspect)
+    monkeypatch.setattr(
+        library_search_readers,
+        "from_env",
+        lambda: LibrarySearchClient(
+            library_search.url, library_search.token, transport=CountingTransport()
+        ),
+    )
     names = manager.list_knowledge_bases()
-    info = manager.get_info("book", refresh_config=False, default_name=names[0])
-    initial = len(probes)
-    assert initial > 0
-    info["statistics"]["index_versions"].clear()
-    for _ in range(6):
-        names = manager.list_knowledge_bases()
-        fresh = manager.get_info("book", refresh_config=False, default_name=names[0])
-        assert fresh["statistics"]["index_versions"]
-    assert len(probes) == initial
+    assert names == ["first-book", "second-book"]
+    assert len(requests) == 1
+    assert requests[0][0] == "/internal/lib/status"
+    payload = requests[0][1]
+    assert len(payload["library_ids"]) == 2
+    first_info = manager.get_info("first-book", refresh_config=False, default_name=names[0])
+    second_info = manager.get_info("second-book", refresh_config=False, default_name=names[0])
+    assert first_info["statistics"]["index_versions"][0]["doc_count"] == 1
+    assert second_info["statistics"]["index_versions"][0]["doc_count"] == 1
+    assert not list(first_dir.rglob("version-*"))
+    assert not list(second_dir.rglob("version-*"))
+    first_info["statistics"]["index_versions"].clear()
+    names = manager.list_knowledge_bases()
+    fresh = manager.get_info("first-book", refresh_config=False, default_name=names[0])
+    assert fresh["statistics"]["index_versions"]
+    assert len(requests) == 2
 
     # A background process publishes status in the atomic registry.
     config = _read_config(manager.config_file)
-    config["knowledge_bases"]["book"]["description"] = "updated elsewhere"
+    config["knowledge_bases"]["first-book"]["description"] = "updated elsewhere"
     manager.config_file.write_text(json.dumps(config), encoding="utf-8")
     manager.list_knowledge_bases()
-    fresh = manager.get_info("book", refresh_config=False, default_name="book")
+    fresh = manager.get_info("first-book", refresh_config=False, default_name="first-book")
     assert fresh["metadata"]["description"] == "updated elsewhere"
-    assert len(probes) > initial
+    assert len(requests) == 3
 
 
-def test_catalog_rechecks_manual_index_changes_after_snapshot_expires(tmp_path, monkeypatch):
+def test_catalog_rechecks_manual_index_changes_after_snapshot_expires(
+    tmp_path, monkeypatch, library_search
+):
     from deeptutor.knowledge import manager as module
 
     now = [100.0]
     monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    kb_dir = _seed_kb(manager, "book")
+    kb_dir = _seed_kb(manager, "book", library_search)
     manager.list_knowledge_bases()
     manager.get_info("book", refresh_config=False, default_name="book")
-    shutil.rmtree(kb_dir / "version-1")
+    label = json.loads((kb_dir / "metadata.json").read_text())["library_search_label"]
+    database = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / f"{label}.sqlite3"
+    assert document_registry(kb_dir / "metadata.json")
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE chunks")
+        connection.commit()
     now[0] += module._CATALOG_CACHE_SECONDS + 1
     manager.list_knowledge_bases()
     fresh = manager.get_info("book", refresh_config=False, default_name="book")
-    assert fresh["statistics"]["index_versions"] == []
+    assert fresh["statistics"]["index_versions"][0]["ready"] is False
+
+
+def test_registered_library_without_service_label_has_no_index(tmp_path):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    directory = tmp_path / "unlabelled"
+    directory.mkdir()
+    (directory / "metadata.json").write_text("{}", encoding="utf-8")
+    manager.config["knowledge_bases"]["unlabelled"] = {
+        "path": "unlabelled",
+        "status": "ready",
+        "rag_provider": "library_search",
+    }
+    manager._save_config()
+
+    info = manager.get_info("unlabelled", refresh_config=False, default_name="unlabelled")
+
+    assert info["status"] == "unknown"
+    assert info["statistics"]["rag_initialized"] is False
+    assert info["statistics"]["index_versions"] == []
+
+
+def test_service_unseen_library_is_listed_without_index(tmp_path, library_search):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    (directory / "metadata.json").write_text(
+        json.dumps({"library_search_label": library_search.fresh_label()}), encoding="utf-8"
+    )
+    manager.config["knowledge_bases"]["empty"] = {
+        "path": "empty",
+        "status": "ready",
+        "rag_provider": "library_search",
+    }
+    manager._save_config()
+
+    names = manager.list_knowledge_bases()
+    info = manager.get_info("empty", refresh_config=False, default_name=names[0])
+
+    assert names == ["empty"]
+    assert info["status"] == "unknown"
+    assert info["statistics"]["rag_initialized"] is False
+    assert info["statistics"]["index_versions"] == []
+
+
+def test_service_failure_is_shown_as_manager_error_state(tmp_path, monkeypatch, library_search):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    _seed_kb(manager, "offline", library_search)
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        monkeypatch.setenv(
+            "LIBRARY_SEARCH_SERVICE_URL",
+            f"http://127.0.0.1:{port.getsockname()[1]}",
+        )
+
+    names = manager.list_knowledge_bases()
+    info = manager.get_info("offline", refresh_config=False, default_name=names[0])
+
+    assert info["status"] == "error"
+    assert info["progress"]["stage"] == "error"
+    assert "status_unavailable" in info["progress"]["error"]
+    assert info["statistics"]["rag_initialized"] is False

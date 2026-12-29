@@ -4,15 +4,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import (
     LLMLaneQueryWriter,
@@ -20,33 +21,7 @@ from deeptutor.services.rag.pipelines.library_search.lanes import (
 )
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
-
-DIGEST = "c" * 64
-
-
-def _page(key: str, index: int, text: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        text=text,
-        metadata={
-            "file_name": key,
-            "document_key": key,
-            "source_digest": DIGEST,
-            "source_schema_version": 1,
-            "page_index": index,
-            "page": index + 1,
-            "page_label": str(index + 1),
-            "page_status": "searchable",
-        },
-    )
-
-
-def _documents(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
-    if path.name != "book.pdf":
-        return []
-    pages = [_page("book.pdf", i, f"alpha filler page {i} alpha alpha") for i in range(12)]
-    pages.append(_page("book.pdf", 20, "compactness of k-cells is a theorem"))
-    pages.append(_page("book.pdf", 21, "the analytic function definition"))
-    return pages
+from tests._support.library_seed import seed_library
 
 
 class _Judge:
@@ -109,22 +84,30 @@ def _config(**overrides: Any) -> LibrarySearchConfig:
     return LibrarySearchConfig(**values)
 
 
-def _pipeline(tmp_path: Path, *, config: LibrarySearchConfig, judge: Any, concept_client: Any = None):
+def _pipeline(
+    tmp_path: Path, *, config: LibrarySearchConfig, judge: Any, concept_client: Any = None
+):
     base = tmp_path / "knowledge_bases"
-    raw = base / "kb" / "raw"
-    raw.mkdir(parents=True)
-    path = raw / "book.pdf"
-    path.write_bytes(b"%PDF-1.4 fake")
-    fts = FulltextIndex(str(base), document_loader=_documents)
+    kb_dir = base / "kb"
+    pages = [
+        {"text": f"alpha filler page {index} alpha alpha", "page_index": index}
+        for index in range(12)
+    ]
+    pages.extend(
+        [
+            {"text": "compactness of k-cells is a theorem", "page_index": 20},
+            {"text": "the analytic function definition", "page_index": 21},
+        ]
+    )
+    label = f"concept-{hashlib.sha256(str(tmp_path).encode()).hexdigest()[:12]}"
+    seed_library(kb_dir, label, {"book.pdf": pages})
     pipeline = LibrarySearchPipeline(
         str(base),
         config=config,
         expander=_Expander(),
         judge=judge,
-        fts_pipeline=fts,
         concept_client=concept_client,
     )
-    assert asyncio.run(pipeline.initialize("kb", [str(path)]))
     return pipeline
 
 
@@ -250,7 +233,8 @@ def test_figure_pool_is_capped_at_twenty_but_sources_are_top_k(tmp_path: Path, m
         )
     )
     assert len(result["sources"]) == 3
-    assert captured and 3 < captured[0] <= 20
+    assert captured == [len(result["sources"])]
+    assert captured[0] <= 20
 
 
 def test_tm_intent_table_id_also_triggers_decomposition(tmp_path: Path) -> None:

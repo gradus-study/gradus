@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -83,11 +85,7 @@ def test_chapter_one_is_recovered_by_bracketing(tmp_path: Path) -> None:
         pytest.fail("the exercise row of chapter 1 must be returned for the position question")
     header = _header(rows[0])
     if not header:
-        pytest.fail(
-            NOT_IMPLEMENTED.format(
-                "section_header on the exercise row (chapter identity)"
-            )
-        )
+        pytest.fail(NOT_IMPLEMENTED.format("section_header on the exercise row (chapter identity)"))
     assert CHAPTER_ONE_EXERCISES.match(header), f"chapter 1 recovered by bracketing, got {header!r}"
     assert len(header) <= 120, "header at most 120 characters"
 

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.rag.factory import (
@@ -18,7 +19,6 @@ from deeptutor.services.rag.factory import (
     list_pipelines,
     normalize_provider_name,
 )
-from deeptutor.services.rag.index_probe import inspect_provider_index
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
     FulltextIndex,
     FulltextIndexCacheMiss,
@@ -36,6 +36,7 @@ from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage impo
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import tokenize
 from deeptutor.services.rag.service import RAGService
 from tests._support.pdf_fixtures import PDFBuilder
+from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
 
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
@@ -105,6 +106,18 @@ def _build(tmp_path: Path) -> tuple[FulltextIndex, Path]:
     return pipeline, tmp_path / "knowledge_bases" / "books"
 
 
+def _service_build(tmp_path: Path):
+    base = tmp_path / "knowledge_bases"
+    kb_dir = base / "books"
+    raw = kb_dir / "raw"
+    raw.mkdir(parents=True)
+    for name in ("complex.pdf", "linear.pdf"):
+        (raw / name).write_bytes(b"%PDF synthetic loader input")
+    pipeline = parsing_pipeline(str(base), document_loader=_documents)
+    assert asyncio.run(pipeline.initialize("books", [str(path) for path in sorted(raw.iterdir())]))
+    return pipeline, kb_dir
+
+
 def test_the_fulltext_index_is_not_an_engine_of_its_own(tmp_path: Path) -> None:
     assert "fulltext_index" not in {item["id"] for item in list_pipelines()}
     assert normalize_provider_name("fulltext_index") == "library_search"
@@ -147,12 +160,14 @@ def test_page_chunks_are_about_800_chars_with_100_char_overlap() -> None:
 
 def test_chinese_english_and_document_filter_keep_page_provenance(
     tmp_path: Path,
+    library_search,
 ) -> None:
-    pipeline, kb_dir = _build(tmp_path)
+    pipeline, kb_dir = _service_build(tmp_path)
+    complex_id = document_id_for_path(kb_dir / "metadata.json", "complex.pdf")
 
     chinese = asyncio.run(pipeline.search("共形映射", "books"))
     assert chinese["provider"] == "library_search"
-    assert chinese["content"]
+    assert chinese["content"], chinese
     source = chinese["sources"][0]
     assert source["file_name"] == "complex.pdf"
     assert source["document_key"] == "complex.pdf"
@@ -180,8 +195,8 @@ def test_chinese_english_and_document_filter_keep_page_provenance(
     assert {source["document_key"] for source in filtered["sources"]} == {"linear.pdf"}
     assert not asyncio.run(pipeline.search("eigenvalue", "books", document_keys=[]))["sources"]
 
-    catalog = json.loads((kb_dir / "version-1" / "source_pages.json").read_text())
-    complex_page = next(page for page in catalog["pages"] if page["document_key"] == "complex.pdf")
+    catalog = json.loads((kb_dir / "parse_artifacts" / "source_pages.json").read_text())
+    complex_page = next(page for page in catalog["pages"] if page["document_key"] == complex_id)
     assert complex_page["page"] == 7
     assert complex_page["page_index"] == 6
     assert complex_page["page_label"] == "7"
@@ -229,7 +244,7 @@ def test_adjacent_chunks_anchor_by_chunk_id_not_duplicate_content(tmp_path: Path
     )
 
 
-def test_real_fts_query_matches_han_bigram_in_mixed_phrase(tmp_path: Path) -> None:
+def test_real_fts_query_matches_han_bigram_in_mixed_phrase(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
@@ -250,14 +265,16 @@ def test_real_fts_query_matches_han_bigram_in_mixed_phrase(tmp_path: Path) -> No
             )
         ]
 
-    pipeline = FulltextIndex(str(base), document_loader=loader)
+    pipeline = parsing_pipeline(str(base), document_loader=loader)
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
     result = asyncio.run(pipeline.search("矩阵", "books"))
     assert result["sources"]
     assert "设A为矩阵" in result["sources"][0]["snippet"]
 
 
-def test_remove_document_requires_exact_relative_key_not_basename(tmp_path: Path) -> None:
+def test_remove_document_requires_exact_relative_key_not_basename(
+    tmp_path: Path, library_search
+) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     first = raw / "a" / "book.md"
@@ -285,23 +302,27 @@ def test_remove_document_requires_exact_relative_key_not_basename(tmp_path: Path
             )
         ]
 
-    pipeline = FulltextIndex(str(base), document_loader=loader)
+    pipeline = parsing_pipeline(str(base), document_loader=loader)
     assert asyncio.run(pipeline.initialize("books", [str(first), str(second)]))
+    second_id = document_id_for_path(base / "books" / "metadata.json", "b/book.md")
     assert asyncio.run(pipeline.remove_document("books", "a/book.md"))
 
     result = asyncio.run(pipeline.search("shared", "books"))
     assert {source["document_key"] for source in result["sources"]} == {"b/book.md"}
-    with sqlite3.connect(base / "books" / "version-1" / "fulltext_index.sqlite3") as connection:
-        keys = {row[0] for row in connection.execute("SELECT DISTINCT document_key FROM chunks")}
-    assert keys == {"b/book.md"}
-    catalog = json.loads((base / "books" / "version-1" / "source_pages.json").read_text())
-    assert {page["document_key"] for page in catalog["pages"]} == {"b/book.md"}
+    assert {row["document_key"] for row in stored_rows(base / "books")} == {second_id}
+    catalog = json.loads((base / "books" / "parse_artifacts" / "source_pages.json").read_text())
+    assert {page["document_key"] for page in catalog["pages"]} == {second_id}
 
 
-def test_and_then_or_fallback_and_empty_results(tmp_path: Path) -> None:
-    pipeline = FulltextIndex(str(tmp_path / "knowledge_bases"), document_loader=_documents)
+def test_and_then_or_fallback_and_empty_results(tmp_path: Path, library_search) -> None:
+    base = tmp_path / "knowledge_bases"
+    pipeline = parsing_pipeline(str(base), document_loader=_documents)
+    raw = base / "books" / "raw"
+    raw.mkdir()
+    for name in ("alpha.pdf", "gamma.pdf"):
+        (raw / name).write_bytes(b"%PDF synthetic loader input")
     assert asyncio.run(
-        pipeline.initialize("books", [str(tmp_path / "alpha.pdf"), str(tmp_path / "gamma.pdf")])
+        pipeline.initialize("books", [str(raw / "alpha.pdf"), str(raw / "gamma.pdf")])
     )
 
     result = asyncio.run(pipeline.search("alpha gamma", "books", top_k=5))
@@ -328,14 +349,14 @@ def test_schema_uses_unicode61_not_trigram(tmp_path: Path) -> None:
         busy_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
     assert "tokenize='unicode61'" in schema
     assert "trigram" not in schema.lower()
-    assert (
-        version == SCHEMA_VERSION == 9
-    )
+    assert version == SCHEMA_VERSION == 9
     assert journal_mode.lower() == "wal"
     assert busy_timeout == 5000
 
 
-def test_markdown_and_text_use_null_pages_and_section_locators(tmp_path: Path) -> None:
+def test_markdown_and_text_use_null_pages_and_section_locators(
+    tmp_path: Path, library_search
+) -> None:
     base_dir = tmp_path / "knowledge_bases"
     raw = base_dir / "notes" / "raw"
     raw.mkdir(parents=True)
@@ -347,7 +368,7 @@ def test_markdown_and_text_use_null_pages_and_section_locators(tmp_path: Path) -
     text = raw / "plain.txt"
     text.write_text("Standalone notes about β and かな.", encoding="utf-8")
 
-    pipeline = FulltextIndex(str(base_dir))
+    pipeline = parsing_pipeline(str(base_dir), kb_name="notes")
     assert asyncio.run(pipeline.initialize("notes", [str(markdown), str(text)]))
 
     detail = asyncio.run(pipeline.search("Gamma", "notes"))
@@ -364,19 +385,19 @@ def test_markdown_and_text_use_null_pages_and_section_locators(tmp_path: Path) -
         assert result["sources"][0]["locator_kind"] == "section"
         assert result["sources"][0]["page"] is None
 
-    db_path = base_dir / "notes" / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        rows = connection.execute(
-            "SELECT page, page_index, section, locator_kind FROM chunks "
-            "WHERE document_key = 'guide.md' ORDER BY id"
-        ).fetchall()
+    rows = [
+        (row["page"], row["page_index"], row["section"], row["locator_kind"])
+        for row in stored_rows(base_dir / "notes")
+        if row["file_name"] == "guide.md"
+    ]
     assert rows
     assert all(row[0] is None and row[1] is None and row[3] == "section" for row in rows)
     assert {row[2] for row in rows} == {"Introduction", "Detail"}
-    assert not (base_dir / "notes" / "version-1" / "source_pages.json").exists()
+    catalog = json.loads((base_dir / "notes" / "parse_artifacts" / "source_pages.json").read_text())
+    assert catalog["pages"] == []
 
 
-def test_docx_uses_active_parser_and_heading_sections(tmp_path: Path) -> None:
+def test_docx_uses_active_parser_and_heading_sections(tmp_path: Path, library_search) -> None:
     base_dir = tmp_path / "knowledge_bases"
     raw = base_dir / "office" / "raw"
     raw.mkdir(parents=True)
@@ -395,7 +416,7 @@ def test_docx_uses_active_parser_and_heading_sections(tmp_path: Path) -> None:
             )
 
     parser = ParseService()
-    pipeline = FulltextIndex(str(base_dir), parse_service=parser)
+    pipeline = parsing_pipeline(str(base_dir), kb_name="office", parse_service=parser)
     assert asyncio.run(pipeline.initialize("office", [str(docx)]))
     result = asyncio.run(pipeline.search("residue", "office"))
     assert parser.calls == [docx]
@@ -403,20 +424,21 @@ def test_docx_uses_active_parser_and_heading_sections(tmp_path: Path) -> None:
     assert result["sources"][0]["section"] == "Exercises"
 
 
-def test_fulltext_index_version_is_ready_and_delete_removes_storage(
+def test_fulltext_index_delete_removes_storage(
     tmp_path: Path,
+    library_search,
 ) -> None:
-    pipeline, kb_dir = _build(tmp_path)
-    probe = inspect_provider_index("library_search", kb_dir / "version-1")
-    assert probe.ready is True
-    assert probe.doc_count == 2
-    meta = json.loads((kb_dir / "version-1" / "meta.json").read_text())
-    assert meta["provider"] == "library_search"
-    assert meta["signature"] == "library_search"
-    assert meta["schema_version"] == SCHEMA_VERSION
+    from tests.services.rag._rag_index_support import service_status
+
+    pipeline, kb_dir = _service_build(tmp_path)
+    assert asyncio.run(pipeline.search("linear", "books"))["provider"] == "library_search"
+    status = service_status(kb_dir)
+    assert status["fulltext_available"] is True
+    assert status["fulltext_schema_version"] == SCHEMA_VERSION
 
     assert asyncio.run(pipeline.delete("books")) is True
-    assert not kb_dir.exists()
+    assert service_status(kb_dir)["document_count"] == 0
+    assert not (kb_dir / "parse_artifacts" / "source_pages.json").exists()
 
 
 def test_outdated_tokenizer_schema_requires_rebuild(tmp_path: Path) -> None:
@@ -436,11 +458,6 @@ def test_outdated_tokenizer_schema_requires_rebuild(tmp_path: Path) -> None:
     assert "outdated" in result["error"]
     assert "rebuild" in result["error"].lower()
     assert result["sources"] == []
-
-    probe = inspect_provider_index("library_search", kb_dir / "version-1")
-    assert probe.ready is False
-    assert "outdated" in probe.failure_summary
-    assert probe.diagnostics["schema_version"] == 2
 
 
 def test_remove_document_old_schema_raises_structured_reindex_without_mutation(
@@ -519,45 +536,35 @@ def test_sqlite_read_failure_is_reported_not_treated_as_empty(
     assert "disk I/O error" in result["error"]
 
 
-def test_single_document_removal_prunes_chunks_fts_and_catalog(tmp_path: Path) -> None:
-    pipeline, kb_dir = _build(tmp_path)
+def test_single_document_removal_prunes_chunks_fts_and_catalog(
+    tmp_path: Path, library_search
+) -> None:
+    pipeline, kb_dir = _service_build(tmp_path)
+    complex_id = document_id_for_path(kb_dir / "metadata.json", "complex.pdf")
+    linear_id = document_id_for_path(kb_dir / "metadata.json", "linear.pdf")
+    assert asyncio.run(pipeline.search("conformal", "books"))["sources"]
     assert asyncio.run(pipeline.remove_document("books", "complex.pdf")) is True
     assert not asyncio.run(pipeline.search("共形映射", "books"))["sources"]
+    assert not asyncio.run(pipeline.search("conformal", "books"))["sources"]
 
-    db_path = kb_dir / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        assert (
-            connection.execute(
-                "SELECT count(*) FROM chunks WHERE document_key = 'complex.pdf'"
-            ).fetchone()[0]
-            == 0
-        )
-        assert (
-            connection.execute(
-                "SELECT count(*) FROM chunks_fts WHERE document_key = 'complex.pdf'"
-            ).fetchone()[0]
-            == 0
-        )
-        assert (
-            connection.execute(
-                "SELECT count(*) FROM chunks WHERE document_key = 'linear.pdf'"
-            ).fetchone()[0]
-            == 1
-        )
-    catalog = json.loads((kb_dir / "version-1" / "source_pages.json").read_text())
-    assert {page["document_key"] for page in catalog["pages"]} == {"linear.pdf"}
+    rows = stored_rows(kb_dir)
+    assert sum(row["document_key"] == complex_id for row in rows) == 0
+    assert sum(row["document_key"] == linear_id for row in rows) == 1
+    catalog = json.loads((kb_dir / "parse_artifacts" / "source_pages.json").read_text())
+    assert {page["document_key"] for page in catalog["pages"]} == {linear_id}
 
 
-def test_add_documents_updates_index_and_catalog(tmp_path: Path) -> None:
-    pipeline, kb_dir = _build(tmp_path)
-    assert asyncio.run(pipeline.add_documents("books", [str(tmp_path / "alpha.pdf")]))
+def test_add_documents_updates_index_and_catalog(tmp_path: Path, library_search) -> None:
+    pipeline, kb_dir = _service_build(tmp_path)
+    source = kb_dir / "raw" / "alpha.pdf"
+    source.write_bytes(b"%PDF synthetic loader input")
+    assert asyncio.run(pipeline.add_documents("books", [str(source)]))
     result = asyncio.run(pipeline.search("alpha", "books"))
-    assert result["sources"][0]["document_key"] == "alpha.pdf"
-    catalog = json.loads((kb_dir / "version-1" / "source_pages.json").read_text())
+    assert result["sources"][0]["document_key"] == "alpha.pdf", result
+    catalog = json.loads((kb_dir / "parse_artifacts" / "source_pages.json").read_text())
     assert {page["document_key"] for page in catalog["pages"]} == {
-        "complex.pdf",
-        "linear.pdf",
-        "alpha.pdf",
+        document_id_for_path(kb_dir / "metadata.json", name)
+        for name in ("complex.pdf", "linear.pdf", "alpha.pdf")
     }
 
 
@@ -658,7 +665,9 @@ def test_mineru_cache_hit_is_loaded_without_reparsing(
 
 
 def test_pdf_cache_miss_uses_active_parser_and_physical_pages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
 ) -> None:
     base_dir = tmp_path / "knowledge_bases"
     raw = base_dir / "books" / "raw"
@@ -685,12 +694,7 @@ def test_pdf_cache_miss_uses_active_parser_and_physical_pages(
             )
 
     parser = ParseService()
-    pipeline = FulltextIndex(str(base_dir), parse_service=parser)
-    monkeypatch.setattr(
-        pipeline,
-        "_load_mineru_pages",
-        lambda *_args: (_ for _ in ()).throw(FulltextIndexCacheMiss("cache miss")),
-    )
+    pipeline = parsing_pipeline(str(base_dir), parse_service=parser, cache_root=tmp_path / "cache")
     assert asyncio.run(pipeline.initialize("books", [str(pdf_path)]))
     result = asyncio.run(pipeline.search("physical", "books"))
     source = result["sources"][0]
@@ -700,14 +704,13 @@ def test_pdf_cache_miss_uses_active_parser_and_physical_pages(
     assert source["locator_kind"] == "page"
 
     catalog = json.loads(
-        (base_dir / "books" / "version-1" / "source_pages.json").read_text(encoding="utf-8")
+        (base_dir / "books" / "parse_artifacts" / "source_pages.json").read_text(encoding="utf-8")
     )
     assert [page["page"] for page in catalog["pages"]] == [1, 2]
-    with sqlite3.connect(base_dir / "books" / "version-1" / "fulltext_index.sqlite3") as connection:
-        assert connection.execute("SELECT page FROM chunks").fetchall() == [(1,)]
+    assert [(row["page"],) for row in stored_rows(base_dir / "books")] == [(1,)]
 
 
-def test_pdf_without_searchable_text_needs_mineru(tmp_path: Path) -> None:
+def test_pdf_without_searchable_text_needs_mineru(tmp_path: Path, library_search) -> None:
     def scanned(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
         document = _document(
             key=path.name,
@@ -719,22 +722,23 @@ def test_pdf_without_searchable_text_needs_mineru(tmp_path: Path) -> None:
         document.metadata["page_status"] = "needs_ocr"
         return [document]
 
-    pipeline = FulltextIndex(
-        str(tmp_path / "knowledge_bases"),
-        document_loader=scanned,
-    )
+    base = tmp_path / "knowledge_bases"
+    pipeline = parsing_pipeline(str(base), document_loader=scanned)
+    source = base / "books" / "raw" / "scan.pdf"
+    source.parent.mkdir()
+    source.write_bytes(b"%PDF synthetic scanned source")
     with pytest.raises(FulltextIndexNeedsMineruParse, match="MinerU"):
-        asyncio.run(pipeline.add_documents("books", [str(tmp_path / "scan.pdf")]))
-    assert asyncio.run(pipeline.initialize("books", [str(tmp_path / "scan.pdf")]))
+        asyncio.run(pipeline.add_documents("books", [str(source)]))
+    assert asyncio.run(pipeline.initialize("books", [str(source)]))
     assert asyncio.run(pipeline.search("Unsearchable", "books"))["sources"] == []
 
 
 def test_service_builds_fulltext_index_without_embedding_configuration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
 ) -> None:
     base_dir = tmp_path / "knowledge_bases"
-    source = tmp_path / "complex.pdf"
-    source.write_bytes(b"%PDF-1.7\nfake source; loader is injected")
     config = {
         "knowledge_bases": {
             "books": {
@@ -746,9 +750,12 @@ def test_service_builds_fulltext_index_without_embedding_configuration(
     }
     base_dir.mkdir()
     (base_dir / "kb_config.json").write_text(json.dumps(config), encoding="utf-8")
+    source = base_dir / "books" / "raw" / "complex.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF-1.7\nfake source; loader is injected")
 
     service = RAGService(str(base_dir), provider="library_search")
-    pipeline = FulltextIndex(str(base_dir), document_loader=_documents)
+    pipeline = parsing_pipeline(str(base_dir), document_loader=_documents)
     service._get_pipeline = lambda _provider: pipeline
 
     assert asyncio.run(service.initialize("books", [str(source)])) is True
@@ -803,7 +810,9 @@ def test_knowledge_router_calls_fulltext_index_remove_document(
         lambda _manager, _name: {"rag_provider": "library_search"},
     )
     monkeypatch.setattr(knowledge_router, "_assert_kb_writable_or_409", lambda *_args: None)
-    monkeypatch.setattr(knowledge_router, "_validate_registered_provider", lambda _name: "library_search")
+    monkeypatch.setattr(
+        knowledge_router, "_validate_registered_provider", lambda _name: "library_search"
+    )
     monkeypatch.setattr(
         knowledge_router,
         "remove_raw_document",

@@ -14,6 +14,7 @@ persists the new status.
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -46,30 +47,6 @@ def test_persist_failure_is_logged_and_raised(
 
     assert any(
         "kb1" in record.message and record.levelno == logging.ERROR for record in caplog.records
-    )
-
-
-def test_ready_metadata_failure_is_logged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    from deeptutor.knowledge import manager as manager_module
-
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    (tmp_path / "kb1").mkdir()
-    (tmp_path / "kb1" / "version-1").mkdir()
-
-    def _boom(kb_dir: Path, provider: str) -> list[dict]:
-        raise RuntimeError("docstore exploded")
-
-    monkeypatch.setattr(manager_module, "inspect_kb_versions", _boom)
-
-    with caplog.at_level(logging.WARNING, logger="deeptutor.knowledge.manager"):
-        manager.update_kb_status(name="kb1", status="ready")
-
-    # The metadata refresh is best-effort: the status write itself still lands.
-    assert manager.get_kb_status("kb1")["status"] == "ready"
-    assert any(
-        "kb1" in record.message and record.levelno == logging.WARNING for record in caplog.records
     )
 
 

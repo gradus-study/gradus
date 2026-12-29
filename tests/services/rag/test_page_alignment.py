@@ -35,6 +35,7 @@ from deeptutor.services.rag.tm_blocks.page_alignment import (
     PdfPageText,
 )
 from tests._support.pdf_fixtures import PDFBuilder
+from tests.services.rag._rag_index_support import parsing_pipeline, service_status, stored_rows
 
 
 class TestPageAlignmentComponents:
@@ -337,7 +338,9 @@ class TestPageAlignmentPipeline:
         )
         return md, pdf, manifest
 
-    def test_explicit_pair_adds_schema_6_locator_fields(self, tmp_path: Path) -> None:
+    def test_explicit_pair_adds_schema_6_locator_fields(
+        self, tmp_path: Path, library_search
+    ) -> None:
         md, pdf, manifest = self._build_fixture(tmp_path)
         base = tmp_path / "knowledge_bases"
         raw = base / "books" / "raw"
@@ -345,21 +348,23 @@ class TestPageAlignmentPipeline:
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
         (raw / pdf.name).write_bytes(pdf.read_bytes())
-        pipeline = FulltextIndex(
+        pipeline = parsing_pipeline(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
-        with sqlite3.connect(database) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            rows = connection.execute(
-                "SELECT page, page_index, page_label, locator_kind, "
-                "page_source, alignment_score, alignment_method "
-                "FROM chunks ORDER BY id"
-            ).fetchall()
-        assert version == SCHEMA_VERSION == 9
+        fields = (
+            "page",
+            "page_index",
+            "page_label",
+            "locator_kind",
+            "page_source",
+            "alignment_score",
+            "alignment_method",
+        )
+        rows = [tuple(row[field] for field in fields) for row in stored_rows(base / "books")]
+        assert service_status(base / "books")["fulltext_schema_version"] == SCHEMA_VERSION == 9
         assert any(row[4] == "aligned" for row in rows)
         assert any(row[4] is None for row in rows)
         for row in rows:
@@ -391,24 +396,25 @@ class TestPageAlignmentPipeline:
         assert "alignment_score" not in unaligned_source
         assert "alignment_method" not in unaligned_source
 
-    def test_missing_explicit_pair_keeps_legacy_schema(self, tmp_path: Path) -> None:
+    def test_missing_explicit_pair_keeps_legacy_schema(
+        self, tmp_path: Path, library_search
+    ) -> None:
         md, _pdf, _manifest = self._build_fixture(tmp_path)
         base = tmp_path / "knowledge_bases"
         raw = base / "books" / "raw"
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = FulltextIndex(str(base), cache_root=tmp_path / "cache")
+        pipeline = parsing_pipeline(str(base), cache_root=tmp_path / "cache")
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
-        with sqlite3.connect(database) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            locator = connection.execute("SELECT page_source FROM chunks LIMIT 1").fetchone()[0]
-        assert version == 9
+        locator = stored_rows(base / "books")[0]["page_source"]
+        assert service_status(base / "books")["fulltext_schema_version"] == 9
         assert locator is None
 
     @pytest.mark.parametrize("own_pairs", [True, False])
-    def test_library_pairs_align_like_injected_ones(self, tmp_path: Path, own_pairs: bool) -> None:
+    def test_library_pairs_align_like_injected_ones(
+        self, tmp_path: Path, own_pairs: bool, library_search
+    ) -> None:
         """A library reads ``page_alignment_pairs.json`` beside ``raw``; without it nothing is aligned."""
         md, pdf, manifest = self._build_fixture(tmp_path)
 
@@ -420,13 +426,10 @@ class TestPageAlignmentPipeline:
             (raw / pdf.name).write_bytes(pdf.read_bytes())
             if name == "own" and own_pairs:
                 (base / "books" / "page_alignment_pairs.json").write_bytes(manifest.read_bytes())
-            pipeline = FulltextIndex(str(base), cache_root=tmp_path / f"cache-{name}", **options)
+            pipeline = parsing_pipeline(str(base), cache_root=tmp_path / f"cache-{name}", **options)
             assert asyncio.run(pipeline.initialize("books", [str(raw / md.name)]))
-            with sqlite3.connect(base / "books" / "version-1" / "fulltext_index.sqlite3") as connection:
-                return connection.execute(
-                    "SELECT page, page_index, page_label, page_source, alignment_score "
-                    "FROM chunks ORDER BY id"
-                ).fetchall()
+            fields = ("page", "page_index", "page_label", "page_source", "alignment_score")
+            return [tuple(row[field] for field in fields) for row in stored_rows(base / "books")]
 
         own = locators("own")
         if own_pairs:
@@ -435,25 +438,23 @@ class TestPageAlignmentPipeline:
         else:
             assert own and all(row == (None,) * 5 for row in own)
 
-    def test_explicit_source_dir_locates_pdf_outside_raw(self, tmp_path: Path) -> None:
+    def test_explicit_source_dir_locates_pdf_outside_raw(
+        self, tmp_path: Path, library_search
+    ) -> None:
         md, pdf, manifest = self._build_fixture(tmp_path)
         base = tmp_path / "knowledge_bases"
         raw = base / "books" / "raw"
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = FulltextIndex(
+        pipeline = parsing_pipeline(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
             alignment_source_dir=tmp_path,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
-        with sqlite3.connect(database) as connection:
-            aligned = connection.execute(
-                "SELECT count(*) FROM chunks WHERE page_source = 'aligned'"
-            ).fetchone()[0]
+        aligned = sum(row["page_source"] == "aligned" for row in stored_rows(base / "books"))
         assert aligned
         assert pdf.is_file()
 
@@ -461,6 +462,7 @@ class TestPageAlignmentPipeline:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        library_search,
     ) -> None:
         md, pdf, manifest = self._build_fixture(tmp_path)
         base = tmp_path / "knowledge_bases"
@@ -469,23 +471,20 @@ class TestPageAlignmentPipeline:
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
         monkeypatch.setenv("TM_ALIGNMENT_SOURCE_DIR", str(tmp_path))
-        pipeline = FulltextIndex(
+        pipeline = parsing_pipeline(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,
         )
         assert asyncio.run(pipeline.initialize("books", [str(target_md)]))
-        database = base / "books" / "version-1" / "fulltext_index.sqlite3"
-        with sqlite3.connect(database) as connection:
-            aligned = connection.execute(
-                "SELECT count(*) FROM chunks WHERE page_source = 'aligned'"
-            ).fetchone()[0]
+        aligned = sum(row["page_source"] == "aligned" for row in stored_rows(base / "books"))
         assert aligned
         assert pdf.is_file()
 
     def test_manifest_does_not_fall_back_to_markdown_parent(
         self,
         tmp_path: Path,
+        library_search,
     ) -> None:
         md, pdf, manifest = self._build_fixture(tmp_path)
         base = tmp_path / "knowledge_bases"
@@ -493,7 +492,7 @@ class TestPageAlignmentPipeline:
         raw.mkdir(parents=True)
         target_md = raw / md.name
         target_md.write_bytes(md.read_bytes())
-        pipeline = FulltextIndex(
+        pipeline = parsing_pipeline(
             str(base),
             cache_root=tmp_path / "cache",
             alignment_manifest=manifest,

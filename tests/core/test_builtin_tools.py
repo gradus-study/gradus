@@ -6,6 +6,7 @@ The sandbox runs code in another process, so its service is replaced; so are the
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 import json
 from pathlib import Path
@@ -20,7 +21,6 @@ from deeptutor.multi_user import paths
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 from deeptutor.services.i18n import t
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.sandbox.spec import ExecResult
 from deeptutor.services.setup import init_user_directories
 from deeptutor.tools.builtin import (
@@ -33,6 +33,7 @@ from deeptutor.tools.builtin import (
 )
 from tests._support.answering_sources import OutsideServers
 from tests._support.chat import model_catalog
+from tests._support.library_seed import seed_library
 from tests._support.model_server import serve_models
 
 
@@ -352,35 +353,51 @@ async def test_rag_tool_preserves_ima_failure_message_without_claiming_a_source(
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_does_not_report_reindex_required_as_no_matches(libraries) -> None:
+async def test_rag_tool_does_not_report_reindex_required_as_no_matches(
+    libraries, library_search
+) -> None:
     libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 
     assert result.metadata["needs_reindex"] is True
-    assert result.content == "Knowledge base FTS index needs rebuilding."
     assert result.sources == []
     assert result.success is False
     assert result.public_result["content"] == t("tool.library_needs_reindex")
 
 
 @pytest.mark.asyncio
-async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
-    libraries, monkeypatch: pytest.MonkeyPatch
+async def test_rag_tool_searches_a_ready_library_without_reindexing(
+    libraries, library_search
 ) -> None:
-    libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
-
-    async def search(self, query: str, **_kwargs: Any) -> dict[str, Any]:
-        return {"answer": "", "content": "", "sources": [], "needs_reindex": True}
-
-    # Every engine of today says something itself, so an engine that does not is made up here.
-    monkeypatch.setattr(LibrarySearchPipeline, "search", search)
+    library = libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
+    await asyncio.to_thread(
+        seed_library,
+        library.folder,
+        library_search.fresh_label(),
+        {"notes.md": "Multiplication is repeated addition."},
+    )
 
     result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
 
-    assert result.content == "Knowledge base 'demo-kb' needs reindexing before it can be searched."
+    assert result.success is True
+    assert "Multiplication is repeated addition." in result.content
+    assert result.sources[0]["document_key"] == "notes.md"
+    assert result.metadata.get("needs_reindex", False) is False
+
+
+@pytest.mark.asyncio
+async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
+    libraries, library_search
+) -> None:
+    libraries.site("demo-kb", {"notes.md": "Multiplication is repeated addition."})
+
+    result = await RAGTool().execute(query="multiplication", kb_name="demo-kb")
+
+    assert result.content == "Knowledge base FTS index needs rebuilding."
     assert result.sources == []
     assert result.success is False
+    assert result.public_result["content"] == t("tool.library_needs_reindex")
 
 
 @pytest.mark.asyncio

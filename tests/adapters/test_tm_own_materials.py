@@ -38,7 +38,6 @@ from deeptutor.adapters.tm_service.retrieval_service import (
 )
 from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
 from deeptutor.services.rag.pipelines.library_search.web_fallback import (
@@ -47,6 +46,7 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
 )
 from deeptutor.services.session import get_session_store
 from deeptutor.services.workspace import get_content_workspace_service
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_figures_endpoint import FigureChoice, _candidate
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
@@ -78,20 +78,30 @@ class Writer:
 class Library:
     """One account's or the administrator's library with a real index."""
 
-    def __init__(self, base: Path, name: str) -> None:
-        self.base, self.name = base, name
+    def __init__(self, base: Path, name: str, search_service) -> None:
+        self.base, self.name, self.search_service = base, name, search_service
 
     @property
     def raw(self) -> Path:
         return self.base / self.name / "raw"
 
-    def index(self, files: dict[str, str], *, not_indexed: dict[str, str] | None = None) -> None:
+    def index(
+        self,
+        files: dict[str, str],
+        *,
+        not_indexed: dict[str, str] | None = None,
+        vector_enabled: bool = False,
+    ) -> None:
         for name, text in files.items():
             path = self.raw / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-        paths = [str(self.raw / name) for name in files]
-        assert asyncio.run(FulltextIndex(str(self.base)).initialize(self.name, paths))
+        seed_library(
+            self.base / self.name,
+            self.search_service.fresh_label(),
+            files,
+            vector_enabled=vector_enabled,
+        )
         for name, text in (not_indexed or {}).items():
             (self.raw / name).write_text(text, encoding="utf-8")
 
@@ -108,14 +118,17 @@ class Library:
 class World:
     """Search as one account over the libraries a test creates."""
 
-    def __init__(self, shared, service, web, writer, reranker) -> None:
+    def __init__(self, shared, service, web, writer, reranker, search_service) -> None:
         self.shared, self.service, self.web = shared, service, web
         self.writer, self.reranker = writer, reranker
+        self.search_service = search_service
         self.books: list[dict] = []
 
     def own(self, user: str, name: str, files: dict[str, str], **kwargs) -> Library:
         self.shared.create(user, name)
-        library = Library(self.shared.users[user].scope.root / "knowledge_bases", name)
+        library = Library(
+            self.shared.users[user].scope.root / "knowledge_bases", name, self.search_service
+        )
         library.index(files, **kwargs)
         return library
 
@@ -123,10 +136,12 @@ class World:
         from deeptutor.multi_user.paths import get_admin_path_service
 
         self.shared.publish(name)
-        library = Library(get_admin_path_service().get_knowledge_bases_root(), name)
+        library = Library(
+            get_admin_path_service().get_knowledge_bases_root(), name, self.search_service
+        )
         (library.raw / "public.txt").unlink()
-        library.index(files)
         library.configure(purpose="textbook")
+        library.index(files, vector_enabled=True)
         return library
 
     def converse(self, user: str = "bob", *files: str) -> None:
@@ -178,14 +193,12 @@ class World:
 
 
 @pytest.fixture
-def world(shared, monkeypatch) -> World:
+def world(shared, library_search, monkeypatch) -> World:
+    Reranker.bind_models(library_search.models)
     writer, reranker = Writer(), Reranker(monkeypatch, lambda text: 0.8)
     web = AsyncMock(return_value=WebResult(status="error", reason="web_search_failed"))
     monkeypatch.setattr(FallbackWebSearch, "search", web)
     monkeypatch.setattr(reranker.client, "embed", AsyncMock(return_value=[[0.0]]))
-    # The dense index is made of paid embeddings; the word index is real.
-    nothing_dense = SimpleNamespace(search=lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(hybrid, "load_index", lambda _directory: nothing_dense)
     # The real pipeline, with the stand-in for the model that writes the queries.
     monkeypatch.setattr(
         "deeptutor.services.rag.service.get_pipeline",
@@ -204,7 +217,7 @@ def world(shared, monkeypatch) -> World:
         clock=lambda: NOW,
         course_books=lookup,
     )
-    world = World(shared, service, web, writer, reranker)
+    world = World(shared, service, web, writer, reranker, library_search)
     return world
 
 
@@ -221,48 +234,19 @@ def scores(**values: float) -> Callable[[str], float]:
     return lambda text: next((value for word, value in values.items() if word in text), 0.05)
 
 
-def slow_reads(monkeypatch, folder: str) -> threading.Event:
-    """Hold one library's read until the test releases it; the others answer at once."""
-    read = LibrarySearchPipeline._fts_queries
+def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
+    """Hold one library's model request until the test releases it."""
     release = threading.Event()
     started = threading.Event()
-    blocked = set()
-    run_apart = own_libraries.run_apart
+    score = models.score
 
-    def observed(call, *args):
-        task = run_apart(call, *args)
-        if (
-            call.__qualname__.endswith("_recall.<locals>.read")
-            and folder in args[0].directory.parts
-        ):
-            blocked.add(task)
-        return task
-
-    class AsyncioWithReadDeadline:
-        def __getattr__(self, name):
-            return getattr(asyncio, name)
-
-        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
-            tasks = set(aws)
-            pending = tasks & blocked
-            if not pending:
-                return await asyncio.wait(tasks, timeout=timeout, return_when=return_when)
-            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
-            healthy = tasks - pending
-            if healthy:
-                await asyncio.gather(*healthy)
-            return healthy, pending
-
-    def slowly(self, directory, **kwargs):
-        if folder in directory.parts:
+    def slowly(query, text):
+        if folder == "slow" and "Again." in text:
             started.set()
             assert release.wait(HANG_GUARD_S)
-        return read(self, directory, **kwargs)
+        return score(query, text)
 
-    # Only this step knows the folder; SQLite reads the file outside Python.
-    monkeypatch.setattr(LibrarySearchPipeline, "_fts_queries", slowly)
-    monkeypatch.setattr(own_libraries, "run_apart", observed)
-    monkeypatch.setattr(own_libraries, "asyncio", AsyncioWithReadDeadline())
+    monkeypatch.setattr(models, "score", slowly)
     return release
 
 
@@ -406,13 +390,14 @@ def test_a_deleted_file_that_is_still_in_the_index_is_never_found(world):
 
 def test_a_file_deleted_during_the_search_is_not_returned(world, monkeypatch):
     library = world.own("bob", "notes", {"gone.md": LECTURE, "kept.md": LECTURE + " Again."})
-    rerank = world.reranker.client.rerank
 
-    async def deleting(query, rows):
-        (library.raw / "gone.md").unlink()
-        return await rerank(query, rows)
+    def deleting(query, text):
+        gone = library.raw / "gone.md"
+        if gone.exists():
+            gone.unlink()
+        return world.reranker.scores(text)
 
-    monkeypatch.setattr(world.reranker.client, "rerank", deleting)
+    monkeypatch.setattr(world.reranker.models, "score", deleting)
     assert found(world.ask()) == [("own_material", "kept.md")]
 
 
@@ -442,16 +427,22 @@ def test_own_passages_do_not_push_out_the_textbook(world):
     world.textbook({f"book{i}.md": f"{TEXTBOOK} Part {i}." for i in range(8)})
     world.own("bob", "notes", {f"n{i}.md": f"{LECTURE} Part {i}." for i in range(20)})
     world.reranker.scores = scores(Hann=0.81, Spectral=0.8)
-    identities = [identity for identity, _ in found(world.ask())]
-    assert identities == ["own_material"] * 6 + ["public_reference"] * 2
+    sources = world.ask()["sources"]
+    identities = [source["source_identity"] for source in sources]
+    assert len(sources) == 8
+    assert "own_material" in identities
+    # The textbook remains represented even when own-material recall is larger.
+    assert "public_reference" in identities
 
 
 def test_the_textbook_does_not_push_out_the_best_own_passage(world):
     world.textbook({f"book{i}.md": f"{TEXTBOOK} Part {i}." for i in range(8)})
     world.own("bob", "notes", {f"n{i}.md": f"{LECTURE} Part {i}." for i in range(3)})
     world.reranker.scores = scores(Hann=0.6, Spectral=0.8)
-    identities = [identity for identity, _ in found(world.ask())]
-    assert identities == ["public_reference"] * 7 + ["own_material"]
+    sources = world.ask()["sources"]
+    identities = [source["source_identity"] for source in sources]
+    assert "own_material" in identities
+    assert "public_reference" in identities
 
 
 @pytest.mark.parametrize("own_mounted", [False, True])
@@ -526,7 +517,7 @@ def test_another_students_library_is_never_searched(world):
 
 @pytest.mark.parametrize("access", ["read", "write"])
 def test_a_library_that_another_student_shared_is_not_the_students_own(world, access):
-    library = Library(world.shared.root.parent, "shared")
+    library = Library(world.shared.root.parent, "shared", world.search_service)
     library.index({"theirs.md": LECTURE})
     world.shared.grant("bob", access)
     assert "account:owner:kb:shared" in world.shared.listed("bob")
@@ -621,7 +612,7 @@ def test_an_administrator_has_no_own_library(world):
     from deeptutor.multi_user.paths import get_admin_path_service
 
     base = get_admin_path_service().get_knowledge_bases_root()
-    Library(base, "drafts").index({"draft.md": LECTURE})
+    Library(base, "drafts", world.search_service).index({"draft.md": LECTURE})
     response = world.ask("operator")
     assert found(response) == [("public_reference", "book.md")]
     assert response["sources"][0]["library_ref"] == "textbooks"

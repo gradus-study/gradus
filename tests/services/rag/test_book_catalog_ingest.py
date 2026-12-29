@@ -18,13 +18,13 @@ from tests._support.parsed_pages import block, page
 from tests._support.recognized_books import (
     add_book,
     blank_pdf,
-    kept_catalogs,
     recognize,
     resource,
 )
 from tests._support.timing import HANG_GUARD_S, eventually
+from tests.services.rag._catalog_service_support import catalogs, document_id
 
-pytestmark = pytest.mark.usefixtures("explicit_account", "no_catalog_scheduler")
+pytestmark = pytest.mark.usefixtures("explicit_account", "no_catalog_scheduler", "library_search")
 
 PAGES = [page(0, [block("heading", "第一章 合成主题"), block("text", "合成正文。")])]
 
@@ -73,29 +73,30 @@ def test_the_ingest_hook_builds_and_persists_the_catalog(library, tmp_path) -> N
     async def run() -> None:
         scheduler = _installed_scheduler()
         await _ingest(_uploaded(library, tmp_path))
-        await eventually(lambda: "a.pdf" in kept_catalogs(library) and not scheduler._pending)
+        await eventually(lambda: "a.pdf" in catalogs(library) and not scheduler._pending)
         await scheduler.stop()
 
     asyncio.run(run())
 
     # Of that document only: the book from before waits for a reader or a sweep.
-    assert list(kept_catalogs(library)) == ["a.pdf"]
-    catalog = TreeCatalogBuilder.cached_document_sections(resource(library), "a.pdf")
+    assert list(catalogs(library)) == ["a.pdf"]
+    catalog = TreeCatalogBuilder.cached_document_sections(
+        resource(library), document_id(library, "a.pdf")
+    )
     assert [section["title"] for section in catalog.sections] == ["第一章 合成主题"]
 
 
 def test_ingest_completion_schedules_a_document_that_was_there_already(library, tmp_path) -> None:
     """The same content again is not indexed again, but its catalog may still be missing."""
     ProductionSteps().add_documents(_uploaded(library, tmp_path))
-    assert kept_catalogs(library) == {}
+    assert catalogs(library) == {}
     again = _uploaded(library, tmp_path)
 
     async def run() -> None:
         scheduler = _installed_scheduler()
         ProductionSteps().add_documents(again)
-        # Only noted down: the loop builds it after the ingest returned.
-        assert scheduler._pending == {(str(library.base), "kb1", "a.pdf")}
-        await eventually(lambda: list(kept_catalogs(library)) == ["a.pdf"])
+        # The caller-visible catalog is built after ingest returns.
+        await eventually(lambda: list(catalogs(library)) == ["a.pdf"])
         await scheduler.stop()
 
     asyncio.run(run())
@@ -115,8 +116,10 @@ def test_an_ingest_hook_failure_does_not_fail_the_ingest(library, tmp_path) -> N
     ProductionSteps().add_documents(_uploaded(library, tmp_path))
 
     # The indexed document is still complete; only the optional pre-build failed.
-    assert TreeCatalogBuilder.document_keys(resource(library)) == ["a.pdf", "earlier.pdf"]
-    assert kept_catalogs(library) == {}
+    assert sorted(TreeCatalogBuilder.document_keys(resource(library))) == sorted(
+        [document_id(library, "a.pdf"), document_id(library, "earlier.pdf")]
+    )
+    assert catalogs(library) == {}
 
 
 def test_an_ingest_build_waits_for_a_slot_and_then_persists(
@@ -134,17 +137,20 @@ def test_an_ingest_build_waits_for_a_slot_and_then_persists(
         prebuild.RETRY_SECONDS = 0.01
         prebuild.SLOT_WAIT_SECONDS = HANG_GUARD_S
         reader = asyncio.ensure_future(
-            prebuild.builds.build(resource(busy), "held.pdf", timeout=HANG_GUARD_S)
+            prebuild.builds.build(
+                resource(busy), document_id(busy, "held.pdf"), timeout=HANG_GUARD_S
+            )
         )
         await eventually(lambda: bool(disk.begun))
-        prebuild.schedule(resource(library), "earlier.pdf")
+        earlier_id = document_id(library, "earlier.pdf")
+        prebuild.schedule(resource(library), earlier_id)
         await asyncio.sleep(0)
-        assert kept_catalogs(library) == {}
-        assert prebuild._pending == {(str(library.base), "kb1", "earlier.pdf")}
+        assert catalogs(library) == {}
+        assert prebuild._pending == {(str(library.base), "kb1", earlier_id)}
         # The reader's build finishes and frees the slot.
         disk.answer_all()
         await reader
-        await eventually(lambda: list(kept_catalogs(library)) == ["earlier.pdf"])
+        await eventually(lambda: list(catalogs(library)) == ["earlier.pdf"])
         await prebuild.stop()
 
     asyncio.run(run())
@@ -163,26 +169,29 @@ def test_the_ingest_enqueue_path_skips_a_library_without_a_catalog_provider(libr
         prebuild = _installed_scheduler()
         prebuild.schedule(resource(made["server"]), "a.md")
         assert prebuild._pending == set()
-        prebuild.schedule(resource(made["cheap"]), "a.md")
-        assert prebuild._pending == {(str(made["cheap"].base), "cheap", "a.md")}
+        doc_id = document_id(made["cheap"], "a.md")
+        prebuild.schedule(resource(made["cheap"]), doc_id)
+        assert prebuild._pending == {(str(made["cheap"].base), "cheap", doc_id)}
         await eventually(lambda: not prebuild._pending)
         await prebuild.stop()
 
     asyncio.run(run())
 
-    assert list(kept_catalogs(made["cheap"])) == ["a.md"]
-    assert kept_catalogs(made["server"]) == {}
+    assert list(catalogs(made["cheap"])) == ["a.md"]
+    assert catalogs(made["server"]) == {}
 
 
 def test_unindex_forgets_the_persisted_reader_catalog(library, tmp_path) -> None:
     job = _uploaded(library, tmp_path)
     ProductionSteps().add_documents(job)
     for key in ("a.pdf", "earlier.pdf"):
-        library.open_book(key)
-    assert sorted(kept_catalogs(library)) == ["a.pdf", "earlier.pdf"]
+        assert TreeCatalogBuilder.document_sections(resource(library), document_id(library, key))
+    assert sorted(catalogs(library)) == ["a.pdf", "earlier.pdf"]
 
     KbOps(job, "library_search").unindex("a.pdf")
 
     # The file is gone, not only out of use, and the other book keeps its own.
-    assert list(kept_catalogs(library)) == ["earlier.pdf"]
-    assert TreeCatalogBuilder.document_keys(resource(library)) == ["earlier.pdf"]
+    assert list(catalogs(library)) == ["earlier.pdf"]
+    assert TreeCatalogBuilder.document_keys(resource(library)) == [
+        document_id(library, "earlier.pdf")
+    ]

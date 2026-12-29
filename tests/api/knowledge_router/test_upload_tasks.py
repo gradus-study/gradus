@@ -5,7 +5,6 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 
 import pytest
 
@@ -33,18 +32,20 @@ else:  # pragma: no cover - optional dependency in lightweight envs
     router = None
 
 
+from tests._support.library_seed import seed_library
 from tests.api.knowledge_router.support import (
-    _write_ready_library_search_version,
-    _write_upload_task_kb,
+    _store_entry,
 )
 
 
-def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Path) -> None:
+def test_upload_task_marks_provider_failures_as_error(
+    monkeypatch, tmp_path: Path, library_search
+) -> None:
     base_dir = knowledge_router_module.current_kb_base_dir()
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_ready_library_search_version(kb_dir)
+    seed_library(kb_dir, library_search.fresh_label(), {"existing.txt": "Synthetic existing text."})
     (base_dir / "kb_config.json").write_text(
         json.dumps(
             {
@@ -81,14 +82,20 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
     assert entry["progress"]["indexed_count"] == 0
 
 
-def test_upload_task_bootstraps_empty_library_search_kb(tmp_path: Path) -> None:
-    """An empty LibrarySearch KB (no version-N) must accept its first upload (#1481)."""
+def test_upload_task_bootstraps_empty_library_search_kb(tmp_path: Path, library_search) -> None:
+    """An empty LibrarySearch KB must accept its first upload."""
     base_dir = knowledge_router_module.current_kb_base_dir()
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "library_search", "needs_reindex": False}),
+        json.dumps(
+            {
+                "rag_provider": "library_search",
+                "needs_reindex": False,
+                "library_search_label": library_search.fresh_label(),
+            }
+        ),
         encoding="utf-8",
     )
     (base_dir / "kb_config.json").write_text(
@@ -127,15 +134,16 @@ def test_upload_task_bootstraps_empty_library_search_kb(tmp_path: Path) -> None:
     assert entry.get("last_indexed_action") == "upload"
     metadata = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["file_hashes"] == {"README.md": hashlib.sha256(b"hello").hexdigest()}
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+    from deeptutor.services.rag.library_search_readers import read_library_statuses
 
-    database = storage.database_path(kb_dir / "version-1")
-    with sqlite3.connect(database) as connection:
-        contents = [row[0] for row in connection.execute("SELECT content FROM chunks")]
-    assert "hello" in "\n".join(contents)
+    status = read_library_statuses([kb_dir])[kb_dir]
+    assert status["usable"] is True
+    assert status["document_count"] == 1
 
 
-def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Path) -> None:
+def test_upload_task_with_folder_root_preserves_subfolder_structure(
+    tmp_path: Path, library_search
+) -> None:
     """A linked-folder sync (folder_root set) stages a nested file under the
     same relative subpath in raw/, instead of flattening it to its basename
     and colliding with a same-named file from another subfolder (#866)."""
@@ -143,7 +151,7 @@ def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Pa
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_ready_library_search_version(kb_dir)
+    seed_library(kb_dir, library_search.fresh_label(), {"existing.txt": "Synthetic text."})
     (base_dir / "kb_config.json").write_text(
         json.dumps(
             {
@@ -181,9 +189,16 @@ def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Pa
 
 
 def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, library_search
 ) -> None:
-    base_dir = _write_upload_task_kb(tmp_path)
+    base_dir = knowledge_router_module.current_kb_base_dir()
+    kb_dir = base_dir / "kb"
+    seed_library(kb_dir, library_search.fresh_label(), {"existing.txt": "Synthetic existing text."})
+    _store_entry(
+        knowledge_router_module.current_kb_manager(),
+        "kb",
+        {"path": "kb", "rag_provider": "library_search", "status": "ready"},
+    )
     source = tmp_path / "ok.txt"
     source.write_text("ok", encoding="utf-8")
 
@@ -233,7 +248,9 @@ def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
     ]
 
 
-def _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails):
+def _exercise_empty_library_search_kb_upload_workflow(
+    monkeypatch, tmp_path, first_upload_fails, library_search
+):
     """The Web's empty-KB workflow can index, retry, and add another file (#1458)."""
     from fastapi import BackgroundTasks
 
@@ -267,7 +284,9 @@ def _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, fir
             rel_paths=None,
         )
         kb_dir = base / "Medicine"
-        assert not (kb_dir / "version-1").exists()
+        from deeptutor.services.rag.library_search_readers import has_library_identity
+
+        assert has_library_identity(kb_dir) is True
         source = kb_dir / "raw" / "first.txt"
         source.write_text("First document", encoding="utf-8")
 
@@ -301,6 +320,8 @@ def _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, fir
 
 @pytest.mark.parametrize("first_upload_fails", [False, True])
 def test_create_empty_library_search_kb_then_upload_and_retry(
-    monkeypatch, tmp_path, first_upload_fails
+    monkeypatch, tmp_path, first_upload_fails, library_search
 ):
-    _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails)
+    _exercise_empty_library_search_kb_upload_workflow(
+        monkeypatch, tmp_path, first_upload_fails, library_search
+    )
