@@ -16,6 +16,7 @@ from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.client import TmServiceClient
 from deeptutor.capabilities.academic.capability import AcademicAffairsCapability
 from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
+from deeptutor.capabilities.academic.practice_material import FindPracticeMaterialTool
 from deeptutor.capabilities.academic.sent_files import SentFiles
 from deeptutor.core.stream import StreamEventType
 from deeptutor.runtime.stream_bus import StreamBus
@@ -266,6 +267,28 @@ async def test_outline_tools_do_not_run_when_handoff_is_disabled(monkeypatch):
         assert LearningService().read_course_record(course.course_id)[0].modules == []
     finally:
         reset_current_user(token)
+
+
+@pytest.mark.asyncio
+async def test_disabled_handoff_starts_neither_academic_agent_nor_practice_lookup(monkeypatch):
+    monkeypatch.setenv("TM_SERVICE_ACCEPT_HANDOFF", "false")
+    _teaching(
+        monkeypatch,
+        STATUS,
+        {"type": "handoff", "data": {"request": "Give practice questions."}},
+        DONE,
+    )
+    client = _academic(monkeypatch, "must not be used")
+
+    async def forbidden(self, **kwargs):
+        raise AssertionError("practice lookup ran with handoff disabled")
+
+    monkeypatch.setattr(FindPracticeMaterialTool, "execute", forbidden)
+    events = await _handle()
+    (error,) = _of(events, StreamEventType.ERROR)
+    assert error.metadata["error_code"] == "tm_service_config"
+    assert client.call_count == 0
+    assert not any(event.source == "academic" for event in events)
 
 
 @pytest.mark.asyncio

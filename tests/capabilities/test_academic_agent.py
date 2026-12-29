@@ -43,6 +43,7 @@ EXPECTED_TOOLS = {
     "create_course",
     "edit_file",
     "export_document",
+    "find_practice_material",
     "list_courses",
     "read_sent_file",
     "revise_outline",

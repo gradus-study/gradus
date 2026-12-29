@@ -23,7 +23,10 @@ from deeptutor.services.prompt import get_prompt_manager
 logger = logging.getLogger(__name__)
 
 #: Reading tool -> its steps file under ``prompts/en/guides``.
-GUIDES: Mapping[str, str] = {"academic_status": "academic_status"}
+GUIDES: Mapping[str, str] = {
+    "academic_status": "academic_status",
+    "find_practice_material": "practice",
+}
 #: Writing tool -> the reading tool that must come before it. Such a tool names one course in
 #: ``course_id``. It gets the version that was read as ``_read_version`` and, in the transaction of
 #: the write, raises ``LearningConflictError`` when the outline has another one.

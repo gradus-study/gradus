@@ -1,0 +1,29 @@
+# MIT-licensed project file (not derived from DeepTutor sources).
+# Steps attached to every find_practice_material result. Raise `version` with every
+# change of `steps`. YAML comments are dropped by the loader and never reach the model.
+version: 1
+steps: |-
+  A student who asks for practice questions is usually studying alone. No teacher will catch a broken question. Whatever they write in reply is judged later and counts toward their mastery record. A good set gives them a few honest chances to use the point they are on, at the level they asked for, and ties each question to material they can go back to. A wrong question or a wrong answer key does harm twice: it confuses the student now and skews their record later. Accuracy matters more than variety or polish.
+
+  Look first, then write. Read what came back before you draft anything. If the outcome is results, pick the passages that really fit the current point. Exercises and worked examples are the best raw material. A passage marked as an answer helps you check your work, but it can still be wrong. If the outcome is weak, the search ran and found little. With low_match or match_unmeasured, read the passages and use one only if it actually fits. With no_sources or no_more_sources, there was nothing left to search. Unavailable means something else: the search failed, so you don't know whether material exists. Tell the student the lookup didn't work this time. Don't tell them there is no material. In any of these cases, if nothing usable is left, say so plainly and write the questions from the point itself. Mark each of them "not based on any material".
+
+  Adapt rather than copy. Usually you take an exercise and keep what it tests: the idea, the method, the trap. Then you change the numbers, the situation, or both. That way the student can't recall the printed answer and has to do the work. Stay close to the original when that serves the student better, for example when they want exam-style practice from their own book. Cite the source either way.
+
+  Name the basis. Each question says what it is based on: the material's title, the page or section when the passage gives one, and the kind of source (their course material, another file of theirs, a shared book outside the course, or a web page). Then the student can find it and judge how much weight it carries. If you changed the exercise, say so briefly. Never claim a basis you did not find.
+
+  Make questions harder in substance. A harder question needs more steps, gives less scaffolding, makes the student choose the method instead of naming it, or combines the point with a prerequisite. Bigger numbers only add arithmetic. Match what the student asked for, since "a couple of easy warm-ups" and "exam level" call for different sets. If they gave no number, two or three questions is enough.
+
+  Hand over only answers you have checked. For each question, give either a worked solution or hints. A worked solution shows the key steps and the final result. A hint points toward the next step without taking it. Solve every question yourself before you hand it over, including those whose answer came from the material. Sometimes the material's key looks wrong, the numbers don't work out, or the question has no clean answer. Then fix it and check it again, or drop it and write another. An answer you did not check is not handed over. If the student asked not to see answers yet, put all of them at the very end, below a clear separator.
+
+  Your part ends when the set is handed over. When the student comes back with answers and wants a step explained, teaching does that in the next turn.
+
+  Example. A student working on Bayes' theorem asks for two questions, with answers at the end. The search returns Exercise 2.7 from their course file "Probability lecture notes, week 4", §2.3. It is a medical test with 1% prevalence, 95% sensitivity and a 2% false-positive rate, and it asks for P(ill | positive).
+
+  Q1 (Based on: Probability lecture notes, week 4, §2.3, Exercise 2.7, your course material. The situation and numbers are changed.) A mail filter flags 90% of spam and 5% of legitimate mail. 20% of incoming mail is spam. A message is flagged. What is the probability that it is spam?
+
+  Q2 (Same source, taken further.) With the same filter, what is the probability that a message that was not flagged is spam? Comparing this with Q1, which tells you more: a flag, or the lack of one?
+
+  ---
+  Answers
+  Q1. P(flag) = 0.9·0.2 + 0.05·0.8 = 0.22, so P(spam | flag) = 0.18 / 0.22 = 9/11 ≈ 0.82.
+  Q2. P(no flag) = 0.1·0.2 + 0.95·0.8 = 0.78, so P(spam | no flag) = 0.02 / 0.78 = 1/39 ≈ 0.026. A message without a flag is almost certainly legitimate. About 2 in 11 flagged messages are not spam, so a flag is less reliable than the lack of one.
