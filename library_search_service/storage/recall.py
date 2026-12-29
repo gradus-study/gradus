@@ -88,15 +88,26 @@ def keyword(
     request: SearchRequest,
     recall_count: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Apply document scope before BM25's cut; row exclusions follow that cut."""
+    """Apply document scope, exclusions, and weights in SQL before FTS5's LIMIT cut."""
     allowed = request.document_keys or None
     if query.document_keys is not None:
         allowed = [key for key in query.document_keys if allowed is None or key in allowed]
+    if request.required_document_keys is not None:
+        allowed = [
+            key for key in request.required_document_keys if allowed is None or key in allowed
+        ]
     if allowed == []:
         return []
 
     def recall(store: Any) -> list[dict[str, Any]]:
-        scoped_ids = set(allowed or ()) | set(query.document_weights)
+        scoped_ids = (
+            set(allowed or ())
+            | set(query.document_weights)
+            | set(request.exclude_document_keys)
+            | set(request.exclude_pages)
+        )
+        if request.page_document_key is not None:
+            scoped_ids.add(request.page_document_key)
         legacy_by_service: dict[str, str] = {}
         if scoped_ids:
             rows = store.connection.execute(
@@ -113,6 +124,34 @@ def keyword(
                 return []
         else:
             fts_allowed = None
+        page_bounded = request.page_index_start is not None or request.page_index_end is not None
+        fts_page_doc: str | None = None
+        if page_bounded and request.page_document_key is not None:
+            fts_page_doc = legacy_by_service.get(request.page_document_key)
+            if fts_page_doc is None:
+                return []
+        fts_excluded_docs = [
+            legacy_by_service[key]
+            for key in request.exclude_document_keys
+            if key in legacy_by_service
+        ]
+        fts_excluded_pages = {
+            legacy_by_service[key]: [
+                (bounds.page_index_start, bounds.page_index_end) for bounds in ranges
+            ]
+            for key, ranges in request.exclude_pages.items()
+            if key in legacy_by_service and ranges
+        }
+        excluded_internal: set[int] = set()
+        if request.exclude_chunk_ids:
+            excluded_internal = {
+                int(row[0])
+                for row in store.connection.execute(
+                    """SELECT internal_chunk_id FROM library_passages
+                       WHERE chunk_id IN (SELECT value FROM json_each(?))""",
+                    (json.dumps(request.exclude_chunk_ids),),
+                )
+            }
         fts_weights = {
             legacy_by_service[key]: weight
             for key, weight in query.document_weights.items()
@@ -123,6 +162,12 @@ def keyword(
             query.query,
             top_k=query.recall_count if recall_count is None else recall_count,
             document_keys=fts_allowed,
+            excluded_chunk_ids=excluded_internal or None,
+            excluded_documents=fts_excluded_docs or None,
+            excluded_pages=fts_excluded_pages or None,
+            page_document_key=fts_page_doc,
+            page_index_start=request.page_index_start,
+            page_index_end=request.page_index_end,
             doc_weights=fts_weights,
         )
         if not hits:
@@ -138,7 +183,7 @@ def keyword(
         ]
         by_id = {row["id"]: row for row in _hydrate(store, identities)}
         return [
-            dict(by_id[hit["chunk_id"]], bm25_score=hit["score"], match_stage=hit["match_stage"])
+            dict(by_id[hit["chunk_id"]], bm25_score=hit["score"])
             for hit in hits
             if hit["chunk_id"] in by_id
         ]

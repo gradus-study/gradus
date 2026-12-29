@@ -20,43 +20,10 @@ async function loadRedirects(): Promise<RedirectRule[]> {
   return config.redirects!();
 }
 
-test("root redirects to /chat and legacy books/mastery paths redirect under /learning", async () => {
+test("the root is the only redirect; old addresses are not forwarded", async () => {
   const rules = await loadRedirects();
-  assert.ok(
-    rules.some(
-      (rule) =>
-        rule.source === "/" &&
-        rule.destination === "/chat" &&
-        rule.permanent === false,
-    ),
-    "expected / -> /chat temporary redirect",
+  assert.deepEqual(
+    rules.map(({ source, destination, permanent }) => ({ source, destination, permanent })),
+    [{ source: "/", destination: "/chat", permanent: false }],
   );
-  for (const surface of ["books", "mastery"]) {
-    assert.ok(
-      rules.some(
-        (rule) =>
-          rule.source === `/${surface}/:path*` &&
-          rule.destination === `/learning/${surface}/:path*` &&
-          rule.statusCode === 301,
-      ),
-      `expected /${surface}/:path* -> /learning/${surface}/:path* 301 redirect`,
-    );
-  }
-});
-
-test("no Next redirect targets removed learning conversation routes", async () => {
-  const rules = await loadRedirects();
-  const retired = [
-    /\/learning\/mastery\/new\b/,
-    /\/learning\/mastery\/[^/]+\/sessions\b/,
-  ];
-  for (const rule of rules) {
-    for (const pattern of retired) {
-      assert.doesNotMatch(
-        rule.destination,
-        pattern,
-        `redirect destination ${rule.destination} targets a removed route`,
-      );
-    }
-  }
 });

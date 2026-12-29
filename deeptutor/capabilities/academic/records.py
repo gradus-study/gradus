@@ -109,8 +109,6 @@ class CourseRecords:
         except PointLearningUnavailable as exc:
             logger.warning("course record unreadable: %s", exc)
             return None
-        if "migration_pending" in progress.point_learning_states.values():
-            return None
         return progress, records
 
     @staticmethod

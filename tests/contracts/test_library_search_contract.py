@@ -77,23 +77,23 @@ def test_each_request_requires_an_explicit_schema_version(name: str) -> None:
 
 
 def test_search_hits_include_visual_ids_or_an_explicit_empty_list() -> None:
-    body = example("lib.search.v1", "response.ready.json")
+    body = example("lib.search.v2", "response.ready.json")
 
     response = SearchResponse.model_validate(body)
 
-    assert errors(CONTRACTS / "lib.search.v1.json", "response", body) == []
+    assert errors(CONTRACTS / "lib.search.v2.json", "response", body) == []
     assert response.results[0].visual_asset_ids == ["asset-synthetic-001"]
     assert response.results[1].visual_asset_ids == []
 
 
 @pytest.mark.parametrize("hit_index", [0, 1])
 def test_search_rejects_hits_without_visual_asset_ids(hit_index: int) -> None:
-    body = example("lib.search.v1", "response.ready.json")
+    body = example("lib.search.v2", "response.ready.json")
     body["results"][hit_index].pop("visual_asset_ids")
 
     with pytest.raises(ValidationError, match="visual_asset_ids"):
         SearchResponse.model_validate(body)
-    assert errors(CONTRACTS / "lib.search.v1.json", "response", body) == [
+    assert errors(CONTRACTS / "lib.search.v2.json", "response", body) == [
         "'visual_asset_ids' is a required property"
     ]
 
@@ -101,7 +101,7 @@ def test_search_rejects_hits_without_visual_asset_ids(hit_index: int) -> None:
 def test_service_failure_categories_are_distinct_from_soft_degradation() -> None:
     error_schema = json.loads((CONTRACTS / "lib.error.v1.json").read_text(encoding="utf-8"))
     error_codes = error_schema["$defs"]["ErrorBody"]["properties"]["code"]["enum"]
-    search_schema = json.loads((CONTRACTS / "lib.search.v1.json").read_text(encoding="utf-8"))
+    search_schema = json.loads((CONTRACTS / "lib.search.v2.json").read_text(encoding="utf-8"))
     degradation_codes = search_schema["$defs"]["Degradation"]["properties"]["reason_code"]["enum"]
     assert {"library_not_found", "service_loading", "vector_unavailable"} <= set(error_codes)
     assert "permission_denied" not in error_codes
@@ -114,7 +114,7 @@ def test_service_failure_categories_are_distinct_from_soft_degradation() -> None
 def test_status_reports_each_operation_contract_version() -> None:
     sample = build_examples()["lib.status.v1/response.loading.json"]
     assert sample["contract_versions"] == {
-        "search": "lib.search.v1",
+        "search": "lib.search.v2",
         "rerank": "lib.rerank.v1",
         "add_document": "lib.add_document.v1",
         "remove_document": "lib.remove_document.v1",
@@ -265,7 +265,7 @@ def test_all_degradations_have_independent_behavior_examples() -> None:
         "rerank_failed": "rerank_service_unavailable",
     }
     for filename, reason in cases.items():
-        body = example("lib.search.v1", f"response.{filename}.json")
+        body = example("lib.search.v2", f"response.{filename}.json")
         assert len(body["degradations"]) == 1
         diagnostic = body["degradations"][0]
         assert diagnostic["reason_code"] == reason
@@ -283,7 +283,7 @@ def test_all_degradations_have_independent_behavior_examples() -> None:
             assert result["match_score"] == 0.82
             assert diagnostic["library_id"] == "library-synthetic"
             assert diagnostic["behavior"] == "keyword_and_rerank"
-    backfilling = example("lib.search.v1", "response.backfilling.json")
+    backfilling = example("lib.search.v2", "response.backfilling.json")
     assert backfilling["degradations"] == []
     assert backfilling["results"][0]["vector_rank"] == 2
     assert backfilling["results"][0]["match_score"] == 0.82
@@ -301,7 +301,7 @@ def test_keyword_library_is_intentional_and_does_not_queue_vectors() -> None:
     )
     status = example("lib.status.v1", "response.disabled.json")["libraries"][0]
     assert (status["vector_state"], status["reason_code"]) == ("disabled", "none")
-    result = example("lib.search.v1", "response.disabled.json")
+    result = example("lib.search.v2", "response.disabled.json")
     assert result["degradations"] == []
     assert result["results"][0]["vector_rank"] is None
     assert result["results"][0]["match_score"] == 0.82
@@ -328,7 +328,7 @@ def test_read_variants_reject_missing_keys_and_unrelated_fields() -> None:
 def test_reversed_page_range_is_rejected_at_request_validation(kind: str) -> None:
     if kind == "search":
         model = SearchRequest
-        body = example("lib.search.v1", "request.basic.json")
+        body = example("lib.search.v2", "request.basic.json")
     else:
         model = ReadRequest
         body = {
@@ -350,25 +350,25 @@ def test_reversed_page_range_is_rejected_at_request_validation(kind: str) -> Non
 
 @pytest.mark.parametrize("score", [-0.01, 1.01])
 def test_match_score_rejects_values_outside_unit_interval(score: float) -> None:
-    body = example("lib.search.v1", "response.ready.json")
+    body = example("lib.search.v2", "response.ready.json")
     body["results"][0]["match_score"] = score
-    assert errors(CONTRACTS / "lib.search.v1.json", "response", body)
+    assert errors(CONTRACTS / "lib.search.v2.json", "response", body)
 
 
 def test_wrong_schema_version_is_rejected() -> None:
     body = {
         "schema_version": "lib.search.v0",
         "library_ids": ["library-synthetic"],
-        "plan": example("lib.search.v1", "request.basic.json")["plan"],
+        "plan": example("lib.search.v2", "request.basic.json")["plan"],
         "limit": 1,
     }
-    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    assert errors(CONTRACTS / "lib.search.v2.json", "request", body)
     with pytest.raises(ValidationError, match="schema_version"):
         SearchRequest.model_validate(body)
 
 
 def test_search_plan_accepts_multiple_weighted_queries_and_backend_filters() -> None:
-    body = example("lib.search.v1", "request.basic.json")
+    body = example("lib.search.v2", "request.basic.json")
 
     request = SearchRequest.model_validate(body)
 
@@ -383,10 +383,10 @@ def test_search_plan_accepts_multiple_weighted_queries_and_backend_filters() -> 
 
 
 def test_search_plan_rejects_empty_keyword_queries() -> None:
-    body = example("lib.search.v1", "request.basic.json")
+    body = example("lib.search.v2", "request.basic.json")
     body["plan"]["keyword_queries"] = []
 
-    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    assert errors(CONTRACTS / "lib.search.v2.json", "request", body)
     with pytest.raises(ValidationError, match="keyword_queries"):
         SearchRequest.model_validate(body)
 
@@ -409,22 +409,22 @@ def test_search_plan_rejects_empty_keyword_queries() -> None:
 def test_search_plan_rejects_out_of_range_weights_recall_counts_and_caps(
     path: tuple[object, ...], value: object, field: str
 ) -> None:
-    body = example("lib.search.v1", "request.basic.json")
+    body = example("lib.search.v2", "request.basic.json")
     target: object = body
     for key in path[:-1]:
         target = target[key]  # type: ignore[index]
     target[path[-1]] = value  # type: ignore[index]
 
-    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    assert errors(CONTRACTS / "lib.search.v2.json", "request", body)
     with pytest.raises(ValidationError, match=field):
         SearchRequest.model_validate(body)
 
 
 def test_search_plan_rejects_extra_fields() -> None:
-    body = example("lib.search.v1", "request.basic.json")
+    body = example("lib.search.v2", "request.basic.json")
     body["plan"]["keyword_queries"][0]["unexpected"] = "not part of the plan"
 
-    assert errors(CONTRACTS / "lib.search.v1.json", "request", body)
+    assert errors(CONTRACTS / "lib.search.v2.json", "request", body)
     with pytest.raises(ValidationError, match="unexpected"):
         SearchRequest.model_validate(body)
 
@@ -496,7 +496,7 @@ def test_exporter_detects_drift_and_prunes_only_its_own_stale_examples(
     monkeypatch.setattr(export_contracts, "ROOT", tmp_path)
     monkeypatch.setattr("sys.argv", ["export_contracts", "--check"])
     assert export_contracts.main() == 1
-    assert "lib.search.v1.json" in capsys.readouterr().err
+    assert "lib.search.v2.json" in capsys.readouterr().err
     monkeypatch.setattr("sys.argv", ["export_contracts"])
     assert export_contracts.main() == 0
     stale = tmp_path / "contracts/examples/lib.error.v1/envelope.obsolete.json"

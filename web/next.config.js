@@ -143,7 +143,6 @@ const nextConfig = {
   // Transpile mermaid and related packages for proper ESM handling
   transpilePackages: ["mermaid"],
 
-  // Compatibility lives here; every rendered link uses learning-routes.ts.
   async redirects() {
     return [
       // The workspace root has one destination; sessions live under /chat.
@@ -152,14 +151,6 @@ const nextConfig = {
       // then measures that aborted render with a negative end time — the
       // "cannot have a negative time stamp" overlay (vercel/next.js#86060).
       { source: "/", destination: "/chat", permanent: false },
-      // Existing clips used the singular URL; preserve their record query.
-      // Learning conversations have no route of their own any more:
-      // they open on /chat. Their old URLs are not redirected.
-      ...["books", "mastery"].map((surface) => ({
-        source: `/${surface}/:path*`,
-        destination: `/learning/${surface}/:path*`,
-        statusCode: 301,
-      })),
     ];
   },
 

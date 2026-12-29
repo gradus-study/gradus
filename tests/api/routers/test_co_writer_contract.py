@@ -72,15 +72,13 @@ def test_create_document_returns_full_document_shape(client, storage):
         "content",
         "created_at",
         "updated_at",
-        "blocks",
         "schema_version",
         "revision",
-        "parent_id",
         "icon",
         "cover",
         "pinned",
     }
-    assert payload["blocks"] is None and payload["revision"] == 0
+    assert payload["revision"] == 0
     assert payload["schema_version"] == 1
     assert _DOC_ID_RE.fullmatch(payload["id"])
     assert payload["title"] == "My Draft"
@@ -128,7 +126,6 @@ def test_list_documents_returns_summary_views_without_content(client, storage):
             "created_at",
             "updated_at",
             "preview",
-            "parent_id",
             "icon",
             "cover",
             "pinned",

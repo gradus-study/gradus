@@ -1,4 +1,4 @@
-"""Remove retired model services and unknown optional tools from saved settings.
+"""Remove retired model services, optional tools, and document parser settings.
 
 Delete when: staging and production have migrated and the rollback period is over.
 Run on staging and production at the next release before this code ships.
@@ -10,6 +10,8 @@ Malformed tool selections are refused rather than replaced with new defaults.
 Retired vendor bindings become custom, keeping the stored format and endpoint and
 filling in the vendor's old default endpoint when a profile or connection had none;
 Azure and non-OpenAI-compatible embeddings are refused for operator review.
+document_parsing.json and mineru.json are deleted; dry-run prints the stored
+engine and feature-toggle values so the operator can review them before removal.
 Run from the repository root: python -m scripts.migrate.settings_catalog_and_tools
 """
 
@@ -185,7 +187,7 @@ def _require_endpoints(
                 )
 
 
-def _settings_files(root: Path) -> list[Path]:
+def _account_roots(root: Path) -> list[Path]:
     roots = [root]
     users = root / "users"
     if users.is_symlink():
@@ -196,8 +198,12 @@ def _settings_files(root: Path) -> list[Path]:
                 raise ValueError(f"Refusing symbolic link: {user}")
             if user.is_dir():
                 roots.append(user)
+    return roots
+
+
+def _settings_files(root: Path) -> list[Path]:
     files = []
-    for account_root in roots:
+    for account_root in _account_roots(root):
         if (account_root / "user").is_symlink():
             raise ValueError(f"Refusing symbolic link: {account_root / 'user'}")
         paths = PathService(workspace_root=account_root)
@@ -211,6 +217,33 @@ def _settings_files(root: Path) -> list[Path]:
             if path.is_file():
                 files.append(path)
     return files
+
+
+def _retired_document_parsing_files(root: Path) -> list[Path]:
+    files = []
+    for account_root in _account_roots(root):
+        settings_dir = PathService(workspace_root=account_root).get_settings_dir()
+        if settings_dir.is_symlink():
+            raise ValueError(f"Refusing symbolic link: {settings_dir}")
+        for name in ("document_parsing.json", "mineru.json"):
+            path = settings_dir / name
+            if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+                raise ValueError(f"Refusing symbolic link in settings path: {path}")
+            if path.is_file():
+                files.append(path)
+    return files
+
+
+def _document_parsing_preview(path: Path, original: bytes) -> str:
+    try:
+        payload = json.loads(original)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "unreadable JSON; no values displayed"
+    if not isinstance(payload, dict):
+        return "settings are not an object; no values displayed"
+    keys = ("engine", "auto_ocr_fallback", "visual_assets_referenced_blocks_only")
+    values = {key: payload[key] for key in keys if key in payload}
+    return json.dumps(values, ensure_ascii=False, sort_keys=True)
 
 
 def _migrated(path: Path, payload: dict[str, Any]) -> dict[str, Any]:
@@ -406,16 +439,19 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--data-root must be an existing directory, not a symbolic link")
         with ExitStack() as stack:
             changes = []
-            for path in _settings_files(args.data_root.resolve()):
+            root = args.data_root.resolve()
+            retired_files = set(_retired_document_parsing_files(root))
+            for path in (*_settings_files(root), *sorted(retired_files)):
                 stream = stack.enter_context(path.open("rb"))
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 original = stream.read()
                 payload = json.loads(original)
                 if not isinstance(payload, dict):
                     raise ValueError(f"{path}: settings must be an object")
-                updated = _migrated(path, json.loads(original))
-                if updated != payload:
-                    changes.append((path, original, updated, _binding_changes(payload, updated)))
+                updated = None if path in retired_files else _migrated(path, json.loads(original))
+                if path in retired_files or updated != payload:
+                    bindings = [] if updated is None else _binding_changes(payload, updated)
+                    changes.append((path, original, updated, bindings))
             if args.apply:
                 # Back up every changed file before replacing any of them.
                 for path, original, _, _ in changes:
@@ -435,13 +471,22 @@ def main(argv: list[str] | None = None) -> int:
                             os.fsync(stream.fileno())
                         _sync_directory(backup.parent)
                 for path, _, updated, binding_changes in changes:
-                    _replace(path, updated)
-                    print(f"Migrated {path}")
+                    if updated is None:
+                        path.unlink()
+                        _sync_directory(path.parent)
+                        print(f"Deleted {path}")
+                    else:
+                        _replace(path, updated)
+                        print(f"Migrated {path}")
                     for change in binding_changes:
                         print(f"  {change}")
             else:
-                for path, _, _, binding_changes in changes:
-                    print(f"Would migrate {path}")
+                for path, original, updated, binding_changes in changes:
+                    if updated is None:
+                        preview = _document_parsing_preview(path, original)
+                        print(f"Would delete {path}; stored document-parsing values: {preview}")
+                    else:
+                        print(f"Would migrate {path}")
                     for change in binding_changes:
                         print(f"  {change}")
             print(f"{len(changes)} files {'changed' if args.apply else 'would change'}")
