@@ -385,7 +385,10 @@ def test_without_the_reranker_the_passages_are_unmeasured(nothing_else, monkeypa
     response = ask(nothing_else)
     assert outcome(response) == ("weak", "match_unmeasured")
     assert response["sources"][0]["page"] == 1
-    assert f"部分检索不可用:{code}" in response["notes"]
+    assert response["sources"][0].get("score") is None
+    assert response["notes"] == [
+        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+    ]
 
 
 def test_held_passages_are_excluded_and_further_matches_counted(nothing_else, monkeypatch):
@@ -527,7 +530,10 @@ def test_a_file_that_no_request_could_rank_is_not_passed_off_as_searched(nothing
     Reranker(monkeypatch, status=400)
     response = ask(nothing_else, query=CROSS)
     assert outcome(response) == ("weak", "match_unmeasured")
-    assert "部分检索不可用:search_failed" in response["notes"]
+    assert all(row.get("score") is None for row in response["sources"])
+    assert response["notes"] == [
+        "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+    ]
 
 
 def test_requests_for_one_question_run_one_at_a_time(nothing_else, monkeypatch):

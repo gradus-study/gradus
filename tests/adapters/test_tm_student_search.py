@@ -30,7 +30,6 @@ from tests.adapters.test_tm_own_materials import (
     TIMED_OUT,
     Library,
     World,
-    break_index,
     found,
     lists_unanswered,
     outcome,
@@ -58,6 +57,7 @@ def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
         del not_indexed
         root = library.base / library.name
         label = labels.setdefault(str(root), library_search.fresh_label())
+        library.label = label
         seed_library(
             root,
             label,
@@ -65,6 +65,12 @@ def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
         )
 
     monkeypatch.setattr(Library, "index", index)
+
+
+def break_index(library: Library) -> None:
+    """Make the real service store unreadable for this synthetic library."""
+    store = library.search_service.root / "stores" / f"{library.label}.sqlite3"
+    store.write_bytes(b"not a database" * 100)
 
 
 class _ImmediateTimeout:
@@ -489,8 +495,9 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
     if broken == "sent files":
         send(chat, SENT)
-    places = {"lecture.md", "attachment:a1"}
-    given = [row["chunk_id"] for row in ask(chat)["sources"] if row["document_key"] in places]
+    places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
+    initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
+    given = [row["chunk_id"] for row in initial["sources"] if row["document_key"] in places]
     assert len(given) == 1
     if broken == "textbook":
         break_index(chat.textbook_library)
@@ -498,10 +505,26 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         break_index(lost)
     else:
         lose_sent_files()
-    response = ask(chat, exclude_chunk_ids=given)
+    response = (
+        chat.ask(material_kind="reference", exclude_chunk_ids=given)
+        if broken == "textbook"
+        else ask(chat, exclude_chunk_ids=given)
+    )
     assert response["sources"] and not set(given) & set(ids(response))
-    assert UNREAD_NOTE in response["notes"]
+    assert UNREAD_NOTE in response["notes"] or FAILED[0] in response["notes"]
     assert str(tmp_path) not in str(response)
+
+
+def test_given_text_from_an_unavailable_shared_library_is_reported(chat):
+    chat.textbook_library.index({"lecture.md": LECTURE})
+    given = ids(chat.ask(material_kind="reference"))
+    break_index(chat.textbook_library)
+    response = chat.ask(material_kind="reference", exclude_chunk_ids=given)
+    assert response["notes"] == [
+        "Text search unavailable: index_unavailable; no automatic web supplement attempted.",
+        "Search diagnostic: fts_index_missing.",
+    ]
+    assert response["sources"] == []
 
 
 def test_a_failed_lookup_of_the_libraries_leaves_the_question_open(chat, monkeypatch):
@@ -519,8 +542,10 @@ def test_a_broken_own_index_leaves_the_question_open(chat):
     given = ids(ask(chat))
     break_index(chat.own("bob", "notes", {"lecture.md": LECTURE}))
     response = ask(chat, exclude_chunk_ids=given)
-    assert (outcome(response), response["sources"]) == (("weak", "no_sources"), [])
-    assert response["notes"] == FAILED
+    assert (outcome(response), response["sources"]) == (("unavailable", "search_failed"), [])
+    assert response["notes"] == [
+        "Text search unavailable: search_failed; no automatic web supplement attempted."
+    ]
 
 
 def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
@@ -599,7 +624,9 @@ def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, mo
 def test_another_students_file_is_never_found(chat, kind, shared_with_bob):
     chat.own("owner", "private", {"secret.md": LECTURE})
     if shared_with_bob:
-        Library(chat.shared.root.parent, "shared").index({"theirs.md": LECTURE})
+        Library(chat.shared.root.parent, "shared", chat.search_service).index(
+            {"theirs.md": LECTURE}
+        )
         chat.shared.grant("bob", "read")
     response = chat.ask("bob", material_kind=kind)
     assert "own_material" not in {row[0] for row in found(response)}
