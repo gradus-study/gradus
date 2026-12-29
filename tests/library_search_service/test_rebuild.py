@@ -687,7 +687,7 @@ async def test_http_rebuild_skips_when_library_file_replaced_during_embed(
         assert resp.status_code == 200, resp.text
         await asyncio.wait_for(started.wait(), timeout=5.0)
 
-        # Simulate deleting and recreating the library database file with a new inode.
+        # Simulate deleting and recreating the library database file.
         db_path = tmp_path / "lib.sqlite3"
         db_path.unlink()
         registry = LibraryRegistry(tmp_path)

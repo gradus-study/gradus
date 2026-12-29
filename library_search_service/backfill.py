@@ -94,7 +94,7 @@ class BackfillCoordinator:
         try:
             async with self._condition:
                 await self._condition.wait_for(lambda: not self._writers.get(label))
-            passages, file_id = await self.runner.run_blocking(self._all_vector_enabled, label)
+            passages, instance_id = await self.runner.run_blocking(self._all_vector_enabled, label)
             if passages:
                 embeddings = await self.client.embed([row.content for row in passages])
             else:
@@ -108,7 +108,7 @@ class BackfillCoordinator:
                 passages,
                 embeddings,
                 self.client.config.embed_model,
-                file_id,
+                instance_id,
             )
         except (ModelUnavailable, OSError, RuntimeError, ValueError) as exc:
             logger.warning("Vector rebuild failed for library %s: %s", label, type(exc).__name__)
@@ -157,11 +157,10 @@ class BackfillCoordinator:
         finally:
             store.close()
 
-    def _all_vector_enabled(self, label: str) -> tuple[list[PendingPassage], tuple[int, int]]:
+    def _all_vector_enabled(self, label: str) -> tuple[list[PendingPassage], str]:
         store = self.registry.open(label, create=False, read_only=True)
         try:
-            stat = store.path.stat()
-            return store.list_vector_enabled_passages(), (stat.st_dev, stat.st_ino)
+            return store.list_vector_enabled_passages(), store.instance_id()
         finally:
             store.close()
 

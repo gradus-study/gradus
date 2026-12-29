@@ -134,20 +134,15 @@ def persist_rebuild(
     passages: list[PendingPassage],
     embeddings: np.ndarray,
     model_id: str,
-    expected_file_id: tuple[int, int] | None = None,
+    expected_instance_id: str | None = None,
 ) -> None:
     """Retrain IVF1/SQ8 parameters from scratch and atomically replace all vector codes."""
     store = registry.open(label, create=False)
     try:
         embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
         with store.transaction() as transaction:
-            if expected_file_id is not None:
-                try:
-                    stat = store.path.stat()
-                except FileNotFoundError:
-                    return
-                if (stat.st_dev, stat.st_ino) != expected_file_id:
-                    return
+            if expected_instance_id is not None and store.instance_id() != expected_instance_id:
+                return
             if not passages:
                 transaction.execute("DELETE FROM library_vectors")
                 transaction.execute("DELETE FROM library_vector_parameters")
