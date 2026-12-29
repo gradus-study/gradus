@@ -86,18 +86,12 @@ async def get_learning_index():
 
         return (await list_topics())["topics"]
 
-    async def practice():
-        from deeptutor.learning.notebook_library import NotebookLibrary
-
-        return await NotebookLibrary().notebook_navigation()
-
     result = {}
     failed = []
-    for kind, reader in (("mastery", mastery), ("practice", practice)):
+    for kind, reader in (("mastery", mastery),):
         # Calling a route function directly bypasses its HTTP dependencies.
         result[kind] = []
-        owner = {"practice": "questions"}.get(kind, kind)
-        if not module_enabled(owner):
+        if not module_enabled(kind):
             continue
         try:
             result[kind] = await _workspace_rows(reader)
@@ -135,8 +129,6 @@ async def get_source_library(kind: str):
                 }
             )
         return {"items": items, "unavailable_workspaces": []}
-    if kind == "practice":
-        return await get_learning_library(kind)
     if kind != "chats":
         raise HTTPException(404, "Unknown source library")
     return {"items": await _workspace_rows(read), "unavailable_workspaces": []}
@@ -153,12 +145,7 @@ async def get_learning_library(kind: str):
             from deeptutor.api.routers.mastery_path import list_topics
 
             return (await list_topics())["topics"]
-        if kind == "practice":
-            from deeptutor.learning.notebook_library import NotebookLibrary
-
-            return await NotebookLibrary().notebook_entries()
-
-    if kind not in {"mastery", "practice"}:
+    if kind not in {"mastery"}:
         raise HTTPException(status_code=404, detail="Unknown learning library")
     rows = await _workspace_rows(read)
     return {"items": rows, "unavailable_workspaces": [], "can_create": can_create}

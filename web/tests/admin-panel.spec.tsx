@@ -159,7 +159,6 @@ beforeEach(() => {
 
 const RAIL_ORDER = [
   "Users",
-  "Question sources",
   "Providers",
   "Models",
   "Task models",
@@ -204,7 +203,6 @@ describe("the admin panel rail", () => {
     fireEvent.keyDown(screen.getByRole("tab", { name: "Users" }), {
       key: "ArrowDown",
     });
-    expect(nav.push).toHaveBeenCalledWith("/admin/question-sources");
 
     fireEvent.keyDown(screen.getByRole("tab", { name: "Users" }), { key: "End" });
     expect(nav.push).toHaveBeenCalledWith("/admin/status");

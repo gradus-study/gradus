@@ -1192,32 +1192,6 @@ class TestEvaluation:
         assert report["summary"]["answers_matched"] == 5
 
 
-class TestAdminStatus:
-    def test_the_source_list_carries_the_index_summary(self, tmp_path, monkeypatch):
-        from deeptutor.api.routers import question_bank
-
-        store = _bank(tmp_path)
-        asyncio.run(
-            ExerciseIndexBuilder(
-                store=store, books=_books(), writer=ScriptedWriter(_submit())
-            ).build(_target())
-        )
-        monkeypatch.setattr(question_bank, "_store", lambda: store)
-        sources = {
-            row["source_id"]: row for row in asyncio.run(question_bank.list_sources())["sources"]
-        }
-        assert sources["src-1"]["exercise_index"] == {
-            "status": "ready",
-            "chapters": 2,
-            "problems": 5,
-            "answers_matched": 5,
-            "needs_review": [],
-            "error": "",
-            "updated_at": sources["src-1"]["exercise_index"]["updated_at"],
-        }
-        assert sources["src-2"]["exercise_index"] is None
-
-
 class TestPerSectionRestartAndPartialReview:
     """Per-section numbering restarts are legal; gaps/duplicates only flag affected problems."""
 

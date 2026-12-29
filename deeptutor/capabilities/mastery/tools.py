@@ -19,24 +19,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import random
 import re
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.capabilities.mastery.choices import (
-    canonical_labels,
-    has_option_bodies,
-    labelled_options,
-    option_label_intent,
-    parse_options,
-    read_option_objects,
     resolve_answer,
     resolve_choice_submission,
     resolve_pending_choice,
 )
 from deeptutor.capabilities.mastery.mode import (
     MODES,
-    REVIEW,
     admission_error,
     enforced_mode,
     normalize_mode,
@@ -66,7 +58,6 @@ from deeptutor.learning.objective_relations import (
 )
 from deeptutor.learning.outline_classifier import OutlineClassifier
 from deeptutor.learning.outline_graph import OutlineFields
-from deeptutor.learning.pending import positional_label
 from deeptutor.learning.point_objective import PointObjective
 from deeptutor.learning.policy import (
     display_mastery,
@@ -131,183 +122,6 @@ def _resolve_turn_id(kwargs: dict[str, Any]) -> str:
     return str(kwargs.get("_turn_id") or "").strip()
 
 
-_DIFFICULTIES = ("easy", "medium", "hard")
-
-
-def _normalize_difficulty(raw: Any) -> str:
-    """Map the model's difficulty onto the bank's badge values, or drop it.
-
-    An unrecognised value is discarded rather than rejected: a mislabelled
-    difficulty must never cost the learner a question.
-    """
-    value = str(raw or "").strip().lower()
-    return value if value in _DIFFICULTIES else ""
-
-
-def _question_bank_type(question_type: str) -> str:
-    qtype = str(question_type or "").strip().lower()
-    if qtype == "choice":
-        return "choice"
-    if qtype == "open":
-        return "written"
-    return "short_answer"
-
-
-def _duplicate_option_body(options: dict[str, str]) -> str:
-    """The first option body that appears twice, ignoring case and spacing.
-
-    A model does occasionally emit the same answer under two labels, and a
-    choice card with identical options is unanswerable: the learner picks the
-    one they believe is right and is graded wrong for picking the twin. Better
-    to reject the registration and let the model write a real distractor.
-    """
-    seen: set[str] = set()
-    for body in options.values():
-        key = "".join(str(body or "").split()).casefold()
-        if not key:
-            continue
-        if key in seen:
-            return body
-        seen.add(key)
-    return ""
-
-
-def _read_choice_options(raw_options: Any) -> list[dict[str, str]]:
-    """The options as sent, read into ``[{label, body}]`` order.
-
-    Two ways in. Objects — the shape this contract asks for — are read per
-    option, each carrying its own label; ``ask_user``'s key names for the same
-    two fields are read too, since a model working one turn sees both tools.
-    A list of plain strings is the older, flatter shape: labels are inferred
-    for the group by :func:`parse_options`, which is deliberately cautious
-    about what counts as a label (``"x - 1 = 0"`` is not option ``X``).
-    """
-    if raw_options is None:
-        return []
-
-    read = read_option_objects(raw_options)
-    if read is not None:
-        options, unreadable = read
-        if unreadable:
-            # Naming the entry matters: a model that cannot see which one was
-            # unusable rewrites the whole payload the same way and fails again.
-            raise ValueError(
-                "mastery_quiz.options entries must each be an option — "
-                "{'label': 'A', 'body': 'first answer'} or the string "
-                f"'A: first answer'; got {unreadable[0]!r}."
-            )
-        return labelled_options(options)
-
-    if not isinstance(raw_options, (list, tuple)):
-        raise ValueError("mastery_quiz.options must be an array of non-empty strings.")
-    if any(not option.strip() for option in raw_options):
-        raise ValueError("mastery_quiz.options must contain only non-empty strings.")
-    texts = [option.strip() for option in raw_options]
-    intended_labels = option_label_intent(texts)
-    if intended_labels is not None and set(intended_labels) != canonical_labels(
-        len(intended_labels)
-    ):
-        raise ValueError(
-            f"Choice option labels must run A, B, C… with one option each; got "
-            f"{intended_labels}. Retry mastery_quiz with one full body per label."
-        )
-    return [{"label": label, "body": body} for label, body in parse_options(texts).items()]
-
-
-# Kept for question-bank cards; no product caller today, tests only.
-def _normalize_quiz_contract(
-    raw_question_type: Any,
-    raw_options: Any,
-    expected_answer: str,
-) -> tuple[str, list[dict[str, str]], str]:
-    """Validate and canonicalise the persisted quiz shape.
-
-    A missing question type is inferred from the actual payload: options mean
-    ``choice`` and no options mean ``short``. Once a caller explicitly chooses
-    ``short`` or ``open``, options are rejected instead of being silently
-    discarded. Choice answers are stored as labels so the interactive card and
-    deterministic grader always compare the same representation.
-    """
-    options = _read_choice_options(raw_options)
-
-    supplied_type = str(raw_question_type or "").strip().lower()
-    if supplied_type and supplied_type not in _QUESTION_TYPES:
-        allowed = ", ".join(_QUESTION_TYPES)
-        raise ValueError(f"mastery_quiz.question_type must be one of: {allowed}.")
-
-    question_type = supplied_type or ("choice" if options else "short")
-    if question_type != "choice":
-        if options:
-            raise ValueError(
-                f"mastery_quiz.options cannot be used with question_type={question_type!r}; "
-                "omit options or use question_type='choice'."
-            )
-        return question_type, [], expected_answer
-
-    labels = [option["label"] for option in options]
-    if len(set(labels)) != len(labels) or set(labels) != canonical_labels(len(labels)):
-        raise ValueError(
-            f"Choice option labels must run A, B, C… with one option each; got "
-            f"{labels}. Retry mastery_quiz with one full body per label."
-        )
-
-    choice_options = {option["label"]: option["body"] for option in options}
-    duplicate = _duplicate_option_body(choice_options)
-    if duplicate:
-        raise ValueError(
-            f"Two or more choice options have the same answer ({duplicate!r}), so the "
-            "learner would be shown identical choices. Retry mastery_quiz with one "
-            "distinct body per option."
-        )
-    if not has_option_bodies(choice_options):
-        raise ValueError(
-            "Choice questions need full option bodies in mastery_quiz.options "
-            "(for example {'label': 'A', 'body': 'first answer'}), not only "
-            "the labels A/B/C/D — the card renders the label itself, so a bare "
-            "label leaves the learner with nothing to read."
-        )
-    normalized_bodies = {" ".join(body.split()).casefold() for body in choice_options.values()}
-    if len(normalized_bodies) != len(choice_options):
-        raise ValueError(
-            "Choice option bodies must be unique; retry mastery_quiz with "
-            "distinct answer text for every option."
-        )
-    resolved_expected = resolve_answer(expected_answer, choice_options)
-    if not resolved_expected:
-        raise ValueError(
-            "Choice expected_answer must be an option label such as A/B/C/D, "
-            "or uniquely match one full option body. Retry mastery_quiz with "
-            "the correct label."
-        )
-    return question_type, options, resolved_expected
-
-
-# Kept for question-bank cards; no product caller today, tests only.
-def _shuffle_choice_options(
-    options: list[dict[str, str]], expected: str, rng: random.Random
-) -> tuple[list[dict[str, str]], str]:
-    """Reorder choice options so the correct answer is not pinned to one label.
-
-    Models put the correct option first the overwhelming majority of the time,
-    and the registration order is exactly what the card renders — so an unmixed
-    session reads A = correct on quiz after quiz (HKUDS/DeepTutor#1691). The
-    shuffle runs after validation and echo stripping, so every contract
-    invariant still holds on the payload that gets persisted: bodies stay
-    unique, labels are re-issued positionally, and ``expected`` follows its
-    body to the new label — the interactive card and the deterministic grader
-    keep comparing the same representation.
-    """
-    if len(options) < 2:
-        return options, expected
-    expected_body = next(option["body"] for option in options if option["label"] == expected)
-    shuffled = list(options)
-    rng.shuffle(shuffled)
-    remapped = [
-        {"label": positional_label(index), "body": option["body"]}
-        for index, option in enumerate(shuffled)
-    ]
-    new_expected = next(option["label"] for option in remapped if option["body"] == expected_body)
-    return remapped, new_expected
 
 
 async def _resolve_pending_choice(
@@ -321,72 +135,6 @@ async def _resolve_pending_choice(
     when it resolves, else left as registered.
     """
     return await resolve_pending_choice(pending, turn_id)
-
-
-async def _sync_mastery_attempt_to_question_bank(
-    *,
-    path_id: str,
-    session_id: str,
-    turn_id: str,
-    pending: PendingQuestion,
-    user_answer: str,
-    is_correct: bool,
-    choice_options: dict[str, str] | None = None,
-    correct_answer: str | None = None,
-    material_title: str = "",
-    section_title: str = "",
-    attempt_count: int = 1,
-    hints_used: int = 0,
-    confidence: float | None = None,
-    response_time: float | None = None,
-    quality: float | None = None,
-    result: str = "",
-) -> None:
-    if not session_id:
-        return
-    from deeptutor.learning.assessment import (
-        AssessmentRecord,
-        RecordAssessmentError,
-        is_correct_to_result,
-        record_assessment,
-    )
-
-    record = AssessmentRecord(
-        session_id=session_id,
-        turn_id=turn_id,
-        question_id=pending.question_id,
-        question=pending.prompt,
-        question_type=_question_bank_type(pending.question_type),
-        options=choice_options or pending.choice_map,
-        correct_answer=correct_answer or pending.expected_answer,
-        explanation=pending.explanation,
-        difficulty=pending.difficulty,
-        user_answer=user_answer,
-        is_correct=is_correct,
-        result=result or is_correct_to_result(is_correct),
-        source="mastery_path",
-        assessment_type="quiz",
-        material_id=path_id,
-        material_title=material_title,
-        section_id=pending.knowledge_point_id,
-        section_title=section_title,
-        mastery_path_id=path_id,
-        knowledge_point_id=pending.knowledge_point_id,
-        attempt_count=attempt_count,
-        hints_used=hints_used,
-        confidence=confidence,
-        response_time=response_time,
-        quality=quality,
-    )
-    try:
-        await asyncio.wait_for(record_assessment(record), timeout=5.0)
-    except (RecordAssessmentError, Exception):
-        logger.warning(
-            "Failed to sync mastery question %s to question bank for session %s",
-            pending.question_id,
-            session_id,
-            exc_info=True,
-        )
 
 
 def _unreadable_choice_result(answer: str, options: dict[str, str]) -> ToolResult:
@@ -481,39 +229,6 @@ def _profile_status(
         },
         "intake_needed": profile.is_empty(),
     }
-
-
-def _review_scope_refusal(
-    kwargs: dict[str, Any],
-    progress: LearningProgress | None,
-    kp_id: str,
-) -> ToolResult | None:
-    """In review, refuse a knowledge point the learner has not mastered yet.
-
-    This is what separates reviewing from studying, now that a due date no
-    longer gates the mode. A due date is a reminder, not a permission — the
-    learner may always ask to go back over something — but *revision* means
-    re-testing what they have already proven. Letting it examine an untouched
-    objective would make it a study session wearing a review label, and the
-    frontier would advance in a sitting the learner opened to consolidate.
-    """
-    if enforced_mode(kwargs.get("_mastery_session_mode")) != REVIEW:
-        return None
-    if progress is None or not kp_id:
-        return None
-    kp, _module_id, _module_name = find_knowledge_point(progress, kp_id)
-    if kp is None or is_mastered(progress, kp):
-        return None
-    return ToolResult(
-        content=(
-            f"{kp.name!r} is not mastered yet, and this conversation is "
-            "reviewing. Review re-tests what the learner has already proven; "
-            "teaching something new is what 'study' is for. Either pick a "
-            "mastered knowledge point, or call mastery_mode with mode='study' "
-            "and say why you are switching."
-        ),
-        success=False,
-    )
 
 
 def _mode_instructions(mode: str) -> str:
@@ -1070,42 +785,7 @@ class MasteryGradeTool(BaseTool):
             )
         pending = interaction.question
         is_correct = interaction.result.get("is_correct")
-        # Upsert on every call, including an idempotent replay: if the first
-        # best-effort sync timed out, a safe retry repairs the auxiliary
-        # question bank without duplicating the mastery attempt.
         kp, _, _ = find_knowledge_point(progress, pending.knowledge_point_id)
-        evidence_items = getattr(progress, "learning_evidence", None) or ()
-        evidence = next(
-            (
-                item
-                for item in reversed(evidence_items)
-                if getattr(item, "knowledge_point_id", "") == pending.knowledge_point_id
-                and getattr(item, "question_id", "") == pending.question_id
-            ),
-            None,
-        )
-        await _sync_mastery_attempt_to_question_bank(
-            path_id=path_id,
-            session_id=interaction.session_id or _resolve_session_id(kwargs),
-            turn_id=interaction.turn_id or _resolve_turn_id(kwargs),
-            pending=pending,
-            # Replays must repair the auxiliary question bank with the
-            # committed answer, not whatever a later model round supplied.
-            user_answer=interaction.user_answer,
-            is_correct=is_correct,
-            choice_options=choice_options,
-            correct_answer=expected_answer,
-            material_title=progress.name,
-            section_title=kp.name if kp else "",
-            attempt_count=getattr(evidence, "attempt_count", 1) if evidence is not None else 1,
-            hints_used=getattr(evidence, "hints_used", 0) if evidence is not None else 0,
-            confidence=getattr(evidence, "confidence", None) if evidence is not None else None,
-            response_time=getattr(evidence, "response_time", None)
-            if evidence is not None
-            else None,
-            quality=getattr(evidence, "quality", None) if evidence is not None else None,
-            result=str(interaction.result.get("result") or ""),
-        )
         mastered = bool(kp and is_mastered(progress, kp))
         gate = gate_kind(kp) if kp else ""
         # What to do after the verdict. Every objective type is gated by θ from
@@ -1214,34 +894,6 @@ class MasteryGradeTool(BaseTool):
         for result in group_result["results"]:
             leaf = leaves[result["question_id"]]
             kp, _, _ = find_knowledge_point(progress, leaf.knowledge_point_id)
-            evidence = next(
-                (
-                    item
-                    for item in reversed(progress.learning_evidence)
-                    if item.question_id == leaf.question_id
-                ),
-                None,
-            )
-            # Repair auxiliary history on replays as well, using committed data.
-            if result["is_correct"] is not None:
-                await _sync_mastery_attempt_to_question_bank(
-                    path_id=path_id,
-                    session_id=interaction.session_id,
-                    turn_id=interaction.turn_id,
-                    pending=leaf,
-                    user_answer=interaction.answers[leaf.question_id],
-                    is_correct=result["is_correct"],
-                    choice_options=leaf.choice_map,
-                    correct_answer=leaf.expected_answer,
-                    material_title=progress.name,
-                    section_title=kp.name if kp else "",
-                    attempt_count=evidence.attempt_count if evidence else 1,
-                    hints_used=evidence.hints_used if evidence else 0,
-                    confidence=evidence.confidence if evidence else None,
-                    response_time=evidence.response_time if evidence else None,
-                    quality=evidence.quality if evidence else None,
-                    result=str(result.get("result") or ""),
-                )
             result.update(
                 {
                     "mastery": round(display_mastery(progress, kp), 3) if kp else 0,

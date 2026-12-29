@@ -417,49 +417,6 @@ def test_navigation_tools_learn_which_topic_the_turn_is_tutoring():
 
 
 @pytest.mark.asyncio
-async def test_mastery_sync_carries_provenance_to_question_bank(tmp_path, monkeypatch) -> None:
-    from deeptutor.capabilities.mastery.tools import (
-        _sync_mastery_attempt_to_question_bank,
-    )
-    import deeptutor.services.session as session_package
-    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-
-    store = SQLiteSessionStore(db_path=tmp_path / "sessions.db")
-    monkeypatch.setattr(session_package, "get_sqlite_session_store", lambda: store)
-    await store.create_session(session_id="session-1", title="Mastery")
-    pending = PendingQuestion(
-        question_id="stable-question",
-        knowledge_point_id="kp-1",
-        prompt="Which colour?",
-        question_type="choice",
-        expected_answer="B",
-        options=["A: red", "B: blue"],
-    )
-
-    await _sync_mastery_attempt_to_question_bank(
-        path_id="path-1",
-        session_id="session-1",
-        turn_id="turn-1",
-        pending=pending,
-        user_answer="A",
-        is_correct=False,
-        choice_options={"A": "red", "B": "blue"},
-        correct_answer="B",
-        material_title="Path A",
-        section_title="Primary colours",
-    )
-
-    entries = await store.list_notebook_entries(source="mastery_path")
-    assert entries["total"] == 1
-    entry = entries["items"][0]
-    assert entry["material_id"] == "path-1"
-    assert entry["material_title"] == "Path A"
-    assert entry["section_id"] == "kp-1"
-    assert entry["section_title"] == "Primary colours"
-    assert entry["resolved"] is False
-
-
-@pytest.mark.asyncio
 async def test_direct_capability_call_binds_the_conversation_without_a_lease(tmp_path, monkeypatch):
     """CLI/SDK calls enter the path as an explicit action; no path lease exists."""
     _use_store_root(monkeypatch, tmp_path)

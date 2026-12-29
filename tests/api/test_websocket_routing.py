@@ -8,7 +8,6 @@ from tests.api.route_introspection import iter_effective_websocket_routes
 def test_websocket_routes_share_one_canonical_namespace() -> None:
     expected_paths = {
         "/ws",
-        "/ws/questions/judge",
         "/ws/knowledge-bases/{kb_name}/progress",
         "/ws/mastery-paths",
     }

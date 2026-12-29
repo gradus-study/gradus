@@ -15,6 +15,15 @@ import random
 from typing import Any
 
 from deeptutor.capabilities.mastery import tools
+from deeptutor.capabilities.mastery.choices import (
+    canonical_labels,
+    has_option_bodies,
+    labelled_options,
+    option_label_intent,
+    parse_options,
+    read_option_objects,
+    resolve_answer,
+)
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.learning import semantic_assessment
 from deeptutor.learning.lesson_evidence import LessonUnavailable
@@ -28,6 +37,57 @@ from deeptutor.learning.service import MasteryInteractionError
 _QUESTION_IDS = count(1)
 
 
+def _normalize_difficulty(raw: Any) -> str:
+    value = str(raw or "").strip().lower()
+    return value if value in {"easy", "medium", "hard"} else ""
+
+
+def _normalize_quiz_contract(raw_type: Any, raw_options: Any, expected: str):
+    if raw_options is None:
+        options = []
+    else:
+        read = read_option_objects(raw_options)
+        if read is not None:
+            options, unreadable = read
+            if unreadable:
+                raise ValueError(f"must each be an option — got {unreadable[0]!r}")
+            options = labelled_options(options)
+        else:
+            if not isinstance(raw_options, (list, tuple)):
+                raise ValueError("must be an array")
+            if any(not isinstance(option, str) or not option.strip() for option in raw_options):
+                raise ValueError("non-empty strings")
+            texts = [option.strip() for option in raw_options]
+            intended = option_label_intent(texts)
+            if intended is not None and set(intended) != canonical_labels(len(intended)):
+                raise ValueError("must run A, B, C")
+            options = [{"label": label, "body": body} for label, body in parse_options(texts).items()]
+    qtype = str(raw_type or "").strip().lower() or ("choice" if options else "short")
+    if qtype != "choice":
+        if options:
+            raise ValueError("options cannot be used")
+        return qtype, [], expected
+    choice_options = {option["label"]: option["body"] for option in options}
+    if len({" ".join(body.split()).casefold() for body in choice_options.values()}) != len(choice_options):
+        raise ValueError("same answer")
+    if not has_option_bodies(choice_options):
+        raise ValueError("full option bodies")
+    resolved = resolve_answer(expected, choice_options)
+    if not resolved:
+        raise ValueError("must match an option")
+    return qtype, options, resolved
+
+
+def _shuffle_choice_options(options, expected, rng):
+    if len(options) < 2:
+        return options, expected
+    expected_body = next(option["body"] for option in options if option["label"] == expected)
+    rng.shuffle(options)
+    labels = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    remapped = [{"label": labels[index], "body": option["body"]} for index, option in enumerate(options)]
+    return remapped, next(option["label"] for option in remapped if option["body"] == expected_body)
+
+
 async def _build_leaf(kwargs: dict[str, Any], progress: Any, rng: random.Random):
     kp_id = str(kwargs.get("knowledge_point_id") or "").strip()
     question = str(kwargs.get("question") or "").strip()
@@ -35,16 +95,13 @@ async def _build_leaf(kwargs: dict[str, Any], progress: Any, rng: random.Random)
     if not kp_id or not question or not expected:
         return ToolResult(content="register_quiz needs a question and an answer.", success=False)
     try:
-        q_type, options, expected = tools._normalize_quiz_contract(
+        q_type, options, expected = _normalize_quiz_contract(
             kwargs.get("question_type"), kwargs.get("options"), expected
         )
     except ValueError as exc:
         return ToolResult(content=str(exc), success=False)
     if q_type == "choice":
-        options, expected = tools._shuffle_choice_options(options, expected, rng)
-    scope = tools._review_scope_refusal(kwargs, progress, kp_id)
-    if scope is not None:
-        return scope
+        options, expected = _shuffle_choice_options(options, expected, rng)
     kp, module_id, _ = find_knowledge_point(progress, kp_id)
     if kp is None:
         return ToolResult(content=f"Unknown objective {kp_id!r}.", success=False)
@@ -57,7 +114,7 @@ async def _build_leaf(kwargs: dict[str, Any], progress: Any, rng: random.Random)
         expected_answer=expected,
         options=options,
         explanation=str(kwargs.get("explanation") or "").strip()[:2000],
-        difficulty=tools._normalize_difficulty(kwargs.get("difficulty")),
+        difficulty=_normalize_difficulty(kwargs.get("difficulty")),
     )
 
 

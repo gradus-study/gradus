@@ -22,7 +22,7 @@ vi.mock('@/lib/auth', () => ({
 
 import LoginPage from '@/app/(auth)/login/page'
 
-const HREF = '/api/auth/oidc/login?next=%2Flearning%2Fpractice'
+const HREF = '/api/auth/oidc/login?next=%2Fchat'
 const leave = vi.fn()
 
 describe('Casdoor login UI', () => {
@@ -30,7 +30,7 @@ describe('Casdoor login UI', () => {
     vi.clearAllMocks()
     mocks.status.mockResolvedValue({ authenticated: false })
     mocks.config.mockResolvedValue({ account_backend: 'casdoor', oidc_enabled: true })
-    mocks.params = new URLSearchParams('next=/learning/practice')
+    mocks.params = new URLSearchParams('next=/chat')
     sessionStorage.clear()
     vi.stubGlobal('location', { ...window.location, hash: '', replace: leave, reload: vi.fn() })
   })
@@ -49,7 +49,7 @@ describe('Casdoor login UI', () => {
   it('returns a signed-in person to the page they asked for', async () => {
     mocks.status.mockResolvedValue({ authenticated: true })
     render(<LoginPage />)
-    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/learning/practice'))
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/chat'))
     expect(leave).not.toHaveBeenCalled()
   })
 

@@ -13,8 +13,6 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock("@/lib/notebook-api", () => ({ updateNotebookEntry: vi.fn() }));
-
 const clients = vi.hoisted(
   () =>
     [] as Array<{

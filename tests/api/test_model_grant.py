@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.api.routers import courses, mastery_path, quiz_judge
+from deeptutor.api.routers import courses, mastery_path
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from tests._support.auth import signed_session_token
@@ -18,7 +18,6 @@ from tests._knowledge_router_import import import_knowledge_router
 
 pytestmark = pytest.mark.real_llm_resolver
 PATHS = "/api/mastery-paths"
-JUDGE = {"question": "1+1?", "user_answer": "2", "language": "en"}
 INTERNAL = "http://models.internal/v1"
 MODULES = [
     {
@@ -97,13 +96,11 @@ def site(make_user, monkeypatch, mu_isolated_root):
         record()
         yield "Correct"
 
-    monkeypatch.setattr(quiz_judge, "llm_stream", stream)
     monkeypatch.setattr(topic_generation, "complete", complete)
     monkeypatch.setattr(outline_classifier, "complete", complete)
     monkeypatch.setattr(llm, "complete", complete)
 
     app = FastAPI()
-    app.include_router(quiz_judge.router, prefix="/ws")
     app.include_router(mastery_path.router, prefix=PATHS, dependencies=[Depends(require_auth)])
     app.include_router(courses.router, prefix="/api/courses", dependencies=[Depends(require_auth)])
     app.include_router(
@@ -128,35 +125,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
     clear_llm_config_cache()
 
 
-def _judge(client):
-    frames = []
-    with client.websocket_connect("/ws/questions/judge") as ws:
-        ws.send_json(JUDGE)
-        while not frames or frames[-1]["type"] not in {"done", "error"}:
-            frames.append(ws.receive_json())
-    return frames
-
-
 EXPECTED = [("bob", ["two"]), ("operator", ["one"])]
-
-
-def test_the_judge_needs_a_grant(site):
-    frames = _judge(site.clients["alice"])
-    assert [frame["type"] for frame in frames] == ["error"]
-    assert "administrator" in frames[0]["content"]
-    assert site.used == []
-
-
-@pytest.mark.parametrize(("name", "models"), EXPECTED)
-def test_the_judge_runs_on_the_granted_model(site, name, models):
-    assert _judge(site.clients[name])[-1] == {"type": "done"}
-    assert site.used == models
-
-
-def test_a_judge_failure_hides_the_model_address(site):
-    site.state.fail = True
-    last = _judge(site.clients["bob"])[-1]
-    assert last["type"] == "error" and "internal" not in last["content"]
 
 
 def _draft(client):

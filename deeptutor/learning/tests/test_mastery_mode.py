@@ -197,23 +197,6 @@ async def test_a_study_mode_conversation_cannot_replace_the_agreed_outline(path_
     assert status["mode"] == STUDY
 
 
-@pytest.mark.asyncio
-async def test_review_refuses_a_knowledge_point_that_is_not_mastered_yet(path_id):
-    """What separates reviewing from studying, now that a due date no longer
-    gates the mode: review re-tests proven work, it does not open new ground."""
-    await _build(path_id)
-    refused = await register_quiz(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=REVIEW,
-        knowledge_point_id=f"{path_id}_m0_kp0",
-        question="加噪调度是什么？",
-        expected_answer="A",
-        question_type="short",
-    )
-    assert refused.success is False
-    assert "study" in refused.content
-
-
 # ── switching ──────────────────────────────────────────────────────────────
 
 
