@@ -39,7 +39,7 @@
 
 `/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行全文检索；每次先取 AND 命中，再用 OR 命中补到该条 `recall_count`。资料权重在 BM25 截断前应用，范围和排除条件在召回后过滤。关键词列表和保留的定位段按 RRF 合并；可选学科补搜按各查询的 AND/OR 阶段归一分数后补足候选。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
 
-服务重现当前降级行为：向量阶段失败时返回关键词顺序和空匹配分，并跳过精排；单独精排失败也返回关键词顺序和空分。失败原因在 `degradations` 中说明。SQLite 与 FAISS 工作经有界线程池运行。
+降级策略如下：向量阶段失败（索引缺失、加载中、损坏、模型不匹配或向量服务不可用）时，按库记录向量降级并保留可用向量结果，仍对关键词（或已融合）候选执行精排；只有精排本身失败时才退回关键词顺序并返回空匹配分。失败原因在 `degradations` 中说明。精排按 50 条分批并发调用，并共用单次总超时预算（`LIBRARY_SEARCH_TIMEOUT`）。SQLite 与 FAISS 工作经有界线程池运行。
 
 检索模型的运维配置均从服务环境读取：`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_CONCURRENCY`、`LIBRARY_SEARCH_QUEUE_SIZE`、`LIBRARY_SEARCH_ATTEMPTS` 和 `LIBRARY_SEARCH_TIMEOUT`。前四项分别给出端点和模型标识；令牌值只在请求时从 `LIBRARY_SEARCH_API_KEY_ENV` 指定的环境变量读取，不写日志。未设置时默认变量名为 `LIBRARY_SEARCH_API_KEY`。重试次数、超时、并发和排队上限沿用原有默认值。BM25 运维配置是 `LIBRARY_SEARCH_BM25_B`、`LIBRARY_SEARCH_BM25_CACHE_INDEXES`、`LIBRARY_SEARCH_BM25_CACHE_TERMS` 和 `LIBRARY_SEARCH_BM25_CACHE_BYTES`；缓存预算的默认值沿用原实现。
 
@@ -66,7 +66,5 @@ python -m pytest -q --confcutdir=tests/library_search_service tests/library_sear
 python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py
 python library_search_service/export_contracts.py --check
 ```
-
-等价性测试读取 [`numpy_dense_top100.json`](../tests/library_search_service/fixtures/numpy_dense_top100.json)，不需要后端环境或子进程。相邻的生成脚本用迁出前后端的 `train_sq8`、`encode_sq8`、`NumpySQ8` 和两个固定种子生成合成编码、参数、编号、扫描顺序与预期结果。每个种子覆盖三批查询，包括随机查询、前 100 条边界上的部分同分和全同分；段号及顺序精确一致，分数容差 `rtol=1e-5`、`atol=1e-5`。原实现删除后继续保留该参考，不能用服务输出刷新它。
 
 容器从仓库根目录构建：`podman build -f library_search_service/Dockerfile -t gradus-lss:dev .`。
