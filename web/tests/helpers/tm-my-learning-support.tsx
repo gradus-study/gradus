@@ -21,8 +21,6 @@ export const api = {
   replace: vi.fn(),
   courseParam: "",
   createLearningSessionResponse: null as (() => Promise<Response> | Response) | null,
-  notebookEntries: { items: [] as unknown[], total: 0 },
-  practiceQuestion: null as unknown,
 };
 
 export const NOW = Date.UTC(2026, 10, 16, 12);
@@ -153,8 +151,6 @@ export function setupMyLearningTest(): void {
     topic("p_stats", [module("s1", "Probability", 1, 0, 2)]),
   ];
   api.view = null;
-  api.notebookEntries = { items: [], total: 0 };
-  api.practiceQuestion = null;
   api.createLearningSessionResponse = () =>
     jsonResponse({
       session: { id: "new-study", session_id: "new-study", title: "", created_at: 0, updated_at: 0 },
@@ -203,12 +199,6 @@ export function setupMyLearningTest(): void {
       const pathId = decodeURIComponent(topicMatch[1]);
       const found = api.topics.find((item) => item.path_id === pathId);
       return found ? jsonResponse(found) : jsonResponse({ detail: "not found" }, 404);
-    }
-    if (req.pathname === "/api/question-notebook/entries" && req.method === "GET") {
-      return jsonResponse(api.notebookEntries);
-    }
-    if (/^\/api\/question-notebook\/practice\/questions\/\d+$/.test(req.pathname) && req.method === "GET") {
-      return jsonResponse(api.practiceQuestion);
     }
     return undefined;
   }));

@@ -104,8 +104,6 @@ const LazySessionViewerPanel = forwardRef<
         composeOpenToken.current += 1;
         callPanel((panel) => panel.closeComposeTab());
       },
-      openQuizFollowupTab: (context) =>
-        callPanel((panel) => panel.openQuizFollowupTab(context)),
       openSideChatTab: (options) => callPanel((panel) => panel.openSideChatTab(options)),
       openSideChatThread: (thread) =>
         callPanel((panel) => panel.openSideChatThread(thread)),

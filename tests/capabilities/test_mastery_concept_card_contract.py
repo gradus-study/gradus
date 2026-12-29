@@ -36,10 +36,6 @@ async def test_grouped_concept_and_design_practice_is_gated_by_theta_not_a_quali
     service.save(progress)
     monkeypatch.setattr(tools, "_new_service", lambda: service)
 
-    async def sync(**kwargs):
-        pass
-
-    monkeypatch.setattr(tools, "_sync_mastery_attempt_to_question_bank", sync)
     from deeptutor.learning import semantic_assessment as semantic
 
     async def judge(_config, items):

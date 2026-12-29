@@ -757,17 +757,6 @@ class TestRuleWriterRequest:
         assert seen["response_format"] == {"type": "json_object"}
         assert seen["messages"] == messages and seen["temperature"] == 0.0
 
-    def test_dashscope_turns_thinking_off_with_enable_thinking_false(self):
-        from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
-        from deeptutor.services.provider_registry import find_by_name
-
-        spec = find_by_name("dashscope")
-        kwargs = build_openai_compatible_reasoning_kwargs(
-            spec=spec, binding="dashscope", model="deepseek-v4.1-flash", reasoning_effort="none"
-        )
-        assert kwargs == {"extra_body": {"enable_thinking": False}}
-
-
 class TestRegexSafety:
     def test_a_long_pattern_is_refused(self):
         with pytest.raises(RuleSpecError):
@@ -1190,32 +1179,6 @@ class TestEvaluation:
             )
         )
         assert report["summary"]["answers_matched"] == 5
-
-
-class TestAdminStatus:
-    def test_the_source_list_carries_the_index_summary(self, tmp_path, monkeypatch):
-        from deeptutor.api.routers import question_bank
-
-        store = _bank(tmp_path)
-        asyncio.run(
-            ExerciseIndexBuilder(
-                store=store, books=_books(), writer=ScriptedWriter(_submit())
-            ).build(_target())
-        )
-        monkeypatch.setattr(question_bank, "_store", lambda: store)
-        sources = {
-            row["source_id"]: row for row in asyncio.run(question_bank.list_sources())["sources"]
-        }
-        assert sources["src-1"]["exercise_index"] == {
-            "status": "ready",
-            "chapters": 2,
-            "problems": 5,
-            "answers_matched": 5,
-            "needs_review": [],
-            "error": "",
-            "updated_at": sources["src-1"]["exercise_index"]["updated_at"],
-        }
-        assert sources["src-2"]["exercise_index"] is None
 
 
 class TestPerSectionRestartAndPartialReview:

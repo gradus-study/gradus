@@ -45,11 +45,11 @@ it("pins same-origin absolute URLs and honors legacy workspace links", () => {
     .toBe("/chat?workspace=ws_b&dt_workspace=ws_b");
 });
 
-it("keeps bare task navigation in the current workspace", () => {
+it("keeps bare learning navigation in the current workspace", () => {
   window.history.replaceState(null, "", "/chat?dt_workspace=ws_a");
   const push = vi.fn();
-  navigateTask("/kanban", push);
-  expect(push).toHaveBeenCalledWith("/kanban?dt_workspace=ws_a");
+  navigateTask("/learning/books", push);
+  expect(push).toHaveBeenCalledWith("/learning/books?dt_workspace=ws_a");
 });
 
 it("moves between conversations without asking the router", () => {

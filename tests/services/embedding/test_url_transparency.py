@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Verify every embedding adapter posts to ``base_url`` VERBATIM.
 
 This guards the v1.3.0 contract: what the user types in the Settings UI is
@@ -13,9 +14,6 @@ import httpx
 import pytest
 
 from deeptutor.services.embedding.adapters.base import EmbeddingRequest
-from deeptutor.services.embedding.adapters.cohere import CohereEmbeddingAdapter
-from deeptutor.services.embedding.adapters.jina import JinaEmbeddingAdapter
-from deeptutor.services.embedding.adapters.ollama import OllamaEmbeddingAdapter
 from deeptutor.services.embedding.adapters.openai_compatible import (
     OpenAICompatibleEmbeddingAdapter,
 )
@@ -51,15 +49,6 @@ def _capture_url(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(httpx.AsyncClient, "__init__", fake_init)
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     return captured
-
-
-def test_public_embedding_providers_do_not_use_openai_sdk_autopath() -> None:
-    from deeptutor.services.config.provider_runtime import EMBEDDING_PROVIDERS
-
-    for name, spec in EMBEDDING_PROVIDERS.items():
-        if name == "custom_openai_sdk":
-            continue
-        assert spec.adapter != "openai_sdk", name
 
 
 @pytest.mark.asyncio
@@ -117,92 +106,3 @@ async def test_openai_compat_suppresses_no_key_placeholder_header(
     assert "Authorization" not in captured["headers"]
     assert "api-key" not in captured["headers"]
 
-
-@pytest.mark.asyncio
-async def test_jina_url_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured = _capture_url(monkeypatch)
-
-    # Jina parses `data["data"]` items; our fake response above includes that
-    # shape so the adapter doesn't crash on parsing.
-    adapter = JinaEmbeddingAdapter(
-        {
-            "api_key": "sk-test",
-            "base_url": CUSTOM_URL,
-            "model": "jina-embeddings-v3",
-            "dimensions": 0,
-            "send_dimensions": False,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="jina-embeddings-v3"))
-    assert captured["url"] == CUSTOM_URL
-
-
-@pytest.mark.asyncio
-async def test_ollama_url_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured = _capture_url(monkeypatch)
-    adapter = OllamaEmbeddingAdapter(
-        {
-            "api_key": "",
-            "base_url": CUSTOM_URL,
-            "model": "nomic-embed-text",
-            "dimensions": 0,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="nomic-embed-text"))
-    assert captured["url"] == CUSTOM_URL
-
-
-@pytest.mark.asyncio
-async def test_cohere_url_verbatim(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured = _capture_url(monkeypatch)
-
-    # Cohere v2 response: `embeddings.float` is the actual array of vectors.
-    async def fake_post(self: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
-        captured["url"] = url
-        request = httpx.Request("POST", url)
-        return httpx.Response(
-            status_code=200,
-            json={
-                "embeddings": {"float": [[0.1, 0.2, 0.3]]},
-                "model": "embed-v4.0",
-            },
-            request=request,
-        )
-
-    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
-    adapter = CohereEmbeddingAdapter(
-        {
-            "api_key": "co-test",
-            "base_url": CUSTOM_URL,
-            "model": "embed-v4.0",
-            "api_version": "v2",
-            "dimensions": 1024,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="embed-v4.0"))
-    assert captured["url"] == CUSTOM_URL
-
-
-@pytest.mark.asyncio
-async def test_openai_compat_appends_only_azure_query_string(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`?api-version=...` is a query param, not a path component, so it
-    is still appended even under the URL-transparency rule."""
-    captured = _capture_url(monkeypatch)
-    adapter = OpenAICompatibleEmbeddingAdapter(
-        {
-            "api_key": "az-test",
-            "base_url": CUSTOM_URL,
-            "model": "text-embedding-3-large",
-            "api_version": "2024-02-01",
-            "dimensions": 0,
-            "send_dimensions": False,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hi"], model="text-embedding-3-large"))
-    assert captured["url"] == f"{CUSTOM_URL}?api-version=2024-02-01"

@@ -61,7 +61,7 @@ NO_FILES = {"read_sent_file"}
 @pytest.fixture(autouse=True)
 def _model(monkeypatch):
     config = SimpleNamespace(
-        binding="openai",
+        binding="custom",
         model="gpt-test",
         api_key="k",
         base_url="u",
@@ -154,7 +154,7 @@ async def test_unknown_permission_leaves_web_search_out(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name", ["exec", "mastery_build", "rag", "read_skill", "cron", "workspace_export"]
+    "name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"]
 )
 @pytest.mark.asyncio
 async def test_a_tool_off_the_list_does_not_run_when_the_model_names_it(monkeypatch, name):

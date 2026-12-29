@@ -39,7 +39,7 @@ async def test_complete_shim_forwards_to_factory(monkeypatch: MonkeyPatch) -> No
 
     monkeypatch.setattr(factory, "complete", fake_complete)
     with pytest.warns(DeprecationWarning):
-        result = await cloud_provider.complete("hello", model="gpt-test", binding="openai")
+        result = await cloud_provider.complete("hello", model="gpt-test", binding="custom")
 
     assert result == "ok"
-    assert captured == {"prompt": "hello", "model": "gpt-test", "binding": "openai"}
+    assert captured == {"prompt": "hello", "model": "gpt-test", "binding": "custom"}

@@ -404,7 +404,7 @@ async def test_context_preparation_usage_is_included_in_durable_turn_total(
 
     # A small window, so the stored conversation has to be summarized first.
     model = {"id": "small", "model": "test-model", "context_window": 1000}
-    profile = {"id": "p", "binding": "openai", "api_key": "synthetic-key", "models": [model]}
+    profile = {"id": "p", "binding": "custom", "api_key": "synthetic-key", "models": [model]}
     active = {"active_profile_id": "p", "active_model_id": "small"}
     casdoor_models({"services": {"llm": {**active, "profiles": [profile]}}})
     monkeypatch.setattr("deeptutor.agents.base_agent.llm_stream", summary_model)

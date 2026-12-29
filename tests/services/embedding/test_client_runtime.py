@@ -109,7 +109,7 @@ def embedding_http(monkeypatch):
 async def test_embedding_client_batches_requests(embedding_http) -> None:
     requests, set_response, answer = embedding_http
     set_response(answer)
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
     vectors = await client.embed(["a", "b", "c"])
     assert vectors == [_vector("a"), _vector("b"), _vector("c")]
     assert [json.loads(request.content)["input"] for request in requests] == [["a", "b"], ["c"]]
@@ -158,7 +158,7 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", 0.0)
     _ConcurrentAdapter.in_flight = 0
     _ConcurrentAdapter.max_in_flight = 0
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     heartbeat = asyncio.Event()
 
@@ -208,7 +208,7 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch):
     )
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", None)
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", 0.0)
-    config = _build_config("openai")
+    config = _build_config("custom")
     config.batch_delay = 0.02
     first_client = EmbeddingClient(config)
     second_client = EmbeddingClient(config)
@@ -232,7 +232,7 @@ async def test_cancelled_spacing_wait_releases_cross_thread_lock(monkeypatch):
 
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", threading.Lock())
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", monotonic())  # noqa: TID251 -- The client's function-local monotonic import has no replaceable module clock.
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
     client.config.batch_delay = 60
     waiting = asyncio.create_task(client._wait_for_request_slot())
     await asyncio.sleep(0)
@@ -244,34 +244,6 @@ async def test_cancelled_spacing_wait_releases_cross_thread_lock(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_embedding_client_sends_jina_task_for_every_batch(embedding_http) -> None:
-    requests, set_response, answer = embedding_http
-    set_response(answer)
-    config = _build_config("jina", model="jina-embeddings-v3")
-    config.batch_size = 2
-    config.dim = 0
-    client = EmbeddingClient(config)
-
-    vectors = await client.embed(["a", "b", "c"], input_type="search_query")
-
-    assert len(vectors) == 3
-    assert [json.loads(request.content) for request in requests] == [
-        {
-            "input": ["a", "b"],
-            "model": "jina-embeddings-v3",
-            "task": "retrieval.query",
-            "normalized": True,
-        },
-        {
-            "input": ["c"],
-            "model": "jina-embeddings-v3",
-            "task": "retrieval.query",
-            "normalized": True,
-        },
-    ]
-
-
-@pytest.mark.asyncio
 async def test_embedding_client_withholds_input_type_from_opted_out_adapters(
     embedding_http,
 ) -> None:
@@ -279,7 +251,7 @@ async def test_embedding_client_withholds_input_type_from_opted_out_adapters(
     it returns, which would invalidate every index already built with it."""
     requests, set_response, answer = embedding_http
     set_response(answer)
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     await client.embed(["a"], input_type="search_document")
 
@@ -296,7 +268,7 @@ async def test_embedding_client_rejects_null_vector_values(embedding_http) -> No
     set_response(
         lambda _request: httpx.Response(200, json={"data": [{"embedding": [0.1, None, 0.3]}]})
     )
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     with pytest.raises(ValueError, match="dimension 1 is null"):
         await client.embed(["bad"])
@@ -306,7 +278,7 @@ async def test_embedding_client_rejects_null_vector_values(embedding_http) -> No
 async def test_embedding_client_rejects_dropped_vectors(embedding_http) -> None:
     _, set_response, _ = embedding_http
     set_response(lambda _request: httpx.Response(200, json={"data": [{"embedding": [0.1, 0.2]}]}))
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     with pytest.raises(ValueError, match="expected 2, got 1"):
         await client.embed(["a", "b"])
@@ -321,72 +293,16 @@ async def test_embedding_client_rejects_inconsistent_batch_dimensions(embedding_
             json={"data": [{"embedding": [0.1, 0.2]}, {"embedding": [0.3]}]},
         )
     )
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     with pytest.raises(ValueError, match="inconsistent vector dimensions"):
         await client.embed(["a", "b"])
 
 
-def test_resolve_adapter_class_supports_canonical_providers() -> None:
-    assert _resolve_adapter_class("openai").__name__ == "OpenAICompatibleEmbeddingAdapter"
+def test_resolve_adapter_class_supports_custom_provider() -> None:
     assert _resolve_adapter_class("custom").__name__ == "OpenAICompatibleEmbeddingAdapter"
-    assert _resolve_adapter_class("azure_openai").__name__ == "OpenAICompatibleEmbeddingAdapter"
-    assert _resolve_adapter_class("cohere").__name__ == "CohereEmbeddingAdapter"
-    assert _resolve_adapter_class("jina").__name__ == "JinaEmbeddingAdapter"
-    assert _resolve_adapter_class("ollama").__name__ == "OllamaEmbeddingAdapter"
-    assert _resolve_adapter_class("vllm").__name__ == "OpenAICompatibleEmbeddingAdapter"
-    assert _resolve_adapter_class("openrouter").__name__ == "OpenAICompatibleEmbeddingAdapter"
-    assert _resolve_adapter_class("gemini").__name__ == "GeminiEmbeddingAdapter"
-
-
-def test_resolve_adapter_class_rejects_unknown_provider() -> None:
     with pytest.raises(ValueError, match="Unknown embedding binding"):
-        _resolve_adapter_class("huggingface")
-
-
-def test_embedding_client_rejects_ollama_root_endpoint() -> None:
-    cfg = EmbeddingConfig(
-        model="nomic-embed-text",
-        api_key="sk-no-key-required",
-        base_url="http://localhost:11434",
-        effective_url="http://localhost:11434",
-        binding="ollama",
-        provider_name="ollama",
-        provider_mode="local",
-    )
-
-    with pytest.raises(ValueError, match="/api/embed"):
-        EmbeddingClient(cfg)
-
-
-def test_embedding_client_rejects_openrouter_base_endpoint() -> None:
-    cfg = EmbeddingConfig(
-        model="qwen/qwen3-embedding-8b",
-        api_key="sk-or-test",
-        base_url="https://openrouter.ai/api/v1",
-        effective_url="https://openrouter.ai/api/v1",
-        binding="openrouter",
-        provider_name="openrouter",
-        provider_mode="standard",
-    )
-
-    with pytest.raises(ValueError, match="/embeddings"):
-        EmbeddingClient(cfg)
-
-
-def test_embedding_client_redacts_endpoint_query_credentials_in_validation_error() -> None:
-    cfg = _build_config(
-        "gemini",
-        model="gemini-embedding-2",
-        base_url="https://proxy.example.com/not-embedding?key=secret",
-    )
-
-    with pytest.raises(ValueError) as caught:
-        EmbeddingClient(cfg)
-
-    rendered = str(caught.value)
-    assert "secret" not in rendered
-    assert "%5BREDACTED%5D" in rendered
+        _resolve_adapter_class("openai")
 
 
 @pytest.mark.asyncio
@@ -399,7 +315,7 @@ async def test_embedding_client_rejects_a_batch_of_another_dimension(embedding_h
         return httpx.Response(200, json={"data": [{"embedding": [0.1] * size} for _ in items]})
 
     set_response(respond)
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     with pytest.raises(ValueError, match="across batches"):
         await client.embed(["a", "b", "c"])
@@ -417,7 +333,7 @@ def test_get_embedding_client_refreshes_when_the_saved_model_changes() -> None:
             "profiles": [
                 {
                     "id": "embedding",
-                    "binding": "openai",
+                    "binding": "custom",
                     "base_url": "https://embedding.example/v1/embeddings",
                     "api_key": "synthetic-embedding-key",
                     "models": [{"id": "model", "model": model, "dimension": 8}],
@@ -449,11 +365,11 @@ def test_embedding_client_propagates_send_dimensions_to_adapter(
     requests, set_response, answer = embedding_http
     set_response(answer)
     # Left to itself, the adapter sends no dimension for a model it does not know.
-    unknown = _build_config("openai", model="custom-embedding", send_dimensions=flag)
+    unknown = _build_config("custom", model="custom-embedding", send_dimensions=flag)
     asyncio.run(EmbeddingClient(unknown).embed(["a"]))
     assert json.loads(requests[0].content).get("dimensions") == (8 if flag else None)
 
-    known = _build_config("openai", send_dimensions=flag)
+    known = _build_config("custom", send_dimensions=flag)
     asyncio.run(EmbeddingClient(known).embed(["a"]))
     assert json.loads(requests[1].content).get("dimensions") == (None if flag is False else 8)
 
@@ -470,29 +386,20 @@ def test_every_registered_provider_has_adapter() -> None:
 def test_embedding_client_multimodal_detection_uses_model_level_metadata() -> None:
     text_model = EmbeddingClient(
         _build_config(
-            "siliconflow",
+            "custom",
             model="Qwen/Qwen3-Embedding-8B",
             base_url="https://api.siliconflow.cn/v1/embeddings",
         )
     )
     vision_model = EmbeddingClient(
         _build_config(
-            "siliconflow",
+            "custom",
             model="Qwen/Qwen3-VL-Embedding-8B",
             base_url="https://api.siliconflow.cn/v1/embeddings",
         )
     )
-    cohere_v3 = EmbeddingClient(
-        _build_config(
-            "cohere",
-            model="embed-multilingual-v3.0",
-            base_url="https://api.cohere.com/v2/embed",
-        )
-    )
-
     assert text_model.supports_multimodal_contents() is False
     assert vision_model.supports_multimodal_contents() is True
-    assert cohere_v3.supports_multimodal_contents() is False
 
 
 @pytest.mark.asyncio
@@ -505,7 +412,7 @@ async def test_embed_progress_callback_failure_logged_and_not_fatal(caplog, embe
 
     requests, set_response, answer = embedding_http
     set_response(answer)
-    client = EmbeddingClient(_build_config("openai"))
+    client = EmbeddingClient(_build_config("custom"))
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
         vectors = await client.embed(["a", "b", "c"], progress_callback=_broken_callback)
@@ -545,7 +452,7 @@ def test_embedding_spacing_shared_across_thread_event_loops(monkeypatch):
     )
     monkeypatch.setattr(EmbeddingClient, "_spacing_lock", None)
     monkeypatch.setattr(EmbeddingClient, "_last_request_monotonic", 0.0)
-    config = _build_config("openai")
+    config = _build_config("custom")
     config.batch_delay = 0.02
     clients = [EmbeddingClient(config), EmbeddingClient(config)]
     with ThreadPoolExecutor(max_workers=2) as executor:

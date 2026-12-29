@@ -101,19 +101,6 @@ assert registry.get("knowledge_frontier") is None
     "questions": """
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 registry = ToolRegistry(); registry.load_builtins()
-assert registry.get("question_bank") is not None
-""",
-    "calendar": """
-from datetime import datetime, timezone, timedelta
-from deeptutor.services.calendar import layers
-from deeptutor.services.cron import service
-from types import SimpleNamespace
-service.get_cron_service = lambda: SimpleNamespace(list_jobs=lambda owner: [])
-layers.owner_key = lambda: "fixture"
-start = datetime.now(timezone.utc)
-result = layers.read_layers("", start, start + timedelta(days=7), "UTC")
-assert not result.automations
-assert not result.reviews
 """,
     "server": """
 from fastapi.testclient import TestClient

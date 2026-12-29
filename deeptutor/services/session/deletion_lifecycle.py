@@ -62,6 +62,12 @@ class SessionDeletionLifecycle:
             module="mastery",
         )
         self._subscribe("attachments", self._attachments, self._attachment_references)
+        self._subscribe(
+            "loaded-tools",
+            self._loaded_tools,
+            self._no_references,
+            operations=("delete", "sidebar", "purge"),
+        )
         evidence = None
 
         def evidence_consumer():
@@ -78,12 +84,6 @@ class SessionDeletionLifecycle:
             lambda event: evidence_consumer()(event),
             lambda after, limit: evidence_consumer().references(after, limit),
             module="knowledge",
-        )
-        self._subscribe(
-            "task-board",
-            self._tasks,
-            self._task_references,
-            operations=("delete", "sidebar", "purge"),
         )
 
     def _scoped(self, callback: Callable[..., _Result]) -> Callable[..., _Result]:
@@ -157,22 +157,15 @@ class SessionDeletionLifecycle:
 
         return get_attachment_store().session_references(after=after, limit=limit)
 
-    def _tasks(self, event: SessionDeleted) -> None:
+    def _loaded_tools(self, event: SessionDeleted) -> None:
         from deeptutor.services.mcp import delete_loaded_tools
-        from deeptutor.services.task_board import get_task_board_store
 
-        get_task_board_store(migrate_legacy=False).remove_session(
-            event.workspace_id, event.session_id
-        )
         delete_loaded_tools(event.session_id)
 
-    def _task_references(self, after: str, limit: int) -> tuple[str, ...]:
-        from deeptutor.services.task_board import get_task_board_store
-
-        return get_task_board_store(migrate_legacy=False).session_references(
-            self.scope.workspace_id, after=after, limit=limit
-        )
-
+    @staticmethod
+    def _no_references(after: str, limit: int) -> tuple[str, ...]:
+        # A conversation's loaded tools are one small file named after it; nothing to reconcile.
+        return ()
 
 def compose_session_deletions(store: Any) -> SessionDeletionLifecycle:
     """Attach consumers once; backend construction alone does not open academic stores."""

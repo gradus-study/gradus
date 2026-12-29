@@ -23,7 +23,7 @@ def turn_record(text="tool evidence"):
         "tools": [
             {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}
         ],
-        "route": {"provider": "openai", "model": "gpt-test"},
+        "route": {"provider": "custom", "model": "gpt-test"},
         "messages": [
             {"role": "user", "content": "Question with prepared seed"},
             {
@@ -137,7 +137,7 @@ def test_model_switch_keeps_tool_evidence_but_drops_provider_private_state():
     }
     source = rows(record)
     same = replay_history(source, route=record["route"])
-    switched = replay_history(source, route={"provider": "anthropic", "model": "claude-test"})
+    switched = replay_history(source, route={"provider": "custom", "model": "claude-test"})
     assert same[1]["reasoning_content"] == "private plan"
     assert "reasoning_content" not in switched[1]
     assert "_provider_response_state" not in switched[1]
@@ -287,7 +287,7 @@ async def test_budget_uses_the_replayed_route_and_preserves_stored_signed_state(
 
     switched = await builder.build(
         session_id="s",
-        llm_config=SimpleNamespace(binding="openai", model="other-model", context_window=16000),
+        llm_config=SimpleNamespace(binding="custom", model="other-model", context_window=16000),
     )
 
     builder._summarize.assert_not_awaited()
@@ -297,7 +297,7 @@ async def test_budget_uses_the_replayed_route_and_preserves_stored_signed_state(
 
     await builder.build(
         session_id="s",
-        llm_config=SimpleNamespace(binding="openai", model="gpt-test", context_window=16000),
+        llm_config=SimpleNamespace(binding="custom", model="gpt-test", context_window=16000),
     )
     builder._summarize.assert_not_awaited()
     assert records == before

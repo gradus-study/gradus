@@ -8,6 +8,7 @@ import stat
 import pytest
 
 from deeptutor.services.config.model_catalog import ModelCatalogService
+from deeptutor.services.config.provider_links import resolve_profile_provider
 from deeptutor.services.path_service import PathService
 from scripts.migrate.settings_catalog_and_tools import main
 
@@ -116,6 +117,192 @@ def test_apply_migrates_admin_and_each_personal_catalog(tmp_path, capsys):
         assert backup.read_bytes() == original
         catalog = ModelCatalogService(path=path).read_metadata()
         assert set(catalog["services"]) == {"llm"}
+
+
+def test_apply_preserves_openai_auto_and_converts_anthropic(tmp_path):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {
+            "services": {
+                "llm": {
+                    "profiles": [
+                        {
+                            "id": "openai-profile",
+                            "binding": "openai",
+                            "wire_api": "auto",
+                            "models": [{"id": "m", "model": "fixture"}],
+                        },
+                        {
+                            "id": "anthropic-profile",
+                            "binding": "anthropic",
+                            "models": [{"id": "a", "model": "fixture"}],
+                        },
+                    ]
+                }
+            }
+        },
+    )
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 0
+    loaded = ModelCatalogService(path=path).load()["services"]["llm"]["profiles"]
+    openai, anthropic = loaded
+    assert (openai["binding"], openai["base_url"], openai["wire_api"]) == (
+        "custom",
+        "https://api.openai.com/v1",
+        "auto",
+    )
+    assert anthropic["binding"] == "custom"
+    assert anthropic["api_format"] == "anthropic"
+    assert anthropic["base_url"] == "https://api.anthropic.com/v1"
+    resolved = resolve_profile_provider(
+        {"services": {"llm": {"profiles": [openai]}}}, "llm", openai
+    )
+    assert (resolved["base_url"], resolved["api_format"]) == (
+        "https://api.openai.com/v1",
+        "auto",
+    )
+
+
+def test_apply_converts_model_and_connection_override_bindings(tmp_path):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {
+            "connections": [
+                {
+                    "id": "conn",
+                    "source_service": "llm",
+                    "service_overrides": {"embedding": {"enabled": True, "binding": "openai"}},
+                }
+            ],
+            "services": {
+                "llm": {
+                    "profiles": [
+                        {
+                            "id": "profile",
+                            "binding": "custom",
+                            "base_url": "https://gateway.example/v1",
+                            "models": [{"id": "model", "model": "fixture", "binding": "mistral"}],
+                        }
+                    ]
+                },
+                "embedding": {"profiles": [{"id": "embed", "connection_id": "conn"}]},
+            },
+        },
+    )
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 0
+    catalog = ModelCatalogService(path=path).load()
+    profile = catalog["services"]["llm"]["profiles"][0]
+    assert profile["models"][0]["binding"] == "custom"
+    assert "base_url" not in profile["models"][0]
+    assert resolve_profile_provider(catalog, "llm", profile, profile["models"][0])["base_url"] == (
+        "https://gateway.example/v1"
+    )
+    override = catalog["connections"][0]["service_overrides"]["embedding"]
+    assert (override["binding"], override["base_url"]) == (
+        "custom",
+        "https://api.openai.com/v1/embeddings",
+    )
+
+
+def test_override_binding_keeps_the_stored_connection_endpoint(tmp_path):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {
+            "connections": [
+                {
+                    "id": "conn",
+                    "base_url": "https://gateway.example/v1",
+                    "service_overrides": {"llm": {"enabled": True, "binding": "openai"}},
+                }
+            ],
+            "services": {"llm": {"profiles": [{"id": "linked", "connection_id": "conn"}]}},
+        },
+    )
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 0
+    catalog = ModelCatalogService(path=path).load()
+    override = catalog["connections"][0]["service_overrides"]["llm"]
+    assert override["binding"] == "custom"
+    assert "base_url" not in override
+    assert catalog["services"]["llm"]["profiles"][0]["base_url"] == "https://gateway.example/v1"
+
+
+def test_model_binding_without_a_profile_endpoint_is_refused(tmp_path, capsys):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {
+            "services": {
+                "llm": {
+                    "profiles": [
+                        {
+                            "id": "bare",
+                            "binding": "custom",
+                            "models": [{"id": "m", "model": "fixture", "binding": "mistral"}],
+                        }
+                    ]
+                }
+            }
+        },
+    )
+    original = path.read_bytes()
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 1
+    error = capsys.readouterr().err
+    assert str(path) in error and "'bare'" in error and "'m'" in error
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(("service", "binding"), [("llm", "azure_openai"), ("embedding", "ollama")])
+def test_unsupported_bindings_abort_all_writes_with_location(tmp_path, capsys, service, binding):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {
+            "services": {
+                "llm": {"profiles": [{"id": "keep-me", "binding": "openai"}]},
+                "embedding": {"profiles": []},
+            }
+        },
+    )
+    payload = json.loads(path.read_text())
+    payload["services"][service]["profiles"].append({"id": "reject-me", "binding": binding})
+    path.write_text(json.dumps(payload))
+    original = path.read_bytes()
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 1
+    error = capsys.readouterr().err
+    assert str(path) in error and "reject-me" in error
+    assert path.read_bytes() == original
+    assert not list(tmp_path.rglob("*.bak"))
+
+
+def test_vendor_without_a_default_endpoint_is_refused_when_none_is_stored(tmp_path, capsys):
+    # vllm had no default endpoint, so custom would have nothing to call.
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {"services": {"llm": {"profiles": [{"id": "local", "binding": "vllm", "models": []}]}}},
+    )
+    original = path.read_bytes()
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 1
+    error = capsys.readouterr().err
+    assert str(path) in error and "'local'" in error and "no endpoint" in error
+    assert path.read_bytes() == original
+
+
+def test_unknown_profile_binding_fails_with_file_and_profile_id(tmp_path, capsys):
+    path = _write(
+        tmp_path,
+        "model_catalog",
+        {"services": {"llm": {"profiles": [{"id": "needs-review", "binding": "mystery"}]}}},
+    )
+    original = path.read_bytes()
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 1
+    error = capsys.readouterr().err
+    assert str(path) in error
+    assert "needs-review" in error
+    assert path.read_bytes() == original
+    assert not list(tmp_path.rglob("*.bak"))
 
 
 @pytest.mark.parametrize("value", [None, "reason", {"reason": True}])

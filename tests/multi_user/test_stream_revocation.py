@@ -261,35 +261,6 @@ async def test_casdoor_dependency_failure_closes_lease(account, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("endpoint", ["calendar", "task_board"])
-async def test_real_sse_entries_close_on_logout(account, monkeypatch, endpoint):
-    from deeptutor.api.routers import calendar, task_board
-    from deeptutor.services.task_board import TaskBoard
-
-    store = SimpleNamespace(revision=lambda: 0, read=lambda: TaskBoard(cards=[]))
-    module = calendar if endpoint == "calendar" else task_board
-    monkeypatch.setattr(module, "get_" + endpoint + "_store", lambda: store)
-    app = FastAPI()
-    app.add_middleware(StreamGuardMiddleware)
-    app.include_router(
-        module.router, prefix="/api/" + endpoint, dependencies=[Depends(routes.require_auth)]
-    )
-    token = auth.issue_session(account.id)
-    connection = Connection(
-        app,
-        token,
-        kind="http",
-        path="/api/" + endpoint + ("/stream" if endpoint == "calendar" else "/events"),
-    )
-    assert (await connection.next())["status"] == 200
-    assert b"data:" in (await connection.next())["body"]
-    sessions.revoke_session(token)
-    assert (await connection.next())["more_body"] is False
-    await connection.finish()
-    assert not streams.registry._leases
-
-
-@pytest.mark.asyncio
 async def test_normal_ws_disconnect_unregisters(account):
     from starlette.websockets import WebSocketDisconnect
 
@@ -369,7 +340,7 @@ def test_every_ws_entry_uses_shared_auth_and_guard():
         for line in (root / "deeptutor/api/router_index.jsonl").read_text().splitlines()
     ]
     websocket_rows = [row for row in rows if row.get("kind") == "websocket"]
-    assert len(websocket_rows) == 4
+    assert len(websocket_rows) == 3
     for row in websocket_rows:
         source = root / (row["router"].split(":")[0].replace(".", "/") + ".py")
         assert "await ws_require_auth(" in source.read_text()

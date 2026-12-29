@@ -27,7 +27,6 @@ import { ObjectiveDetail } from "./ObjectiveDetail";
 function statusLabel(point: MapKnowledgePoint, t: Translate) {
   let teaching: string;
   switch (point.teaching_state) {
-    case "migration_pending": teaching = t("Not ready"); break;
     case "in_progress": teaching = t("Teaching in progress"); break;
     case "taught": teaching = t("Taught"); break;
     case "taught_qa": teaching = t("Taught through Q&A"); break;

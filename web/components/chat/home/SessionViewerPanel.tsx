@@ -1,7 +1,6 @@
 "use client";
 // Modified by the Gradus project, 2026.
 
-import TaskPanelSection from "@/components/tasks/TaskPanelSection";
 
 import { browserStorage } from "@/shared/storage";
 
@@ -47,7 +46,6 @@ import {
   ExternalLink,
   Globe,
   Loader2,
-  MessageSquarePlus,
   MessagesSquare,
   NotebookPen,
   Paperclip,
@@ -211,12 +209,6 @@ type ViewerTab =
    *  composer (``main``) or a composer inside one of the panel's own tabs. */
   | { kind: "compose"; id: string; label: string; owner: string }
   | {
-      kind: "quiz-followup";
-      id: string;
-      label: string;
-      context: QuizFollowupTabContext;
-    }
-  | {
       kind: "side-chat";
       id: string;
       label: string;
@@ -254,8 +246,6 @@ export interface SessionViewerPanelHandle {
   openComposeTab(owner?: string): void;
   /** Closes the writing tab; the composer takes the draft back. */
   closeComposeTab(): void;
-  /** Opens (or focuses) the follow-up chat tab for a quiz question. */
-  openQuizFollowupTab(context: QuizFollowupTabContext): void;
   /**
    * Opens a side chat about this conversation — with Dito unless another
    * responder is named. A ``quote`` lands in its composer as an attachment:
@@ -329,8 +319,6 @@ export interface SessionViewerPanelProps {
   leadSection?: ReactNode;
   /** The width before the learner first drags the panel (Gradus: 440). */
   defaultWidth?: number;
-  taskDraftIds?: string[];
-  onTaskDraftChange?: (ids: string[]) => void;
   /** The conversation's skills and connectors, for side chats to narrow to. */
   resourceCatalog?: ComposerResourceCatalog;
   /** Connected agents a side chat can be handed to. */
@@ -363,10 +351,6 @@ const composeTabId = "compose";
 /** One launcher tab at a time — a second "+" focuses it instead of piling
  *  up blank tabs. */
 const newTabId = "new-tab";
-
-function quizFollowupTabIdFor(questionKey: string): string {
-  return `quiz-followup:${questionKey}`;
-}
 
 function sideChatTabIdFor(questionKey: string): string {
   return `side-chat:${questionKey}`;
@@ -414,8 +398,6 @@ function tabIcon(tab: ViewerTab): LucideIcon {
       return PenLine;
     case "side-chat":
       return RESPONDER_ICONS[tab.context.sideChat?.responder.kind ?? "dito"];
-    case "quiz-followup":
-      return MessageSquarePlus;
     case "geogebra":
       return Compass;
     case "subagent":
@@ -481,8 +463,6 @@ function SessionViewerPanelInner(
     configSection,
     leadSection,
     defaultWidth = VIEWER_WIDTH_DEFAULT,
-    taskDraftIds,
-    onTaskDraftChange,
     resourceCatalog,
     agents = NO_AGENTS,
     onComposeTabStateChange,
@@ -802,40 +782,6 @@ function SessionViewerPanelInner(
     onAutoOpen();
   }, [activeTabId, onAutoOpen, t]);
 
-  const openQuizFollowupTab = useCallback(
-    (context: QuizFollowupTabContext) => {
-      setTabs((prev) => {
-        const id = quizFollowupTabIdFor(context.questionKey);
-        const existingIdx = prev.findIndex((tab) => tab.id === id);
-        // When the tab already exists, refresh its pinned context (answer
-        // text, judgment, etc.) since the learner may have updated it
-        // since the tab was first opened.
-        if (existingIdx >= 0) {
-          const refreshed: ViewerTab = {
-            kind: "quiz-followup",
-            id,
-            label: context.tabLabel,
-            context,
-          };
-          const next = [...prev];
-          next[existingIdx] = refreshed;
-          setActiveTabId(id);
-          return next;
-        }
-        const next: ViewerTab = {
-          kind: "quiz-followup",
-          id,
-          label: context.tabLabel,
-          context,
-        };
-        setActiveTabId(id);
-        return [...prev, next];
-      });
-      onAutoOpen();
-    },
-    [onAutoOpen],
-  );
-
   // Names for a responder known only by id (a thread reopened from the
   // server); the shared rosters fill them in once loaded.
   const named = useCallback((responder: SideChatResponder) => responder, []);
@@ -870,7 +816,6 @@ function SessionViewerPanelInner(
         answerImages: [],
         aiJudgment: "",
         parentQuizSessionId: null,
-        notebookEntryId: null,
         followupSessionId,
         language,
         tabLabel: label,
@@ -1099,8 +1044,7 @@ function SessionViewerPanelInner(
         composeTab !== null &&
         composeTab.owner !== mainComposeOwner &&
         closingTab !== undefined &&
-        (closingTab.kind === "quiz-followup" ||
-          closingTab.kind === "side-chat") &&
+        closingTab.kind === "side-chat" &&
         composeOwnerForQuestion(closingTab.context.questionKey) ===
           composeTab.owner;
       if (
@@ -1241,7 +1185,6 @@ function SessionViewerPanelInner(
       openMarkdownNoteTab,
       openComposeTab,
       closeComposeTab,
-      openQuizFollowupTab,
       openSideChatTab,
       openSideChatThread,
       closeSideChatThread,
@@ -1257,7 +1200,6 @@ function SessionViewerPanelInner(
       openMarkdownNoteTab,
       openComposeTab,
       closeComposeTab,
-      openQuizFollowupTab,
       openSideChatTab,
       openSideChatThread,
       closeSideChatThread,
@@ -1437,7 +1379,7 @@ function SessionViewerPanelInner(
       ? (tabs.find(
           (tab) =>
             tab.id === composeUnderlayTabId &&
-            (tab.kind === "quiz-followup" || tab.kind === "side-chat"),
+            tab.kind === "side-chat",
         ) ?? null)
       : null;
   const composeContextValue = useMemo<ComposeTabContextValue>(
@@ -1581,14 +1523,6 @@ function SessionViewerPanelInner(
             sessionId={sessionId}
           />
         );
-      case "quiz-followup":
-        return (
-          <QuizFollowupTabBody
-            key={tab.context.questionKey}
-            context={tab.context}
-            resourceCatalog={resourceCatalog}
-          />
-        );
       case "side-chat":
         return (
           <QuizFollowupTabBody
@@ -1674,8 +1608,6 @@ function SessionViewerPanelInner(
         return (
           <ActivityHome
             sessionId={sessionId}
-            taskDraftIds={taskDraftIds}
-            onTaskDraftChange={onTaskDraftChange}
             activity={activity}
             open={visible}
             configSection={configSection}
@@ -1928,8 +1860,6 @@ function TabBar({
  */
 function ActivityHome({
   sessionId,
-  taskDraftIds,
-  onTaskDraftChange,
   activity,
   open,
   configSection,
@@ -1938,8 +1868,6 @@ function ActivityHome({
   onClose,
 }: {
   sessionId: string | null;
-  taskDraftIds?: string[];
-  onTaskDraftChange?: (ids: string[]) => void;
   activity: SessionActivity;
   open: boolean;
   configSection?: ReactNode;
@@ -1962,11 +1890,6 @@ function ActivityHome({
         </button>
       </div>
       {leadSection}
-      <TaskPanelSection
-        sessionId={sessionId}
-        draftTaskIds={taskDraftIds}
-        onDraftChange={onTaskDraftChange}
-      />
       <ActivityBody
         activity={activity}
         open={open}

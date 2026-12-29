@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.api.routers import courses, mastery_path, quiz_judge
+from deeptutor.api.routers import courses, mastery_path
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from tests._support.auth import signed_session_token
@@ -18,7 +18,6 @@ from tests._knowledge_router_import import import_knowledge_router
 
 pytestmark = pytest.mark.real_llm_resolver
 PATHS = "/api/mastery-paths"
-JUDGE = {"question": "1+1?", "user_answer": "2", "language": "en"}
 INTERNAL = "http://models.internal/v1"
 MODULES = [
     {
@@ -63,7 +62,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
                         {
                             "id": "p1",
                             "name": "Site",
-                            "binding": "openai",
+                            "binding": "custom",
                             "base_url": INTERNAL,
                             "api_key": "site-model-key",
                             "models": [
@@ -97,13 +96,11 @@ def site(make_user, monkeypatch, mu_isolated_root):
         record()
         yield "Correct"
 
-    monkeypatch.setattr(quiz_judge, "llm_stream", stream)
     monkeypatch.setattr(topic_generation, "complete", complete)
     monkeypatch.setattr(outline_classifier, "complete", complete)
     monkeypatch.setattr(llm, "complete", complete)
 
     app = FastAPI()
-    app.include_router(quiz_judge.router, prefix="/ws")
     app.include_router(mastery_path.router, prefix=PATHS, dependencies=[Depends(require_auth)])
     app.include_router(courses.router, prefix="/api/courses", dependencies=[Depends(require_auth)])
     app.include_router(
@@ -128,35 +125,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
     clear_llm_config_cache()
 
 
-def _judge(client):
-    frames = []
-    with client.websocket_connect("/ws/questions/judge") as ws:
-        ws.send_json(JUDGE)
-        while not frames or frames[-1]["type"] not in {"done", "error"}:
-            frames.append(ws.receive_json())
-    return frames
-
-
 EXPECTED = [("bob", ["two"]), ("operator", ["one"])]
-
-
-def test_the_judge_needs_a_grant(site):
-    frames = _judge(site.clients["alice"])
-    assert [frame["type"] for frame in frames] == ["error"]
-    assert "administrator" in frames[0]["content"]
-    assert site.used == []
-
-
-@pytest.mark.parametrize(("name", "models"), EXPECTED)
-def test_the_judge_runs_on_the_granted_model(site, name, models):
-    assert _judge(site.clients[name])[-1] == {"type": "done"}
-    assert site.used == models
-
-
-def test_a_judge_failure_hides_the_model_address(site):
-    site.state.fail = True
-    last = _judge(site.clients["bob"])[-1]
-    assert last["type"] == "error" and "internal" not in last["content"]
 
 
 def _draft(client):
@@ -274,42 +243,3 @@ def test_article_search_is_rewritten_by_the_granted_model(site, articles, name, 
 def test_the_configured_rewrite_model_is_not_a_grant(site, articles, name, used):
     articles(name, model="r")
     assert site.used == used
-
-
-@pytest.mark.parametrize(("name", "models"), [("alice", []), *EXPECTED])
-def test_scheduled_turns_need_a_grant(site, monkeypatch, name, models):
-    from deeptutor.access.account import account_context
-    from deeptutor.core.stream import StreamEvent, StreamEventType
-    from deeptutor.services.cron.executor import execute_job
-    from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
-    from deeptutor.services.llm.config import get_llm_config
-    from deeptutor.services.session import get_sqlite_session_store
-
-    async def execute(context):
-        site.used.append(get_llm_config().model)
-        yield StreamEvent(type=StreamEventType.RESULT, source="chat", metadata={"response": "Hi"})
-
-    monkeypatch.setattr(
-        "deeptutor.runtime.turn_engine.get_turn_engine", lambda: SimpleNamespace(execute=execute)
-    )
-    user = site.users[name]
-
-    async def run():
-        with account_context(user.id):
-            session = await get_sqlite_session_store().ensure_session(None)
-        return await execute_job(
-            CronJob(
-                id="job",
-                name="Reminder",
-                message="Study",
-                schedule=CronSchedule(kind="every", every_seconds=60),
-                owner=CronOwner(kind="chat", user_id=user.id, session_id=session["id"]),
-            )
-        )
-
-    status, error = asyncio.run(run())
-    assert site.used == models
-    if models:
-        assert (status, error) == ("ok", None)
-    else:
-        assert status == "error" and "administrator" in error

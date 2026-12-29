@@ -23,6 +23,8 @@ from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.config.provider_runtime import ResolvedLLMConfig
+from deeptutor.services.llm import config as llm_config_module
 from deeptutor.tools.builtin import RAGTool
 from tests._support.answering_sources import (
     ROW_NUMBER,
@@ -465,6 +467,21 @@ async def test_typescript_native_engine_skips_the_python_citation_ledger(
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.lower(), raising=False)
     monkeypatch.setattr("deeptutor.agents.loop.native_adapter.get_engine_client", lambda: engine)
+    # The engine takes only a standard connection. This test locks what the engine does with
+    # citations, not which providers reach it, so it builds such a connection itself instead of
+    # relying on the shared test config.
+    standard = ResolvedLLMConfig(
+        model="gpt-4o-mini",
+        provider_name="custom",
+        provider_mode="standard",
+        binding="custom",
+        api_key="sk-test",
+        base_url="https://api.openai.com/v1",
+        effective_url="https://api.openai.com/v1",
+        context_window=128000,
+    )
+    monkeypatch.setattr(llm_config_module, "resolve_llm_runtime_config", lambda *_a, **_k: standard)
+    monkeypatch.setattr(llm_config_module, "_LLM_CONFIG_CACHE", None)
 
     rows = await ask(model, monkeypatch)
 

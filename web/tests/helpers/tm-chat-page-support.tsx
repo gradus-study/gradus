@@ -78,7 +78,7 @@ export const view = (sessionId: string, courseId: string | null, bindingState: '
 })
 
 export const noop = () => {}
-export const plus = { onAttach: noop, onHistory: noop, onQuestionBank: noop }
+export const plus = { onAttach: noop, onHistory: noop }
 
 export let recorded: RecordedFetch[] = []
 
@@ -189,7 +189,7 @@ export function resetTmChatPage() {
       return jsonResponse({ capabilities: [{ id: 'chat', available: true }] })
     }
     if (request.pathname === '/api/dashboard/learning-index') {
-      return jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+      return jsonResponse({ sources: { mastery: [] }, failed: [] })
     }
     return undefined
   })

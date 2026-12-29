@@ -51,15 +51,13 @@ server = ["deeptutor-server=={version}"]
 dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "pytest-randomly==5.1.0", "coverage==7.18.0", "pytest-cov==7.1.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "vulture==2.16", "ruff==0.17.3", "pylint==4.2.1; python_version < '3.15'", "deptry==0.25.1; python_version < '3.15'", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
 all = ["deeptutor[full,dev]=={version}"]
 providers = ["deeptutor-providers=={version}"]
-questions = ["deeptutor-questions=={version}"]
 web = ["deeptutor-web=={version}"]
 parsing = ["deeptutor-parsing=={version}"]
 research = ["deeptutor-research=={version}"]
-calendar = ["deeptutor-calendar=={version}"]
 knowledge = ["deeptutor-knowledge=={version}"]
 co-writer = ["deeptutor-co-writer=={version}"]
 mastery = ["deeptutor-mastery=={version}"]
-full = ["deeptutor-server=={version}", "deeptutor-providers=={version}", "deeptutor-questions=={version}", "deeptutor-web=={version}", "deeptutor-parsing=={version}", "deeptutor-research=={version}", "deeptutor-calendar=={version}", "deeptutor-knowledge=={version}", "deeptutor-co-writer=={version}", "deeptutor-mastery=={version}"]
+full = ["deeptutor-server=={version}", "deeptutor-providers=={version}", "deeptutor-web=={version}", "deeptutor-parsing=={version}", "deeptutor-research=={version}", "deeptutor-knowledge=={version}", "deeptutor-co-writer=={version}", "deeptutor-mastery=={version}"]
 
 [tool.setuptools]
 include-package-data = true
@@ -426,7 +424,7 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "deeptutor.adapters.tm_service", "deeptutor.learning",
-    "deeptutor.capabilities.mastery", "deeptutor.capabilities.academic", "deeptutor.services.practice",
+    "deeptutor.capabilities.mastery", "deeptutor.capabilities.academic",
     "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
     "deeptutor.knowledge", "deeptutor.services.parsing",
     "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
@@ -530,11 +528,9 @@ allow_indirect_imports = true
 source_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.api.routers.practice",
     "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
-    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
-    "deeptutor.services.calendar",
-    "deeptutor.services.task_board", "deeptutor.services.persona",
+    "deeptutor.adapters.tm_service.capability",
+    "deeptutor.services.persona",
 ]
 excluded_sources = [
     "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
@@ -588,11 +584,9 @@ source_modules = [
 forbidden_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.api.routers.practice",
     "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
-    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
-    "deeptutor.services.calendar",
-    "deeptutor.services.task_board", "deeptutor.services.persona",
+    "deeptutor.adapters.tm_service.capability",
+    "deeptutor.services.persona",
 ]
 excluded_targets = [
     "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
@@ -612,7 +606,6 @@ ignore_imports = [
     "deeptutor.learning.exercise_index -> deeptutor.learning.fill_blank_jev",
     "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
     "deeptutor.learning.lesson_evidence -> deeptutor.learning.policy",
-    "deeptutor.learning.qbank.practice -> deeptutor.learning.models",
     "deeptutor.learning.qbank.service -> deeptutor.learning.models",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
     "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
@@ -670,9 +663,6 @@ source_modules = [
     "deeptutor.learning",
     "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.services.practice",
-    "deeptutor.services.calendar",
-    "deeptutor.services.task_board",
     "deeptutor.services.persona",
     "deeptutor.evidence",
     "deeptutor.services.rag",
@@ -699,12 +689,10 @@ academic_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
     "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
-    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
-    "deeptutor.api.routers.practice", "deeptutor.services.calendar",
+    "deeptutor.adapters.tm_service.capability",
     "deeptutor.api.routers.courses", "deeptutor.api.routers.mastery_path",
-    "deeptutor.api.routers.course_map", "deeptutor.api.routers.calendar",
-    "deeptutor.api.routers.task_board", "deeptutor.api.routers.dashboard",
-    "deeptutor.services.task_board", "deeptutor.services.persona",
+    "deeptutor.api.routers.course_map", "deeptutor.api.routers.dashboard",
+    "deeptutor.services.persona",
 ]
 academic_exclusions = [
     "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
@@ -720,13 +708,8 @@ academic_public_modules = [
 ]
 broken_contract_guidance = "Use the exact public ports/events or academic interfaces. Do not widen the baseline; report the missing operation. Notebook access is guarded separately at call sites."
 ignore_imports = [
-    "deeptutor.services.session.sqlite_store -> deeptutor.services.practice.storage", # missing session-owned notebook schema initialization
-    "deeptutor.services.session.deletion_lifecycle -> deeptutor.services.task_board", # missing task-board deletion consumer/reference query injection
     "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode", # missing academic mode normalization operation
     "deeptutor.learning.assessment -> deeptutor.services.session", # missing academic assessment-attempt persistence/reconciliation
-    "deeptutor.api.routers.practice -> deeptutor.services.session", # missing academic notebook/practice storage operation
-    "deeptutor.learning.notebook_library -> deeptutor.services.session", # missing academic notebook navigation/entry queries
-    "deeptutor.services.practice.analytics -> deeptutor.services.session", # missing academic notebook due/review timestamp query
     "deeptutor.learning.topic_materials -> deeptutor.services.session", # missing academic question-entry reader; guarded call sites
     "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory", # missing academic question-entry rendering operation; guarded call sites
 ]

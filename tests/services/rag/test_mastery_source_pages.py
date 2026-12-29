@@ -208,7 +208,7 @@ def material(tmp_path, monkeypatch):
         storage=storage,
         store=store,
         ref=ref,
-        config=SimpleNamespace(model="gpt-4o", binding="openai"),
+        config=SimpleNamespace(model="gpt-4o", binding="custom"),
     )
 
 

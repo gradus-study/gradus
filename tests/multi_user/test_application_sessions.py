@@ -401,11 +401,10 @@ def mounted_client(account, monkeypatch):
     [
         "/ws",
         "/ws/mastery-paths",
-        "/ws/questions/judge",
         "/ws/knowledge-bases/example/progress",
     ],
 )
-def test_all_six_production_ws_upgrades_use_session_and_origin_guard(
+def test_all_production_ws_upgrades_use_session_and_origin_guard(
     mounted_client,
     account,
     path,
@@ -427,8 +426,6 @@ def test_all_six_production_ws_upgrades_use_session_and_origin_guard(
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/api/calendar/stream"),
-        ("GET", "/api/task-board/events"),
         ("GET", "/api/knowledge-bases/tasks/example/stream"),
         ("GET", "/api/settings/tests/llm/example/events"),
     ],

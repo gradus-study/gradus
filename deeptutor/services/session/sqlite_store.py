@@ -650,9 +650,6 @@ class SQLiteSessionStore:
             self._migrate_assessment_attempt_origins(conn)
             self._migrate_assessment_attempt_link_state(conn)
             self._migrate_turn_runtime_columns(conn)
-            from deeptutor.services.practice.storage import initialize_practice
-
-            initialize_practice(conn)
             conn.commit()
 
     @staticmethod
@@ -1510,34 +1507,6 @@ class SQLiteSessionStore:
 
     async def submission_turn(self, submission_id: str) -> dict[str, Any] | None:
         return await self._run(self._submission_turn_sync, submission_id)
-
-    async def ensure_notebook_session(self, session_id: str, title: str) -> bool:
-        """Insert a placeholder session row so notebook-only sources can file
-        entries against it (partner chat has no rows in this store otherwise).
-
-        Returns ``True`` when a row was created, ``False`` when it existed.
-        """
-        return await self._run(self._ensure_notebook_session_sync, session_id, title)
-
-    def _ensure_notebook_session_sync(self, session_id: str, title: str) -> bool:
-        resolved_id = (session_id or "").strip()
-        if not resolved_id:
-            raise ValueError("ensure_notebook_session requires a session_id")
-        _refuse_reserved_session_id(resolved_id)
-        now = time.time()
-        with self._connect() as conn:
-            exists = conn.execute("SELECT id FROM sessions WHERE id = ?", (resolved_id,)).fetchone()
-            if exists is not None:
-                return False
-            conn.execute(
-                """
-                INSERT INTO sessions (id, title, created_at, updated_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (resolved_id, (title or "New conversation").strip()[:100], now, now),
-            )
-            conn.commit()
-        return True
 
     def _get_session_sync(self, session_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
@@ -4072,10 +4041,6 @@ class SQLiteSessionStore:
         params: list[Any] = []
 
         conditions.append(_NOT_RECYCLED_ENTRY_SQL.format(entries="n"))
-        if query.mistakes_only:
-            conditions.append(
-                "EXISTS (SELECT 1 FROM practice_review_state r WHERE r.entry_id = n.id AND r.is_mistake = 1)"
-            )
         if query.category_id is not None:
             joins.append(" INNER JOIN notebook_entry_categories ec ON ec.entry_id = n.id")
             conditions.append("ec.category_id = ?")
@@ -4177,19 +4142,9 @@ class SQLiteSessionStore:
     def _load_practice_for(
         conn: sqlite3.Connection, entry_ids: list[int]
     ) -> dict[int, dict[str, Any]]:
-        if not entry_ids:
-            return {}
-        placeholders = ",".join("?" for _ in entry_ids)
-        rows = conn.execute(
-            f"""SELECT r.*,
-                (SELECT e.answer FROM practice_review_events e WHERE e.entry_id=r.entry_id
-                 ORDER BY e.reviewed_at DESC, e.rowid DESC LIMIT 1) AS last_answer,
-                (SELECT e.rating FROM practice_review_events e WHERE e.entry_id=r.entry_id
-                 ORDER BY e.reviewed_at DESC, e.rowid DESC LIMIT 1) AS last_rating
-                FROM practice_review_state r WHERE r.entry_id IN ({placeholders})""",  # nosec B608
-            entry_ids,
-        ).fetchall()
-        return {int(row["entry_id"]): dict(row) for row in rows}
+        # Historical practice review tables remain readable in old databases,
+        # but new deployments no longer create or query them.
+        return {}
 
     def _list_notebook_entries_sync(self, query: QuestionBankQuery) -> dict[str, Any]:
         query = query.normalized()
@@ -4448,33 +4403,6 @@ class SQLiteSessionStore:
     async def get_notebook_entry(self, entry_id: int) -> dict[str, Any] | None:
         return await self._run(self._get_notebook_entry_sync, entry_id)
 
-    def _find_notebook_entry_sync(
-        self,
-        session_id: str,
-        question_id: str,
-        turn_id: str | None = None,
-    ) -> dict[str, Any] | None:
-        # A missing turn_id only ever matches the legacy namespace (rows
-        # persisted before turn scoping, migrated with turn_id=''). It must
-        # never fall back to other turns' rows: positional question ids
-        # (``q_1``..``q_N``) repeat across quizzes in one session, so a
-        # cross-turn match would leak a previous quiz's answers into a new
-        # quiz (issues #487 / #677).
-        return self._find_notebook_entry_by_origin_sync(
-            "conversation",
-            session_id,
-            question_id,
-            turn_id,
-        )
-
-    async def find_notebook_entry(
-        self,
-        session_id: str,
-        question_id: str,
-        turn_id: str | None = None,
-    ) -> dict[str, Any] | None:
-        return await self._run(self._find_notebook_entry_sync, session_id, question_id, turn_id)
-
     def _find_notebook_entry_by_origin_sync(
         self,
         origin_type: str,
@@ -4687,22 +4615,6 @@ class SQLiteSessionStore:
 
     async def remove_entry_from_category(self, entry_id: int, category_id: int) -> bool:
         return await self._run(self._remove_entry_from_category_sync, entry_id, category_id)
-
-    def _get_entry_categories_sync(self, entry_id: int) -> list[dict[str, Any]]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT c.id, c.name FROM notebook_categories c
-                INNER JOIN notebook_entry_categories ec ON ec.category_id = c.id
-                WHERE ec.entry_id = ?
-                ORDER BY c.name
-                """,
-                (entry_id,),
-            ).fetchall()
-        return [{"id": r["id"], "name": r["name"]} for r in rows]
-
-    async def get_entry_categories(self, entry_id: int) -> list[dict[str, Any]]:
-        return await self._run(self._get_entry_categories_sync, entry_id)
 
     def _link_entries_to_category_sync(
         self, entry_ids: list[int], category_id: int, link: bool

@@ -25,13 +25,8 @@ SESSION_RULE = next(
 )
 # Known edges: removals are allowed, new edges require boundary review.
 SESSION_BASELINE = {
-    "deeptutor.services.session.sqlite_store -> deeptutor.services.practice.storage",
-    "deeptutor.services.session.deletion_lifecycle -> deeptutor.services.task_board",
     "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode",
     "deeptutor.learning.assessment -> deeptutor.services.session",
-    "deeptutor.api.routers.practice -> deeptutor.services.session",
-    "deeptutor.learning.notebook_library -> deeptutor.services.session",
-    "deeptutor.services.practice.analytics -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session",
     "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory",
 }
@@ -141,8 +136,8 @@ def test_config_covers_every_mapped_python_file():
 def test_baseline_is_exact_dated_and_within_limit():
     content = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     baseline = [edge for rule in RULES for edge in rule.get("ignore_imports", [])]
-    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [10, 17, 0]
-    assert len(baseline) == 27
+    assert [len(rule.get("ignore_imports", [])) for rule in RULES] == [10, 16, 0]
+    assert len(baseline) == 26
     assert len(baseline) <= 60
     assert not any("*" in edge for edge in baseline)
     for edge in baseline:
@@ -165,7 +160,6 @@ def test_baseline_is_exact_dated_and_within_limit():
         ("deeptutor.services.session.new_module", "deeptutor.adapters.tm_service.snapshot", True),
         ("deeptutor.services.session.new_module", "deeptutor.learning.turn_hooks.internal", False),
         ("deeptutor.services.session.new_module", "deeptutor.learning.service.internal", False),
-        ("deeptutor.services.session.new_module", "deeptutor.services.task_board", False),
         ("deeptutor.learning.new_module", "deeptutor.learning.internal", True),
         ("deeptutor.services.session.new_module", "deeptutor.services.session.internal", True),
         # Evidence exclusions apply in both directions; its own rules stay active.
@@ -178,8 +172,6 @@ def test_baseline_is_exact_dated_and_within_limit():
                 "courses",
                 "mastery_path",
                 "course_map",
-                "calendar",
-                "task_board",
                 "dashboard",
             )
         ],
@@ -210,8 +202,6 @@ def test_session_baseline_is_exact_dated_and_shrink_only():
             "courses",
             "mastery_path",
             "course_map",
-            "calendar",
-            "task_board",
             "dashboard",
         )
     }
@@ -226,7 +216,7 @@ def test_session_baseline_is_exact_dated_and_shrink_only():
         "deeptutor.adapters.tm_service.snapshot",
     ]
     baseline = SESSION_RULE["ignore_imports"]
-    assert len(baseline) == len(set(baseline)) == 9
+    assert len(baseline) == len(set(baseline)) == 4
     assert set(baseline) <= SESSION_BASELINE
     content = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     for edge in baseline:
@@ -257,7 +247,7 @@ def test_session_baseline_ignores_both_directions_and_reports_stale_edges():
     )
     check = contract.check(graph, verbose=False)
     assert check.kept
-    assert check.ignored_import_count == 9
+    assert check.ignored_import_count == 4
     # An approved caller still cannot acquire a different session operation.
     unapproved = graph_for_config()
     for source, target in (

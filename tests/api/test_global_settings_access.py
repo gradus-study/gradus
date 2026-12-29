@@ -60,7 +60,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
                         {
                             "id": "p1",
                             "name": "Site",
-                            "binding": "openai",
+                            "binding": "custom",
                             "base_url": "http://models.internal/v1",
                             "api_key": "site-model-key",
                             "models": models,
@@ -103,7 +103,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
         system,
         "get_llm_config",
         lambda: SimpleNamespace(
-            model="one", base_url="http://models.internal/v1", api_key="k", binding="openai"
+            model="one", base_url="http://models.internal/v1", api_key="k", binding="custom"
         ),
     )
 
@@ -344,7 +344,7 @@ def test_the_github_tool_belongs_to_administrators(site, monkeypatch, user, allo
         )
         result = asyncio.run(registry.execute("github", query_type="api", target="user/repos"))
     assert ("github" in tools) is allowed
-    assert {"web_fetch", "ask_user", "cron"} <= set(tools)
+    assert {"web_fetch", "ask_user"} <= set(tools)
     assert result.success is allowed
     assert len(ran) == int(allowed)
     assert ("private repositories" in result.content) is allowed

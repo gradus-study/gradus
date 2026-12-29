@@ -43,7 +43,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Database,
   Loader2,
   MessageSquare,
@@ -62,7 +61,6 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
-import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import type { LLMSelection } from "@/core/turn/protocol";
 import type { LLMOption } from "@/lib/llm-options";
 import ChatSpaceMenu from "@/components/chat/space/ChatSpaceMenu";
@@ -81,16 +79,12 @@ import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import type { ResourceSelection } from "@/features/chat/ChatStateAdapter";
 import { CREATE_KINDS, isCreationKind } from "@/lib/creations";
 
-import TaskLinkSelector from "@/components/tasks/TaskLinkSelector";
-import { useTaskBoard } from "@/lib/task-board-store";
-import { sessionTaskLinks } from "@/lib/task-board-api";
 
 type SpaceSelectionCounts = {
   attachments: number;
   knowledge: number;
   chatHistory: number;
   myAgents: number;
-  questionBank: number;
   persona: number;
 };
 import type { ContextTreeItem } from "./ContextReferenceTree";
@@ -239,10 +233,6 @@ const withoutSent = <T extends WorkspaceDraft | undefined>(draft: T, { sent }: D
     : draft;
 
 const AccountComposer = memo(function AccountComposer({
-  taskSessionId,
-  draftTaskIds = [],
-  onDraftTaskIdsChange,
-  onTasksLinked,
   composerRef,
   capMenuRef,
   capBtnRef,
@@ -251,7 +241,6 @@ const AccountComposer = memo(function AccountComposer({
   dragCounter,
   dragging,
   capMenuOpen,
-  workspaceId = "",
   spaceMenuOpen,
   hasMessages,
   attachments,
@@ -275,7 +264,6 @@ const AccountComposer = memo(function AccountComposer({
   contextBudget = null,
   selectedHistorySessions,
   selectedAgentSessions,
-  selectedQuestionEntries,
   selectedPersona,
   selectedKnowledgeBases,
   isStreaming,
@@ -293,7 +281,6 @@ const AccountComposer = memo(function AccountComposer({
   onSelectLLM,
   onSelectHistoryPicker,
   onSelectAgentsPicker,
-  onSelectQuestionBankPicker,
   onSelectPersonaPicker,
   onClearPersona,
   personaSelection,
@@ -311,7 +298,6 @@ const AccountComposer = memo(function AccountComposer({
   onPreviewAttachment,
   onRemoveHistory,
   onRemoveAgent,
-  onRemoveQuestion,
   onDragEnter,
   onDragLeave,
   onDragOver,
@@ -345,10 +331,6 @@ const AccountComposer = memo(function AccountComposer({
   onCloseComposePanel,
   gradus,
 }: {
-  taskSessionId?: string | null;
-  draftTaskIds?: string[];
-  onDraftTaskIdsChange?: (ids: string[]) => void;
-  onTasksLinked?: () => void;
   composerRef: RefObject<HTMLDivElement | null>;
   capMenuRef: RefObject<HTMLDivElement | null>;
   capBtnRef: RefObject<HTMLButtonElement | null>;
@@ -357,9 +339,6 @@ const AccountComposer = memo(function AccountComposer({
   dragCounter: RefObject<number>;
   dragging: boolean;
   capMenuOpen: boolean;
-  /* The conversation's workspace, for task links. Choosing it is the
-     shell's job (the sidebar and the location chip), not the composer's. */
-  workspaceId?: string;
   /**
    * Conversation whose local draft the editor owns. The page passes the
    * route/session id; surfaces without a conversation omit it.
@@ -406,7 +385,6 @@ const AccountComposer = memo(function AccountComposer({
   contextBudget?: ContextBudget | null;
   selectedHistorySessions: SelectedHistorySession[];
   selectedAgentSessions: SelectedHistorySession[];
-  selectedQuestionEntries: SelectedQuestionEntry[];
   selectedPersona: string | null;
   selectedKnowledgeBases: string[];
   isStreaming: boolean;
@@ -437,7 +415,6 @@ const AccountComposer = memo(function AccountComposer({
   onSelectLLM: (selection: LLMSelection | null) => void;
   onSelectHistoryPicker: () => void;
   onSelectAgentsPicker: () => void;
-  onSelectQuestionBankPicker: () => void;
   onSelectPersonaPicker: () => void;
   onClearPersona: () => void;
   /**
@@ -472,7 +449,6 @@ const AccountComposer = memo(function AccountComposer({
   onPreviewAttachment?: (index: number) => void;
   onRemoveHistory: (sessionId: string) => void;
   onRemoveAgent: (sessionId: string) => void;
-  onRemoveQuestion: (entryId: number) => void;
   onDragEnter: (event: React.DragEvent) => void;
   onDragLeave: (event: React.DragEvent) => void;
   onDragOver: (event: React.DragEvent) => void;
@@ -1079,26 +1055,11 @@ const AccountComposer = memo(function AccountComposer({
   const cancelStreamingRef = useRef(onCancelStreaming);
   const manualSendQueuedRef = useRef(false);
 
-  const { board: taskBoard } = useTaskBoard();
-  const linkedTaskIds = taskSessionId
-    ? sessionTaskLinks(taskBoard, taskSessionId, workspaceId ?? "")?.task_ids ?? []
-    : draftTaskIds;
-  const taskPanelPending = useRef(false);
-  useEffect(() => {
-    // Let users finish selecting tasks before the viewer changes the layout.
-    if (taskPanelPending.current && !spaceMenuOpen && !personaSelectorOpen) {
-      taskPanelPending.current = false;
-      onTasksLinked?.();
-    }
-  }, [spaceMenuOpen, personaSelectorOpen, onTasksLinked]);
-
   const hasReferences =
-    !!linkedTaskIds.length ||
     !!attachments.length ||
     preparingAttachments ||
     !!selectedHistorySessions.length ||
     !!selectedAgentSessions.length ||
-    !!selectedQuestionEntries.length ||
     !!selectedPersona;
 
   // `capabilityNeedsConfig && !capabilityConfigConfirmed` blocks send so the
@@ -1239,7 +1200,6 @@ const AccountComposer = memo(function AccountComposer({
     knowledge: selectedKnowledgeBases.length,
     chatHistory: selectedHistorySessions.length,
     myAgents: selectedAgentSessions.length,
-    questionBank: selectedQuestionEntries.length,
     persona: selectedPersona ? 1 : 0,
   };
   // One selection summary for files, references, and conversation resources.
@@ -1260,13 +1220,6 @@ const AccountComposer = memo(function AccountComposer({
       kind: t("My Agents"),
       label: session.title,
       onRemove: () => onRemoveAgent(session.sessionId),
-    })),
-    ...selectedQuestionEntries.map((entry): ContextTreeItem => ({
-      key: `q-${entry.id}`,
-      icon: ClipboardList,
-      kind: t("Question Bank"),
-      label: entry.question,
-      onRemove: () => onRemoveQuestion(entry.id),
     })),
     ...(selectedPersona
       ? [
@@ -1443,27 +1396,6 @@ const AccountComposer = memo(function AccountComposer({
   // The panel holds materials only; skills, connectors and how to answer live
   // in the tray under the box. Omitted catalogs stay hidden.
   const resourceItems: ComposerResourceItem[] = [];
-  if (taskSessionId || onDraftTaskIdsChange) {
-    resourceItems.push({
-      key: "tasks",
-      group: "Reference materials",
-      label: t("tasks.linked"),
-      icon: ClipboardList,
-      count: linkedTaskIds.length,
-      summary: linkedTaskIds.length ? `${linkedTaskIds.length} ${t("selected")}` : undefined,
-      node: (
-        <TaskLinkSelector
-          sessionId={taskSessionId}
-          workspaceId={workspaceId ?? ""}
-          draftTaskIds={draftTaskIds}
-          onDraftChange={onDraftTaskIdsChange}
-          onLinked={() => {
-            taskPanelPending.current = true;
-          }}
-        />
-      ),
-    });
-  }
   if (onToggleKB) {
     resourceItems.push({
       key: "knowledge",
@@ -1593,7 +1525,6 @@ const AccountComposer = memo(function AccountComposer({
             agentsAvailable={agentsAvailable}
             onSelectHistoryPicker={onSelectHistoryPicker}
             onSelectAgentsPicker={onSelectAgentsPicker}
-            onSelectQuestionBankPicker={onSelectQuestionBankPicker}
             onSelectPersonaPicker={onSelectPersonaPicker}
             onOpenPersonaSelector={
               // The persona list lives in the tray, which the Gradus composer does not show.
@@ -1640,7 +1571,6 @@ const AccountComposer = memo(function AccountComposer({
                     plus={{
                       onAttach: handlePickFiles,
                       onHistory: onSelectHistoryPicker,
-                      onQuestionBank: onSelectQuestionBankPicker,
                       knowledge: {
                         bases: knowledgeBases,
                         selected: selectedKnowledgeBases,
@@ -1671,8 +1601,6 @@ const AccountComposer = memo(function AccountComposer({
                           else if (key === "chat_history")
                             onSelectHistoryPicker();
                           else if (key === "my_agents") onSelectAgentsPicker();
-                          else if (key === "question_bank")
-                            onSelectQuestionBankPicker();
                           else if (key === "persona") onSelectPersonaPicker();
                         }}
                       />

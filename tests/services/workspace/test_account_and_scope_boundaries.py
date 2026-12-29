@@ -13,51 +13,6 @@ from deeptutor.services.workspace.context import workspace_context
 from tests.services.workspace.test_data_scope import account as account
 
 
-@pytest.mark.asyncio
-async def test_cron_reminder_runs_in_the_workspace_it_was_scheduled_from(account, monkeypatch):
-    from deeptutor.access.account import get_current_user
-    from deeptutor.core.stream import StreamEvent, StreamEventType
-    from deeptutor.runtime import turn_engine
-    from deeptutor.services.cron import executor
-    from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
-
-    target = account.create_workspace("Reminders")["workspace_id"]
-    with workspace_context(target):
-        session = await get_sqlite_session_store().create_session(title="Plan")
-
-    class Engine:
-        async def execute(self, context):
-            yield StreamEvent(
-                type=StreamEventType.RESULT, source="chat", metadata={"response": "Time to study"}
-            )
-
-    monkeypatch.setattr(turn_engine, "get_turn_engine", lambda: Engine())
-    monkeypatch.setattr(executor, "_maybe_send_desktop_notification", lambda *_: _noop())
-    job = CronJob(
-        id="job1",
-        name="Study",
-        message="Study vectors",
-        schedule=CronSchedule(kind="every", every_seconds=3600),
-        owner=CronOwner(
-            kind="chat",
-            session_id=session["id"],
-            workspace_id=target,
-            user_id=get_current_user().id,
-        ),
-    )
-    assert await executor._execute_chat_job(job) == ("ok", None)
-    with workspace_context(target):
-        messages = await get_sqlite_session_store().get_messages(session["id"])
-    assert [row["content"] for row in messages][-1] == "Time to study"
-    # Older jobs carry no workspace and keep resolving in General.
-    job.owner.workspace_id = ""
-    assert await executor._execute_chat_job(job) == ("error", "session no longer exists")
-
-
-async def _noop():
-    return None
-
-
 def test_knowledge_library_lists_only_the_viewing_workspace(account, monkeypatch):
     from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.workspace import knowledge

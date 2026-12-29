@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the centralized reasoning-effort registry."""
 
 from __future__ import annotations
@@ -28,28 +29,26 @@ class TestDefaultReasoningEffortFor:
         ],
     )
     def test_gemini_thinking_models_default(self, model: str, expected: str) -> None:
-        assert default_reasoning_effort_for("gemini", model) == expected
+        assert default_reasoning_effort_for("custom", model) == expected
 
     @pytest.mark.parametrize(
         "model",
         ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"],
     )
     def test_gemini_legacy_models_unaffected(self, model: str) -> None:
-        assert default_reasoning_effort_for("gemini", model) is None
+        assert default_reasoning_effort_for("custom", model) is None
 
     def test_other_providers_unaffected(self) -> None:
-        assert default_reasoning_effort_for("openai", "gpt-5") is None
-        assert default_reasoning_effort_for("deepseek", "deepseek-v4") is None
-        assert default_reasoning_effort_for("dashscope", "qwen3-max") is None
+        assert default_reasoning_effort_for("custom", "gpt-5") is None
+        assert default_reasoning_effort_for("custom", "deepseek-v4") is None
+        assert default_reasoning_effort_for("custom", "qwen3-max") is None
 
     def test_missing_provider_or_model(self) -> None:
-        assert default_reasoning_effort_for(None, "gemini-2.5-flash") is None
-        assert default_reasoning_effort_for("gemini", None) is None
+        assert default_reasoning_effort_for("custom", None) is None
         assert default_reasoning_effort_for("", "") is None
 
     def test_provider_name_case_insensitive(self) -> None:
-        assert default_reasoning_effort_for("Gemini", "gemini-2.5-flash") == "none"
-        assert default_reasoning_effort_for("GEMINI", "gemini-2.5-flash") == "none"
+        assert default_reasoning_effort_for("custom", "gemini-2.5-flash") == "none"
 
 
 class TestBuildOpenAICompatibleReasoningKwargsForGemini:
@@ -57,14 +56,14 @@ class TestBuildOpenAICompatibleReasoningKwargsForGemini:
 
     def test_gemini_25_defaults_off_when_unspecified(self) -> None:
         kwargs = build_openai_compatible_reasoning_kwargs(
-            spec=None, binding="gemini", model="gemini-2.5-flash", reasoning_effort=None
+            spec=None, binding="custom", model="gemini-2.5-flash", reasoning_effort=None
         )
         assert kwargs == {"reasoning_effort": "none"}
 
     def test_models_prefix_still_matches(self) -> None:
         kwargs = build_openai_compatible_reasoning_kwargs(
             spec=None,
-            binding="gemini",
+            binding="custom",
             model="models/gemini-2.5-flash",
             reasoning_effort=None,
         )
@@ -73,7 +72,7 @@ class TestBuildOpenAICompatibleReasoningKwargsForGemini:
     def test_explicit_effort_takes_precedence(self) -> None:
         kwargs = build_openai_compatible_reasoning_kwargs(
             spec=None,
-            binding="gemini",
+            binding="custom",
             model="gemini-2.5-flash",
             reasoning_effort="high",
         )
@@ -82,7 +81,7 @@ class TestBuildOpenAICompatibleReasoningKwargsForGemini:
     def test_gemini_15_left_untouched(self) -> None:
         kwargs = build_openai_compatible_reasoning_kwargs(
             spec=None,
-            binding="gemini",
+            binding="custom",
             model="gemini-1.5-flash",
             reasoning_effort=None,
         )
@@ -90,7 +89,7 @@ class TestBuildOpenAICompatibleReasoningKwargsForGemini:
 
     def test_openai_left_untouched(self) -> None:
         kwargs = build_openai_compatible_reasoning_kwargs(
-            spec=None, binding="openai", model="gpt-4o", reasoning_effort=None
+            spec=None, binding="custom", model="gpt-4o", reasoning_effort=None
         )
         assert kwargs == {}
 
@@ -112,7 +111,7 @@ def test_an_explicitly_requested_off_is_narrowed_like_an_inferred_one() -> None:
 
     def effort(model: str) -> str | None:
         kwargs = build_openai_compatible_reasoning_kwargs(
-            spec=None, binding="gemini", model=model, reasoning_effort="none"
+            spec=None, binding="custom", model=model, reasoning_effort="none"
         )
         return kwargs.get("reasoning_effort")
 
@@ -120,25 +119,23 @@ def test_an_explicitly_requested_off_is_narrowed_like_an_inferred_one() -> None:
     assert effort("gemini-2.5-pro") == "minimal"
     # A sibling that does accept "none" keeps it, and so does everyone else.
     assert effort("gemini-2.5-flash") == "none"
-    assert thinking_off_effort_for("openai", "gpt-4o") == "none"
+    assert thinking_off_effort_for("custom", "gpt-4o") == "none"
     assert thinking_off_effort_for(None, None) == "none"
 
 
-@pytest.mark.parametrize("binding", ["custom", "openai", "dashscope"])
 @pytest.mark.parametrize("effort", [None, "high", "none", "minimal"])
 @pytest.mark.parametrize("model", ["Qwen/Qwen3-VL-30B-A3B-Instruct", "qwen3_235b_instruct_2507"])
-def test_qwen_instruct_omits_unsupported_reasoning_controls(binding, effort, model) -> None:
+def test_qwen_instruct_omits_unsupported_reasoning_controls(effort, model) -> None:
     assert (
         build_openai_compatible_reasoning_kwargs(
-            spec=None, binding=binding, model=model, reasoning_effort=effort
+            spec=None, binding="custom", model=model, reasoning_effort=effort
         )
         == {}
     )
 
 
-@pytest.mark.parametrize("binding", ["custom", "dashscope"])
 @pytest.mark.parametrize("effort,enabled", [(None, True), ("high", True), ("none", False)])
-def test_qwen_thinking_models_keep_native_controls(binding, effort, enabled) -> None:
+def test_qwen_thinking_models_keep_native_controls(effort, enabled) -> None:
     assert build_openai_compatible_reasoning_kwargs(
-        spec=None, binding=binding, model="qwen3-235b-a22b", reasoning_effort=effort
+        spec=None, binding="custom", model="qwen3-235b-a22b", reasoning_effort=effort
     ) == {"extra_body": {"enable_thinking": enabled}}

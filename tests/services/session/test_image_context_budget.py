@@ -13,7 +13,7 @@ from deeptutor.services.llm.image_replay import deduplicate_user_images
 from deeptutor.services.session.context_builder import ContextBuilder, count_tokens
 from deeptutor.services.session.model_history import replay_history, summary_snapshot
 
-CONFIG = SimpleNamespace(model="test", context_window=272000, max_tokens=4096, binding="openai")
+CONFIG = SimpleNamespace(model="test", context_window=272000, max_tokens=4096, binding="custom")
 IMAGE_ALLOWANCE = 4096
 RANDOM_IMAGE = (
     "data:image/png;base64," + base64.b64encode(random.Random(17).randbytes(340000)).decode()

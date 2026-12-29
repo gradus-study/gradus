@@ -28,8 +28,6 @@ from deeptutor.tools.builtin_specs import (
     LazyBuiltinToolTypes,
 )
 from deeptutor.tools.prompting import load_prompt_hints
-from deeptutor.tools.question_bank import ACTIONS as QB_ACTIONS
-from deeptutor.tools.question_bank import FILTERS as QB_FILTERS
 
 logger = logging.getLogger(__name__)
 
@@ -1180,179 +1178,6 @@ class WebFetchTool(_PromptHintsMixin, BaseTool):
         )
 
 
-class QuestionBankTool(_PromptHintsMixin, BaseTool):
-    """Read and organise the learner's question bank.
-
-    The bank (Learning Space → Question Bank) holds every graded quiz
-    question the learner has answered. It is a different store from the
-    user-owned notes; without this tool the agent had
-    no writable handle on it, so "file my wrong answers into my mistakes
-    set" silently became a note. Auto-mounted iff the bank has entries.
-
-    Actions are name-addressed, never id-addressed, for the one write
-    that matters: ``organize`` takes a category *name* and creates it
-    when missing, so filing is a single call from a single listing.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="question_bank",
-            description=(
-                "Read, organise, and record the learner's question bank — the "
-                "graded quiz questions saved under Learning Space → Question "
-                "Bank. This is where wrong answers and quiz history live; it is "
-                "NOT user-owned notes. Use it whenever the learner "
-                "asks to review, group, file, or tidy their questions or "
-                "mistakes, or when they own up to a mistake worth keeping. "
-                "action='overview' for counts + existing categories; "
-                "action='list' to see entries (each prefixed with its id); "
-                "action='record' to save one wrong question from this "
-                "conversation into the bank the learner reviews (add "
-                "`category` to file it in the same call); "
-                "action='organize' to file entry_ids into a category by name "
-                "(the category is created if it does not exist); "
-                "action='unfile' to remove them; "
-                "action='bookmark' to star or unstar them."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="action",
-                    type="string",
-                    description=(
-                        "'overview' (counts + categories, needs nothing else), "
-                        "'list', 'record', 'organize', 'unfile', or 'bookmark'."
-                    ),
-                    enum=list(QB_ACTIONS),
-                ),
-                ToolParameter(
-                    name="question",
-                    type="string",
-                    description=(
-                        "For action='record'. The problem itself, as close to "
-                        "the learner's wording or photo as possible. Recording "
-                        "the same question again updates the existing entry."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="user_answer",
-                    type="string",
-                    description=(
-                        "For action='record'. What the learner answered, if they attempted it."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="correct_answer",
-                    type="string",
-                    description="For action='record'. The correct answer, if known.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="explanation",
-                    type="string",
-                    description=(
-                        "For action='record'. Why the correct answer is right — "
-                        "the coaching the learner just received, condensed."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="is_correct",
-                    type="boolean",
-                    description=(
-                        "For action='record'. Whether the learner answered "
-                        "correctly. Default false — a recorded mistake."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="filter",
-                    type="string",
-                    description=(
-                        "For action='list'. 'wrong' = answered incorrectly, "
-                        "'uncategorized' = not filed anywhere yet (the triage "
-                        "inbox), 'bookmarked', or 'all'. Default 'all'."
-                    ),
-                    enum=list(QB_FILTERS),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="category",
-                    type="string",
-                    description=(
-                        "Category name. Required for 'organize' / 'unfile'; "
-                        "optional on 'list' to look inside one category and on "
-                        "'record' to file the new entry in the same call. "
-                        "'organize' and 'record' create the category when it "
-                        "is new."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="search",
-                    type="string",
-                    description="For action='list'. Free-text match over question and answers.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="entry_ids",
-                    type="array",
-                    description=(
-                        "Entry ids to act on, from a `list` call (the number in "
-                        "[brackets]). Required for 'organize' / 'unfile' / 'bookmark'."
-                    ),
-                    items={"type": "integer"},
-                    required=False,
-                ),
-                ToolParameter(
-                    name="bookmarked",
-                    type="boolean",
-                    description="For action='bookmark'. true to star, false to unstar. Default true.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="limit",
-                    type="integer",
-                    description="For action='list'. Max entries to return (default 20, max 100).",
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.question_bank import run_question_bank
-
-        outcome = await run_question_bank(
-            action=str(kwargs.get("action") or "overview"),
-            # ``filter`` is the schema name the model sees; the pure
-            # function avoids shadowing the builtin.
-            filter_mode=str(kwargs.get("filter") or "all"),
-            category=str(kwargs.get("category") or ""),
-            search=str(kwargs.get("search") or ""),
-            entry_ids=kwargs.get("entry_ids"),
-            question=str(kwargs.get("question") or ""),
-            user_answer=str(kwargs.get("user_answer") or ""),
-            correct_answer=str(kwargs.get("correct_answer") or ""),
-            explanation=str(kwargs.get("explanation") or ""),
-            is_correct=bool(kwargs.get("is_correct", False)),
-            bookmarked=bool(kwargs.get("bookmarked", True)),
-            limit=int(kwargs.get("limit") or 20),
-        )
-        if outcome.failure is not None:
-            return failed_tool_result(
-                outcome.failure,
-                "tool.question_bank_failed",
-                tool="question_bank",
-                content=outcome.error,
-            )
-        if not outcome.ok:
-            return ToolResult(content=outcome.error, success=False)
-        return ToolResult(
-            content=outcome.text,
-            metadata={"question_bank": outcome.summary or {}},
-        )
-
 
 class GithubTool(_PromptHintsMixin, BaseTool):
     """Read-only GitHub queries via `gh`. Always auto-mounted; the
@@ -1722,101 +1547,6 @@ class LoadToolsTool(_PromptHintsMixin, BaseTool):
         )
 
 
-class CronTool(_PromptHintsMixin, BaseTool):
-    """Schedule, list, and cancel timed tasks for the current conversation.
-
-    Mirrors nanobot's cron tool. Jobs belong to the conversation that
-    created them: a chat job re-runs as a turn appended to that session. The owner routing context arrives via
-    the pipeline-injected ``_cron_owner`` kwarg — never from the model.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="cron",
-            description=(
-                "Schedule a task to run later, list scheduled tasks, or "
-                "cancel one. When a task is due, its message is executed "
-                "as a new instruction in this same conversation and the "
-                "result is delivered here. Use action='schedule' with "
-                "`message` plus EXACTLY ONE of: `at` (ISO 8601 time, one-"
-                "shot), `every_seconds` (repeating interval, min 30), or "
-                "`cron_expr` (cron expression like '0 9 * * *', optional "
-                "`tz` IANA timezone). Use action='list' to see this "
-                "conversation's tasks and action='cancel' with `job_id` "
-                "to remove one. Times without a timezone are server-local."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="action",
-                    type="string",
-                    description="What to do.",
-                    required=True,
-                    enum=["schedule", "list", "cancel"],
-                ),
-                ToolParameter(
-                    name="message",
-                    type="string",
-                    description=(
-                        "schedule: the instruction to execute when due — "
-                        "write it as a complete, self-contained request."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="name",
-                    type="string",
-                    description="schedule: short human-readable task name.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="at",
-                    type="string",
-                    description=(
-                        "schedule (one-shot): ISO 8601 time, e.g. "
-                        "'2026-06-12T09:00' or with offset '…+08:00'."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="every_seconds",
-                    type="integer",
-                    description="schedule (repeating): interval in seconds, minimum 30.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="cron_expr",
-                    type="string",
-                    description="schedule (cron): 5-field cron expression, e.g. '0 9 * * 1-5'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="tz",
-                    type="string",
-                    description="schedule (cron): IANA timezone for cron_expr, e.g. 'Asia/Hong_Kong'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="delete_after_run",
-                    type="boolean",
-                    description="schedule: remove the task after one run (default true for 'at').",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="job_id",
-                    type="string",
-                    description="cancel: id of the task to remove (from action='list').",
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.cron_tool import run_cron_action
-
-        outcome = run_cron_action(kwargs)
-        return ToolResult(content=outcome.text, success=outcome.ok, metadata=outcome.meta)
-
-
 # Compatibility surface for callers that enumerate implementation classes
 # (notably the Settings API).  The sequence itself is import-cheap; classes are
 # resolved one at a time while it is iterated.  Runtime registration uses the
@@ -1866,12 +1596,10 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "knowledge_frontier",
     "read_source",
     "read_skill",
-    "question_bank",
     "web_fetch",
     "github",
     "exec",
     "load_tools",
-    "cron",
     "ask_user",
     "mastery_topics",
     "mastery_sessions",
@@ -1913,7 +1641,6 @@ __all__ = [
     "KbFilesTool",
     "KnowledgeFrontierTool",
     "PaperSearchToolWrapper",
-    "QuestionBankTool",
     "RAGTool",
     "LoadToolsTool",
     "ReadSkillTool",

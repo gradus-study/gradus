@@ -13,5 +13,3 @@ class TurnCompositionProviders:
 
     explanation_history: Callable[[Any], Any]
     persona_context: Callable[[str], str]
-    task_context: Callable[[str, str], str]
-    link_tasks: Callable[[str, str, list[str]], None]

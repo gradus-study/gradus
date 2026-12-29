@@ -11,7 +11,7 @@
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, MoreHorizontal, Unlink } from "lucide-react";
+import { Download, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -31,8 +31,6 @@ import {
   type SessionOrganizationPatch,
 } from "@/lib/session-api";
 import type { SessionOrganization } from "@/hooks/useSessionOrganization";
-import { sessionTaskLinks, setTaskStatusLink } from "@/lib/task-board-api";
-import { useTaskBoard } from "@/lib/task-board-store";
 import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 
 interface ChatSessionMenuProps {
@@ -71,7 +69,6 @@ export default memo(function ChatSessionMenu({
   onDeleted,
 }: ChatSessionMenuProps) {
   const { t } = useTranslation();
-  const { board: taskBoard } = useTaskBoard();
   const anchorRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<FloatingMenuPosition | null>(null);
@@ -181,9 +178,6 @@ export default memo(function ChatSessionMenu({
         preferences: { workspace_id: workspaceId || null },
       })
     : null;
-  const taskLinks = sessionId
-    ? sessionTaskLinks(taskBoard, sessionId, workspaceId)
-    : null;
 
   return (
     <>
@@ -222,24 +216,6 @@ export default memo(function ChatSessionMenu({
                 onDone={close}
                 extra={
                   <>
-                    {taskLinks?.task_ids.length ? (
-                      <SessionMenuItem
-                        icon={Unlink}
-                        label={t(
-                          taskLinks.status_link_enabled
-                            ? "tasks.unlinkStatus"
-                            : "tasks.linkStatus",
-                        )}
-                        onClick={() => {
-                          close();
-                          void setTaskStatusLink(
-                            session.session_id,
-                            workspaceId,
-                            !taskLinks.status_link_enabled,
-                          ).catch(() => notify(t("tasks.saveError"), { tone: "error" }));
-                        }}
-                      />
-                    ) : null}
                     <SessionMenuDivider />
                     <SessionMenuItem
                       icon={Download}

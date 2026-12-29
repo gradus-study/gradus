@@ -522,8 +522,6 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CourseEnv:
     _block_external_sockets(monkeypatch)
     from deeptutor.learning import fill_blank_jev, topic_naming
     from deeptutor.services.path_service import PathService
-    from deeptutor.services.task_board import TaskBoardStore
-
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
 
@@ -539,8 +537,6 @@ def build_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> CourseEnv:
     # Workspace services used by the turn runtime (same isolation as the runtime tests in tests/api).
     paths = PathService(workspace_root=tmp_path / "data")
     monkeypatch.setattr("deeptutor.services.workspace.service.get_path_service", lambda: paths)
-    board = TaskBoardStore(tmp_path / "tasks.sqlite")
-    monkeypatch.setattr("deeptutor.services.task_board.get_task_board_store", lambda **_kw: board)
     monkeypatch.setattr(
         "deeptutor.services.skill.runtime.skill_sources",
         lambda **_kw: [

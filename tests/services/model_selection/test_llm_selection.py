@@ -17,7 +17,7 @@ def _catalog():
                     {
                         "id": "p1",
                         "name": "OpenRouter",
-                        "binding": "openrouter",
+                        "binding": "custom",
                         "base_url": "https://openrouter.ai/api/v1",
                         "api_key": "secret",
                         "api_version": "",
@@ -26,21 +26,21 @@ def _catalog():
                             {
                                 "id": "m1",
                                 "name": "Gemini Flash",
-                                "model": "google/gemini-3-flash-preview",
+                                "model": "gemini-3-flash-preview",
                                 "context_window": "1000000",
                                 "reasoning_effort": "high",
                             },
                             {
                                 "id": "m2",
                                 "name": "GPT Mini",
-                                "model": "openai/gpt-4o-mini",
+                                "model": "gpt-4o",
                             },
                         ],
                     },
                     {
                         "id": "p2",
                         "name": "Local",
-                        "binding": "ollama",
+                        "binding": "custom",
                         "base_url": "http://localhost:11434/v1",
                         "api_key": "",
                         "api_version": "",
@@ -71,8 +71,8 @@ def test_list_llm_options_reports_effective_vision_support():
     def vision_by_model(catalog):
         return {o["model_id"]: o["supports_vision"] for o in list_llm_options(catalog)["options"]}
 
-    # Provider defaults when the catalog declares nothing: openrouter is
-    # vision-capable, ollama is per-model.
+    # Model-family defaults remain available through the custom endpoint;
+    # capability no longer depends on a provider preset.
     assert vision_by_model(_catalog()) == {"m1": True, "m2": True, "m3": False}
 
     # A declaration in the catalog itself must decide on its own. The global
@@ -82,8 +82,8 @@ def test_list_llm_options_reports_effective_vision_support():
     declared["services"]["llm"]["profiles"][1]["models"][0]["capabilities"] = {"vision": True}
     assert vision_by_model(declared)["m3"] is True
 
-    # The declaration also wins when it turns a table-true model off (openrouter
-    # m1 is True above), so `option.get("declared_vision") or supports_vision(...)`
+    # The declaration also wins when it turns a table-true model off (m1 is
+    # True above), so `option.get("declared_vision") or supports_vision(...)`
     # cannot pass the suite.
     disabled = _catalog()
     disabled["services"]["llm"]["profiles"][0]["models"][0]["capabilities"] = {"vision": False}

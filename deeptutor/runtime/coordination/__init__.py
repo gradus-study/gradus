@@ -10,7 +10,6 @@ from .settings import (
 )
 from .types import (
     BackgroundCommand,
-    BackgroundCommandKind,
     LeaderLease,
     TurnCommand,
     TurnCommandKind,
@@ -21,7 +20,6 @@ from .types import (
 
 __all__ = [
     "BackgroundCommand",
-    "BackgroundCommandKind",
     "LeaderLease",
     "CoordinationUnavailableError",
     "CoordinationSettings",

@@ -130,8 +130,6 @@ def return_target(raw: str) -> str:
             "/settings",
             "/profile",
             "/admin",
-            "/calendar",
-            "/kanban",
             "/space",
             "/knowledge-bases",
             "/personalization",

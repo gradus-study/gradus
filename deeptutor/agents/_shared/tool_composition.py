@@ -53,7 +53,6 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "kb_files": "has_kb",
     "knowledge_frontier": "has_kb",
     "read_source": "has_sources",
-    "question_bank": "has_question_bank",
     "read_skill": "has_skills",
     "load_tools": "has_deferred_tools",
     # The single execution surface for source code and shell scripts.
@@ -135,7 +134,6 @@ class ToolMountFlags:
 
     has_kb: bool = False
     has_sources: bool = False
-    has_question_bank: bool = False
     has_skills: bool = False
     has_deferred_tools: bool = False
     has_scientific_research: bool = False
@@ -174,8 +172,8 @@ def compose_enabled_tools(
        KB is attached, ``read_source`` if a source index exists, …).
     3. Active loop capabilities' *owned* tools (``capability_owned``) — the
        capability's own tools, added on top.
-    4. Always-on auto-mounts (``web_fetch`` / ``github`` / ``ask_user`` /
-       ``cron``). ``github`` runs with the server's own login, so only an
+    4. Always-on auto-mounts (``web_fetch`` / ``github`` / ``ask_user``).
+       ``github`` runs with the server's own login, so only an
        administrator's turn has it.
 
     A loop capability (solve, mastery) reuses the *full* chat surface and only
@@ -246,7 +244,6 @@ def compose_enabled_tools(
         "web_fetch",
         "github",
         "ask_user",
-        "cron",
     ):
         if always_on == "github" and not is_admin:
             continue
@@ -292,20 +289,6 @@ def user_has_mastery_topics() -> bool:
         return False
 
 
-def user_has_question_bank() -> bool:
-    """Whether the learner has any saved quiz questions.
-
-    Auto-mount gate for ``question_bank``.
-    Same fail-closed posture as its siblings.
-    """
-    try:
-        from deeptutor.services.session import get_sqlite_session_store
-
-        return get_sqlite_session_store().has_question_bank_entries()
-    except Exception:
-        return False
-
-
 __all__ = [
     "AUTO_MOUNTED_TOOLS",
     "ToolMountFlags",
@@ -314,5 +297,4 @@ __all__ = [
     "compose_enabled_tools",
     "default_optional_tools",
     "user_has_mastery_topics",
-    "user_has_question_bank",
 ]

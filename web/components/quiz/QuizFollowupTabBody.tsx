@@ -2,17 +2,12 @@
 // Modified by the Gradus project, 2026.
 
 /**
- * QuizFollowupTabBody — chat-page-like surface that lives inside a
- * SessionViewerPanel tab. Dedicated to one quiz question and runs the
- * full ``chat`` capability against a session pinned to that question.
+ * Shared chat surface for side-chat tabs in SessionViewerPanel.
  *
- * Layout: pinned context cards (question / your answer / AI judgment) →
- * scrollable chat thread → ``FollowupChatComposer`` (same chrome as the
- * main chat composer).
+ * Layout: optional pinned context → scrollable chat thread → composer.
  *
  * State is owned by ``QuizFollowupProvider`` so closing/reopening the
- * tab — or toggling questions inside QuizViewer — keeps the thread
- * intact and is reflected in the QuizViewer follow-up badge.
+ * tab keeps the thread intact.
  */
 
 import {

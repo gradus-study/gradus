@@ -1,9 +1,6 @@
 // Modified by the Gradus project, 2026.
 "use client";
 
-import { useTaskBoard } from "@/lib/task-board-store";
-import { sessionTaskColor } from "@/lib/task-board-api";
-import { activeWorkspaceId } from "@/lib/workspace-scope";
 import { ActivityOrb } from "@/components/activity";
 
 /**
@@ -43,13 +40,11 @@ const RING_RATIO = 0.58;
 function SettledMark({
   size,
   mark,
-  taskColor,
 }: {
-  taskColor?: string;
   size: number;
   mark: SessionMark;
 }) {
-  const filled = Boolean(taskColor) || mark === "unread" || mark === "failed";
+  const filled = mark === "unread" || mark === "failed";
   const shape = `transition-[fill] duration-300 ease-out ${
     filled ? "fill-current" : "fill-transparent"
   }`;
@@ -63,7 +58,6 @@ function SettledMark({
       viewBox="0 0 12 12"
       width={size}
       height={size}
-      style={taskColor ? { color: taskColor, opacity: 1 } : undefined}
       className={`transition-[color,opacity] duration-300 ease-out ${
         mark === "failed"
           ? "text-amber-500 opacity-100 dark:text-amber-400"
@@ -126,8 +120,6 @@ export function deriveSessionMark(
 }
 
 interface SessionAvatarProps {
-  sessionId: string;
-  workspaceId?: string;
   mark?: SessionMark;
   size?: number;
   className?: string;
@@ -149,16 +141,10 @@ interface SessionAvatarProps {
  * and the mark column says only what state the session is in.
  */
 export function SessionAvatar({
-  sessionId,
-  workspaceId = activeWorkspaceId(),
   mark = "idle",
   size = 12,
   className = "",
 }: SessionAvatarProps) {
-  const { board } = useTaskBoard();
-  const taskColor = mark !== "running"
-    ? sessionTaskColor(board, sessionId, workspaceId)
-    : undefined;
   const ring = Math.round(size * RING_RATIO);
   const running = mark === "running";
 
@@ -185,7 +171,7 @@ export function SessionAvatar({
           running ? "scale-[1.55] opacity-0" : "scale-100 opacity-100"
         }`}
       >
-        <SettledMark size={ring} mark={mark} taskColor={taskColor} />
+        <SettledMark size={ring} mark={mark} />
       </span>
     </span>
   );

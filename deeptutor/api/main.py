@@ -1,9 +1,7 @@
 # Modified by the Gradus project, 2026.
 import asyncio
-from collections.abc import Sequence
 from contextlib import asynccontextmanager
 import logging
-from pathlib import Path
 import sys
 
 from fastapi import FastAPI, Request
@@ -86,16 +84,7 @@ def _build_cors_settings() -> dict[str, object]:
     }
 
 
-def _forget_scheduled_jobs(user_id: str, _places: Sequence[Path]) -> int:
-    from deeptutor.services.cron import CronOwner, get_cron_service
-
-    # Not through the service: this runs in a thread, and it wakes the event loop. The scheduler
-    # notices the change before it runs the next job.
-    owner = CronOwner(kind="chat", user_id=user_id)
-    return get_cron_service().repository.delete_owner(owner.key)
-
-
-def _forget_recognition_records(_user_id: str, places: Sequence[Path]) -> int:
+def _forget_recognition_records(_user_id: str, places) -> int:
     from deeptutor.services.ocr_incremental.service import forget_libraries_gone_from
 
     return forget_libraries_gone_from(places)
@@ -248,43 +237,6 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Failed to initialize LLM client at startup: {e}")
 
-    from deeptutor.runtime.coordination import BackgroundCommandKind
-
-    async def _handle_background_command(command) -> None:
-        kind = str(command.kind)
-        if kind == BackgroundCommandKind.CRON_RELOAD:
-            from deeptutor.modules.catalog import require_module
-
-            require_module("calendar")
-            from deeptutor.services.cron import get_cron_service
-
-            get_cron_service().reload()
-            return
-
-        raise ValueError(f"Unknown background command kind: {kind}")
-
-    cron_service = None
-    try:
-        if module_enabled("calendar"):
-            from deeptutor.services.cron import get_cron_service
-
-            cron_service = get_cron_service()
-            loop = asyncio.get_running_loop()
-
-            def _notify_cron_change() -> None:
-                task = loop.create_task(
-                    application_container.coordinator.submit_background_command(
-                        BackgroundCommandKind.CRON_RELOAD
-                    )
-                )
-                task.add_done_callback(
-                    lambda completed: completed.exception() if not completed.cancelled() else None
-                )
-
-            cron_service.change_notifier = _notify_cron_change
-    except Exception:
-        logger.exception("Failed to configure cron change notifications")
-
     # Every process owns a catalog scheduler so an ingest in
     # that process pre-builds its book. Only the background leader owns the
     # startup sweep.
@@ -317,9 +269,7 @@ async def _application_lifespan(app: FastAPI):
     from deeptutor.multi_user.deleted_accounts import DeletedAccountCleanup
 
     # Whether or not the module is on: it may have been when the data was made.
-    deleted_account_cleanup = DeletedAccountCleanup(
-        (_forget_scheduled_jobs, _forget_recognition_records)
-    )
+    deleted_account_cleanup = DeletedAccountCleanup((_forget_recognition_records,))
     start_callbacks.append(deleted_account_cleanup.start)
     stop_callbacks.append(deleted_account_cleanup.stop)
     if catalog_prebuild is not None:
@@ -335,7 +285,6 @@ async def _application_lifespan(app: FastAPI):
         start_callbacks=start_callbacks,
         stop_callbacks=stop_callbacks,
         recovery_callback=application_container.recover_once,
-        control_callback=_handle_background_command,
         renew_interval_seconds=application_container.settings.renew_interval_seconds,
         recovery_interval_seconds=application_container.settings.recovery_interval_seconds,
     )
