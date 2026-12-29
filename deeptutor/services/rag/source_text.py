@@ -8,6 +8,7 @@ from deeptutor.multi_user.models import KnowledgeResource
 
 from .pipelines.library_search.book_catalog import TreeCatalogBuilder
 from .pipelines.library_search.fulltext_index.storage import read_parse_signatures
+from .source_pages import parse_artifacts_dir
 from .tm_blocks.models import TmBlocksDocument
 from .tm_blocks.ocr_adapters import OcrAdapterRegistry
 from .tm_blocks.page_text import PageText, PageTextBuilder
@@ -25,8 +26,9 @@ def read_source_text(
     The caller must resolve student read access before passing the resource.
     No parser, OCR job, or native PDF fallback is invoked here.
     """
-    _root, storage, cache = TreeCatalogBuilder._paths(resource, immutable=True)
-    record = read_parse_signatures(storage).get(document_key)
+    _root, _storage, cache = TreeCatalogBuilder._paths(resource, immutable=True)
+    library_dir = TreeCatalogBuilder._kb_dir(resource)
+    record = read_parse_signatures(parse_artifacts_dir(library_dir)).get(document_key)
     if not record:
         raise SourceMaterialNotFound
     if not record.get("parser_signature") or not record.get("source_digest"):

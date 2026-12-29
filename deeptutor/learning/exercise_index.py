@@ -2643,10 +2643,13 @@ class FulltextIndexBookText:
         return storage_dir, storage.database_path(storage_dir)
 
     def fingerprint(self, kb_name: str, document_key: str) -> str | None:
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
         from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-        storage_dir, database = self._database(self._resource(kb_name))
-        connection = storage.connect_database(database, read_only=True)
+        resource = self._resource(kb_name)
+        storage_dir, database = self._database(resource)
+        connection = storage.connect_database(database)
         try:
             digests = [
                 str(row[0])
@@ -2659,7 +2662,12 @@ class FulltextIndexBookText:
             connection.close()
         if not digests:
             return None
-        record = storage.read_parse_signatures(storage_dir).get(document_key) or {}
+        record = (
+            storage.read_parse_signatures(
+                parse_artifacts_dir(TreeCatalogBuilder._kb_dir(resource))
+            ).get(document_key)
+            or {}
+        )
         digest = digests[0] if len(digests) == 1 else str(record.get("source_digest") or "")
         if digest not in digests:
             digest = sorted(digests)[0]
@@ -2680,7 +2688,7 @@ class FulltextIndexBookText:
         digest = fingerprint.split(":", 1)[0]
         resource = self._resource(kb_name)
         _storage_dir, database = self._database(resource)
-        connection = storage.connect_database(database, read_only=True)
+        connection = storage.connect_database(database)
         try:
             rows = connection.execute(
                 "SELECT id, page_index, content FROM chunks "

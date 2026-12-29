@@ -5,21 +5,19 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from pathlib import Path
-import sqlite3
 import time
 from typing import Any
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.indexing_run import visible_run
 from deeptutor.knowledge.library_work import is_worked_on
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.rag.doc_weights import kb_config_entry
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
-)
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+from deeptutor.services.rag.library_search_readers import read_documents
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
+from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
 SUPPORTED_SUFFIXES = SLIDE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt", ".text", ".docx"}
 
@@ -81,17 +79,6 @@ def _cov(
     }
 
 
-def _fulltext_index_storage(kb_dir: Path) -> Path | None:
-    """Return the same published ready version used by library_search search."""
-    entry = latest_ready_provider_version(
-        kb_dir, "library_search"
-    ) or latest_published_fulltext_index_version(kb_dir)
-    if entry is None:
-        return None
-    storage_dir = Path(str(entry.get("storage_path") or ""))
-    return storage_dir if storage.database_path(storage_dir).is_file() else None
-
-
 def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
     supported: list[str] = []
     unsupported: list[str] = []
@@ -109,22 +96,18 @@ def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
     return supported, unsupported
 
 
-def _indexed_documents(storage_dir: Path) -> set[str]:
-    connection = storage.connect_database(storage.database_path(storage_dir), read_only=True)
-    try:
-        storage.assert_current_schema(connection)
-        return {
-            str(row[0])
-            for row in connection.execute("SELECT DISTINCT document_key FROM chunks")
-            if str(row[0] or "").strip()
-        }
-    finally:
-        connection.close()
+def _indexed_documents(kb_dir: Path) -> set[str]:
+    registry = document_registry(kb_dir / "metadata.json")
+    paths = {
+        str(entry["path"]): document_id
+        for document_id, entry in registry.items()
+        if isinstance(entry.get("path"), str)
+    }
+    indexed_ids = set(read_documents(kb_dir))
+    return {path for path, document_id in paths.items() if document_id in indexed_ids}
 
 
-def indexed_and_unread_documents(
-    kb_dir: Path, storage_dir: Path | None
-) -> tuple[list[str], int, int]:
+def indexed_and_unread_documents(kb_dir: Path) -> tuple[list[str], int, int]:
     """The library's present files that the index holds, how many it lacks, and how many it cannot hold.
 
     Unlike :func:`audit_kb_coverage`, one missing file does not rule out the others. Files that
@@ -134,9 +117,9 @@ def indexed_and_unread_documents(
     if not raw_dir.is_dir():
         return [], 0, 0
     supported, unsupported = _source_inventory(raw_dir)
-    if not supported or storage_dir is None:
+    if not supported:
         return [], len(supported), len(unsupported)
-    present = _indexed_documents(storage_dir) & set(supported)
+    present = _indexed_documents(kb_dir) & set(supported)
     return sorted(present), len(supported) - len(present), len(unsupported)
 
 
@@ -154,17 +137,14 @@ def failed_documents(kb_dir: Path) -> set[str]:
     entry = kb_config_entry(kb_dir.parent, kb_dir.name)
     if entry.get("rag_provider") != "library_search" or is_worked_on(kb_dir, entry):
         return set()
-    storage_dir = _fulltext_index_storage(kb_dir)
-    if storage_dir is None and entry.get("status") != "error":
-        return set()
     supported, _ = _source_inventory(kb_dir / "raw")
     try:
-        indexed = _indexed_documents(storage_dir) if storage_dir else set()
-    except (sqlite3.Error, storage.FtsSchemaMismatch):
-        return set()
+        indexed = _indexed_documents(kb_dir)
+    except (OSError, ValueError, RuntimeError, LibrarySearchServiceError):
+        # Without a readable index, only the last run's unread list can establish reader failures.
+        return _unread_by_last_run(kb_dir)
     failed = set(supported) - indexed - textless_files(kb_dir)
-    if storage_dir is None:
-        return failed & _unread_by_last_run(kb_dir)
+    failed |= _unread_by_last_run(kb_dir)
     if entry.get("status") == "error":
         # Those may be fine: only the index could not be written.
         return failed.difference(unfinished_files(kb_dir))
@@ -215,8 +195,7 @@ def unread_note(result: Mapping[str, Any]) -> str:
 
 def indexed_documents(kb_dir: Path) -> set[str]:
     """The files that the published index holds."""
-    storage_dir = _fulltext_index_storage(kb_dir)
-    return _indexed_documents(storage_dir) if storage_dir else set()
+    return _indexed_documents(kb_dir)
 
 
 def audit_kb_coverage(
@@ -224,6 +203,7 @@ def audit_kb_coverage(
     *,
     storage_dir: str | Path | None = None,
     expected: Collection[str] | None = None,
+    prepared_document_keys: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Compare raw supported documents with the newest fulltext_index chunk inventory.
 
@@ -251,39 +231,30 @@ def audit_kb_coverage(
             detail=f"The raw/ directory could not be audited: {type(exc).__name__}",
         )
 
-    audited_storage = (
-        Path(storage_dir) if storage_dir is not None else _fulltext_index_storage(root)
-    )
-    if audited_storage is None:
-        return _cov(
-            "missing_index",
-            storage_dir=None,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail="No ready fulltext_index SQLite index was found for this knowledge base.",
-        )
-
-    try:
-        index_keys = _indexed_documents(audited_storage)
-    except storage.FtsSchemaMismatch as exc:
-        return _cov(
-            "schema_mismatch",
-            storage_dir=audited_storage,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail=str(exc),
-        )
-    except (storage.FtsStorageError, sqlite3.Error) as exc:
-        return _cov(
-            "unsupported_layout",
-            storage_dir=audited_storage,
-            source_documents=len(supported),
-            unsupported=unsupported,
-            missing=supported,
-            detail=f"The full-text index could not be audited: {type(exc).__name__}",
-        )
+    audited_storage = parse_artifacts_dir(root)
+    if prepared_document_keys is not None:
+        index_keys = {str(key) for key in prepared_document_keys}
+    else:
+        try:
+            index_keys = _indexed_documents(root)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return _cov(
+                "schema_mismatch",
+                storage_dir=audited_storage,
+                source_documents=len(supported),
+                unsupported=unsupported,
+                missing=supported,
+                detail=str(exc),
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            return _cov(
+                "unsupported_layout",
+                storage_dir=audited_storage,
+                source_documents=len(supported),
+                unsupported=unsupported,
+                missing=supported,
+                detail=f"The full-text index could not be audited: {type(exc).__name__}",
+            )
 
     source_keys = set(supported)
     covered = source_keys & index_keys
@@ -311,9 +282,7 @@ def audit_kb_coverage(
             "Some supported raw documents have no indexed chunks."
             if missing
             else (
-                "The index contains stale documents that no longer exist in raw/."
-                if stale
-                else ""
+                "The index contains stale documents that no longer exist in raw/." if stale else ""
             )
         ),
     )

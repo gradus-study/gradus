@@ -96,7 +96,7 @@ def database_stamp(directory: Path) -> tuple[Any, ...]:
 
 
 def _read_fingerprint(directory: Path) -> str:
-    connection = storage.connect_database(storage.database_path(directory), read_only=True)
+    connection = storage.connect_database(storage.database_path(directory))
     try:
         return fingerprint(connection)
     finally:
@@ -209,7 +209,7 @@ def hydrate(
 ) -> list[dict[str, Any]]:
     if not ids:
         return []
-    connection = storage.connect_database(storage.database_path(directory), read_only=True)
+    connection = storage.connect_database(storage.database_path(directory))
     try:
         by_id = {}
         scope_clauses, scope_params = _scope_sql(row_scope)
@@ -459,7 +459,7 @@ async def _build(
     restart: bool,
 ) -> dict[str, Any]:
     database = storage.database_path(directory)
-    connection = storage.connect_database(database, read_only=True)
+    connection = storage.connect_database(database)
     try:
         connection.execute("BEGIN")
         storage.assert_current_schema(connection)

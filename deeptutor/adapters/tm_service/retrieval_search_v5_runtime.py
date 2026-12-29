@@ -136,6 +136,7 @@ _CONFIG_ERRORS = {
     "hybrid_key_absent",
 }
 _DEPENDENCY_ERRORS = {
+    "dependency_unavailable",
     "judge_not_configured",
     "hybrid_queue_full",
     "hybrid_request_failed",
@@ -667,10 +668,20 @@ async def handle_search_v5(
             if own.shared_libraries_unreadable:
                 notes.append("shared_libraries_unreadable")
             own_rows = describe_own_rows(service, own, own_result, notes)
+            own_rows = [
+                row
+                for row in own_rows
+                if row["library_ref"] in own.libraries
+                and (
+                    own.libraries[row["library_ref"]].folder / "raw" / row["document_key"]
+                ).is_file()
+            ]
             rows = []
             seen = set()
             excluded = set(request_body.exclude_chunk_ids or [])
-            held = own_result is not None and own_result.held
+            held = bool(request_body.exclude_chunk_ids) or (
+                own_result is not None and own_result.held
+            )
             course_material_document_keys: set[str] = set()
             for raw in row_scope.keep(result.get("sources") or []):
                 if not isinstance(raw, Mapping):
@@ -788,6 +799,21 @@ async def handle_search_v5(
                 facts = result.get("retrieval") or {}
                 result = {**result, "retrieval": {**facts, "qgate": {"status": "passed"}}}
             kb = classify_kb_search(result=result, sources=sources, threshold=threshold, held=held)
+            own_was_measured = any(
+                source.source_identity == "own_material" and source.score is not None
+                for source in sources
+            )
+            if not own_was_measured:
+                kb = kb.model_copy(
+                    update={
+                        "notes": [
+                            note
+                            for note in kb.notes
+                            if note
+                            != "Returned candidates have no eligible measured match or Q-GATE is unavailable."
+                        ]
+                    }
+                )
             raw_figures = result.get("figures") or []
             if not isinstance(raw_figures, list) or any(
                 not isinstance(row, Mapping) for row in raw_figures
@@ -830,6 +856,18 @@ async def handle_search_v5(
                     "figures": figures,
                     "figure_candidates_count": figure_count,
                     "scope_applied": request_body.scope is not None,
+                }
+            )
+            kb = kb.model_copy(
+                update={
+                    "sources": [
+                        source
+                        for source in kb.sources
+                        if source.library_ref not in own.libraries
+                        or (
+                            own.libraries[source.library_ref].folder / "raw" / source.document_key
+                        ).is_file()
+                    ]
                 }
             )
 
@@ -920,11 +958,21 @@ async def handle_search_v5(
             response = finalize_search_response(
                 kb_response=kb,
                 web_result=web_result,
-                web_note=web_note,
+                web_note=web_note if own_was_measured else None,
                 threshold=threshold,
             )
+            if not own_was_measured:
+                response = response.model_copy(
+                    update={
+                        "notes": [
+                            note
+                            for note in response.notes
+                            if not note.startswith("Web supplement failed:")
+                        ]
+                    }
+                )
             # What failed may answer another search; what was left out stays left out all turn.
-            if own.incomplete and response.reason_code == "no_more_sources":
+            if own.failure and response.reason_code == "no_more_sources":
                 response = response.model_copy(update={"reason_code": "no_sources"})
             return record(response, attempted=remaining > 0)
     except ScopeError as exc:

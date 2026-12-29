@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Hybrid KB recall with independent JEV figure retrieval and fulltext_index lifecycle."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -9,20 +10,35 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-import shutil
 import sqlite3
-import tempfile
 import time
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
+from uuid import uuid4
 
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
+from deeptutor.knowledge.document_registry import (
+    document_id_for_path,
+    ensure_library_label,
+    register_library_document,
 )
-from deeptutor.services.rag.index_versioning import list_kb_versions
+from deeptutor.knowledge.textless import forget_hashes
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.library_search_client import (
+    from_env as library_search_client,
+)
+from deeptutor.services.rag.library_search_readers import (
+    ServiceVisualBlockReader,
+    has_library_identity,
+    read_document_passages,
+    read_library_statuses,
+)
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.source_pages import (
+    parse_artifacts_dir,
+    parse_artifacts_lock,
+    persist_page_catalog,
+    remove_page_catalog_documents,
+)
 
 from .chunk_types import ChunkIdentity
 from .config import (
@@ -65,7 +81,7 @@ from .lanes import (
     LLMLaneQueryWriter,
     SourceLaneQueryWriter,
 )
-from .position import ExerciseHeaderLocator
+from .position import ExerciseHeaderLocator, attach_exercise_headers
 from .query_expander import (
     QueryExpander,
 )
@@ -254,148 +270,320 @@ class LibrarySearchPipeline:
 
     # ---- lifecycle -----------------------------------------------------
 
-    def _audit(self, kb_name: str, written: list[str]) -> tuple[dict[str, Any], bool]:
-        """The coverage, and whether the index has the ``written`` files.
-
-        Other files do not matter: one may wait for its own upload, have failed, or be deleted.
-        """
+    def _prepared_documents(
+        self, kb_name: str, file_paths: list[str], *, skip_unreadable: bool
+    ) -> tuple[dict[str, list[dict[str, Any]]], list[Any], list[Any], set[str]]:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        expected = {self._fts._document_key(Path(path), kb_dir) for path in written}
-        coverage = audit_kb_coverage(kb_dir, expected=expected - self._fts.unreadable_keys)
-        whole = coverage["status"] in {"complete", "partial"}
-        return coverage, whole and not coverage["missing_document_count"]
+        catalog_documents, chunks, accepted, visuals = self._fts._load_chunks(
+            file_paths,
+            kb_dir,
+            **self._fts._policy_args(kb_name),
+            skip_unreadable=skip_unreadable,
+        )
+        chunks, _ = self._fts._with_section_titles(chunks)
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for chunk in chunks:
+            grouped.setdefault(str(chunk["document_key"]), []).append(chunk)
+        return (
+            grouped,
+            visuals,
+            catalog_documents,
+            {self._fts._document_key(Path(path), kb_dir) for path in accepted},
+        )
 
-    async def initialize(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
+    @staticmethod
+    def _figure_inputs(visuals: list[Any], kb_dir: Path) -> list[dict[str, Any]]:
+        from deeptutor.services.rag.tm_blocks import TmVisualAssetPublisher
+
+        records = TmVisualAssetPublisher(kb_dir).publish(visuals)
+        figures = []
+        for record in records:
+            labels = [
+                {
+                    "kind": str(item.get("kind") or "figure"),
+                    "label_key": str(item.get("label") or ""),
+                    "label_display": str(item.get("display") or item.get("label") or ""),
+                    "occurrence": index,
+                }
+                for index, item in enumerate(record.get("figure_references") or [])
+            ]
+            figures.append(
+                {
+                    "asset_id": str(record["asset_id"]),
+                    "source_document_key": str(record.get("source_path") or ""),
+                    "caption": str(record.get("caption") or ""),
+                    "page_index": record.get("page_index"),
+                    "page": record.get("page_number"),
+                    "block_id": record.get("block_id"),
+                    "source_digest": str(record.get("source_hash") or ""),
+                    "file_name": str(record.get("file_name") or ""),
+                    "parser_signature": str(record.get("parser_signature") or ""),
+                    "block_order": int(record.get("block_order") or 0),
+                    "kind": str(record.get("kind") or "image"),
+                    "page_context": str(record.get("context") or ""),
+                    "bbox": record.get("bbox"),
+                    "image_sha256": str(record.get("image_sha256") or ""),
+                    "mime_type": str(record.get("mime_type") or ""),
+                    "size": int(record.get("size") or 0),
+                    "figure_label_display": record.get("figure_label"),
+                    "labels": labels,
+                    "extras": {
+                        "bound_caption": str(record.get("bound_caption") or ""),
+                        "caption_source": str(record.get("caption_source") or ""),
+                        "bind_side": str(record.get("bind_side") or ""),
+                        "bind_gap": record.get("bind_gap"),
+                        "bind_panel": bool(record.get("bind_panel")),
+                        "bind_caption_block_id": str(record.get("bind_caption_block_id") or ""),
+                        "front_matter": bool(record.get("front_matter")),
+                        "weak_candidate": bool(record.get("weak_candidate")),
+                    },
+                }
+            )
+        return figures
+
+    @staticmethod
+    def _passages(local_key: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        passages = []
+        for ordinal, row in enumerate(rows):
+            digest = str(row.get("source_digest") or "")
+            passages.append(
+                {
+                    "chunk_id": str(uuid4()),
+                    "text": str(row.get("content") or ""),
+                    "search_view": str(row.get("search_view") or "")
+                    or str(row.get("content") or ""),
+                    "page_index": row.get("page_index"),
+                    "source_digest": digest,
+                    "file_name": str(row.get("file_name") or Path(local_key).name),
+                    "page": row.get("page"),
+                    "page_label": row.get("page_label"),
+                    "locator_kind": str(row.get("locator_kind") or "page"),
+                    "block_ids": list(row.get("block_ids") or []),
+                    "page_source": row.get("page_source"),
+                    "alignment_score": row.get("alignment_score"),
+                    "alignment_method": row.get("alignment_method"),
+                    "reference_text": str(row.get("reference_text") or ""),
+                    "section": row.get("section"),
+                    "ordinal": ordinal,
+                    "metadata": {},
+                }
+            )
+        return passages
+
+    async def _write_prepared(
+        self,
+        kb_name: str,
+        grouped: dict[str, list[dict[str, Any]]],
+        visuals: list[Any],
+        catalog_documents: list[Any],
+    ) -> bool:
+        client = library_search_client()
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        before = {
-            str(entry.get("storage_path") or "")
-            for entry in list_kb_versions(kb_dir)
-            if entry.get("provider") == PROVIDER
+        library_id = ensure_library_label(kb_dir / "metadata.json")
+        figures = self._figure_inputs(visuals, kb_dir)
+        written: list[str] = []
+        document_ids: dict[str, str] = {}
+        try:
+            for path_key, rows in grouped.items():
+                _, document_id = register_library_document(kb_dir / "metadata.json", path_key)
+                document_ids[path_key] = document_id
+                passages = self._passages(path_key, rows)
+                await client.add_document(
+                    {
+                        "schema_version": "lib.add_document.v1",
+                        "library_id": library_id,
+                        "document_key": document_id,
+                        "vector_enabled": bool(self.kb_base_dir)
+                        and kb_purpose(self.kb_base_dir, kb_name) == "textbook",
+                        "passages": passages,
+                        "figures": [
+                            {
+                                key: value
+                                for key, value in figure.items()
+                                if key != "source_document_key"
+                            }
+                            for figure in figures
+                            if figure["source_document_key"] == path_key
+                        ],
+                    }
+                )
+                written.append(document_id)
+        except Exception:
+            for document_key in written:
+                try:
+                    await client.remove_document(
+                        {
+                            "schema_version": "lib.remove_document.v1",
+                            "library_id": library_id,
+                            "document_key": document_key,
+                        }
+                    )
+                except Exception:
+                    self.logger.exception("Could not compensate a partial library write")
+            raise
+        parse_dir = parse_artifacts_dir(kb_dir)
+        parse_dir.mkdir(parents=True, exist_ok=True)
+        signatures = {
+            document_ids[key]: self._fts._parse_records[key]
+            for key in grouped
+            if key in self._fts._parse_records
         }
-        success = await self._fts.initialize(kb_name, list(file_paths), **kwargs)
-        if not success:
-            return False
-        coverage, written = await asyncio.to_thread(self._audit, kb_name, list(file_paths))
-        if not written:
-            # FulltextIndex publishes its own version. When library_search rejects
-            # that new version, remove only the newly-created physical index;
-            # an older complete fulltext_index version remains available.
-            try:
-                for entry in list_kb_versions(kb_dir):
-                    location = str(entry.get("storage_path") or "")
-                    if location and location not in before:
-                        shutil.rmtree(Path(location), ignore_errors=True)
-            finally:
-                raise LibrarySearchCoverageError(coverage)
+        page_documents = []
+        for document in catalog_documents:
+            metadata = dict(getattr(document, "metadata", {}))
+            path_key = str(metadata.get("document_key") or "")
+            if path_key in document_ids:
+                metadata["document_key"] = document_ids[path_key]
+                document.metadata = metadata
+            page_documents.append(document)
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            write_parse_signatures,
+        )
+
+        with parse_artifacts_lock(parse_dir):
+            replaced = set(document_ids.values())
+            write_parse_signatures(parse_dir, signatures, replaced=replaced, merge=True)
+            persist_page_catalog(page_documents, parse_dir, replaced=replaced)
         return True
 
-    def _backup_ready_index(
-        self, kb_name: str
-    ) -> tuple[Path, Path, tempfile.TemporaryDirectory[str], bytes | None, bool] | None:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        version = latest_ready_provider_version(kb_dir, PROVIDER)
-        if version is None:
-            return None
-        storage_dir = Path(str(version["storage_path"]))
-        db_path = storage.database_path(storage_dir)
-        if not db_path.is_file():
-            return None
-        backup_dir = tempfile.TemporaryDirectory(prefix="library-search-backup-")
-        backup_db = Path(backup_dir.name) / "fulltext_index.sqlite3"
-        try:
-            with sqlite3.connect(db_path) as source, sqlite3.connect(backup_db) as target:
-                source.backup(target)
-        except Exception:
-            backup_dir.cleanup()
-            raise
-        signatures_path = storage_dir / storage.PARSE_SIGNATURES_FILENAME
-        if signatures_path.is_file():
-            shutil.copy2(signatures_path, Path(backup_dir.name) / signatures_path.name)
-        pages_path = storage_dir / "source_pages.json"
-        pages_bytes = pages_path.read_bytes() if pages_path.is_file() else None
-        return storage_dir, db_path, backup_dir, pages_bytes, pages_path.exists()
-
-    def _restore_ready_index(
+    async def _prepare_and_write(
         self,
+        kb_name: str,
+        file_paths: list[str],
         *,
-        db_path: Path,
-        backup_db: Path,
-        pages_path: Path,
-        pages_bytes: bytes | None,
-        pages_existed: bool,
-    ) -> None:
-        with sqlite3.connect(backup_db) as source, sqlite3.connect(db_path) as target:
-            source.backup(target)
-        signatures_backup = Path(backup_db).parent / storage.PARSE_SIGNATURES_FILENAME
-        signatures_path = Path(db_path).parent / storage.PARSE_SIGNATURES_FILENAME
-        if signatures_backup.is_file():
-            shutil.copy2(signatures_backup, signatures_path)
-        else:
-            signatures_path.unlink(missing_ok=True)
-        if pages_existed:
-            pages_path.write_bytes(pages_bytes or b"")
-        else:
-            pages_path.unlink(missing_ok=True)
+        operation: Literal["initialize", "add_documents"],
+        indexed_file_callback: Any | None = None,
+        read_failure_callback: Any | None = None,
+    ) -> bool:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        grouped, visuals, catalog_documents, prepared = await asyncio.to_thread(
+            self._prepared_documents,
+            kb_name,
+            list(file_paths),
+            skip_unreadable=True,
+        )
+        self._fts._record_textless(kb_dir)
+        expected = {self._fts._document_key(Path(path), kb_dir) for path in file_paths}
+        coverage = audit_kb_coverage(
+            kb_dir,
+            expected=expected,
+            prepared_document_keys=prepared,
+        )
+        explained = self._fts.unreadable_keys | self._fts._textless_keys
+        if set(coverage["missing_document_keys"]) - explained:
+            raise LibrarySearchCoverageError(coverage)
+        unreadable = list(self._fts._unreadable.values())
+        if read_failure_callback is not None:
+            for path, error in unreadable:
+                read_failure_callback(str(path), error)
+        textless = expected & self._fts._textless_keys
+        # A textless replacement must stop serving the previous text before it can be retried.
+        for document_key in textless:
+            await self.remove_document(kb_name, document_key)
+        forget_hashes(kb_dir, textless)
+        if not grouped:
+            # Reader failures must retain their original cause when no file was readable.
+            if unreadable and not textless:
+                raise unreadable[0][1]
+            # Empty service documents keep readiness authoritative even for a library of scans.
+            if textless:
+                client = library_search_client()
+                library_id = ensure_library_label(kb_dir / "metadata.json")
+                for path in file_paths:
+                    document_key = self._fts._document_key(Path(path), kb_dir)
+                    if document_key not in textless:
+                        continue
+                    _, service_document_id = register_library_document(
+                        kb_dir / "metadata.json", document_key
+                    )
+                    await client.add_document(
+                        {
+                            "schema_version": "lib.add_document.v1",
+                            "library_id": library_id,
+                            "document_key": service_document_id,
+                            "vector_enabled": False,
+                            "passages": [],
+                            "figures": [],
+                        }
+                    )
+                if operation == "initialize":
+                    return True
+                # Recognition callers need the parser error to distinguish an unsuccessful retry.
+                if self._fts._empty_pdf_error is not None:
+                    raise self._fts._empty_pdf_error
+                # An add receipt must not make a textless file count as successfully indexed.
+                return False
+            raise ValueError("No searchable content was found for the full-text index.")
+        # Readable files remain usable when other files in the same batch could not be read.
+        success = await self._write_prepared(kb_name, grouped, visuals, catalog_documents)
+        if success and indexed_file_callback is not None:
+            indexed_file_callback(
+                [
+                    path
+                    for path in file_paths
+                    if self._fts._document_key(Path(path), kb_dir) in prepared
+                ]
+            )
+        return success
+
+    async def initialize(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
+        return await self._prepare_and_write(
+            kb_name,
+            list(file_paths),
+            operation="initialize",
+            indexed_file_callback=kwargs.get("indexed_file_callback"),
+            read_failure_callback=kwargs.get("read_failure_callback"),
+        )
 
     async def add_documents(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        before_versions = {
-            str(entry.get("storage_path") or "")
-            for entry in list_kb_versions(kb_dir)
-            if entry.get("provider") == PROVIDER
-        }
-        try:
-            backup = await asyncio.to_thread(self._backup_ready_index, kb_name)
-        except Exception as exc:
-            raise RuntimeError(
-                "library_search could not snapshot the ready full-text index; "
-                "add_documents was refused before writing."
-            ) from exc
-        try:
-            success = await self._fts.add_documents(kb_name, list(file_paths), **kwargs)
-            if not success:
-                if backup is not None:
-                    backup[2].cleanup()
-                return False
-            coverage, written = await asyncio.to_thread(self._audit, kb_name, list(file_paths))
-        except Exception:
-            if backup is not None:
-                backup[2].cleanup()
-            raise
-        if written:
-            if backup is not None:
-                backup[2].cleanup()
-            return True
-
-        rolled_back = True
-        try:
-            if backup is not None:
-                storage_dir, db_path, backup_dir, pages_bytes, pages_existed = backup
-                await asyncio.to_thread(
-                    self._restore_ready_index,
-                    db_path=db_path,
-                    backup_db=Path(backup_dir.name) / "fulltext_index.sqlite3",
-                    pages_path=storage_dir / "source_pages.json",
-                    pages_bytes=pages_bytes,
-                    pages_existed=pages_existed,
-                )
-                backup_dir.cleanup()
-            else:
-                for entry in list_kb_versions(kb_dir):
-                    location = str(entry.get("storage_path") or "")
-                    if location and location not in before_versions:
-                        shutil.rmtree(Path(location), ignore_errors=True)
-        except Exception:
-            rolled_back = False
-            if backup is not None:
-                backup[2].cleanup()
-        raise LibrarySearchCoverageError(coverage, rolled_back=rolled_back)
+        return await self._prepare_and_write(
+            kb_name,
+            list(file_paths),
+            operation="add_documents",
+            indexed_file_callback=kwargs.get("indexed_file_callback"),
+            read_failure_callback=kwargs.get("read_failure_callback"),
+        )
 
     async def delete(self, kb_name: str, **kwargs: Any) -> bool:
-        return await self._fts.delete(kb_name, **kwargs)
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        await library_search_client().remove_document(
+            {
+                "schema_version": "lib.remove_document.v1",
+                "library_id": ensure_library_label(kb_dir / "metadata.json"),
+                "document_key": None,
+            }
+        )
+        parse_dir = parse_artifacts_dir(kb_dir)
+        with parse_artifacts_lock(parse_dir):
+            for name in ("parse_signatures.json", "source_pages.json"):
+                (parse_dir / name).unlink(missing_ok=True)
+        return True
 
     async def remove_document(self, kb_name: str, document_key: str) -> bool:
-        return await self._fts.remove_document(kb_name, document_key)
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        try:
+            stored_document_id = document_id_for_path(kb_dir / "metadata.json", document_key)
+        except KeyError:
+            return True
+        await library_search_client().remove_document(
+            {
+                "schema_version": "lib.remove_document.v1",
+                "library_id": ensure_library_label(kb_dir / "metadata.json"),
+                "document_key": stored_document_id,
+            }
+        )
+        parse_dir = parse_artifacts_dir(kb_dir)
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            write_parse_signatures,
+        )
+
+        with parse_artifacts_lock(parse_dir):
+            write_parse_signatures(parse_dir, {}, replaced={stored_document_id}, merge=True)
+            remove_page_catalog_documents({stored_document_id}, parse_dir)
+        from deeptutor.knowledge.document_registry import remove_library_document
+
+        remove_library_document(kb_dir / "metadata.json", stored_document_id)
+        return True
 
     # ---- search plumbing ----------------------------------------------
 
@@ -573,27 +761,6 @@ class LibrarySearchPipeline:
         candidate.setdefault("chunk_id", ChunkIdentity.of(candidate)[0])
         return candidate
 
-    def _fts_queries(
-        self,
-        storage_dir: Path,
-        *,
-        queries: list[str],
-        per_query_limit: int,
-        document_keys: list[str] | None,
-        doc_weights: Mapping[str, float] | None = None,
-    ) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for query in queries:
-            for row in storage.search_database(
-                storage.database_path(storage_dir),
-                query,
-                top_k=per_query_limit,
-                document_keys=document_keys,
-                doc_weights=doc_weights,
-            ):
-                rows.append(self._as_candidate(row, query))
-        return rows
-
     @staticmethod
     def _number(value: Any) -> float | None:
         if value is None or isinstance(value, bool):
@@ -641,43 +808,27 @@ class LibrarySearchPipeline:
         """
         if not selected:
             return
-        try:
-            connection = storage.connect_database(
-                storage.database_path(storage_dir), read_only=True
-            )
-        except (storage.FtsStorageError, sqlite3.Error, OSError):
-            return
-        try:
-            locator = ExerciseHeaderLocator(connection)
-            for candidate in selected:
-                if candidate.get("window_of"):
-                    # A window takes the header of its first member row that has one (once).
-                    members = [
-                        {
-                            **member,
-                            "document_key": member.get("document_key")
-                            or candidate.get("document_key"),
-                        }
-                        for member in candidate.get("_window_members") or []
-                    ]
-                    header = next(
-                        (
-                            found
-                            for found in (locator.header(member) for member in members)
-                            if found
-                        ),
-                        "",
-                    )
-                else:
-                    header = locator.header(
-                        candidate, from_position=candidate.get("_position_method") is not None
-                    )
-                if header:
-                    candidate["exercise_section_header"] = header
-        except sqlite3.Error:
-            return
-        finally:
-            connection.close()
+        by_document: dict[str, list[dict[str, Any]]] = {}
+        for candidate in selected:
+            key = str(candidate.get("document_key") or "")
+            if key:
+                by_document.setdefault(key, [])
+        id_by_path = {
+            path: document_id_for_path(storage_dir / "metadata.json", path) for path in by_document
+        }
+        all_rows = [
+            row
+            for document_id in id_by_path.values()
+            for row in read_document_passages(storage_dir, document_id)
+        ]
+        lookup_rows = [
+            {**candidate, "document_key": id_by_path[str(candidate["document_key"])]}
+            for candidate in selected
+        ]
+        attach_exercise_headers(all_rows, lookup_rows)
+        for candidate, lookup in zip(selected, lookup_rows, strict=True):
+            if lookup.get("exercise_section_header"):
+                candidate["exercise_section_header"] = lookup["exercise_section_header"]
 
     @classmethod
     def _public_concept_coverage(
@@ -739,7 +890,7 @@ class LibrarySearchPipeline:
             text = f"{header}\n{text}"
         else:
             header = ""
-        digest, _source_digest = ChunkIdentity.of(candidate)
+        digest = str(candidate.get("chunk_id") or ChunkIdentity.of(candidate)[0])
         relevance = self._number(candidate.get("score"))
         bm25 = float(candidate.get("bm25_score") or 0.0)
         chunk_types = [
@@ -777,6 +928,9 @@ class LibrarySearchPipeline:
             # None when the row has no exercise section header (no empty string).
             "section_header": header or None,
         }
+        visual_asset_ids = candidate.get("visual_asset_ids") or []
+        if visual_asset_ids:
+            source["visual_asset_id"] = str(visual_asset_ids[0])
         if candidate.get("merged_neighbour"):
             # JEV read this chunk with the named next chunk appended.
             source["merged_neighbour"] = candidate["merged_neighbour"]
@@ -843,8 +997,8 @@ class LibrarySearchPipeline:
         sources: list[dict[str, Any]],
         exclude_asset_ids: Sequence[str] = (),
     ):
-        with storage.VisualBlockReader(storage.database_path(storage_dir)) as reader:
-            return FigureCandidateBuilder().build(sources, reader, exclude_asset_ids)
+        reader = ServiceVisualBlockReader(storage_dir)
+        return FigureCandidateBuilder().build(sources, reader, exclude_asset_ids)
 
     @staticmethod
     def _skipped_figures_result(
@@ -1152,14 +1306,14 @@ class LibrarySearchPipeline:
         config = self._configure()
         judge = self._judge_client(config)
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, PROVIDER)
-        if version is None:
-            version = await asyncio.to_thread(latest_published_fulltext_index_version, kb_dir)
-        if version is None:
+        status = None
+        if kb_dir.is_dir() and has_library_identity(kb_dir):
+            status = (await asyncio.to_thread(read_library_statuses, [kb_dir]))[kb_dir]
+        if status is None or not status["usable"]:
             return {"error_type": "fts_index_missing", "needs_reindex": True}
         if not candidates_mode and not getattr(judge, "is_configured", lambda: True)():
             return {"error_type": "judge_not_configured", "needs_reindex": False}
-        storage_dir = Path(str(version["storage_path"]))
+        storage_dir = kb_dir
         try:
             chunks = await asyncio.to_thread(ChunkRefReader.read, storage_dir, list(ref_chunk_ids))
         except storage.FtsSchemaMismatch:

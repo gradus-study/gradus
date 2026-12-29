@@ -125,7 +125,15 @@ def _write_metadata(metadata_file: Path, metadata: dict) -> None:
         # Index snapshots do not own attachment identity or material ownership.
         # Preserve the current maps even when indexing began before a save.
         current = _read_metadata(metadata_file)
-        for key in ("adders", "attachment_saves", DELETED_KEY, TEXTLESS_KEY, UNFINISHED_KEY):
+        for key in (
+            "adders",
+            "attachment_saves",
+            DELETED_KEY,
+            TEXTLESS_KEY,
+            UNFINISHED_KEY,
+            "library_search_label",
+            "library_search_documents",
+        ):
             if key in current:
                 metadata[key] = current[key]
         atomic_write_json(metadata_file, metadata)
@@ -390,12 +398,8 @@ class DocumentAdder:
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
-        # library_search audits raw/ coverage after every add_documents call.
-        # Sending the whole staged list in one call keeps folder sync at one
-        # version (#2173) and lets multi-file library_search batches satisfy
-        # coverage in a single transaction. A single file stays on the per-file
-        # path, and a batch that throws falls back there so one bad file does
-        # not discard the others.
+        # The library search service writes a batch atomically from the caller's perspective.
+        # Retrying its failed batch one file at a time could publish only part of it.
         if len(new_files) > 1:
             return await self._process_provider_batch(new_files)
         return await self._process_provider_files_one_by_one(new_files)
@@ -404,6 +408,7 @@ class DocumentAdder:
         """Index every staged file in one provider add_documents call."""
         requested = {str(path.resolve()): path for path in new_files}
         confirmed: list[Path] = []
+        read_failures: dict[str, DocumentIndexFailure] = {}
         seen: set[str] = set()
         callback_fired = False
 
@@ -420,6 +425,15 @@ class DocumentAdder:
                     continue
                 seen.add(key)
                 confirmed.append(path)
+
+        def on_read_failure(raw: str, error: Exception) -> None:
+            try:
+                key = str(Path(raw).resolve())
+            except OSError:
+                return
+            path = requested.get(key)
+            if path is not None:
+                read_failures[key] = DocumentIndexFailure.of(path, error)
 
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         total_files = len(new_files)
@@ -438,6 +452,7 @@ class DocumentAdder:
                 self.kb_name,
                 [str(path) for path in new_files],
                 indexed_file_callback=on_indexed,
+                read_failure_callback=on_read_failure,
             )
         except PermissionError as exc:
             logger.exception(
@@ -449,6 +464,8 @@ class DocumentAdder:
         except LibraryDeletedError:
             raise
         except Exception as exc:
+            if self.rag_provider == "library_search":
+                raise
             logger.warning(
                 "%s batch of %d file(s) failed (%s); retrying one file at a time",
                 self.rag_provider,
@@ -469,7 +486,10 @@ class DocumentAdder:
         # batch. A receipt that omits a file means that file was skipped.
         processed = list(new_files) if not callback_fired else confirmed
         failures = [
-            DocumentIndexFailure(path, "Provider skipped this file.")
+            read_failures.get(
+                str(path.resolve()),
+                DocumentIndexFailure(path, "Provider skipped this file."),
+            )
             for path in new_files
             if path not in processed
         ]
@@ -500,11 +520,7 @@ class DocumentAdder:
     async def _process_provider_files_one_by_one(
         self, new_files: List[Path]
     ) -> DocumentIndexResult:
-        """Index each staged file with its own provider call.
-
-        FTS providers use it for a single file, and as the fallback when a
-        multi-file publish throws.
-        """
+        """Index each staged file with its own provider call."""
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         processed_files: list[Path] = []
         failures: list[DocumentIndexFailure] = []

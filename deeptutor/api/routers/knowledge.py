@@ -1971,7 +1971,11 @@ async def update_kb_config(kb_name: str, config: dict):
     """Update configuration for a specific knowledge base."""
     try:
         from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
-        from deeptutor.services.rag.index_probe import has_ready_provider_index
+        from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+        from deeptutor.services.rag.library_search_readers import (
+            has_library_identity,
+            read_library_statuses_async,
+        )
 
         config = dict(config or {})
         manager, kb_name, kb_base_dir = await asyncio.to_thread(_writable_kb, kb_name)
@@ -2009,9 +2013,18 @@ async def update_kb_config(kb_name: str, config: dict):
             current_provider = _validate_registered_provider(
                 current_config.get("rag_provider") or DEFAULT_PROVIDER
             )
+            kb_dir = kb_base_dir / kb_name
+            if has_library_identity(kb_dir):
+                current_provider = LIBRARY_SEARCH_PROVIDER
             if requested_provider != current_provider:
-                kb_dir = kb_base_dir / kb_name
-                if kb_dir.exists() and has_ready_provider_index(kb_dir, current_provider):
+                ready = False
+                if (
+                    current_provider == LIBRARY_SEARCH_PROVIDER
+                    and kb_dir.is_dir()
+                    and has_library_identity(kb_dir)
+                ):
+                    ready = (await read_library_statuses_async([kb_dir]))[kb_dir]["usable"]
+                if ready:
                     raise HTTPException(
                         status_code=409,
                         detail=(
@@ -3365,6 +3378,28 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(dest))
+    if entry.get("rag_provider") == "library_search":
+        from deeptutor.knowledge.document_registry import (
+            document_registry,
+            move_library_document,
+        )
+
+        metadata_file = manager.get_knowledge_base_path(kb_name) / "metadata.json"
+        registered_paths = {
+            str(value["path"]): document_id
+            for document_id, value in document_registry(metadata_file).items()
+            if isinstance(value.get("path"), str)
+        }
+        destination_rel = dest.relative_to(raw_dir.resolve()).as_posix()
+        for old_rel in material_paths:
+            old_path = Path(old_rel)
+            if src.is_dir():
+                new_rel = (Path(destination_rel) / old_path.relative_to(source_rel)).as_posix()
+            else:
+                new_rel = destination_rel
+            document_id = registered_paths.get(old_rel)
+            if document_id:
+                move_library_document(metadata_file, document_id, new_rel)
     await asyncio.to_thread(
         _move_material_adders,
         manager.get_knowledge_base_path(kb_name),
@@ -3790,8 +3825,8 @@ async def kb_book_catalog(
                 exc,
             )
         if page_count is None:
-            # Old indexes have no ``source_pages.json``; the last searchable
-            # page plus one is the most this catalog can prove.
+            # If the service has no located passage, the last catalogued page
+            # plus one is the most this response can prove.
             page_count = document.max_page + 1
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -5146,13 +5181,25 @@ async def reindex_knowledge_base(
             force_reindex = True
         kb_dir = kb_base_dir / kb_name
         signature_hash = kb_provider
-        from deeptutor.services.rag.index_probe import has_ready_provider_index
+        from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+        from deeptutor.services.rag.library_search_readers import (
+            has_library_identity,
+            read_library_statuses_async,
+        )
+
+        index_ready = False
+        if (
+            kb_provider == LIBRARY_SEARCH_PROVIDER
+            and kb_dir.is_dir()
+            and has_library_identity(kb_dir)
+        ):
+            index_ready = (await read_library_statuses_async([kb_dir]))[kb_dir]["usable"]
 
         if (
             isinstance(embedding_model, str)
             and embedding_model
             and embedding_selection
-            and not has_ready_provider_index(kb_dir, kb_provider)
+            and not index_ready
             and not FileTypeRouter.collect_supported_files(kb_dir / "raw", recursive=True)
         ):
             from deeptutor.services.rag.embedding_binding import binding_fields

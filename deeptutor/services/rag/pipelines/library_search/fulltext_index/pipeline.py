@@ -8,22 +8,18 @@ tag-weighted document scores.
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
-import shutil
 import sqlite3
-import threading
 from types import SimpleNamespace
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable
 
-from deeptutor.knowledge.textless import forget_hashes, record_textless_files, was_indexed
+from deeptutor.knowledge.textless import record_textless_files, was_indexed
 from deeptutor.knowledge.unfinished import mark_unread
 from deeptutor.runtime.home import get_runtime_data_root
-from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.progress import (
@@ -34,17 +30,10 @@ from deeptutor.services.parsing.progress import (
 )
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.doc_weights import doc_multipliers, kb_config_entry
-from deeptutor.services.rag.index_versioning import (
-    list_kb_versions,
-    resolve_storage_dir_for_rebuild,
-)
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.linked_kb import files_inside
 from deeptutor.services.rag.source_pages import (
     SourcePageError,
     build_pdf_documents,
-    page_catalog,
-    persist_page_catalog,
     source_digest,
 )
 from deeptutor.services.rag.tm_blocks import (
@@ -58,7 +47,6 @@ from deeptutor.services.rag.tm_blocks import (
     SearchViewBuilder,
     TmBlocksCache,
     TmBlocksChunker,
-    TmVisualAssetPublisher,
     TmVisualBlock,
 )
 from deeptutor.services.rag.tm_blocks.models import DerivationRule
@@ -76,8 +64,6 @@ from .slides import SLIDE_SUFFIXES, slide_documents
 
 PROVIDER = storage.PROVIDER
 _DocumentLoader = Callable[[Path, Path], list[Any]]
-_KB_WRITE_LOCKS: dict[str, threading.RLock] = {}
-_KB_WRITE_LOCKS_GUARD = threading.Lock()
 
 
 class FulltextIndexCacheMiss(FileNotFoundError):
@@ -92,12 +78,6 @@ class FulltextIndexNeedsMineruParse(ValueError):
     """A PDF produced no searchable physical page text."""
 
     reason = "needs_mineru_parse"
-
-
-def _kb_write_lock(kb_dir: Path) -> threading.RLock:
-    key = str(Path(kb_dir).resolve())
-    with _KB_WRITE_LOCKS_GUARD:
-        return _KB_WRITE_LOCKS.setdefault(key, threading.RLock())
 
 
 class FulltextIndex:
@@ -136,11 +116,6 @@ class FulltextIndex:
             )
         )
 
-    @contextmanager
-    def _write_scope(self, kb_dir: Path) -> Iterator[None]:
-        with _kb_write_lock(kb_dir):
-            yield
-
     def _parser(self) -> Any:
         if self._parse_service is None:
             from deeptutor.services.parsing import get_parse_service
@@ -178,9 +153,7 @@ class FulltextIndex:
                 f"The current {engine} parser is unavailable for {path.name}: {exc}"
             ) from exc
         source_hash = cache.source_hash_from_path(path)
-        hit = cache.lookup_with_fallback(
-            self._parse_cache_root(), source_hash, signature, engine
-        )
+        hit = cache.lookup_with_fallback(self._parse_cache_root(), source_hash, signature, engine)
         if hit is not None:
             signature = hit.name  # The signature actually used
         if hit is None:
@@ -222,8 +195,10 @@ class FulltextIndex:
             adapter.name,
             adapter.version,
         )
-        if document is not None and crops_dir is not None and not self._crops_present(
-            document, crops_dir
+        if (
+            document is not None
+            and crops_dir is not None
+            and not self._crops_present(document, crops_dir)
         ):
             document = None  # a crop file is gone: re-convert, which re-crops
         if document is not None and engine != "mineru":
@@ -236,8 +211,7 @@ class FulltextIndex:
                 document = adapter.convert(source)
             except (ValueError, SourcePageError) as exc:
                 message = (
-                    f"The {engine} parse-cache entry for {path.name} cannot be "
-                    f"converted: {exc}"
+                    f"The {engine} parse-cache entry for {path.name} cannot be converted: {exc}"
                 )
                 self.logger.warning(message)
                 raise FulltextIndexCacheMiss(message) from exc
@@ -257,9 +231,7 @@ class FulltextIndex:
             asset_dir=crops_dir if crops_dir is not None else assets,
         ).build(document)
 
-    def _check_manifest_digest(
-        self, entry: Path, digest: str, engine: str, path: Path
-    ) -> None:
+    def _check_manifest_digest(self, entry: Path, digest: str, engine: str, path: Path) -> None:
         """A manifest ``ocr_pages_sha256`` that disagrees with the file is a miss."""
         try:
             manifest = json.loads((Path(entry) / cache.MANIFEST_FILENAME).read_text("utf-8"))
@@ -416,9 +388,7 @@ class FulltextIndex:
             )
         return str(policy)
 
-    def _load_pdf_pages(
-        self, path: Path, kb_dir: Path, parse_policy: str = "live"
-    ) -> list[Any]:
+    def _load_pdf_pages(self, path: Path, kb_dir: Path, parse_policy: str = "live") -> list[Any]:
         """Use a ready parse cache (ovisocr, paddlevl, mineru), then the active parser."""
         configured: str | None = None
         try:
@@ -436,8 +406,7 @@ class FulltextIndex:
                 self.logger.info("%s; trying the next engine", exc)
         if parse_policy == "cache_only":
             raise FulltextIndexCacheMiss(
-                f"{path.name} (sha256 {cache.source_hash_from_path(path)}): "
-                f"{' | '.join(reasons)}"
+                f"{path.name} (sha256 {cache.source_hash_from_path(path)}): {' | '.join(reasons)}"
             )
         self.logger.info("no parse cache for %s; falling back to the active parser", path.name)
 
@@ -459,15 +428,12 @@ class FulltextIndex:
     ) -> list[Any]:
         if self._document_loader is not None:
             loaded = self._document_loader(path, kb_dir)
-            first_metadata = (
-                dict(getattr(loaded[0], "metadata", {}) or {}) if loaded else {}
-            )
+            first_metadata = dict(getattr(loaded[0], "metadata", {}) or {}) if loaded else {}
             source = AdapterSource(
                 path=path,
                 kb_dir=kb_dir,
                 document_key=str(
-                    first_metadata.get("document_key")
-                    or self._document_key(path, kb_dir)
+                    first_metadata.get("document_key") or self._document_key(path, kb_dir)
                 ),
                 source_digest="",
                 parsed=SimpleNamespace(documents=loaded),
@@ -517,9 +483,9 @@ class FulltextIndex:
     @staticmethod
     def _built_pages(source: AdapterSource) -> list[Any]:
         document = LegacyDocumentAdapter().convert(source)
-        return PageTextBuilder(
-            source.path, document_key=source.document_key, asset_dir=None
-        ).build(document)
+        return PageTextBuilder(source.path, document_key=source.document_key, asset_dir=None).build(
+            document
+        )
 
     @staticmethod
     def _chunk_documents(
@@ -563,8 +529,7 @@ class FulltextIndex:
                 chunk = {
                     "document_key": metadata["document_key"],
                     "source_digest": metadata["source_digest"],
-                    "file_name": metadata.get("file_name")
-                    or Path(metadata["document_key"]).name,
+                    "file_name": metadata.get("file_name") or Path(metadata["document_key"]).name,
                     "page_index": page_index if is_page else None,
                     "page": page,
                     "page_label": page_label,
@@ -671,9 +636,7 @@ class FulltextIndex:
                 for visual in getattr(document, "visual_blocks", ())
             )
         self._parse_records = {
-            key: value
-            for key, value in self._parse_records.items()
-            if key in self._loaded_keys
+            key: value for key, value in self._parse_records.items() if key in self._loaded_keys
         }
         if cache_misses:
             missed = FulltextIndexCacheMiss(
@@ -698,41 +661,6 @@ class FulltextIndex:
         """The files that the last rebuild could not read."""
         return set(self._unreadable)
 
-    def _keep_old_text(
-        self, kb_dir: Path, connection: sqlite3.Connection, storage_dir: Path
-    ) -> list[str]:
-        """Copy what the previous index has of unreadable files that did not change.
-
-        Their text may come from paid recognition. Returns the paths of the files kept.
-        """
-        previous = self._fulltext_index_version(kb_dir)
-        if previous is None or not self._unreadable:
-            return []
-        kept: list[str] = []
-        signatures = storage.read_parse_signatures(previous)
-        for key, (path, _error) in self._unreadable.items():
-            try:
-                digest = self._source_digest(path)
-                if storage.copy_document(
-                    storage.database_path(previous), connection, key, source_digest=digest
-                ):
-                    kept.append(key)
-            except (OSError, storage.FtsStorageError, sqlite3.Error) as exc:
-                self.logger.error("The indexed text of %s could not be kept: %s", path.name, exc)
-        if kept:
-            persist_page_catalog(
-                [
-                    SimpleNamespace(metadata=page)
-                    for page in page_catalog(previous)
-                    if page.get("document_key") in kept
-                ],
-                storage_dir,
-            )
-            self._parse_records.update(
-                {key: signatures[key] for key in kept if key in signatures}
-            )
-        return [str(self._unreadable[key][0]) for key in kept]
-
     def _read_file(
         self, path: Path, kb_dir: Path, document_key: str, parse_policy: str
     ) -> tuple[list[Any], list[Any], list[dict[str, Any]]]:
@@ -755,11 +683,38 @@ class FulltextIndex:
 
             if restore_recognized_text(path, self._parse_cache_root()) and (found := read())[2]:
                 return found
+            preserved = self._read_indexed_passages(kb_dir, document_key)
+            if preserved:
+                return [], [], preserved
             if not isinstance(error, FulltextIndexCacheMiss):
-                raise FulltextIndexTextLost(f"The text of {path.name}, indexed before, could not be read.")
+                raise FulltextIndexTextLost(
+                    f"The text of {path.name}, indexed before, could not be read."
+                )
         if error is not None:
             raise error
         return found
+
+    @staticmethod
+    def _read_indexed_passages(kb_dir: Path, document_key: str) -> list[dict[str, Any]]:
+        """Read previously indexed passages from the search service when source caches are gone."""
+        from deeptutor.knowledge.document_registry import document_id_for_path
+        from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+        from deeptutor.services.rag.library_search_readers import read_document_passages
+
+        try:
+            document_id = document_id_for_path(kb_dir / "metadata.json", document_key)
+            rows = read_document_passages(kb_dir, document_id)
+        except (KeyError, OSError, ValueError, LibrarySearchServiceError):
+            return []
+        return [
+            {
+                **row,
+                "document_key": document_key,
+                "content": str(row.get("content") or row.get("text") or ""),
+            }
+            for row in rows
+            if str(row.get("content") or row.get("text") or "").strip()
+        ]
 
     def _record_textless(self, kb_dir: Path) -> None:
         record_textless_files(
@@ -775,21 +730,11 @@ class FulltextIndex:
 
     @staticmethod
     def _fulltext_index_version(kb_dir: Path) -> Path | None:
-        for entry in list_kb_versions(kb_dir):
-            if (
-                entry.get("provider") == PROVIDER
-                and entry.get("signature") == PROVIDER
-                and entry.get("ready")
-            ):
-                path = Path(str(entry["storage_path"]))
-                meta = FulltextIndex._read_meta(path / "meta.json")
-                if isinstance(meta, dict) and meta.get("state") not in (
-                    None,
-                    "published",
-                ):
-                    continue
-                if storage.database_path(path).is_file():
-                    return path
+        from deeptutor.services.rag.library_search_readers import read_library_statuses
+
+        status = read_library_statuses([kb_dir])[kb_dir]
+        if not status["usable"]:
+            return None
         return None
 
     @staticmethod
@@ -800,224 +745,17 @@ class FulltextIndex:
             return None
         return payload if isinstance(payload, dict) else None
 
-    @staticmethod
-    def _group_chunks(
-        chunks: list[dict[str, Any]],
-    ) -> dict[str, list[dict[str, Any]]]:
-        by_document: dict[str, list[dict[str, Any]]] = {}
-        for chunk in chunks:
-            by_document.setdefault(chunk["document_key"], []).append(chunk)
-        return by_document
-
     def _with_section_titles(
         self,
         chunks: list[dict[str, Any]],
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        """Add catalog section titles to page chunks' search views.
-
-        Returns the chunks and the document keys whose catalog was not ready.
-        """
+        """Add catalog section titles to page chunks' search views."""
         try:
             cache_root: Path | None = self._parse_cache_root()
         except Exception:  # noqa: BLE001 - no path service means no catalog
             cache_root = None
         annotator = SectionViewAnnotator(cache_root, self._parse_records)
         return annotator.annotate(chunks), list(annotator.catalog_missing)
-
-    @staticmethod
-    def _merged_catalog_missing(
-        storage_dir: Path,
-        document_keys: Iterable[str],
-        missing: list[str],
-    ) -> list[str]:
-        """Previous ``catalog_missing`` minus re-indexed documents, plus new ones."""
-        meta = FulltextIndex._read_meta(Path(storage_dir) / "meta.json") or {}
-        previous = meta.get("catalog_missing")
-        replaced = {str(key) for key in document_keys}
-        kept = [
-            str(key)
-            for key in (previous if isinstance(previous, list) else [])
-            if str(key) not in replaced
-        ]
-        return [*kept, *missing]
-
-    @classmethod
-    def _replace_index_documents(
-        cls,
-        connection: sqlite3.Connection,
-        *,
-        kb_dir: Path,
-        chunks: list[dict[str, Any]],
-        visual_blocks: list[TmVisualBlock],
-    ) -> None:
-        records = TmVisualAssetPublisher(kb_dir).publish(visual_blocks)
-        visuals_by_document: dict[str, list[dict[str, Any]]] = {}
-        for record in records:
-            visuals_by_document.setdefault(
-                str(record["source_path"]),
-                [],
-            ).append(record)
-        for document_key, document_chunks in cls._group_chunks(chunks).items():
-            storage.replace_document(
-                connection,
-                document_key=document_key,
-                chunks=document_chunks,
-            )
-            storage.VisualIndexStore.replace_document(
-                connection,
-                document_key=document_key,
-                records=visuals_by_document.get(document_key, []),
-            )
-
-    def _initialize_sync(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        policy_args = self._policy_args(kb_name)
-        with self._write_scope(kb_dir):
-            storage_dir = resolve_storage_dir_for_rebuild(kb_dir, None, publication_guard=True)
-            try:
-                catalog_documents, chunks, accepted, visual_blocks = self._load_chunks(
-                    file_paths,
-                    kb_dir,
-                    **policy_args,
-                    **({"skip_unreadable": True} if kwargs.get("skip_unreadable") else {}),
-                )
-                forget_hashes(kb_dir, self._textless_keys)
-                self._record_textless(kb_dir)
-                if not chunks and not self._textless_keys and not self._unreadable:
-                    raise ValueError("No searchable content was found for the full-text index.")
-                chunks, catalog_missing = self._with_section_titles(chunks)
-                connection = storage.LocatorSchema.create(
-                    storage.database_path(storage_dir)
-                )
-                try:
-                    with connection:
-                        self._replace_index_documents(
-                            connection,
-                            kb_dir=kb_dir,
-                            chunks=chunks,
-                            visual_blocks=visual_blocks,
-                        )
-                        kept = self._keep_old_text(kb_dir, connection, storage_dir)
-                        storage.optimize(connection)
-                finally:
-                    connection.close()
-                if self._unreadable and not (chunks or self._textless_keys or kept):
-                    raise next(iter(self._unreadable.values()))[1]
-                accepted.extend(kept)
-                persist_page_catalog(catalog_documents, storage_dir)
-                storage.write_parse_signatures(storage_dir, self._parse_records)
-                storage.LocatorSchema.write_metadata(
-                    storage_dir, catalog_missing=catalog_missing
-                )
-                (storage_dir / ".building.json").unlink(missing_ok=True)
-                callback = kwargs.get("indexed_file_callback")
-                if callback:
-                    callback(accepted)
-                return True
-            except Exception:
-                shutil.rmtree(storage_dir, ignore_errors=True)
-                raise
-
-    def _build_whole_library(
-        self, kb_name: str, kb_dir: Path, file_paths: list[str], **kwargs: Any
-    ) -> bool:
-        """Add files where no index exists.
-
-        Without the files stored before, a library that lost its index would look complete
-        while only the new files can be found.
-        """
-        added = {self._document_key(Path(path), kb_dir) for path in file_paths}
-        raw_dir = kb_dir / "raw"
-        stored = FileTypeRouter.collect_supported_files(raw_dir, recursive=True)
-        others = [
-            str(path)
-            for path in files_inside(raw_dir, stored)
-            if self._document_key(path, kb_dir) not in added
-        ]
-        if others:
-            kwargs["skip_unreadable"] = True
-        self._initialize_sync(kb_name, [*file_paths, *others], **kwargs)
-        # Their content is not in the index, so sending them again must read them again.
-        forget_hashes(kb_dir, self._unreadable)
-        for key, (_path, error) in self._unreadable.items():
-            if key in added:
-                raise error
-        self._loaded_keys &= added
-        return self._took_in_text()
-
-    async def initialize(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
-        """Build a new index. Files that cannot be read are left out, unless none can."""
-        kwargs["skip_unreadable"] = True
-        return await asyncio.to_thread(self._initialize_sync, kb_name, list(file_paths), **kwargs)
-
-    def _add_sync(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        policy_args = self._policy_args(kb_name)
-        with self._write_scope(kb_dir):
-            storage_dir = self._fulltext_index_version(kb_dir)
-            if storage_dir is None:
-                return self._build_whole_library(kb_name, kb_dir, file_paths, **kwargs)
-            database_path = storage.database_path(storage_dir)
-            probe = storage.connect_database(database_path)
-            try:
-                try:
-                    storage.assert_current_schema(probe)
-                except storage.FtsSchemaMismatch as exc:
-                    raise storage.NeedsReindexError(str(exc)) from exc
-            finally:
-                probe.close()
-            catalog_documents, chunks, accepted, visual_blocks = self._load_chunks(
-                file_paths,
-                kb_dir,
-                **policy_args,
-            )
-            # In this order a stop in between never hides that the old text is gone, and never
-            # makes the old file count as indexed when it is sent again.
-            forget_hashes(kb_dir, self._textless_keys)
-            for document_key in self._textless_keys:
-                self._remove_from_index(storage_dir, document_key)
-            self._record_textless(kb_dir)
-            if not self._took_in_text():
-                return False
-            chunks, catalog_missing = self._with_section_titles(chunks)
-            catalog_missing = self._merged_catalog_missing(
-                storage_dir,
-                (str(chunk["document_key"]) for chunk in chunks),
-                catalog_missing,
-            )
-            connection = storage.connect_database(database_path)
-            try:
-                try:
-                    storage.LocatorSchema.assert_schema(connection)
-                except storage.FtsSchemaMismatch as exc:
-                    raise storage.NeedsReindexError(str(exc)) from exc
-                with connection:
-                    self._replace_index_documents(
-                        connection,
-                        kb_dir=kb_dir,
-                        chunks=chunks,
-                        visual_blocks=visual_blocks,
-                    )
-                    storage.optimize(connection)
-            finally:
-                connection.close()
-            persist_page_catalog(catalog_documents, storage_dir)
-            storage.write_parse_signatures(
-                storage_dir,
-                self._parse_records,
-                replaced=self._loaded_keys,
-                merge=True,
-            )
-            storage.LocatorSchema.write_metadata(
-                storage_dir, catalog_missing=catalog_missing
-            )
-            callback = kwargs.get("indexed_file_callback")
-            if callback:
-                callback(accepted)
-            return True
-
-    async def add_documents(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
-        return await asyncio.to_thread(self._add_sync, kb_name, list(file_paths), **kwargs)
 
     def _search_sync(
         self,
@@ -1142,93 +880,10 @@ class FulltextIndex:
             citation_numberer=kwargs.get("citation_numberer"),
         )
 
-    def _delete_sync(self, kb_name: str) -> bool:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        with self._write_scope(kb_dir):
-            if not kb_dir.exists():
-                return False
-            shutil.rmtree(kb_dir)
-            return True
 
-    async def delete(self, kb_name: str, **_: Any) -> bool:
-        return await asyncio.to_thread(self._delete_sync, kb_name)
-
-    @staticmethod
-    def _remove_catalog_document(storage_dir: Path, document_key: str) -> bool:
-        target = storage_dir / "source_pages.json"
-        if not target.is_file():
-            return False
-        payload = json.loads(target.read_text(encoding="utf-8"))
-        pages = payload.get("pages") if isinstance(payload, dict) else None
-        if not isinstance(pages, list):
-            raise ValueError("source_pages.json is invalid; the original file was preserved.")
-        kept = [
-            page
-            for page in pages
-            if not (
-                isinstance(page, dict)
-                and page.get("document_key") == document_key
-            )
-        ]
-        if len(kept) == len(pages):
-            return False
-        atomic_write_json(
-            target,
-            {
-                "schema_version": payload.get("schema_version", 1),
-                "pages": kept,
-            },
-        )
-        return True
-
-    def _remove_document_sync(self, kb_name: str, document_key: str) -> bool:
-        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        with self._write_scope(kb_dir):
-            storage_dir = self._fulltext_index_version(kb_dir)
-            if storage_dir is None:
-                return False
-            return self._remove_from_index(storage_dir, document_key)
-
-    def _remove_from_index(self, storage_dir: Path, document_key: str) -> bool:
-        db_path = storage.database_path(storage_dir)
-        if not storage.schema_is_current(db_path):
-            raise storage.NeedsReindexError(
-                f"full-text index schema for {storage_dir.name} is outdated "
-                f"(expected {storage.SCHEMA_VERSION}); rebuild this knowledge base."
-            )
-        connection = storage.connect_database(db_path)
-        try:
-            try:
-                storage.assert_current_schema(connection)
-            except storage.FtsSchemaMismatch as exc:
-                raise storage.NeedsReindexError(str(exc)) from exc
-            with connection:
-                removed = storage.delete_document(connection, document_key)
-                if removed:
-                    storage.optimize(connection)
-        finally:
-            connection.close()
-        catalog_removed = self._remove_catalog_document(storage_dir, document_key)
-        if document_key in storage.read_parse_signatures(storage_dir):
-            storage.write_parse_signatures(
-                storage_dir, {}, replaced=[document_key], merge=True
-            )
-        if removed or catalog_removed:
-            meta = self._read_meta(storage_dir / "meta.json") or {}
-            if isinstance(meta.get("catalog_missing"), list):
-                storage.LocatorSchema.write_metadata(
-                    storage_dir,
-                    catalog_missing=self._merged_catalog_missing(
-                        storage_dir, [document_key], []
-                    ),
-                )
-            else:
-                storage.write_meta(storage_dir)
-        return bool(removed or catalog_removed)
-
-    async def remove_document(self, kb_name: str, document_key: str) -> bool:
-        """Remove one source from chunks, FTS, and the physical-page catalog."""
-        return await asyncio.to_thread(self._remove_document_sync, kb_name, document_key)
-
-
-__all__ = ["FulltextIndexCacheMiss", "FulltextIndexNeedsMineruParse", "FulltextIndex", "FulltextIndexTextLost"]
+__all__ = [
+    "FulltextIndexCacheMiss",
+    "FulltextIndexNeedsMineruParse",
+    "FulltextIndex",
+    "FulltextIndexTextLost",
+]

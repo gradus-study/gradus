@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Search in what the student has: first what they sent in this conversation, then the rest."""
 
@@ -155,6 +156,8 @@ def _joined(
     held: bool,
 ) -> RetrievalSearchV5Response:
     """One answer: the passages the student sent go first, and leave the others half the places."""
+    if own.failure and not own_rows and sent.outcome != "results":
+        return classify_search_failure(phase="search", error_code=own.failure)
     sent_rows = [source.model_dump() for source in sent.sources]
     _, rows = drop_copies(sent_rows, measure_own_rows(sent_rows, own_rows))
     room = min(len(rows), max((top_k + 1) // 2, top_k - len(sent.sources)))
@@ -164,7 +167,7 @@ def _joined(
         reason = sent.reason_code
         if reason in ("no_sources", "no_more_sources"):
             held = held or reason == "no_more_sources"
-            reason = "no_more_sources" if held and not own.incomplete else "no_sources"
+            reason = "no_more_sources" if held and not own.failure else "no_sources"
         return sent.model_copy(
             update={"reason_code": reason, "notes": safe_notes([*sent.notes, *notes])}
         )

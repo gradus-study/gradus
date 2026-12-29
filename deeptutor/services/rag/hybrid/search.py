@@ -1,22 +1,30 @@
+# Modified by the Gradus project, 2026.
 """KB retrieval orchestration; only figure selection asks JEV."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Mapping
-from functools import partial
+from collections.abc import Callable, Collection, Mapping
 import logging
 from pathlib import Path
 import re
-import sqlite3
 import time
 from typing import Any
 
-from deeptutor.services.rag.doc_weights import doc_multipliers
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
+from deeptutor.knowledge.document_registry import (
+    document_registry,
+    ensure_library_label,
 )
+from deeptutor.services.rag.doc_weights import doc_multipliers
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
+from deeptutor.services.rag.library_search_client import (
+    LibrarySearchServiceError,
+    project_passage,
+    rerank_rows,
+)
+from deeptutor.services.rag.library_search_client import from_env as library_search_client
+from deeptutor.services.rag.library_search_readers import (
+    has_library_identity,
+    read_library_statuses,
+)
 from deeptutor.services.rag.pipelines.library_search.coverage import (
     audit_kb_coverage,
     can_search,
@@ -27,7 +35,6 @@ from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     GivenDiscipline,
     ScopeBoard,
 )
-from deeptutor.services.rag.pipelines.library_search.figure_refs import ChunkRefReader
 from deeptutor.services.rag.pipelines.library_search.figures import (
     DISCIPLINE_FIGURE_ROUTES,
     resolve_discipline_route,
@@ -36,7 +43,6 @@ from deeptutor.services.rag.pipelines.library_search.final_sources import (
     content_hash,
     dedup_by_content,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import FtsStorageError
 from deeptutor.services.rag.pipelines.library_search.lanes import (
     BookLanguageQueries,
     BookLanguageQueryWriter,
@@ -53,29 +59,21 @@ from deeptutor.services.rag.pipelines.library_search.language import (
 from deeptutor.services.rag.pipelines.library_search.position import parse_position
 from deeptutor.services.rag.pipelines.library_search.query_expander import NEED_MORE_INTENTS
 
-from .client import HybridUnavailable, shared_client
 from .config import HybridConfig
-from .index import load_index
 from .other_language import in_chinese
 from .own_libraries import OwnLibraries
-from .ranking import reciprocal_rank_fusion
 from .recall import book_languages, concept_plan, locator_hits, matched_concepts, plan_hits
 
 logger = logging.getLogger(__name__)
 
 #: One rerank request reads this many passages.
 RERANK_POOL = 50
-#: A rerank request that others wait for may take this long, with its wait for a place. It takes
-#: 0.6 s for short passages and 0.8 s for long ones (measured).
-REQUEST_SECONDS = 3.0
 #: Looking up the text of the passages the caller holds may wait this long for the id index.
 HELD_TEXT_SECONDS = 3.0
-_LIBRARY_PASSAGE = re.compile(r"[0-9a-f]{32}")
+_LIBRARY_PASSAGE = re.compile(r"[0-9a-f]{64}")
 
 
-async def _held_contents(
-    directory: Path, held_ids: set[str], *, remember: bool = True
-) -> set[str] | None:
+async def _held_contents(held_ids: set[str]) -> set[str] | None:
     """Content hashes of the passages the caller holds, so that no copy of them comes back.
 
     ``None`` if they could not be read; the held ids themselves are left out even then.
@@ -86,34 +84,34 @@ async def _held_contents(
         return set()
     try:
         async with asyncio.timeout(HELD_TEXT_SECONDS):
-            rows = await asyncio.to_thread(
-                ChunkRefReader.read, directory, chunk_ids, remember=remember
+            from deeptutor.services.rag.library_search_client import from_env
+
+            response = await from_env(timeout=HELD_TEXT_SECONDS).read(
+                {
+                    "schema_version": "lib.read.v1",
+                    "kind": "passages",
+                    "chunk_ids": chunk_ids[:200],
+                    "limit": min(500, len(chunk_ids)),
+                }
             )
     except Exception as exc:  # Leaving out copies is optional; the search goes on.
         logger.warning("held_passages_unread type=%s", type(exc).__name__)
         return None
-    return {content_hash(row["content"]) for row in rows if row and row["content"].strip()}
+    return {
+        content_hash(row["passage"]["text"])
+        for row in response["passages"]
+        if row["passage"]["text"].strip()
+    }
 
 
 async def _all_held_contents(
-    held_ids: set[str], directories: Collection[Path], *, remember: Path | None = None
+    held_ids: set[str], directories: Collection[Path]
 ) -> tuple[frozenset[str], bool]:
-    """``_held_contents`` of all these indexes, and whether one of them could not be read."""
-    found = await asyncio.gather(
-        *(
-            _held_contents(directory, held_ids, remember=directory == remember)
-            for directory in directories
-        )
-    )
-    hashes: set[str] = set().union(*(texts or () for texts in found))
-    return frozenset(hashes), any(texts is None for texts in found)
-
-
-def _index_directory(kb_dir: Path) -> Path | None:
-    version = latest_ready_provider_version(
-        kb_dir, "library_search"
-    ) or latest_published_fulltext_index_version(kb_dir)
-    return Path(str(version["storage_path"])) if version else None
+    """Content hashes of service-owned passages and whether the read failed."""
+    if not directories:
+        return frozenset(), False
+    found = await _held_contents(held_ids)
+    return frozenset(found or ()), found is None
 
 
 async def library_passage_hashes(
@@ -122,12 +120,9 @@ async def library_passage_hashes(
     """Content hashes of these passages in the libraries, and whether one could not be read."""
     if not folders or not any(_LIBRARY_PASSAGE.fullmatch(value) for value in chunk_ids):
         return frozenset(), False
-    async with asyncio.timeout(HELD_TEXT_SECONDS):
-        directories = await asyncio.gather(
-            *(asyncio.to_thread(_index_directory, folder) for folder in folders)
-        )
-    # A library without an index has given nothing.
-    return await _all_held_contents(set(chunk_ids), [path for path in directories if path])
+    if not any(folder.is_dir() and has_library_identity(folder) for folder in folders):
+        return frozenset(), False
+    return await _all_held_contents(set(chunk_ids), folders)
 
 
 def _held_test(
@@ -137,7 +132,8 @@ def _held_test(
 
     def is_held(row: dict[str, Any]) -> bool:
         return bool(held_ids) and (
-            ChunkIdentity.of(row)[0] in held_ids or content_hash(row.get("content")) in held_hashes
+            str(row.get("chunk_id") or "") in held_ids
+            or content_hash(row.get("content")) in held_hashes
         )
 
     return is_held
@@ -157,151 +153,18 @@ async def rank_passages(
     The model judges every passage alone, so scores of different requests compare. Passages
     without an answer follow the scored ones, unscored and in the order given.
     """
-    now = asyncio.get_running_loop().time
-    deadline = now() + timeout
-    waiting = [rows[start : start + RERANK_POOL] for start in range(0, len(rows), RERANK_POOL)]
-    ranked: list[dict[str, Any]] = []
-    failures: list[Exception] = []
-
-    async def score_all() -> None:
-        while waiting and now() < deadline:
-            batch = waiting[0]
-            # The last request has nobody to leave time for.
-            limit = deadline if len(waiting) == 1 else min(deadline, now() + REQUEST_SECONDS)
-            try:
-                async with asyncio.timeout_at(limit):
-                    client = shared_client()
-                    client.check_available()
-                    scored = await client.rerank(
-                        query, [dict(row, content=row["text"]) for row in batch]
-                    )
-            except Exception as exc:
-                logger.warning("passage_rerank_unavailable type=%s", type(exc).__name__)
-                failures.append(exc)
-                ranked.extend(batch)
-            else:
-                ranked.extend({key: row[key] for key in row if key != "content"} for row in scored)
-            waiting.pop(0)
-
-    scoring = asyncio.create_task(score_all())
-    try:
-        await asyncio.wait({scoring, stop} if stop else {scoring}, return_when="FIRST_COMPLETED")
-    finally:
-        scoring.cancel()
-    if waiting:
-        failures.append(TimeoutError())
-        ranked += [row for batch in waiting for row in batch]
-
-    def order(row: dict[str, Any]) -> tuple[bool, float]:
-        value = row.get("score")
-        return value is None, -(value or 0.0)
-
-    # The sort is stable, so unscored passages keep their order.
-    return sorted(ranked, key=order), failures
-
-
-async def recall_dense(
-    query: str,
-    directory: Path,
-    keep: Any,
-    *,
-    document_keys: list[str] | None = None,
-    row_scope: Any = None,
-    client: Any = None,
-) -> tuple[list[dict[str, Any]], Any]:
-    """The passages nearest to the question in meaning, and the client that embedded it.
-
-    It needs only the question and the filters, not the full-text hits. Loading the index can take
-    many seconds when it is not in memory, because its check reads every passage.
-    """
-    index = await asyncio.to_thread(load_index, directory)
-    if client is None:
-        client = shared_client()
-        client.check_available()
-    embedding = await client.embed([query])
-    search_kwargs = {"keep": keep, "top_k": 100}
-    if document_keys is not None:
-        search_kwargs["document_keys"] = document_keys
-    if row_scope is not None:
-        search_kwargs["row_scope"] = row_scope
-    rows = await asyncio.to_thread(index.search, embedding, **search_kwargs)
-    return rows, client
-
-
-async def rank_candidates(
-    query: str,
-    directory: Path,
-    fts: list[dict[str, Any]],
-    keep: Any,
-    *,
-    in_scope: set[str] | None = None,
-    secondary_keys: set[str] | None = None,
-    secondary_label_weight: float = 1.0,
-    document_keys: list[str] | None = None,
-    row_scope: Any = None,
-    client: Any = None,
-    timeout: float | None = None,
-    dense: Awaitable[tuple[list[dict[str, Any]], Any]] | None = None,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """Any dense/rerank failure restores the original FTS ranking, not partial RRF.
-
-    ``dense`` is a ``recall_dense`` already started with the same filters; without it the dense
-    recall runs here.
-    """
-    try:
-        async with asyncio.timeout(timeout):
-            if dense is None:
-                dense = recall_dense(
-                    query,
-                    directory,
-                    keep,
-                    document_keys=document_keys,
-                    row_scope=row_scope,
-                    client=client,
-                )
-            nearest, client = await dense
-            for row in nearest:
-                if in_scope is not None and row.get("document_key") not in in_scope:
-                    row["backfill"] = True
-            fused = reciprocal_rank_fusion([fts, nearest], limit=200)
-            # A back-fill hit never displaces an in-discipline hit at the rerank cut.
-            fused.sort(key=lambda row: bool(row.get("backfill")))
-            ranked = await client.rerank(query, dedup_by_content(fused)[:RERANK_POOL])
-            secondary = secondary_keys or set()
-            if secondary_label_weight != 1.0:
-                for row in ranked:
-                    if row.get("document_key") in secondary:
-                        # Read again by the course-book ordering, which re-sorts by score.
-                        row["rank_weight"] = secondary_label_weight
-
-            def sort_key(row: dict[str, Any]) -> tuple[bool, bool, float]:
-                score = row.get("score")
-                weighted = (
-                    float(score) * secondary_label_weight
-                    if score is not None and row.get("document_key") in secondary
-                    else float(score or 0.0)
-                )
-                return (bool(row.get("backfill")), score is None, -weighted)
-
-            ranked.sort(key=sort_key)
-            return ranked, None
-    except HybridUnavailable as exc:
-        code = str(exc) if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", str(exc)) else "hybrid_failed"
-    except TimeoutError:
-        code = "hybrid_deadline"
-    except FtsStorageError:
-        code = "dense_index_invalid"
-    except sqlite3.DatabaseError as exc:
-        code = (
-            "dense_index_invalid"
-            if getattr(exc, "sqlite_errorcode", None)
-            in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_SCHEMA}
-            else "hybrid_failed"
-        )
-    except Exception:
-        code = "hybrid_failed"
-    logger.warning("kb_hybrid_degraded code=%s", code)
-    return [dict(row, score=None) for row in fts], code
+    scoring = asyncio.create_task(rerank_rows(rows, query, timeout=timeout))
+    if stop is not None:
+        done, _ = await asyncio.wait({scoring, stop}, return_when="FIRST_COMPLETED")
+        if scoring not in done:
+            scoring.cancel()
+            ranked = [dict(row, score=None) for row in rows]
+            failures = [TimeoutError()]
+        else:
+            ranked, failures = scoring.result()
+    else:
+        ranked, failures = await scoring
+    return ranked, failures
 
 
 def _query_languages(question: QueryText, config: Any, warnings: list[str]) -> list[str]:
@@ -379,6 +242,7 @@ async def search_own_libraries(
     exclude_chunk_ids: Any = (),
     held_hashes: Collection[str] = (),
     timeout: float | None = None,
+    textbook: asyncio.Future[Any] | None = None,
 ) -> dict[str, Any]:
     """Search only the student's own libraries, without the textbook library.
 
@@ -423,6 +287,9 @@ async def search_own_libraries(
             is_held=_held_test(excluded, held_hashes),
             translated=_translated(question, queries),
             timeout=max(0, deadline - time.monotonic()),
+            textbook=textbook,
+            exclude_chunk_ids=tuple(excluded),
+            exclude_content_hashes=tuple(held_hashes),
         )
     else:
         found = await own.search(
@@ -453,6 +320,41 @@ async def search_kb(
     What they hold is returned apart under ``own``; ``sources`` are this library's.
     ``held_hashes`` are the texts of those ``exclude_chunk_ids`` that lie in no searched library.
     """
+    return await _search_kb_service(
+        pipeline,
+        query,
+        kb_name,
+        top_k=top_k,
+        document_keys=document_keys,
+        intent=intent,
+        exclude_chunk_ids=exclude_chunk_ids,
+        exclude_asset_ids=exclude_asset_ids,
+        citation_numberer=citation_numberer,
+        row_scope=row_scope,
+        learner_hint=learner_hint,
+        discipline=discipline,
+        own_libraries=own_libraries,
+        held_hashes=held_hashes,
+    )
+
+
+async def _search_kb_service(
+    pipeline: Any,
+    query: str,
+    kb_name: str,
+    *,
+    top_k: int,
+    document_keys: list[str] | None,
+    intent: Any,
+    exclude_chunk_ids: Any,
+    exclude_asset_ids: Any,
+    citation_numberer: Any,
+    row_scope: Any,
+    learner_hint: Any,
+    discipline: Any,
+    own_libraries: Mapping[str, Path] | None,
+    held_hashes: Collection[str],
+) -> dict[str, Any]:
     from deeptutor.services.rag.pipelines.library_search.pipeline import (
         _COVERAGE_ERRORS,
         _coverage_summary,
@@ -460,15 +362,38 @@ async def search_kb(
     )
 
     config = pipeline._configure()
-    settings = HybridConfig.from_env()
     deadline = time.monotonic() + config.search_timeout_seconds
     kb_dir = resolve_kb_dir(pipeline.kb_base_dir, kb_name)
-    version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, "library_search")
-    if version is None:
-        version = await asyncio.to_thread(latest_published_fulltext_index_version, kb_dir)
-    directory = Path(str(version["storage_path"])) if version else None
-    coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=directory)
-    if directory is None or not can_search(coverage):
+    status = None
+    if kb_dir.is_dir() and has_library_identity(kb_dir):
+        status = (await asyncio.to_thread(read_library_statuses, [kb_dir]))[kb_dir]
+    if status is None or not status["usable"]:
+        coverage = await asyncio.to_thread(
+            audit_kb_coverage,
+            kb_dir,
+            prepared_document_keys=[],
+        )
+        coverage["status"] = "missing_index"
+        if status is not None:
+            coverage["detail"] = (
+                f"Service reports no usable full-text index: {status['reason_code']}."
+            )
+        return _error_result(
+            query,
+            error_type="fts_index_missing",
+            message="Knowledge base FTS index needs rebuilding.",
+            coverage=coverage,
+            needs_reindex=True,
+            requested_top_k=top_k,
+            intent=intent,
+        )
+    directory = kb_dir
+    metadata_file = kb_dir / "metadata.json"
+    entries = document_registry(metadata_file)
+    id_by_path = {str(entry["path"]): document_id for document_id, entry in entries.items()}
+    to_id = id_by_path.__getitem__
+    coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=kb_dir)
+    if not can_search(coverage):
         return _error_result(
             query,
             error_type=_COVERAGE_ERRORS.get(str(coverage.get("status")), "fts_index_missing"),
@@ -479,17 +404,14 @@ async def search_kb(
             intent=intent,
         )
     excluded = {str(value) for value in exclude_chunk_ids or ()}
-    ChunkRefReader.prewarm(directory)
     own = await OwnLibraries.open(own_libraries or {})
-    held_here, held_unread = await _all_held_contents(
-        excluded, [*own.directories, directory], remember=directory
-    )
+    held_here, held_unread = await _all_held_contents(excluded, [*own.directories, directory])
     is_held = _held_test(excluded, held_here | set(held_hashes))
     held_hits: set[str] = set()
     searched_keys = document_keys
     if coverage.get("stale_document_count"):
         # A deleted file is still in the index.
-        present, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir, directory)
+        present, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir)
         searched_keys = [key for key in present if document_keys is None or key in document_keys]
     documents = set(searched_keys) if searched_keys is not None else None
 
@@ -499,7 +421,7 @@ async def search_kb(
         ):
             return False
         if is_held(row):
-            held_hits.add(ChunkIdentity.of(row)[0])
+            held_hits.add(str(row.get("chunk_id") or ""))
             return False
         return True
 
@@ -508,9 +430,11 @@ async def search_kb(
     given = GivenDiscipline.of(discipline)
     catalog, discipline_status = pipeline._scope_setup(config, kb_name, document_keys, given)
     weights = doc_multipliers(kb_dir, kb_base_dir=Path(pipeline.kb_base_dir), kb_name=kb_name)
-    runner = (
-        partial(pipeline._fts_queries, doc_weights=weights) if weights else pipeline._fts_queries
-    )
+
+    # Query writing and discipline policy remain here; the service owns recall and ranking.
+    def runner(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
     executor_kwargs = {
         "storage_dir": directory,
         "per_query_limit": 100,
@@ -534,11 +458,13 @@ async def search_kb(
     else:
         executor = FtsQueryExecutor(runner, **executor_kwargs)
     languages = _query_languages(question, config, warnings)
+    service_document_keys = (
+        [to_id(key) for key in document_keys] if document_keys is not None else None
+    )
     planned, book_langs = await asyncio.gather(
         concept_plan(pipeline, query, intent, config, writers),
-        book_languages(pipeline, directory, document_keys),
+        book_languages(pipeline, directory, service_document_keys),
     )
-    coverage_plan = planned
     if parse_position(query) is not None or planned.status in pipeline.CONCEPT_ACTIVE_STATUSES:
         for language in book_langs:
             if language not in languages:
@@ -550,82 +476,191 @@ async def search_kb(
     lanes = _lanes(languages, writers, question, config, intent=intent, scope_board=board)
     if board is not None:
         board.begin_round(1, languages)
-    # The dense recall waits for no full-text hit: it runs while the queries are written and run.
-    dense = asyncio.create_task(
-        recall_dense(query, directory, keep, document_keys=searched_keys, row_scope=row_scope)
-    )
-    # Its failure is read by the ranking; a search that ends before that leaves it unread.
-    dense.add_done_callback(lambda task: task.cancelled() or task.exception())
     try:
         await _run_queries(lanes, executor, deadline)
-        fts_lists = [rows for lane in lanes for _, rows in lane.state.fts_hits]
         need_more = intent is not None and intent.intent_id in NEED_MORE_INTENTS
         if planned.concepts or need_more:
             planned = planned.with_lane_queries(executor.executed_queries)
-            fts_lists.extend(await plan_hits(planned, executor))
+            await plan_hits(planned, executor)
         scope_keys = executor.scope_keys if isinstance(executor, DisciplineFtsExecutor) else None
+        locator_keys = scope_keys if scope_keys is not None else searched_keys
         located, figure_locator, position_trace = await locator_hits(
-            pipeline, directory, query, scope_keys or searched_keys
-        )
-        fts_lists.append([row for row in located if keep(row)])
-        fts = reciprocal_rank_fusion(fts_lists, limit=100)
-        if isinstance(executor, DisciplineFtsExecutor):
-            backfill = await executor.backfill(executor.executed_queries, len(fts), deadline)
-            fts += reciprocal_rank_fusion(
-                [rows for _, rows in backfill], limit=max(0, 100 - len(fts))
-            )
-    except BaseException:
-        dense.cancel()
-        raise
-    # Preserve time for response assembly instead of losing FTS to retry waits.
-    rank_seconds = max(0, deadline - time.monotonic() - min(1, config.search_timeout_seconds * 0.1))
-    textbook_ranking = asyncio.create_task(
-        rank_candidates(
-            query,
+            pipeline,
             directory,
-            fts,
-            keep,
-            in_scope=set(executor.scope_keys)
-            if isinstance(executor, DisciplineFtsExecutor) and executor.scope_keys
-            else None,
-            secondary_keys=(
-                set(executor.catalog.secondary_keys_for(executor.scope))
-                if isinstance(executor, DisciplineFtsExecutor) and executor.scope is not None
+            query,
+            [to_id(key) for key in locator_keys] if locator_keys is not None else None,
+        )
+        for row in located:
+            row["document_key"] = str(entries[row["document_key"]]["path"])
+    except BaseException:
+        raise
+    lane_queries = [
+        entry["query"]
+        for lane in lanes
+        for entry in lane.state.trace
+        if entry.get("status") == "executed"
+    ]
+    query_order = list(dict.fromkeys([*lane_queries, *executor.executed_queries]))
+    library_id = ensure_library_label(metadata_file)
+    keyword_queries = [
+        {
+            "query": text,
+            "lane": f"query-{index}",
+            "recall_count": 100,
+            "document_keys": (
+                [to_id(key) for key in (scope_keys if scope_keys is not None else searched_keys)]
+                if scope_keys is not None or searched_keys is not None
                 else None
             ),
-            secondary_label_weight=config.secondary_label_weight,
-            document_keys=searched_keys,
-            row_scope=row_scope,
-            timeout=rank_seconds,
-            dense=dense,
+            "document_weights": {to_id(key): value for key, value in weights.items()},
+        }
+        for index, text in enumerate(query_order)
+    ]
+    if not keyword_queries:
+        keyword_queries = [
+            {
+                "query": query,
+                "lane": "fallback",
+                "recall_count": 100,
+                "document_keys": (
+                    [
+                        to_id(key)
+                        for key in (scope_keys if scope_keys is not None else searched_keys)
+                    ]
+                    if scope_keys is not None or searched_keys is not None
+                    else None
+                ),
+                "document_weights": {to_id(key): value for key, value in weights.items()},
+            }
+        ]
+    secondary = (
+        list(executor.catalog.secondary_keys_for(executor.scope))
+        if isinstance(executor, DisciplineFtsExecutor) and executor.scope is not None
+        else []
+    )
+    backfill = None
+    if scope_keys:
+        backfill = {
+            "minimum_candidates": config.discipline_backfill_min or 100,
+            "queries": [{**item, "document_keys": None} for item in keyword_queries],
+        }
+    payload = {
+        "schema_version": "lib.search.v2",
+        "library_ids": [library_id],
+        "plan": {
+            "question": query,
+            "keyword_queries": keyword_queries,
+            "vector_mode": "eligible_documents",
+            "reserved_chunk_ids": [
+                str(row["chunk_id"]) for row in located if keep(row) and row.get("chunk_id")
+            ],
+            "in_scope_document_keys": (
+                [to_id(key) for key in scope_keys] if scope_keys is not None else None
+            ),
+            "backfill": backfill,
+            "secondary_document_keys": [to_id(key) for key in secondary],
+            "secondary_weight": config.secondary_label_weight,
+            "candidate_cap": 50,
+        },
+        **(
+            {"document_keys": [to_id(key) for key in searched_keys]}
+            if searched_keys is not None
+            else {}
+        ),
+        "exclude_chunk_ids": list(excluded),
+        "exclude_document_keys": [to_id(key) for key in row_scope.exclude_documents]
+        if row_scope
+        else [],
+        "required_document_keys": [to_id(key) for key in row_scope.documents]
+        if row_scope and row_scope.documents
+        else None,
+        "page_document_key": (
+            to_id(row_scope.page_bounds.document_key)
+            if row_scope and row_scope.page_bounds and row_scope.page_bounds.document_key != "any"
+            else None
+        ),
+        "page_index_start": row_scope.page_bounds.start
+        if row_scope and row_scope.page_bounds
+        else None,
+        "page_index_end": row_scope.page_bounds.end
+        if row_scope and row_scope.page_bounds
+        else None,
+        "exclude_pages": {
+            to_id(key): [
+                {"page_index_start": start, "page_index_end": end} for start, end in ranges
+            ]
+            for key, ranges in (row_scope.exclude_pages.items() if row_scope else [])
+        },
+        "exclude_content_hashes": list(held_here | set(held_hashes)),
+        "limit": max(top_k, 1),
+    }
+    textbook_done = asyncio.get_running_loop().create_future() if own_libraries else None
+    own_task = (
+        asyncio.create_task(
+            search_own_libraries(
+                pipeline,
+                query,
+                own_libraries,
+                intent=intent,
+                exclude_chunk_ids=exclude_chunk_ids,
+                held_hashes=held_here | set(held_hashes),
+                timeout=max(0.0, deadline - time.monotonic()),
+                textbook=textbook_done,
+            )
         )
+        if own_libraries
+        else None
     )
     try:
-        own_result = await own.search(
-            pipeline,
+        response = await library_search_client().search(payload)
+    except LibrarySearchServiceError:
+        if textbook_done is not None and not textbook_done.done():
+            textbook_done.set_result(None)
+        if own_task is not None:
+            own_task.cancel()
+            await asyncio.gather(own_task, return_exceptions=True)
+        return _error_result(
             query,
-            executor.executed_queries,
-            is_held=is_held,
-            translated=_translated(question, executor.executed_queries),
-            timeout=rank_seconds,
-            textbook=textbook_ranking,
+            error_type="library_search_service_failed",
+            message="Library search service could not complete the search.",
+            coverage=coverage,
+            needs_reindex=False,
+            requested_top_k=top_k,
+            intent=intent,
         )
-        ranked, failure = await textbook_ranking
     finally:
-        textbook_ranking.cancel()
-        dense.cancel()
+        if textbook_done is not None and not textbook_done.done():
+            textbook_done.set_result(None)
+    local_keys = searched_keys
+    if local_keys is None:
+        local_keys, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir)
+    backend_keys = {document_id: entry["path"] for document_id, entry in entries.items()}
+    ranked = []
+    for value in response["results"]:
+        row = project_passage(value, library_ref=kb_name)
+        row["document_key"] = backend_keys[row["document_key"]]
+        ranked.append(row)
+    own_result = None
+    failure = "dependency_unavailable" if response.get("degradations") else None
+    if own_task is not None:
+        own_result = (await own_task).get("own")
+    for row in ranked:
+        row["_concepts"] = matched_concepts(planned, row)
     selected = dedup_by_content(ranked)[:top_k]
-    for row in selected:
-        row["_concepts"] = matched_concepts(coverage_plan, row)
     concept_coverage = pipeline._public_concept_coverage(planned, {}, ranked, selected)
     try:
         await asyncio.to_thread(pipeline._attach_section_headers, directory, selected)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "optional_section_headers_unavailable paths=%s type=%s",
+            sorted({str(row.get("document_key") or "") for row in selected}),
+            type(exc).__name__,
+        )
         warnings.append("optional_metadata_unavailable")
     sources = [pipeline._source(row) for row in selected]
     scores = [row["score"] for row in selected if row.get("score") is not None]
     best = max(scores, default=None)
-    degraded = best is None or best < settings.web_threshold
+    degraded = best is None or best < HybridConfig.from_env().web_threshold
     figure_ledger = None
     figure_route = DISCIPLINE_FIGURE_ROUTES.get(given.main) if given.decided else None
     if figure_route is None and isinstance(executor, DisciplineFtsExecutor):
@@ -712,9 +747,9 @@ async def search_kb(
             "qgate": {
                 "status": "failed" if degraded else "passed",
                 "max_score": best,
-                "threshold": settings.web_threshold,
+                "threshold": HybridConfig.from_env().web_threshold,
             },
-            "calibration": "unavailable" if failure else "bge_reranker",
+            "calibration": "library_search_service",
             "degraded": degraded,
             "warnings": [
                 *warnings,

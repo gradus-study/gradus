@@ -3,9 +3,9 @@
 
 ``upload_refs`` lists, per book, the uploaded files that produced it and the knowledge bases they
 went into; each item carries ``kb``, ``file_id`` and ``filename``.  Records written before the
-rename call it ``owui_refs`` (the first data was imported from Open WebUI).  Reads go through
-``UploadRefs.read``, which prefers the new key and falls back to the old one; writes always use the
-new key.  Nothing else may spell the old key.
+rename call it ``owui_refs`` (the first data was imported from Open WebUI).  The vendored
+gradus-ocr contract still permits that spelling, so reads go through ``UploadRefs.read``, which
+prefers the new key and falls back to the old one; writes always use the new key.
 """
 
 from __future__ import annotations
@@ -18,9 +18,7 @@ logger = logging.getLogger(__name__)
 
 class UploadRefs:
     KEY = "upload_refs"
-    #: Pre-rename spelling; read-only compatibility, never written.  It is also the key the KB
-    #: fingerprint of ``scripts/migrate/build_kbs.py`` hashes the refs under, so KBs built before the
-    #: rename keep their fingerprint: never remove or change it.
+    #: Keep until the vendored gradus-ocr contract removes this spelling and records are migrated.
     LEGACY_KEY = "owui_refs"
 
     @staticmethod
@@ -58,7 +56,9 @@ class UploadRefs:
         if has_new and has_old:
             logger.warning(
                 "%s holds both %s and %s; merged by (file_id, filename)",
-                where or "record", cls.KEY, cls.LEGACY_KEY,
+                where or "record",
+                cls.KEY,
+                cls.LEGACY_KEY,
             )
             return cls.merge(new, old)
         return new if has_new else old

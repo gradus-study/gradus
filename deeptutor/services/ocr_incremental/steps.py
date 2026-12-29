@@ -17,7 +17,7 @@ resolve to the KB the record names.
   a document already in the KB (same sha256) is not added again, only its refs are merged.
   A replacement indexes the new document first and removes the old one only after that
   succeeded (see :meth:`ProductionSteps._replace`); a re-index re-adds the document, which
-  the full-text index replaces under the same key (the old entries stay until the add succeeds).
+  the search service replaces under its stored document id (the old entries stay until the add succeeds).
 - ``write_doc_meta``: ``ingest.write_doc_meta`` (+ ``kb_plan.json`` when configured, for
   admin account-level KBs only).
 - ``write_manifest``: ``manifest.add_upstream`` on the cache entry (not on a foreign entry).
@@ -186,7 +186,7 @@ def restore_recognized_text(pdf: Path, cache_root: Path) -> bool:
 
 
 class KbOps:
-    """KB index operations used by the steps (one KB, one provider).  Tests substitute a fake."""
+    """KB writes through the same service-backed document lifecycle as uploads."""
 
     def __init__(self, job: IngestJob, provider: str) -> None:
         self.job = job
@@ -211,10 +211,12 @@ class KbOps:
         return out
 
     def index(self, path: Path, *, allow_duplicates: bool) -> None:
-        """Index (or, for an indexed key, re-index in place: fulltext_index replaces by document key)."""
+        """Add OCR text through uploads, retaining the registry id on replacement."""
         from deeptutor.knowledge.add_documents import DocumentAdder
 
-        adder = DocumentAdder(kb_name=self.job.kb_id, base_dir=str(self.job.kb_base), rag_provider=self.provider)
+        adder = DocumentAdder(
+            kb_name=self.job.kb_id, base_dir=str(self.job.kb_base), rag_provider=self.provider
+        )
         staged = adder.add_documents([str(path)], allow_duplicates=allow_duplicates)
         if not staged:
             raise RuntimeError(f"{path.name} was not staged for indexing")
@@ -224,9 +226,15 @@ class KbOps:
         adder.update_metadata(result.processed_count)
 
     def unindex(self, raw_rel: str) -> None:
+        from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.factory import get_pipeline
 
-        run_async(get_pipeline(self.provider, kb_base_dir=str(self.job.kb_base)).remove_document(self.job.kb_id, raw_rel))
+        document_id = document_id_for_path(self.kb_dir / "metadata.json", raw_rel)
+        run_async(
+            get_pipeline(self.provider, kb_base_dir=str(self.job.kb_base)).remove_document(
+                self.job.kb_id, raw_rel
+            )
+        )
         # A removed book's persisted reader TOC goes with it.
         try:
             from deeptutor.services.rag.book_catalog_builds import BookCatalogForget
@@ -234,10 +242,10 @@ class KbOps:
             BookCatalogForget.forget(
                 self.job.kb_id,
                 Path(self.job.kb_base),
-                raw_rel,
+                document_id,
             )
         except Exception:  # noqa: BLE001 - index removal already happened
-            logger.debug("could not forget the reader catalog of %r", raw_rel, exc_info=True)
+            logger.debug("could not forget the reader catalog of %r", document_id, exc_info=True)
 
     def remove_assets(self, raw_rel: str) -> None:
         from deeptutor.services.rag.visual_assets import VisualAssetStore
@@ -323,7 +331,9 @@ class ProductionSteps:
         with job_context(job):
             cache_root = self.cache_root or get_path_service().get_parse_cache_root()
             kwargs = {"engine": "ovisocr", "signature": self.signature}
-            result = import_ocr_cache.import_ocr_cache(job.source_pdf, job.ocr_pages_path, cache_root, **kwargs)
+            result = import_ocr_cache.import_ocr_cache(
+                job.source_pdf, job.ocr_pages_path, cache_root, **kwargs
+            )
             if result.get("status") == "failed" and result.get("reason") == "existing_different":
                 entry = Path(result["cache_dir"])
                 if job.reindex:
@@ -341,7 +351,9 @@ class ProductionSteps:
                     )
                 else:
                     job.foreign_cache = True
-                    job.notes.append("parse cache already holds a different entry for this PDF; it is kept")
+                    job.notes.append(
+                        "parse cache already holds a different entry for this PDF; it is kept"
+                    )
                     logger.warning(
                         "parse cache entry %s kept: the KB indexes it; no gaps registered, manifest untouched",
                         entry,
@@ -380,10 +392,12 @@ class ProductionSteps:
         try:
             from types import SimpleNamespace
 
+            from deeptutor.knowledge.document_registry import document_id_for_path
             from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 
             resource = SimpleNamespace(name=job.kb_id, base_dir=Path(job.kb_base))
-            BookCatalogPrebuild.get().schedule(resource, job.raw_name)
+            document_id = document_id_for_path(job.kb_dir / "metadata.json", job.raw_name)
+            BookCatalogPrebuild.get().schedule(resource, document_id)
         except Exception:  # noqa: BLE001 - a pre-build never fails an ingest
             logger.debug("could not schedule the reader catalog prebuild", exc_info=True)
 
@@ -391,15 +405,19 @@ class ProductionSteps:
         entry = _kb_entry(job)
         provider = str(entry.get("rag_provider") or "")
         if provider != LIBRARY_SEARCH_PROVIDER:
-            raise RuntimeError(f"KB {job.kb_id} uses {provider or 'no'} provider; incremental OCR needs library_search")
+            raise RuntimeError(
+                f"KB {job.kb_id} uses {provider or 'no'} provider; incremental OCR needs library_search"
+            )
         live = job.in_library or job.reindex
         if entry.get("parse_policy") != "cache_only" and not live:
-            raise RuntimeError(f"KB {job.kb_id} must have parse_policy cache_only (no live parse of OCR'd PDFs)")
+            raise RuntimeError(
+                f"KB {job.kb_id} must have parse_policy cache_only (no live parse of OCR'd PDFs)"
+            )
         if not job.kb_dir.is_dir():
             raise RuntimeError(f"KB directory {job.kb_id} does not exist")
         ops = self.ops_factory(job, provider)
         if job.reindex:
-            # fulltext_index replaces a document's entries under its key: no remove-then-add gap.
+            # Keeping the registry entry lets the service replace text without an unindexed gap.
             ops.index(job.raw_path, allow_duplicates=True)
             return
         if job.replaces:
@@ -520,8 +538,14 @@ class ProductionSteps:
         raw = job.kb_dir / "raw"
         old_path = raw / old
         old_content = _content_hash(old_path) if old_path.is_file() else None
-        if old_content not in (None, job.sha256) and job.replaces_sha256 and old_content != job.replaces_sha256:
-            raise RuntimeError(f"{old} now holds other content than the replaced document; nothing was removed")
+        if (
+            old_content not in (None, job.sha256)
+            and job.replaces_sha256
+            and old_content != job.replaces_sha256
+        ):
+            raise RuntimeError(
+                f"{old} now holds other content than the replaced document; nothing was removed"
+            )
         if new != old:
             placed = self._place(job, job.raw_path, new, ops)
             try:
@@ -597,9 +621,13 @@ class ProductionSteps:
             if job.replaces:
                 old = safe_raw_name(job.replaces)
                 docs = [
-                    d for d in docs
+                    d
+                    for d in docs
                     if d.get("sha256") == job.sha256
-                    or not (d.get("raw_name") == old or (job.replaces_sha256 and d.get("sha256") == job.replaces_sha256))
+                    or not (
+                        d.get("raw_name") == old
+                        or (job.replaces_sha256 and d.get("sha256") == job.replaces_sha256)
+                    )
                 ]
             for doc in docs:
                 if doc.get("sha256") != job.sha256:
@@ -644,4 +672,12 @@ class ProductionSteps:
             self.bib_step(job)
 
 
-__all__ = ["CacheEntryRejected", "ForeignCacheConflict", "KbOps", "ProductionSteps", "bind_event_loop", "job_context", "run_async"]
+__all__ = [
+    "CacheEntryRejected",
+    "ForeignCacheConflict",
+    "KbOps",
+    "ProductionSteps",
+    "bind_event_loop",
+    "job_context",
+    "run_async",
+]
