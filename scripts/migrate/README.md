@@ -10,7 +10,11 @@ python scripts/migrate/import_library_vectors.py \
   --dry-run
 ```
 
-Remove `--dry-run` only after reviewing the matched-row count. The export manifest must match the current full-text snapshot: legacy exports do not carry individual passage fingerprints. The importer first copies the version's `fulltext_index.sqlite3` into the service data directory as `LABEL.sqlite3` and imports into that copy; the backend's version directory, its full-text database and the export files are never written. The service container mounts only its own data directory, so it could not open a path inside the backend's library tree. A location an earlier in-place import recorded for the label is removed. If the import is rejected, the copy it made is deleted, so a fixed version is copied afresh. The import can be rerun safely. Use the same service data directory when starting the service.
+Remove `--dry-run` only after reviewing the matched-row count. The export manifest must match the current full-text snapshot: legacy exports do not carry individual passage fingerprints. The importer first copies the version's `fulltext_index.sqlite3` into the service data directory as `LABEL.sqlite3` and imports into that copy; the backend's version directory, its full-text database and the export files are never written. The service container mounts only its own data directory, so it could not open a path inside the backend's library tree. The whole import runs on a staged copy, `LABEL.sqlite3.partial`, which the service never loads; only the finished copy is renamed to `LABEL.sqlite3`, so a run killed half way leaves nothing for the service to serve, and the next run starts the copy again. A location an earlier in-place import recorded for the label is removed after the rename. If the import is rejected, the staged copy is deleted, so a fixed version is copied afresh.
+
+The copy takes the database and any non-empty `-wal` or `-journal` beside it byte for byte, checks that none of them changed meanwhile, and lets SQLite apply the log to the copy, which ends in rollback-journal mode. The backend's files are only read, so a read-only mount is enough, and a log that was never merged is not lost. A dry run reads a rollback-journal database without logs in place; any other is snapshotted the same way into a temporary directory outside both data directories, which needs room for it.
+
+The import can be rerun safely. Once a label was imported, a document or passage id that is not in its old-to-new map is one the service gave a later upload; it keeps its id. Use the same service data directory when starting the service.
 
 A version without `bge_m3.numpy.manifest.json` imports keyword-only, as an empty export does.
 
@@ -81,8 +85,15 @@ has both, `--steps` can be left out. A dry run writes nothing. In a dry run the 
 parse steps of a library whose copy does not exist yet report `waits_for_vectors`; preview them
 after the vectors pass.
 
-A library whose `metadata.json` already has its label and document registry is skipped, so a
-repeated run changes nothing and never renumbers documents added after the migration. A
+Only a version whose `meta.json` reads `"state": "published"`, with no `.building.json`, is
+used; a missing or unreadable publish record is refused, since it may be an interrupted build.
+
+A library whose `metadata.json` already has its label and document registry is not imported
+again, so a repeated run changes nothing and never renumbers documents added after the
+migration. If its store is still where an earlier in-place import left it, the vectors step
+copies that store into the service data directory as it is and drops the catalog location;
+when the service has neither a copy nor a location for it, the library fails. A library or
+account directory that cannot be read is reported as its own failed entry. A
 library that fails is reported and the others go on. Each library prints one JSON line with its
 opaque label, `public` or `user`, the counts of each step and, on failure, the step and the
 error kind; file names, passage text and paths are never printed. The last line is a summary.

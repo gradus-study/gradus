@@ -18,7 +18,9 @@ dependencies are installed, ``parse`` where the backend's are. ``--steps`` selec
 run, so the migration can run as two passes in the two images.
 
 A library whose ``metadata.json`` already has its label and document registry finished an
-earlier run; its steps are skipped. One library failing does not stop the others. Every
+earlier run and is not imported again; a store an in-place import left outside the service data
+directory is moved in as it is. One library failing, or one directory that cannot be read,
+does not stop the others. Every
 library gets one JSON line (label, scope, counts, the failed step) and the run ends with a
 summary line; neither carries file names, passage text or queries. The exit code is 1 when any
 library failed.
@@ -70,12 +72,9 @@ class Library:
     problem: str = ""
 
 
-def _library_roots(data_dir: Path) -> list[tuple[str, Path]]:
-    roots = [("public", data_dir / "knowledge_bases")]
-    users = data_dir / "users"
-    if users.is_dir():
-        roots += [("user", user / "knowledge_bases") for user in sorted(users.iterdir())]
-    return [(scope, root) for scope, root in roots if root.is_dir()]
+def _derived_label(data_dir: Path, directory: Path) -> str:
+    identity = f"gradus-library-label-v1\0{directory.relative_to(data_dir).as_posix()}"
+    return str(uuid5(LABEL_NAMESPACE, identity))
 
 
 def _read_metadata(directory: Path) -> tuple[dict[str, Any], str]:
@@ -91,49 +90,90 @@ def _read_metadata(directory: Path) -> tuple[dict[str, Any], str]:
     return metadata, ""
 
 
+def _library(data_dir: Path, scope: str, directory: Path) -> Library | None:
+    if not directory.is_dir() or not any(
+        VERSION.fullmatch(child.name) and child.is_dir() for child in directory.iterdir()
+    ):
+        return None
+    metadata, problem = _read_metadata(directory)
+    label = metadata.get(LABEL_KEY)
+    migrated = (
+        isinstance(label, str) and bool(label) and isinstance(metadata.get(DOCUMENTS_KEY), dict)
+    )
+    if not isinstance(label, str) or not label:
+        label = _derived_label(data_dir, directory)
+    return Library(directory, scope, label, migrated, problem)
+
+
+def _unreadable(data_dir: Path, scope: str, directory: Path, error: OSError) -> Library:
+    return Library(directory, scope, _derived_label(data_dir, directory), False, describe(error))
+
+
 def discover(data_dir: Path) -> list[Library]:
-    """Every library with a legacy index version, public ones first."""
+    """Every library with a legacy index version, public ones first.
+
+    A directory that cannot be listed becomes a failed entry of its own, so one unreadable
+    library or account does not hide the others.
+    """
     data_dir = data_dir.resolve()
-    libraries = []
-    for scope, root in _library_roots(data_dir):
-        for directory in sorted(root.iterdir()):
-            if not directory.is_dir() or not any(
-                VERSION.fullmatch(child.name) and child.is_dir() for child in directory.iterdir()
-            ):
+    roots = [("public", data_dir / "knowledge_bases")]
+    libraries: list[Library] = []
+    users = data_dir / "users"
+    try:
+        accounts = sorted(users.iterdir()) if users.is_dir() else []
+    except OSError as error:
+        accounts = []
+        libraries.append(_unreadable(data_dir, "user", users, error))
+    roots += [("user", account / "knowledge_bases") for account in accounts]
+    for scope, root in roots:
+        try:
+            if not root.is_dir():
                 continue
-            metadata, problem = _read_metadata(directory)
-            label = metadata.get(LABEL_KEY)
-            if not isinstance(label, str) or not label:
-                identity = f"gradus-library-label-v1\0{directory.relative_to(data_dir).as_posix()}"
-                label = str(uuid5(LABEL_NAMESPACE, identity))
-            migrated = isinstance(metadata.get(LABEL_KEY), str) and isinstance(
-                metadata.get(DOCUMENTS_KEY), dict
-            )
-            libraries.append(Library(directory, scope, label, migrated, problem))
+            directories = sorted(root.iterdir())
+        except OSError as error:
+            libraries.append(_unreadable(data_dir, scope, root, error))
+            continue
+        for directory in directories:
+            try:
+                library = _library(data_dir, scope, directory)
+            except OSError as error:
+                library = _unreadable(data_dir, scope, directory, error)
+            if library is not None:
+                libraries.append(library)
     return libraries
 
 
 def published_version(directory: Path) -> Path:
-    """The newest version with a published full-text database, as earlier releases chose it."""
+    """The newest version whose publish record says it was published.
+
+    Earlier releases wrote ``meta.json`` with ``"state": "published"`` when they published a
+    version. A version without a readable record saying so, or with a build marker, may be an
+    interrupted build and is never chosen.
+    """
     candidates = []
+    refused = 0
     for version in directory.iterdir():
         match = VERSION.fullmatch(version.name)
-        if (
-            match is None
-            or not (version / FULLTEXT_FILE).is_file()
-            or (version / ".building.json").exists()
-        ):
+        if match is None or not version.is_dir():
             continue
         try:
             meta = json.loads((version / "meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            meta = {}
-        meta = meta if isinstance(meta, dict) else {}
-        if meta.get("state") not in (None, "published"):
+            meta = None
+        if (
+            not isinstance(meta, dict)
+            or meta.get("state") != "published"
+            or (version / ".building.json").exists()
+            or not (version / FULLTEXT_FILE).is_file()
+        ):
+            refused += 1
             continue
         candidates.append((str(meta.get("created_at") or ""), int(match.group(1)), version))
     if not candidates:
-        raise StepFailed("the library has no published full-text version")
+        raise StepFailed(
+            f"the library has no published full-text version ({refused} versions refused: "
+            "no readable publish record, not published, still building or no database)"
+        )
     return max(candidates)[2]
 
 
@@ -156,13 +196,9 @@ def _vectors(
     from scripts.migrate import import_library_vectors as vectors
 
     if library.migrated:
-        result: dict[str, Any] = {"action": "done_before"}
-        if search_terms:
-            registry = vectors.LibraryRegistry(store_root)
-            result["search_terms"] = vectors.refresh_search_terms(
-                registry, library.label, dry_run=dry_run
-            )
-        return result
+        return vectors.relocate_library(
+            store_root, library.label, dry_run=dry_run, search_terms=search_terms
+        )
     result, _document_ids = vectors.import_library(
         published_version(library.directory),
         store_root,

@@ -527,6 +527,125 @@ def test_libraries_are_found_in_every_account_and_need_a_published_version(
     assert found[0].label == migration.discover(data)[0].label
 
 
+def _version(library: Path, number: int, meta: str | None, *, building: bool = False) -> None:
+    version = library / f"version-{number}"
+    version.mkdir(parents=True)
+    (version / "fulltext_index.sqlite3").write_bytes(b"")
+    if meta is not None:
+        (version / "meta.json").write_text(meta, encoding="utf-8")
+    if building:
+        (version / ".building.json").write_text("{}", encoding="utf-8")
+
+
+def test_only_a_version_with_a_publish_record_is_chosen(tmp_path: Path) -> None:
+    library = tmp_path / "library"
+    _version(library, 1, json.dumps({"state": "published", "created_at": "2026-12-01"}))
+    _version(library, 2, None)
+    _version(library, 3, "{not json")
+    _version(library, 4, json.dumps({"created_at": "2026-12-03"}))
+    _version(library, 5, json.dumps(["published"]))
+    _version(
+        library, 6, json.dumps({"state": "published", "created_at": "2026-12-06"}), building=True
+    )
+
+    assert migration.published_version(library) == library / "version-1"
+
+    (library / "version-1" / "meta.json").unlink()
+    with pytest.raises(migration.StepFailed, match=r"6 versions refused"):
+        migration.published_version(library)
+
+
+@pytest.fixture
+def unreadable(tmp_path: Path) -> Iterator[list[Path]]:
+    locked: list[Path] = []
+    yield locked
+    for path in locked:
+        path.chmod(0o755)
+
+
+def test_an_unreadable_library_or_account_is_reported_on_its_own(
+    tmp_path: Path, unreadable: list[Path]
+) -> None:
+    data = tmp_path / "data"
+    for name in ("textbook", "hidden"):
+        _version(data / "knowledge_bases" / name, 1, json.dumps({"state": "published"}))
+    _version(data / "users/student-a/knowledge_bases/notes", 1, json.dumps({"state": "published"}))
+    for library in data.glob("**/version-1"):
+        (library.parent / "metadata.json").write_text("{}", encoding="utf-8")
+    (data / "users/student-b/knowledge_bases").mkdir(parents=True)
+    for path in (data / "knowledge_bases/hidden", data / "users/student-b/knowledge_bases"):
+        path.chmod(0)
+        unreadable.append(path)
+
+    found = migration.discover(data)
+
+    assert sorted((library.scope, library.problem) for library in found) == [
+        ("public", ""),
+        ("public", "PermissionError: Permission denied"),
+        ("user", ""),
+        ("user", "PermissionError: Permission denied"),
+    ]
+    failed = migration.migrate_library(
+        next(library for library in found if library.problem),
+        tmp_path / "stores",
+        migration.STEPS,
+        dry_run=True,
+        search_terms=False,
+    )
+    assert (failed["status"], failed["failed_step"]) == ("failed", "discover")
+    for word in ("hidden", "student-b", "knowledge_bases"):
+        assert word not in json.dumps(failed)
+
+
+def test_a_finished_in_place_library_is_moved_into_the_service_directory(
+    tmp_path: Path, data_dir: Path, service_python: str, capsys
+) -> None:
+    stores = tmp_path / "stores"
+    assert _service_pass(service_python, data_dir, stores)[0] == 0
+    assert _backend_pass(data_dir, stores, capsys)[0] == 0
+    label = _label(data_dir, "notes")
+    # What an in-place import left: the store elsewhere and its place in the catalog.
+    elsewhere = tmp_path / "in-place" / "fulltext_index.sqlite3"
+    elsewhere.parent.mkdir()
+    (stores / f"{label}.sqlite3").rename(elsewhere)
+    with sqlite3.connect(stores / "service-row-ids.sqlite3") as connection:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS library_locations (label TEXT PRIMARY KEY, path TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO library_locations VALUES (?, ?)", (label, str(elsewhere)))
+    in_place = elsewhere.read_bytes()
+    with sqlite3.connect(elsewhere) as connection:
+        keys = sorted(
+            row[0] for row in connection.execute("SELECT document_key FROM library_documents")
+        )
+
+    code, lines, log = _service_pass(service_python, data_dir, stores, "--refresh-search-terms")
+
+    assert code == 0, log
+    moved = next(line for line in lines if line.get("library") == label)
+    assert (moved["status"], moved["steps"]["vectors"]["action"]) == ("ok", "relocate")
+    assert elsewhere.read_bytes() == in_place
+    with sqlite3.connect(stores / "service-row-ids.sqlite3") as connection:
+        assert connection.execute("SELECT count(*) FROM library_locations").fetchone() == (0,)
+    with sqlite3.connect(stores / f"{label}.sqlite3") as connection:
+        assert (
+            sorted(
+                row[0] for row in connection.execute("SELECT document_key FROM library_documents")
+            )
+            == keys
+        )
+    assert _service_pass(service_python, data_dir, stores)[1][-1]["summary"]["unchanged"] == 3
+
+    (stores / f"{label}.sqlite3").unlink()
+    code, lines, _ = _service_pass(service_python, data_dir, stores)
+    assert code == 1
+    lost = next(line for line in lines if line.get("library") == label)
+    assert (lost["failed_step"], lost["error"]) == (
+        "vectors",
+        "ValueError: metadata.json registers the library, but the service has no store for it.",
+    )
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [

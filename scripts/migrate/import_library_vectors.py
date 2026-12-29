@@ -10,13 +10,16 @@ mapping for later reference migrations.
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
+import tempfile
 from typing import Any
 
 import numpy as np
@@ -56,6 +59,7 @@ def _import_id_plan(
     list[tuple[str, str, str]],
 ]:
     stored_map = read_migration_id_map(registry.root, label)
+    imported = was_imported(registry.root, label)
     reverse = {
         kind: {new_id: old_id for old_id, new_id in values.items()}
         for kind, values in stored_map.items()
@@ -78,6 +82,10 @@ def _import_id_plan(
         current_id = str(current_id)
         if not had_document_settings:
             vector_enabled = int(current_id in legacy_vector_documents)
+        if _added_after_import(imported, current_id, stored_map["document"], reverse["document"]):
+            # The service numbered it; it has no legacy id to map.
+            document_updates.append((current_id, current_id, int(vector_enabled)))
+            continue
         old_id = reverse["document"].get(current_id, current_id)
         new_id = stored_map["document"].get(old_id) or deterministic_import_id(
             label, "document", old_id
@@ -110,11 +118,24 @@ def _import_id_plan(
     )
     for internal_id, current_chunk_id, current_document_id in passage_rows:
         current_chunk_id = str(current_chunk_id)
+        current_document_id = str(current_document_id)
+        if _added_after_import(
+            imported, current_chunk_id, stored_map["passage"], reverse["passage"]
+        ):
+            passage_updates.append(
+                (
+                    int(internal_id),
+                    current_chunk_id,
+                    current_chunk_id,
+                    current_document_id,
+                    document_map[current_document_id],
+                )
+            )
+            continue
         old_chunk_id = reverse["passage"].get(current_chunk_id, current_chunk_id)
         new_chunk_id = stored_map["passage"].get(old_chunk_id) or deterministic_import_id(
             label, "passage", old_chunk_id
         )
-        current_document_id = str(current_document_id)
         new_document_id = document_map[current_document_id]
         passage_updates.append(
             (
@@ -127,6 +148,49 @@ def _import_id_plan(
         )
         mappings.append(("passage", old_chunk_id, new_chunk_id))
     return document_updates, passage_updates, mappings
+
+
+def _added_after_import(
+    imported: bool, current_id: str, forward: dict[str, str], reverse: dict[str, str]
+) -> bool:
+    """Whether an id is the service's own: the label was imported and the id is unmapped.
+
+    The first import records the whole map before it renumbers anything, so once a label was
+    imported every legacy id is in its map, and an unmapped id came from a later write.
+    """
+    return (imported or bool(forward)) and current_id not in forward and current_id not in reverse
+
+
+IMPORTED_TABLE = "library_import_done"
+
+
+def was_imported(store_root: Path, label: str) -> bool:
+    """Whether an import of ``label`` finished, even one that had no documents to map."""
+    catalog = Path(store_root) / SERVICE_CATALOG
+    if not catalog.is_file():
+        return False
+    with closing(sqlite3.connect(f"{catalog.resolve().as_uri()}?mode=ro", uri=True)) as connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (IMPORTED_TABLE,)
+        ).fetchone():
+            return False
+        return (
+            connection.execute(
+                f"SELECT 1 FROM {IMPORTED_TABLE} WHERE library_label=?", (label,)
+            ).fetchone()
+            is not None
+        )
+
+
+def _mark_imported(store_root: Path, label: str) -> None:
+    with closing(sqlite3.connect(Path(store_root) / SERVICE_CATALOG, timeout=30)) as connection:
+        connection.execute(
+            f"CREATE TABLE IF NOT EXISTS {IMPORTED_TABLE} (library_label TEXT PRIMARY KEY)"
+        )
+        connection.execute(
+            f"INSERT INTO {IMPORTED_TABLE} VALUES (?) ON CONFLICT DO NOTHING", (label,)
+        )
+        connection.commit()
 
 
 def _apply_import_id_plan(
@@ -354,6 +418,7 @@ def _import_vectors(
             )
             if metadata is None or tuple(metadata) != expected:
                 raise ValueError("The library already has different vector parameters.")
+            _mark_imported(registry.root, label)
             return (
                 {
                     "matched": len(matched),
@@ -380,6 +445,7 @@ def _import_vectors(
                         "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
                         (int(row[2]),),
                     )
+        _mark_imported(registry.root, label)
         return (
             {
                 "matched": len(matched),
@@ -403,24 +469,91 @@ def _fsync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def _copy_database(source: Path, target: Path) -> None:
-    """Publish a consistent copy of ``source`` at ``target``, or nothing."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Not ``*.sqlite3``: the service never takes an unfinished copy for a label.
-    partial = target.with_name(target.name + ".partial")
-    partial.unlink(missing_ok=True)
-    try:
-        with (
-            closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as reader,
-            closing(sqlite3.connect(partial)) as writer,
-        ):
-            reader.backup(writer)
-        with partial.open("rb") as stream:
-            os.fsync(stream.fileno())
-        os.replace(partial, target)
-    finally:
-        partial.unlink(missing_ok=True)
+LOG_SUFFIXES = ("-wal", "-journal")
+
+
+def _logs(database: Path) -> list[str]:
+    """Suffixes of non-empty write-ahead or rollback logs beside ``database``."""
+    return [
+        suffix
+        for suffix in LOG_SUFFIXES
+        if (log := Path(f"{database}{suffix}")).is_file() and log.stat().st_size
+    ]
+
+
+def _wal_mode(database: Path) -> bool:
+    with database.open("rb") as stream:
+        header = stream.read(20)
+    return len(header) == 20 and header[18] == 2
+
+
+def _needs_snapshot(database: Path) -> bool:
+    """Whether reading ``database`` in place could miss a log, or write ``-wal``/``-shm``."""
+    return bool(_logs(database)) or _wal_mode(database)
+
+
+def _snapshot(source: Path, staged: Path) -> None:
+    """Copy ``source`` with its logs byte for byte, then let SQLite apply them to the copy.
+
+    The source is only read, so a read-only mount is enough. A WAL is checkpointed into the
+    copy and a hot rollback journal is rolled back there; the copy ends in rollback-journal
+    mode with no logs beside it.
+    """
+    _discard(staged)
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    files = [Path(f"{source}{suffix}") for suffix in ("", *_logs(source))]
+
+    def stamp() -> list[tuple[int, int]]:
+        return [(path.stat().st_size, path.stat().st_mtime_ns) for path in files]
+
+    before = stamp()
+    for path in files:
+        shutil.copyfile(path, f"{staged}{path.name.removeprefix(source.name)}")
+    if stamp() != before:
+        _discard(staged)
+        raise ValueError("The full-text database changed while it was copied; stop the backend.")
+    with closing(sqlite3.connect(staged, timeout=30)) as connection:
+        connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        mode = connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+        if str(mode).lower() != "delete":
+            raise sqlite3.DatabaseError(  # pragma: no cover -- SQLite refused rollback mode.
+                "The copied full-text database cannot leave WAL mode."
+            )
+    for suffix in ("-wal", "-shm"):
+        Path(f"{staged}{suffix}").unlink(missing_ok=True)
+
+
+def _discard(database: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(f"{database}{suffix}").unlink(missing_ok=True)
+
+
+def _publish(staged: Path, target: Path) -> None:
+    """Make a finished copy visible to the service under its label, atomically."""
+    with staged.open("rb") as stream:
+        os.fsync(stream.fileno())
+    os.replace(staged, target)
     _fsync_directory(target.parent)
+
+
+class _OneStoreRegistry(LibraryRegistry):
+    """Open one label at a chosen file without recording that file in the service catalog.
+
+    The service only loads ``LABEL.sqlite3`` files and catalog locations, so a staged copy
+    opened through this registry stays invisible to it until it is published.
+    """
+
+    def __init__(self, root: Path, label: str, path: Path) -> None:
+        super().__init__(root)
+        self._label, self._path = label, Path(path).resolve()
+        self._locations[label] = self._path
+
+    def open(self, label: str, *, create: bool = True, read_only: bool = False) -> LibraryStore:
+        if label != self._label:
+            raise ValueError("This registry opens one library only.")
+        return LibraryStore._open_path(
+            self.root, label, self._path, create=create, read_only=read_only
+        )
 
 
 def _forget_location(store_root: Path, label: str) -> None:
@@ -462,6 +595,37 @@ def refresh_search_terms(registry: LibraryRegistry, label: str, *, dry_run: bool
         store.close()
 
 
+def _recorded_location(store_root: Path, label: str) -> Path | None:
+    catalog = store_root / SERVICE_CATALOG
+    if not catalog.is_file():
+        return None
+    with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
+        ).fetchone():
+            return None
+        row = connection.execute(
+            "SELECT path FROM library_locations WHERE label=?", (label,)
+        ).fetchone()
+    return None if row is None else Path(row[0])
+
+
+@contextmanager
+def _readable(database: Path) -> Iterator[Path]:
+    """A path a dry run can read without writing beside ``database`` or missing a log.
+
+    A database in rollback-journal mode with no log is read in place; any other is
+    snapshotted into a temporary directory outside both data directories first.
+    """
+    if not _needs_snapshot(database):
+        yield database
+        return
+    with tempfile.TemporaryDirectory(prefix="library-import-") as directory:
+        snapshot = Path(directory) / database.name
+        _snapshot(database, snapshot)
+        yield snapshot
+
+
 def import_library(
     version_dir: Path,
     store_root: Path,
@@ -472,9 +636,10 @@ def import_library(
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Copy one published version into the service data directory and import it.
 
-    Returns the counts and the old-to-new document ids. The ids are legacy paths, so callers
-    must not print them. A dry run reads the copy if there is one, otherwise the backend's
-    database, and writes nothing.
+    The import runs on a staged copy the service does not load; only a finished copy is
+    renamed to ``LABEL.sqlite3``. An existing copy is imported in place, which only repeats
+    a finished import. Returns the counts and the old-to-new document ids. The ids are legacy
+    paths, so callers must not print them. A dry run writes nothing in either data directory.
     """
     if not LABEL.fullmatch(label):
         raise ValueError("Invalid library label.")
@@ -485,27 +650,93 @@ def import_library(
     store_root = Path(store_root).resolve()
     target = store_root / f"{label}.sqlite3"
     copied_bytes = 0 if target.is_file() else source.stat().st_size
-    if dry_run:
-        registry = LibraryRegistry(store_root, {label: target if target.is_file() else source})
-    else:
-        if copied_bytes:
-            _copy_database(source, target)
-        _forget_location(store_root, label)
-        registry = LibraryRegistry(store_root)
-    try:
+
+    def run(registry: LibraryRegistry) -> tuple[dict[str, Any], dict[str, str]]:
         result, document_ids, counts = _import_vectors(
             version_dir, registry, label, dry_run=dry_run
         )
         summary: dict[str, Any] = {**result, **counts, "copied_bytes": copied_bytes}
         if search_terms:
             summary["search_terms"] = refresh_search_terms(registry, label, dry_run=dry_run)
+        return summary, document_ids
+
+    if dry_run:
+        with _readable(target if target.is_file() else source) as readable:
+            return run(_OneStoreRegistry(store_root, label, readable))
+    if target.is_file():
+        _forget_location(store_root, label)
+        return run(_OneStoreRegistry(store_root, label, target))
+    # Not ``*.sqlite3``: the service never takes a staged copy for a label.
+    staged = target.with_name(target.name + ".partial")
+    try:
+        _snapshot(source, staged)
+        outcome = run(_OneStoreRegistry(store_root, label, staged))
     except BaseException:
-        if copied_bytes and not dry_run:
-            # A rejected copy must not be served, nor be reused once the version is fixed.
-            for path in (target, target.with_name(target.name + "-journal")):
-                path.unlink(missing_ok=True)
+        # A rejected copy must not be served, nor be reused once the version is fixed.
+        _discard(staged)
         raise
-    return summary, document_ids
+    _publish(staged, target)
+    _forget_location(store_root, label)
+    return outcome
+
+
+def relocate_library(
+    store_root: Path, label: str, *, dry_run: bool, search_terms: bool = False
+) -> dict[str, Any]:
+    """Bring a library an earlier run finished into the service data directory.
+
+    An earlier in-place import left the store at a catalog location; it is copied as it is,
+    without importing its ids again. A library with neither a copy nor a location fails.
+    """
+    if not LABEL.fullmatch(label):
+        raise ValueError("Invalid library label.")
+    store_root = Path(store_root).resolve()
+    target = store_root / f"{label}.sqlite3"
+    location = _recorded_location(store_root, label)
+    if target.is_file():
+        result: dict[str, Any] = {
+            "action": "done_before" if location is None else "forget_location"
+        }
+        readable_path = target
+    elif location is None:
+        raise ValueError(
+            "metadata.json registers the library, but the service has no store for it."
+        )
+    elif not location.is_file():
+        raise FileNotFoundError(
+            "The store an earlier in-place import recorded is not reachable here; "
+            "mount it at the recorded path."
+        )
+    else:
+        result = {"action": "relocate", "copied_bytes": location.stat().st_size}
+        readable_path = location
+    if dry_run:
+        if search_terms:
+            with _readable(readable_path) as readable:
+                result["search_terms"] = refresh_search_terms(
+                    _OneStoreRegistry(store_root, label, readable), label, dry_run=True
+                )
+        return result
+    if result["action"] == "relocate":
+        staged = target.with_name(target.name + ".partial")
+        try:
+            _snapshot(location, staged)
+            with closing(sqlite3.connect(f"{staged.as_uri()}?mode=ro", uri=True)) as connection:
+                imported = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_passages'"
+                ).fetchone()
+            if not imported:
+                raise ValueError("The recorded store was never imported; it is not moved.")
+        except BaseException:
+            _discard(staged)
+            raise
+        _publish(staged, target)
+    _forget_location(store_root, label)
+    if search_terms:
+        result["search_terms"] = refresh_search_terms(
+            _OneStoreRegistry(store_root, label, target), label, dry_run=False
+        )
+    return result
 
 
 def main() -> int:

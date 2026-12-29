@@ -31,10 +31,12 @@ from library_search_service.storage.vectors import (
     search,
     store_vector_parameters,
 )
+from scripts.migrate import import_library_vectors as importer
 from scripts.migrate.import_library_vectors import (
     _apply_import_id_plan,
     import_library,
     import_vectors,
+    relocate_library,
 )
 from scripts.migrate.import_library_vectors import main as import_main
 
@@ -2200,3 +2202,182 @@ def test_rejected_import_leaves_no_copy_to_serve_or_reuse(tmp_path: Path) -> Non
 
     assert LibraryRegistry(service_root).labels() == []
     assert not any(path.name.startswith("library.sqlite3") for path in service_root.iterdir())
+
+
+def _wal_only_export(root: Path) -> Path:
+    """A version whose published text is only in an unmerged WAL beside the database."""
+    staging = root.parent / "wal-writer"
+    version = _backend_export(staging)
+    database = version / FULLTEXT_DATABASE
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE chunks SET content='synthetic stale main file'")
+    writer = sqlite3.connect(database, isolation_level=None)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("UPDATE chunks SET content='synthetic original'")
+    # Copy while the writer still holds the log, as a backend that stopped uncleanly leaves it.
+    copy = root / "published"
+    copy.mkdir(parents=True)
+    for path in version.iterdir():
+        if not path.name.endswith("-shm"):
+            copy.joinpath(path.name).write_bytes(path.read_bytes())
+    writer.close()
+    assert (copy / f"{FULLTEXT_DATABASE}-wal").stat().st_size
+    return copy
+
+
+def test_import_applies_an_unmerged_wal_from_a_read_only_version(tmp_path: Path) -> None:
+    version = _wal_only_export(tmp_path / "backend")
+    before = _tree_bytes(tmp_path / "backend")
+    service_root = tmp_path / "service"
+    version.chmod(0o555)
+    try:
+        preview, _ = import_library(version, service_root, "library", dry_run=True)
+        result, _ = import_library(version, service_root, "library", dry_run=False)
+    finally:
+        version.chmod(0o755)
+
+    assert (preview["matched"], result["matched"], result["written"]) == (1, 1, 1)
+    assert _tree_bytes(tmp_path / "backend") == before
+    assert sorted(path.name for path in service_root.iterdir()) == [
+        "library.sqlite3",
+        "service-row-ids.sqlite3",
+    ]
+    with sqlite3.connect(service_root / "library.sqlite3") as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert connection.execute("SELECT content FROM chunks").fetchall() == [
+            ("synthetic original",)
+        ]
+
+
+def test_dry_run_of_a_wal_database_in_a_writable_directory_leaves_no_log_files(
+    tmp_path: Path,
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    with sqlite3.connect(version / FULLTEXT_DATABASE) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    before = _tree_bytes(tmp_path / "backend")
+
+    preview, _ = import_library(version, tmp_path / "service", "library", dry_run=True)
+
+    assert preview["matched"] == 1
+    assert _tree_bytes(tmp_path / "backend") == before
+
+
+def _exit_before_publish(version: str, service_root: str) -> None:
+    importer._publish = lambda *_args: os._exit(74)
+    import_library(Path(version), Path(service_root), "library", dry_run=False)
+
+
+def test_process_exit_before_publish_leaves_nothing_for_the_service_to_load(
+    tmp_path: Path,
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    service_root = tmp_path / "service"
+    process = multiprocessing.Process(
+        target=_exit_before_publish, args=(str(version), str(service_root))
+    )
+    process.start()
+    process.join(timeout=30)
+    assert process.exitcode == 74
+
+    assert LibraryRegistry(service_root).labels() == []
+    manager = VectorIndexManager(LibraryRegistry(service_root))
+    manager.load_all()
+    assert manager.statuses(["library"])[0].fulltext_available is False
+
+    result, _ = import_library(version, service_root, "library", dry_run=False)
+    assert result["written"] == 1
+    assert LibraryRegistry(service_root).labels() == ["library"]
+
+
+@pytest.mark.parametrize("documents", ["one", "none"])
+def test_repeated_import_keeps_ids_the_service_gave_later_documents(
+    tmp_path: Path, documents: str, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    version = _backend_export(tmp_path / "backend")
+    (version / "bge_m3.numpy.manifest.json").unlink()
+    with sqlite3.connect(version / FULLTEXT_DATABASE) as connection:
+        # A keyword-only legacy database: no service tables yet.
+        for (table,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'library%'"
+        ).fetchall():
+            connection.execute(f"DROP TABLE {table}")
+        if documents == "none":
+            connection.execute("DELETE FROM chunks")
+            connection.execute("DELETE FROM chunks_fts")
+    service_root = tmp_path / "service"
+    import_library(version, service_root, "library", dry_run=False)
+    uploaded = "00000000-0000-4000-8000-0000000000cd"
+    add_passage(service_root, "library", uploaded, "synthetic uploaded later")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(service_root),
+            "--library-id",
+            "library",
+        ],
+    )
+
+    assert import_main() == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert (report["documents_renumbered"], report["passages_renumbered"]) == (0, 0)
+    with sqlite3.connect(service_root / "library.sqlite3") as connection:
+        keys = {row[0] for row in connection.execute("SELECT document_key FROM library_documents")}
+        chunks = {row[0] for row in connection.execute("SELECT chunk_id FROM library_passages")}
+    assert uploaded in keys
+    assert f"stable-{uploaded}" in chunks
+
+
+def _in_place_library(tmp_path: Path) -> tuple[Path, Path, set[str]]:
+    version = _backend_export(tmp_path / "backend")
+    service_root = tmp_path / "service"
+    import_vectors(
+        version,
+        LibraryRegistry(service_root, {"library": version / FULLTEXT_DATABASE}),
+        "library",
+        dry_run=False,
+    )
+    with sqlite3.connect(version / FULLTEXT_DATABASE) as connection:
+        keys = {row[0] for row in connection.execute("SELECT document_key FROM library_documents")}
+        # Earlier releases stored each term once per passage.
+        connection.execute("UPDATE chunks_fts SET search_text='synthetic'")
+    return version, service_root, keys
+
+
+def test_relocation_moves_an_in_place_import_without_renumbering(tmp_path: Path) -> None:
+    version, service_root, keys = _in_place_library(tmp_path)
+    backend_before = _tree_bytes(tmp_path / "backend")
+
+    preview = relocate_library(service_root, "library", dry_run=True, search_terms=True)
+    assert (preview["action"], preview["search_terms"]["changed"]) == ("relocate", 1)
+    assert _catalog_locations(service_root) != []
+    result = relocate_library(service_root, "library", dry_run=False, search_terms=True)
+
+    assert (result["action"], result["search_terms"]["changed"]) == ("relocate", 1)
+    assert _tree_bytes(tmp_path / "backend") == backend_before
+    assert _catalog_locations(service_root) == []
+    with sqlite3.connect(service_root / "library.sqlite3") as connection:
+        assert {
+            row[0] for row in connection.execute("SELECT document_key FROM library_documents")
+        } == keys
+    manager = VectorIndexManager(LibraryRegistry(service_root))
+    manager.load_all()
+    assert manager.statuses(["library"])[0].vector_state == "ready"
+    assert relocate_library(service_root, "library", dry_run=False) == {"action": "done_before"}
+
+
+def test_relocation_refuses_a_missing_or_unreachable_store(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="no store for it"):
+        relocate_library(tmp_path / "service", "library", dry_run=True)
+    version, service_root, _ = _in_place_library(tmp_path)
+    (version / FULLTEXT_DATABASE).rename(tmp_path / "moved.sqlite3")
+    with pytest.raises(FileNotFoundError, match="not reachable here"):
+        relocate_library(service_root, "library", dry_run=False)
+    assert not (service_root / "library.sqlite3").exists()
