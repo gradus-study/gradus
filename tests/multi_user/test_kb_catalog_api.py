@@ -38,6 +38,7 @@ BOOK_KEYS = {
     "kb_name",
     "kb_source",
     "document_key",
+    "document_id",
     "file_name",
     "sha256",
     "title",
@@ -310,6 +311,11 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
     app.include_router(
         kb_catalog.router, prefix="/api/kb-catalog", dependencies=[Depends(installer)]
     )
+    from tests._knowledge_router_import import import_knowledge_router
+
+    app.include_router(
+        import_knowledge_router().router, prefix="/api", dependencies=[Depends(installer)]
+    )
 
     # This sandbox cannot join CPython's default-executor threads when an event
     # loop closes, so the endpoint's ``asyncio.to_thread`` hop is replaced with a
@@ -346,6 +352,19 @@ async def presence(catalog, user, **params):
     transport = httpx.ASGITransport(app=catalog.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         return await client.get("/api/kb-catalog/book", params=params)
+
+
+async def assert_book_opens(catalog, user, row) -> None:
+    """A stored book's listed id opens its original bytes for the same reader."""
+    catalog.installer.user = user
+    transport = httpx.ASGITransport(app=catalog.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        opened = await client.get(
+            f"/api/knowledge-bases/{row['kb_id']}/documents/{row['document_id']}/file"
+        )
+    assert opened.status_code == 200, opened.text
+    base = catalog.root if row["kb_source"] == "admin" else user.scope.root / "knowledge_bases"
+    assert opened.content == (base / row["kb_name"] / "raw" / row["document_key"]).read_bytes()
 
 
 @pytest.mark.asyncio
@@ -587,8 +606,10 @@ async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
     for user in (catalog.admin, catalog.alice, catalog.bob):
         rows = await assert_same_rows(catalog, user)
         assert set(rows["calculus.pdf"]) == BOOK_KEYS
+        await assert_book_opens(catalog, user, rows["calculus.pdf"])
         # Still in the queue: not a library document yet, so it has no key of its own.
         assert rows["new-book.pdf"]["document_key"] is None
+        assert rows["new-book.pdf"]["document_id"] is None
         assert rows["new-book.pdf"]["ocr"]["state"] == "queued"
         # Nobody has recorded anything about this one but its file name.
         assert rows["Plain Notes.pdf"]["title"] == "Plain Notes"
@@ -951,6 +972,10 @@ async def test_regular_user_reads_shared_libraries_without_error_details(catalog
     for item in payload["items"]:
         assert set(item) == BOOK_KEYS
         assert set(item["ocr"]) == OCR_KEYS
+        if item["document_key"] is not None:
+            await assert_book_opens(catalog, catalog.alice, item)
+        else:
+            assert item["document_id"] is None
     for library in payload["libraries"]:
         assert set(library) == LIBRARY_KEYS
         assert set(library["ocr"]) == LIBRARY_OCR_KEYS

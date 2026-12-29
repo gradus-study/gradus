@@ -390,34 +390,35 @@ def test_delete_library_search_file_drops_retrieval_results(tmp_path: Path, libr
     assert "notes.md" not in {source["document_key"] for source in after["sources"]}
 
 
-def test_delete_kb_file_checks_metadata_before_removing_index(monkeypatch, tmp_path: Path) -> None:
+def test_delete_kb_file_checks_metadata_before_removing_index(library_search) -> None:
+    from deeptutor.services.i18n import t
+    from deeptutor.services.rag.library_search_client import from_env
+
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = Path(manager.base_dir) / "chem"
-    raw = kb_dir / "raw"
-    raw.mkdir(parents=True)
-    target = raw / "notes.md"
-    target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
-    (kb_dir / "metadata.json").write_bytes(b"{")
+    label = library_search.fresh_label()
+    ids = seed_library(kb_dir, label, {"notes.md": "# Notes\n\nsynthetic"})
+    target = kb_dir / "raw" / "notes.md"
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
-    removed = []
-
-    class Pipeline:
-        async def remove_document(self, kb_name: str, document_key: str) -> bool:
-            removed.append((kb_name, document_key))
-            return True
-
-    import deeptutor.services.rag.factory as rag_factory
-
-    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
-
-    with pytest.raises(knowledge_router_module.MetadataReadError):
-        asyncio.run(knowledge_router_module.delete_kb_file("chem", "notes.md"))
-
-    assert removed == []
+    query = {
+        "schema_version": "lib.read.v1",
+        "kind": "document_passages",
+        "library_id": label,
+        "document_key": ids["notes.md"],
+        "limit": 500,
+    }
+    before = asyncio.run(from_env().read(query))
+    assert [row["passage"]["text"] for row in before["passages"]] == ["# Notes\n\nsynthetic"]
+    (kb_dir / "metadata.json").write_bytes(b"{")
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.delete(f"/api/knowledge-bases/chem/documents/{ids['notes.md']}")
+    assert response.status_code == 403
+    assert response.json()["detail"] == t("library.metadata_read_failed")
+    assert asyncio.run(from_env().read(query)) == before
     assert target.read_text(encoding="utf-8") == "# Notes\n\nsynthetic"
     assert (kb_dir / "metadata.json").read_bytes() == b"{"
 

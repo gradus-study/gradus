@@ -578,7 +578,7 @@ def test_a_picture_file_indexed_by_its_remark_does_not_stop_a_rebuild(library, m
 
 @pytest.mark.parametrize("gone, left", [("a.md", "b.md"), ("b.md", "a.md")])
 def test_a_second_copy_of_a_file_is_searched_and_outlives_the_first(
-    library, monkeypatch, gone, left
+    library, shared, monkeypatch, gone, left
 ):
     # The shared accounts replace it.
     monkeypatch.setattr(factory, "get_pipeline", get_pipeline)
@@ -586,11 +586,19 @@ def test_a_second_copy_of_a_file_is_searched_and_outlives_the_first(
     library.upload(b_md=NOTE)
     assert audit_kb_coverage(library.folder)["status"] == "complete"
     assert (marked(library), library.entry()["status"]) == (set(), "ready")
-    assert library.found("Nyquist frequency") <= {"a.md", "b.md"}
-    with account_context("bob"):
-        asyncio.run(knowledge.delete_kb_file(NAME, gone))
-        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, left, None))
-    assert Path(opened.path).read_bytes() == NOTE
+    assert library.found("Nyquist frequency") in ({"a.md"}, {"b.md"})
+    listing = shared("bob", "GET", f"/{NAME}/files")
+    assert listing.status_code == 200, listing.text
+    ids = {row["name"]: row["document_id"] for row in listing.json()["files"]}
+    assert ids["a.md"] != ids["b.md"]
+    removed = shared("bob", "DELETE", f"/{NAME}/documents/{ids[gone]}")
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["document_id"] == ids[gone]
+    assert not (library.folder / "raw" / gone).exists()
+    assert shared("bob", "GET", f"/{NAME}/documents/{ids[gone]}/file").status_code == 404
+    opened = shared("bob", "GET", f"/{NAME}/documents/{ids[left]}/file")
+    assert opened.status_code == 200, opened.text
+    assert opened.content == NOTE
     assert library.found("Nyquist frequency") == {left}
 
 
@@ -608,7 +616,7 @@ OTHER = (
 )
 
 
-def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
+def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library, shared):
     library.upload(a_md=NOTE, b_md=NOTE, c_md=OTHER)
     with account_context("bob"):
         result = asyncio.run(
@@ -619,8 +627,13 @@ def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
         keys = [row["document_key"] for row in result["sources"]]
         assert len(keys) == 2 and "c.md" in keys
         (copy,) = set(keys) - {"c.md"}
-        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, copy, None))
-    assert Path(opened.path).read_bytes() == NOTE
+    listing = shared("bob", "GET", f"/{NAME}/files")
+    assert listing.status_code == 200, listing.text
+    ids = {row["name"]: row["document_id"] for row in listing.json()["files"]}
+    assert len(set(ids.values())) == 3
+    opened = shared("bob", "GET", f"/{NAME}/documents/{ids[copy]}/file")
+    assert opened.status_code == 200, opened.text
+    assert opened.content == NOTE
 
 
 @pytest.mark.parametrize("provider", ["library_search"])
