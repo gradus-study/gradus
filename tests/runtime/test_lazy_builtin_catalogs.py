@@ -47,7 +47,6 @@ import deeptutor.runtime.registry.tool_registry
 forbidden = (
     "deeptutor.agents.chat.agentic_pipeline",
     "deeptutor.capabilities.mastery.loop",
-    "deeptutor.visualizers.loop_capability",
 )
 print(json.dumps([name for name in forbidden if name in sys.modules]))
 """

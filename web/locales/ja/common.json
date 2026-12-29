@@ -39,7 +39,7 @@
   "Workspace instructions": "ワークスペースの指示",
   "Set learning goals, teaching style and response preferences for this workspace. Leave blank to use the default behavior.": "このワークスペースの学習目標、教え方、回答の好みを設定します。空欄の場合は既定の動作になります。",
   "For example: I am learning linear algebra. Explain the geometric intuition before introducing formulas, and give hints before complete solutions.": "例：線形代数を学んでいます。数式の前に幾何的な直観を説明し、完全な解答の前にヒントを出してください。",
-  "Applies to Chat, Guided Learning and standard visualizations. Changes take effect on the next turn.": "チャット、ガイド付き学習、標準の可視化に適用されます。変更は次のターンから有効です。",
+  "Applies to Chat and Guided Learning. Changes take effect on the next turn.": "チャットとガイド付き学習に適用されます。変更は次のターンから有効です。",
   "Clear instructions": "指示をクリア",
   "{{used}} / {{limit}} characters": "{{used}} / {{limit}} 文字"
 }

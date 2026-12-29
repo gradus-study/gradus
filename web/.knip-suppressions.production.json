@@ -22,8 +22,7 @@
         "@recogito/text-annotator": {},
         "epubjs": {},
         "html2canvas": {},
-        "jspdf": {},
-        "react-chartjs-2": {}
+        "jspdf": {}
       }
     },
     "vendor/thinking-orbs/engine/index.ts": {

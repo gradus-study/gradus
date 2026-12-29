@@ -31,7 +31,6 @@ import {
   authoritativeResearchReport, researchOutlineOf, researchReports, researchFollowupStatus,
   type ResearchOutline,
 } from "./research";
-import { visualOf, type SavedVisual } from "./saved-visual";
 import { presentedPagesLeft, type PresentedPage } from "./source-pages";
 import { studyLinksOf, type StudyLink } from "./study-links";
 import { hasSettledFinalRound } from "./trace-steps";
@@ -101,7 +100,6 @@ export type Part = { key: string; isWork: boolean } & (
    *  `editing` it waits to be confirmed, and `config` goes back with it as it is. */
   | { kind: "research"; topic: string; outline: ResearchOutline["sub_topics"];
       state: "editing" | "researching" | "done" | "failed"; config: ResearchOutline["research_config"] }
-  | { kind: "visual"; visual: SavedVisual }
   | { kind: "credential"; credential: NeededCredential }
   | { kind: "creationDraft"; draft: CreationDraft }
   /** A place to go on studying. */
@@ -244,10 +242,8 @@ function piecesOf(
 function cardsOf(item: MessageItem, pages: PresentedPage[]): Part[] {
   const base = { isWork: false } as const;
   const cards: Part[] = [];
-  const visual = visualOf(item);
   const credential = extractSetupCredential(item.events);
   const draft = extractCreationDraft(item.events);
-  if (visual) cards.push({ ...base, key: "visual", kind: "visual", visual });
   if (pages.length) cards.push({ ...base, key: "pages:left", kind: "pages", pages });
   if (credential) cards.push({ ...base, key: "credential", kind: "credential", credential });
   if (draft) cards.push({ ...base, key: "creationDraft", kind: "creationDraft", draft });
@@ -286,8 +282,7 @@ function readAnswer(
   const cards = cardsOf(item, presentedPagesLeft(events, placed));
   // Text alone is taken as the message has it, which is where it has been put right. So is that of
   // the kinds whose events hold more than what they say to the student.
-  const isWhole = !others.length || isReport || outline !== null ||
-    cards.some(({ kind }) => kind === "visual");
+  const isWhole = !others.length || isReport || outline !== null;
   // An outline says all of its text itself.
   const text = outline?.sub_topics.length ? ""
     : isReport ? authoritativeResearchReport(events, content) : content;

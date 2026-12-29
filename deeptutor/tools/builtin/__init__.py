@@ -1609,7 +1609,6 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
 
 _LAZY_CLASS_EXPORTS = {
     "ExecTool": "deeptutor.tools.exec_tool:ExecTool",
-    "SubmitVisualizationTool": "deeptutor.visualizers.tool:SubmitVisualizationTool",
 }
 
 
