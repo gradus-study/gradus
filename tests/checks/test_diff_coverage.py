@@ -61,6 +61,12 @@ def test_changed_file_without_executable_lines_is_a_skip():
     assert result.passed
 
 
+def test_library_search_contract_sources_use_backend_coverage():
+    assert source_block("library_search_service/contracts.py") == "backend"
+    assert source_block("library_search_service/export_contracts.py") == "backend"
+    assert source_block("tests/contracts/test_library_search_contract.py") is None
+
+
 def test_run_removes_comment_lines_before_vitest_statement_mapping(tmp_path, capsys):
     root = tmp_path / "repo"
     source = root / "web" / "core.ts"

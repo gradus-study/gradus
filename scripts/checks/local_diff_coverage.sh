@@ -34,17 +34,28 @@ echo "覆盖率报告保存在：$reports"
 
 COVERAGE_FILE="$backend_data" COVERAGE_CORE=sysmon \
   bash .github/scripts/backend-tests.sh 1/1 -p pytest_cov -n 3 -m "not wall_clock" \
-  --cov=deeptutor --cov-report=
+  --cov=deeptutor --cov=library_search_service --cov-report=
 
 set +e
 COVERAGE_FILE="$backend_data" COVERAGE_CORE=sysmon \
   bash .github/scripts/backend-tests.sh 1/1 -p pytest_cov -m wall_clock \
-  --cov=deeptutor --cov-report= --cov-append
+  --cov=deeptutor --cov=library_search_service --cov-report= --cov-append
 backend_wall_clock_status=$?
 set -e
 if [ "$backend_wall_clock_status" -ne 0 ]; then
   exit "$backend_wall_clock_status"
 fi
+
+service_python="${LIBRARY_SERVICE_PYTHON:-python3.14}"
+if ! command -v "$service_python" >/dev/null; then
+  echo "没有 Python 3.14：安装服务开发依赖，或设置 LIBRARY_SERVICE_PYTHON 指向服务 venv 的 python。" >&2
+  exit 1
+fi
+COVERAGE_FILE="$reports/.coverage.library-service" "$service_python" -m pytest \
+  -q -p no:cacheprovider --confcutdir=tests/library_search_service -p pytest_cov \
+  --cov=library_search_service --cov-report= tests/library_search_service
+"$service_python" -m pytest -q -p no:cacheprovider --noconftest \
+  tests/checks/test_library_service_boundaries.py
 
 (
   cd tutor

@@ -477,15 +477,13 @@ def load_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
                     ),
                     **resolve_display_settings(saved),
                 }
-                # Filter persisted enabled_optional_tools to current
-                # toggleable set so retired tool names can't leak into
-                # the per-turn payload.
-                merged["enabled_optional_tools"] = sanitize_enabled_tools(
-                    merged.get("enabled_optional_tools")
-                )
-                return merged
         except Exception:
             pass
+        else:
+            merged["enabled_optional_tools"] = sanitize_enabled_tools(
+                merged["enabled_optional_tools"]
+            )
+            return merged
     return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
 
@@ -1397,7 +1395,10 @@ async def update_sidebar_nav_order(update: SidebarNavOrderUpdate):
 
 @router.put("/enabled-tools")
 async def update_enabled_tools(update: EnabledToolsUpdate):
-    sanitized = sanitize_enabled_tools(update.enabled_tools)
+    try:
+        sanitized = sanitize_enabled_tools(update.enabled_tools)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     patch_ui_settings(enabled_optional_tools=sanitized)
     return {"enabled_optional_tools": sanitized}
 

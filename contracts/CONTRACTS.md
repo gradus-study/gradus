@@ -1,6 +1,6 @@
-# 两个程序之间的接口
+# 程序之间的接口
 
-后端（`deeptutor/`）和讲解（`tutor/`）是同一个仓库里的两个程序，只经这里的接口来往，不互相导入代码。接口文件只有这一份，两边都从这里读。
+后端（`deeptutor/`）、讲解（`tutor/`）和资料库检索服务（`library_search_service/`）是同一个仓库里的三个程序，只经这里的接口来往，不互相导入代码。接口文件只有这一份，各端都从这里读。
 
 字段的类型、必填和长度以 schema 为准，本页不重复；这里写 schema 看不出来的：每个接口做什么、谁提供、谁来用、字段是什么意思、出错怎么办、怎么改。
 
@@ -8,9 +8,10 @@
 
 | 位置 | 内容 |
 |---|---|
-| `contracts/*.json`，`tm.*` 除外 | 后端提供的接口，由 `scripts/export_contracts.py` 从 pydantic 模型生成 |
+| `contracts/*.json`，`tm.*`、`lib.*` 除外 | 后端提供的接口，由 `scripts/export_contracts.py` 从 pydantic 模型生成 |
 | `contracts/tm.*.json` | 讲解提供的接口，由 `tutor/scripts/export_contracts.py` 生成 |
-| `contracts/examples/<接口>/<角色>.<情形>.json` | 样例，由同样两个脚本生成，内容都是编的 |
+| `contracts/lib.*.json` | 资料库检索服务提供的接口，由 `library_search_service/export_contracts.py` 生成 |
+| `contracts/examples/<接口>/<角色>.<情形>.json` | 样例，由对应提供方的导出脚本生成，内容都是编的 |
 | `contracts/vendor/gradus-ocr/` | gradus-ocr 仓库接口的副本，以那边为准，不手改 |
 | `web/contracts/schema/` | 浏览器用的接口，由 `scripts/export_frontend_contracts.py` 生成；TypeScript 类型在 `web/` 里用 `npm run contracts:generate` 生成 |
 | [`browser-turn-protocol.md`](browser-turn-protocol.md) | 网页和后端之间一轮对话的协议，以及上传文件 |
@@ -35,6 +36,15 @@
 | `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
 | `dt.error.v1` | 上面这些查询出错时的格式 | 后端 | 讲解 |
+| `lib.search.v1` | 按库标识和后端写好的搜索计划做全文/向量召回、合并、一次精排，并返回排好的段 | 资料库检索服务 | 后端 |
+| `lib.rerank.v1` | 给已召回的段落精排 | 资料库检索服务 | 后端 |
+| `lib.add_document.v1` | 原子写入一本书和它的段落 | 资料库检索服务 | 后端 |
+| `lib.remove_document.v1` | 删除一本资料或某标签下的全部资料 | 资料库检索服务 | 后端 |
+| `lib.move_document.v1` | 在两个库标签间原子移动一份资料 | 资料库检索服务 | 后端 |
+| `lib.rebuild.v1` | 手动重建一个库的向量索引 | 资料库检索服务 | 后端 |
+| `lib.status.v1` | 查询服务版本和每个库的向量状态 | 资料库检索服务 | 后端 |
+| `lib.read.v1` | 按段、按书读取全文索引内容和定位信息 | 资料库检索服务 | 后端 |
+| `lib.error.v1` | 资料库检索服务错误格式 | 资料库检索服务 | 后端 |
 
 还没有提供服务的草案有三个：`dt.retrieval.v3`、`dt.book_bibliography.v1`、`dt.session_source.v2`，见[草案](#草案)。
 
@@ -74,6 +84,77 @@
 | 500 | `retrieval_failed`、`session_source_failed`、`learning_record_failed`、`about_me_failed` | 意外出错 |
 
 讲解不能把出错当成“没有材料”。请求本身有效、只是没查成时，不走这张表，由找材料和读全文各自的结论说明。
+
+### 后端向资料库检索服务查询
+
+资料库检索服务是证据块内的独立程序。所有请求发到 `/internal/lib/<operation>`，使用 HTTP POST 和 `Authorization: Bearer <LIBRARY_SEARCH_TOKEN>`。服务只识别由后端提供的不透明 `library_id`；它不接收文件路径、不读取用户身份，也不代替后端判断权限。后端须在调用前完成授权。服务不对公网开放。
+
+所有请求都必须显式提供对应的 `schema_version`，缺失或版本不匹配时拒绝。
+
+`library_id` 只接受 `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`。它不是现有资料库的显示名：现有名称允许 Unicode、空格和点，后端须给它们分配标识并保存映射，不把名称拼成服务路径。`document_key`、`file_name` 是数据，服务不能据此打开后端文件。账号、库种类、查库的先后顺序、原文的权限与页数限制都留在后端；服务不提供账号权限错误。
+
+`library_id` 是不透明的库标签，只用于分组和过滤，不表示文件、目录或存储位置。当前实现可以每个标签一份 SQLite 文件；服务可换存储而不改接口。`document_key` 和 `chunk_id` 由后端生成，服务范围内全局唯一，写入后不变；新写入的用 UUID 字符串；已有的资料和段原先只在库内唯一（同一文件放进两个库编号相同），导入时由库标签和旧编号确定性地换成全服务唯一的新编号，旧→新对照表只供迁移改写引用用。后端在生成时负责不复用，服务遇到冲突须拒绝写入。`row_id` 由服务生成全服务唯一的递增整数，仅供位置算法使用，不是公开引用。移动资料不改这三个编号。
+
+`vector_enabled` 是资料级设置，由后端在每次 `add_document` 明确给出并随资料保存。false 的资料只用关键词召回加精排，不补算向量；true 的资料参与向量索引。一个库标签对应一份向量索引及一组量化参数，索引只包含启用向量的资料；库标签只是对外分组。不同资料可以有不同设置，新增或移动资料不因库内其他资料设置不同而冲突。状态仍按库标签返回，列出 disabled、complete、backfilling 三种资料数量。重建按库标签发起并重建这份索引；重建期间继续用已有可用向量。
+
+`add_document` 的每个段必须提供 `search_view`：后端生成的关键词文本（并入标题、去掉不参与检索的标记）。缺少时请求按契约校验失败。服务保留原始 `text` 供返回和读取，并将 `search_view` 按全文检索分词器处理后写入关键词索引。
+
+| 路径 | 接口 | 做什么 |
+|---|---|---|
+| `/internal/lib/search` | `lib.search.v1` | 对显式给出的库、文档和页范围执行后端提供的搜索计划：每个关键词查询做全文/BM25，原问题只做一次向量召回，按当前 RRF 规则合并并只精排一次；返回最终顺序、来源定位、关键词名次、向量名次、匹配分和逐库降级 |
+| `/internal/lib/rerank` | `lib.rerank.v1` | 只精排后端给出的候选段；不执行召回 |
+| `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
+| `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除带该标签的全部资料、段落和向量，空标签保留 |
+| `/internal/lib/documents/move` | `lib.move_document.v1` | 把资料及段、向量和资料级设置移到目标库标签；编号不变；两库量化参数不同时丢弃编码、向量待补 |
+| `/internal/lib/rebuild` | `lib.rebuild.v1` | 接受管理员发起的整库向量重建；检索在重建时继续使用现有可用向量 |
+| `/internal/lib/status` | `lib.status.v1` | 接口版本、载入状态；每库向量状态、原因、更新时间、截断比例，以及全文索引可用性、发布版本、表结构版本、书的数量 |
+| `/internal/lib/read` | `lib.read.v1` | 按 `kind` 区分的读取请求，字段不能跨种类混用，具体见下表 |
+
+检索结果的每个段都必带 `visual_asset_ids`：列出同一资料、同一来源版本中 `block_id` 属于该段 `block_ids` 的已存图表标识，按 `block_order` 排列，没有时为空列表；权限过滤由后端负责。
+
+正常检索中的向量或精排故障不返回 HTTP 错误，而在 `degradations` 明确说明应用了什么行为：向量缺失、损坏、模型不符、向量服务不可用或正在载入时，仍用关键词召回并尝试精排；精排单独失败时保留关键词顺序，`match_score` 为空。加书成功不等待向量补算。服务本身无法完成请求则返回非 2xx 的 `lib.error.v1`，后端把它当作“没查成”，不能转成“没有材料”，也不能触发网页补搜。
+
+| HTTP 状态 | `code` | 什么时候 |
+|---|---|---|
+| 400 | `bad_request`、`unsupported_schema_version` | 字段无效或客户端/服务接口版本不匹配 |
+| 401 | `unauthorized` | Bearer 令牌缺失或无效 |
+| 404 | `library_not_found`、`document_not_found` | 指定库存储或资料不存在；已知资料但校验的标签不归属它时也按 `document_not_found` 处理 |
+| 409 | `operation_conflict` | 与当前写入或重建冲突 |
+| 503 | `service_loading`、`vector_unavailable`、`storage_unavailable` | 服务尚不能接请求、重建所需向量依赖不可用、存储不可用 |
+| 500 | `internal_error` | 未归类的服务内部故障 |
+
+所有操作都可能返回 `bad_request`、`unsupported_schema_version`、`unauthorized`、`service_loading`、`storage_unavailable`、`internal_error`；其余错误按操作列在这里，不把外部精排故障当成硬错误：
+
+| 操作 | 另外可能返回的错误 |
+|---|---|
+| search | `library_not_found`；文档过滤无命中是空结果 |
+| rerank | 无；精排不可用以 `rerank_service_unavailable` 降级、匹配分为空 |
+| add_document | `operation_conflict`；不存在的库由首次写入创建 |
+| remove_document | `operation_conflict`；重复删除成功，`removed=false`；按标签删除只删除资料，不删除标签 |
+| move_document | `document_not_found`（源标签不拥有该资料）；目标标签没有存储时由服务创建 |
+| rebuild | `library_not_found`、`operation_conflict`、`vector_unavailable` |
+| status | `library_not_found`（显式指定未知库时）；载入中仍可返回状态 |
+| read | `library_not_found`、`document_not_found`（按书读取不存在的书或版本）；未知段号列在 `missing_chunk_ids` |
+
+向量仅未装入内存时，search 仍成功，以 `service_loading` 记录向量阶段降级；服务连关键词都无法提供时才返回 HTTP 503。补算中不是降级：旧段继续向量召回、新段靠关键词，结果照常精排。精排失败的诊断 `library_id=null`，表示共享精排阶段故障。
+
+`move_document` 必须在一个事务中移动资料记录、全文段、图表定位、向量编码和该资料的向量设置；目标标签不存在时在同一事务中创建其存储。跨文件实现也必须提供同一事务语义（例如 SQLite `ATTACH` 配合支持跨库原子提交的事务模式）。目标库还没有向量、或量化参数与源库相同时，向量编码原样带走；参数不同时移动照做，丢弃这份资料的编码，资料记为向量待补，由后台按目标库参数重算，补完前靠关键词召回——和新加的资料同一条路。移动不因量化参数不同而失败，因为学生的移动不该因存储细节失败。成功响应代表全部数据已在目标标签且源标签已无该资料；任何错误或进程中断都必须让调用方看到完整旧状态或完整新状态，不能留下两边都有、两边都无或段向量不齐的部分状态。该约定是全成或全不成，由存储层的失败注入测试验证。
+
+已知全局唯一的 `document_key` 或 `chunk_id` 可不带 `library_id` 读取。带上标签时必须校验归属，错配不泄露是否存在，返回 `document_not_found`。`library_not_found` 只表示对应物理存储不存在；存在但没有资料的标签是空库，不是错误。标签在删除全部资料后仍保留为空库，移动到尚无存储的目标标签会创建它。
+
+读取的页范围为从 0 开始的物理页，两端包含；起页大于止页返回 `bad_request`，模型执行时校验（JSON Schema 不能比较两个字段的值）。`page` 保留原索引的印刷页整数，`page_label` 保留展示标签，均不能从 `page_index` 推算。每段明列 `source_digest`、`file_name`、`locator_kind`、`block_ids`、`page_source`、`alignment_score`、`alignment_method`、`reference_text`、`section`，不藏进 `metadata`。返回的 `row_id` 是服务生成的全局唯一行号；公开引用仍用由后端生成且全局唯一的 `chunk_id`。
+
+| read.kind | 请求与返回约定 |
+|---|---|
+| passages | `chunk_ids` 按请求顺序查；`include_adjacent` 加同书同版本的紧邻段，去重后受 `limit` 限制；缺失编号单列。返回完整段落字段，足以取图表引用、标题、页码 |
+| document_passages | 必带 `document_key`，可限定 `source_digest`、物理页范围、包含式 `start_ordinal`；`direction=backward` 可向前取段。`section_contains` 按章节字段包含匹配，`text_prefix_contains` 按原段开头的检索窗口包含匹配；这些筛选在服务端完成，避免调用方拉取整本书。默认当前文档版本；顺序为原存储行顺序的 ordinal 正序或倒序，返回 `next_start_ordinal` 续读。可以逐页取图所在页的正文，也能扫描全书构建章节与语言缓存 |
+| document_text | 必带 `document_key`、`max_chars`，可限定页范围；返回 `full_text`、`source_digest`、`truncated`。按原段顺序拼接存储文字，不重解析；后端负责整份读取的 20 页限制、按节裁剪与页面图片，不在服务里渲染 |
+| visual_blocks | 可按 `document_keys`、物理页范围、`labels=[{kind,label_key}]` 查；默认 `exclude_front_matter=true`，在查标签前排除。返回图所在的页、书、版本以及原布局字段、全部标签和有类型的 `extras`；按书、版本、页、块序、asset_id 排序，用 `offset` / `next_offset` 翻页。后端据返回的页与版本再查 document_passages；不把不同版本的图和段拼在一起 |
+| documents | 返回去重、按 document_key 正序排列的 `document_keys`，以及每本书的 `documents` 记录。每条记录列出服务存有段落的全部 `source_digest` 版本和各自的段数。解析引擎、解析签名和哪个版本是当前版本属于解析产物，留在后端，后端按 `source_digest` 把它们和这里的记录对上；服务不存这些。`after_document_key` / `next_document_key` 翻页，供覆盖率、书目和 exercise index 使用；原文件清单仍由后端比对。省略库标签时遍历全部标签 |
+
+列表读取的 `limit` 上限为 500；未取完时 `truncated=true` 并给对应续读游标。多次翻页间版本可能变化；按书读取应固定第一次返回的 `source_digest`，版本消失返回 `document_not_found`。`row_id` 是服务生成的全局唯一行号，供位置算法回查；`chunk_id` 是由后端生成的全局唯一段落编号，供引用和 `passages` 读取，两者不是同一个编号。`document_key` 也由后端生成并全局唯一。图的 `visual` 保留解析签名、文件名、块序、类型、图注、页面上下文、bbox、图片摘要/类型/大小、展示编号；`labels` 保留 kind、label_key、label_display、occurrence；`extras` 保留绑定图注、来源、方向、间距、分面、图注块号、front_matter、weak_candidate。图片内容和文件路径仍由后端提供。图与段落按同一书、来源版本和布局块关联；调用方可用 `passages` 按段落编号取回 `block_ids`、`reference_text`，也可按同一书、版本和页读取 `document_passages`，不应把 `row_id` 当作公开引用。
+
+附录 A 的读取对应：1 用 passages 的 reference_text/block_ids；2 用 visual_blocks 按图号找页，再读同版本页段，语言由 document_passages 的全文段按原逻辑判断；3 用 document_passages 的页范围、双向 ordinal 和 row_id；4 用 passages.section、visual_blocks 和 document_passages；5 用 documents；6 按书遍历 document_passages；7 用 status 的 fulltext_available/fulltext_version/fulltext_schema_version/document_count；8 按书取段和 section；9 测量与评估按相同的读取/检索接口取数，建库写入与向量重建分别用 add_document/rebuild，具体脚本去留由任务单对应项决定。
 
 ### 找材料
 
@@ -388,7 +469,7 @@
 先把接口商量好，再写代码。接口、两边的代码和测试放在同一个 PR，接口单独一个提交，方便审。
 
 1. 改提供方的模型和说明，不手改生成的 JSON。
-2. 运行 `python scripts/export_contracts.py`；改讲解的接口时，运行 `python tutor/scripts/export_contracts.py`。
+2. 后端接口运行 `python scripts/export_contracts.py`；讲解接口运行 `python tutor/scripts/export_contracts.py`；`lib.*` 运行 `python library_search_service/export_contracts.py`。
 3. 改使用方的代码和两边的测试。
 4. 开 PR，[按规则合入](../docs/rules/working-together.md#pr-和审查)。
 
@@ -404,6 +485,6 @@
 
 | 检查 | 查什么 |
 |---|---|
-| 两个导出脚本的 `--check` | schema 和样例与模型一致 |
+| 三个提供方导出脚本的 `--check` | schema 和样例与模型一致 |
 | `tests/contracts/`、`tutor/tests/contract/` | 样例符合 schema，使用方的真实代码能读 |
 | `scripts/checks/contract_change.py` | 换了版本，或写了不换的原因 |

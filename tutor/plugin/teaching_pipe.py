@@ -38,11 +38,11 @@ import tm  # noqa: E402
 from tm.host.ports import BridgeFatalError  # noqa: E402
 from tm.infra.prompt_registry import PromptRegistry  # noqa: E402
 
-# 透传用户邮箱给上游网关（按用户统计 token 用量）。
+# 透传账号 ID 给上游网关（按用户统计 token 用量）。
 # 用 ContextVar 而非实例属性：`pipe`/`_flow` 在请求 Task 里执行，`asyncio.to_thread`
 # 会复制上下文传给工作线程 → 生成类调用（writer/planner/检索出词）都能读到，
 # 且并发请求互不串扰。
-_USER_EMAIL: "contextvars.ContextVar[str]" = contextvars.ContextVar("tm_user_email", default="")
+_USER_ID: "contextvars.ContextVar[str]" = contextvars.ContextVar("tm_user_id", default="")
 
 # ===========================================================================
 # 文件工具（带 mtime 缓存）
@@ -235,9 +235,9 @@ class Pipe:
             log.error("ModelRegistry 构造失败：%s", _e)
             self._reg_obj = tm.ModelRegistry({}, self.valves)
         # 唯一模型出口（Responses / Chat Completions × 流式/非流式）。
-        #   邮箱 getter 传进来，避免出口层依赖教学管道的模块级 ContextVar。
+        #   账号 ID getter 传进来，避免出口层依赖教学管道的模块级 ContextVar。
         try:
-            self._llm = tm.ModelGateway(self._reg, lambda: _USER_EMAIL.get(""))
+            self._llm = tm.ModelGateway(self._reg, lambda: _USER_ID.get(""))
         except Exception as _e:
             self._boot_issues.append("model_gateway")
             log.error("ModelGateway 构造失败：%s", _e)
@@ -601,9 +601,9 @@ class Pipe:
     ) -> AsyncGenerator[Any, None]:
         self._check_cancelled()
         t0 = time.time()
-        # 透传用户邮箱：写进 ContextVar，供 ModelGateway 读到。
+        # 透传账号 ID：写进 ContextVar，供 ModelGateway 读到。
         try:
-            _USER_EMAIL.set(str((__user__ or {}).get("email") or "") if isinstance(__user__, dict) else "")
+            _USER_ID.set(str((__user__ or {}).get("id") or "") if isinstance(__user__, dict) else "")
         except Exception as _e:
             # 只写 `pass` 会让上游按用户计费打标静默失效（只影响分账可见性）
             self._log("warning", "usage_tag_unavailable", err=str(_e)[:120])
