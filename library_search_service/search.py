@@ -17,7 +17,7 @@ from library_search_service.contracts import (
     SearchResponse,
 )
 from library_search_service.model_client import ModelClient, ModelUnavailable
-from library_search_service.ranking import phase_normalized, reciprocal_rank_fusion
+from library_search_service.ranking import reciprocal_rank_fusion
 from library_search_service.runner import BlockingWorkRunner
 from library_search_service.storage import recall
 from library_search_service.storage.index_manager import VectorIndexManager
@@ -268,40 +268,17 @@ class SearchExecutor:
         )
 
     async def _backfill(self, request: SearchRequest, deficit: int) -> list[dict[str, Any]]:
-        ranked = []
-        for query in request.plan.backfill.queries:
-            for label in request.library_ids:
-                rows = await self.runner.run_blocking(
-                    recall.keyword, self.registry, label, query, request
-                )
-                rows = [
-                    row
-                    for row in rows
-                    if row["document_key"] not in request.plan.in_scope_document_keys
-                ]
-                norms = phase_normalized(
-                    [row["bm25_score"] for row in rows], [row["match_stage"] for row in rows]
-                )
-                for rank, (row, norm) in enumerate(zip(rows, norms, strict=True)):
-                    key = (
-                        row["document_key"],
-                        row["locator_kind"],
-                        row["page_index"],
-                        row["section"],
-                        hashlib.sha256(row["content"].encode("utf-8", "replace")).hexdigest(),
-                    )
-                    ranked.append((-norm, rank, str(key), query.query, row))
-        ranked.sort(key=lambda item: item[:4])
-        seen, lists, taken = set(), {}, 0
-        for _, _, _, text, row in ranked:
-            if row["chunk_id"] in seen or not keep(row, request):
-                continue
-            seen.add(row["chunk_id"])
-            lists.setdefault(text, []).append(dict(row, backfill=True))
-            taken += 1
-            if taken >= deficit:
-                break
-        return reciprocal_rank_fusion(list(lists.values()), limit=deficit)
+        in_scope = set(request.plan.in_scope_document_keys or ())
+        backfill_request = request.model_copy(
+            update={"exclude_document_keys": sorted(set(request.exclude_document_keys) | in_scope)}
+        )
+        rankings, weights = [], []
+        for label in request.library_ids:
+            for query in request.plan.backfill.queries:
+                rows = await self._keywords(backfill_request, query, label)
+                rankings.append([dict(row, backfill=True) for row in rows])
+                weights.append(query.weight)
+        return reciprocal_rank_fusion(rankings, limit=deficit, weights=weights)
 
     async def _score_batches(
         self, query: str, rows: list[dict[str, Any]]
