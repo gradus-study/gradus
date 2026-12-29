@@ -5300,6 +5300,101 @@ async def cancel_indexing_run(kb_name: str, task_id: str):
     }
 
 
+class KnowledgeBaseVectorStatusResponse(BaseModel):
+    """Per-library vector index status returned by the library search service."""
+
+    vector_state: Literal[
+        "disabled",
+        "ready",
+        "missing",
+        "backfilling",
+        "corrupt",
+        "model_mismatch",
+        "error",
+        "loading",
+    ]
+    reason_code: Literal[
+        "none",
+        "vector_index_missing",
+        "vector_index_corrupt",
+        "vector_model_mismatch",
+        "vector_backfill_failed",
+        "service_loading",
+    ]
+    last_updated_at: str | None
+    clipped_ratio: float | None
+    operation_id: str | None
+    document_count: int
+    vector_documents_disabled: int
+    vector_documents_complete: int
+    vector_documents_backfilling: int
+
+
+class KnowledgeBaseVectorRebuildResponse(BaseModel):
+    """Accepted manual vector rebuild request."""
+
+    operation_id: str
+    state: Literal["queued", "running"]
+
+
+def _library_search_http_error(exc: Exception) -> HTTPException:
+    detail = str(exc)
+    if "library_not_found" in detail:
+        return HTTPException(status_code=404, detail="Library not found in search service.")
+    return HTTPException(status_code=503, detail="Library search service is unavailable.")
+
+
+@router.get(
+    "/knowledge-bases/{kb_name}/vector-status",
+    response_model=KnowledgeBaseVectorStatusResponse,
+)
+async def get_knowledge_base_vector_status(
+    kb_name: str,
+) -> KnowledgeBaseVectorStatusResponse:
+    """Return vector index status for ``kb_name`` from the library search service."""
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+    from deeptutor.services.rag.library_search_readers import read_library_vector_status_async
+
+    try:
+        resource = await asyncio.to_thread(resolve_kb, kb_name)
+        status = await read_library_vector_status_async(resource.base_dir / resource.name)
+        return KnowledgeBaseVectorStatusResponse(**status)
+    except (HTTPException, AccessError):
+        raise
+    except LibrarySearchServiceError as exc:
+        raise _library_search_http_error(exc) from exc
+    except (MetadataReadError, ValueError) as exc:
+        raise HTTPException(
+            status_code=404, detail=f"Knowledge base '{kb_name}' not found"
+        ) from exc
+
+
+@router.post(
+    "/knowledge-bases/{kb_name}/vector-rebuild",
+    response_model=KnowledgeBaseVectorRebuildResponse,
+    dependencies=[Depends(require_admin)],
+)
+async def rebuild_knowledge_base_vectors(
+    kb_name: str,
+) -> KnowledgeBaseVectorRebuildResponse:
+    """Trigger a manual vector index rebuild for ``kb_name`` (admin only)."""
+    from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+    from deeptutor.services.rag.library_search_readers import trigger_library_vector_rebuild_async
+
+    try:
+        resource = await asyncio.to_thread(resolve_kb, kb_name)
+        result = await trigger_library_vector_rebuild_async(resource.base_dir / resource.name)
+        return KnowledgeBaseVectorRebuildResponse(**result)
+    except (HTTPException, AccessError):
+        raise
+    except LibrarySearchServiceError as exc:
+        raise _library_search_http_error(exc) from exc
+    except (MetadataReadError, ValueError) as exc:
+        raise HTTPException(
+            status_code=404, detail=f"Knowledge base '{kb_name}' not found"
+        ) from exc
+
+
 @router.get("/knowledge-bases/{kb_name}/indexing-readiness")
 async def get_indexing_readiness(kb_name: str):
     from deeptutor.services.embedding.config import get_embedding_config

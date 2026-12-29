@@ -29,7 +29,16 @@ _SCHEMAS = {
             encoding="utf-8"
         )
     )
-    for name in ("search", "rerank", "add_document", "remove_document", "read", "status", "error")
+    for name in (
+        "search",
+        "rerank",
+        "add_document",
+        "remove_document",
+        "read",
+        "rebuild",
+        "status",
+        "error",
+    )
 }
 
 
@@ -113,6 +122,12 @@ class LibrarySearchClient:
 
     async def status(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("status", payload)
+
+    async def rebuild(self, library_id: str) -> dict[str, Any]:
+        return await self._post(
+            "rebuild",
+            {"schema_version": "lib.rebuild.v1", "library_id": library_id},
+        )
 
 
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:
