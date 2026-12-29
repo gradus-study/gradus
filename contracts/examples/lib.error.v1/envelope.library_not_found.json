@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "library_not_found",
+    "message": "The requested library does not exist."
+  }
+}

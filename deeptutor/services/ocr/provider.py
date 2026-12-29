@@ -38,7 +38,6 @@ from .cloud import OWN_SERVICE, CloudCalls
 from .interface import (
     BillingReceipt,
     LayoutElement,
-    OcrDocument,
     OcrError,
     OcrFailure,
     OcrPage,
@@ -325,32 +324,6 @@ class SqliteOcrService:
             self._schedule(key)
         return task
 
-    async def recognize(self, request: OcrRequest, *, timeout_s: float = 30.0) -> OcrTask:
-        if timeout_s <= 0:
-            raise _error("invalid_document", "OCR wait timeout must be positive.")
-        # Immediate calls are bounded independently of the attachment business threshold.
-        selected = request.page_indexes
-        if selected is not None and len(selected) > 8:
-            raise _error("limit_exceeded", "Use submit for more than eight pages.")
-        if selected is None:
-            count = await asyncio.to_thread(self._count_pages, request.document)
-            if count > 8:
-                raise _error("limit_exceeded", "Use submit for more than eight pages.")
-        task = await self.submit(request)
-        try:
-            async with asyncio.timeout(timeout_s):
-                while task.state not in {"parsed", "failed"}:
-                    await asyncio.sleep(0.02)
-                    task = await self.get(
-                        request.request_id, billing_context=request.billing_context
-                    )
-        except TimeoutError:
-            raise OcrError(
-                OcrFailure("timeout", "OCR is still running; query the original request.", True),
-                request.request_id,
-            ) from None
-        return task
-
     async def read_asset(self, request_id: str, asset_ref: str, *, billing_context: str) -> bytes:
         key = self._key(request_id, billing_context)
         await asyncio.to_thread(self._load, key)
@@ -366,12 +339,6 @@ class SqliteOcrService:
         if content is None:
             raise _error("not_found", "OCR asset not found.")
         return content
-
-    def _count_pages(self, document: OcrDocument) -> int:
-        with worker_directory() as (directory, _held):
-            source = directory / "source"
-            source.write_bytes(document.content)
-            return self._prepare(source, document.media_type, None, directory / "pages.pdf")[0]
 
     def _prepare(
         self, source: Path, media_type: str, selection, target: Path

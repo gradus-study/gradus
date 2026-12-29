@@ -1,0 +1,59 @@
+{
+  "document_keys": [],
+  "documents": [],
+  "full_text": null,
+  "missing_chunk_ids": [],
+  "next_document_key": null,
+  "next_offset": null,
+  "next_start_ordinal": null,
+  "passages": [],
+  "schema_version": "lib.read.v1",
+  "source_digest": null,
+  "truncated": false,
+  "visual_blocks": [
+    {
+      "document_key": "document-synthetic",
+      "visual": {
+        "asset_id": "asset-synthetic-001",
+        "bbox": [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "block_id": "block-synthetic-001",
+        "block_order": 0,
+        "caption": "Synthetic figure caption.",
+        "extras": {
+          "bind_caption_block_id": "caption-1",
+          "bind_gap": null,
+          "bind_panel": false,
+          "bind_side": "below",
+          "bound_caption": "Synthetic figure caption.",
+          "caption_source": "layout",
+          "front_matter": false,
+          "weak_candidate": false
+        },
+        "figure_label_display": "Figure 1",
+        "file_name": "synthetic.pdf",
+        "image_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "kind": "image",
+        "labels": [
+          {
+            "kind": "figure",
+            "label_display": "Figure 1",
+            "label_key": "1",
+            "occurrence": 0
+          }
+        ],
+        "mime_type": "image/png",
+        "page": 11,
+        "page_context": "Synthetic page context.",
+        "page_index": 10,
+        "parser_signature": "parser-synthetic",
+        "size": 100,
+        "source_digest": "digest-synthetic-v1"
+      }
+    }
+  ]
+}

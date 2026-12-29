@@ -81,6 +81,11 @@
  "plan": {
   "rerank_pool": 50,
   "own_group_cap": 20,
+  "query_order": [
+   "star sand absentword",
+   "star absentword",
+   "星砂 缺失词"
+  ],
   "dense_inputs": [
    [
     "star sand absentword"

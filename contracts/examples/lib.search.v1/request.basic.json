@@ -1,0 +1,89 @@
+{
+  "document_keys": [],
+  "exclude_chunk_ids": [],
+  "exclude_content_hashes": [],
+  "exclude_document_keys": [],
+  "exclude_pages": {},
+  "library_ids": [
+    "library-synthetic"
+  ],
+  "limit": 10,
+  "page_document_key": null,
+  "page_index_end": null,
+  "page_index_start": null,
+  "plan": {
+    "additional_chunk_ids": [],
+    "backfill": {
+      "minimum_candidates": 100,
+      "ordering": "phase_normalized",
+      "queries": [
+        {
+          "document_keys": null,
+          "document_weights": {
+            "document-synthetic": 1.5
+          },
+          "lane": "language-primary",
+          "query": "synthetic theorem",
+          "recall_count": 100,
+          "weight": 1.0
+        },
+        {
+          "document_keys": null,
+          "document_weights": {
+            "document-synthetic": 1.5
+          },
+          "lane": "concept-round",
+          "query": "synthetic lemma",
+          "recall_count": 100,
+          "weight": 1.0
+        }
+      ]
+    },
+    "candidate_cap": 50,
+    "fusion_candidate_cap": 200,
+    "in_scope_document_keys": [
+      "document-synthetic"
+    ],
+    "keyword_candidate_cap": 100,
+    "keyword_group_cap": 20,
+    "keyword_queries": [
+      {
+        "document_keys": [
+          "document-synthetic"
+        ],
+        "document_weights": {
+          "document-synthetic": 1.5
+        },
+        "lane": "language-primary",
+        "query": "synthetic theorem",
+        "recall_count": 100,
+        "weight": 1.0
+      },
+      {
+        "document_keys": [
+          "document-synthetic"
+        ],
+        "document_weights": {
+          "document-synthetic": 1.5
+        },
+        "lane": "concept-round",
+        "query": "synthetic lemma",
+        "recall_count": 100,
+        "weight": 1.0
+      }
+    ],
+    "merge_mode": "hybrid",
+    "question": "How does the synthetic theorem relate to the synthetic lemma?",
+    "reserved_chunk_ids": [
+      "chunk-synthetic-001"
+    ],
+    "secondary_document_keys": [
+      "document-synthetic-secondary"
+    ],
+    "secondary_weight": 0.8,
+    "vector_mode": "eligible_documents",
+    "vector_recall_count": 100
+  },
+  "required_document_keys": null,
+  "schema_version": "lib.search.v1"
+}

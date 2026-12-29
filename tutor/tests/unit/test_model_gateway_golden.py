@@ -14,6 +14,7 @@ from tm.infra.model_gateway import ModelGateway
 MESSAGES = [{"role": "user", "content": "hello"}]
 KEY = "sk-test"
 EMAIL = "u@example.com"
+ACCOUNT_ID = "acct-test-7f3a"
 
 GOLDEN_RESPONSES = {
     "model": "m",
@@ -56,7 +57,7 @@ class Recorder:
 
 
 def _gateway(handler) -> ModelGateway:
-    return ModelGateway(user_email=lambda: EMAIL, transport=httpx2.MockTransport(handler))
+    return ModelGateway(user_id=lambda: ACCOUNT_ID, transport=httpx2.MockTransport(handler))
 
 
 def _run(coro):
@@ -109,11 +110,15 @@ def _wire_headers(request: dict, *, stream: bool) -> dict:
     out = {
         "authorization": headers.get("authorization"),
         "content-type": headers.get("content-type"),
-        "x-openwebui-user-email": headers.get("x-openwebui-user-email"),
+        "x-gradus-user": headers.get("x-gradus-user"),
     }
     if stream:
         out["accept"] = headers.get("accept")
     return out
+
+
+def _assert_email_absent(request: dict) -> None:
+    assert EMAIL not in json.dumps(request, sort_keys=True)
 
 
 def test_responses_non_stream_wire_matches_golden():
@@ -137,8 +142,9 @@ def test_responses_non_stream_wire_matches_golden():
     assert _wire_headers(request, stream=False) == {
         "authorization": f"Bearer {KEY}",
         "content-type": "application/json",
-        "x-openwebui-user-email": EMAIL,
+        "x-gradus-user": ACCOUNT_ID,
     }
+    _assert_email_absent(request)
     assert usage == {
         "prompt_tokens": 3, "completion_tokens": 1, "reasoning_tokens": 0,
     }
@@ -164,9 +170,10 @@ def test_responses_stream_wire_and_parser_match_golden():
     assert _wire_headers(request, stream=True) == {
         "authorization": f"Bearer {KEY}",
         "content-type": "application/json",
-        "x-openwebui-user-email": EMAIL,
+        "x-gradus-user": ACCOUNT_ID,
         "accept": "text/event-stream",
     }
+    _assert_email_absent(request)
     assert usage == {
         "prompt_tokens": 4, "completion_tokens": 2, "reasoning_tokens": 0,
     }
@@ -190,8 +197,9 @@ def test_chat_non_stream_wire_matches_golden():
     assert _wire_headers(request, stream=False) == {
         "authorization": f"Bearer {KEY}",
         "content-type": "application/json",
-        "x-openwebui-user-email": EMAIL,
+        "x-gradus-user": ACCOUNT_ID,
     }
+    _assert_email_absent(request)
 
 
 def test_chat_stream_wire_and_parser_match_golden():
@@ -220,9 +228,10 @@ def test_chat_stream_wire_and_parser_match_golden():
     assert _wire_headers(request, stream=True) == {
         "authorization": f"Bearer {KEY}",
         "content-type": "application/json",
-        "x-openwebui-user-email": EMAIL,
+        "x-gradus-user": ACCOUNT_ID,
         "accept": "text/event-stream",
     }
+    _assert_email_absent(request)
     assert usage == {
         "prompt_tokens": 4, "completion_tokens": 2, "reasoning_tokens": 0,
     }

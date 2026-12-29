@@ -128,10 +128,7 @@ export function providerChoices(
     ...new Map(
       REGISTRY_SERVICES.flatMap((service) =>
         (providers[service] ?? [])
-          .filter(
-            (option) =>
-              option.value !== "none" && option.status !== "deprecated",
-          )
+          .filter((option) => option.value !== "none")
           .map((option) => [option.value, { ...option, service }] as const),
       ).reverse(),
     ).values(),
@@ -149,9 +146,7 @@ export function providerChoices(
       services: PROVIDER_SERVICES.filter(
         (service) =>
           providers[service]?.some(
-            (provider) =>
-              provider.value === option.value &&
-              provider.status !== "deprecated",
+            (provider) => provider.value === option.value,
           ) ||
           Boolean(
             connectionTargets.find(
