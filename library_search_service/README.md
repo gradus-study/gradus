@@ -67,6 +67,4 @@ python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py
 python library_search_service/export_contracts.py --check
 ```
 
-等价性测试读取 [`numpy_dense_top100.json`](../tests/library_search_service/fixtures/numpy_dense_top100.json)，不需要后端环境或子进程。相邻的生成脚本用迁出前后端的 `train_sq8`、`encode_sq8`、`NumpySQ8` 和两个固定种子生成合成编码、参数、编号、扫描顺序与预期结果。每个种子覆盖三批查询，包括随机查询、前 100 条边界上的部分同分和全同分；段号及顺序精确一致，分数容差 `rtol=1e-5`、`atol=1e-5`。原实现删除后继续保留该参考，不能用服务输出刷新它。
-
 容器从仓库根目录构建：`podman build -f library_search_service/Dockerfile -t gradus-lss:dev .`。
