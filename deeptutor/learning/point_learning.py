@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 TeachingState = Literal["untaught", "in_progress", "taught", "taught_qa"]
-PointLearningReadState = Literal["untaught", "in_progress", "taught", "taught_qa", "migration_pending"]
+PointLearningReadState = Literal["untaught", "in_progress", "taught", "taught_qa"]
 
 
 class PointTeachingState:
