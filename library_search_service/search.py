@@ -17,7 +17,7 @@ from library_search_service.contracts import (
     SearchResponse,
 )
 from library_search_service.model_client import ModelClient, ModelUnavailable
-from library_search_service.ranking import phase_normalized, reciprocal_rank_fusion
+from library_search_service.ranking import reciprocal_rank_fusion
 from library_search_service.runner import BlockingWorkRunner
 from library_search_service.storage import recall
 from library_search_service.storage.index_manager import VectorIndexManager
@@ -274,10 +274,10 @@ class SearchExecutor:
                     for row in rows
                     if row["document_key"] not in request.plan.in_scope_document_keys
                 ]
-                norms = phase_normalized(
-                    [row["bm25_score"] for row in rows], [row["match_stage"] for row in rows]
-                )
-                for rank, (row, norm) in enumerate(zip(rows, norms, strict=True)):
+                top = max((row["bm25_score"] for row in rows), default=0.0)
+                scale = top if top > 0 else 1.0
+                for rank, row in enumerate(rows):
+                    norm = row["bm25_score"] / scale
                     key = (
                         row["document_key"],
                         row["locator_kind"],

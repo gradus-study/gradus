@@ -60,5 +60,5 @@
       "visual_asset_ids": []
     }
   ],
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

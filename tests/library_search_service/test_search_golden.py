@@ -290,7 +290,7 @@ def _request(stem: str) -> tuple[dict, SearchRequest]:
         additional_chunk_ids=additional,
     )
     payload = SearchRequest(
-        schema_version="lib.search.v1",
+        schema_version="lib.search.v2",
         library_ids=[label],
         plan=plan,
         document_keys=request.get("document_keys")
