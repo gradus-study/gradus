@@ -35,8 +35,6 @@ logger = logging.getLogger(__name__)
 STATIC_DIR_ENV = "GRADUS_STATIC_DIR"
 _BACKEND_PATHS = ("/api", "/ws", "/files", "/health", "/internal")
 _LOGIN_PATH = "/login"
-_RETIRED_PAGES = frozenset({"/partners/groups"})
-_MOVED_PAGES = ("/books", "/mastery")
 # Library names are part of these addresses and may contain dots.
 _DOTTED_PAGES = "/knowledge-bases/"
 _LOGIN_STARTED_COOKIE = "__Host-gradus_login_started"
@@ -81,10 +79,6 @@ class _StaticPages(Route):
         path = request.scope["path"]
         if path == "/":
             return _redirect(_with_query("/chat", request), 307)
-        if any(_within(path, moved) for moved in _MOVED_PAGES):
-            return _redirect(_with_query("/learning" + quote(path), request), 301)
-        if path in _RETIRED_PAGES:
-            return _not_found()
         if path == "/build-id":
             return self._current_build(request)
         if (file := self._file(path, request)) is not None:

@@ -182,6 +182,15 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
     );
   });
 
+  it("treats the old document-parsing settings alias as unknown", async () => {
+    renderPage(<SettingsPageContent section="document-parsing" />);
+    await screen.findByText("This settings page is unavailable.");
+    expect(
+      calls.some((call) => call.pathname.includes("/api/settings/document-parsing")),
+    ).toBe(false);
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
   it("shows the unavailable state for an admin-only key", async () => {
     renderPage(<SettingsPageContent section="llm" />);
     await screen.findByText("This settings page is unavailable.");
