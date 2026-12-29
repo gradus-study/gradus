@@ -162,12 +162,34 @@ def test_loading_catalog_with_unknown_provider_reports_its_name(
     tmp_path: Path, service_name: str, provider_field: str, binding: str
 ) -> None:
     path = tmp_path / f"{service_name}.json"
-    path.write_text(json.dumps({
-        "services": {
-            service_name: {
-                "profiles": [{"id": "bad", provider_field: binding, "models": [{"id": "m"}]}]
+    path.write_text(
+        json.dumps(
+            {
+                "services": {
+                    service_name: {
+                        "profiles": [
+                            {"id": "bad", provider_field: binding, "models": [{"id": "m"}]}
+                        ]
+                    }
+                }
             }
-        }
-    }), encoding="utf-8")
+        ),
+        encoding="utf-8",
+    )
     with pytest.raises(ValueError, match=repr(binding)):
+        ModelCatalogService(path=path).load()
+
+
+@pytest.mark.parametrize("service_name", ["llm", "task", "embedding"])
+@pytest.mark.parametrize("provider_field", ["provider", "binding"])
+def test_a_model_with_a_retired_provider_is_refused(
+    tmp_path: Path, service_name: str, provider_field: str
+) -> None:
+    path = tmp_path / f"{service_name}.json"
+    model = {"id": "m", "model": "gpt", provider_field: "openai"}
+    path.write_text(
+        json.dumps({"services": {service_name: {"profiles": [{"id": "p", "models": [model]}]}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=f"Unknown {service_name} model provider 'openai'"):
         ModelCatalogService(path=path).load()

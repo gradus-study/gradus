@@ -7,6 +7,7 @@ import pytest
 
 from deeptutor.services.config.provider_runtime import (
     SEARCH_PROVIDERS,
+    resolve_embedding_runtime_config,
     resolve_llm_runtime_config,
     resolve_search_runtime_config,
     search_fallback_candidates,
@@ -86,6 +87,38 @@ def test_unknown_llm_provider_names_the_rejected_value(binding: str) -> None:
         resolve_llm_runtime_config(catalog=_catalog(binding=binding))
 
 
+def test_an_inactive_profile_with_a_retired_provider_is_refused_too() -> None:
+    catalog = _catalog()
+    catalog["services"]["llm"]["profiles"].append(
+        {"id": "old", "binding": "openai", "models": [{"id": "old-model", "model": "gpt"}]}
+    )
+
+    with pytest.raises(ValueError, match="LLM model provider 'openai'"):
+        resolve_llm_runtime_config(catalog=catalog)
+
+
+def _embedding_profile(profile_id: str, binding: str) -> dict:
+    return {
+        "id": profile_id,
+        "binding": binding,
+        "base_url": "http://127.0.0.1:8765/v1/embeddings",
+        "api_key": "test-key",
+        "models": [{"id": f"{profile_id}-model", "model": "embed", "dimension": 8}],
+    }
+
+
+def test_an_inactive_embedding_profile_with_a_retired_provider_is_refused() -> None:
+    catalog = _catalog()
+    catalog["services"]["embedding"] = {
+        "active_profile_id": "embed",
+        "active_model_id": "embed-model",
+        "profiles": [_embedding_profile("embed", "custom"), _embedding_profile("old", "jina")],
+    }
+
+    with pytest.raises(ValueError, match="embedding model provider 'jina'"):
+        resolve_embedding_runtime_config(catalog=catalog)
+
+
 def test_search_missing_key_is_not_configured() -> None:
     catalog = _catalog()
     catalog["services"]["search"]["profiles"] = [_search_profile("brave")]
@@ -106,7 +139,9 @@ def test_search_none_disables_runtime_provider() -> None:
 
 def test_search_unknown_provider_is_unsupported() -> None:
     catalog = _catalog()
-    catalog["services"]["search"]["profiles"] = [_search_profile("unknown-search-engine", api_key="k")]
+    catalog["services"]["search"]["profiles"] = [
+        _search_profile("unknown-search-engine", api_key="k")
+    ]
     catalog["services"]["search"]["active_profile_id"] = "search-unknown-search-engine"
     resolved = resolve_search_runtime_config(catalog=catalog)
     assert resolved.unsupported_provider is True
@@ -116,7 +151,11 @@ def test_search_unknown_provider_is_unsupported() -> None:
 
 @pytest.mark.parametrize(
     ("provider", "base_url", "expected"),
-    [("brave", "", "api_key"), ("searxng", "", "base_url"), ("searxng", "https://searx.test", None)],
+    [
+        ("brave", "", "api_key"),
+        ("searxng", "", "base_url"),
+        ("searxng", "https://searx.test", None),
+    ],
 )
 def test_search_missing_credential_names_required_field(provider, base_url, expected) -> None:
     assert search_missing_credential(provider, "", base_url) == expected
