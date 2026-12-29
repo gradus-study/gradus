@@ -316,6 +316,45 @@ def test_a_line_that_cannot_be_changed_leaves_the_item_as_it_was(rows, reason):
     assert edited.plan == before and reason in edited.refused[0] and edited.refused_ids == ("1",)
 
 
+@pytest.mark.parametrize("edit", [
+    {"notes": [line("B")]},
+    {"notes": [{"line": 2, "note": "B"}]},
+    {"notes": [line("A"), line("B")]},
+    {"notes": [{"line": 1, "note": "A"}, line("B")]},
+    {"gist": "new"},
+])
+def test_a_line_number_beside_the_id_refuses_the_entry_and_the_item_stays_as_it_was(edit):
+    before = read_plan(teaching_plan(points=[item("1", [line("a", run=[TRUE]), line("b"), line("c")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "line": 2, **edit}]})
+    assert edited.plan == before and edited.refused_ids == ("1",)
+    assert edited.refused == ("entry 1: 1 has line beside its notes: give line in each line of notes to change these "
+                              "lines, or in none to write all the notes again",)
+
+
+@pytest.mark.parametrize("edit, reason", [
+    ({"notes": [line("B")], "lines": 2},
+     "entry 1: 1 has lines, which an item does not have. An item has only id, notes, gist, basis, from, action, list, "
+     "after"),
+    ({"note": "B", "run": []},
+     "entry 1: 1 has note, run, which an item does not have; note, basis and run stand in a line of its notes. An item has "
+     "only id, notes, gist, basis, from, action, list, after"),
+    ({"notes": [{"line": 2, "note": "B", "source": "[material 1]"}]},
+     "entry 1: 1 has source in a line of its notes, which a line does not have. A line has only note, basis, run, "
+     "line"),
+])
+def test_a_field_the_entry_does_not_have_refuses_it_and_names_the_field_and_those_it_may_have(edit, reason):
+    before = read_plan(teaching_plan(points=[item("1", [line("a"), line("b")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", **edit}]})
+    assert edited.plan == before and edited.refused == (reason,) and edited.refused_ids == ("1",)
+
+
+def test_a_field_that_is_null_counts_as_not_given():
+    before = read_plan(teaching_plan(points=[item("1", [line("a"), line("b")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "line": None, "lines": None,
+                                           "notes": [{"line": 2, "note": "B", "source": None}]}]})
+    assert edited.refused == () and [row.note for row in edited.plan.points[0].notes] == ["a", "B"]
+
+
 def test_deleting_an_item_says_who_still_follows_from_it():
     plan = fill_plan(three(), {"items": [{"action": "delete", "id": "1"}]}).plan
     problems = citation_problems(plan, Given())
