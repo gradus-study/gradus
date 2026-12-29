@@ -4,7 +4,7 @@
 
 ## 需要什么
 
-- 一台 Linux 服务器，装有 Docker 和 Docker Compose。各容器的内存上限合计约 4.75 GB，`compose.yaml` 按 4 核 8 GB 的机器设定。
+- 一台 Linux 服务器，装有 Docker 和 Docker Compose。各容器的内存上限合计约 6.75 GB，`compose.yaml` 按 4 核 8 GB 以上的机器设定。
 - 两个域名，一个给 Gradus，一个给登录服务 Casdoor；再加一个终止 HTTPS 的反向代理。[Caddyfile.snippet](../deploy/prod/Caddyfile.snippet) 是 Caddy 的写法。
 - 模型供应商的密钥。讲解的模型调用默认经过网关 GoModel。
 
@@ -12,6 +12,7 @@
 |---|---|
 | `app` | 界面和后端，只在 `GRADUS_WEB_PORT` 上开端口 |
 | `tm-service` | 讲解 |
+| `library-search` | 资料库检索服务（独立镜像、只在内部网络，不开端口） |
 | `gomodel` | 模型网关 |
 | `casdoor` | 账号和权限，不开端口，经反向代理访问 |
 | `searxng`、`bridge` | 旧版本的网页搜索，现在的 `app` 不用；`app` 的 `depends_on` 仍等 `bridge` 健康，所以要一起启动 |
@@ -20,8 +21,10 @@
 
 `app` 和 `tm-service` 用同一个镜像，由根目录的 [Dockerfile](../Dockerfile) 构建，所以两边的接口版本总是一致。
 
-- 自己构建：在根目录运行 `docker build --target production -t gradus:local .`，把 `GRADUS_APP_IMAGE` 设成 `gradus:local`。
-- 用 GitHub 构建：推送 `gradus-v<版本>` 标签，`Release app image` 就会构建并发布。标签只有组织 Owner 能建。版本号要和 `deeptutor/gradus_version.py` 的 `PRODUCT_VERSION` 一致。镜像推到仓库所有者的 GHCR，运行结果的摘要里有带 digest 的完整引用；`GRADUS_APP_IMAGE` 填它，内容就不会变。
+`library-search` 使用单独的镜像，由 [`library_search_service/Dockerfile`](../library_search_service/Dockerfile) 构建（基于 Python 3.14 和 FAISS），生命周期与 `app`、`tm-service` 独立。后端启动时会核对 `library-search` 返回的接口版本，对不上就报错。
+
+- 自己构建：在根目录运行 `docker build --target production -t gradus:local .`，把 `GRADUS_APP_IMAGE` 设成 `gradus:local`；资料库检索服务运行 `docker build -f library_search_service/Dockerfile -t gradus-library-search:local .`，把 `LIBRARY_SEARCH_IMAGE` 设成 `gradus-library-search:local`。
+- 用 GitHub 构建：推送 `gradus-v<版本>` 标签，`Release app image` 就会同时构建并发布 `gradus` 和 `gradus-library-search` 两个镜像。标签只有组织 Owner 能建。版本号要和 `deeptutor/gradus_version.py` 的 `PRODUCT_VERSION` 一致。镜像推到仓库所有者的 GHCR，运行结果的摘要里各有带 digest 的完整引用；`GRADUS_APP_IMAGE` 和 `LIBRARY_SEARCH_IMAGE` 分别填它们，内容就不会变。
 
 ## 环境变量
 
@@ -31,10 +34,11 @@
 
 | 变量 | 用途 |
 |---|---|
-| `GRADUS_APP_IMAGE` | 上面的镜像 |
-| `GRADUS_DATA_DIR`、`TM_CONFIG_DIR`、`GOMODEL_DATA_DIR`、`GOMODEL_CONFIG_DIR`、`CASDOOR_DATA_DIR`、`CASDOOR_CONFIG_DIR` | 服务器上的目录，写绝对路径 |
+| `GRADUS_APP_IMAGE`、`LIBRARY_SEARCH_IMAGE` | 上面的两个镜像 |
+| `GRADUS_DATA_DIR`、`LIBRARY_SEARCH_DATA_DIR`、`TM_CONFIG_DIR`、`GOMODEL_DATA_DIR`、`GOMODEL_CONFIG_DIR`、`CASDOOR_DATA_DIR`、`CASDOOR_CONFIG_DIR` | 服务器上的目录，写绝对路径 |
 | `GRADUS_WEB_BIND`、`GRADUS_WEB_PORT` | 界面监听的地址和端口，默认只监听本机 |
 | `TM_SERVICE_TOKEN`、`TM_RETRIEVAL_SECRET`、`TM_RETRIEVAL_TOKEN` | 后端和讲解之间的凭据，各自随机生成，互不相同，至少 16 个字符 |
+| `LIBRARY_SEARCH_TOKEN`、`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_API_KEY`、`LIBRARY_SEARCH_WORKER_THREADS`、`LIBRARY_SEARCH_OMP_THREADS` | 后端和资料库检索服务之间的令牌，以及只交给 `library-search` 的向量/重排地址、模型和线程数 |
 | `GRADUS_SESSION_SIGNING_KEY` | 给登录凭证签名，至少 32 个随机字节；换掉后所有人要重新登录 |
 | `GRADUS_BROWSER_ORIGINS` | 用户访问的网址，如 `https://gradus.example.com`；别的来源会被拒绝 |
 | `GRADUS_OIDC_REDIRECT_URI`、`GRADUS_OIDC_POST_LOGOUT_REDIRECT_URI`、`GRADUS_OIDC_STATE_KEY` | 登录和退出后回到的地址，以及登录过程的加密密钥 |
@@ -54,7 +58,7 @@
 
 下面的 `compose` 指 `docker compose --env-file .env -f compose.yaml`，在 `deploy/prod` 里运行。第 1、4 步的命令要用到 `.env` 里的值，在子 shell 里载入：`( set -a; . ./.env; set +a; 命令 )`。不要留在当前 shell，否则以后改了 `.env`，`compose` 还会用旧值。
 
-1. 建好各目录。数据目录要归 uid 1000：`mkdir -p "$GRADUS_DATA_DIR/tm-logs" && chown -R 1000:1000 "$GRADUS_DATA_DIR"`。
+1. 建好各目录。数据目录和检索服务索引目录都要归 uid/gid `1000:1000`（宿主机 bind mount 会覆盖镜像里的目录权限，所以必须在宿主机上提前建好并改属主）：`mkdir -p "$GRADUS_DATA_DIR/tm-logs" "$LIBRARY_SEARCH_DATA_DIR" && chown -R 1000:1000 "$GRADUS_DATA_DIR" "$LIBRARY_SEARCH_DATA_DIR"`。
 2. 在 `TM_CONFIG_DIR` 放 `model_registry.json`、`model_capabilities.json`（哪些模型能看图）和 `valves.json`。前两份可以从 [`tutor/plugin/runtime/`](../tutor/plugin/runtime/model_registry.json) 复制再改，后一份从 [`tutor/service/tm_service/`](../tutor/service/tm_service/valves.json) 复制。注册表里的 `model` 和能力表里的键要和网关里的模型名一致。
 3. 把 [config.example.yaml](../deploy/prod/gomodel/config.example.yaml) 复制成 `GOMODEL_CONFIG_DIR` 里的 `config.yaml`，改成自己的供应商和模型，密钥用环境变量引用。这个容器以 uid 65532 运行：`GOMODEL_DATA_DIR` 归它，`config.yaml` 要让它能读。
 4. 按 [app.conf](../deploy/prod/casdoor/conf/app.conf) 开头的说明生成 Casdoor 的配置，权限设为 600。
@@ -79,22 +83,24 @@
 
 ## 升级
 
-先备份，记下现在的 `GRADUS_APP_IMAGE`，再改成新的。同时换上新版本的 `compose.yaml`，因为它和镜像配套。
+升级涉及数据格式变更或迁移时，先完成备份。记下现在的 `GRADUS_APP_IMAGE` 和 `LIBRARY_SEARCH_IMAGE`，再改成新的，并同时换上新版本的 `compose.yaml`，因为它和镜像配套。
 
 ```bash
-compose pull app tm-service   # 自己构建的镜像跳过这一步
+compose pull app tm-service   # 若 LIBRARY_SEARCH_IMAGE 没变，不必拉取或重启 library-search
 compose stop app              # 避免旧的后端调用新的讲解
 compose up -d
 ```
+
+仅升级后端代码（不涉及数据迁移、也不需要为此停机备份），且 `LIBRARY_SEARCH_IMAGE` 和 `library-search` 的配置没有变化时，`compose up -d` 不会重建 `library-search` 容器，索引保持常驻热态、不会重新载入。
 
 改了 `TM_CONFIG_DIR` 里的文件，运行 `docker restart gradus-tm-service`。
 
 ## 备份与回退
 
-- **Gradus 的数据：** `GRADUS_DATA_DIR` 里有账号、对话、学习记录、设置和知识库。里面有正在写入的 SQLite 文件，先 `compose stop app tm-service`，再复制整个目录。
+- **Gradus 的数据：** `GRADUS_DATA_DIR` 里有账号、对话、学习记录、设置和知识库；`LIBRARY_SEARCH_DATA_DIR` 里有资料库检索服务的索引文件。里面有正在写入的 SQLite 和索引文件，完整备份时先 `compose stop app tm-service library-search`，再复制这两个目录。停止 `library-search` 会清空内存里的索引，重启后会重新载入。
 - **Casdoor：** [casdoor-backup.sh](../deploy/prod/scripts/casdoor-backup.sh) 在线备份并加密，[casdoor-restore-verify.sh](../deploy/prod/scripts/casdoor-restore-verify.sh) 在另一处检查备份能不能恢复。[`deploy/prod/systemd/`](../deploy/prod/systemd/gradus-casdoor-backup.timer) 里有定时备份和故障重启的例子。
 - **配置：** `.env`、`TM_CONFIG_DIR`、`GOMODEL_CONFIG_DIR`、`GOMODEL_DATA_DIR`、`CASDOOR_CONFIG_DIR`。它们含密钥或个人信息，备份也要限制权限。
-- **回退：** 把 `GRADUS_APP_IMAGE` 和 `compose.yaml` 一起换回上一版，重复升级的命令。新版本改过数据格式时，还要恢复升级前的备份。
+- **回退：** 把 `GRADUS_APP_IMAGE`、`compose.yaml` 换回上一版；如果这次升级也改了 `LIBRARY_SEARCH_IMAGE`，必须把 `LIBRARY_SEARCH_IMAGE` 一起换回上一版，避免前后端和检索服务的接口版本对不上。然后重复升级的命令。新版本改过数据格式时，还要恢复升级前的备份。
 - 不要用 `compose down -v`。
 
 ### 恢复误删的账号

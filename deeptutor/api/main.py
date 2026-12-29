@@ -90,6 +90,38 @@ def _forget_recognition_records(_user_id: str, places) -> int:
     return forget_libraries_gone_from(places)
 
 
+async def _verify_library_search_compatibility() -> None:
+    if not (
+        os.environ.get("LIBRARY_SEARCH_SERVICE_URL", "").strip()
+        and os.environ.get("LIBRARY_SEARCH_TOKEN", "").strip()
+    ):
+        return
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchContractMismatchError,
+        LibrarySearchServiceError,
+        LibrarySearchTimeoutError,
+    )
+    from deeptutor.services.rag.library_search_client import (
+        from_env as library_search_client_from_env,
+    )
+
+    try:
+        await library_search_client_from_env().verify_service_compatibility()
+    except LibrarySearchContractMismatchError:
+        raise
+    except (LibrarySearchTimeoutError, TimeoutError, OSError) as exc:
+        logger.warning("Library search service version check skipped: %s", exc)
+    except LibrarySearchServiceError as exc:
+        detail = str(exc)
+        if detail.startswith("status_http_5") or detail in (
+            "status_unavailable",
+            "status_transport_error",
+        ):
+            logger.warning("Library search service version check skipped: %s", exc)
+            return
+        raise
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from deeptutor.runtime.isolated_worker import (
@@ -165,6 +197,7 @@ async def _application_lifespan(app: FastAPI):
         from deeptutor.services.kb_catalog.reading import forget_account
 
         subscribe(AccountEvent.deleted, forget_account)
+        await _verify_library_search_compatibility()
     migration_reports = await application_container.run_startup_data_migrations()
     legacy_reports = migration_reports["legacy_chat"]
     migrated_reports = [report for report in legacy_reports if report.get("source_hash")]

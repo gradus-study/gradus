@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import json
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,10 @@ from jsonschema import Draft202012Validator
 
 class LibrarySearchServiceError(RuntimeError):
     """The library search service could not return a valid contract response."""
+
+
+class LibrarySearchContractMismatchError(LibrarySearchServiceError):
+    """The library search service reported incompatible or invalid contract metadata."""
 
 
 class LibrarySearchTimeoutError(LibrarySearchServiceError, TimeoutError):
@@ -43,6 +48,25 @@ def _validate(name: str, role: str, value: Any) -> dict[str, Any]:
     if errors:
         raise LibrarySearchServiceError(f"{name}_{role}_invalid")
     return value
+
+
+def verify_contract_versions(status_payload: Mapping[str, Any]) -> None:
+    """Verify the service reports every contract version expected by this client."""
+    reported = status_payload.get("contract_versions")
+    if not isinstance(reported, Mapping):
+        raise LibrarySearchContractMismatchError(
+            "contract_version_mismatch: contract_versions missing"
+        )
+    mismatches: list[str] = []
+    for name in _SCHEMAS:
+        expected = f"lib.{name}.{_SCHEMA_VERSIONS.get(name, 'v1')}"
+        actual = reported.get(name)
+        if actual != expected:
+            mismatches.append(f"{name} expected {expected} got {actual}")
+    if mismatches:
+        raise LibrarySearchContractMismatchError(
+            f"contract_version_mismatch: {', '.join(mismatches)}"
+        )
 
 
 class LibrarySearchClient:
@@ -113,6 +137,24 @@ class LibrarySearchClient:
 
     async def status(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("status", payload)
+
+    async def verify_service_compatibility(self) -> dict[str, Any]:
+        """Fetch service status and fail when any expected contract version differs."""
+        try:
+            payload = await self.status({"schema_version": "lib.status.v1", "library_ids": []})
+        except LibrarySearchServiceError as exc:
+            detail = str(exc)
+            if (
+                detail == "status_response_invalid"
+                or "unsupported_schema_version" in detail
+                or detail.startswith("status_http_400")
+            ):
+                raise LibrarySearchContractMismatchError(
+                    f"contract_version_mismatch: {detail}"
+                ) from exc
+            raise
+        verify_contract_versions(payload)
+        return payload
 
 
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:

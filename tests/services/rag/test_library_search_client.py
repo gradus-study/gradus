@@ -315,3 +315,96 @@ async def test_read_documents_passages_batch_empty_paginated_and_http_error(monk
 
     with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
         await read_documents_passages_batch("lib", ["doc-2"])
+
+
+@pytest.mark.asyncio
+async def test_verify_contract_versions_accepts_matching_status() -> None:
+    from deeptutor.services.rag.library_search_client import verify_contract_versions
+
+    status_response = example("status", "response.disabled")
+    verify_contract_versions(status_response)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/internal/lib/status"
+        return httpx.Response(200, json=status_response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert await client.verify_service_compatibility() == status_response
+
+
+def test_verify_contract_versions_rejects_mismatch_and_missing() -> None:
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchContractMismatchError,
+        verify_contract_versions,
+    )
+
+    status_response = example("status", "response.disabled")
+    mismatched = {
+        **status_response,
+        "contract_versions": {**status_response["contract_versions"], "search": "lib.search.v1"},
+    }
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions(mismatched)
+
+    missing_entry = {
+        **status_response,
+        "contract_versions": {
+            k: v for k, v in status_response["contract_versions"].items() if k != "read"
+        },
+    }
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions(missing_entry)
+
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions({})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "body"),
+    [
+        (200, {"unexpected": True}),
+        (
+            400,
+            {
+                "error": {
+                    "code": "unsupported_schema_version",
+                    "message": "Unsupported version.",
+                }
+            },
+        ),
+        (400, {"error": {"code": "bad_request", "message": "Invalid status request."}}),
+    ],
+)
+async def test_verify_service_compatibility_raises_mismatch_on_invalid_or_400_status(
+    status_code: int, body: dict
+) -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchContractMismatchError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, json=body)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        await client.verify_service_compatibility()
+
+
+@pytest.mark.asyncio
+async def test_verify_service_compatibility_propagates_service_unavailable() -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchContractMismatchError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "down"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="status_http_503") as exc_info:
+        await client.verify_service_compatibility()
+    assert not isinstance(exc_info.value, LibrarySearchContractMismatchError)
