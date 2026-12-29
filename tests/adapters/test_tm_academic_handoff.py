@@ -16,6 +16,7 @@ from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.client import TmServiceClient
 from deeptutor.capabilities.academic.capability import AcademicAffairsCapability
 from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
+from deeptutor.capabilities.academic.practice_material import FindPracticeMaterialTool
 from deeptutor.capabilities.academic.sent_files import SentFiles
 from deeptutor.core.stream import StreamEventType
 from deeptutor.runtime.stream_bus import StreamBus
@@ -64,7 +65,9 @@ def _setup(monkeypatch):
     )
 
 
-def _teaching(monkeypatch, *lines: dict[str, Any], payloads: list[dict[str, Any]] | None = None) -> None:
+def _teaching(
+    monkeypatch, *lines: dict[str, Any], payloads: list[dict[str, Any]] | None = None
+) -> None:
     async def stream(self, payload):
         if payloads is not None:
             payloads.append(payload)
@@ -148,8 +151,12 @@ async def test_academic_affairs_answers_in_the_same_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("setting", "expected"), [("unset", False), ("false", False), ("true", True)])
-async def test_turn_request_declares_handoff_permission_from_backend_setting(monkeypatch, setting, expected):
+@pytest.mark.parametrize(
+    ("setting", "expected"), [("unset", False), ("false", False), ("true", True)]
+)
+async def test_turn_request_declares_handoff_permission_from_backend_setting(
+    monkeypatch, setting, expected
+):
     if setting == "unset":
         monkeypatch.delenv("TM_SERVICE_ACCEPT_HANDOFF")
     else:
@@ -244,6 +251,28 @@ async def test_turns_without_a_handoff_keep_the_teaching_reply_when_handoff_is_o
     assert [event.content for event in _of(events, StreamEventType.CONTENT)] == ["An explanation."]
     assert _of(events, StreamEventType.ERROR) == []
     assert _of(events, StreamEventType.TOOL_RESULT) == []
+
+
+@pytest.mark.asyncio
+async def test_disabled_handoff_starts_neither_academic_agent_nor_practice_lookup(monkeypatch):
+    monkeypatch.setenv("TM_SERVICE_ACCEPT_HANDOFF", "false")
+    _teaching(
+        monkeypatch,
+        STATUS,
+        {"type": "handoff", "data": {"request": "Give practice questions."}},
+        DONE,
+    )
+    client = _academic(monkeypatch, "must not be used")
+
+    async def forbidden(self, **kwargs):
+        raise AssertionError("practice lookup ran with handoff disabled")
+
+    monkeypatch.setattr(FindPracticeMaterialTool, "execute", forbidden)
+    events = await _handle()
+    (error,) = _of(events, StreamEventType.ERROR)
+    assert error.metadata["error_code"] == "tm_service_config"
+    assert client.call_count == 0
+    assert not any(event.source == "academic" for event in events)
 
 
 @pytest.mark.asyncio
