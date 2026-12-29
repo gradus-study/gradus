@@ -128,3 +128,79 @@ async def test_old_full_config_updates_preserve_binding(catalog, tmp_path, monke
     with pytest.raises(HTTPException) as exc:
         await knowledge.update_kb_config("kb", {**payload, "embedding_selection": selection("b")})
     assert exc.value.status_code == 409
+
+
+def test_migrate_binding_matches_model_and_dimension_or_rejects_missing(
+    catalog, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(binding, "EMBEDDING_PROVIDERS", frozenset({"library_search"}))
+    legacy = {"embedding_model": "embed-a", "embedding_dim": 2}
+    assert binding.migrate_binding(legacy, tmp_path) is True
+    assert legacy["embedding_selection"] == selection("a")
+
+    mismatched_dim = {"embedding_model": "embed-a", "embedding_dim": 99}
+    assert binding.migrate_binding(mismatched_dim, tmp_path) is False
+
+    no_model = {"embedding_signature": "legacy"}
+    assert binding.migrate_binding(no_model, tmp_path) is False
+
+
+def test_reconcile_bindings_populates_index_versions_from_status(catalog, tmp_path, monkeypatch):
+    monkeypatch.setattr(binding, "EMBEDDING_PROVIDERS", frozenset({"library_search"}))
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    (kb_dir / "metadata.json").write_text(
+        json.dumps({"library_search_label": "kb-label"}), encoding="utf-8"
+    )
+    entry = write_entry(tmp_path)
+    status = {
+        "library_id": "kb-label",
+        "fulltext_available": True,
+        "fulltext_version": "v1",
+        "fulltext_schema_version": 2,
+        "vector_state": "ready",
+        "reason_code": "ok",
+        "document_count": 3,
+        "usable": True,
+    }
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_readers.read_library_statuses",
+        lambda dirs: {Path(d): status for d in dirs},
+    )
+    entries = {"kb": entry}
+    assert binding.reconcile_bindings(entries, tmp_path) is True
+    assert len(entries["kb"]["index_versions"]) == 1
+    assert entries["kb"]["index_versions"][0]["doc_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_with_kb_embedding_keeps_unbound_usable_library(catalog, tmp_path, monkeypatch):
+    monkeypatch.setattr(binding, "EMBEDDING_PROVIDERS", frozenset({"library_search"}))
+    entry = {
+        "path": "kb",
+        "rag_provider": "library_search",
+        "status": "ready",
+    }
+    cfg_path = tmp_path / "kb_config.json"
+    cfg_path.write_text(json.dumps({"knowledge_bases": {"kb": entry}}), encoding="utf-8")
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    (kb_dir / "metadata.json").write_text(
+        json.dumps({"library_search_label": "kb-label"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_readers.read_library_statuses",
+        lambda dirs: {Path(d): {"usable": True} for d in dirs},
+    )
+
+    class Pipeline:
+        kb_base_dir = tmp_path
+
+        def _resolve_provider(self, _kb_name: str) -> str:
+            return "library_search"
+
+        @binding.with_kb_embedding
+        async def search(self, query: str, kb_name: str) -> str:
+            return f"{kb_name}:{query}"
+
+    assert await Pipeline().search("hello", "kb") == "kb:hello"

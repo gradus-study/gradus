@@ -90,3 +90,23 @@ def test_library_copy_search_reports_service_outage(
         )
         with pytest.raises(LibrarySearchServiceError):
             library_copies._searchable(root)
+
+
+def test_audit_kb_coverage_reports_schema_mismatch_on_index_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "books"
+    (root / "raw").mkdir(parents=True)
+    (root / "raw" / "alpha.md").write_text("Synthetic alpha.", encoding="utf-8")
+
+    def boom(_root: Path) -> set[str]:
+        raise RuntimeError("broken index")
+
+    monkeypatch.setattr(
+        "deeptutor.services.rag.pipelines.library_search.coverage._indexed_documents",
+        boom,
+    )
+    result = audit_kb_coverage(root)
+    assert result["status"] == "schema_mismatch"
+    assert result["detail"] == "broken index"
+    assert result["missing_document_keys"] == ["alpha.md"]

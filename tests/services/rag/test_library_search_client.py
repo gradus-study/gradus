@@ -242,3 +242,76 @@ async def test_attachment_rerank_uses_service_match_score(monkeypatch) -> None:
     ranked, failures = await rerank_rows([row], request["query"], timeout=1)
     assert failures == []
     assert ranked[0]["score"] == 0.82
+
+
+@pytest.mark.asyncio
+async def test_client_timeout_raises_timeout_error() -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchTimeoutError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchTimeoutError, match="search_timeout"):
+        await client.search(example("search", "request.basic"))
+
+
+def test_project_passage_merges_metadata_without_source_document_key() -> None:
+    value = example("search", "response.ready")["results"][0]
+    value["passage"]["metadata"] = {
+        "custom_flag": True,
+        "source_document_key": "internal-ignored",
+    }
+    row = project_passage(value, library_ref="shared-book")
+    assert row["custom_flag"] is True
+    assert "source_document_key" not in row
+
+
+@pytest.mark.asyncio
+async def test_read_documents_passages_batch_empty_paginated_and_http_error(monkeypatch) -> None:
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    assert await read_documents_passages_batch("lib", []) == []
+
+    base_passage = example("read", "response.passages")["passages"][0]
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "source_digest": "digest-1",
+                    "passages": [base_passage],
+                    "truncated": True,
+                    "next_start_ordinal": 0,
+                },
+            )
+        if calls == 2:
+            return httpx.Response(
+                200,
+                json={
+                    "source_digest": "digest-1",
+                    "passages": [],
+                    "truncated": False,
+                    "next_start_ordinal": None,
+                },
+            )
+        return httpx.Response(500)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+    rows = await read_documents_passages_batch("lib", ["doc-1"])
+    assert len(rows) == 1
+    assert calls == 2
+
+    with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
+        await read_documents_passages_batch("lib", ["doc-2"])

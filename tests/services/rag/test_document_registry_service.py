@@ -253,3 +253,48 @@ async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
     assert resolved == {"raw/old-import-name.pdf", "new-upload.pdf"}
     restore_registry(metadata)
     assert metadata.read_bytes() == original
+
+
+def test_document_registry_rejects_invalid_paths_and_metadata(tmp_path: Path) -> None:
+    from deeptutor.knowledge.document_registry import (
+        document_id_for_path,
+        ensure_library_label,
+    )
+
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="relative to its library"):
+        register_library_document(metadata, "/abs/path.md")
+    with pytest.raises(ValueError, match="relative to its library"):
+        register_library_document(metadata, "../escape.md")
+    with pytest.raises(ValueError, match="run the library migration"):
+        register_library_document(metadata, "valid.md")
+    with pytest.raises(ValueError, match="run the library migration"):
+        ensure_library_label(metadata)
+
+    metadata.write_text(
+        json.dumps({"library_search_label": "lib", "library_search_documents": ["bad"]}),
+        encoding="utf-8",
+    )
+    assert document_registry(metadata) == {}
+    with pytest.raises(ValueError, match="registry is invalid"):
+        register_library_document(metadata, "valid.md")
+    with pytest.raises(ValueError, match="registry is invalid"):
+        move_library_document(metadata, "doc-1", "moved.md")
+
+    metadata.write_text(
+        json.dumps(
+            {
+                "library_search_label": "lib",
+                "library_search_documents": {"a.md": {"document_id": 123, "path": "a.md"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="document id is invalid"):
+        register_library_document(metadata, "a.md")
+    with pytest.raises(KeyError, match="missing from the library registry"):
+        move_library_document(metadata, "missing-id", "b.md")
+    with pytest.raises(KeyError, match="missing from the library registry"):
+        document_id_for_path(metadata, "missing.md")
