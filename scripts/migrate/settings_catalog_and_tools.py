@@ -43,8 +43,9 @@ def _settings_files(root: Path) -> list[Path]:
         if (account_root / "user").is_symlink():
             raise ValueError(f"Refusing symbolic link: {account_root / 'user'}")
         paths = PathService(workspace_root=account_root)
-        # The model catalog is deployment-wide; interface preferences are per account.
-        names = ("model_catalog", "interface") if account_root == root else ("interface",)
+        # Resolve both shared and personal catalogs through the same path
+        # service used by the application for each account workspace.
+        names = ("model_catalog", "interface")
         for name in names:
             path = paths.get_settings_file(name)
             if any(parent.is_symlink() for parent in (path, *path.parents)):
