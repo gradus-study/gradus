@@ -7,7 +7,6 @@ from pathlib import Path
 import runpy
 import sys
 from threading import Event, Lock
-import time
 
 import httpx
 import pytest
@@ -237,30 +236,34 @@ async def test_blocking_work_does_not_block_health_and_pool_is_bounded(
 ) -> None:
     runner = app.state.runner
     release = Event()
+    saturated = Event()
     lock = Lock()
     active = 0
     maximum = 0
+    timed_out: list[bool] = []
 
     def blocking_work() -> None:
         nonlocal active, maximum
         with lock:
             active += 1
             maximum = max(maximum, active)
-        release.wait(timeout=2)
+            if active == 2:
+                saturated.set()
+        # A worker that times out means health only answered after the pool drained.
+        released = release.wait(timeout=5)
         with lock:
             active -= 1
+            timed_out.append(not released)
 
     tasks = [asyncio.create_task(runner.run_blocking(blocking_work)) for _ in range(4)]
-    await asyncio.sleep(0.05)
-    started = time.monotonic()
+    assert await asyncio.to_thread(saturated.wait, 5)
     health = await client.get("/healthz")
-    elapsed = time.monotonic() - started
     release.set()
     await asyncio.gather(*tasks)
 
     assert health.status_code == 200
-    assert elapsed < 0.5
     assert maximum == 2
+    assert timed_out == [False] * 4
 
 
 async def test_runner_returns_blocking_result(client: httpx.AsyncClient) -> None:

@@ -130,7 +130,8 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 ```bash
 python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
   --randomly-dont-reset-seed -n W -p tests._support.shard --shard 1/1 \
-  tests/ deeptutor/learning/tests --ignore tests/integration/test_prompt_cache.py
+  tests/ deeptutor/learning/tests --ignore tests/integration/test_prompt_cache.py \
+  --ignore tests/library_search_service
 ```
 
 讲解测试在 `tutor/` 目录运行同样的 pytest 参数，并把测试路径改成 `tests`。pytest-randomly 会经入口点自动加载，本机关闭打乱时用 `-p no:randomly` 替换 `-p randomly`，并去掉 `--randomly-seed=N` 和 `--randomly-dont-reset-seed`；worker 数可以保留或去掉 `-n W`。
@@ -141,7 +142,7 @@ python -m pytest -q -p no:cacheprovider -p randomly --randomly-seed=N \
 - `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。
 - `packages/chat-engine/` 有自己的 `npm test`；CI 只跑它自己的测试，不跑它和 Python 之间的。
 - 测试数据用编的，不用真实对话或课本。
-- `library_search_service/` 的契约测试随后端测试运行，保持契约模型不导入 FAISS。服务行为测试用 Python 3.14，先安装 `requirements/library-search-service-dev.txt`，再运行 `python -m pytest -q --confcutdir=tests/library_search_service tests/library_search_service` 和 `python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py`。CI 与改动行覆盖率把服务代码计入后端的 95% 门槛。
+- `library_search_service/` 的契约测试随后端测试运行，保持契约模型不导入 FAISS。服务行为测试（`tests/library_search_service/`）不随后端测试运行，用 Python 3.14，先安装 `requirements/library-search-service-dev.txt`，再运行 `python -m pytest -q --confcutdir=tests/library_search_service tests/library_search_service` 和 `python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py`。CI 与改动行覆盖率把服务代码计入后端的 95% 门槛。
 
 ## 排查
 
