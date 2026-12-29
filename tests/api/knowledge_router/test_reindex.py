@@ -44,9 +44,12 @@ def _seed_library_search_kb(
     name: str,
     text: str,
     *,
+    service,
     status: str = "ready",
     needs_reindex: bool = False,
 ):
+    from tests._support.library_seed import seed_library
+
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
         manager,
@@ -58,10 +61,8 @@ def _seed_library_search_kb(
             "needs_reindex": needs_reindex,
         },
     )
-    raw_dir = manager.base_dir / name / "raw"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    source = raw_dir / "notes.txt"
-    source.write_text(text, encoding="utf-8")
+    source = manager.base_dir / name / "raw" / "notes.txt"
+    seed_library(manager.base_dir / name, service.fresh_label(), {"notes.txt": text})
     return manager, source
 
 
@@ -71,25 +72,25 @@ def _run_real_reindex(name: str):
 
 
 def _search_index(base_dir: Path, name: str, query: str) -> str:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
+    del base_dir
+    from deeptutor.tools.rag_tool import rag_search
 
-    result = asyncio.run(FulltextIndex(str(base_dir)).search(query, name))
-    return str(result["content"])
-
-
-def _version_names(kb_dir: Path) -> set[str]:
-    return {path.name for path in kb_dir.glob("version-*") if path.is_dir()}
+    result = asyncio.run(rag_search(query=query, kb_name=name))
+    return str(result.get("answer") or result.get("content") or "")
 
 
 def _write_reindex_source(
-    base_dir: Path, provider: str = "library_search", *, needs_reindex: bool = False
+    base_dir: Path, service, provider: str = "library_search", *, needs_reindex: bool = False
 ) -> Path:
-    raw_dir = base_dir / "kb" / "raw"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    source = raw_dir / "fixture.txt"
-    source.write_text("Synthetic source text for a rebuild.", encoding="utf-8")
+    from tests._support.library_seed import seed_library
+
+    kb_dir = base_dir / "kb"
+    source = kb_dir / "raw" / "fixture.txt"
+    seed_library(
+        kb_dir,
+        service.fresh_label(),
+        {"fixture.txt": "Synthetic source text for a rebuild."},
+    )
     manager_module = importlib.import_module("deeptutor.knowledge.manager")
     manager = manager_module.KnowledgeBaseManager(base_dir=str(base_dir))
     _store_entry(
@@ -135,10 +136,11 @@ def _assert_completed_reindex(base_dir: Path) -> None:
     assert "embedding_mismatch" not in entry
 
 
-def test_reindex_accepts_default_alias(tmp_path: Path) -> None:
+def test_reindex_accepts_default_alias(tmp_path: Path, library_search) -> None:
     manager, _ = _seed_library_search_kb(
         "actual-kb",
         "Redwood needles stay green through winter.",
+        service=library_search,
         needs_reindex=True,
     )
     manager.set_default("actual-kb")
@@ -166,13 +168,14 @@ def test_reindex_accepts_default_alias(tmp_path: Path) -> None:
     )
 
 
-def test_reindex_error_status_rebuilds_even_with_ready_index(tmp_path: Path) -> None:
+def test_reindex_error_status_rebuilds_even_with_ready_index(
+    tmp_path: Path, library_search
+) -> None:
     manager, source = _seed_library_search_kb(
-        "failed-kb", "Copper conducts heat through the sample."
+        "failed-kb", "Copper conducts heat through the sample.", service=library_search
     )
     first = _run_real_reindex("failed-kb")
     assert first.status_code == 200
-    before = _version_names(manager.base_dir / "failed-kb")
     source.write_text("Copper conducts heat; silver conducts it even better.", encoding="utf-8")
     manager.update_kb_status(
         "failed-kb",
@@ -185,16 +188,14 @@ def test_reindex_error_status_rebuilds_even_with_ready_index(tmp_path: Path) -> 
     body = response.json()
     assert body["noop"] is False
     assert isinstance(body.get("task_id"), str) and body["task_id"]
-    after = _version_names(manager.base_dir / "failed-kb")
-    assert after > before
     assert "silver conducts it even better" in _search_index(
         manager.base_dir, "failed-kb", "silver conducts"
     )
 
 
-def test_reindex_task_persists_completed_progress(tmp_path: Path) -> None:
+def test_reindex_task_persists_completed_progress(tmp_path: Path, library_search) -> None:
     base_dir = knowledge_router_module.current_kb_base_dir()
-    source = _write_reindex_source(base_dir, needs_reindex=True)
+    source = _write_reindex_source(base_dir, library_search, needs_reindex=True)
     _run_reindex_task(base_dir, "reindex-success-test")
 
     _assert_completed_reindex(base_dir)
@@ -212,12 +213,14 @@ def test_reindex_task_persists_completed_progress(tmp_path: Path) -> None:
 
 
 def test_reindex_records_only_files_confirmed_in_library_search(
-    tmp_path: Path,
+    tmp_path: Path, library_search
 ) -> None:
     """Only readable source files receive hashes; a corrupt file remains retryable."""
     from deeptutor.knowledge.add_documents import DocumentAdder
 
-    manager, indexed = _seed_library_search_kb("kb", "Orchids store water in thick roots.")
+    manager, _indexed = _seed_library_search_kb(
+        "kb", "Orchids store water in thick roots.", service=library_search
+    )
     base_dir = manager.base_dir
     kb_dir = base_dir / "kb"
     skipped = kb_dir / "raw" / "skipped.docx"
@@ -242,10 +245,10 @@ def test_reindex_records_only_files_confirmed_in_library_search(
     assert adder.add_documents([str(duplicate)]) == []
 
 
-def test_unreadable_reindex_source_can_be_retried(tmp_path: Path) -> None:
+def test_unreadable_reindex_source_can_be_retried(tmp_path: Path, library_search) -> None:
     from deeptutor.knowledge.add_documents import DocumentAdder
 
-    manager, _ = _seed_library_search_kb("kb", "Moss retains water.")
+    manager, _ = _seed_library_search_kb("kb", "Moss retains water.", service=library_search)
     skipped = manager.base_dir / "kb" / "raw" / "skipped.docx"
     skipped.write_bytes(b"not-a-zip-file")
     retry = tmp_path / "skipped.docx"
@@ -255,9 +258,9 @@ def test_unreadable_reindex_source_can_be_retried(tmp_path: Path) -> None:
     assert adder.add_documents([str(retry)]) == [skipped]
 
 
-def test_reindex_task_preserves_prepublication_failure(tmp_path: Path) -> None:
+def test_reindex_task_preserves_prepublication_failure(tmp_path: Path, library_search) -> None:
     base_dir = knowledge_router_module.current_kb_base_dir()
-    source = _write_reindex_source(base_dir)
+    source = _write_reindex_source(base_dir, library_search)
     source.rename(source.with_suffix(".docx"))
     source = source.with_suffix(".docx")
     task_id = knowledge_router_module._build_unique_task_id("kb_reindex", "prepublish-fail")
@@ -267,13 +270,15 @@ def test_reindex_task_preserves_prepublication_failure(tmp_path: Path) -> None:
     assert task is not None
     assert task["status"] == "error"
     assert "does not look like a valid Office file" in task["error"]
-    assert not _version_names(base_dir / "kb")
+    assert _search_index(base_dir, "kb", "Synthetic source text")
 
 
-def test_reindex_task_surfaces_failed_error_progress_write(monkeypatch, tmp_path: Path) -> None:
+def test_reindex_task_surfaces_failed_error_progress_write(
+    monkeypatch, tmp_path: Path, library_search
+) -> None:
     """The indexing error remains authoritative when the error-progress write fails."""
     base_dir = knowledge_router_module.current_kb_base_dir()
-    source = _write_reindex_source(base_dir)
+    source = _write_reindex_source(base_dir, library_search)
     source.rename(source.with_suffix(".docx"))
     source = source.with_suffix(".docx")
     progress_module = importlib.import_module("deeptutor.knowledge.progress_tracker")
@@ -302,10 +307,10 @@ def test_reindex_task_surfaces_failed_error_progress_write(monkeypatch, tmp_path
 
 @pytest.mark.parametrize("failed_sink", ["progress_file", "central_config"])
 def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkeeping_fails(
-    monkeypatch, tmp_path: Path, failed_sink: str
+    monkeypatch, tmp_path: Path, failed_sink: str, library_search
 ) -> None:
     base_dir = knowledge_router_module.current_kb_base_dir()
-    _write_reindex_source(base_dir, needs_reindex=True)
+    _write_reindex_source(base_dir, library_search, needs_reindex=True)
     progress_module = importlib.import_module("deeptutor.knowledge.progress_tracker")
     task_manager = knowledge_router_module.TaskIDManager.get_instance()
     task_id = knowledge_router_module._build_unique_task_id(
@@ -350,8 +355,10 @@ def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkee
     assert task["status"] == "completed"
 
 
-def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts() -> None:
-    manager, _source = _seed_library_search_kb("queued-kb", "Granite cools slowly.")
+def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts(library_search) -> None:
+    manager, _source = _seed_library_search_kb(
+        "queued-kb", "Granite cools slowly.", service=library_search
+    )
     seen: list[dict] = []
     app = _build_app()
 
@@ -376,10 +383,13 @@ def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts() -> None
     assert after["knowledge_bases"]["queued-kb"]["status"] == "ready"
 
 
-def test_retry_error_status_rebuilds_real_library_search_index(tmp_path: Path) -> None:
+def test_retry_error_status_rebuilds_real_library_search_index(
+    tmp_path: Path, library_search
+) -> None:
     manager, source = _seed_library_search_kb(
         "failed-kb",
         "Basalt forms when lava cools quickly.",
+        service=library_search,
         status="error",
     )
     source.write_text("Basalt forms when lava cools quickly near the surface.", encoding="utf-8")
@@ -396,10 +406,14 @@ def test_retry_error_status_rebuilds_real_library_search_index(tmp_path: Path) -
     assert "near the surface" in _search_index(manager.base_dir, "failed-kb", "Basalt surface")
 
 
-def test_move_is_rejected_while_library_search_reindex_owns_library(tmp_path: Path) -> None:
+def test_move_is_rejected_while_library_search_reindex_owns_library(
+    tmp_path: Path, library_search
+) -> None:
     from deeptutor.knowledge.library_work import working_on
 
-    manager, source = _seed_library_search_kb("kb", "Tides follow the Moon's gravity.")
+    manager, source = _seed_library_search_kb(
+        "kb", "Tides follow the Moon's gravity.", service=library_search
+    )
     target = manager.base_dir / "kb" / "raw" / "Archive"
     target.mkdir()
     manager.update_kb_status("kb", "processing")

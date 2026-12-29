@@ -37,8 +37,8 @@ from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
 from tests._knowledge_router_import import import_knowledge_router
 from tests._support.libraries import create_library
+from tests._support.library_seed import seed_library
 from tests.casdoor_fake import save_grant
-from tests.rag_fixtures import seed_ready_library_search_version
 
 kb_router = import_knowledge_router()
 
@@ -66,7 +66,7 @@ class UserInstaller:
         return TokenPayload(username=self.user.username, role=self.user.role, user_id=self.user.id)
 
 
-def make_kb(root: Path, name: str) -> Path:
+def make_kb(root: Path, name: str, service) -> Path:
     """Create and seed a library that the visibility tests can publish."""
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
@@ -74,8 +74,7 @@ def make_kb(root: Path, name: str) -> Path:
     create_library(manager, name)
     kb = root / name
     (kb / "raw").mkdir(parents=True, exist_ok=True)
-    (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
-    seed_ready_library_search_version(kb)
+    seed_library(kb, service.fresh_label(), {"book.pdf": "%PDF-1.4 xyz1"})
     return kb
 
 
@@ -85,7 +84,7 @@ def set_flag(name: str, value: bool) -> None:
 
 
 @pytest.fixture
-def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
+def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service, library_search):
     import deeptutor.api.routers.auth as auth_router
     from deeptutor.multi_user import paths as mu_paths
 
@@ -97,8 +96,8 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     admin = make_user(accounts["admin"]["id"], username="admin", role="admin")
 
     admin_root = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases"
-    make_kb(admin_root, "shared-open")
-    make_kb(admin_root, "shared-hidden")
+    make_kb(admin_root, "shared-open", library_search)
+    make_kb(admin_root, "shared-hidden", library_search)
     manager = admin_kb_manager()
     for name in ("shared-open", "shared-hidden"):
         manager.config["knowledge_bases"][name]["visible_to_students"] = True
@@ -318,14 +317,10 @@ async def test_toggle_unknown_library_is_404(env) -> None:
     assert response.status_code == 404
 
 
-def test_auto_registration_preserves_the_hidden_flag(mu_isolated_root) -> None:
-    make_kb(admin_kb_base_dir(), "shared-x")
+def test_auto_registration_preserves_the_hidden_flag(mu_isolated_root, library_search) -> None:
+    make_kb(admin_kb_base_dir(), "shared-x", library_search)
     manager = admin_kb_manager()
     set_flag("shared-x", False)
 
     manager._auto_register_kb("shared-x")
     assert manager.get_kb_entry("shared-x")["visible_to_students"] is False
-
-
-
-

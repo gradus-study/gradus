@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -19,10 +20,10 @@ from deeptutor.api.routers import kb_catalog
 from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
-from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
+from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
 from tests._support.libraries import create_library
-from tests.rag_fixtures import seed_ready_library_search_version
+from tests._support.library_seed import seed_library
 
 SHA_CALCULUS = "1" * 64
 SHA_ALGEBRA = "2" * 64
@@ -79,7 +80,7 @@ class UserInstaller:
             reset_current_user(token)
 
 
-def make_kb(root: Path, name: str) -> Path:
+def make_kb(root: Path, name: str, service, documents=None) -> Path:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
     from tests._support.libraries import create_library
 
@@ -87,7 +88,11 @@ def make_kb(root: Path, name: str) -> Path:
     manager = KnowledgeBaseManager(base_dir=root)
     create_library(manager, name)
     (kb / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_library_search_version(kb)
+    label = service.fresh_label()
+    if documents:
+        seed_library(kb, label, documents)
+    else:
+        write_json(kb / "metadata.json", {"library_search_label": label})
     manager.config["knowledge_bases"][name]["visible_to_students"] = True
     manager._save_config()
     return kb
@@ -95,6 +100,10 @@ def make_kb(root: Path, name: str) -> Path:
 
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.name == "metadata.json" and path.is_file():
+        library_label = json.loads(path.read_text(encoding="utf-8")).get("library_search_label")
+        if library_label:
+            payload = {**payload, "library_search_label": library_label}
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -131,7 +140,7 @@ def write_queue(state_dir: Path, keys: dict[str, str], rows: list[dict]) -> None
 
 
 @pytest.fixture
-def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
+def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service, library_search):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import (
         admin_kb_manager,
@@ -150,8 +159,23 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
     partner = make_user("partner_support", username="support")
 
     admin_root = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases"
-    shared_x = make_kb(admin_root, "shared-x")
-    shared_y = make_kb(admin_root, "shared-y")
+    shared_x = make_kb(
+        admin_root,
+        "shared-x",
+        library_search,
+        {
+            "calculus.pdf": [
+                {"text": f"Synthetic calculus page {page}.", "page_index": page}
+                for page in range(400)
+            ],
+            "algebra.pdf": [
+                {"text": f"Synthetic algebra page {page}.", "page_index": page}
+                for page in range(512)
+            ],
+            "calculus.compare.pdf": "Synthetic comparison book.",
+        },
+    )
+    shared_y = make_kb(admin_root, "shared-y", library_search)
     (shared_x / "raw" / "calculus.pdf").write_bytes(b"%PDF-1.4 calculus")
     (shared_x / "raw" / "algebra.pdf").write_bytes(b"%PDF-1.4 algebra")
     (shared_x / "raw" / "calculus.compare.pdf").write_bytes(b"%PDF-1.4 compare")
@@ -259,7 +283,9 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
         alice_root = current_kb_base_dir()
     finally:
         reset_current_user(token_alice)
-    alice_kb = make_kb(alice_root, "alice-private")
+    alice_kb = make_kb(
+        alice_root, "alice-private", library_search, {"mine.pdf": "Synthetic private book."}
+    )
     (alice_kb / "raw" / "mine.pdf").write_bytes(b"%PDF-1.4 mine")
     write_json(alice_kb / "metadata.json", {"file_hashes": {"mine.pdf": SHA_PRIVATE}})
     write_json(alice_kb / "doc_meta.json", {"mine.pdf": {"bib": {"title": "My Private Notes"}}})
@@ -269,7 +295,9 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
         bob_root = current_kb_base_dir()
     finally:
         reset_current_user(token_bob)
-    bob_kb = make_kb(bob_root, "bob-private")
+    bob_kb = make_kb(
+        bob_root, "bob-private", library_search, {"bob.pdf": "Synthetic private book."}
+    )
     (bob_kb / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 bob")
     write_json(bob_kb / "doc_meta.json", {"bob.pdf": {"bib": {"title": "Bob Only"}}})
 
@@ -297,6 +325,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
         state_dir=state_dir,
         root=admin_root,
         tmp=Path(mu_isolated_root),
+        service=library_search,
     )
     reset_ocr_service()
 
@@ -463,16 +492,12 @@ async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
 ) -> None:
     if target_exists:
         (catalog.tmp / "outside.pdf").write_bytes(b"synthetic outside file")
-    (catalog.root / "shared-x" / "raw" / "inside-link.pdf").symlink_to(
-        catalog.tmp / "outside.pdf"
-    )
+    (catalog.root / "shared-x" / "raw" / "inside-link.pdf").symlink_to(catalog.tmp / "outside.pdf")
 
     response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
 
     assert response.status_code == 200
-    assert "inside-link.pdf" not in {
-        item["document_key"] for item in response.json()["items"]
-    }
+    assert "inside-link.pdf" not in {item["document_key"] for item in response.json()["items"]}
 
 
 @pytest.mark.asyncio
@@ -483,9 +508,7 @@ async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
     response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
 
     assert response.status_code == 200
-    assert "calculus-link.pdf" in {
-        item["document_key"] for item in response.json()["items"]
-    }
+    assert "calculus-link.pdf" in {item["document_key"] for item in response.json()["items"]}
 
 
 @pytest.mark.asyncio
@@ -624,15 +647,121 @@ async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(
 
 
 @pytest.mark.asyncio
-async def test_one_book_takes_its_length_from_the_index_when_no_record_has_it(
-    catalog, monkeypatch
-) -> None:
-    from deeptutor.services.kb_catalog import books
+async def test_service_read_keeps_page_locations_without_catalogue_metadata(catalog) -> None:
+    from deeptutor.services.rag.library_search_client import from_env
 
-    write_json(catalog.root / "shared-x" / "doc_meta.json", {})
-    monkeypatch.setattr(books.IndexPageLengths, "of", lambda _kb_dir: {SHA_ALGEBRA: 321})
+    kb = catalog.root / "shared-x"
+    label = catalog.service.fresh_label()
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    metadata["library_search_label"] = label
+    (kb / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    document_ids = await asyncio.to_thread(
+        seed_library,
+        kb,
+        label,
+        {
+            "service-pages.pdf": {
+                "passages": [
+                    {
+                        "text": f"Synthetic algebra page {page}.",
+                        "page_index": page,
+                        "page": page + 1,
+                        "page_label": str(page + 1),
+                    }
+                    for page in range(31)
+                ],
+            }
+        },
+    )
+    response = await from_env().read(
+        {
+            "schema_version": "lib.read.v1",
+            "kind": "document_passages",
+            "library_id": label,
+            "document_key": document_ids["service-pages.pdf"],
+            "limit": 500,
+        }
+    )
+
+    assert len(response["passages"]) == 31
+    assert max(row["passage"]["page"] for row in response["passages"]) == 31
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page_count", [31, 321])
+async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
+    catalog, page_count: int
+) -> None:
+    kb = catalog.root / "shared-x"
+    label = catalog.service.fresh_label()
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    book_meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    del book_meta["algebra.pdf"]["bib"]["page_count"]
+    write_json(kb / "doc_meta.json", book_meta)
+
     rows = await assert_same_rows(catalog, catalog.alice)
-    assert rows["algebra.pdf"]["page_count"] == 321
+    assert rows["algebra.pdf"]["page_count"] is None
+    assert rows["calculus.pdf"]["page_count"] == 400
+
+    metadata["library_search_label"] = label
+    (kb / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    await asyncio.to_thread(
+        seed_library,
+        kb,
+        label,
+        {
+            "algebra.pdf": {
+                "source_digest": SHA_ALGEBRA,
+                "passages": [
+                    {
+                        "text": f"Synthetic algebra page {page}.",
+                        "page_index": page,
+                        "page": page + 1,
+                        "page_label": str(page + 1),
+                    }
+                    for page in range(page_count)
+                ],
+            }
+        },
+    )
+
+    rows = await assert_same_rows(catalog, catalog.alice)
+
+    assert rows["algebra.pdf"]["page_count"] == page_count
+
+    next_label = catalog.service.fresh_label()
+    metadata["library_search_label"] = next_label
+    (kb / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    await asyncio.to_thread(
+        seed_library,
+        kb,
+        next_label,
+        {
+            "algebra.pdf": {
+                "source_digest": SHA_PRIVATE,
+                "passages": [
+                    {
+                        "text": f"Synthetic replacement page {page}.",
+                        "page_index": page,
+                        "page": page + 1,
+                        "page_label": str(page + 1),
+                    }
+                    for page in range(5)
+                ],
+            }
+        },
+    )
+    rows = await assert_same_rows(catalog, catalog.alice)
+    assert rows["algebra.pdf"]["page_count"] is None
+
+
+@pytest.mark.asyncio
+async def test_catalogue_repeatedly_returns_known_book_lengths(catalog) -> None:
+    async def page_count() -> int | None:
+        payload = (await get(catalog, catalog.alice)).json()
+        return next(item["page_count"] for item in payload["items"] if item["title"] == "Algebra")
+
+    assert [await page_count() for _ in range(3)] == [512, 512, 512]
 
 
 @pytest.mark.asyncio
@@ -696,7 +825,11 @@ async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(
 
     token = set_current_user(catalog.alice)
     try:
-        mine = make_kb(current_kb_base_dir(), "bob-private")
+        mine = make_kb(
+            current_kb_base_dir(),
+            "bob-private",
+            catalog.service,
+        )
     finally:
         reset_current_user(token)
     (mine / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 alice")
@@ -948,7 +1081,7 @@ async def test_a_library_whose_files_cannot_be_read_is_not_shown_as_empty(
 
 @pytest.mark.asyncio
 async def test_an_empty_library_stays_available(catalog) -> None:
-    (make_kb(catalog.root, "new") / "raw").rmdir()
+    (make_kb(catalog.root, "new", catalog.service) / "raw").rmdir()
     row = library((await get(catalog, catalog.admin)).json(), "new")
     assert (row["available"], row["book_count"]) == (True, 0)
 
@@ -1056,7 +1189,10 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
     manager = KnowledgeBaseManager(base_dir=catalog.root)
     create_library(manager, "shared-bulk")
     (shared / "raw").mkdir(parents=True, exist_ok=True)
-    seed_ready_library_search_version(shared)
+    write_json(
+        shared / "metadata.json",
+        {"library_search_label": catalog.service.fresh_label()},
+    )
     manager.config["knowledge_bases"]["shared-bulk"]["visible_to_students"] = True
     manager._save_config()
     entries = {}
@@ -1147,83 +1283,3 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
         f"\nkb-catalog 600 books: cold={elapsed * 1000:.0f} ms warm={warm_elapsed * 1000:.0f} ms"
         f" admin-lists cold={cold_admin_lists} warm={admin_list_calls['n']}"
     )
-
-
-def write_page_catalog(kb: Path, books: list[tuple[str, str, int]]) -> None:
-    """Publish the index's page catalog the way ingest does."""
-    from deeptutor.services.rag.source_pages import SOURCE_SCHEMA_VERSION, persist_page_catalog
-
-    persist_page_catalog(
-        [
-            SimpleNamespace(
-                metadata={
-                    "file_name": key,
-                    "file_path": f"/private/{key}",
-                    "document_key": key,
-                    "source_digest": digest,
-                    "source_schema_version": SOURCE_SCHEMA_VERSION,
-                    "page_index": index,
-                    "page": index + 1,
-                    "page_label": f'"{index}"',
-                    "page_count": count,
-                    "page_status": "searchable",
-                }
-            )
-            for key, digest, count in books
-            for index in range(count)
-        ],
-        kb / "version-1",
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_length_no_record_holds_comes_from_the_published_index(catalog) -> None:
-    kb = catalog.root / "shared-x"
-    meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
-    del meta["algebra.pdf"]["bib"]["page_count"]
-    write_json(kb / "doc_meta.json", meta)
-
-    async def lengths() -> dict[str, int | None]:
-        payload = (await get(catalog, catalog.alice)).json()
-        return {item["title"]: item["page_count"] for item in payload["items"]}
-
-    assert (await lengths())["Algebra"] is None
-
-    write_page_catalog(
-        kb, [("calculus.pdf", SHA_CALCULUS, 7), ("algebra {2}.pdf", SHA_ALGEBRA, 31)]
-    )
-    found = await lengths()
-    assert found["Algebra"] == 31
-    # A measured length is never replaced by the index's.
-    assert found["Calculus"] == 400
-
-    # The index still describes a replaced file: its length proves nothing.
-    write_page_catalog(kb, [("algebra {2}.pdf", SHA_PRIVATE, 5)])
-    assert (await lengths())["Algebra"] is None
-
-
-@pytest.mark.asyncio
-async def test_the_page_catalog_is_read_once_and_only_when_a_length_is_missing(
-    catalog, monkeypatch
-) -> None:
-    scans: list[int] = []
-    pattern = IndexPageLengths._FIRST_PAGE
-
-    class Counted:
-        @staticmethod
-        def findall(data):
-            scans.append(len(data))
-            return pattern.findall(data)
-
-    monkeypatch.setattr(IndexPageLengths, "_FIRST_PAGE", Counted)
-    kb = catalog.root / "shared-x"
-    write_page_catalog(kb, [("algebra.pdf", SHA_ALGEBRA, 31)])
-    await get(catalog, catalog.alice, kb="admin:kb:shared-x")
-    assert scans == []
-
-    meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
-    del meta["algebra.pdf"]["bib"]["page_count"]
-    write_json(kb / "doc_meta.json", meta)
-    for _ in range(3):
-        await get(catalog, catalog.alice, kb="admin:kb:shared-x")
-    assert len(scans) == 1
