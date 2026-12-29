@@ -10,7 +10,6 @@ import {
   isAuthExempt,
   isBackendPath,
   isCodexCallbackPath,
-  isRetiredPagePath,
   isWebSocketPath,
 } from "./lib/proxy-policy";
 
@@ -51,10 +50,6 @@ export function proxy(req: NextRequest): NextResponse {
     return NextResponse.rewrite(
       new URL(CODEX_CALLBACK_API_PATH + search, API_BASE_URL),
     );
-  }
-
-  if (isRetiredPagePath(pathname)) {
-    return new NextResponse(null, { status: 404 });
   }
 
   // 1. Bridge the origin gap: forward backend-relative paths to the API server.

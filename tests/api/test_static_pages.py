@@ -272,14 +272,20 @@ def test_no_spelling_of_the_index_skips_the_sign_in_check(client, target):
     assert response.status_code in {302, 404} and PAGE not in response.text
 
 
-def test_old_addresses(client):
+def test_old_addresses_are_answered_like_any_unknown_address(client, token):
     root = client.get("/?q=1")
     assert (root.status_code, root.headers["location"]) == (307, "/chat?q=1")
-    for old in ("/books", "/mastery/topic%201"):
-        moved = client.get(old + "?r=2")
-        assert (moved.status_code, moved.headers["location"]) == (301, f"/learning{old}?r=2")
-    assert client.get("/partners/groups").status_code == 404
-    assert client.get("/bookshelf").status_code == 302
+    unknown = "/no-such-page"
+    old = ("/books", "/mastery/topic%201", "/partners/groups")
+    signed_out = client.get(unknown, follow_redirects=False)
+    for path in old:
+        response = client.get(path, follow_redirects=False)
+        assert response.status_code == signed_out.status_code == 302
+        assert "/learning" not in response.headers.get("location", "")
+    sign_in(client, token)
+    for path in old:
+        response = client.get(path)
+        assert response.status_code == 200 and PAGE in response.text
 
 
 def test_build_id_is_for_signed_in_pages(client, token, site):

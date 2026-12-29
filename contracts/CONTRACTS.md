@@ -22,21 +22,20 @@
 
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
-| `tm.turn_request.v7` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.turn_request.v8` | 把一轮对话交给讲解 | 讲解 | 后端 |
 | `tm.stream_event.v7` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
-| `dt.learning_record.v1` | 查一个知识点的学习记录 | 学务 | 讲解有读取方法，还没有地方调用 |
 | `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
 | `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
 | `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
 | `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
 | `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
 | `dt.error.v1` | 上面这些查询出错时的格式 | 后端 | 讲解 |
-| `lib.search.v1` | 按库标识和后端写好的搜索计划做全文/向量召回、合并、一次精排，并返回排好的段 | 资料库检索服务 | 后端 |
+| `lib.search.v2` | 按库标识和后端写好的搜索计划做全文/向量召回、合并、一次精排，并返回排好的段 | 资料库检索服务 | 后端 |
 | `lib.rerank.v1` | 给已召回的段落精排 | 资料库检索服务 | 后端 |
 | `lib.add_document.v1` | 原子写入一本书和它的段落 | 资料库检索服务 | 后端 |
 | `lib.remove_document.v1` | 删除一本资料或某标签下的全部资料 | 资料库检索服务 | 后端 |
@@ -58,7 +57,6 @@
 | `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
 | `POST /internal/tm/source/text` | `dt.source_text.v2` |
 | `POST /internal/tm/session/source` | `dt.session_source.v1` |
-| `POST /internal/tm/learning/record` | `dt.learning_record.v1` |
 | `POST /internal/tm/learning/about_me` | `dt.about_me.v1` |
 
 每个请求都要两样东西：请求头里的 Bearer 令牌 `TM_RETRIEVAL_TOKEN`，证明是讲解在调用；请求里的 `grant`，由后端每轮签发，写明是哪个学生、哪个工作区、哪一轮、能用哪些共享资料库。`grant` 对讲解不透明，原样带回。没有配置凭据时，这组接口不会挂上。
@@ -79,9 +77,9 @@
 | 401 | `unauthorized` | Bearer 令牌缺失或不对 |
 | 403 | `grant_invalid`、`grant_expired` | 授权无效、过期或和请求对不上 |
 | 403 | `kb_forbidden` | 资料库不许用 |
-| 404 | `session_source_not_found` | 会话原文、学习记录、“关于我”：没有，或者无权看。两种情况不区分，以免泄露别人有什么 |
+| 404 | `session_source_not_found` | 会话原文、“关于我”：没有，或者无权看。两种情况不区分，以免泄露别人有什么 |
 | 409 | `kb_purpose_ambiguous`、`kb_provider_unsupported` | 标为课本的资料库不止一个，或类型不支持 |
-| 500 | `retrieval_failed`、`session_source_failed`、`learning_record_failed`、`about_me_failed` | 意外出错 |
+| 500 | `retrieval_failed`、`session_source_failed`、`about_me_failed` | 意外出错 |
 
 讲解不能把出错当成“没有材料”。请求本身有效、只是没查成时，不走这张表，由找材料和读全文各自的结论说明。
 
@@ -101,7 +99,7 @@
 
 | 路径 | 接口 | 做什么 |
 |---|---|---|
-| `/internal/lib/search` | `lib.search.v1` | 对显式给出的库、文档和页范围执行后端提供的搜索计划：每个关键词查询做全文/BM25，原问题只做一次向量召回，按当前 RRF 规则合并并只精排一次；返回最终顺序、来源定位、关键词名次、向量名次、匹配分和逐库降级 |
+| `/internal/lib/search` | `lib.search.v2` | 对显式给出的库、文档和页范围执行后端提供的搜索计划：每个关键词查询做全文/BM25，原问题只做一次向量召回，按当前 RRF 规则合并并只精排一次；返回最终顺序、来源定位、关键词名次、向量名次、匹配分和逐库降级 |
 | `/internal/lib/rerank` | `lib.rerank.v1` | 只精排后端给出的候选段；不执行召回 |
 | `/internal/lib/documents/add` | `lib.add_document.v1` | 原子替换文档的全文段落和图表定位；提交后新段向量异步补算 |
 | `/internal/lib/documents/remove` | `lib.remove_document.v1` | 删除一份资料；`document_key` 为空时原子删除带该标签的全部资料、段落和向量，空标签保留 |
@@ -283,14 +281,6 @@
 - 按页返回，`offset`、`next_offset` 和 `total_chars` 按字符数，不是字节。`next_offset` 为空是最后一页，`offset` 不能到或超过 `total_chars`。
 - 学习记录里的 `turn_id` 不能直接当 `archive_id` 用，所以还不能从学习记录打开当时的原文，只能看那一条里的两句摘要。
 
-### 查学习记录
-
-`dt.learning_record.v1`。按知识点查，新的在前。
-
-- `explanation_turn` 是讲过的一轮，`attempt` 是答过的一道题。
-- `scored` 为真，才影响掌握程度：要是独立作答，并且判分没有标为不计分。题目作废的也列出，但 `scored` 为假。
-- 知识点不在这一轮课程的大纲里、这一轮没有课程，或无权看，都返回同一个 404。
-
 ### 查“关于我”
 
 `dt.about_me.v1`。返回学生自己保存的称呼和一段话，原样给出。学生没写时，两项都是空字符串。学生在 `GET/PUT /api/auth/profile/about_me` 读写它，只能改自己的。
@@ -305,13 +295,13 @@
 
 ### 请求
 
-`tm.turn_request.v7`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+`tm.turn_request.v8`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
 
 - `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
 - `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
 - `retrieval_grant` 是上一节说的每轮授权。
 - `knowledge_bases` 在学习模式里是空的，能查哪些资料库由 `grant` 决定。
-- 根对象和 `metadata` 里不认识的键不报错。`mastery_tier`、`explanation_prefs`、`about_me` 就算传来也丢掉：学务只给事实，不规定教法；“关于我”由讲解自己去查。
+- 根对象和 `metadata` 都拒绝不认识的键，返回 422 并指出键名，不回显内容。`metadata` 只接受 `tm_params`（每轮参数）和 `deeptutor`（后端事实与接收声明）；内部内容由各自的校验器检查。“关于我”由讲解自己去查。
 
 `metadata.deeptutor` 里有这几项：
 

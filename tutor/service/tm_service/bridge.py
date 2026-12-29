@@ -23,8 +23,6 @@ from tm.services.search_contract import SEARCH_SCHEMA_VERSION, validate_search
 from tm.services.source_identity import MaterialKind
 from tm.services.turn_model import (
     AboutMeResponse,
-    LearningRecordRequest,
-    LearningRecordResponse,
     SessionSourceRequest,
     SessionSourceResponse,
 )
@@ -48,8 +46,6 @@ def _validate_figures(payload: Mapping[str, Any], role: str) -> None:
 
 _SEARCH_PATH = "/internal/tm/retrieval/search"
 _FIGURES_PATH = "/internal/tm/retrieval/figures"
-#: dt.learning_record.v1 does not name its route; this path mirrors session/source and must match the app's route.
-LEARNING_RECORD_PATH = "/internal/tm/learning/record"
 ABOUT_ME_PATH = "/internal/tm/learning/about_me"
 SOURCE_TEXT_PATH = "/internal/tm/source/text"
 _MAX_REF_CHUNK_IDS = 16
@@ -520,23 +516,6 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             return AboutMeResponse.model_validate(payload).model_dump()
         except ValidationError:
             raise BridgeError("bridge_protocol") from None
-
-    async def learning_record(self, *, kp_id: str, limit: int = 20) -> Mapping[str, Any]:
-        """Read one point's learning record with this turn's grant; the grant alone scopes owner and turn."""
-        if not self.grant:
-            raise BridgeError("grant_missing")
-        body = LearningRecordRequest(grant=self.grant, kp_id=kp_id, limit=limit)
-        payload = await self._post(
-            LEARNING_RECORD_PATH, body.model_dump(), list_key="entries",
-            schema_version="dt.learning_record.v1", label="Learning record endpoint",
-            timeout_seconds=min(10.0, self.settings.timeout_seconds))
-        try:
-            page = LearningRecordResponse.model_validate(payload)
-        except ValidationError:
-            raise BridgeError("bridge_protocol") from None
-        if page.kp_id != kp_id or len(page.entries) > limit:
-            raise BridgeError("bridge_protocol")
-        return page.model_dump()
 
     def _http_error(
         self, response: httpx.Response, label: str = "Retrieval endpoint"

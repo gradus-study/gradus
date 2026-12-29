@@ -294,23 +294,6 @@ class TestSnapshotV3:
         )
         assert fact == {"level": None, "status": "untested"}
 
-    def test_unmigrated_point_records_give_no_ready_view(self, tmp_path, monkeypatch) -> None:
-        """Legacy history not yet migrated is never shown as "not started"."""
-        store = LearningStore(root=tmp_path)
-        store.save(_progress(_kp("a"), _kp("b", "a")))
-        original = store.load
-
-        def pending(path_id: str):
-            progress = original(path_id)
-            progress._point_migration_pending = True
-            return progress
-
-        monkeypatch.setattr(store, "load", pending)
-        snapshot = MasterySnapshotBuilder(store).build_strict("p1")
-        assert snapshot == MasterySnapshotBuilder().unavailable("p1")
-        _conforms(snapshot)
-        with pytest.raises(ValueError):
-            MasterySnapshotBuilder().from_progress(pending("p1"))
 
     def test_a_learner_claim_is_not_measured_mastery(self) -> None:
         from deeptutor.learning.models import LearnerMasteryOverride
@@ -482,27 +465,6 @@ class TestSnapshotGate:
         assert snapshot == MasterySnapshotBuilder().unavailable("p1")
         _conforms(snapshot)
 
-    def test_unmigrated_records_reach_the_tutor_as_unavailable(self, monkeypatch, tmp_path) -> None:
-        """The unavailable envelope is attached, so the tutor does not teach as if
-        the learner's history were known."""
-        store = LearningStore(root=tmp_path)
-        store.save(_progress(_kp("a")))
-        original = store.load
-
-        def pending(path_id: str):
-            progress = original(path_id)
-            progress._point_migration_pending = True
-            return progress
-
-        monkeypatch.setattr(store, "load", pending)
-        monkeypatch.setattr(MasterySnapshotBuilder, "_learning_store", lambda self: store)
-        handled, stream, payload = self._gate("en")
-        assert handled is False and stream.events == []
-        assert payload["metadata"]["deeptutor"]["mastery_snapshot"] == {
-            "schema": "deeptutor.mastery_snapshot.v3",
-            "path_id": "p1",
-            "status": "unavailable",
-        }
 
     def test_a_failing_notation_query_does_not_intercept_the_answer(
         self, monkeypatch, tmp_path

@@ -70,7 +70,6 @@ export interface SettingsReadinessSnapshot {
 export const READINESS_SECTION_ORDER = [
   "catalog",
   "knowledge",
-  "document_parsing",
   "tools",
   "visualizers",
   "runtime",
@@ -141,13 +140,6 @@ export const EXPLAINED_DETAIL_CODES: ReadonlySet<string> = new Set([
   "provider_not_selected",
   "required_credential_missing",
   "connection_test_failed",
-  "selected_parser_unavailable",
-  "selected_parser_unreachable",
-  "selected_parser_unknown",
-  "parser_not_ready",
-  "parser_probe_failed",
-  "parser_not_selected",
-  "parser_package_missing",
   "not_configured",
   "update_required",
   "models_missing",
@@ -176,14 +168,11 @@ const CATALOG_ANCHORS: Record<string, string> = {
   task: "task-models",
   embedding: "embedding",
   search: "search",
-  tts: "tts",
-  stt: "stt",
+  tts: "voice",
+  stt: "voice",
 };
 
 const SECTION_ANCHORS: Record<string, string> = {
-  // `#document-parsing` is the nav's label for it, but the mounted anchor for
-  // the parsing section is the category key.
-  "parser.": "knowledge",
   "tool.": "tools",
   "runtime.": "network",
 };

@@ -4369,44 +4369,6 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
-  readonly "/api/settings/document-parsing": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    /** Get Document Parsing Settings */
-    readonly get: operations["get_document_parsing_settings_api_settings_document_parsing_get"];
-    /** Update Document Parsing Settings */
-    readonly put: operations["update_document_parsing_settings_api_settings_document_parsing_put"];
-    readonly post?: never;
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
-  readonly "/api/settings/document-parsing/test": {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: never;
-      readonly path?: never;
-      readonly cookie?: never;
-    };
-    readonly get?: never;
-    readonly put?: never;
-    /**
-     * Test Document Parsing
-     * @description Check availability and readiness of a selectable parser.
-     */
-    readonly post: operations["test_document_parsing_api_settings_document_parsing_test_post"];
-    readonly delete?: never;
-    readonly options?: never;
-    readonly head?: never;
-    readonly patch?: never;
-    readonly trace?: never;
-  };
   readonly "/api/settings/enabled-tools": {
     readonly parameters: {
       readonly query?: never;
@@ -7272,19 +7234,11 @@ export interface components {
     };
     /** CreateDocumentRequest */
     readonly CreateDocumentRequest: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /**
        * Content
        * @default
        */
       readonly content: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /** Title */
       readonly title?: string | null;
     };
@@ -7456,36 +7410,8 @@ export interface components {
        */
       readonly content_line_spacing: "compact" | "normal" | "relaxed";
     };
-    /**
-     * DocumentParsingTest
-     * @description Readiness test for one engine (defaults to the active engine).
-     */
-    readonly DocumentParsingTest: {
-      /** Engine */
-      readonly engine?: string | null;
-    };
-    /**
-     * DocumentParsingUpdate
-     * @description Update the active document parser settings.
-     */
-    readonly DocumentParsingUpdate: {
-      /** Engine */
-      readonly engine?: string | null;
-      /** Engines */
-      readonly engines?: {
-        readonly [key: string]: {
-          readonly [key: string]: unknown;
-        };
-      } | null;
-    };
     /** DocumentResponse */
     readonly DocumentResponse: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /**
        * Content
        * @default
@@ -7505,8 +7431,6 @@ export interface components {
       readonly icon: string;
       /** Id */
       readonly id: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
@@ -7546,8 +7470,6 @@ export interface components {
       readonly icon: string;
       /** Id */
       readonly id: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
@@ -9777,12 +9699,6 @@ export interface components {
     };
     /** UpdateDocumentRequest */
     readonly UpdateDocumentRequest: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /** Content */
       readonly content?: string | null;
       /**
@@ -9797,8 +9713,6 @@ export interface components {
        * @default
        */
       readonly icon: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
@@ -10187,10 +10101,6 @@ export type SchemaDisciplineFacetModel =
 export type SchemaDisplayNameRequest =
   components["schemas"]["DisplayNameRequest"];
 export type SchemaDisplaySettings = components["schemas"]["DisplaySettings"];
-export type SchemaDocumentParsingTest =
-  components["schemas"]["DocumentParsingTest"];
-export type SchemaDocumentParsingUpdate =
-  components["schemas"]["DocumentParsingUpdate"];
 export type SchemaDocumentResponse = components["schemas"]["DocumentResponse"];
 export type SchemaDocumentSummaryResponse =
   components["schemas"]["DocumentSummaryResponse"];
@@ -19822,113 +19732,6 @@ export interface operations {
         };
         content: {
           readonly "application/json": components["schemas"]["DisplaySettings"];
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly get_document_parsing_settings_api_settings_document_parsing_get: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody?: never;
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly update_document_parsing_settings_api_settings_document_parsing_put: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["DocumentParsingUpdate"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      readonly 422: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  readonly test_document_parsing_api_settings_document_parsing_test_post: {
-    readonly parameters: {
-      readonly query?: never;
-      readonly header?: {
-        readonly Authorization?: string | null;
-      };
-      readonly path?: never;
-      readonly cookie?: {
-        readonly dt_token?: string | null;
-      };
-    };
-    readonly requestBody: {
-      readonly content: {
-        readonly "application/json": components["schemas"]["DocumentParsingTest"];
-      };
-    };
-    readonly responses: {
-      /** @description Successful Response */
-      readonly 200: {
-        headers: {
-          readonly [name: string]: unknown;
-        };
-        content: {
-          readonly "application/json": unknown;
         };
       };
       /** @description Validation Error */

@@ -1,12 +1,27 @@
 # Modified by the Gradus project, 2026.
 
+import json
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.multi_user.notes import api as co_writer
+from deeptutor.multi_user.notes import api as notes_api
 from deeptutor.multi_user.notes.storage import CoWriterStorage
-from tests.notes.test_block_pages import Paths, block
+
+
+class Paths:
+    def __init__(self, root):
+        self.root = root
+
+    def get_co_writer_docs_dir(self):
+        return self.root / "documents"
+
+    def get_co_writer_doc_root(self, doc_id):
+        return self.get_co_writer_docs_dir() / f"doc_{doc_id}"
+
+    def get_co_writer_doc_manifest(self, doc_id):
+        return self.get_co_writer_doc_root(doc_id) / "manifest.json"
 
 
 @pytest.fixture
@@ -16,125 +31,65 @@ def storage(tmp_path):
 
 @pytest.fixture
 def client(storage, monkeypatch):
-    monkeypatch.setattr(co_writer, "get_co_writer_storage", lambda: storage)
+    monkeypatch.setattr(notes_api, "get_co_writer_storage", lambda: storage)
     app = FastAPI()
-    app.include_router(co_writer.router, prefix="/api")
+    app.include_router(notes_api.router, prefix="/api")
     return TestClient(app)
 
 
-def test_invalid_blocks_and_parent_are_client_errors(client):
-    assert client.post("/api/documents", json={"parent_id": "aaaaaaaa"}).status_code == 400
-    assert (
-        client.post("/api/documents", json={"blocks": [{"type": "paragraph"}]}).status_code == 400
+@pytest.mark.parametrize("field", ["blocks", "parent_id"])
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_document_requests_reject_retired_fields(client, method, field):
+    existing = client.post("/api/documents", json={"content": "Existing note"}).json()
+    path = "/api/documents" if method == "post" else f"/api/documents/{existing['id']}"
+    response = getattr(client, method)(path, json={field: [] if field == "blocks" else "abc"})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("field", ["blocks", "parent_id"])
+def test_loading_manifest_with_retired_fields_raises(storage, field):
+    document = storage.create_document(title="Stored note", content="Keep this Markdown")
+    manifest = storage.manifest_path(document.id)
+    payload = json.loads(manifest.read_text())
+    payload[field] = [] if field == "blocks" else "parent-doc"
+    manifest.write_text(json.dumps(payload))
+
+    with pytest.raises(ValueError, match=f"still has retired fields: {field}"):
+        storage.load_document(document.id)
+
+
+def test_markdown_crud_list_and_docx_export_work(client, storage):
+    created = client.post(
+        "/api/documents", json={"title": "Notes", "content": "# First\n\nBody"}
     )
-    bad = {**block(), "type": "heading", "props": {"level": "bad"}}
-    assert client.post("/api/documents", json={"blocks": [bad]}).status_code == 400
-    bad = {**block(), "content": [{"type": "link", "href": "javascript:alert(1)", "content": []}]}
-    assert client.post("/api/documents", json={"blocks": [bad]}).status_code == 400
+    assert created.status_code == 200
+    document_id = created.json()["id"]
 
-
-def test_assets_are_scoped_and_cannot_escape(client, storage):
-    page = storage.create_document(blocks=[block()])
-    other = storage.create_document(blocks=[block()])
-    response = client.post(
-        f"/api/documents/{page.id}/assets", files={"file": ("x.png", b"png-data", "image/png")}
+    edited = client.put(
+        f"/api/documents/{document_id}",
+        json={"title": "Edited", "content": "# Edited\n\nNew body"},
     )
-    assert response.status_code == 200
-    url = response.json()["url"]
-    assert client.get(url).content == b"png-data"
-    assert client.get(url.replace(page.id, other.id)).status_code == 404
-    assert (
-        client.post(
-            f"/api/documents/{page.id}/assets", files={"file": ("x.html", "<script/>", "text/html")}
-        ).status_code
-        == 400
+    assert edited.status_code == 200
+    assert edited.json()["content"] == "# Edited\n\nNew body"
+    assert client.get("/api/documents").json()["documents"][0]["id"] == document_id
+
+    exported = client.post(
+        "/api/documents/export/docx",
+        json={"title": "Edited", "content": edited.json()["content"]},
     )
-
-
-def test_markdown_crud_and_chat_clip_are_independent_copies(client):
-    page = client.post("/api/documents", json={"title": "Notes"}).json()
-    root = f"/api/documents/{page['id']}"
-    clipped = client.post(
-        root + "/clips",
-        json={"title": "Chat", "markdown": "**Saved copy**", "source_url": "/chat/deleted"},
+    assert exported.status_code == 200
+    assert exported.headers["content-type"] == (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
-    assert clipped.status_code == 200
-    assert "**Saved copy**" in client.get(root).json()["content"]
-    assert (
-        client.post(
-            root + "/clips", json={"markdown": "bad", "source_url": "javascript:alert(1)"}
-        ).status_code
-        == 400
-    )
-    saved = client.put(root, json={"content": "# Edited", "expected_revision": 1})
-    assert saved.status_code == 200
-    assert saved.json()["blocks"] is None
-    assert client.get(root).json()["content"] == "# Edited"
-    assert any(row["id"] == page["id"] for row in client.get("/api/documents").json()["documents"])
-    assert client.delete(root).json() == {"deleted": True}
-    assert client.get(root).status_code == 404
+    assert exported.content[:2] == b"PK"
 
+    assert client.delete(f"/api/documents/{document_id}").json() == {"deleted": True}
+def test_backlinks_list_the_notes_that_link_here(client, storage):
+    target = client.post("/api/documents", json={"title": "Target"}).json()["id"]
+    source = client.post(
+        "/api/documents", json={"title": "Source", "content": f"See [it](/co-writer/{target})"}
+    ).json()["id"]
+    client.post("/api/documents", json={"title": "Other", "content": "nothing"})
 
-def test_clip_source_link_only_for_safe_targets(client):
-    from deeptutor.multi_user.notes.blocks import blocks_to_markdown
-
-    for url, expected in (("/chat/abc", True), ("", False)):
-        page = client.post("/api/documents", json={"title": "Notes"}).json()
-        root = f"/api/documents/{page['id']}"
-        client.post(root + "/clips", json={"markdown": "Body", "source_url": url})
-        content = client.get(root).json()["content"]
-        assert ("[Source](/chat/abc)" in content) is expected
-
-    def clip(url):
-        return [{"id": "a", "type": "clip", "props": {"markdown": "Body", "sourceUrl": url}}]
-
-    assert "[Source]" not in blocks_to_markdown(clip("9725"))
-    assert "[Source](/chat/9725)" in blocks_to_markdown(clip("/chat/9725"))
-
-
-def test_removed_routes_are_absent():
-    paths = {route.path for route in co_writer.router.routes}
-    assert not any(
-        word in path
-        for path in paths
-        for word in ("suggestions", "threads", "flashcards", "review")
-    )
-
-
-@pytest.mark.parametrize(
-    ("target", "call"),
-    [
-        ("get_co_writer_storage", lambda c: c.get("/api/documents")),
-        ("get_co_writer_storage", lambda c: c.post("/api/documents", json={"title": "x"})),
-        ("get_co_writer_storage", lambda c: c.get("/api/documents/aaaaaaaa")),
-        ("get_co_writer_storage", lambda c: c.delete("/api/documents/aaaaaaaa")),
-        ("docx_to_markdown_isolated", lambda c: _import(c)),
-        ("get_co_writer_storage", lambda c: _import(c)),
-        ("markdown_to_docx", lambda c: c.post("/api/documents/export/docx", json={"content": "x"})),
-    ],
-)
-def test_an_unexpected_error_shows_a_reference_and_logs_the_cause(
-    client, monkeypatch, caplog, target, call
-):
-    async def converted(*_args):
-        return "text"
-
-    monkeypatch.setattr(co_writer, "docx_to_markdown_isolated", converted)
-
-    def broken(*_args):
-        raise OSError(13, "Permission denied", "/srv/data/notes.db")
-
-    monkeypatch.setattr(co_writer, target, broken)
-    response = call(client)
-    assert response.status_code == 500
-    detail = response.json()["detail"]
-    assert "/srv" not in detail
-    reference = detail.split("Reference: ")[1].rstrip(")")
-    assert any(
-        reference in record.getMessage() and "/srv/data/notes.db" in record.getMessage()
-        for record in caplog.records
-    )
-
-
-def _import(client):
-    return client.post("/api/documents/import/docx", files={"file": ("a.docx", b"x")})
+    pages = client.get(f"/api/documents/{target}/backlinks").json()["pages"]
+    assert [page["id"] for page in pages] == [source]
