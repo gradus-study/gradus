@@ -95,6 +95,94 @@ compose up -d
 
 改了 `TM_CONFIG_DIR` 里的文件，运行 `docker restart gradus-tm-service`。
 
+## 迁入资料库检索服务
+
+从资料库检索服务之前的版本升级时，已有的资料库（公共库和每个账号自己的库）要迁进检索服务才能检索。[`migrate_all_libraries.py`](../scripts/migrate/migrate_all_libraries.py) 一次处理全部库，分两遍：第一遍在检索服务的镜像里把每个库发布版本的全文数据库复制到 `LIBRARY_SEARCH_DATA_DIR`，导入向量和编号；第二遍在后端镜像里把服务标签和资料编号写进各库的 `metadata.json`，再按新编号复制解析产物。脚本只写 `LIBRARY_SEARCH_DATA_DIR`、各库的 `metadata.json`（旁边留一份 `metadata.json.lss05-backup`）和 `parse_artifacts/`，不改各库的 `version-*` 目录，所以旧版本的镜像换回来还能用。日志每个库一行，只有库标签、公共或个人、各步条数和出错的步骤，没有文件名和正文。
+
+已经迁完的库（`metadata.json` 里已有标签和资料登记）跳过，可以放心重跑；迁完后新加的资料不会被改编号。一个库失败不影响别的库，最后一行是汇总，有失败时退出码是 1。
+
+**全文词频要不要重建：** 旧版本建索引时，每段里的每个词只记一次；现在的打分会计词频，但只对新加的书生效。不重建，旧库照样能检索，只是排序不计词频，而同一个库里新加的书计词频，两种打分混在一起。第一遍加 `--refresh-search-terms` 就在副本上一起重建，只改词变了的段，重跑不再改。合成的 33 万段课本规模库（全文库约 0.85 GB）在本机 4 核上：复制并导入约 33 秒，预演统计词频约 40 秒，重建约 70 秒；生产机器慢一些，按每个课本规模的库 3 分钟估。
+
+**磁盘：** 副本和原库并存，第一遍预演里各库 `copied_bytes` 的合计，加上有向量的库每段约 1 KB 的向量，就是 `LIBRARY_SEARCH_DATA_DIR` 要增加的空间（上面的合成库导入后约 1.5 GB）。留出 1.5 倍余量再开始。回退期过后，旧的 `version-*` 目录可以另行清理。
+
+下面的 `compose` 和 `$CODE` 按环境设定，命令都在 `deploy/prod` 里、载入 `.env` 的子 shell 中运行（见[第一次启动](#第一次启动)）。测试环境先放一份生产数据的副本，在副本上把整套步骤走一遍，再在生产上做。
+
+```bash
+# 测试环境
+alias compose='docker compose --env-file <测试环境的 .env> -f compose.yaml -f <测试环境的覆盖文件>'
+CODE=<测试环境所部署版本的代码目录>
+# 生产
+alias compose='docker compose --env-file .env -f compose.yaml'
+CODE=<要发布的版本的代码目录>
+BACKUP=<备份目录>
+```
+
+1. **停机：** `compose stop app tm-service library-search`。新版本的两个镜像先拉好，记下旧的 `GRADUS_APP_IMAGE` 和 `LIBRARY_SEARCH_IMAGE`。
+2. **备份：** 脚本会写的东西都备一份。
+
+   ```bash
+   cp -a "$LIBRARY_SEARCH_DATA_DIR" "$BACKUP/library-search"
+   ( cd "$GRADUS_DATA_DIR" && find knowledge_bases users/*/knowledge_bases -mindepth 2 -maxdepth 2 \
+       \( -name metadata.json -o -name parse_artifacts \) | tar -cpf "$BACKUP/library-metadata.tar" -T - )
+   ```
+
+3. **第一遍预演：** 后端数据只读挂进检索服务的容器。
+
+   ```bash
+   compose run --rm --no-deps -u 1000:1000 \
+     -v "$GRADUS_DATA_DIR:/srv/gradus-data:ro" -v "$CODE/scripts:/app/scripts:ro" \
+     --entrypoint python library-search -m scripts.migrate.migrate_all_libraries \
+     --data-dir /srv/gradus-data --store-root /var/lib/library-search \
+     --steps vectors --refresh-search-terms --dry-run
+   ```
+
+   核对：没有 `failed`；有向量的库 `matched` 等于 `passages`；`copied_bytes` 合计放得下。
+4. **第一遍正式跑：** 同一条命令去掉 `--dry-run`。失败的库修好后重跑同一条命令，其余的库会跳过或不变。
+5. **第二遍预演：** 检索服务的数据只读挂进后端的容器。
+
+   ```bash
+   compose run --rm --no-deps -u 1000:1000 \
+     -v "$LIBRARY_SEARCH_DATA_DIR:/var/lib/library-search:ro" \
+     --entrypoint python app -m scripts.migrate.migrate_all_libraries \
+     --data-dir /app/data --store-root /var/lib/library-search \
+     --steps registry,parse --dry-run
+   ```
+
+   核对：每个库 `registry` 的 `documents` 等于第一遍的 `documents`，`parse` 的 `actions` 是 `write`，没有 `failed`。
+6. **第二遍正式跑：** 同一条命令去掉 `--dry-run`。
+7. **核对：** 第 3 步和第 5 步的预演再各跑一次，汇总里 `unchanged` 应等于 `libraries`。然后 `compose up -d`，等全部 `healthy`，查每个库的向量状态：有向量的库是 `ready`，没有的是 `disabled`。
+
+   ```bash
+   compose exec -T app python - <<'EOF'
+   import json, os, pathlib, urllib.request
+   data = pathlib.Path("/app/data")
+   labels = []
+   for path in [*data.glob("knowledge_bases/*/metadata.json"),
+                *data.glob("users/*/knowledge_bases/*/metadata.json")]:
+       label = json.loads(path.read_text(encoding="utf-8")).get("library_search_label")
+       if label:
+           labels.append(label)
+   request = urllib.request.Request(
+       "http://library-search:8000/internal/lib/status",
+       data=json.dumps({"schema_version": "lib.status.v1", "library_ids": labels}).encode(),
+       headers={"Authorization": "Bearer " + os.environ["LIBRARY_SEARCH_TOKEN"],
+                "Content-Type": "application/json"},
+   )
+   for row in json.load(urllib.request.urlopen(request))["libraries"]:
+       print(row["library_id"], row["vector_state"])
+   EOF
+   ```
+
+   再在界面上对每个库搜一次，都能搜到材料，课本库的结果带匹配分。
+8. **回退：** 停机，换回旧的两个镜像和 `compose.yaml`，再恢复第 2 步的备份。各库的 `version-*` 目录没动过，旧版本直接读它们。新版本运行期间新加的资料只在检索服务里，回退后就没有了。
+
+   ```bash
+   compose stop app tm-service library-search
+   ( cd "$GRADUS_DATA_DIR" && find knowledge_bases users/*/knowledge_bases -mindepth 2 -maxdepth 2 \
+       -name parse_artifacts -exec rm -r {} + ; tar -xpf "$BACKUP/library-metadata.tar" )
+   rm -rf "$LIBRARY_SEARCH_DATA_DIR" && cp -a "$BACKUP/library-search" "$LIBRARY_SEARCH_DATA_DIR"
+   ```
+
 ## 备份与回退
 
 - **Gradus 的数据：** `GRADUS_DATA_DIR` 里有账号、对话、学习记录、设置和知识库；`LIBRARY_SEARCH_DATA_DIR` 里有资料库检索服务的索引文件。里面有正在写入的 SQLite 和索引文件，完整备份时先 `compose stop app tm-service library-search`，再复制这两个目录。停止 `library-search` 会清空内存里的索引，重启后会重新载入。

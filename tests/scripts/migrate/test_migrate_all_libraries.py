@@ -1,0 +1,560 @@
+"""Migrating every library, public and per account, into a real library search service.
+
+The vectors step runs in the service's own interpreter (``LIBRARY_SEARCH_TEST_PYTHON``) and
+the registry and parse steps in the backend's, as the two passes run in their two images.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+
+import httpx
+import numpy as np
+import pytest
+
+from deeptutor.knowledge.document_registry import document_registry
+from deeptutor.services.rag import source_pages
+from deeptutor.services.rag.hybrid import index as dense
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from scripts.migrate import migrate_all_libraries as migration
+from tests._support.library_search_service import ModelServer, SearchService
+
+ROOT = Path(__file__).resolve().parents[3]
+
+# (where, documents and their passages, whether the library has a dense export)
+LIBRARIES = {
+    "textbook": (
+        "knowledge_bases/textbook",
+        {
+            "signals/chapter-one.md": [
+                "zirconium sampling theorem",
+                "zirconium aliasing aliasing filter",
+            ]
+        },
+        True,
+    ),
+    "notes": (
+        "users/student-a/knowledge_bases/notes",
+        {"lecture.md": ["vanadium convolution notes"]},
+        False,
+    ),
+    "drafts": (
+        "users/student-b/knowledge_bases/drafts",
+        {"draft.md": ["tellurium laplace draft"], "second.md": ["tellurium pole draft"]},
+        True,
+    ),
+}
+# Passage words, document names, account and library folder names: none may reach the log.
+PRIVATE_WORDS = (
+    "zirconium",
+    "vanadium",
+    "tellurium",
+    "chapter-one",
+    "lecture",
+    "draft.md",
+    "student-a",
+    "student-b",
+    "knowledge_bases",
+)
+
+
+class Embedder:
+    """Embeds a passage ending in ``vector <i>`` as the i-th unit vector."""
+
+    async def embed(self, texts, **_kwargs):
+        values = np.zeros((len(texts), 1024), dtype="float32")
+        for row, text in enumerate(texts):
+            values[row, int(text.rsplit(" ", 1)[1])] = 1
+        return values
+
+
+def _legacy_library(data_dir: Path, name: str, offset: int) -> Path:
+    relative, documents, dense_export = LIBRARIES[name]
+    directory = data_dir / relative
+    version = directory / "version-1"
+    version.mkdir(parents=True)
+    connection = sqlite3.connect(storage.database_path(version))
+    storage.LocatorSchema.define(connection)
+    pages = []
+    signatures = {}
+    for number, (path, texts) in enumerate(documents.items()):
+        digest = f"{offset + number:064x}"
+        storage.replace_document(
+            connection,
+            document_key=path,
+            chunks=[
+                {
+                    "document_key": path,
+                    "source_digest": digest,
+                    "file_name": Path(path).name,
+                    "page_index": page,
+                    "page": page + 1,
+                    "locator_kind": "page",
+                    "content": f"{text} vector {offset + number * 10 + page}",
+                }
+                for page, text in enumerate(texts)
+            ],
+        )
+        signatures[path] = {
+            "source_digest": digest,
+            "engine": "synthetic",
+            "parser_signature": "parser",
+        }
+        pages += [
+            type(
+                "Page",
+                (),
+                {
+                    "metadata": {
+                        "source_schema_version": source_pages.SOURCE_SCHEMA_VERSION,
+                        "document_key": path,
+                        "source_digest": digest,
+                        "page_index": page,
+                        "page_count": len(texts),
+                    }
+                },
+            )()
+            for page in range(len(texts))
+        ]
+    connection.commit()
+    connection.close()
+    storage.LocatorSchema.write_metadata(version)
+    storage.write_parse_signatures(version, signatures)
+    source_pages.persist_page_catalog(pages, version)
+    if dense_export:
+        asyncio.run(
+            dense.build_index(
+                version,
+                Embedder(),
+                batch_size=8,
+                embed_url="http://embedder.invalid/embeddings",
+                key_env="SYNTHETIC_EMBED_KEY",
+                embed_model="synthetic",
+            )
+        )
+    (directory / "metadata.json").write_text(json.dumps({"name": name}), encoding="utf-8")
+    return directory
+
+
+@pytest.fixture
+def service_python() -> str:
+    python = os.environ.get("LIBRARY_SEARCH_TEST_PYTHON", "")
+    if not python:
+        pytest.fail(
+            "Set LIBRARY_SEARCH_TEST_PYTHON to a CPython 3.14 interpreter installed "
+            "with requirements/library-search-service.txt."
+        )
+    return python
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    for offset, name in enumerate(LIBRARIES):
+        _legacy_library(data, name, offset * 100)
+    # A library made after the switch has no index version and is not touched.
+    (data / "users/student-b/knowledge_bases/new").mkdir(parents=True)
+    return data
+
+
+def _service_pass(python: str, data: Path, stores: Path, *extra: str) -> tuple[int, list, str]:
+    completed = subprocess.run(
+        [
+            python,
+            "scripts/migrate/migrate_all_libraries.py",
+            "--data-dir",
+            str(data),
+            "--store-root",
+            str(stores),
+            "--steps",
+            "vectors",
+            *extra,
+        ],
+        cwd=ROOT,
+        env={**os.environ, "PYTHON_GIL": "1"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    lines = [json.loads(line) for line in completed.stdout.splitlines()]
+    return completed.returncode, lines, completed.stdout + completed.stderr
+
+
+def _backend_pass(data: Path, stores: Path, capsys, *extra: str) -> tuple[int, list, str]:
+    code = migration.main(
+        [
+            "--data-dir",
+            str(data),
+            "--store-root",
+            str(stores),
+            "--steps",
+            "registry,parse",
+            *extra,
+        ]
+    )
+    captured = capsys.readouterr()
+    lines = [json.loads(line) for line in captured.out.splitlines()]
+    return code, lines, captured.out + captured.err
+
+
+def _by_scope_and_status(lines: list) -> list[tuple[str, str]]:
+    return sorted((line["scope"], line["status"]) for line in lines if "library" in line)
+
+
+def _label(data: Path, name: str) -> str:
+    metadata = json.loads((data / LIBRARIES[name][0] / "metadata.json").read_text())
+    return metadata["library_search_label"]
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    if not root.exists():
+        return {}
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@contextmanager
+def _running_service(root: Path, python: str) -> Iterator[SearchService]:
+    models = ModelServer()
+    models.start()
+    service = SearchService(root, python, models)
+    try:
+        service.start()
+        yield service
+    finally:
+        service.close()
+        models.close()
+
+
+def _post(service: SearchService, path: str, payload: dict) -> dict:
+    response = httpx.post(
+        service.url + path,
+        headers={"Authorization": f"Bearer {service.token}"},
+        json=payload,
+        timeout=10,
+        trust_env=False,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _keyword_hits(service: SearchService, label: str, word: str) -> list[str]:
+    response = _post(
+        service,
+        "/internal/lib/search",
+        {
+            "schema_version": "lib.search.v2",
+            "library_ids": [label],
+            "plan": {
+                "question": word,
+                "keyword_queries": [
+                    {
+                        "query": word,
+                        "lane": "test",
+                        "recall_count": 10,
+                        "document_keys": None,
+                        "document_weights": {},
+                    }
+                ],
+                "vector_mode": "disabled",
+                "candidate_cap": 10,
+            },
+            "exclude_chunk_ids": [],
+            "exclude_document_keys": [],
+            "exclude_content_hashes": [],
+            "exclude_pages": {},
+            "limit": 10,
+        },
+    )
+    return [row["document_key"] for row in response["results"]]
+
+
+def test_public_and_account_libraries_are_served_after_both_passes(
+    tmp_path: Path, data_dir: Path, service_python: str, capsys
+) -> None:
+    stores = tmp_path / "search" / "stores"
+    backend_versions = {
+        name: _tree(data_dir / relative / "version-1")
+        for name, (relative, _, _) in LIBRARIES.items()
+    }
+
+    code, lines, log = _service_pass(service_python, data_dir, stores)
+    assert code == 0, log
+    assert _by_scope_and_status(lines) == [("public", "ok"), ("user", "ok"), ("user", "ok")]
+    assert lines[-1]["summary"] == {
+        "dry_run": False,
+        "failed": 0,
+        "libraries": 3,
+        "ok": 3,
+        "steps": ["vectors"],
+        "unchanged": 0,
+    }
+    written = {line["steps"]["vectors"]["written"] for line in lines if "library" in line}
+    assert written == {0, 2}
+    code, lines, backend_log = _backend_pass(data_dir, stores, capsys)
+    assert code == 0, backend_log
+    assert _by_scope_and_status(lines) == [("public", "ok"), ("user", "ok"), ("user", "ok")]
+
+    for word in PRIVATE_WORDS:
+        assert word not in log + backend_log
+    for name, (relative, _, _) in LIBRARIES.items():
+        assert _tree(data_dir / relative / "version-1") == backend_versions[name]
+
+    with _running_service(tmp_path / "search", service_python) as service:
+        labels = {name: _label(data_dir, name) for name in LIBRARIES}
+        status = _post(
+            service,
+            "/internal/lib/status",
+            {"schema_version": "lib.status.v1", "library_ids": list(labels.values())},
+        )
+        states = {row["library_id"]: row["vector_state"] for row in status["libraries"]}
+        assert states == {
+            labels["textbook"]: "ready",
+            labels["notes"]: "disabled",
+            labels["drafts"]: "ready",
+        }
+        for name, word, paths in (
+            ("textbook", "zirconium", {"signals/chapter-one.md"}),
+            ("notes", "vanadium", {"lecture.md"}),
+            ("drafts", "tellurium", {"draft.md", "second.md"}),
+        ):
+            registry = document_registry(data_dir / LIBRARIES[name][0] / "metadata.json")
+            hits = _keyword_hits(service, labels[name], word)
+            assert {registry[document]["path"] for document in hits} == paths
+        # The service accepts a new document into a migrated library before the rerun.
+        _post(
+            service,
+            "/internal/lib/add_document",
+            {
+                "schema_version": "lib.add_document.v1",
+                "library_id": labels["notes"],
+                "document_key": "00000000-0000-4000-8000-0000000000aa",
+                "vector_enabled": False,
+                "figures": [],
+                "passages": [
+                    {
+                        "chunk_id": "00000000-0000-4000-8000-0000000000ab",
+                        "text": "hafnium uploaded after the migration",
+                        "search_view": "hafnium uploaded after the migration",
+                        "page_index": 0,
+                        "source_digest": "synthetic-upload",
+                        "file_name": "upload.md",
+                        "page": 1,
+                        "page_label": "1",
+                        "locator_kind": "page",
+                        "block_ids": [],
+                        "page_source": "parsed",
+                        "alignment_score": None,
+                        "alignment_method": None,
+                        "reference_text": "",
+                        "section": None,
+                        "ordinal": 0,
+                        "metadata": {},
+                    }
+                ],
+            },
+        )
+
+    code, lines, log = _service_pass(service_python, data_dir, stores)
+    assert code == 0, log
+    assert _by_scope_and_status(lines) == [
+        ("public", "unchanged"),
+        ("user", "unchanged"),
+        ("user", "unchanged"),
+    ]
+    with _running_service(tmp_path / "search", service_python) as service:
+        assert _keyword_hits(service, labels["notes"], "hafnium") == [
+            "00000000-0000-4000-8000-0000000000aa"
+        ]
+
+
+def test_repeating_both_passes_changes_no_file(
+    tmp_path: Path, data_dir: Path, service_python: str, capsys
+) -> None:
+    stores = tmp_path / "stores"
+    assert _service_pass(service_python, data_dir, stores)[0] == 0
+    assert _backend_pass(data_dir, stores, capsys)[0] == 0
+    before = (_tree(data_dir), _tree(stores))
+
+    code, lines, log = _service_pass(service_python, data_dir, stores)
+    assert code == 0, log
+    assert lines[-1]["summary"]["unchanged"] == 3
+    code, lines, log = _backend_pass(data_dir, stores, capsys)
+    assert code == 0, log
+    assert lines[-1]["summary"]["unchanged"] == 3
+
+    assert (_tree(data_dir), _tree(stores)) == before
+
+    # Earlier releases kept a repeated term once; the refresh restores it in the copy only.
+    code, lines, log = _service_pass(service_python, data_dir, stores, "--refresh-search-terms")
+    assert code == 0, log
+    refreshed = {
+        line["scope"]: (line["status"], line["steps"]["vectors"]["search_terms"]["changed"])
+        for line in lines
+        if "library" in line and line["scope"] == "public"
+    }
+    assert refreshed == {"public": ("ok", 1)}
+    assert _tree(data_dir) == before[0]
+    code, lines, log = _service_pass(service_python, data_dir, stores, "--refresh-search-terms")
+    assert lines[-1]["summary"]["unchanged"] == 3
+
+
+def test_a_failing_library_is_reported_and_the_others_are_migrated(
+    tmp_path: Path, data_dir: Path, service_python: str, capsys
+) -> None:
+    drafts = data_dir / LIBRARIES["drafts"][0]
+    with sqlite3.connect(storage.database_path(drafts / "version-1")) as connection:
+        # The text no longer matches the snapshot the dense export was built from.
+        connection.execute("UPDATE chunks SET content = content || ' edited'")
+    drafts_metadata = (drafts / "metadata.json").read_bytes()
+    stores = tmp_path / "stores"
+
+    code, lines, log = _service_pass(service_python, data_dir, stores)
+
+    assert code == 1, log
+    failed = [line for line in lines if line.get("status") == "failed"]
+    assert [(line["scope"], line["failed_step"]) for line in failed] == [("user", "vectors")]
+    assert "fingerprint does not match" in failed[0]["error"]
+    assert lines[-1]["summary"]["ok"] == 2
+    assert lines[-1]["summary"]["failed"] == 1
+    assert not (stores / f"{failed[0]['library']}.sqlite3").exists()
+
+    code, lines, log = _backend_pass(data_dir, stores, capsys)
+
+    assert code == 1, log
+    assert [
+        (line["library"], line["failed_step"]) for line in lines if line.get("status") == "failed"
+    ] == [(failed[0]["library"], "registry")]
+    assert (drafts / "metadata.json").read_bytes() == drafts_metadata
+    for name in ("textbook", "notes"):
+        library = data_dir / LIBRARIES[name][0]
+        assert document_registry(library / "metadata.json")
+        assert source_pages.page_catalog(source_pages.parse_artifacts_dir(library))
+    for word in PRIVATE_WORDS:
+        assert word not in log
+
+
+def test_dry_runs_report_counts_and_write_nothing(
+    tmp_path: Path, data_dir: Path, service_python: str, capsys
+) -> None:
+    stores = tmp_path / "stores"
+    before = _tree(data_dir)
+
+    code, lines, log = _service_pass(service_python, data_dir, stores, "--dry-run")
+
+    assert code == 0, log
+    planned = {
+        line["steps"]["vectors"]["passages"]: line["steps"]["vectors"]["matched"]
+        for line in lines
+        if "library" in line
+    }
+    assert planned == {2: 2, 1: 0}
+    assert all(line["steps"]["vectors"]["copied_bytes"] > 0 for line in lines if "library" in line)
+    assert _tree(data_dir) == before
+    assert not stores.exists()
+
+    code, lines, log = _service_pass(
+        service_python, data_dir, stores, "--dry-run", "--steps", "vectors,registry,parse"
+    )
+    assert code == 0, log
+    assert {
+        (line["steps"]["registry"]["action"], line["steps"]["parse"]["action"])
+        for line in lines
+        if "library" in line
+    } == {("waits_for_vectors", "waits_for_vectors")}
+    assert _tree(data_dir) == before
+    assert not stores.exists()
+
+    assert _service_pass(service_python, data_dir, stores)[0] == 0
+    before = (_tree(data_dir), _tree(stores))
+
+    code, lines, log = _backend_pass(data_dir, stores, capsys, "--dry-run")
+
+    assert code == 0, log
+    documents = sorted(
+        line["steps"]["registry"]["documents"] for line in lines if "library" in line
+    )
+    assert documents == [1, 1, 2]
+    actions = {
+        action
+        for line in lines
+        if "library" in line
+        for action in line["steps"]["parse"]["actions"].values()
+    }
+    assert actions == {"write"}
+    assert (_tree(data_dir), _tree(stores)) == before
+
+
+def test_backend_pass_before_the_service_pass_fails_each_library(
+    tmp_path: Path, data_dir: Path
+) -> None:
+    library = migration.discover(data_dir)[0]
+    record = migration.migrate_library(
+        library, tmp_path / "stores", ["registry", "parse"], dry_run=True, search_terms=False
+    )
+    assert (record["status"], record["failed_step"]) == ("failed", "registry")
+    assert "import id map does not exist" in record["error"]
+
+
+def test_libraries_are_found_in_every_account_and_need_a_published_version(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    building = data / "users/student-c/knowledge_bases/unfinished/version-2"
+    building.mkdir(parents=True)
+    (building / "fulltext_index.sqlite3").write_bytes(b"")
+    (building / "meta.json").write_text(json.dumps({"state": "building"}))
+    (building.parent / "metadata.json").write_text("[]")
+
+    found = migration.discover(data)
+
+    assert [(library.scope, library.problem) for library in found] == [
+        ("user", "metadata.json is not an object")
+    ]
+    with pytest.raises(migration.StepFailed, match="no published full-text version"):
+        migration.published_version(building.parent)
+    assert found[0].label == migration.discover(data)[0].label
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--steps", "vectors,unknown"], "--steps takes"),
+        (["--steps", ","], "--steps takes"),
+    ],
+)
+def test_command_line_rejects_unknown_steps(tmp_path: Path, argv, message, capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        migration.main(["--data-dir", str(tmp_path), "--store-root", str(tmp_path), *argv])
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("error", "reported"),
+    [
+        (
+            FileNotFoundError(2, "No such file or directory", "/data/users/student-a/notes.pdf"),
+            "FileNotFoundError: No such file or directory",
+        ),
+        (KeyError("users/student-a/notes.pdf"), "KeyError"),
+        (
+            FileNotFoundError("The imported library store does not exist."),
+            "FileNotFoundError: The imported library store does not exist.",
+        ),
+        (sqlite3.DatabaseError("file is not a database"), "DatabaseError: file is not a database"),
+    ],
+)
+def test_reported_errors_keep_their_kind_and_drop_paths(error, reported) -> None:
+    assert migration.describe(error) == reported
