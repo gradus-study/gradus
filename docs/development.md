@@ -96,6 +96,10 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 
 ## 测试
 
+前端测试新增行的真实等待、当前时间和随机数检查：`python3 scripts/checks/web_test_determinism.py --base-ref origin/main`（需要 web 已安装的 ESLint）。规则由检查脚本启用，全量 `npm run lint` 不拦存量。必须保留的用法写 `// eslint-disable-next-line no-restricted-syntax -- 原因` 或 `no-restricted-properties`，不能省略原因。规则测试在 `web/` 下跑 `node --test scripts/test-determinism.test.mjs`；过滤器测试跑 `python3 -m unittest discover -s tests/checks -p test_web_test_determinism.py`。
+
+测试稳定性修复清单由 `python scripts/checks/test_determinism.py --report`（后端）和 `python3 scripts/checks/web_test_determinism.py --report`（前端）共同生成，按 `contexts.yml` 和文件数统计，逐处判断后按上下文分 PR 修复。容器内只装 Node 时，先用 `GRADUS_TEST_DETERMINISM=1 npx eslint . --format json` 导出结果（退出码 1 表示有诊断，2 表示运行失败），再在宿主机给前端检查传 `--eslint-json <结果文件>`。
+
 改动时先跑相关的测试，全量交给 CI。测试不调用真实模型。
 
 | 改了什么 | 跑什么 |
@@ -110,12 +114,16 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
 | 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing`。CI 会连另两个仓库一起查，本机要查全，把它们克隆到 `repos/`，再去掉这个参数 |
 | CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
-| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
+| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，要求工作区干净，按与基准分支的 merge-base 到 HEAD 生成改动文件清单；运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；界面和 chat-engine 的纯注释行按锁定版本的 TypeScript 语法树 token 排除，扫描结果缺失会失败；本机由宿主机生成改动文件清单后传入 Node 容器，CI 同时运行 `scripts/checks/comment_only_lines.test.mjs`；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
 | 死代码（交回前必跑） | `bash scripts/checks/local_dead_code.sh origin/main`：对比 `origin/main` 依次跑 ruff、后端测试稳定性、knip、入口清单、基线、vulture、转发文件和脚本登记，列出全部问题后再返回失败；需要 Python 开发依赖，以及装好 `web/node_modules` 的 Node.js 22（没有 npm 时用 Podman 的 `node:22.23.4-slim` 镜像） |
-| 后端测试稳定性 | `python scripts/checks/test_determinism.py --base-ref origin/main`：只查三个后端测试目录的改动行；`--report` 列出全部存量，按 `contexts.yml` 分组统计文件数并列出具体位置，供[测试稳定性清单](tasks/test-stability.md)逐上下文修复。普通 `ruff check` 不启用 `TID251`，避免存量进入门禁；脚本单独选择该规则。直接导入在内存中展开后交给 Ruff，保留源文件行号；仅放过 `asyncio.sleep(0)`（包括别名和 `delay=0`），有意使用的 API 须在同一行写 `# noqa: TID251 -- 原因` |
+| 后端测试稳定性 | `python scripts/checks/test_determinism.py --base-ref origin/main`：只查三个后端测试目录的改动行；`--report` 列出全部存量，按 `contexts.yml` 分组统计文件数并列出具体位置。普通 `ruff check` 不启用 `TID251`，避免存量进入门禁；脚本单独选择该规则。直接导入在内存中展开后交给 Ruff，保留源文件行号；仅放过 `asyncio.sleep(0)`（包括别名和 `delay=0`），有意使用的 API 须在同一行写 `# noqa: TID251 -- 原因` |
 | 死代码周报（不是门禁） | `python scripts/checks/dead_code_report.py --output <文件>`：列出重复代码、依赖、业务代码到不了的模块、全量数量，以及入口清单和基线比上周的增减。CI 每周一跑一次，也能在 Actions 里手动运行，结果在运行摘要和构建产物里。本机要 Python 3.13 或更早（deptry 没有无 GIL 版本）、开发依赖和装好的 `web/node_modules`；单列业务代码到不了的模块用 `python scripts/checks/reachable_modules.py` |
 
 后端和讲解的 CI 测试会用 `pytest-randomly==5.1.0` 打乱顺序。每次运行的摘要会打印种子和 worker 数；后端分片、`pytest-xdist` 和讲解测试都使用同一个种子。CI 只关闭 pytest-randomly 每个测试前重置 Python `random` 状态的功能（`--randomly-dont-reset-seed`），因为这项任务只检查测试顺序，测试自己的随机行为应继续按现有方式控制。
+
+界面单元测试的 CI 也会用 Vitest 的 `--sequence.shuffle --sequence.seed=N` 打乱顺序；种子使用 GitHub Actions 的 `github.run_id`，并在测试开始前写入每个 `web-unit` 分片的摘要，失败时也能看到。相同的 Vitest 版本、种子和文件集合会得到相同的打乱顺序。分片会改变文件集合，worker 数会影响并行时序；复现时保留原来的文件参数、`--shard` 和 `--maxWorkers`，不要只复制种子。定位时可以另外用 `--maxWorkers=1` 排除并行影响，但这不能代替原来参数下的复现。
+
+本机默认保留固定顺序，便于日常开发获得稳定反馈；要复现 CI 或主动找顺序依赖，在 `web/` 运行 `npm run test:unit -- --sequence.shuffle --sequence.seed=N`。关闭本机打乱时去掉这两个 `--sequence` 参数；如果项目脚本或 CI 传入了它们，使用 Vitest 的最后一个同名参数覆盖为 `--sequence.shuffle=false`。
 
 要复现 CI 的一次运行，把摘要里的 `N` 和 `W` 代入下面命令；分片也要保持相同：
 
