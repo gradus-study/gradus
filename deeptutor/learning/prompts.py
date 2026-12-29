@@ -172,9 +172,9 @@ def topic_generation_prompts(
         "topic.system",
         "You design coherent mastery-learning routes and return JSON only.",
     )
-    from deeptutor.learning.objective_conditions import student_model_enabled
+    from deeptutor.learning.objective_conditions import ObjectiveConditions
 
-    enabled = student_model_enabled()
+    enabled = ObjectiveConditions.enabled()
     system_prompt = system_prompt.replace(
         "{learning_objective_block}",
         "" if enabled else _get_nested(prompts, "topic.learning_objective_block"),

@@ -13,13 +13,6 @@ from collections.abc import Mapping
 import re
 from typing import Any
 
-from deeptutor.services.config.runtime_settings import get_runtime_settings_service
-
-
-def _conditions_enabled() -> bool:
-    return get_runtime_settings_service().load_system()["student_model_enabled"]
-
-
 #: One sentence that names an observable ability; longer text is a paragraph, not an objective.
 MAX_OBJECTIVE_CHARS = 200
 #: The shortest objective that can hold a verb and its object.
@@ -48,7 +41,7 @@ class PointObjective:
     @classmethod
     def stored(cls, raw: Any) -> str | None:
         """The objective to store: the written one cut to the length bound, or None when absent."""
-        if _conditions_enabled():
+        if cls._conditions_enabled():
             return None
         text = cls.text(raw)
         return None if text is None else text[:MAX_OBJECTIVE_CHARS]
@@ -61,7 +54,7 @@ class PointObjective:
                 f"Knowledge point {name!r} joins several topics into one; split it into one point per "
                 "teachable idea, each with its own learning_objective."
             )
-        if _conditions_enabled():
+        if cls._conditions_enabled():
             return None
         if cls.text(raw) is None:
             return (
@@ -74,7 +67,7 @@ class PointObjective:
     def form_problem(cls, name: str, raw: Any) -> str | None:
         """Why a supplied objective is malformed (not one sentence, or out of bounds); None when it is
         absent or well formed. Points written by hand may omit the objective, like legacy points."""
-        if _conditions_enabled():
+        if cls._conditions_enabled():
             return None
         text = cls.text(raw)
         if text is None:
@@ -97,23 +90,30 @@ class PointObjective:
         body = text.rstrip(".。!！?？ ")
         return bool(re.search(r"[。！？]|[.!?]\s+[A-Z]", body))
 
+    @staticmethod
+    def _conditions_enabled() -> bool:
+        # Imported here: objective_conditions imports this module.
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
-def conditions_problem(conditions: Any) -> str | None:
-    """Return one format problem without repairing the model's conditions."""
-    if not isinstance(conditions, list) or not 2 <= len(conditions) <= 5:
-        return "条件必须是 2 到 5 条的一句话列表。"
-    for index, condition in enumerate(conditions, 1):
-        if (
-            not isinstance(condition, str)
-            or not condition.strip()
-            or len(condition) > MAX_OBJECTIVE_CHARS
-            or "\n" in condition
-            or "\r" in condition
-            or PointObjective._two_sentences(condition)
-            or re.search(r"[.!?]\s+\S", condition)
-        ):
-            return f"第 {index} 条条件必须是非空的一句话，不超过 200 字。"
-    return None
+        return ObjectiveConditions.enabled()
+
+    @classmethod
+    def conditions_problem(cls, conditions: Any) -> str | None:
+        """Return one format problem without repairing the model's conditions."""
+        if not isinstance(conditions, list) or not 2 <= len(conditions) <= 5:
+            return "条件必须是 2 到 5 条的一句话列表。"
+        for index, condition in enumerate(conditions, 1):
+            if (
+                not isinstance(condition, str)
+                or not condition.strip()
+                or len(condition) > MAX_OBJECTIVE_CHARS
+                or "\n" in condition
+                or "\r" in condition
+                or cls._two_sentences(condition)
+                or re.search(r"[.!?]\s+\S", condition)
+            ):
+                return f"第 {index} 条条件必须是非空的一句话，不超过 200 字。"
+        return None
 
 
-__all__ = ["MAX_OBJECTIVE_CHARS", "PointObjective", "conditions_problem"]
+__all__ = ["MAX_OBJECTIVE_CHARS", "PointObjective"]

@@ -96,7 +96,7 @@ async def _run(out: Path) -> list[dict[str, Any]]:
             type=KnowledgeType.CONCEPT,
             module_id=f"trial-module-{index}",
         )
-        outcome = await objective_conditions.write_objective_conditions(
+        outcome = await objective_conditions.ObjectiveConditions.write(
             point,
             course_name=spec["course"],
             chapter=spec["chapter"],
@@ -120,7 +120,7 @@ def main() -> int:
         "--out", type=Path, required=True, help="JSON lines file for every model call"
     )
     args = parser.parse_args()
-    if not objective_conditions.student_model_enabled():
+    if not objective_conditions.ObjectiveConditions.enabled():
         parser.error("set DEEPTUTOR_STUDENT_MODEL_ENABLED=true for this run")
     results = asyncio.run(_run(args.out))
     print(json.dumps(results, ensure_ascii=False, indent=2))

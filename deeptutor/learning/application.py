@@ -1149,7 +1149,7 @@ class _TeachingOperations:
 
     def _ingest_once(self, request: IngestRequest) -> IngestResult:
         from deeptutor.learning.learning_data import apply_turn_focus
-        from deeptutor.learning.objective_conditions import student_model_enabled
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
         taught_points: dict[str, str | None] = {}
         with self._write() as conn:
@@ -1379,7 +1379,7 @@ class _TeachingOperations:
             self._mark_turn(
                 conn, request.turn_id, status=status, error=error, rejected=rejected, events=written
             )
-            if taught_points and student_model_enabled():
+            if taught_points and ObjectiveConditions.enabled():
                 outline = PathRepository(conn).load(keys.path_id, project=False)
                 taught_points = {
                     point.id: point.objective_conditions_version
@@ -1392,11 +1392,11 @@ class _TeachingOperations:
             )
         # All teaching records and the cursor have committed before background work starts.
         try:
-            from deeptutor.learning.condition_jobs import condition_jobs
+            from deeptutor.learning.condition_jobs import ConditionJobs
 
-            if taught_points and student_model_enabled():
+            if taught_points and ObjectiveConditions.enabled():
                 for kp_id, version in taught_points.items():
-                    condition_jobs().submit(
+                    ConditionJobs.shared().submit(
                         self._root,
                         f"{request.user_id}:{request.workspace_id}:{keys.path_id}:{kp_id}",
                         lambda point_id=kp_id, expected=version: self._write_point_conditions(
@@ -1410,10 +1410,7 @@ class _TeachingOperations:
     async def _write_point_conditions(
         self, path_id: str, kp_id: str, expected_version: str | None
     ) -> None:
-        from deeptutor.learning.objective_conditions import (
-            student_model_enabled,
-            write_objective_conditions,
-        )
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
         progress = self.load(path_id)
         if progress is None:
@@ -1438,14 +1435,14 @@ class _TeachingOperations:
         course = self.course_for_path(path_id)
         topic = self.get_topic(path_id, progress=progress)
         names = {p.id: p.name for m in progress.modules for p in m.knowledge_points}
-        outcome = await write_objective_conditions(
+        outcome = await ObjectiveConditions.write(
             point,
             course_name=course.canonical_name if course else progress.name,
             chapter=module.name,
             prerequisites=[names[p] for p in point.prerequisite_ids if p in names],
             course_goal=topic.metadata.goal if topic else "",
         )
-        if outcome not in ("ok", "needs_rewrite") or not student_model_enabled():
+        if outcome not in ("ok", "needs_rewrite") or not ObjectiveConditions.enabled():
             return
         # Re-read inside the write transaction: a rewrite or deletion invalidates the result.
         with self._write() as conn:

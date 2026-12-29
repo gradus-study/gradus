@@ -150,7 +150,7 @@ class CreateCourseTool(BaseTool):
 
 class WriteOutlineTool(BaseTool):
     def get_definition(self) -> ToolDefinition:
-        from deeptutor.learning.objective_conditions import student_model_enabled
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
         text = {"type": "string"}
         fields = OutlineFields.tool_properties()
@@ -194,7 +194,7 @@ class WriteOutlineTool(BaseTool):
             },
             "required": ["name", "learning_objective", "type", "kind", "weight"],
         }
-        if student_model_enabled():
+        if ObjectiveConditions.enabled():
             point["properties"].pop("learning_objective")
             point["required"].remove("learning_objective")
         return ToolDefinition(

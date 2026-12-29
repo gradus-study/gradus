@@ -9,7 +9,7 @@ import pytest
 
 from deeptutor.learning import objective_conditions
 from deeptutor.learning.models import KnowledgePoint, LearningModule, LearningProgress
-from deeptutor.learning.point_objective import conditions_problem
+from deeptutor.learning.point_objective import PointObjective
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.config.model_catalog import get_model_catalog_service
 from deeptutor.services.config.runtime_settings import (
@@ -95,7 +95,7 @@ def point(**values):
 
 
 async def write(target):
-    return await objective_conditions.write_objective_conditions(
+    return await objective_conditions.ObjectiveConditions.write(
         target,
         course_name="程序设计",
         chapter="列表循环",
@@ -367,7 +367,7 @@ async def test_a_default_model_without_a_name_writes_nothing(configured, monkeyp
     ],
 )
 def test_condition_format_problems_are_one_sentence(conditions):
-    problem = conditions_problem(conditions)
+    problem = PointObjective.conditions_problem(conditions)
     assert problem is not None
     assert problem.endswith("。")
     assert problem.count("。") == 1
@@ -375,7 +375,7 @@ def test_condition_format_problems_are_one_sentence(conditions):
 
 @pytest.mark.parametrize("conditions", [CONDITIONS, ["写" * 200, "列出值。"], ["列出值。"] * 5])
 def test_well_formed_conditions_pass_without_repair(conditions):
-    assert conditions_problem(conditions) is None
+    assert PointObjective.conditions_problem(conditions) is None
 
 
 @pytest.mark.parametrize("override,expected", [(None, False), ("true", True), ("false", False)])

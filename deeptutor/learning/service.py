@@ -757,9 +757,9 @@ class LearningService:
 
     def replace_modules(self, progress: LearningProgress, modules: list[LearningModule]) -> None:
         """Replace all modules and clean stale KP state."""
-        from deeptutor.learning.objective_conditions import student_model_enabled
+        from deeptutor.learning.objective_conditions import ObjectiveConditions
 
-        if student_model_enabled():
+        if ObjectiveConditions.enabled():
             previous_versions = {
                 point.id: point.objective_conditions_version
                 for module in progress.modules

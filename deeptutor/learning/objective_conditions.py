@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from deeptutor.learning.models import KnowledgePoint
-from deeptutor.learning.point_objective import conditions_problem
+from deeptutor.learning.point_objective import PointObjective
 from deeptutor.learning.prompts import LearningPrompts
 from deeptutor.services.config.runtime_settings import get_runtime_settings_service
 from deeptutor.services.llm.config import get_llm_config
@@ -20,125 +20,127 @@ from deeptutor.utils.json_parser import parse_json_response
 ObjectiveConditionsResult = Literal["ok", "needs_rewrite", "not_written", "disabled"]
 
 
-def student_model_enabled() -> bool:
-    """Whether learning writes may use the new student model; defaults to false."""
-    return get_runtime_settings_service().load_system()["student_model_enabled"]
+class ObjectiveConditions:
+    """The switch, and writing a point's conditions with an independent check."""
 
+    @staticmethod
+    def enabled() -> bool:
+        """Whether learning writes may use the new student model; defaults to false."""
+        return get_runtime_settings_service().load_system()["student_model_enabled"]
 
-async def write_objective_conditions(
-    point: KnowledgePoint,
-    *,
-    course_name: str,
-    chapter: str,
-    prerequisites: Sequence[str],
-    course_goal: str,
-    book_excerpt: str = "",
-) -> ObjectiveConditionsResult:
-    """Fill a point in place for the caller's existing learning-store transaction.
+    @classmethod
+    async def write(
+        cls,
+        point: KnowledgePoint,
+        *,
+        course_name: str,
+        chapter: str,
+        prerequisites: Sequence[str],
+        course_goal: str,
+        book_excerpt: str = "",
+    ) -> ObjectiveConditionsResult:
+        """Fill a point in place for the caller's existing learning-store transaction.
 
-    Disabled or failed writes leave the point unchanged. Successful conditions are
-    reused; 待改 (needs rewrite) conditions are retried on the next call. The caller
-    supplies any authorized book excerpt; this module never accesses evidence.
-    Each step uses its task model when one is configured, otherwise the default model.
-    """
-    if not student_model_enabled():
-        return "disabled"
-    if point.objective_conditions_status == "ok" and point.objective_conditions:
-        return "ok"
-
-    values = {
-        "point_name": point.name,
-        "course_name": course_name,
-        "chapter": chapter,
-        "prerequisites": "\n".join(prerequisites),
-        "course_goal": course_goal,
-        "book_excerpt": book_excerpt,
-    }
-    revision = ""
-    for _ in range(4):
-        try:
-            written = await _call(TaskKind.OBJECTIVE_CONDITIONS_WRITE, **values, revision=revision)
-            conditions = written.get("conditions") if isinstance(written, dict) else None
-            # A broken JSON shape is a failed write, not a condition set we can store.
-            if not isinstance(conditions, list) or any(
-                not isinstance(item, str) for item in conditions
-            ):
-                return "not_written"
-        except Exception:  # The failed model boundary must never fail the teaching turn.
-            return "not_written"
-
-        problem = conditions_problem(conditions)
-        findings: list[dict[str, Any]] = []
-        if problem is None:
-            try:
-                checked = await _call(
-                    TaskKind.OBJECTIVE_CONDITIONS_CHECK,
-                    **values,
-                    conditions=json.dumps(conditions, ensure_ascii=False),
-                )
-                if not _complete_check(checked, len(conditions)):
-                    problem = "检查输出不完整"
-                elif checked["found"]:
-                    findings = checked["findings"]
-                    problem = "找到了双重标准，请根据两种表现重写条件。"
-            except Exception:  # Checking is independent and shares the same rewrite budget.
-                problem = "检查输出不完整"
-
-        if problem is None:
-            point.objective_conditions = conditions
-            point.objective_conditions_status = "ok"
-            point.objective_conditions_version = uuid4().hex
+        Disabled or failed writes leave the point unchanged. Successful conditions are
+        reused; 待改 (needs rewrite) conditions are retried on the next call. The caller
+        supplies any authorized book excerpt; this module never accesses evidence.
+        Each step uses its task model when one is configured, otherwise the default model.
+        """
+        if not cls.enabled():
+            return "disabled"
+        if point.objective_conditions_status == "ok" and point.objective_conditions:
             return "ok"
-        revision = json.dumps(
-            {"conditions": conditions, "problem": problem, "findings": findings},
-            ensure_ascii=False,
+
+        values = {
+            "point_name": point.name,
+            "course_name": course_name,
+            "chapter": chapter,
+            "prerequisites": "\n".join(prerequisites),
+            "course_goal": course_goal,
+            "book_excerpt": book_excerpt,
+        }
+        revision = ""
+        for _ in range(4):
+            try:
+                written = await cls._call(
+                    TaskKind.OBJECTIVE_CONDITIONS_WRITE, **values, revision=revision
+                )
+                conditions = written.get("conditions") if isinstance(written, dict) else None
+                # A broken JSON shape is a failed write, not a condition set we can store.
+                if not isinstance(conditions, list) or any(
+                    not isinstance(item, str) for item in conditions
+                ):
+                    return "not_written"
+            except Exception:  # The failed model boundary must never fail the teaching turn.
+                return "not_written"
+
+            problem = PointObjective.conditions_problem(conditions)
+            findings: list[dict[str, Any]] = []
+            if problem is None:
+                try:
+                    checked = await cls._call(
+                        TaskKind.OBJECTIVE_CONDITIONS_CHECK,
+                        **values,
+                        conditions=json.dumps(conditions, ensure_ascii=False),
+                    )
+                    if not cls._complete_check(checked, len(conditions)):
+                        problem = "检查输出不完整"
+                    elif checked["found"]:
+                        findings = checked["findings"]
+                        problem = "找到了双重标准，请根据两种表现重写条件。"
+                except Exception:  # Checking is independent and shares the same rewrite budget.
+                    problem = "检查输出不完整"
+
+            if problem is None:
+                point.objective_conditions = conditions
+                point.objective_conditions_status = "ok"
+                point.objective_conditions_version = uuid4().hex
+                return "ok"
+            revision = json.dumps(
+                {"conditions": conditions, "problem": problem, "findings": findings},
+                ensure_ascii=False,
+            )
+
+        point.objective_conditions = conditions
+        point.objective_conditions_status = "needs_rewrite"
+        point.objective_conditions_version = uuid4().hex
+        return "needs_rewrite"
+
+    @staticmethod
+    async def _call(kind: TaskKind, **values: str) -> Any:
+        prompts = LearningPrompts.section(str(kind))
+        with task_llm_scope(kind) as config:
+            # Without a task override the step runs on the configured default model.
+            config = config or get_llm_config()
+            if not config.model.strip():
+                raise ValueError(f"No model configured for {kind}")
+            response = await asyncio.wait_for(
+                complete_with_config(
+                    config,
+                    prompt=prompts["user"].format(**values),
+                    system_prompt=prompts["system"],
+                    max_retries=0,
+                ),
+                timeout=60,
+            )
+        return parse_json_response(response, fallback=None)
+
+    @staticmethod
+    def _complete_check(data: Any, count: int) -> bool:
+        if not isinstance(data, dict) or type(data.get("found")) is not bool:
+            return False
+        findings = data.get("findings")
+        if not isinstance(findings, list):
+            return False
+        if not data["found"]:
+            return not findings
+        return bool(findings) and all(
+            isinstance(item, dict)
+            and type(item.get("condition")) is int
+            and 1 <= item["condition"] <= count
+            and all(
+                isinstance(item.get(key), str) and item[key].strip()
+                for key in ("performance_a", "performance_b", "why_both_satisfy")
+            )
+            for item in findings
         )
-
-    point.objective_conditions = conditions
-    point.objective_conditions_status = "needs_rewrite"
-    point.objective_conditions_version = uuid4().hex
-    return "needs_rewrite"
-
-
-async def _call(kind: TaskKind, **values: str) -> Any:
-    prompts = LearningPrompts.section(str(kind))
-    scope = (
-        task_llm_scope(TaskKind.OBJECTIVE_CONDITIONS_WRITE)
-        if kind == TaskKind.OBJECTIVE_CONDITIONS_WRITE
-        else task_llm_scope(TaskKind.OBJECTIVE_CONDITIONS_CHECK)
-    )
-    with scope as config:
-        # Without a task override the step runs on the configured default model.
-        config = config or get_llm_config()
-        if not config.model.strip():
-            raise ValueError(f"No model configured for {kind}")
-        response = await asyncio.wait_for(
-            complete_with_config(
-                config,
-                prompt=prompts["user"].format(**values),
-                system_prompt=prompts["system"],
-                max_retries=0,
-            ),
-            timeout=60,
-        )
-    return parse_json_response(response, fallback=None)
-
-
-def _complete_check(data: Any, count: int) -> bool:
-    if not isinstance(data, dict) or type(data.get("found")) is not bool:
-        return False
-    findings = data.get("findings")
-    if not isinstance(findings, list):
-        return False
-    if not data["found"]:
-        return not findings
-    return bool(findings) and all(
-        isinstance(item, dict)
-        and type(item.get("condition")) is int
-        and 1 <= item["condition"] <= count
-        and all(
-            isinstance(item.get(key), str) and item[key].strip()
-            for key in ("performance_a", "performance_b", "why_both_satisfy")
-        )
-        for item in findings
-    )

@@ -7,7 +7,6 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import copy_context
 import fcntl
-from functools import lru_cache
 import hashlib
 import logging
 from pathlib import Path
@@ -19,6 +18,17 @@ logger = logging.getLogger(__name__)
 
 class ConditionJobs:
     """Keep one writer per student and point, including across backend workers."""
+
+    _shared: ConditionJobs | None = None
+    _shared_lock = threading.Lock()
+
+    @classmethod
+    def shared(cls) -> ConditionJobs:
+        """The process-wide pool every learning write schedules into."""
+        with cls._shared_lock:
+            if cls._shared is None:
+                cls._shared = cls()
+            return cls._shared
 
     def __init__(self) -> None:
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="conditions")
@@ -57,8 +67,3 @@ class ConditionJobs:
     def _finished(self, future: Future) -> None:
         with self._lock:
             self._pending.discard(future)
-
-
-@lru_cache(maxsize=1)
-def condition_jobs() -> ConditionJobs:
-    return ConditionJobs()

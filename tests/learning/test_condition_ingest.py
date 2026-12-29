@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from deeptutor.learning.condition_jobs import condition_jobs
+from deeptutor.learning.condition_jobs import ConditionJobs
 from deeptutor.learning.models import TopicMetadata
 from deeptutor.learning.service import LearningService
 from tests.learning.test_objective_conditions import CONDITIONS, PASS
@@ -18,7 +18,7 @@ pytestmark = pytest.mark.real_llm_resolver
 
 
 def finish():
-    jobs = condition_jobs()
+    jobs = ConditionJobs.shared()
     with jobs._lock:
         pending = tuple(jobs._pending)
     for future in pending:

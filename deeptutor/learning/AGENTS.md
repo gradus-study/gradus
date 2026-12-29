@@ -34,7 +34,7 @@
 ## 4. 容易踩的坑
 
 - **掌握度现在还是连续的分数，** 由计分的作答算出，参数都在 `elo.py`。判定模型、三档掌握度和逐条记录还没做，不要在现有分数上加新功能，也不要把分数或讲法建议交给讲解。目标规则见 [academic-mastery.md](../../docs/rules/academic-mastery.md)。
-- **学习目标的条件由 `objective_conditions.py` 写和检查，** 总开关打开时，`LearningApplication._ingest_once` 提交学习记录后，经 `condition_jobs.py` 在后台为本轮首次讲到或待改的知识点写条件。保存前另开事务重读知识点并核对 `objective_conditions_version`，大纲重写或知识点删除后丢弃旧结果；同一学生同一知识点不并发写。`write_objective_conditions(point, *, course_name, chapter, prerequisites, course_goal, book_excerpt="")` 是学务内部入口，返回 `ok`、`needs_rewrite`（待改）、`not_written`（没写成）或 `disabled`，只更新传入的知识点。`system.json` 的 `student_model_enabled` 默认关，环境变量 `DEEPTUTOR_STUDENT_MODEL_ENABLED` 可覆盖；关着沿用一句学习目标，不写新字段、不调写条件的模型。写条件和独立检查分别读任务模型配置 `objective_conditions_write`、`objective_conditions_check`，模型和思考档位沿用任务模型设置。检查输出不完整也退回重写，两步合计最多重写三次。现在没有按知识点取课本对应段落的现成入口，课本片段传空。
+- **学习目标的条件由 `objective_conditions.py` 写和检查，** 总开关打开时，`LearningApplication._ingest_once` 提交学习记录后，经 `condition_jobs.py` 在后台为本轮首次讲到或待改的知识点写条件。保存前另开事务重读知识点并核对 `objective_conditions_version`，大纲重写或知识点删除后丢弃旧结果；同一学生同一知识点不并发写。`ObjectiveConditions.write(point, *, course_name, chapter, prerequisites, course_goal, book_excerpt="")` 是学务内部入口，开关读 `ObjectiveConditions.enabled()`，返回 `ok`、`needs_rewrite`（待改）、`not_written`（没写成）或 `disabled`，只更新传入的知识点。`system.json` 的 `student_model_enabled` 默认关，环境变量 `DEEPTUTOR_STUDENT_MODEL_ENABLED` 可覆盖；关着沿用一句学习目标，不写新字段、不调写条件的模型。写条件和独立检查分别读任务模型配置 `objective_conditions_write`、`objective_conditions_check`，没设就用默认模型。检查输出不完整也退回重写，两步合计最多重写三次。现在没有按知识点取课本对应段落的现成入口，课本片段传空。
 - **只有第一次、独立完成的作答计分。** 模型判的分，把握不到门槛就不计，也不改掌握度。书后题里的解答题和证明题只给反馈，不计分。
 - **填空题先由程序判，** 判不了才问模型。`grader.py` 返回的理由里不能带参考答案。
 - **参考答案有两条路，不要混。** 判分用的，由后端直接从题库取；讲解查材料时看到的，走普通查找。

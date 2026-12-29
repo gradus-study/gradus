@@ -51,7 +51,7 @@ from deeptutor.learning.models import (
     PendingQuestion,
     TopicSourceKind,
 )
-from deeptutor.learning.objective_conditions import student_model_enabled
+from deeptutor.learning.objective_conditions import ObjectiveConditions
 from deeptutor.learning.objective_relations import (
     ObjectiveRelationError,
     RelationRefs,
@@ -1096,7 +1096,7 @@ class MasteryBuildTool(BaseTool):
                 "holds several concepts into several points — and needs a "
                 + (
                     ""
-                    if student_model_enabled()
+                    if ObjectiveConditions.enabled()
                     else "'learning_objective' (one checkable sentence) and "
                 )
                 + "'prerequisite_refs' naming the points it directly builds on "
@@ -1121,7 +1121,7 @@ class MasteryBuildTool(BaseTool):
                     description=(
                         "Ordered modules: each {name, objective, knowledge_points: "
                         "[{name, "
-                        + ("" if student_model_enabled() else "learning_objective, ")
+                        + ("" if ObjectiveConditions.enabled() else "learning_objective, ")
                         + "client_ref, prerequisite_refs, type, "
                         "kind, weight}]}. objective is one "
                         "sentence naming the ability this module delivers. type is "
@@ -1151,7 +1151,7 @@ class MasteryBuildTool(BaseTool):
                                         **OutlineFields.tool_properties(),
                                         **(
                                             {}
-                                            if student_model_enabled()
+                                            if ObjectiveConditions.enabled()
                                             else {
                                                 "learning_objective": _LEARNING_OBJECTIVE_PROPERTY
                                             }
@@ -1183,7 +1183,7 @@ class MasteryBuildTool(BaseTool):
                                         "name",
                                         *(
                                             []
-                                            if student_model_enabled()
+                                            if ObjectiveConditions.enabled()
                                             else ["learning_objective"]
                                         ),
                                         "kind",
@@ -1677,7 +1677,7 @@ class MasteryReviseTool(BaseTool):
             },
             "required": ["name", "learning_objective", "kind", "weight"],
         }
-        if student_model_enabled():
+        if ObjectiveConditions.enabled():
             revise_items["properties"].pop("learning_objective")
             add_items["properties"].pop("learning_objective")
             add_items["required"].remove("learning_objective")
@@ -2663,7 +2663,7 @@ def _revise_points(
                 weight=rewrite_fields[kp.id].values["weight"] or kp.weight,
                 learning_objective=(
                     None
-                    if student_model_enabled()
+                    if ObjectiveConditions.enabled()
                     else PointObjective.stored(raw) or kp.learning_objective
                 ),
                 prerequisite_ids=relation_values(raw, "prerequisite_ids", kp.prerequisite_ids),

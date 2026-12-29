@@ -12,7 +12,7 @@ import pytest_asyncio
 
 from deeptutor.adapters.tm_service.capability import TmMasteryCapability
 from deeptutor.adapters.tm_service.client import TmServiceClient
-from deeptutor.learning.condition_jobs import condition_jobs
+from deeptutor.learning.condition_jobs import ConditionJobs
 from deeptutor.learning.course_store import CourseStore
 from deeptutor.learning.models import KnowledgePoint, LearningModule, TopicMetadata
 from deeptutor.learning.service import LearningService
@@ -28,7 +28,7 @@ from tests.services.session.runtime_test_helpers import turn_application_service
 
 
 async def wait_for_conditions():
-    jobs = condition_jobs()
+    jobs = ConditionJobs.shared()
     with jobs._lock:
         pending = tuple(jobs._pending)
     await asyncio.gather(*(asyncio.wrap_future(future) for future in pending))
