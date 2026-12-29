@@ -306,6 +306,18 @@ def legacy_chunk_id(
     ).hexdigest()[:32]
 
 
+@contextmanager
+def _immediate_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run one durable transaction and roll it back on every failure."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
 @dataclass
 class LibraryStore:
     """Own one opaque library label and its SQLite connection."""
@@ -369,13 +381,8 @@ class LibraryStore:
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """Run one durable transaction and roll it back on every failure."""
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            yield self.connection
-            self.connection.commit()
-        except BaseException:
-            self.connection.rollback()
-            raise
+        with _immediate_transaction(self.connection) as connection:
+            yield connection
 
     def register_document(self, document_key: str, vector_enabled: bool) -> None:
         """Record the global document identity and its label-local vector policy."""
@@ -576,8 +583,7 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
     ).fetchall()
     if rows:
         row_ids = allocate_row_ids(root, len(rows))
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _immediate_transaction(connection):
             connection.execute(
                 """INSERT OR IGNORE INTO library_documents(document_key, vector_enabled)
                    SELECT DISTINCT c.document_key, 1 FROM chunks AS c
@@ -614,10 +620,6 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
                     ), row_id in zip(rows, row_ids, strict=True)
                 ],
             )
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
 
 
 class LibraryRegistry:
@@ -715,8 +717,7 @@ def allocate_row_ids(root: Path, count: int) -> list[int]:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS row_ids (row_id INTEGER PRIMARY KEY AUTOINCREMENT)"
         )
-        connection.execute("BEGIN IMMEDIATE")
-        try:
+        with _immediate_transaction(connection):
             current = int(
                 connection.execute(
                     "SELECT max("
@@ -727,10 +728,6 @@ def allocate_row_ids(root: Path, count: int) -> list[int]:
             )
             end = current + count
             connection.execute("INSERT INTO row_ids(row_id) VALUES (?)", (end,))
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
         return list(range(current + 1, end + 1))
     finally:
         connection.close()
