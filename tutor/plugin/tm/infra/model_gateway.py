@@ -662,12 +662,7 @@ class ModelGateway:
         return None
 
     def _default_headers(self) -> Dict[str, str]:
-        user_id = ""
-        if self._user_id is not None:
-            try:
-                user_id = self._user_id() or ""
-            except Exception:  # noqa: BLE001
-                user_id = ""
+        user_id = (self._user_id() or "") if self._user_id is not None else ""
         return {"X-Gradus-User": user_id} if user_id else {}
 
     def _client(self, base: str, key: str, timeout: float) -> AsyncOpenAI:
