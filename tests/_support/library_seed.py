@@ -7,7 +7,6 @@ import hashlib
 import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
-from uuid import uuid4
 
 from deeptutor.knowledge.document_registry import register_library_document
 from deeptutor.services.rag.library_search_client import from_env
@@ -50,9 +49,9 @@ def seed_library(
         passages = []
         if records:
             for ordinal, row in enumerate(records):
-                passages.append(_passage(row, file_name, digest, ordinal))
+                passages.append(_passage(row, label, file_name, digest, ordinal))
         else:
-            passages.append(_passage({"text": text}, file_name, digest, 0))
+            passages.append(_passage({"text": text}, label, file_name, digest, 0))
         payloads.append(
             {
                 "schema_version": "lib.add_document.v1",
@@ -74,17 +73,22 @@ def seed_library(
 
 
 def _passage(
-    row: Mapping[str, Any], file_name: str, digest: str, ordinal: int
+    row: Mapping[str, Any], label: str, file_name: str, digest: str, ordinal: int
 ) -> dict[str, Any]:
     return {
-        "chunk_id": str(row.get("chunk_id") or uuid4()),
+        "chunk_id": str(
+            row.get("chunk_id")
+            or hashlib.sha256(f"{label}:{file_name}:{ordinal}".encode()).hexdigest()
+        ),
         "text": str(row.get("text") or ""),
         "page_index": int(row.get("page_index", ordinal)),
         "source_digest": str(row.get("source_digest") or digest),
         "file_name": file_name,
         "page": int(row.get("page", ordinal + 1)),
         "page_label": str(row.get("page_label") or ordinal + 1),
-        "locator_kind": str(row.get("locator_kind") or ("section" if row.get("section") else "page")),
+        "locator_kind": str(
+            row.get("locator_kind") or ("section" if row.get("section") else "page")
+        ),
         "block_ids": list(row.get("block_ids") or []),
         "page_source": row.get("page_source") or "synthetic",
         "alignment_score": row.get("alignment_score"),

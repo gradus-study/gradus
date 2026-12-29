@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sqlite3
-from uuid import uuid4
 
 import pytest
 
@@ -22,7 +21,7 @@ async def test_registered_document_id_is_used_by_real_service_across_path_move(
     library_search_service, tmp_path
 ) -> None:
     metadata = tmp_path / "metadata.json"
-    metadata.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    metadata.write_text(json.dumps({"library_search_label": "registry-library"}), encoding="utf-8")
     label, document_id = register_library_document(metadata, "old.md")
     client = LibrarySearchClient(library_search_service.url, library_search_service.token)
     await client.add_document(
@@ -104,7 +103,7 @@ async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
     metadata.write_bytes(original)
     client = LibrarySearchClient(library_search_service.url, library_search_service.token)
     old_document_key = "raw/old-import-name.pdf"
-    imported_id = str(uuid4())
+    imported_id = "imported-document"
     imported_chunk = "00000000-0000-4000-8000-000000000101"
     await client.add_document(
         {
@@ -232,8 +231,7 @@ async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
         }
     )
     resolved = {
-        document_registry(metadata)[row["document_key"]]["path"]
-        for row in response["results"]
+        document_registry(metadata)[row["document_key"]]["path"] for row in response["results"]
     }
     assert resolved == {"raw/old-import-name.pdf", "new-upload.pdf"}
     restore_registry(metadata)
