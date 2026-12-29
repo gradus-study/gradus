@@ -22,7 +22,6 @@ STORAGE_TABLES = (
     "library_passages",
     "library_vectors",
     "library_vector_parameters",
-    "library_vector_order",
 )
 MIGRATION_ID_MAP = "library_id_map"
 MIGRATION_ID_NAMESPACE = UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c")
@@ -55,7 +54,7 @@ def add_document(
     try:
         if len({str(row["chunk_id"]) for row in passages}) != len(passages):
             raise ValueError("Passage identifiers must be unique.")
-        row_ids = [registry.allocate_row_id() for _ in passages]
+        row_ids = registry.allocate_row_ids(len(passages))
         with store.transaction() as connection:
             internal_start = int(
                 connection.execute("SELECT coalesce(max(id), 0) + 1 FROM chunks").fetchone()[0]
@@ -195,11 +194,6 @@ def _delete_document_rows(
         for legacy_key in sorted(legacy_document_keys):
             connection.execute(f"DELETE FROM {table} WHERE document_key=?", (legacy_key,))
     connection.execute(
-        "DELETE FROM library_vector_order WHERE row_id IN "
-        "(SELECT row_id FROM library_passages WHERE document_key=?)",
-        (document_key,),
-    )
-    connection.execute(
         "DELETE FROM library_vectors WHERE chunk_id IN "
         "(SELECT chunk_id FROM library_passages WHERE document_key=?)",
         (document_key,),
@@ -309,6 +303,18 @@ def legacy_chunk_id(
     ).hexdigest()[:32]
 
 
+@contextmanager
+def _immediate_transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run one durable transaction and roll it back on every failure."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield connection
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
 @dataclass
 class LibraryStore:
     """Own one opaque library label and its SQLite connection."""
@@ -372,13 +378,8 @@ class LibraryStore:
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """Run one durable transaction and roll it back on every failure."""
-        self.connection.execute("BEGIN IMMEDIATE")
-        try:
-            yield self.connection
-            self.connection.commit()
-        except BaseException:
-            self.connection.rollback()
-            raise
+        with _immediate_transaction(self.connection) as connection:
+            yield connection
 
     def register_document(self, document_key: str, vector_enabled: bool) -> None:
         """Record the global document identity and its label-local vector policy."""
@@ -445,18 +446,6 @@ class LibraryStore:
                    ON CONFLICT(row_id) DO UPDATE SET chunk_id=excluded.chunk_id,
                        content_fingerprint=excluded.content_fingerprint, code=excluded.code""",
                 (row_id, chunk_id, expected_fingerprint, sqlite3.Binary(code)),
-            )
-            next_position = int(
-                connection.execute(
-                    """SELECT coalesce(max(coalesce(o.position, v.row_id)), -1) + 1
-                       FROM library_vectors AS v
-                       LEFT JOIN library_vector_order AS o ON o.row_id=v.row_id"""
-                ).fetchone()[0]
-            )
-            connection.execute(
-                """INSERT INTO library_vector_order(row_id, position) VALUES (?, ?)
-                   ON CONFLICT(row_id) DO UPDATE SET position=excluded.position""",
-                (row_id, next_position),
             )
 
     def clear_passage_pending(self, chunk_id: str, expected_fingerprint: str) -> None:
@@ -573,10 +562,6 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
             content_fingerprint TEXT NOT NULL,
             code BLOB NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS library_vector_order (
-            row_id INTEGER PRIMARY KEY,
-            position INTEGER NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS library_vector_parameters (
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
             dimensions INTEGER NOT NULL,
@@ -588,40 +573,50 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
         );
         """
     )
-    connection.execute(
-        """INSERT OR IGNORE INTO library_documents(document_key, vector_enabled)
-           SELECT DISTINCT c.document_key, 1 FROM chunks AS c
-           WHERE NOT EXISTS (
-               SELECT 1 FROM library_passages AS p WHERE p.internal_chunk_id=c.id
-           )"""
-    )
     rows = connection.execute(
         """SELECT id, document_key, locator_kind, page_index, section, content
            FROM chunks WHERE id NOT IN
            (SELECT internal_chunk_id FROM library_passages) ORDER BY id"""
     ).fetchall()
-    for internal_id, document_key, locator, page_index, section, content in rows:
-        chunk_id = legacy_chunk_id(
-            str(document_key),
-            str(locator),
-            page_index,
-            None if section is None else str(section),
-            str(content),
-        )
-        connection.execute(
-            """INSERT OR IGNORE INTO library_passages(
-                   chunk_id, internal_chunk_id, document_key, row_id, content_fingerprint,
-                   vector_pending
-               ) VALUES (?, ?, ?, ?, ?, 1)""",
-            (
-                chunk_id,
-                internal_id,
-                document_key,
-                allocate_row_id(root),
-                content_fingerprint(str(content)),
-            ),
-        )
-    connection.commit()
+    if rows:
+        row_ids = allocate_row_ids(root, len(rows))
+        with _immediate_transaction(connection):
+            connection.execute(
+                """INSERT OR IGNORE INTO library_documents(document_key, vector_enabled)
+                   SELECT DISTINCT c.document_key, 1 FROM chunks AS c
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM library_passages AS p WHERE p.internal_chunk_id=c.id
+                   )"""
+            )
+            connection.executemany(
+                """INSERT OR IGNORE INTO library_passages(
+                       chunk_id, internal_chunk_id, document_key, row_id, content_fingerprint,
+                       vector_pending
+                   ) VALUES (?, ?, ?, ?, ?, 1)""",
+                [
+                    (
+                        legacy_chunk_id(
+                            str(document_key),
+                            str(locator),
+                            page_index,
+                            None if section is None else str(section),
+                            str(content),
+                        ),
+                        internal_id,
+                        document_key,
+                        row_id,
+                        content_fingerprint(str(content)),
+                    )
+                    for (
+                        internal_id,
+                        document_key,
+                        locator,
+                        page_index,
+                        section,
+                        content,
+                    ), row_id in zip(rows, row_ids, strict=True)
+                ],
+            )
 
 
 class LibraryRegistry:
@@ -695,13 +690,21 @@ class LibraryRegistry:
             | set(self._locations)
         )
 
+    def allocate_row_ids(self, count: int) -> list[int]:
+        """Allocate contiguous durable ids unique across all stores in this service."""
+        return allocate_row_ids(self.root, count)
+
     def allocate_row_id(self) -> int:
         """Allocate a durable id unique across all stores in this service."""
-        return allocate_row_id(self.root)
+        return self.allocate_row_ids(1)[0]
 
 
-def allocate_row_id(root: Path) -> int:
-    """Return a durable positive FAISS id from the service-wide sequence."""
+def allocate_row_ids(root: Path, count: int) -> list[int]:
+    """Allocate contiguous positive FAISS ids in one durable transaction."""
+    if count < 0:
+        raise ValueError("Row id count must be non-negative.")
+    if count == 0:
+        return []
     path = Path(root).resolve() / "service-row-ids.sqlite3"
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=30, isolation_level=None)
@@ -711,10 +714,25 @@ def allocate_row_id(root: Path) -> int:
         connection.execute(
             "CREATE TABLE IF NOT EXISTS row_ids (row_id INTEGER PRIMARY KEY AUTOINCREMENT)"
         )
-        cursor = connection.execute("INSERT INTO row_ids DEFAULT VALUES")
-        return int(cursor.lastrowid)
+        with _immediate_transaction(connection):
+            current = int(
+                connection.execute(
+                    "SELECT max("
+                    "coalesce((SELECT max(row_id) FROM row_ids), 0), "
+                    "coalesce((SELECT seq FROM sqlite_sequence WHERE name='row_ids'), 0)"
+                    ")"
+                ).fetchone()[0]
+            )
+            end = current + count
+            connection.execute("INSERT INTO row_ids(row_id) VALUES (?)", (end,))
+        return list(range(current + 1, end + 1))
     finally:
         connection.close()
+
+
+def allocate_row_id(root: Path) -> int:
+    """Return a durable positive FAISS id from the service-wide sequence."""
+    return allocate_row_ids(root, 1)[0]
 
 
 def deterministic_import_id(label: str, entity_kind: str, old_id: str) -> str:
@@ -1027,13 +1045,6 @@ def _move_document(
             incompatible_parameters = (
                 params is not None and target_had_vectors and target_params != params
             )
-            target_order_end = int(
-                connection.execute(
-                    f"SELECT coalesce(max(coalesce(o.position, v.row_id)), 0) "
-                    f"FROM {alias}.library_vectors AS v "
-                    f"LEFT JOIN {alias}.library_vector_order AS o ON o.row_id=v.row_id"
-                ).fetchone()[0]
-            )
             for row in passage_rows:
                 old_id = int(row[1])
                 new_id = old_to_new[old_id]
@@ -1064,17 +1075,6 @@ def _move_document(
                             (row_id, chunk_id, content_fingerprint, code) VALUES (?, ?, ?, ?)""",
                         tuple(vector),
                     )
-            if not incompatible_parameters:
-                connection.execute(
-                    f"INSERT INTO {alias}.library_vector_order(row_id, position) "
-                    "SELECT v.row_id, ? + row_number() OVER "
-                    "(ORDER BY coalesce(o.position, v.row_id), v.row_id) "
-                    "FROM main.library_vectors AS v "
-                    "LEFT JOIN main.library_vector_order AS o ON o.row_id=v.row_id "
-                    "JOIN main.library_passages AS p ON p.row_id=v.row_id "
-                    "WHERE p.document_key=?",
-                    (target_order_end, document_key),
-                )
             if params is not None and not incompatible_parameters:
                 if target_params is None or not target_had_vectors:
                     connection.execute(
@@ -1105,11 +1105,6 @@ def _move_document(
                         connection.execute(
                             f"DELETE FROM main.{table} WHERE document_key=?", (legacy_key,)
                         )
-            connection.execute(
-                """DELETE FROM main.library_vector_order WHERE row_id IN
-                   (SELECT row_id FROM main.library_passages WHERE document_key=?)""",
-                (document_key,),
-            )
             connection.execute(
                 """DELETE FROM main.library_vectors
                    WHERE chunk_id IN (SELECT chunk_id FROM main.library_passages WHERE document_key=?)""",
