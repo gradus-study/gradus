@@ -807,56 +807,6 @@ class PathRepository:
         )
         return progress
 
-    def strip_legacy_point_fields(self, path_id: str) -> None:
-        progress = self.load(path_id, project=False)
-        now, revision = time.time(), progress.version + 1
-        self.focus_save_update_paths(
-            (
-                self._progress_payload(progress, revision, now),
-                revision,
-                now,
-                path_id,
-                progress.version,
-            )
-        )
-
-    def point_migration_paths(self, user_id: str) -> dict[str, Any]:
-        paths = {}
-        for row in self._connection.execute(
-            "SELECT p.*,c.course_id FROM mastery_paths p JOIN tm_courses c ON c.path_id=p.path_id "
-            "WHERE c.user_id=?",
-            (user_id,),
-        ):
-            state = json.loads(row["state_json"])
-            paths[row["path_id"]] = {
-                "course_id": row["course_id"],
-                "revision": row["revision"],
-                "state_json": row["state_json"],
-                "kp_ids": [
-                    p["id"] for m in state.get("modules", []) for p in m.get("knowledge_points", [])
-                ],
-            }
-        return paths
-
-    def point_migration_users(self) -> list[str]:
-        return [
-            row[0]
-            for row in self._connection.execute(
-                "SELECT DISTINCT c.user_id FROM tm_courses c JOIN mastery_paths p "
-                "ON p.path_id=c.path_id WHERE c.user_id<>'' ORDER BY c.user_id"
-            )
-        ]
-
-    def unowned_point_migration_paths(self) -> list[dict[str, Any]]:
-        return [
-            dict(row)
-            for row in self._connection.execute(
-                "SELECT p.path_id,c.course_id FROM mastery_paths p "
-                "LEFT JOIN tm_courses c ON c.path_id=p.path_id WHERE COALESCE(c.user_id,'')='' "
-                "ORDER BY p.path_id"
-            )
-        ]
-
     def list_learning_evidence(
         self, book_id: str, knowledge_point_id: str | None = None, *, limit: int | None = None
     ) -> list[LearningEvidence]:

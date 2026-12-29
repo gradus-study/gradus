@@ -632,7 +632,7 @@ class TmMasteryCapability(TurnCapability):
         A ``replan_required`` path sends no snapshot, and neither does a path that cannot be read or whose
         snapshot fails the v3 shape: all three answer with the notice rather than teaching without a view.
         Any other answer of ``build_strict`` is attached as it is: a ready view, or the v3 ``unavailable``
-        envelope (a path with no nodes, or a learner whose point records are not migrated yet), which the
+        envelope (a path with no nodes), which the
         tutor reads as "no academic facts this turn" instead of teaching as if nothing were known.
         """
         path_id = MasterySnapshotBuilder.path_id_for(metadata)
