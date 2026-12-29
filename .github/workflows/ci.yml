@@ -187,7 +187,6 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       tutor: ${{ steps.filter.outputs.tutor }}
       library_service: ${{ steps.filter.outputs.library_service }}
-      chat_engine: ${{ steps.filter.outputs.chat_engine }}
       browser: ${{ steps.filter.outputs.browser }}
       runtime_integration: ${{ steps.filter.outputs.runtime_integration }}
     steps:
@@ -218,7 +217,7 @@ jobs:
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'library_service=^(library_search_service/|requirements/library-search-service(-dev)?\.txt$|tests/library_search_service/|tests/checks/test_library_service_boundaries\.py$|scripts/checks/library_(service_boundary|sqlite_boundary)\.py$)@@(\.md$)'
           'runtime_integration=^(deeptutor/|tests/(_support/|(.*/)?conftest\.py$|casdoor_fake\.py$|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
-          'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
+          'browser=^(web/|contracts/|deeptutor/|tutor/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   # backend covers scripts/; tutor covers the tutor service, which the backend filter leaves out.
   lint:
@@ -656,11 +655,12 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
           HTTPS_PROXY: http://127.0.0.1:9
           NO_PROXY: localhost,127.0.0.1,testserver
-        run: >-
-          python -m pytest -q -rs -p no:cacheprovider
-          -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed
-          -p pytest_cov --cov=deeptutor --cov-report= --cov-append --junitxml="$RUNNER_TEMP/runtime-redis.xml"
-          -m redis_integration tests/runtime/coordination
+        run: |
+          echo "Pytest random seed: $PYTEST_RANDOM_SEED (Redis and bridge workers: 0)" >> "$GITHUB_STEP_SUMMARY"
+          python -m pytest -q -rs -p no:cacheprovider \
+            -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed \
+            -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-redis.xml" \
+            -m redis_integration tests/runtime/coordination
       - name: Search bridge tests
         if: ${{ !cancelled() }}
         env:

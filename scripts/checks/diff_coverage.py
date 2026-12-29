@@ -97,16 +97,12 @@ def source_block(path: str) -> str | None:
         if relative.startswith(("contracts/generated/", "contracts/schema/")):
             return None
         return "web"
-    if path.startswith("packages/chat-engine/src/") and path.endswith(
-        (".js", ".mjs", ".ts", ".tsx")
-    ):
-        return "chat-engine"
     return None
 
 
 def changed_sources(diff: str) -> tuple[dict[str, dict[str, set[int]]], list[tuple[str, int, str]]]:
     by_block: dict[str, dict[str, set[int]]] = {
-        name: {} for name in ("backend", "tutor", "web", "chat-engine")
+        name: {} for name in ("backend", "tutor", "web")
     }
     markers: list[tuple[str, int, str]] = []
     for path, lines in added_lines(diff).items():
@@ -151,8 +147,6 @@ def normalize_path(path: str, block: str, root: Path = ROOT) -> str:
         return f"tutor/{path}"
     if block == "web" and not path.startswith("web/"):
         return f"web/{path}"
-    if block == "chat-engine" and not path.startswith("packages/chat-engine/"):
-        return f"packages/chat-engine/{path}"
     return path
 
 
@@ -571,15 +565,13 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
         for block, files in changes.items()
     }
     problems = marker_problems(markers)
-    for block in ("web", "chat-engine"):
-        if not changes[block]:
-            continue
+    if changes["web"]:
         try:
-            comment_lines = comment_only_lines(report_dir, block, changes[block], root)
-            for path, lines in changes[block].items():
+            comment_lines = comment_only_lines(report_dir, "web", changes["web"], root)
+            for path, lines in changes["web"].items():
                 lines.difference_update(comment_lines[path])
         except (OSError, ValueError, json.JSONDecodeError) as error:
-            problems.append(f"{block}：TypeScript 注释行扫描结果无法读取：{error}")
+            problems.append(f"web：TypeScript 注释行扫描结果无法读取：{error}")
 
     python_files: dict[str, FileCoverage] = {}
     if any(changes[name] for name in ("backend", "tutor")):
@@ -603,19 +595,6 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
         "tutor": python_files,
         "web": {},
     }
-    for block, pattern in (("chat-engine", "chat-engine.lcov"),):
-        paths = sorted(report_dir.glob(pattern))
-        if changes[block] and not paths:
-            problems.append(f"{block}：缺少 LCOV 覆盖报告。")
-        if paths:
-            try:
-                reports[block] = lcov_report_files(paths, block, root)
-            except (OSError, ValueError) as error:
-                reports[block] = {}
-                problems.append(f"{block}：LCOV 覆盖报告无法读取：{error}")
-        else:
-            reports[block] = {}
-
     web_json_paths = sorted(report_dir.glob("web.*.json"))
     web_node_paths = sorted(report_dir.glob("web-node*.lcov"))
     if changes["web"] and not web_json_paths:
@@ -674,7 +653,7 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
         f"最低要求：{THRESHOLD}%。未覆盖的改动行：",
     ]
     passed = not problems
-    for block in ("backend", "tutor", "web", "chat-engine"):
+    for block in ("backend", "tutor", "web"):
         changed = changes[block]
         if not changed:
             lines.append(f"- `{block}`：没有新增或改动的产品源代码，跳过。")

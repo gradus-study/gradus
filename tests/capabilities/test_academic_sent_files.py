@@ -501,8 +501,7 @@ def test_a_stopped_turn_is_stored_in_the_same_way(world):
     assert turn is not None and "base64" not in json.dumps(turn)
 
 
-def test_an_engine_that_sends_the_list_as_text_gets_the_pictures_with_the_message(world):
-    """The native engine takes the runtime sections as strings (agents/loop/native_seed.py)."""
+def test_without_a_list_message_the_pictures_go_with_the_last_message(world):
     world.turn("s", "t", [("p", "timetable.jpg", PHOTO, photo())])
 
     async def act():

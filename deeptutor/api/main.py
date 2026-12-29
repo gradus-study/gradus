@@ -49,9 +49,17 @@ RETIRED_CHAT_ENGINE_VARIABLE = "DEEPTUTOR_CHAT_ENGINE"
 
 
 def _reject_retired_chat_engine_setting() -> None:
-    if RETIRED_CHAT_ENGINE_VARIABLE in os.environ:
+    """Refuse to start when the environment still asks for the deleted chat engine.
+
+    Only the Python loop exists now, so ``python`` (the old default) is harmless.
+    Any other value used to pick an engine that is gone; starting anyway would
+    silently ignore what the operator asked for.
+    """
+    value = os.environ.get(RETIRED_CHAT_ENGINE_VARIABLE)
+    if value is not None and value.strip().lower() != "python":
         raise RuntimeError(
-            f"{RETIRED_CHAT_ENGINE_VARIABLE} is retired; remove it from the environment."
+            f"{RETIRED_CHAT_ENGINE_VARIABLE}={value!r} is retired: only the Python chat loop "
+            "remains. Remove the variable from the environment."
         )
 
 

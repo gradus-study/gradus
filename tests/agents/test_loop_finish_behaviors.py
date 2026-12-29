@@ -126,7 +126,6 @@ async def test_unsaved_profile_retries_once_and_keeps_each_visible_answer_once()
     assert result["response"] == visible
     assert result["rounds"] == 2
     assert result["completed"] is True
-    assert result["scheduler"] == "python"
     assert context.extension("mastery")["profile_receipt"] == {"status": "not_saved"}
     # Asked to go on, the model sees what it has already told the student.
     first_request, second_request = model.requests

@@ -1,8 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Reference scheduler for installs without Node; effects live in loop_host.
-
-The existing behavior suite exercises both backends against the same adapters.
-"""
+"""The chat loop's round scheduler; effects live in loop_host."""
 
 from __future__ import annotations
 

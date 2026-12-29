@@ -773,7 +773,7 @@ async def _append_draft_notice(
 ) -> None:
     """Keep a draft event as a durable, quiet line in the planning conversation.
 
-    It is stored as a ``system`` row the transcript shows but neither engine replays to the model
+    It is stored as a ``system`` row the transcript shows but the loop never replays to the model
     nor folds into the rolling summary (``expand_message_context`` drops these notices); the draft
     itself reaches the tutor through ``mastery_status``. The text is sanitised exactly like the
     version row. Best effort: the outline or the abandon has already been saved.

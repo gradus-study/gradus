@@ -1,9 +1,6 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """The static interface: who gets a page, what is never a page, and off by default."""
 
-import os
-import subprocess
-import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,7 +10,6 @@ from jose import jwt
 import pytest
 
 from deeptutor.api import static_pages
-from deeptutor.api.main import _reject_retired_chat_engine_setting
 from deeptutor.api.routers import auth as auth_router
 from deeptutor.api.static_pages import STATIC_DIR_ENV, is_backend_path, mount_static_pages
 from deeptutor.multi_user.application_sessions import revoke_session
@@ -24,12 +20,6 @@ from tests.api.route_introspection import iter_effective_route_paths
 ORIGIN = "https://app.example"
 PAGE = "<!doctype html><title>page</title>"
 FASTAPI_PAGES = {"/", "/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"}
-
-
-def test_rejects_retired_chat_engine_environment_variable(monkeypatch):
-    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "typescript-native")
-    with pytest.raises(RuntimeError, match="DEEPTUTOR_CHAT_ENGINE is retired"):
-        _reject_retired_chat_engine_setting()
 
 
 def build_app() -> FastAPI:

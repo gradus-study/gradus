@@ -212,8 +212,8 @@ class SourceRow(BaseModel):
     ``[i]`` in the call's ``1..k`` range is rewritten in the model-visible text
     to the row's ``n``; a row whose marker was truncated or absent still keeps
     its event row number. Structured/JSON results,
-    tools outside the marker allow-list, research, Guided Learning
-    and the TypeScript-native engine emit rows without it.
+    tools outside the marker allow-list, research and Guided Learning
+    emit rows without it.
     """
 
     model_config = ConfigDict(extra="allow")
