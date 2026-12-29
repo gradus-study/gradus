@@ -739,7 +739,7 @@
     },
     "SourceRow": {
       "additionalProperties": true,
-      "description": "One row in a ``sources`` event.\n\nRetrieval rows carry pipeline-specific fields, so the shape stays open;\na chat turn may also carry ``n``, the turn-global citation number assigned\nwhen the turn collects its results in prepared/source order. Every explicit\n``[i]`` in the call's ``1..k`` range is rewritten in the model-visible text\nto the row's ``n``; a row whose marker was truncated or absent still keeps\nits event row number. Structured/JSON results,\ntools outside the marker allow-list, research, Guided Learning\nand the TypeScript-native engine emit rows without it.",
+      "description": "One row in a ``sources`` event.\n\nRetrieval rows carry pipeline-specific fields, so the shape stays open;\na chat turn may also carry ``n``, the turn-global citation number assigned\nwhen the turn collects its results in prepared/source order. Every explicit\n``[i]`` in the call's ``1..k`` range is rewritten in the model-visible text\nto the row's ``n``; a row whose marker was truncated or absent still keeps\nits event row number. Structured/JSON results,\ntools outside the marker allow-list, research and Guided Learning\nemit rows without it.",
       "properties": {
         "n": {
           "anyOf": [
