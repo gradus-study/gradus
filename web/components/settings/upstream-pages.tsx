@@ -19,7 +19,6 @@ const loading = () => (
 
 const Usage = dynamic(() => import("@/features/settings/sections/UsageSettingsSection"), { loading });
 const DataMigration = dynamic(() => import("@/features/settings/sections/DataMigrationSettingsSection"), { loading });
-const DocumentParsing = dynamic(() => import("@/features/settings/sections/DocumentParsingSettingsSection"), { loading });
 const Status = dynamic(() => import("./SettingsRuntimePage"), { loading });
 const Network = dynamic(() => import("@/features/settings/sections/NetworkSettingsSection"), { loading });
 const Workspace = dynamic(() => import("@/features/settings/sections/WorkspaceSettingsSection"), { loading });
@@ -41,7 +40,6 @@ const Agent = dynamic(
 
 export const UPSTREAM_PAGES: Record<string, React.ComponentType> = {
   "data-migration": DataMigration,
-  "document-parsing": DocumentParsing,
   voice: Voice,
   status: Status,
   usage: Usage,

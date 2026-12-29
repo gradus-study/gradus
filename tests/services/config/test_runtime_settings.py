@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 
@@ -296,11 +294,7 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert (settings_dir / "system.json").exists()
     assert (settings_dir / "auth.json").exists()
     assert (settings_dir / "integrations.json").exists()
-    assert (settings_dir / "document_parsing.json").exists()
     assert (settings_dir / "model_catalog.json").exists()
-    _parsing_file = _read_json(settings_dir / "document_parsing.json")
-    assert _parsing_file["version"] == 2
-    assert _parsing_file["engines"] == {"text_only": {}}
     assert _read_json(settings_dir / "system.json")["backend_port"] == 8001
     assert "enabled" not in _read_json(settings_dir / "auth.json")
     assert (
@@ -309,144 +303,32 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert set(_read_json(settings_dir / "model_catalog.json")["services"]) == set(SERVICE_NAMES)
 
 
-RETIRED_ENGINES = [
-    "mineru",
-    "ovisocr",
-    "paddlevl",
-    "docling",
-    "liteparse",
-    "markitdown",
-    "tika",
-    "pymupdf4llm",
-]
-
-
-@pytest.mark.parametrize(
-    "engine",
-    RETIRED_ENGINES,
-)
-def test_retired_document_parsing_engine_maps_to_default_with_warning(
-    tmp_path: Path, engine: str
+@pytest.mark.parametrize("legacy_name", ["document_parsing.json", "mineru.json"])
+def test_startup_rejects_unmigrated_document_parsing_settings(
+    monkeypatch, tmp_path: Path, explicit_account, legacy_name: str
 ) -> None:
-    from deeptutor.services.config.runtime_settings import DEFAULT_DOCUMENT_PARSING_SETTINGS
+    _clear_runtime_env(monkeypatch)
+    settings_dir = tmp_path / "data" / "user" / "settings"
+    settings_dir.mkdir(parents=True)
+    (settings_dir / legacy_name).write_text("{}", encoding="utf-8")
 
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    service.path_for("document_parsing").parent.mkdir(parents=True, exist_ok=True)
-    service.path_for("document_parsing").write_text(
-        json.dumps(
-            {
-                "version": 2,
-                "engine": engine,
-                "engines": {
-                    "pymupdf4llm": {
-                        "write_images": True,
-                        "image_format": "webp",
-                        "image_dpi": 300,
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    from deeptutor.services.config import model_catalog as model_catalog_module
+    from deeptutor.services.config import runtime_settings as runtime_settings_module
 
-    loaded = service.load_document_parsing(include_process_overrides=False)
+    runtime_settings_module.RuntimeSettingsService._instances.clear()
+    model_catalog_module.ModelCatalogService._instances.clear()
+    monkeypatch.setattr(runtime_settings_module, "_global_settings_dir", lambda: settings_dir)
 
-    assert loaded["engine"] == DEFAULT_DOCUMENT_PARSING_SETTINGS["engine"] == "text_only"
-    assert loaded["engines"] == {"text_only": {}}
+    with pytest.raises(RuntimeError) as exc_info:
+        ensure_runtime_settings_files()
 
-
-def test_each_retired_engine_warns_once_per_process(tmp_path: Path) -> None:
-    code = """
-import json, logging, sys
-from pathlib import Path
-from deeptutor.services.config.runtime_settings import RuntimeSettingsService
-
-warnings = []
-
-
-class Capture(logging.Handler):
-    def emit(self, record):
-        if record.levelno >= logging.WARNING:
-            warnings.append(record.getMessage())
-
-
-logging.getLogger("deeptutor.services.config.runtime_settings").addHandler(Capture())
-service = RuntimeSettingsService(Path(sys.argv[1]), process_env={})
-path = service.path_for("document_parsing")
-path.parent.mkdir(parents=True, exist_ok=True)
-seen = {}
-for engine in json.loads(sys.argv[2]):
-    warnings.clear()
-    for _ in range(2):
-        # Loading may write the replacement back, so the old choice is stored again.
-        path.write_text(json.dumps({"version": 2, "engine": engine, "engines": {}}))
-        service.load_document_parsing(include_process_overrides=False)
-    seen[engine] = list(warnings)
-print(json.dumps(seen))
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", code, str(tmp_path / "settings"), json.dumps(RETIRED_ENGINES)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    seen = json.loads(result.stdout.splitlines()[-1])
-    assert list(seen) == RETIRED_ENGINES
-    for engine, warnings in seen.items():
-        assert len(warnings) == 1, engine
-        assert "is unavailable" in warnings[0]
-
-
-def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
-    """A pre-existing v2 ``mineru.json`` is renamed to ``document_parsing.json``
-    on first load, preserving its contents."""
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    existing = service.save_document_parsing({"engine": "text_only"})
-    # save_document_parsing already writes the new filename; simulate an old
-    # install by moving it back to the legacy name.
-    service.path_for("document_parsing").rename(service.path_for("mineru"))
-    assert service.path_for("mineru").exists()
-    assert not service.path_for("document_parsing").exists()
-
-    full = service.load_document_parsing(include_process_overrides=False)
-    assert full["engine"] == "text_only"
-    assert full["engines"] == existing["engines"]
-    # File was renamed in place, not duplicated.
-    assert service.path_for("document_parsing").exists()
-    assert not service.path_for("mineru").exists()
-
-
-@pytest.mark.parametrize(
-    "selection",
-    [None, {"profile_id": "pictures", "model_id": "vision"}, {"profile_id": "old"}, "old"],
-)
-def test_document_parsing_load_ignores_retired_model_selection(tmp_path: Path, selection) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    saved = service.save_document_parsing({"engine": "text_only"})
-    path = service.path_for("document_parsing")
-    path.write_text(json.dumps({**saved, "image_description_model": selection}), encoding="utf-8")
-
-    assert service.load_document_parsing(include_process_overrides=False) == saved
-    assert json.loads(path.read_text(encoding="utf-8")) == saved
-    assert service.load_document_parsing(include_process_overrides=False) == saved
-
-
-def test_document_parsing_load_drops_retired_image_caption_setting(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    saved = service.save_document_parsing({"engine": "text_only"})
-    path = service.path_for("document_parsing")
-    path.write_text(json.dumps({**saved, "image_caption": True}), encoding="utf-8")
-
-    assert service.load_document_parsing(include_process_overrides=False) == saved
-    assert json.loads(path.read_text(encoding="utf-8")) == saved
-
-
-def test_document_parsing_fresh_default_engine_is_text_only(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    full = service.load_document_parsing(include_process_overrides=False)
-    assert full["engine"] == "text_only"
-    assert full["engines"]["text_only"] == {}
+    message = str(exc_info.value)
+    assert legacy_name in message
+    assert (
+        "python -m scripts.migrate.settings_catalog_and_tools "
+        f"--data-root {tmp_path / 'data'} --apply"
+    ) in message
+    assert not (settings_dir / "system.json").exists()
 
 
 def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:

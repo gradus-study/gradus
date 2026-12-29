@@ -276,10 +276,6 @@ describe("the user settings rail", () => {
       unknown: true,
     });
     // Admin configuration is closed to students.
-    expect(resolveSettingsRoute("document-parsing", studentAccess)).toEqual({
-      tab: "general",
-      adminOnly: true,
-    });
     expect(resolveSettingsRoute("tools", studentAccess)).toEqual({
       tab: "general",
       adminOnly: true,
@@ -297,10 +293,6 @@ describe("the user settings rail", () => {
     expect(resolveSettingsRoute("llm", adminAccess)).toEqual({
       tab: "general",
       externalRedirectTo: "/admin/llm",
-    });
-    expect(resolveSettingsRoute("document-parsing", adminAccess)).toEqual({
-      tab: "general",
-      externalRedirectTo: "/admin/document-parsing",
     });
     expect(resolveSettingsRoute("memory", adminAccess)).toEqual({
       tab: "general",

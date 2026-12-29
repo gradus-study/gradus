@@ -9,7 +9,6 @@ import {
   Brain,
   Clapperboard,
   Database,
-  FileScan,
   FolderOpen,
   Image as ImageIcon,
   KeyRound,
@@ -61,7 +60,6 @@ export const ADMIN_PAGE_GROUPS: AdminPageGroup[] = [
       { key: "embedding", label: { en: "Embedding models", zh: "嵌入模型" }, icon: Database },
       { key: "search", label: { en: "Search", zh: "搜索" }, icon: Search },
       { key: "voice", label: { en: "Voice", zh: "语音" }, icon: AudioLines },
-      { key: "document-parsing", label: { en: "Document Parsing", zh: "文档解析" }, icon: FileScan },
     ],
   },
   {
@@ -124,16 +122,11 @@ export interface AdminRoute {
 
 /**
  * Resolve an `/admin/<section>` path to a panel page. Aliases fold the way
- * the settings navigation does (tts/stt → voice, models → llm, …); the
- * document-parsing engine page keeps its own key instead of folding into
- * the Library alias.
+ * the settings navigation does (tts/stt → voice, models → llm, …).
  */
 export function resolveAdminRoute(section: string): AdminRoute {
   const rawKey = (section || "").trim();
   if (!rawKey) return { key: ADMIN_DEFAULT_KEY };
-  if (rawKey === "document-parsing" || rawKey === "knowledge") {
-    return { key: "document-parsing" };
-  }
   const key = resolveSettingsKey(rawKey);
   if (ADMIN_PAGE_KEYS.has(key) || key.startsWith("agent-")) return { key };
   return { key: ADMIN_DEFAULT_KEY, unknown: true };
