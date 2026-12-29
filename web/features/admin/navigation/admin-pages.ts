@@ -49,7 +49,6 @@ export const ADMIN_PAGE_GROUPS: AdminPageGroup[] = [
     label: { en: "Users & content", zh: "用户与内容" },
     entries: [
       { key: "users", label: { en: "Settings tab users", zh: "用户" }, icon: Users },
-      { key: "question-sources", label: { en: "Question sources", zh: "题库来源" }, icon: Library },
     ],
   },
   {

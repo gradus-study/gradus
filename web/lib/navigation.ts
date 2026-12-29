@@ -26,7 +26,6 @@ export function categoryForPath(pathname: string): NavigationCategory {
 export function isLearningSession(session: SessionSummary): boolean {
   return categoryForPath(sessionRoute(session).split('?')[0]) === 'learning'
 }
-/** Query identities matter: practice items share a page but not a record. */
 export function isNavigationTargetActive(
   href: string,
   pathname: string,

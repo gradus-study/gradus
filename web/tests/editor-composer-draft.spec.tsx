@@ -43,7 +43,6 @@ function renderComposer(sessionId?: string, onSend = vi.fn()) {
         myAgents: 0,
 
 
-        questionBank: 0,
         persona: 0,
       }}
       knowledgeAvailable={false}
@@ -51,7 +50,6 @@ function renderComposer(sessionId?: string, onSend = vi.fn()) {
       onSelectAttach={vi.fn()}
 
       onSelectHistoryPicker={vi.fn()}
-      onSelectQuestionBankPicker={vi.fn()}
       onSelectPersonaPicker={vi.fn()}
       draftSessionId={sessionId}
     />,
@@ -100,7 +98,6 @@ it("replaces the document when switching conversations", async () => {
         myAgents: 0,
 
 
-        questionBank: 0,
         persona: 0,
       }}
       knowledgeAvailable={false}
@@ -108,7 +105,6 @@ it("replaces the document when switching conversations", async () => {
       onSelectAttach={vi.fn()}
 
       onSelectHistoryPicker={vi.fn()}
-      onSelectQuestionBankPicker={vi.fn()}
       onSelectPersonaPicker={vi.fn()}
       draftSessionId="session-b"
     />,

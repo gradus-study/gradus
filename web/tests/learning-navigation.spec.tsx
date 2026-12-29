@@ -10,11 +10,6 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/learning', useSearchPar
 
 initI18n('en')
 
-const PRACTICE_ITEMS = [
-  { id: 1, question: 'Older material, recently studied', created_at: 100, updated_at: 900, content_workspace_id: 'physics' },
-  { id: 2, question: 'Newly created material', created_at: 800, updated_at: 800, content_workspace_id: '' },
-]
-
 const mastery = { topics: [] as unknown[] }
 
 beforeEach(() => {
@@ -24,7 +19,7 @@ beforeEach(() => {
   stubFetch((req) => {
     if (req.pathname === '/api/dashboard/learning-index' && req.method === 'GET') {
       return jsonResponse({
-        sources: { mastery: mastery.topics, practice: PRACTICE_ITEMS },
+        sources: { mastery: mastery.topics },
         failed: [],
       })
     }
@@ -45,33 +40,6 @@ it('leads with a new learning conversation row that opens the chat page in learn
   expect(links[1]).toHaveAttribute('href', '/learning/new')
 })
 
-it('sorts by creation independently of activity and retains the preference', async () => {
-  const view = render(<LearningNavigation />)
-  await screen.findByText(/Older material/)
-  const records = () => within(screen.getByRole('region', { name: 'Your learning' })).getAllByRole('link')
-  expect(records()[0]).toHaveTextContent('Older material')
-  fireEvent.click(screen.getByRole('button', { name: 'Sort by' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Created time' }))
-  expect(records()[0]).toHaveTextContent('Newly created material')
-  expect(records()[1]).toHaveAttribute('href', '/learning/practice?question=1&dt_workspace=physics')
-  view.unmount()
-  render(<LearningNavigation />)
-  await screen.findByText(/Newly created material/)
-  expect(records()[0]).toHaveTextContent('Newly created material')
-})
-
-it('searches records without discarding the rest of the library', async () => {
-  render(<LearningNavigation />)
-  await screen.findByText(/Older material/)
-  fireEvent.click(screen.getByRole('button', { name: 'Search your learning' }))
-  const input = screen.getByRole('searchbox', { name: 'Search your learning' })
-  fireEvent.change(input, { target: { value: 'recently' } })
-  const list = within(screen.getByRole('region', { name: 'Your learning' }))
-  expect(list.getAllByRole('link')).toHaveLength(1)
-  expect(list.getByRole('link')).toHaveTextContent('Older material')
-  fireEvent.keyDown(input, { key: 'Escape' })
-  expect(list.getAllByRole('link')).toHaveLength(2)
-})
 
 it('files a conversation under the record it was held in', async () => {
   mastery.topics = [{

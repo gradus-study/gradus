@@ -109,7 +109,7 @@ beforeEach(() => {
       return jsonResponse({ capabilities: [] })
     }
     if (request.pathname === '/api/dashboard/learning-index') {
-      return jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+      return jsonResponse({ sources: { mastery: [] }, failed: [] })
     }
     if (request.pathname === '/api/kb-catalog/books') {
       catalogRequests.push(request)

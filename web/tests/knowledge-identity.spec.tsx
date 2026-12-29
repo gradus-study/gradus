@@ -227,7 +227,6 @@ describe("composer knowledge submenu", () => {
       <PlusMenu
         onAttach={vi.fn()}
         onHistory={vi.fn()}
-        onQuestionBank={vi.fn()}
         knowledge={{
           bases: LIBS.map((library) => ({
             id: library.id,

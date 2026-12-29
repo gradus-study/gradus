@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   ResourceReuseControl,
@@ -11,7 +12,7 @@ import { useTranslation } from "react-i18next";
 
 /**
  * Shared header for the fullscreen context pickers (History, Books, Memory,
- * My Agents, Persona, Question Bank). Every picker used to hand-roll the same
+ * My Agents, and Persona). Every picker used to hand-roll the same
  * three-line header: an all-caps, wide-tracked "eyebrow" kind label, a title,
  * and a subtitle.
  *

@@ -87,7 +87,6 @@ interface ComposerInputProps {
   onSelectAgentsPicker?: () => void;
   /** Hide the My Agents entry (e.g. the quiz follow-up surface). */
   agentsAvailable?: boolean;
-  onSelectQuestionBankPicker: () => void;
   onSelectPersonaPicker: () => void;
   /**
    * Opens the session persona selector from `/persona`. Surfaces without
@@ -251,7 +250,6 @@ export const ComposerInput = memo(
       onSelectHistoryPicker,
       onSelectAgentsPicker,
       agentsAvailable = true,
-      onSelectQuestionBankPicker,
       onSelectPersonaPicker,
       onOpenPersonaSelector,
       placeholder,
@@ -858,7 +856,6 @@ export const ComposerInput = memo(
           | "knowledge"
           | "chat_history"
           | "my_agents"
-          | "question_bank"
           | "persona",
       ) => {
         clearTrailingMention();
@@ -867,7 +864,6 @@ export const ComposerInput = memo(
         else if (key === "knowledge") onSelectKnowledge?.();
         else if (key === "chat_history") onSelectHistoryPicker();
         else if (key === "my_agents") onSelectAgentsPicker?.();
-        else if (key === "question_bank") onSelectQuestionBankPicker();
         else if (key === "persona") onSelectPersonaPicker();
       },
       [
@@ -876,7 +872,6 @@ export const ComposerInput = memo(
         onSelectKnowledge,
         onSelectHistoryPicker,
         onSelectAgentsPicker,
-        onSelectQuestionBankPicker,
         onSelectPersonaPicker,
       ],
     );

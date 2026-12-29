@@ -20,7 +20,6 @@ const topic = (status: 'active' | 'archived', due: boolean) =>
   }) as MasteryTopic
 const sources: LearningSources = {
   mastery: [topic('active', true), topic('archived', true)],
-  practice: [],
 }
 
 test('recent learning orders activity by epoch seconds and keeps six', () => {
@@ -47,11 +46,11 @@ test('surface stats count each kind and name the piece of it touched last', () =
   const stats = learningSurfaceStats(sources)
   assert.deepEqual(
     Object.fromEntries(Object.entries(stats).map(([kind, stat]) => [kind, stat.count])),
-    { mastery: 1, practice: 0 }
+    { mastery: 1 }
   )
   // Archived paths are not work in progress, so they are neither counted nor shown.
   assert.equal(stats.mastery.latest?.href, '/learning/mastery/active?dt_workspace=')
-  const empty = learningSurfaceStats({ mastery: [], practice: [] })
-  assert.equal(empty.practice.count, 0)
-  assert.equal(empty.practice.latest, undefined)
+  const empty = learningSurfaceStats({ mastery: [] })
+  assert.equal(empty.mastery.count, 0)
+  assert.equal(empty.mastery.latest, undefined)
 })

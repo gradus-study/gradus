@@ -62,14 +62,14 @@ initI18n('en')
 const named = (label: string) => new RegExp(`^${label}\\b`)
 
 let learningIndexResponse: () => Response | Promise<Response> = () =>
-  jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+  jsonResponse({ sources: { mastery: [] }, failed: [] })
 
 beforeEach(() => {
   vi.clearAllMocks()
   invalidateClientCache('navigation:')
   invalidateClientCache('workspaces:')
   learningIndexResponse = () =>
-    jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+    jsonResponse({ sources: { mastery: [] }, failed: [] })
   stubFetch((req) => {
     if (req.pathname === '/api/dashboard/learning-index' && req.method === 'GET') {
       return learningIndexResponse()
@@ -107,7 +107,7 @@ it('shows an error when the learning index fails, and retry clears it', async ()
   learningIndexResponse = () => {
     attempts += 1
     if (attempts === 1) return Promise.reject(new Error('offline'))
-    return jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+    return jsonResponse({ sources: { mastery: [] }, failed: [] })
   }
   render(<LearningDashboard />)
   expect(await screen.findByRole('alert')).toBeInTheDocument()
@@ -117,14 +117,13 @@ it('shows an error when the learning index fails, and retry clears it', async ()
 
 it.each([
   ['mastery', 'Mastery Path'],
-  ['practice', 'Practice'],
 ] satisfies [LearningKind, string][])('resolves a surface for %s activity', (kind, title) => {
   const surface = learningSurface(kind)
   expect(surface.title).toBe(title)
 })
 
 it('exposes the active learning surfaces', () => {
-  expect(LEARNING_SURFACES.map(surface => surface.kind)).toEqual(['mastery', 'practice'])
+  expect(LEARNING_SURFACES.map(surface => surface.kind)).toEqual(['mastery'])
 })
 
 it.each([

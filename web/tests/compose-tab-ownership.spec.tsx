@@ -21,7 +21,6 @@ import SessionViewerPanel, {
 } from "@/components/chat/home/SessionViewerPanel";
 import {
   QuizFollowupProvider,
-  type QuizFollowupTabContext,
 } from "@/context/QuizFollowupContext";
 import { initI18n } from "@/i18n/init";
 import { invalidateAuthStatusCache } from "@/lib/auth";
@@ -91,7 +90,6 @@ const mainCounts = {
   knowledge: 0,
   chatHistory: 0,
   myAgents: 0,
-  questionBank: 0,
   persona: 0,
 };
 
@@ -115,7 +113,6 @@ function FocusHarness() {
           personaAvailable={false}
           onSelectAttach={() => {}}
           onSelectHistoryPicker={() => {}}
-          onSelectQuestionBankPicker={() => {}}
           onSelectPersonaPicker={() => {}}
           composeTab={composeTab}
           composeTabHost={host}
@@ -167,7 +164,6 @@ function Harness({ viewerRef }: HarnessProps) {
           personaAvailable={false}
           onSelectAttach={() => {}}
           onSelectHistoryPicker={() => {}}
-          onSelectQuestionBankPicker={() => {}}
           onSelectPersonaPicker={() => {}}
           draftSessionId="conv-a"
           composeTab={composeTab}
@@ -190,30 +186,6 @@ function Harness({ viewerRef }: HarnessProps) {
       />
     </QuizFollowupProvider>
   );
-}
-
-function followupContext(): QuizFollowupTabContext {
-  return {
-    questionKey: "q1",
-    question: {
-      question_id: "q1",
-      question: "What is 2 + 2?",
-      question_type: "choice",
-      options: { A: "3", B: "4" },
-      correct_answer: "B",
-      explanation: "",
-      difficulty: "easy",
-    },
-    userAnswer: "4",
-    isCorrect: true,
-    answerImages: [],
-    aiJudgment: "",
-    parentQuizSessionId: null,
-    notebookEntryId: null,
-    followupSessionId: null,
-    language: "en",
-    tabLabel: "Q1 follow-up",
-  };
 }
 
 /** Wait for a CodeMirror composer inside one container. */
@@ -312,10 +284,10 @@ describe("Compose tab ownership", () => {
 
     // A follow-up tab opens inside the panel. Main still owns the tab, so it
     // keeps showing the summary while the panel displays the follow-up.
-    act(() => viewerRef.current?.openQuizFollowupTab(followupContext()));
+    act(() => viewerRef.current?.openSideChatTab());
     const panel = screen.getByRole("dialog", { name: "Viewer panel" });
     fireEvent.click(
-      within(panel).getByRole("button", { name: "Q1 follow-up" }),
+      within(panel).getByRole("button", { name: "Dito" }),
     );
     // Still main's tab, just not the visible one: the draft stays there.
     expect(

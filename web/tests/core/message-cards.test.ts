@@ -274,29 +274,11 @@ test("says why an outside agent did not answer", () => {
   { state: "failed", answer: "Half.", problem: undefined });
 });
 
-const quizEvents = [
-  event("tool_call", { call_id: "c1" }, "rag"),
-  event("content", { call_kind: "quiz_question_emitted", question_index: 0,
-    qa_pair: { question_id: "q_1", question: "2 + 2?", correct_answer: "4" } }, "2 + 2?"),
-];
-
-test("gives an old quiz and an old visualisation next to the text", () => {
-  const [live] = draw({ content: "Try this.", capability: "deep_question", events: quizEvents });
-  assert.deepEqual(kinds(live), ["steps", "text", "quiz"]);
-  assert.equal(part(live, "text").text, "Try this.");
-  const quiz = part(live, "quiz");
-  assert.deepEqual([quiz.turnId, quiz.questions.map(({ question }) => question)], ["t1", ["2 + 2?"]]);
-  const [summed] = draw({ capability: "deep_question", events: [event("result", {
-    summary: { results: [{ qa_pair: { question_id: "q_2", question: "3?" } }] },
-  })] });
-  assert.equal(part(summed, "quiz").questions[0].question_id, "q_2");
-
+test("shows a visualisation next to the text", () => {
   const drawing = event("result", { render_type: "svg", code: { language: "svg", content: "<svg/>" } });
   const [visual] = draw({ capability: "visualize", events: [drawing] });
   assert.deepEqual(kinds(visual), ["text", "visual"]);
   assert.equal(part(visual, "visual").visual.code.content, "<svg/>");
-  const [other] = draw({ capability: "chat", events: [drawing, ...quizEvents.slice(1)] });
-  assert.ok(!kinds(other).some((kind) => kind === "visual" || kind === "quiz"));
 });
 
 test("says who answered and what it cost", () => {

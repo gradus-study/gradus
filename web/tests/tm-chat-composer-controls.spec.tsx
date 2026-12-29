@@ -155,7 +155,7 @@ describe('composer controls', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('the ＋ menu: upload, knowledge bases, the two references; dividers are separators', () => {
+  it('the ＋ menu: upload, knowledge bases, a chat reference; dividers are separators', () => {
     const onHistory = vi.fn()
     render(<PlusMenu {...plus} onHistory={onHistory} knowledge={{ bases: [{ name: 'Physics' }], selected: [], onToggle: noop }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
@@ -164,7 +164,6 @@ describe('composer controls', () => {
       'Upload file',
       'Knowledge bases',
       'Refer to a chat',
-      'Refer to the question bank',
     ])
     expect(within(menu).getAllByRole('separator')).toHaveLength(1)
     // The menu holds nothing but its items and separators.
