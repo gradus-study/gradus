@@ -1567,3 +1567,7 @@
 "{{visited}} of {{total}} chapters read"
 "“{{title}}” and its annotations will be deleted."
 "“{{title}}” is used by {{where}}. Deleting it removes it from those collections, along with its annotations."
+"Qwen-Audio TTS speed must be between 0.5 and 2."
+"Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats."
+"Qwen-Audio TTS is available only in Beijing. Use a Beijing API key and provider URL."
+"Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically."
