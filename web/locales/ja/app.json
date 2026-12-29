@@ -4673,5 +4673,6 @@
   "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.": "Qwen-Audio TTS には北京の API キーが必要です。プロバイダー接続で北京ワークスペースの URL を設定でき、音声エンドポイントは自動的に選択されます。",
   "Qwen3 TTS outputs WAV audio. Match the API key region to the provider URL.": "Qwen3 TTS は WAV 音声を出力します。API キーのリージョンはプロバイダー URL と一致させてください。",
   "Gemini TTS outputs PCM audio served as WAV. Voices are Google prebuilt names such as Kore or Puck.": "Gemini TTS は PCM 音声を WAV として返します。音声には Kore や Puck などの Google プリセット名を使います。",
-  "Free Microsoft Edge read-aloud voices; no API key. Not an official API, so it may be rate limited. Voices look like zh-CN-XiaoxiaoNeural.": "無料の Microsoft Edge 読み上げ音声で、API キーは不要です。公式 API ではないため、レート制限を受けることがあります。音声名は zh-CN-XiaoxiaoNeural のような形式です。"
+  "Free Microsoft Edge read-aloud voices; no API key. Not an official API, so it may be rate limited. Voices look like zh-CN-XiaoxiaoNeural.": "無料の Microsoft Edge 読み上げ音声で、API キーは不要です。公式 API ではないため、レート制限を受けることがあります。音声名は zh-CN-XiaoxiaoNeural のような形式です。",
+  "Transcription failed": "文字起こしに失敗しました"
 }
