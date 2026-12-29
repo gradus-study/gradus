@@ -695,7 +695,16 @@ async def _search_kb_service(
         row["document_key"] = backend_keys[service_key]
         ranked.append(row)
     own_result = None
-    failure = "dependency_unavailable" if response.get("degradations") else None
+    degradations = response.get("degradations") or []
+    # Only a failed rerank leaves the passages without a trustworthy match score.
+    failure = (
+        "dependency_unavailable"
+        if any(item["stage"] == "rerank" for item in degradations)
+        else None
+    )
+    vector_degradations = list(
+        dict.fromkeys(item["reason_code"] for item in degradations if item["stage"] == "vector")
+    )
     if own_task is not None:
         own_result = (await own_task).get("own")
     for row in ranked:
@@ -809,6 +818,7 @@ async def _search_kb_service(
                 *warnings,
                 *(warning for lane in lanes for warning in lane.state.warnings),
                 *([failure] if failure else []),
+                *vector_degradations,
                 *figures["warnings"],
             ],
             "coverage": _coverage_summary(coverage),
