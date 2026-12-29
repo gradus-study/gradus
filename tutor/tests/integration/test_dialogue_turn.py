@@ -44,7 +44,7 @@ from virtual_time import ManualClock
 
 from service.tm_service.contracts import TurnEvents  # noqa: E402
 import teaching_pipe  # noqa: E402
-from tm.services import dialogue_turn, turn_points  # noqa: E402
+from tm.services import dialogue_planner, dialogue_turn, turn_points  # noqa: E402
 from tm.services.dialogue_arms import resolve_arm  # noqa: E402
 from tm.services.dialogue_attachments import NO_WORDS  # noqa: E402
 from tm.services.dialogue_planner import NOT_SEARCHED, SEARCH_FAILED, SEARCH_UNAVAILABLE  # noqa: E402
@@ -163,11 +163,12 @@ def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any
           about_me: Optional[dict[str, Any]] = None,
           archives: Optional[dict[str, Any]] = None,
           attachments: Any = None, refs: tuple[dict[str, Any], ...] = (),
-          earlier: tuple[dict[str, Any], ...] = ()) -> SimpleNamespace:
+          earlier: tuple[dict[str, Any], ...] = (), handoff_allowed: bool = False) -> SimpleNamespace:
     settings = {"dialogue_experiment": {}}
     settings.update(valves or {})
     _configure_service_valves(sf, **settings)
     body = _turn_body(turn_id="dialogue-1", knowledge_bases=["kb-nt"])
+    body["handoff_allowed"] = handoff_allowed
     body["messages"] = messages or [{"role": "user", "content": QUESTION}]
     body["metadata"]["deeptutor"] = {"citation_sources": True, **(deeptutor or {})}
     body["attachments"] = list(refs)
@@ -917,7 +918,7 @@ ASKED = "把学过的二次函数串起来，看看还缺什么"
 def test_a_planner_handoff_is_passed_on_and_nothing_is_written(service_files):  # noqa: F811
     script = Script([handed_over(ASKED)], search=False)
     # With the debug channel on, every stage of a turn reaches the stream.
-    turn = _turn(service_files, script, valves={**_dialogue(), "debug": True})
+    turn = _turn(service_files, script, valves={**_dialogue(), "debug": True}, handoff_allowed=True)
     assert _handed_over(turn) == ASKED
     assert script.kinds() == ["planner"] and len(turn.searches) == 1
     record = _record(turn)
@@ -928,10 +929,42 @@ def test_a_planner_handoff_is_passed_on_and_nothing_is_written(service_files):  
     assert ASKED not in json.dumps(turn.logs, ensure_ascii=False)
 
 
-def test_a_handoff_after_a_search_shows_no_sources(service_files):  # noqa: F811
-    turn = _turn(service_files, Script([handed_over(ASKED)]),
-                 valves=_dialogue())
-    assert _handed_over(turn) == ASKED and turn.searches
+def test_a_refused_planner_handoff_is_taught_by_the_writer(service_files):  # noqa: F811
+    script = Script([handed_over(ASKED), plan()], search=False)
+    turn = _turn(service_files, script, valves=_dialogue(), handoff_allowed=False)
+    assert "error" not in turn.types and turn.types[-1] == "done"
+    assert turn.text and script.kinds() == ["planner", "planner", "writer"]
+    assert "handoff" not in turn.types
+    assert "handoff" not in _record(turn)
+
+
+@pytest.mark.parametrize("handoff_allowed", [False, True])
+def test_the_planner_hears_of_academic_affairs_only_when_the_turn_may_be_passed_on(
+        service_files, handoff_allowed):  # noqa: F811
+    before = len(service_files.backend.model_requests())
+    _turn(service_files, Script([plan()], search=False), valves=_dialogue(), handoff_allowed=handoff_allowed)
+    planner = [row["body"] for row in service_files.backend.model_requests()[before:]
+               if WRITER_MARK not in json.dumps(row["body"], ensure_ascii=False)]
+    assert planner
+    for body in planner:
+        # What the planner is told: its instructions and the tools it may call.
+        assert body["instructions"] and body["tools"]
+        told = json.dumps([body["instructions"], body["tools"]], ensure_ascii=False)
+        for words in ("<handoff>", "academic_affairs", "handoff_request"):
+            assert (words in told) is handoff_allowed, words
+
+
+@pytest.mark.parametrize("handoff_allowed", [True, False])
+def test_handoff_permission_reaches_the_real_planner_context(service_files, handoff_allowed):
+    script = Script([plan()], search=False)
+    real_planner = dialogue_planner.run_planner
+    with patch.object(dialogue_planner, "run_planner", wraps=real_planner) as wrapped:
+        with patch.object(dialogue_turn, "run_planner", new=wrapped):
+            _turn(service_files, script, valves=_dialogue(), handoff_allowed=handoff_allowed)
+
+    assert wrapped.called
+    context = wrapped.call_args.args[3]
+    assert context.may_hand_off is handoff_allowed
 
 
 @pytest.mark.parametrize("fields, origin, request_text", [
@@ -947,7 +980,7 @@ def test_a_poor_handoff_request_costs_neither_the_turn_nor_a_call(
         service_files, fields, origin, request_text):  # noqa: F811
     submitted = {**handed_over(), **fields}
     script = Script([submitted], search=False)
-    turn = _turn(service_files, script, valves=_dialogue())
+    turn = _turn(service_files, script, valves=_dialogue(), handoff_allowed=True)
     assert _handed_over(turn) == request_text
     assert script.kinds() == ["planner"] and _record(turn)["handoff"]["request_from"] == origin
 
@@ -961,7 +994,7 @@ def test_a_turn_that_fails_after_its_handoff_hands_nothing_over(service_files): 
         raise RuntimeError("SYNTH")
 
     turn = _turn(service_files, Script([handed_over()], search=False), valves=_dialogue(),
-                 patches=(patch.object(teaching_pipe.Pipe, "_flow", broken),))
+                 patches=(patch.object(teaching_pipe.Pipe, "_flow", broken),), handoff_allowed=True)
     assert "handoff" not in turn.types and turn.types[-2:] == ["error", "done"]
 
 
@@ -1900,7 +1933,7 @@ def test_a_planner_without_vision_gets_no_picture_and_neither_does_the_writer(se
 @pytest.mark.parametrize("words", ["帮我把这份讲义转成 Word", ""])
 def test_a_handoff_says_nothing_about_unread_attachments(service_files, words) -> None:  # noqa: F811
     script = Script([handed_over()], search=False)
-    turn = _turn(service_files, script, valves=_dialogue(), attachments=_photo_answer,
+    turn = _turn(service_files, script, valves=_dialogue(), attachments=_photo_answer, handoff_allowed=True,
                  messages=[{"role": "user", "content": words}], refs=(_ref("gone", "a.jpg"),))
     assert _handed_over(turn) == (words or "See the student's latest message.")
     assert "a.jpg" not in json.dumps(turn.events, ensure_ascii=False)

@@ -775,7 +775,8 @@ class Pipe:
         # Every explanation turn is planned and written by tm.services.dialogue_turn.
         _reply = await tm.services.dialogue_turn.run(self, tm.services.dialogue_turn.TurnInputs(
             messages=messages, user_text=user_text, uid=uid, user_valves=user_valves, model_in=model_in,
-            discipline=discipline, contract=contract, attachments=_refs, earlier_turns=_earlier), emitter)
+            discipline=discipline, contract=contract, attachments=_refs, earlier_turns=_earlier,
+            handoff_allowed=(__metadata__ or {}).get("handoff_allowed") is True), emitter)
         if isinstance(_reply, tm.services.dialogue_turn.DialogueHandoff):
             if emitter:
                 # The service holds it back until this turn has ended without an error.

@@ -19,7 +19,7 @@ PLAN = teaching_plan(points=[item("1", "one", run=[claim("x", "x", x="real")], r
 
 
 def parameters(definition, protocol, points=None):
-    tool = definition(protocol, points)
+    tool = definition(protocol, points, may_hand_off=True)
     return (tool["function"] if protocol == "chat" else tool)["parameters"]
 
 

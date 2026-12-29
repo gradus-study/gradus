@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_validator
 from pydantic_core import PydanticCustomError
 from typing_extensions import Annotated
 
@@ -23,7 +23,7 @@ class ChatMessage(BaseModel):
     content: Content
 
 
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v8"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v9"
 
 #: Length caps count code points.
 STYLE_DESCRIPTION_MAX = 400
@@ -112,8 +112,11 @@ class EarlierTurn(BaseModel):
 class TurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Contract version: only ``tm.turn_request.v8`` is accepted (HTTP 422 otherwise); older versions are removed.
-    schema_version: Literal["tm.turn_request.v8"]
+    # Contract version: only ``tm.turn_request.v9`` is accepted (HTTP 422 otherwise); older versions are removed.
+    schema_version: Literal["tm.turn_request.v9"]
+    handoff_allowed: StrictBool = Field(
+        description="true: the backend starts academic affairs when this turn is passed on to it, so the planner "
+                    "may pass it on. false: the planner answers the turn itself and never sends a handoff.")
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: UserIdentity

@@ -13,14 +13,14 @@ CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
 
 def request_body():
-    return json.loads((CONTRACTS / "examples/tm.turn_request.v8/request.minimal.json").read_text())
+    return json.loads((CONTRACTS / "examples/tm.turn_request.v9/request.minimal.json").read_text())
 
 
 @pytest.mark.parametrize("key", ["mastery_tier", "explanation_prefs", "about_me", "unknown_metadata"])
 def test_unknown_metadata_is_rejected_by_schema_and_model(key):
     body = request_body()
     body["metadata"] = {key: "private-value"}
-    document = json.loads((CONTRACTS / "tm.turn_request.v8.json").read_text())
+    document = json.loads((CONTRACTS / "tm.turn_request.v9.json").read_text())
     schema = {**document, "$ref": "#/$defs/TurnRequest"}
     assert list(Draft202012Validator(schema).iter_errors(body))
     with pytest.raises(ValidationError) as error:
@@ -37,9 +37,38 @@ def test_style_card_address_is_rejected():
 
 def test_previous_request_version_is_rejected():
     with pytest.raises(ValidationError) as error:
-        TurnRequest.model_validate({**request_body(), "schema_version": "tm.turn_request.v7"})
+        TurnRequest.model_validate({**request_body(), "schema_version": "tm.turn_request.v8"})
     assert error.value.errors()[0]["type"] == "literal_error"
     assert error.value.errors()[0]["loc"] == ("schema_version",)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_type"),
+    [("handoff_allowed", None, "missing"), ("handoff_allowed", "true", "bool_type")],
+)
+def test_handoff_allowed_is_required_and_strict(field, value, error_type):
+    body = request_body()
+    if value is None:
+        del body[field]
+    else:
+        body[field] = value
+    with pytest.raises(ValidationError) as error:
+        TurnRequest.model_validate(body)
+    assert error.value.errors()[0]["loc"] == (field,)
+    assert error.value.errors()[0]["type"] == error_type
+
+
+def test_v9_schema_requires_handoff_allowed_and_rejects_strings():
+    document = json.loads((CONTRACTS / "tm.turn_request.v9.json").read_text())
+    schema = {**document, "$ref": "#/$defs/TurnRequest"}
+    body = request_body()
+    del body["handoff_allowed"]
+    errors = list(Draft202012Validator(schema).iter_errors(body))
+    assert any(error.validator == "required" and "handoff_allowed" in error.message for error in errors)
+
+    body["handoff_allowed"] = "true"
+    errors = list(Draft202012Validator(schema).iter_errors(body))
+    assert any(error.validator == "type" and error.path[-1] == "handoff_allowed" for error in errors)
 
 
 def test_current_stream_contains_only_the_remaining_event_types():

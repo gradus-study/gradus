@@ -270,7 +270,7 @@ def test_claims_that_went_with_the_old_words_hold_the_plan_back_once():
     later = FILL, {"items": [{"id": "1", "notes": [{"line": 1, "run": [RIGHT]}]}]}
     for calls in ([(FILL, {**change[1], "submit": False}), later, (SUBMIT, {})], [(FILL, {**change[1], "handoff": "academic_affairs"})],
                   [(FILL, {"items": [{"id": "1", "notes": [{"line": 1, "note": "new", "run": []}]}], "submit": True})]):
-        result, gateway = loop([first, reply(*calls)])
+        result, gateway = loop([first, reply(*calls)], may_hand_off=True)
         assert result.completed_after == "" and len(gateway.calls) == 2
     # When nothing more can come, the plan is taken as it is.
     result, _ = loop([first, reply(change), ({}, "content_filtered")])
@@ -394,7 +394,7 @@ def test_a_filled_point_that_now_follows_from_something_else_is_named(items):
 
 def test_a_turn_handed_over_is_not_held_back_for_its_points():
     over = FILL, {"items": [{"id": "1", "gist": "other"}], "handoff": "academic_affairs"}
-    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(over, (SUBMIT, {}))])
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(over, (SUBMIT, {}))], may_hand_off=True)
     assert result.plan.handoff == "academic_affairs" and len(gateway.calls) == 3
 
 
@@ -473,7 +473,7 @@ def test_without_time_for_another_reply_nothing_is_held_back(monkeypatch):
     assert result.revisions[-1]["outcome"] == "submitted" and result.revisions[-1]["dependents"] == 4
 
     async def submitted():
-        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()))
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()), may_hand_off=True)
         await drafting.handle(OUTLINE, CHAIN, Given(), None)
         drafting.begin_reply()
         await drafting.handle(*set_("3", gist="other"), Given(), None)
@@ -498,7 +498,7 @@ def test_a_whole_draft_is_taken_before_one_with_a_point_not_filled():
 
 def test_the_time_for_improving_begins_when_all_is_filled():
     async def seconds():
-        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()))
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()), may_hand_off=True)
         await drafting.handle(*OUTLINED, Given(), None)
         assert drafting.seconds_left() == float("inf") and drafting.has_draft() and not drafting.usable()
         await drafting.handle(*FILLED, Given(), None)
@@ -523,7 +523,7 @@ def test_an_outline_and_its_filling_written_out_as_text_are_a_plan():
     result, gateway = loop([as_text({**whole, "fill": filling(CHAIN)["items"]})])
     assert result.completed_after == ""
     handover = {"outline": handed_over("看看进度"), "fill": {"items": []}}
-    result, _ = loop([as_text(handover)])
+    result, _ = loop([as_text(handover)], may_hand_off=True)
     assert result.plan.handoff == "academic_affairs" and result.completed_after == ""
     result, gateway = loop([as_text({"outline": outline(CHAIN)}), as_text(whole)])
     assert "Not filled: 1, 2, 3, 4, q1." in json.dumps(gateway.calls[1][1][3]) and result.completed_after == ""
@@ -565,7 +565,7 @@ def test_what_stands_beside_the_outline_belongs_to_it():
     assert result.completed_after == "" and result.plan.question.text == "why?"
     assert (result.plan.shape, result.plan.point_closed) == ("a table", "I see")
     handed = {"outline": {"student": [], "points": []}, "handoff": "academic_affairs", "handoff_request": "看看进度"}
-    result, _ = loop([as_json(handed)], model="json-resp")
+    result, _ = loop([as_json(handed)], model="json-resp", may_hand_off=True)
     assert (result.plan.handoff, result.plan.handoff_request) == ("academic_affairs", "看看进度")
 
 
@@ -696,7 +696,7 @@ def test_a_handoff_is_not_lost_with_a_missing_bracket():
                         "points": [{"id": "1", "gist": "a", "from": []}], "handoff": "academic_affairs",
                         "handoff_request": "x"})
     result, gateway = loop([reply((OUTLINE, whole.replace('"from": []}]', '"from": []') + "]")),
-                            reply((OUTLINE, whole), (SUBMIT, {}))])
+                            reply((OUTLINE, whole), (SUBMIT, {}))], may_hand_off=True)
     assert '>>>"handoff' in told(gateway)[0] or "valid JSON" in told(gateway)[0]
     assert result.plan.handoff == "academic_affairs"
 
@@ -815,7 +815,7 @@ def test_an_edit_made_in_part_is_not_the_plan_that_is_taken():
 
 def test_starting_again_gives_the_new_draft_its_own_time_and_the_first_word():
     async def drafts():
-        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()))
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()), may_hand_off=True)
         await drafting.handle(OUTLINE, plan(item("1", "old")), Given(), None)
         drafting._usable_since -= pd.REVISION_SECONDS
         assert drafting.over() == "revision_time"
@@ -858,15 +858,32 @@ def test_a_model_that_stops_answering_after_a_draft_costs_no_more_than_the_revis
 def test_a_turn_handed_over_needs_no_points_and_runs_no_claim():
     engine = Engine()
     raw = {**handed_over("看看进度"), "points": [item("1", "one", "[material 9]", [WRONG])]}
-    result, gateway = loop([reply((OUTLINE, raw), (SUBMIT, {}))], engine=engine)
+    result, gateway = loop([reply((OUTLINE, raw), (SUBMIT, {}))], engine=engine, may_hand_off=True)
     assert result.plan.handoff == "academic_affairs" and result.plan.handoff_request == "看看进度"
     assert engine.seen == [] and len(gateway.calls) == 1 and result.completed_after == ""
 
 
 def test_a_plan_may_turn_into_a_handoff():
     result, _ = loop([reply((OUTLINE, plan(item("1", "one", "[material 9]")))),
-                      reply((FILL, {"items": [], "handoff": "academic_affairs"}), (SUBMIT, {}))])
+                      reply((FILL, {"items": [], "handoff": "academic_affairs"}), (SUBMIT, {}))],
+                     may_hand_off=True)
     assert result.plan.handoff == "academic_affairs" and result.completed_after == ""
+
+
+def test_a_refused_handoff_is_forced_to_none_in_the_best_draft():
+    result, gateway = loop([reply((OUTLINE, {**plan(), "handoff": "academic_affairs",
+                                              "handoff_request": "keep this"})),
+                            reply((SUBMIT, {}))])
+    assert result.plan.handoff == "none" and result.plan.handoff_request is None
+    assert "Not done, handoff: this turn is taught here, so handoff stays none." in told(gateway)[0]
+    assert result.revisions[0]["handoff_refused"] is True
+
+
+def test_an_allowed_handoff_keeps_the_existing_plan():
+    result, _ = loop([reply((OUTLINE, {**plan(), "handoff": "academic_affairs",
+                                       "handoff_request": "keep this"}), (SUBMIT, {}))],
+                     may_hand_off=True)
+    assert result.plan.handoff == "academic_affairs"
 
 
 # ── what is kept of it ──
@@ -1074,7 +1091,7 @@ def test_a_plan_sent_back_is_taken_when_nothing_else_comes():
 
 def test_nothing_is_sent_back_without_time_for_another_reply():
     async def drafted():
-        drafting = pd.PlanDrafting(ClaimRunner())
+        drafting = pd.PlanDrafting(ClaimRunner(), may_hand_off=True)
         drafting.begin_reply()
         return [(await drafting.handle(name, args, Given(), None, may_wait=False))[1]
                 for name, args in ((OUTLINE, in_chinese(plan())), handing_in((FILL, filling(plan()))))], drafting
@@ -1094,7 +1111,8 @@ def test_what_is_sent_back_for_its_language_uses_up_no_change():
 
 
 def test_a_turn_that_is_handed_over_is_not_sent_back():
-    result, gateway = loop([reply((OUTLINE, {**in_chinese(plan()), "handoff": "academic_affairs"}), (SUBMIT, {}))])
+    result, gateway = loop([reply((OUTLINE, {**in_chinese(plan()), "handoff": "academic_affairs"}), (SUBMIT, {}))],
+                           may_hand_off=True)
     assert result.completed_after == "" and len(gateway.calls) == 1
 
 
@@ -1107,7 +1125,7 @@ def test_a_cancelled_turn_leaves_the_check_at_once():
         return Result("成立", [])
 
     async def cancelled():
-        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=verify))
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=verify), may_hand_off=True)
         task = asyncio.create_task(drafting.handle(OUTLINE, plan(item("1", "one", run=[RIGHT])), Given(), None))
         assert await asyncio.to_thread(entered.wait, 5)
         try:
@@ -1147,4 +1165,4 @@ def test_a_label_named_after_the_tag_of_a_source_is_not_sent_back():
 
 def test_both_tools_say_first_what_language_the_plan_is_in():
     for definition in (dp.outline_tool_definition, dp.fill_tool_definition):
-        assert "in English" in definition("responses")["description"].split(":")[0]
+        assert "in English" in definition("responses", may_hand_off=False)["description"].split(":")[0]

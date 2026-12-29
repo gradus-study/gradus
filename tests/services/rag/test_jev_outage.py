@@ -115,7 +115,7 @@ _real_web_search = FallbackWebSearch.search
 @pytest.fixture
 def search(harness, jev, monkeypatch):  # noqa: F811
     """A whole search whose library result is weak, so the web supplement asks JEV."""
-    harness.search.return_value["retrieval"]["hybrid_failure"] = "hybrid_request_failed"
+    harness.search.return_value["sources"][0]["score"] = 0.2
     monkeypatch.setattr(FallbackWebSearch, "search", _real_web_search)
     monkeypatch.setenv("EXA_API_KEY", "synthetic")
 
@@ -173,7 +173,7 @@ def test_searches_wait_for_a_silent_jev_only_until_the_second_fault(search, jev,
     assert seconds < LIMIT * 0.9
     # The skipped searches say exactly what a search says that waited for the timeout.
     assert all(response == first[0] for response in [*first, *later])
-    assert (first[0].outcome, first[0].reason_code) == ("weak", "match_unmeasured")
+    assert (first[0].outcome, first[0].reason_code) == ("weak", "low_match")
     assert first[0].sources
     assert any("judge_unavailable" in note for note in first[0].notes)
     assert starts(caplog) == 1

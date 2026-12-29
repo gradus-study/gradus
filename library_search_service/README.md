@@ -69,7 +69,46 @@ SQLite 和 FAISS 文件只在 `storage/` 里读写；HTTP、检索和写入流�
 uvicorn library_search_service.app:app --host 0.0.0.0 --port 8000
 ```
 
-`LIBRARY_SEARCH_TOKEN` 必须配置。`LIBRARY_SEARCH_WORKER_THREADS` 默认 `4`，`LIBRARY_SEARCH_OMP_THREADS` 默认 `1`；二者是运维配置，必须为正整数。默认值是压测前的临时值，后续负载测试确定正式值。FAISS/OpenMP 和 SQLite 阻塞调用走线程池；外部 HTTP 调用应直接异步等待。
+`LIBRARY_SEARCH_TOKEN` 必须配置。`LIBRARY_SEARCH_WORKER_THREADS` 默认 `4`，`LIBRARY_SEARCH_OMP_THREADS` 默认 `1`；二者是运维配置，必须为正整数。默认值基于下方 4 核受限的合成压测确定：`workers=4, omp=1` 与 `workers=4, omp=2` 表现相近（远好于 `workers=8` 在 4 核下的执行争用），选 `(4, 1)` 以避免 OpenMP 线程超订。FAISS/OpenMP 和 SQLite 阻塞调用走线程池；外部 HTTP 调用应直接异步等待。
+
+## 压测
+
+`benchmark.py` 通过存储层公开接口生成确定性的合成语料（不直接导入 `sqlite3`），并使用可配置延迟的进程内模拟 embed/rerank 传输层测量单路、并发与阶段耗时拆分。FTS5 与 FAISS 列统计的是工作线程内的纯执行时间（不含线程池排队），`total` 列统计完整的端到端耗时（含排队与模型等待）：
+
+```bash
+# 并发与线程扫描（带 1024 维 SQ8 向量，50 ms 模拟模型延迟）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 50000 --passages-per-doc 1000 \
+  --concurrency 8 --thread-sweep 4:1,4:2,8:1 \
+  --model-latency-ms 50 --repeats 2
+
+# 2 倍教材规模纯 FTS5 延迟检查（简洁查询与高频英文停用词长句）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 660000 --passages-per-doc 2000 \
+  --scale-check --scale-threshold-s 0.5 --repeats 2
+```
+
+### 实测结果（CPython 3.14，`taskset -c 0-3` 四核限制）
+
+50,000 段合成语料（含 1024 维 SQ8 向量，每次 embed/rerank 模拟延迟 50 ms，单组 `n=16`；FTS/FAISS 为工作线程内执行时间）：
+
+| 并发 | `workers` | `omp` | 总 p50 (ms) | 总 p95 (ms) | FTS p50/p95 (ms) | FAISS p50/p95 (ms) | 模型 p50/p95 (ms) | QPS |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 4 | 1 | 151.11 | 162.72 | 28.58 / 36.67 | 8.46 / 10.32 | 100.34 / 100.62 | 6.58 |
+| 8 | 4 | 1 | 190.75 | 266.44 | 33.25 / 45.06 | 21.37 / 36.10 | 102.01 / 104.13 | 34.93 |
+| 1 | 4 | 2 | 147.83 | 153.91 | 26.41 / 32.28 | 7.91 / 9.75 | 100.31 / 101.84 | 6.73 |
+| 8 | 4 | 2 | 195.35 | 256.05 | 33.06 / 44.31 | 23.38 / 34.90 | 102.34 / 105.84 | 35.37 |
+| 1 | 8 | 1 | 146.62 | 154.58 | 26.26 / 34.14 | 7.90 / 8.67 | 100.29 / 100.40 | 6.75 |
+| 8 | 8 | 1 | 170.68 | 264.63 | 37.69 / 86.63 | 16.34 / 56.46 | 102.00 / 105.57 | 37.26 |
+
+660,000 段合成语料（2 倍教材规模，纯 FTS5，单路 `workers=4, omp=1` 无排队，模型延迟 0 ms，`n=16`；按提交到完成计时）：
+
+| 查询类型 | 总 p50 (ms) | 总 p95 (ms) | FTS p50/p95 (ms) | QPS | 0.5 s 阈值 |
+|---|---|---|---|---|---|
+| 简洁关键词 | 296.88 | 376.88 | 295.47 / 375.32 | 3.25 | 通过 |
+| 停用词密集长句 | 869.61 | 1013.90 | 868.11 / 1011.79 | 1.14 | 未通过 |
+
+说明：简洁关键词查询在 660,000 段下满足 0.5 s 单路 FTS5 p95 预算；包含大量高频英文停用词的长句 OR 查询需要扫描大部分倒排表并逐行计算 `bm25()`，p95 达到 1.01 s。后续如需收紧长句尾延迟，可在调用方查询整形或停用词过滤上继续优化。
 
 ## 测试
 

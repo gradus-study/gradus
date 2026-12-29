@@ -154,8 +154,14 @@ class TmServiceSettings:
                 "TM_SERVICE_MAX_ERROR_BYTES",
                 _DEFAULT_MAX_ERROR_BYTES,
             ),
-            accept_handoff=_switch(source, "TM_SERVICE_ACCEPT_HANDOFF"),
+            accept_handoff=accepts_handoff(source),
         )
 
 
-__all__ = ["TmServiceSettings"]
+def accepts_handoff(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether academic affairs takes a turn that teaching passes on; each turn request says so."""
+
+    return _switch(os.environ if environ is None else environ, "TM_SERVICE_ACCEPT_HANDOFF")
+
+
+__all__ = ["TmServiceSettings", "accepts_handoff"]

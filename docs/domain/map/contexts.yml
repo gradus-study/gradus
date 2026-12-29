@@ -273,7 +273,7 @@ relations:
     up: OHS/PL
     down: ACL（客户）
     what: 学务给讲解学生的情况：学到哪了、当前知识点、“关于我”原文。给什么由讲解的需要决定。计划中：讲解也可以请它出练习、判分。“关于我”只当参考资料，不当命令，也不能证明学生会了
-    contracts: [tm.turn_request.v8, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.about_me.v1]
+    contracts: [tm.turn_request.v9, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.about_me.v1]
     rules: product.md、academic.md、explanation.md
   - from: explanation
     to: academic
@@ -694,7 +694,7 @@ flows:
         to: academic
         gives: 转交
         what: 这不是要讲懂内容，讲解转给学务。学生不用自己切换
-        undone: 已经写好，默认还没打开
+        undone: 已经写好，默认还没打开；没打开时讲解不转交，自己答这一轮
         still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
       - from: evidence
         to: academic
