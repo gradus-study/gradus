@@ -136,6 +136,8 @@
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/retry", "name": "retry_knowledge_base", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-run", "name": "get_indexing_run", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-run/{task_id}/cancel", "name": "cancel_indexing_run", "kind": "http", "methods": ["POST"]}
+{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/vector-status", "name": "get_knowledge_base_vector_status", "kind": "http", "methods": ["GET"]}
+{"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/vector-rebuild", "name": "rebuild_knowledge_base_vectors", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/indexing-readiness", "name": "get_indexing_readiness", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/progress", "name": "get_progress", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/{kb_name}/progress/clear", "name": "clear_progress", "kind": "http", "methods": ["POST"]}
