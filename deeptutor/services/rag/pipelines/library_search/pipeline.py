@@ -27,7 +27,7 @@ from deeptutor.services.rag.library_search_client import (
 from deeptutor.services.rag.library_search_readers import (
     ServiceVisualBlockReader,
     has_library_identity,
-    read_document_passages,
+    read_documents_passages,
     read_library_statuses,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
@@ -815,11 +815,7 @@ class LibrarySearchPipeline:
         id_by_path = {
             path: document_id_for_path(storage_dir / "metadata.json", path) for path in by_document
         }
-        all_rows = [
-            row
-            for document_id in id_by_path.values()
-            for row in read_document_passages(storage_dir, document_id)
-        ]
+        all_rows = read_documents_passages(storage_dir, list(id_by_path.values()))
         lookup_rows = [
             {**candidate, "document_key": id_by_path[str(candidate["document_key"])]}
             for candidate in selected

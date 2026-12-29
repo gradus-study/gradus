@@ -15,7 +15,11 @@ from deeptutor.knowledge.document_registry import (
 )
 from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.file_io import shared_path_lock
-from deeptutor.services.rag.library_search_client import LibrarySearchServiceError, from_env
+from deeptutor.services.rag.library_search_client import (
+    LibrarySearchServiceError,
+    from_env,
+    read_documents_passages_batch,
+)
 
 
 def _run(coro: Any) -> Any:
@@ -175,6 +179,17 @@ def read_document_passages(
             cursor = int(response["next_start_ordinal"]) + 1
 
     return _run(read())
+
+
+def read_documents_passages(
+    directory: Path,
+    document_keys: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Read passages for multiple documents reusing one HTTP client."""
+    keys = [str(key) for key in document_keys]
+    if not keys:
+        return []
+    return _run(read_documents_passages_batch(_library_id(directory), keys))
 
 
 def read_document_page_count(
