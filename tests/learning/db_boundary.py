@@ -81,6 +81,7 @@ DATABASE_USERS = {
     "deeptutor/learning/storage.py",
     "deeptutor/learning/course_store.py",
     "deeptutor/learning/learning_data.py",
+    "deeptutor/learning/condition_store.py",
 }
 CONNECTION_METHODS = {
     "LearningDatabase": {

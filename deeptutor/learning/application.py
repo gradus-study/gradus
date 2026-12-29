@@ -1674,6 +1674,15 @@ class _TeachingOperations:
             TeachingRepository(conn).teaching_void_deleted_turns_update_turn_records(
                 (cls.DELETED_BY, target, session_id)
             )
+        from deeptutor.learning.condition_store import delete_condition_turns
+
+        delete_condition_turns(
+            conn,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            session_id=session_id,
+            turn_ids=targets,
+        )
         cls.supersede_turns(
             conn, session_id=session_id, turn_ids=targets, by_turn_id=cls.DELETED_BY
         )
@@ -2521,6 +2530,14 @@ class _PathOperations:
                 TeachingRepository(conn).materialize_session_voids(session_id)
                 records = TeachingRepository(conn).point_session_refs(
                     user_id, workspace_id, session_id
+                )
+                from deeptutor.learning.condition_store import delete_condition_session
+
+                delete_condition_session(
+                    conn,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    session_id=session_id,
                 )
                 revoke_turn_focus(
                     conn,

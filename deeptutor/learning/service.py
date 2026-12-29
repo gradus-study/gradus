@@ -45,6 +45,7 @@ from deeptutor.services.session.events import SessionEventSubscriptions, Session
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from deeptutor.learning.condition_store import ConditionRecordStore
     from deeptutor.learning.course_models import Course
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
     from deeptutor.learning.turn_operations import AcademicTurnService
@@ -638,6 +639,13 @@ class LearningService:
             tuple(page),
             token,
         )
+
+    @property
+    def condition_records(self) -> ConditionRecordStore:
+        """The scope-bound store for condition evidence and deterministic mastery."""
+        from deeptutor.learning.condition_store import ConditionRecordStore
+
+        return ConditionRecordStore(self._store._db, scope=self._store.scope)
 
     @classmethod
     def for_database(cls, path: Path, *, scope: SessionScope | None = None) -> LearningService:

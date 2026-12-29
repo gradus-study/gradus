@@ -346,6 +346,61 @@ class LearningDatabase:
                 WHERE message_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_point_session
                 ON point_learning_records(user_id,workspace_id,session_id,id);
+            CREATE TABLE IF NOT EXISTS condition_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                conditions_version TEXT NOT NULL,
+                condition_number TEXT NOT NULL,
+                condition_text TEXT NOT NULL,
+                result TEXT NOT NULL CHECK(result IN ('met','not_met')),
+                independent TEXT CHECK(independent IN ('independent','prompted')),
+                learner_quote TEXT NOT NULL,
+                evidence_description TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                turn_date TEXT NOT NULL,
+                turn_at REAL NOT NULL,
+                assessed_at REAL NOT NULL,
+                next_check TEXT NOT NULL,
+                misconception TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_condition_records_point
+                ON condition_records(user_id,workspace_id,knowledge_point_id,
+                    conditions_version,turn_at,id);
+            CREATE INDEX IF NOT EXISTS idx_condition_records_session
+                ON condition_records(user_id,workspace_id,session_id,turn_id);
+            CREATE TABLE IF NOT EXISTS student_condition_self_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                condition_number TEXT,
+                learner_quote TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                reported_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_condition_self_reports_point
+                ON student_condition_self_reports(user_id,workspace_id,knowledge_point_id,
+                    reported_at,id);
+            CREATE INDEX IF NOT EXISTS idx_condition_self_reports_session
+                ON student_condition_self_reports(user_id,workspace_id,session_id,turn_id);
+            CREATE TABLE IF NOT EXISTS condition_mastery_states (
+                user_id TEXT NOT NULL,
+                workspace_id TEXT NOT NULL,
+                knowledge_point_id TEXT NOT NULL,
+                conditions_version TEXT NOT NULL,
+                mastery TEXT NOT NULL CHECK(mastery IN (
+                    'unassessed','not_mastered','partially_mastered','mastered'
+                )),
+                synthesis_json TEXT NOT NULL,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY(user_id,workspace_id,knowledge_point_id,conditions_version)
+            );
+            CREATE INDEX IF NOT EXISTS idx_condition_mastery_point
+                ON condition_mastery_states(user_id,workspace_id,knowledge_point_id);
             CREATE TABLE IF NOT EXISTS point_learning_navigation_facts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
