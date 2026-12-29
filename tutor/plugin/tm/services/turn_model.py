@@ -52,49 +52,6 @@ class SessionSourceResponse(BaseModel):
     total_chars: StrictInt = Field(ge=0)
 
 
-class LearningRecordRequest(BaseModel):
-    """App-owned dt.learning_record.v1 request; owner, workspace and turn come from the per-turn grant."""
-
-    model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["dt.learning_record.v1"] = "dt.learning_record.v1"
-    grant: StrictStr = Field(repr=False)
-    kp_id: StrictStr
-    limit: StrictInt = Field(default=20, ge=1, le=50)
-
-
-class LearningRecordExplanationTurn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    kind: Literal["explanation_turn"]
-    turn_id: StrictStr
-    session_id: StrictStr
-    at: float
-    relation: Literal["teach", "qa"]
-    coverage: Literal["partial", "complete"]
-    learner_said: StrictStr
-    taught: StrictStr
-
-
-class LearningRecordAttempt(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    kind: Literal["attempt"]
-    turn_id: StrictStr
-    session_id: StrictStr
-    at: float
-    question_id: StrictStr
-    result: Literal["correct", "incorrect", "partial"]
-    scored: bool
-
-
-class LearningRecordResponse(BaseModel):
-    """App-owned learning record page, newest first, validated before any text reaches the planner."""
-
-    model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["dt.learning_record.v1"]
-    kp_id: StrictStr
-    entries: list[Annotated[LearningRecordExplanationTurn | LearningRecordAttempt,
-                            Field(discriminator="kind")]] = Field(max_length=50)
-
-
 @dataclass(frozen=True)
 class TurnMessage:
     """Code-level message view; preserve ordered history and non-text content.

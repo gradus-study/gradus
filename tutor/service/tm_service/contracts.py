@@ -164,7 +164,7 @@ def _schema_document(
     document.update(defs)
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
-        "tm.turn_request.v7": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
+        "tm.turn_request.v8": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
         "tm.learning_event.v3": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
         "tm.stream_event.v7": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
@@ -176,8 +176,8 @@ def _schema_document(
 def build_schema_documents() -> Dict[str, Dict[str, Any]]:
     """``{file name: schema document}`` for every contract the tutor provides."""
     return {
-        "tm.turn_request.v7.json": _schema_document(
-            "tm.turn_request.v7", "Turn request", {"request": TurnRequest}
+        "tm.turn_request.v8.json": _schema_document(
+            "tm.turn_request.v8", "Turn request", {"request": TurnRequest}
         ),
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}

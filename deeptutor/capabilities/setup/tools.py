@@ -18,9 +18,6 @@ row and touching nothing here.
     an API key hands off to the settings page, so credentials never enter the
     model's context, the conversation history, or the session transcript.
 
-``run_setup_job``
-    Install an engine or fetch its weights, following the log live.
-
 Asking the user a question is not among them: ``ask_user`` already does that,
 already renders a card with clickable options, and already pauses the turn
 until the answer arrives. The spec rows return their options in exactly that
@@ -39,7 +36,6 @@ SETUP_TOOL_NAMES: tuple[str, ...] = (
     "inspect_setup",
     "apply_setting",
     "request_credential",
-    "run_setup_job",
 )
 
 # Services whose configuration involves a secret. Each maps to the settings
@@ -48,7 +44,6 @@ _CREDENTIAL_ROUTES: dict[str, tuple[str, str]] = {
     "llm": ("/settings/llm", "chat model provider"),
     "embedding": ("/settings/embedding", "embedding model provider"),
     "search": ("/settings/search", "web search provider"),
-    "parsing": ("/settings/document-parsing", "document parsing engine"),
 }
 
 
@@ -84,11 +79,10 @@ class InspectSetupTool(BaseTool):
                     type="string",
                     description=(
                         "Optional filter: 'interface' (language, theme), "
-                        "'models' (chat / embedding / search), 'parsing' "
-                        "(document engine). Omit for everything."
+                        "'models' (chat / embedding / search). Omit for everything."
                     ),
                     required=False,
-                    enum=["interface", "models", "parsing"],
+                    enum=["interface", "models"],
                 ),
             ],
         )
@@ -96,7 +90,6 @@ class InspectSetupTool(BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.capabilities.setup.access import can_write
         from deeptutor.capabilities.setup.binding import setup_gaps
-        from deeptutor.capabilities.setup.jobs import available_jobs
         from deeptutor.services.config.settings_spec import specs_for_area
 
         area = str(kwargs.get("area") or "").strip().lower()
@@ -137,24 +130,9 @@ class InspectSetupTool(BaseTool):
                 }
             )
 
-        # Installing an engine or fetching weights changes the machine for
-        # every account, so it carries the same gate as a global setting. The
-        # verdict rides on each job: without it the model reads a job list it
-        # cannot run and offers the user something that will be refused.
-        jobs_decision = can_write("global")
-        jobs = [
-            {
-                **job,
-                "runnable": jobs_decision.allowed,
-                "not_runnable_because": jobs_decision.reason,
-            }
-            for job in available_jobs()
-        ]
-
         payload = {
             "settings": rows,
             "gaps": [gap.to_dict() for gap in setup_gaps()],
-            "jobs_available": jobs,
         }
         return _ok(payload, setup_inspect=payload)
 
@@ -230,7 +208,7 @@ class RequestCredentialTool(BaseTool):
                     name="service",
                     type="string",
                     description="Which provider needs credentials.",
-                    enum=["llm", "embedding", "search", "parsing"],
+                    enum=["llm", "embedding", "search"],
                 ),
                 ToolParameter(
                     name="reason",
@@ -271,76 +249,10 @@ class RequestCredentialTool(BaseTool):
         )
 
 
-class RunSetupJobTool(BaseTool):
-    """Install a parsing engine or download its model weights."""
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="run_setup_job",
-            description=(
-                "Install a document-parsing engine, or download the model "
-                "weights it needs. Only engines inspect_setup listed under "
-                "'jobs_available' can be run. These take minutes and model "
-                "weights can be several gigabytes — ask the user with "
-                "ask_user before starting, and say how large it is. Progress "
-                "streams to the user while it runs."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="action",
-                    type="string",
-                    description="What to run.",
-                    enum=["install_engine", "download_models"],
-                ),
-                ToolParameter(
-                    name="engine",
-                    type="string",
-                    description="Engine id exactly as reported by inspect_setup.",
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.capabilities.setup.access import can_write
-        from deeptutor.capabilities.setup.jobs import run_job
-
-        # Installing software and writing multi-gigabyte weights changes the
-        # machine for every account on it, so it sits behind the same gate as
-        # the other deployment-wide changes.
-        decision = can_write("global")
-        if not decision.allowed:
-            return _err(decision.reason)
-
-        action = str(kwargs.get("action") or "").strip()
-        engine = str(kwargs.get("engine") or "").strip()
-        if not action or not engine:
-            return _err("run_setup_job needs both 'action' and 'engine'.")
-
-        event_sink = kwargs.get("event_sink")
-
-        async def _on_line(line: str) -> None:
-            if event_sink is None:
-                return
-            await event_sink("tool_log", line, {"setup_job": {"action": action, "engine": engine}})
-
-        outcome = await run_job(action, engine, on_line=_on_line)
-        payload = outcome.to_dict()
-        if not outcome.ok:
-            return ToolResult(
-                content=json.dumps(payload, ensure_ascii=False),
-                success=False,
-                metadata={"setup_job": payload},
-            )
-        # An install changes which engines are selectable, so the settings UI
-        # must re-read the parsing slice even though no setting was written.
-        return _ok(payload, setup_job=payload, setup_applied={"key": "document_parsing.engine"})
-
-
 SETUP_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     InspectSetupTool,
     ApplySettingTool,
     RequestCredentialTool,
-    RunSetupJobTool,
 )
 
 __all__ = ["SETUP_TOOL_NAMES", "SETUP_TOOL_TYPES"]

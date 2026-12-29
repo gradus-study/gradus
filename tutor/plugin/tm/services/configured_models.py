@@ -13,8 +13,7 @@ def unregistered_models(registry: ModelRegistry, valves: Mapping[str, Any]) -> D
 
     Checked: the registry's ``default_planner`` and ``default_writer``, the ``planner_model``,
     ``planner_second_model`` and ``writer_model`` valves, the ``tiers`` picks where such a valve is empty, and every arm of
-    ``dialogue_experiment`` (an invalid experiment is off, as it is for a turn). Other valve keys,
-    retired ones included, are not read.
+    ``dialogue_experiment``. Invalid experiments raise ValueError.
     """
     named: Dict[str, Any] = {}
     for role in ("planner", "writer"):

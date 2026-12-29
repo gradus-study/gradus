@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from service.tm_service.app import create_app
-from service.tm_service.config import DEFAULT_RUNTIME_DIR, RETIRED_VALVES, ServiceConfig
+from service.tm_service.config import DEFAULT_RUNTIME_DIR, ServiceConfig
 
 REGISTERED = "deepseek-flash"
 
@@ -119,11 +119,24 @@ def test_every_wrong_setting_is_named_at_once(tmp_path) -> None:
     ({"planner_model": "some-provider/m"}, {"models": [
         {"id": REGISTERED, "provider": "gomodel", "model": "some-provider/m"}],
         "default_planner": REGISTERED, "default_writer": REGISTERED, "tiers": {}}),
-    ({key: "gone" for key in RETIRED_VALVES} | {"some_forgotten_key": "gone"}, {}),
     # Entries no turn reads: tiers behind a valve, and the planner's tiers per discipline.
     ({"writer_model": REGISTERED}, {"tiers": {"writer": {"default": "gone"}, "planner": {"math": "gone"}}}),
-    # A turn treats an invalid experiment as off.
-    ({"dialogue_experiment": {"arms": {"a": {"planner_model": "gone"}}}}, {}),
 ])
 def test_settings_every_turn_can_use_start(tmp_path, valves, registry) -> None:
     _start(tmp_path, valves, registry)
+
+
+@pytest.mark.parametrize("valves, field", [
+    ({"some_forgotten_key": "private-value"}, "some_forgotten_key"),
+    ({"explanation_mode": "private-value"}, "explanation_mode"),
+    ({"dialogue_experiment": {"arms": {"a": {"planner_model": "private-value"}}}},
+     "dialogue_experiment"),
+    (_experiment(mode="private-value"), "arms.other.mode"),
+    (_experiment(claim_check="private-value"), "arms.other.claim_check"),
+    ({"dialogue_experiment": "{private-value"}, "json_invalid"),
+])
+def test_invalid_valves_stop_startup_without_echoing_values(tmp_path, valves, field) -> None:
+    with pytest.raises(RuntimeError, match=field) as error:
+        _start(tmp_path, valves)
+    assert "private-value" not in str(error.value)
+    assert "private-account" not in str(error.value)

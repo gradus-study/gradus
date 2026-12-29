@@ -15,7 +15,6 @@ from typing import Any
 
 from .model_catalog import get_model_catalog_service
 from .runtime_settings import (
-    DEFAULT_DOCUMENT_PARSING_SETTINGS,
     RuntimeSettingsService,
     get_runtime_settings_service,
 )
@@ -180,26 +179,6 @@ def _catalog_profile_settings(catalog: dict[str, Any]) -> dict[str, Any]:
     return {"services": public_services}
 
 
-def _document_parsing_profile(settings: dict[str, Any]) -> dict[str, Any]:
-    engines = settings.get("engines")
-    engines = engines if isinstance(engines, dict) else {}
-    public_engines: dict[str, Any] = {}
-    for name, engine in engines.items():
-        if not isinstance(engine, dict):
-            continue
-        known = DEFAULT_DOCUMENT_PARSING_SETTINGS["engines"].get(name, {})
-        public = {
-            key: deepcopy(engine[key])
-            for key in known
-            if key in engine and not _is_secret_field(key) and not _is_deployment_field(key)
-        }
-        public_engines[name] = public
-    return {
-        "engine": deepcopy(settings.get("engine")),
-        "engines": public_engines,
-    }
-
-
 def _integrations_profile(settings: dict[str, Any]) -> dict[str, Any]:
     coordination = settings.get("turn_coordination")
     coordination = coordination if isinstance(coordination, dict) else {}
@@ -223,9 +202,6 @@ def _effective_profile(
             ),
             "integrations": _integrations_profile(
                 service.load_integrations(include_process_overrides=True)
-            ),
-            "document_parsing": _document_parsing_profile(
-                service.load_document_parsing(include_process_overrides=True)
             ),
             "catalog": _catalog_profile_settings(catalog),
         }

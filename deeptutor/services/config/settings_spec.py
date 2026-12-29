@@ -63,8 +63,8 @@ Scope = Literal["personal", "global"]
 Effect = Literal["instant", "restart", "reindex"]
 
 # Areas group rows for ``inspect_setup`` so the agent can ask about one part of
-# the install ("what's my parsing set up like?") without reading everything.
-Area = Literal["interface", "models", "parsing"]
+# the install without reading everything.
+Area = Literal["interface", "models"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,96 +227,6 @@ def _interface_specs() -> list[SettingSpec]:
             choices=_static_choices(_THEME_CHOICES, theme_read),
             write=_write_ui("theme"),
         ),
-    ]
-
-
-# --------------------------------------------------------------------------
-# document_parsing.json rows (global scope)
-# --------------------------------------------------------------------------
-
-
-def _read_parsing_engine() -> str:
-    from deeptutor.services.config.runtime_settings import get_runtime_settings_service
-
-    settings = get_runtime_settings_service().load_document_parsing()
-    return str(settings.get("engine") or "text_only")
-
-
-def _write_parsing_engine(value: str) -> None:
-    from deeptutor.services.config.runtime_settings import get_runtime_settings_service
-
-    service = get_runtime_settings_service()
-    settings = service.load_document_parsing()
-    settings["engine"] = value
-    service.save_document_parsing(settings)
-
-
-def _parsing_engine_choices() -> tuple[SettingChoice, ...]:
-    """Describe selectable engines from the parser registry."""
-    from deeptutor.modules.catalog import module_enabled
-
-    if not module_enabled("parsing"):
-        return ()
-    from deeptutor.services.parsing.engines.factory import list_engines
-
-    active = _read_parsing_engine()
-    out: list[SettingChoice] = []
-    for engine in list_engines():
-        engine_id = str(engine.get("id") or "")
-        if not engine_id:
-            continue
-        available = bool(engine.get("available"))
-        description = str(engine.get("description") or "")
-        if not available:
-            description = f"{description} Not installed yet.".strip()
-        out.append(
-            SettingChoice(
-                value=engine_id,
-                label=str(engine.get("name") or engine_id),
-                description=description,
-                available=available,
-                current=engine_id == active,
-            )
-        )
-    return tuple(out)
-
-
-def _validate_parsing_engine(value: str) -> str | None:
-    from deeptutor.modules.catalog import module_enabled
-
-    if not module_enabled("parsing"):
-        return "Ask your Gradus administrator to install and enable the parsing module."
-    from deeptutor.services.parsing.engines.factory import is_engine_available
-
-    if is_engine_available(value):
-        return None
-    return (
-        f"The '{value}' engine is not installed, so selecting it would break document "
-        "parsing. Install it first with run_setup_job."
-    )
-
-
-def _parsing_specs() -> list[SettingSpec]:
-    return [
-        SettingSpec(
-            key="document_parsing.engine",
-            area="parsing",
-            scope="global",
-            effect="instant",
-            label="Document parsing engine",
-            summary=(
-                "Which engine converts uploaded PDFs and Office files into text. "
-                "Heavier engines read layout, tables and formulas more faithfully."
-            ),
-            read=_read_parsing_engine,
-            choices=_parsing_engine_choices,
-            write=_write_parsing_engine,
-            validate=_validate_parsing_engine,
-            effect_detail=(
-                "Applies to documents parsed from now on; already-parsed documents keep "
-                "their existing text until they are re-uploaded."
-            ),
-        )
     ]
 
 
@@ -672,7 +582,7 @@ def setting_specs() -> dict[str, SettingSpec]:
     imports, and building lazily keeps this module importable from
     ``deeptutor.capabilities`` without closing an import cycle.
     """
-    rows = [*_interface_specs(), *_parsing_specs(), *_catalog_specs()]
+    rows = [*_interface_specs(), *_catalog_specs()]
     return {spec.key: spec for spec in rows}
 
 
@@ -685,7 +595,7 @@ def specs_for_area(area: str) -> tuple[SettingSpec, ...]:
     return tuple(spec for spec in setting_specs().values() if not wanted or spec.area == wanted)
 
 
-SETTING_AREAS: tuple[str, ...] = ("interface", "models", "parsing")
+SETTING_AREAS: tuple[str, ...] = ("interface", "models")
 
 __all__ = [
     "SETTING_AREAS",
