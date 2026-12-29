@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import logging
-import os
 import re
 from typing import Any, Awaitable, Callable
 import weakref
@@ -199,8 +198,8 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     role = str(message.get("role", "user"))
     content = str(message.get("content", "") or "")
     # A course-draft notice is a quiet transcript line for the learner, not model
-    # context. Drop it here so neither engine replays it into the prompt (the native engine expands
-    # system rows) nor the rolling summariser folds learner-typed text into the summary. The draft
+    # context. Drop it here so the loop does not replay it into the prompt nor the rolling
+    # summariser fold learner-typed text into the summary. The draft
     # itself reaches the tutor through ``mastery_status`` instead.
     metadata = message.get("metadata")
     if isinstance(metadata, dict) and metadata.get("notice") in _DRAFT_NOTICE_KINDS:
@@ -713,23 +712,6 @@ class ContextBuilder:
         route = (
             {"provider": binding, "model": llm_config.model} if isinstance(binding, str) else None
         )
-        if os.getenv("DEEPTUTOR_CHAT_ENGINE") == "typescript-native":
-            from deeptutor.runtime.ts_engine.config import compatibility_reason
-
-            if not compatibility_reason(llm_config):
-                from .native_history import build_native_history
-
-                return await build_native_history(
-                    self,
-                    session_id=session_id,
-                    llm_config=llm_config,
-                    language=language,
-                    messages=messages,
-                    unsummarized=unsummarized,
-                    summary=stored_summary,
-                    route=route,
-                    on_event=on_event,
-                )
         current_history = self._build_history(stored_summary, unsummarized)
         current_tokens = self._model_tokens(unsummarized, stored_summary, route)
         previous_model_turn = next(

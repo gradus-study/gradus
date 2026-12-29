@@ -135,11 +135,8 @@ def test_comment_line_report_is_required_and_must_list_each_changed_file(tmp_pat
         comment_only_lines(tmp_path, "web", changed, tmp_path)
 
 
-@pytest.mark.parametrize(
-    ("block", "path"),
-    [("web", "web/core.ts"), ("chat-engine", "packages/chat-engine/src/core.ts")],
-)
-def test_run_fails_with_a_read_error_when_comment_report_is_missing(tmp_path, capsys, block, path):
+def test_run_fails_with_a_read_error_when_comment_report_is_missing(tmp_path, capsys):
+    block, path = "web", "web/core.ts"
     root = tmp_path / "repo"
     root.mkdir()
     git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
@@ -765,23 +762,34 @@ def test_worktree_diff_ignores_pure_rename_and_checks_only_edited_rename_lines(t
 
 
 def test_a_report_without_a_single_hit_is_a_broken_measurement(tmp_path, capsys):
+    import coverage
+
     root = tmp_path / "repo"
-    source = root / "packages/chat-engine/src/a.ts"
-    source.parent.mkdir(parents=True)
+    package = root / "deeptutor"
+    package.mkdir(parents=True)
     git = ["git", "-c", "user.name=Coverage Test", "-c", "user.email=coverage@example.invalid"]
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run([*git, "commit", "-qm", "base", "--allow-empty"], cwd=root, check=True)
-    source.write_text("export const a = 1;\n", encoding="utf-8")
+    source = package / "a.py"
+    source.write_text("value = 1\n", encoding="utf-8")
     reports = tmp_path / "reports"
     reports.mkdir()
-    lcov = reports / "chat-engine.lcov"
 
-    lcov.write_text("SF:src/a.ts\nDA:1,0\nend_of_record\n", encoding="utf-8")
-    _write_comment_lines(reports, "chat-engine", "packages/chat-engine/src/a.ts")
+    def measure(*, execute: bool) -> None:
+        collector = coverage.Coverage(
+            data_file=str(reports / ".coverage.backend.1"), source=[str(package)], config_file=False
+        )
+        collector.start()
+        if execute:
+            exec(compile(source.read_text(encoding="utf-8"), str(source), "exec"), {})
+        collector.stop()
+        collector.save()
+
+    measure(execute=False)
     assert run("HEAD", reports, root=root) == 1
-    assert "测量出了问题" in capsys.readouterr().out
+    assert "backend：覆盖报告里没有一行被执行过，是测量出了问题。" in capsys.readouterr().out
 
-    lcov.write_text("SF:src/a.ts\nDA:1,1\nend_of_record\n", encoding="utf-8")
+    measure(execute=True)
     assert run("HEAD", reports, root=root) == 0
 
 

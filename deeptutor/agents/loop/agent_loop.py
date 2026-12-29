@@ -35,7 +35,6 @@ import asyncio
 from contextlib import suppress
 import json
 import logging
-import os
 from time import monotonic
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -259,16 +258,10 @@ class AgentLoop:
                 include_tool_manifest=bool(self.tool_schemas),
             )
             try:
-                engine = os.getenv("DEEPTUTOR_CHAT_ENGINE", "python").strip().lower()
-                if engine == "typescript-native":
-                    engine = "typescript"  # Provider admitted to the compatibility path.
-                if engine not in {"python", "typescript"}:
-                    raise ValueError("DEEPTUTOR_CHAT_ENGINE must be python or typescript")
                 outcome = await self._run_loop(
                     messages=messages,
                     state=state,
                     checkpoint_boundary=len(messages),
-                    scheduler=engine,
                 )
                 if outcome.final_text and (
                     messages[-1].get("role") != "assistant" or not messages[-1].get("content")
@@ -310,16 +303,10 @@ class AgentLoop:
             "response": outcome.final_text,
             "completed": outcome.completed,
             "engine": "agent_loop",
-            "scheduler": engine,
             "rounds": state.rounds,
             "settlement_rounds": state.settlement_rounds,
             "tool_steps": state.tool_steps,
         }
-        if os.getenv("DEEPTUTOR_CHAT_ENGINE") == "typescript-native":
-            from deeptutor.runtime.ts_engine.config import compatibility_reason
-
-            payload["execution_runtime"] = "python-effects"
-            payload["compatibility_reason"] = compatibility_reason(self.pipeline.llm_config)
         if self._last_request is not None:
             budget = self.pipeline.measure_context_budget(self._last_request)
             if budget is not None:
@@ -344,7 +331,6 @@ class AgentLoop:
         messages: list[dict[str, Any]],
         state: AgentLoopState,
         checkpoint_boundary: int,
-        scheduler: str = "python",
     ) -> LoopOutcome:
         from deeptutor.agents.loop.loop_host import run_loop_with_host
 
@@ -353,7 +339,6 @@ class AgentLoop:
             messages=messages,
             state=state,
             checkpoint_boundary=checkpoint_boundary,
-            scheduler=scheduler,
             config={
                 "explorationBudget": max(1, self.pipeline.effective_max_rounds(self.context)),
                 "settlementBudget": MAX_SETTLEMENT_ROUNDS,

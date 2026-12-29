@@ -10,7 +10,6 @@
 | `coordination/` | 多个后端进程之间的占用、通知和恢复 |
 | `isolated_worker.py`、`worker_process.py` | 在短命的子进程里解析文件 |
 | `home.py` | 数据目录在哪 |
-| `ts_engine/` | 实验性的 TypeScript 引擎，见 [chat-engine](../../packages/chat-engine/README.md) |
 
 登记表只放轻量描述，用到时才导入实现。查看有哪些工具时，不能把没用到的供应商、解析器或可选模块一起导入。
 

@@ -150,10 +150,8 @@ class ApplicationContainer:
             # Await cancellation cleanup before releasing the environment lease.
             await self.runtime_registry.close(drain_timeout_seconds=0.0)
             from deeptutor.runtime.memory_reclaim import cancel_idle_reclaim
-            from deeptutor.runtime.ts_engine import close_engine_clients
 
             cancel_idle_reclaim()
-            await close_engine_clients()
             with contextlib.suppress(Exception):
                 await self.coordinator.close()
         finally:

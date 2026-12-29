@@ -6,13 +6,10 @@ Use --check to verify the committed index is current (CI does this).
 The index is an optimization only: an unreadable index falls back to eager load.
 """
 
-import os
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-os.environ["DEEPTUTOR_CHAT_ENGINE"] = "python"
-
 from starlette.routing import WebSocketRoute  # noqa: E402
 
 from deeptutor.api.main import _router_loader  # noqa: E402

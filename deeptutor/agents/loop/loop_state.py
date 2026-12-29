@@ -1,5 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Round values and provider-message replay shared by scheduler adapters.
+"""Round values and provider-message replay shared by the scheduler and its host.
 
 These helpers do not execute rounds, invoke tools, or emit stream events.
 """

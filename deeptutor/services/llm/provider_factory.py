@@ -8,7 +8,6 @@ from collections import OrderedDict
 import contextlib
 import hashlib
 import json
-import os
 import threading
 from typing import Any
 
@@ -32,7 +31,6 @@ def _provider_cache_key(config: LLMConfig, loop: asyncio.AbstractEventLoop) -> t
     headers = json.dumps(config.extra_headers or {}, sort_keys=True, separators=(",", ":"))
     return (
         loop,
-        os.getenv("DEEPTUTOR_CHAT_ENGINE", "python"),
         config.provider_name or config.binding,
         config.provider_mode,
         config.model,
@@ -54,27 +52,14 @@ def _build_runtime_provider(
     llm_config: LLMConfig,
     *,
     configure_env: bool = True,
-    native_enabled: bool = True,
 ) -> LLMProvider:
     """Construct one provider, importing only the selected backend SDK."""
     provider_name = llm_config.provider_name or llm_config.binding
     api_key = llm_config.get_api_key()
     spec = find_by_name(provider_name)
     backend = effective_backend(spec, llm_config.api_format)
-    native = False
-    if native_enabled and os.getenv("DEEPTUTOR_CHAT_ENGINE") == "typescript-native":
-        from deeptutor.runtime.ts_engine.config import compatibility_reason
-
-        native = not compatibility_reason(llm_config)
-        # These profiles attach SDK-specific prompt caching or model rewrites.
-        if spec and (spec.supports_prompt_caching or spec.strip_model_prefix):
-            native = False
     provider: LLMProvider
-    if native:
-        from deeptutor.services.llm.provider_core.typescript_provider import TypeScriptProvider
-
-        provider = TypeScriptProvider(llm_config)
-    elif backend == "anthropic":
+    if backend == "anthropic":
         from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
 
         provider = AnthropicProvider(

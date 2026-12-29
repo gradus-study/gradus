@@ -15,9 +15,7 @@ reports="$(mktemp -d "$cache/gradus-diff-coverage.XXXXXX")"
 backend_data="$reports/.coverage.backend.local"
 tutor_data="$reports/.coverage.tutor"
 web_source="$reports/web-source"
-chat_source="$reports/chat-engine-source"
 git -C web diff --relative --name-only -z --diff-filter=ACMR "$merge_base" HEAD -- . > "$reports/changed-web"
-git -C packages/chat-engine diff --relative --name-only -z --diff-filter=ACMR "$merge_base" HEAD -- src > "$reports/changed-chat-engine"
 # The web hygiene tests still need Git to inspect the tracked tree.
 git_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
 git_binary="$(readlink -f "$(command -v git)")"
@@ -25,10 +23,8 @@ git_mounts=(-v "$git_binary:/usr/local/bin/git:ro")
 if [[ "$git_binary" == /nix/store/* ]]; then
   git_mounts+=(-v /nix/store:/nix/store:ro)
 fi
-mkdir -p "$reports/node-cache" "$reports/npm-web" "$reports/npm-chat" "$reports/chat-engine-dist"
+mkdir -p "$reports/node-cache" "$reports/npm-web"
 cp -a web "$web_source"
-cp -a packages/chat-engine "$chat_source"
-mkdir -p "$chat_source/node_modules" "$chat_source/dist"
 
 echo "覆盖率报告保存在：$reports"
 
@@ -85,15 +81,5 @@ NODE_TEST_COVERAGE_FILE=/reports/web-node.lcov npm run test:node
 cp /reports/web-run/coverage-final.json /reports/web.0.json
 node ../scripts/checks/comment_only_lines.mjs /reports/comment-only-lines-web.json --files-from /reports/changed-web'
 
-podman run --rm --pull=never -v "$PWD:/workspace:ro" \
-  -v "$chat_source:/workspace/packages/chat-engine" \
-  -v "$reports/npm-chat:/workspace/packages/chat-engine/node_modules" \
-  -v "$reports/chat-engine-dist:/workspace/packages/chat-engine/dist" \
-  -v "$reports:/reports" -v "$reports/node-cache:/root/.npm" \
-  -w /workspace/packages/chat-engine docker.io/library/node:22.23.4-slim sh -c 'set -e
-npx --yes npm@11.19.0 ci
-COVERAGE_DIR=/reports npm run test:coverage
-node ../../scripts/checks/comment_only_lines.mjs /reports/comment-only-lines-chat-engine.json --files-from /reports/changed-chat-engine'
-
-echo "本机没有运行 CI 的 runtime-integration 和 security-guard 两个任务。只由它们测到的代码（Redis 协调、TypeScript 引擎、安全防护）在这里显示未覆盖，以 CI 为准。"
+echo "本机没有运行 CI 的 runtime-integration 和 security-guard 两个任务。只由它们测到的代码（Redis 协调、安全防护）在这里显示未覆盖，以 CI 为准。"
 python scripts/checks/diff_coverage.py --base "$base" --reports "$reports"
