@@ -20,6 +20,7 @@ from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_own_materials import (
     FAILED,
@@ -38,12 +39,32 @@ from tests.adapters.test_tm_own_materials import (
 )
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
+from tests.adapters.test_tm_search_material_kind import Reranker
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.services.rag.long_attachment import store_attachment
 
 SENT = "Spectral leakage is on page two of the sheet you sent."
 SAVED = ("own_material", "lecture.md")
+
+
+@pytest.fixture(autouse=True)
+def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
+    Reranker.bind_models(library_search.models)
+    monkeypatch.setattr(hybrid, "load_index", lambda *_args, **_kwargs: None, raising=False)
+    labels = {}
+
+    def index(library, files, *, not_indexed=None):
+        del not_indexed
+        root = library.base / library.name
+        label = labels.setdefault(str(root), library_search.fresh_label())
+        seed_library(
+            root,
+            label,
+            files,
+        )
+
+    monkeypatch.setattr(Library, "index", index)
 
 
 class _ImmediateTimeout:
