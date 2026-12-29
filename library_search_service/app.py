@@ -1,0 +1,97 @@
+"""Async HTTP application for the library search service."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import hmac
+from typing import AsyncIterator
+
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from library_search_service.config import Settings
+from library_search_service.contracts import (
+    SCHEMA_MODELS,
+    ErrorEnvelope,
+    StatusRequest,
+    StatusResponse,
+)
+from library_search_service.runner import BlockingWorkRunner
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Validate operator settings and initialize native worker limits before serving."""
+    settings = Settings.from_environment()
+    import faiss
+
+    faiss.omp_set_num_threads(settings.omp_threads)
+    app.state.settings = settings
+    app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
+    try:
+        yield
+    finally:
+        app.state.runner.close()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Return invalid requests using the published error codes without echoing input."""
+    unsupported_version = any(error["loc"] == ("body", "schema_version") for error in exc.errors())
+    code = "unsupported_schema_version" if unsupported_version else "bad_request"
+    return error_response(400, code, "The request does not match the current contract.")
+
+
+class UnauthorizedError(Exception):
+    """Raised when an internal request has no valid bearer credential."""
+
+
+def error_response(status: int, code: str, message: str) -> JSONResponse:
+    """Build an error response that conforms to the public error contract."""
+    body = ErrorEnvelope.model_validate({"error": {"code": code, "message": message}})
+    return JSONResponse(status_code=status, content=body.model_dump())
+
+
+@app.exception_handler(UnauthorizedError)
+async def unauthorized_handler(_request: Request, _exc: UnauthorizedError) -> JSONResponse:
+    """Return authentication failures in the published error envelope."""
+    return error_response(401, "unauthorized", "A valid bearer token is required.")
+
+
+async def require_bearer(
+    request: Request, authorization: str | None = Header(default=None)
+) -> None:
+    """Reject requests that do not carry the configured service token."""
+    settings: Settings = request.app.state.settings
+    expected = f"Bearer {settings.token}"
+    if authorization is None or not hmac.compare_digest(
+        authorization.encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise UnauthorizedError
+
+
+@app.get("/healthz")
+async def healthz() -> dict[str, str]:
+    """Report process liveness without requiring service credentials."""
+    return {"status": "ok"}
+
+
+@app.post(
+    "/internal/lib/status",
+    response_model=StatusResponse,
+    responses={401: {"model": ErrorEnvelope}},
+    dependencies=[Depends(require_bearer)],
+)
+async def status(payload: StatusRequest) -> StatusResponse:
+    """Return the contract versions and the current empty-library service state."""
+    return StatusResponse(
+        contract_versions={
+            name.split(".")[1]: name.removesuffix(".json") for name in SCHEMA_MODELS
+        },
+        service_state="ready",
+        libraries=[],
+    )
