@@ -101,17 +101,6 @@
       "order": 608
     },
     {
-      "reference": "deeptutor.api.routers.task_board:router",
-      "options": {
-        "prefix": "/api/task-board",
-        "tags": [
-          "task-board"
-        ]
-      },
-      "auth": "learning",
-      "order": 634
-    },
-    {
       "reference": "deeptutor.api.routers.capabilities_settings:router",
       "options": {
         "prefix": "/api/capabilities",

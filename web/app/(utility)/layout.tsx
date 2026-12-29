@@ -1,4 +1,4 @@
-import CalendarRuntime from "@/features/calendar/components/CalendarRuntime";
+// Modified by the Gradus project, 2026.
 import UtilitySidebar from "@/components/sidebar/UtilitySidebar";
 import AppShell from "@/components/layout/AppShell";
 import { LayoutPageBar } from "@/features/ui-layout/slots";
@@ -17,11 +17,9 @@ export default function UtilityLayout({
       {/* Utility pages read the workspace's own stores too; a switch remounts them. */}
       <Suspense>
         <WorkspaceRuntimeBoundary>
-          <CalendarRuntime>
           <AppShell sidebar={<UtilitySidebar />} pageBar={<LayoutPageBar />}>
             <CapabilityGate>{children}</CapabilityGate>
           </AppShell>
-        </CalendarRuntime>
         </WorkspaceRuntimeBoundary>
       </Suspense>
     </CapabilityAccessProvider>

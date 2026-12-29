@@ -5,7 +5,13 @@ import path from "node:path";
 import test from "node:test";
 
 const web = process.cwd();
-const removed = ["/learning/practice", "/space/questions", "/admin/question-sources"];
+const removed = [
+  "/learning/practice",
+  "/space/questions",
+  "/admin/question-sources",
+  "/calendar",
+  "/kanban",
+];
 
 function pageDirs(dir: string, route = ""): string[] {
   const found: string[] = [];
@@ -28,7 +34,7 @@ function sources(dir: string): string[] {
   });
 }
 
-test("the practice, question bank and question source pages are gone", () => {
+test("removed practice, question-bank, calendar and task-board pages are gone", () => {
   const pages = pageDirs(path.join(web, "app"));
   for (const route of removed) assert.ok(!pages.includes(route), `${route} is still a page`);
 });

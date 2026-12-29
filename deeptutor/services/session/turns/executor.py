@@ -1004,16 +1004,6 @@ class TurnExecutor:
                         **parent_kwargs,
                     )
 
-            if not side_chat_context:
-                from deeptutor.services.workspace.context import current_workspace_id
-
-                task_context = await asyncio.to_thread(
-                    self._composition_providers.task_context,
-                    current_workspace_id(),
-                    session_id,
-                )
-                source_manifest_text += task_context
-
             context = UnifiedContext(
                 session_id=session_id,
                 user_message=effective_user_message,

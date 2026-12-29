@@ -106,7 +106,7 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
         renew_interval_seconds=0.02,
         election_interval_seconds=0.01,
     )
-    await coordinator.submit_background_command("cron_reload", command_id="before")
+    await coordinator.submit_background_command("partner_start", command_id="before")
     await first.start()
     await second.start()
     await eventually(lambda: bool(handled) and coordinator.refused >= 3)
@@ -117,7 +117,7 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
     assert leader in {"a", "b"}
     await (first if leader == "a" else second).close()
     await eventually(lambda: coordinator._leader is not None)
-    await coordinator.submit_background_command("cron_reload", command_id="after")
+    await coordinator.submit_background_command("partner_start", command_id="after")
     await eventually(lambda: len(handled) > 1)
     await asyncio.wait_for(acknowledged.get(), HANG_GUARD_S)
 

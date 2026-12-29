@@ -282,7 +282,6 @@ class TurnRequestPreparer:
         payload.pop("_tm_abandoned_refs", None)  # runtime-owned as well
         persona_explicit = "persona" in payload
         raw_config = dict(payload.get("config", {}) or {})
-        linked_task_ids = raw_config.pop("linked_task_ids", None)
         resource_reuse = raw_config.pop("_resource_reuse", None)
         persistent_kbs = raw_config.pop("_persistent_knowledge_bases", None)
         if (
@@ -516,15 +515,6 @@ class TurnRequestPreparer:
                 "tools": [t for t in (payload.get("tools") or []) if t in allowed_tools],
             }
         payload = {**payload, "llm_selection": llm_selection}
-        if linked_task_ids is not None:
-            from deeptutor.services.workspace.context import current_workspace_id
-
-            await asyncio.to_thread(
-                self._composition_providers.link_tasks,
-                current_workspace_id(),
-                session["id"],
-                linked_task_ids,
-            )
         preference_update: dict[str, Any] = {
             # Auto-routing is a one-turn execution choice; keep the durable
             # preference on what the caller explicitly selected.

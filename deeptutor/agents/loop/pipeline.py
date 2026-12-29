@@ -1295,26 +1295,6 @@ class AgenticLoopPipeline:
             kwargs["language"] = context.language or "en"
         elif tool_name == "load_tools":
             kwargs["_tool_loader"] = self._deferred_loader
-        elif tool_name == "cron":
-            # Owner routing is supplied server-side — the model never picks
-            # where a scheduled task's output lands.
-            meta = context.metadata or {}
-            cron_job_id = str(meta.get("cron_job_id") or meta.get("_cron_job_id") or "")
-            kwargs["_cron_in_context"] = bool(
-                cron_job_id or str(meta.get("source") or "") == "cron"
-            )
-            from deeptutor.access.account import get_current_user
-            from deeptutor.services.workspace.context import current_workspace_id
-
-            user = get_current_user()
-            kwargs["_cron_owner"] = {
-                "kind": "chat",
-                "user_id": user.id,
-                "is_admin": user.is_admin,
-                "session_id": context.session_id,
-                "workspace_id": current_workspace_id(),
-                "language": context.language or "en",
-            }
         elif tool_name in {"reason", "brainstorm"}:
             kwargs.setdefault("context", context.user_message)
         elif tool_name == "paper_search":

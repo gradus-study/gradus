@@ -1,7 +1,6 @@
 "use client";
 // Modified by the Gradus project, 2026.
 
-import TaskPanelSection from "@/components/tasks/TaskPanelSection";
 
 import { browserStorage } from "@/shared/storage";
 
@@ -320,8 +319,6 @@ export interface SessionViewerPanelProps {
   leadSection?: ReactNode;
   /** The width before the learner first drags the panel (Gradus: 440). */
   defaultWidth?: number;
-  taskDraftIds?: string[];
-  onTaskDraftChange?: (ids: string[]) => void;
   /** The conversation's skills and connectors, for side chats to narrow to. */
   resourceCatalog?: ComposerResourceCatalog;
   /** Connected agents a side chat can be handed to. */
@@ -466,8 +463,6 @@ function SessionViewerPanelInner(
     configSection,
     leadSection,
     defaultWidth = VIEWER_WIDTH_DEFAULT,
-    taskDraftIds,
-    onTaskDraftChange,
     resourceCatalog,
     agents = NO_AGENTS,
     onComposeTabStateChange,
@@ -1613,8 +1608,6 @@ function SessionViewerPanelInner(
         return (
           <ActivityHome
             sessionId={sessionId}
-            taskDraftIds={taskDraftIds}
-            onTaskDraftChange={onTaskDraftChange}
             activity={activity}
             open={visible}
             configSection={configSection}
@@ -1867,8 +1860,6 @@ function TabBar({
  */
 function ActivityHome({
   sessionId,
-  taskDraftIds,
-  onTaskDraftChange,
   activity,
   open,
   configSection,
@@ -1877,8 +1868,6 @@ function ActivityHome({
   onClose,
 }: {
   sessionId: string | null;
-  taskDraftIds?: string[];
-  onTaskDraftChange?: (ids: string[]) => void;
   activity: SessionActivity;
   open: boolean;
   configSection?: ReactNode;
@@ -1901,11 +1890,6 @@ function ActivityHome({
         </button>
       </div>
       {leadSection}
-      <TaskPanelSection
-        sessionId={sessionId}
-        draftTaskIds={taskDraftIds}
-        onDraftChange={onTaskDraftChange}
-      />
       <ActivityBody
         activity={activity}
         open={open}

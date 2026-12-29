@@ -55,6 +55,25 @@ def test_loaded_tool_cleanup_ignores_empty_ids_and_unavailable_filesystem(accoun
     delete_loaded_tools("session")
 
 
+@pytest.mark.asyncio
+async def test_loaded_tools_are_forgotten_by_ordinary_delete_and_purge(account, modules):
+    from deeptutor.services.mcp.session_state import load_loaded_tools, record_loaded_tools
+
+    # The tool state belongs to no module, so this works without any of them.
+    for module in ("mastery", "co-writer", "knowledge"):
+        modules("disable", module)
+    store = get_session_store()
+    for session_id in ("ordinary", "purged"):
+        await store.create_session(session_id=session_id)
+        record_loaded_tools(session_id, {"search_web"})
+        assert load_loaded_tools(session_id) == {"search_web"}
+    assert await store.delete_session("ordinary")
+    with store._connect() as conn:
+        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
+    assert await store.hard_delete_session("purged")
+    assert load_loaded_tools("ordinary") == load_loaded_tools("purged") == set()
+
+
 def account_id() -> str:
     return current_principal().user_id
 
@@ -103,7 +122,6 @@ def test_store_access_only_binds_consumers(account, monkeypatch):
 
     monkeypatch.setattr(SessionDeletionLifecycle, "maintain", unexpected)
     monkeypatch.setattr("deeptutor.learning.service.session_deletion_consumer", unexpected)
-    monkeypatch.setattr("deeptutor.services.task_board.get_task_board_store", unexpected)
     monkeypatch.setattr(
         "deeptutor.services.storage.attachment_store.get_attachment_store", unexpected
     )
@@ -133,7 +151,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     initial = compose_session_deletions(SQLiteSessionStore(path))
     initial.outbox._clock = lambda: now[0]
     initial.maintain()
-    assert scans == ["academic", "attachments", "attachment-parses", "task-board"]
+    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
     scans.clear()
     restarted = compose_session_deletions(SQLiteSessionStore(path))
     restarted.outbox._clock = lambda: now[0]
@@ -151,7 +169,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     scans.clear()
     now[0] += DAY + 1
     restarted.maintain()
-    assert scans == ["academic", "attachments", "attachment-parses", "task-board"]
+    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
 
 
 @pytest.mark.asyncio
@@ -285,7 +303,7 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
             "academic": 1,
             "attachments": 1,
             "attachment-parses": 1,
-            "task-board": 1,
+            "loaded-tools": 1,
         }
 
 
@@ -371,29 +389,9 @@ async def test_course_binding_rollback_uses_the_deletion_event(account, failure_
         "academic": 1,
         "attachments": 1,
         "attachment-parses": 1,
-        "task-board": 1,
+        "loaded-tools": 1,
     }
     assert store.deletions.pending(subscriber_id="academic") == ()
-
-
-@pytest.mark.asyncio
-async def test_task_links_are_removed_by_ordinary_delete_and_purge(account, modules):
-    from deeptutor.services.task_board import CreateCard, LinkTasks, get_task_board_store
-
-    # The board belongs to no module, so this works without any of them.
-    for module in ("mastery", "co-writer", "knowledge"):
-        modules("disable", module)
-    store = get_session_store()
-    board = get_task_board_store(migrate_legacy=False)
-    card = board.create(CreateCard(title="Retained task")).cards[0]
-    for session_id in ("ordinary", "purged"):
-        await store.create_session(session_id=session_id)
-        board.link_tasks(session_id, LinkTasks(task_ids=[card.id]))
-    assert await store.delete_session("ordinary")
-    with store._connect() as conn:
-        conn.execute("UPDATE sessions SET deleted_at=1 WHERE id='purged'")
-    assert await store.hard_delete_session("purged")
-    assert board.read().session_links == []
 
 
 def test_registry_rejects_conflicting_registration_and_foreign_payload(tmp_path):

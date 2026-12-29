@@ -80,8 +80,6 @@ async function mockApp(page: Page) {
     if (path === '/api/sessions') return json({ sessions: [] })
     if (path === '/api/settings/llm-options') return json({ options: [], active: null })
     if (path === '/api/system/status') return json({ backend: { status: 'online' } })
-    if (path === '/api/task-board')
-      return json({ cards: [], session_links: [], colors: { todo: '#2563eb', doing: '#a16207', done: '#15803d' }, revision: 0 })
     if (path.includes('workspaces')) return json({ workspaces: [], active_workspace_id: '' })
     if (path.includes('organization')) return json({ workspace_id: '', folder_id: null, tags: [], pinned: false })
     if (path.includes('capabilities')) return json({ capabilities: [] })
