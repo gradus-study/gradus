@@ -607,7 +607,7 @@ def test_short_time_leaves_only_the_plan_tools(monkeypatch):
     ("quiz", "none"), ("none, academic_affairs", "none"), ("", "none"), (3, "none"), (None, "none")])
 def test_a_loosely_written_handoff_keeps_its_meaning_without_another_call(written, meant):
     upstream = Upstream(planned({**PLAN, "handoff": written}, "chat"))
-    result = run_planner(upstream, "chat")
+    result = run_planner(upstream, "chat", may_hand_off=True)
     assert isinstance(result, dp.PlannerResult), result
     assert result.plan.handoff == meant and len(upstream.bodies) == 1
 

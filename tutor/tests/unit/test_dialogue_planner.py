@@ -244,6 +244,30 @@ def test_empty_reply_language_omits_the_runtime_tag():
     assert "<reply_language>" not in gateway.calls[0][1][3][0]["content"]
 
 
+@pytest.mark.parametrize("may_hand_off", [False, True])
+def test_json_mode_prompt_has_the_handoff_field_only_when_allowed(may_hand_off):
+    gateway = FakeGateway([(json.dumps(GOOD), None)])
+    assert isinstance(run(gateway, model="json-chat", may_hand_off=may_hand_off), dp.PlannerResult)
+    system = gateway.calls[0][1][3][0]["content"]
+    assert "{{" not in system
+    for words in ("<handoff>", "- `handoff`:", "academic_affairs", "handoff_request"):
+        assert (words in system) is may_hand_off, words
+
+
+def test_disallowed_handoff_is_absent_from_tools_and_schema():
+    outline = dp.outline_tool_definition("responses", may_hand_off=False)
+    fill = dp.fill_tool_definition("responses", may_hand_off=False)
+    outline_schema = outline["parameters"]
+    fill_schema = fill["parameters"]
+    assert outline_schema["properties"]["handoff"] == {
+        "type": "string", "enum": ["none"], "description": "none: this turn is taught here."
+    }
+    assert "handoff_request" not in outline_schema["properties"]
+    assert "handoff_request" not in fill_schema["properties"]
+    text = json.dumps([outline, fill], ensure_ascii=False)
+    assert all(word not in text for word in ("<handoff>", "academic_affairs", "handoff_request"))
+
+
 @pytest.mark.parametrize("protocol", ["responses", "chat"])
 def test_third_page_is_refused_without_interrupting_submission(protocol, caplog):
     submit = chat_call if protocol == "chat" else responses_call
@@ -976,7 +1000,7 @@ def test_the_fixed_part_of_a_planner_request_fits_its_reserve():
 
     pages = {page: TokenEstimate.of(PROMPTS.get("dialogue/planner/wiki/" + name))
              for page, name in dp.wiki_pages(PROMPTS).items()}
-    tools = [dp.outline_tool_definition("responses"), dp.fill_tool_definition("responses"),
+    tools = [dp.outline_tool_definition("responses", may_hand_off=True), dp.fill_tool_definition("responses", may_hand_off=True),
              dp.submit_tool_definition("responses"), dp.wiki_tool_definition("responses"),
              dp.search_tool_definition("responses"), dp.calculation_tool_definition("responses"),
              dp.earlier_turn_tool_definition("responses")]

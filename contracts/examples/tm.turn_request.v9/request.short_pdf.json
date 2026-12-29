@@ -9,6 +9,7 @@
     }
   ],
   "earlier_turns": [],
+  "handoff_allowed": false,
   "messages": [
     {
       "content": "讲一下这份讲义的第 2 页",
@@ -17,7 +18,7 @@
   ],
   "metadata": {},
   "retrieval_grant": "synthetic-per-turn-grant",
-  "schema_version": "tm.turn_request.v8",
+  "schema_version": "tm.turn_request.v9",
   "session_id": "session-1",
   "style_card": {
     "description": "",

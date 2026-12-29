@@ -1,15 +1,23 @@
 {
   "dialogue/planner/core": {
-    "sha256": "5ce53b0172c9c86b5608dde49c2974386c851939646552cce9d20690f7fe5cdc",
-    "version": 61
+    "sha256": "e31add259df47c2b1ebc977a33328efaf5566addf33745e343fb1d35f724f33d",
+    "version": 62
+  },
+  "dialogue/planner/handoff": {
+    "sha256": "68615e83c1fcda4b3e3eef14604f34e4202e3d56299a58939658f29da36ccc32",
+    "version": 1
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
     "version": 7
   },
+  "dialogue/planner/runtime/json_handoff": {
+    "sha256": "25618766ca1e5544b26ade44513d28db21ea6c36f381a31b89b7d562b02a8ce3",
+    "version": 1
+  },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "3c9c22cad76057c75f84d91df33216075b8c21b6f514bf36a7ab6a9436d44189",
-    "version": 16
+    "sha256": "2f9dbb210c6f6e098983eeeec367ec0ccd9c4d7199fee9797d660d0ac912b277",
+    "version": 17
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",

@@ -21,7 +21,7 @@
 
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
-| `tm.turn_request.v8` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.turn_request.v9` | 把一轮对话交给讲解 | 讲解 | 后端 |
 | `tm.stream_event.v7` | 讲解边写边返回的事件 | 讲解 | 后端 |
 | `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
@@ -224,11 +224,12 @@
 
 ### 请求
 
-`tm.turn_request.v8`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+`tm.turn_request.v9`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
 
 - `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
 - `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
 - `retrieval_grant` 是上一节说的每轮授权。
+- `handoff_allowed` 必填，写明这一轮能不能转交学务，值取自后端的 `TM_SERVICE_ACCEPT_HANDOFF`。为 `false` 时讲解不转交，这一轮自己答；讲解不另读这个开关。
 - `knowledge_bases` 在学习模式里是空的，能查哪些资料库由 `grant` 决定。
 - 根对象和 `metadata` 都拒绝不认识的键，返回 422 并指出键名，不回显内容。`metadata` 只接受 `tm_params`（每轮参数）和 `deeptutor`（后端事实与接收声明）；内部内容由各自的校验器检查。“关于我”由讲解自己去查。
 
@@ -323,7 +324,7 @@
 - schema 的 `turn` 角色能查出混了别的事件，查不出先后，所以两边都要另外核对。
 - 后端收到 `done`、核对完整轮以后，才在同一轮里启动学务。断流、超时或不合规则时不启动，也不退回去讲解，返回可重试的错误。学生主动停止时按取消处理。
 - 消息仍记作学习模式的消息，标明由学务回答。重试时重新从讲解开始。
-- `TM_SERVICE_ACCEPT_HANDOFF` 默认关闭。关着时收到 `handoff`，这一轮以“讲解服务不可用”结束。
+- 只在请求的 `handoff_allowed` 为 `true` 时发。`TM_SERVICE_ACCEPT_HANDOFF` 默认关闭，关着时请求写 `false`，讲解自己答这一轮；这时仍收到 `handoff`，这一轮以“讲解服务不可用”结束。
 
 ### 学习事件
 

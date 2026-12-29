@@ -20,7 +20,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT.parent / "contracts"
 BLUEPRINT = CONTRACTS / "tm.blueprint.v2.json"
-TURN_V8 = CONTRACTS / "tm.turn_request.v8.json"
+TURN_V9 = CONTRACTS / "tm.turn_request.v9.json"
 TURN_V1 = CONTRACTS / "tm.turn_request.v1.json"
 SNAP_V3 = CONTRACTS / "deeptutor.mastery_snapshot.v3.json"
 SNAP_EXAMPLE = CONTRACTS / "examples" / "deeptutor.mastery_snapshot.v3" / "snapshot.mid_course.json"
@@ -98,9 +98,9 @@ def snapshot_v3(*, recent: int = 1, prerequisites: Any = None) -> dict:
     return snap
 
 
-def v8_body(case: Any, *, deeptutor: Any = None, style_card: Any = None) -> dict:
+def v9_body(case: Any, *, deeptutor: Any = None, style_card: Any = None) -> dict:
     body = case._request(deeptutor=deeptutor)
-    body["schema_version"] = "tm.turn_request.v8"
+    body["schema_version"] = "tm.turn_request.v9"
     body["style_card"] = copy.deepcopy(EMPTY_CARD if style_card is None else style_card)
     return body
 
@@ -219,7 +219,7 @@ def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
             note("合成要点", run=[{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}])]}]}
 
     async def drafts() -> list:
-        drafting, submitted = PlanDrafting(ClaimRunner()), []
+        drafting, submitted = PlanDrafting(ClaimRunner(), may_hand_off=True), []
         for name, args in ((OUTLINE, outline(raw_plan())), (SUBMIT, {}), (FILL, filled("5")), (SUBMIT, {}),
                            (FILL, filled("4")), (SUBMIT, {})):
             submitted.append((await drafting.handle(name, args, Given(), None))[1])
@@ -234,7 +234,7 @@ def test_a_point_changed_only_in_the_outline_is_not_submitted_before_the_planner
     from tm.services.teaching_plan import Given
 
     async def drafts() -> list:
-        drafting, answers = PlanDrafting(ClaimRunner()), []
+        drafting, answers = PlanDrafting(ClaimRunner(), may_hand_off=True), []
         # The writer reads only the notes, so the change would be lost without a word.
         for reply in (((OUTLINE, raw_plan()),), ((FILL, {"items": [{"id": "1", "gist": "合成改动"}]}), (SUBMIT, {})),
                       ((SUBMIT, {}),)):
@@ -364,27 +364,27 @@ def test_subobject_constraints():
     assert schema_errors(SNAP_V3, "snapshot", snapshot_v3(recent=6)), "six recent turns must fail"
 
 
-def test_turn_request_v8_required(http):
-    body = v8_body(http)
-    assert not schema_errors(TURN_V8, "request", body), "a complete v8 request must pass the schema"
+def test_turn_request_v9_required(http):
+    body = v9_body(http)
+    assert not schema_errors(TURN_V9, "request", body), "a complete v9 request must pass the schema"
     assert post(http, body).status_code == 200
 
     no_card = {k: v for k, v in body.items() if k != "style_card"}
-    assert schema_errors(TURN_V8, "request", no_card)
+    assert schema_errors(TURN_V9, "request", no_card)
     assert post(http, no_card).status_code == 422
 
     no_earlier = {k: v for k, v in body.items() if k != "earlier_turns"}
-    assert schema_errors(TURN_V8, "request", no_earlier)
+    assert schema_errors(TURN_V9, "request", no_earlier)
     assert post(http, no_earlier).status_code == 422
 
     v1_label = dict(body, schema_version="tm.turn_request.v1")
-    assert schema_errors(TURN_V8, "request", v1_label)
+    assert schema_errors(TURN_V9, "request", v1_label)
     assert post(http, v1_label).status_code == 422
 
     v5_label = dict(body, schema_version="tm.turn_request.v5")
-    assert schema_errors(TURN_V8, "request", v5_label)
+    assert schema_errors(TURN_V9, "request", v5_label)
     v7_label = dict(body, schema_version="tm.turn_request.v7")
-    assert schema_errors(TURN_V8, "request", v7_label)
+    assert schema_errors(TURN_V9, "request", v7_label)
     assert post(http, v7_label).status_code == 422
     assert post(http, v5_label).status_code == 422
 
@@ -395,13 +395,13 @@ def test_style_card_length_caps(http):
         {"description": "", "example": "Q" * 801},
     ]
     for card in rejects:
-        body = v8_body(http, style_card=card)
-        assert schema_errors(TURN_V8, "request", body), f"over-length card must fail the schema: {card}"
+        body = v9_body(http, style_card=card)
+        assert schema_errors(TURN_V9, "request", body), f"over-length card must fail the schema: {card}"
         response = post(http, body)
         assert response.status_code == 422, card
         assert "Q" * 50 not in response.text, "the error must not echo card content"
     boundary = {"description": "Q" * 400, "example": "Q" * 800}
-    assert post(http, v8_body(http, style_card=boundary)).status_code == 200
+    assert post(http, v9_body(http, style_card=boundary)).status_code == 200
 
 
 def test_address_is_read_from_about_me(pipe, monkeypatch):
@@ -423,7 +423,7 @@ def test_snapshot_v3_required(http):
     """Only deeptutor.mastery_snapshot.v3 is read; no other version is accepted."""
     snap = snapshot_v3()
     assert not schema_errors(SNAP_V3, "snapshot", snap)
-    assert post(http, v8_body(http, deeptutor={"mastery_snapshot": snap})).status_code == 200
+    assert post(http, v9_body(http, deeptutor={"mastery_snapshot": snap})).status_code == 200
     for field in ["learning_objective", "explanation_state", "mastery", "recent_turns"]:
         bad = snapshot_v3()
         del bad["current"][field]
@@ -436,14 +436,14 @@ def test_snapshot_v3_required(http):
             key: current[key] for key in ("kp_id", "name", "learning_objective", "explanation_state", "mastery")}]),
     }
     for label, bad in cases.items():
-        lines = events(post(http, v8_body(http, deeptutor={"mastery_snapshot": bad})))
+        lines = events(post(http, v9_body(http, deeptutor={"mastery_snapshot": bad})))
         assert any(e.get("type") == "error" for e in lines), f"{label} must fail the turn"
 
 
 def test_snapshot_invalid_fails_turn(http):
     bad = snapshot_v3()
     del bad["current"]["mastery"]
-    lines = events(post(http, v8_body(http, deeptutor={"mastery_snapshot": bad})))
+    lines = events(post(http, v9_body(http, deeptutor={"mastery_snapshot": bad})))
     assert any(e.get("type") == "error" for e in lines), "an invalid v3 snapshot must take the error path"
     assert not any(e.get("type") == "content" for e in lines), "the turn must not continue with an empty value"
 
@@ -457,7 +457,7 @@ def test_v1_schemas_removed():
     assert not (CONTRACTS / "examples" / "tm.turn_request.v4").exists(), "v4 examples must be removed"
     assert not (CONTRACTS / "tm.turn_request.v5.json").exists(), "tm.turn_request.v5 must be removed"
     assert not (CONTRACTS / "examples" / "tm.turn_request.v5").exists(), "v5 examples must be removed"
-    assert TURN_V8.is_file(), "tm.turn_request.v8 must exist"
+    assert TURN_V9.is_file(), "tm.turn_request.v9 must exist"
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "export_contracts.py"), "--check"],
                           cwd=str(ROOT), capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
@@ -471,10 +471,10 @@ def test_contract_examples_validate():
         doc = json.loads(path.read_text(encoding="utf-8"))
         assert not schema_errors(BLUEPRINT, "blueprint", doc), path.name
 
-    turn_dir = CONTRACTS / "examples" / "tm.turn_request.v8"
+    turn_dir = CONTRACTS / "examples" / "tm.turn_request.v9"
     turns = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(turn_dir.glob("*.json"))]
     for doc in turns:
-        assert not schema_errors(TURN_V8, "request", doc), doc.get("turn_id")
+        assert not schema_errors(TURN_V9, "request", doc), doc.get("turn_id")
     empty_card = [t for t in turns if t["style_card"] == EMPTY_CARD]
     filled = [t for t in turns if all(t["style_card"].values())]
     assert empty_card, "an example with an empty style card is required"

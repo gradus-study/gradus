@@ -57,7 +57,7 @@ _remembered: "collections.OrderedDict[Tuple[str, str], int]" = collections.Order
 
 @dataclasses.dataclass(frozen=True)
 class AttachmentRef:
-    """One entry of the request's ``attachments`` (``ChatAttachment`` in tm.turn_request.v8)."""
+    """One entry of the request's ``attachments`` (``ChatAttachment`` in tm.turn_request.v9)."""
 
     attachment_id: str
     kind: Literal["image", "file"]

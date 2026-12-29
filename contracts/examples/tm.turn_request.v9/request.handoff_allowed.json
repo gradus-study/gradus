@@ -1,6 +1,7 @@
 {
   "attachments": [],
   "earlier_turns": [],
+  "handoff_allowed": true,
   "messages": [
     {
       "content": "hello",
@@ -8,7 +9,7 @@
     }
   ],
   "metadata": {},
-  "schema_version": "tm.turn_request.v8",
+  "schema_version": "tm.turn_request.v9",
   "session_id": "session-1",
   "style_card": {
     "description": "",

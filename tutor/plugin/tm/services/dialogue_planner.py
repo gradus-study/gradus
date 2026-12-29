@@ -142,7 +142,21 @@ CALCULATION_REASON_CODES = REASON_CODES | CLAIM_CODES
 SYSTEM_ASSET = "dialogue/planner/core"
 INDEX_ASSET = "dialogue/planner/wiki/index"
 USER_ASSET = "dialogue/planner/runtime/turn_user"
+#: What the core and the JSON-only mode say about passing a turn on, each in place of its slot. A turn that
+#: may not be passed on gets neither, so nothing in its prompt points the planner at academic affairs.
+HANDOFF_SLOTS = (("{{handoff}}", "dialogue/planner/handoff"),
+                 ("{{handoff_field}}", "dialogue/planner/runtime/json_handoff"))
 log = logging.getLogger(__name__)
+
+
+def with_handoff(prompts: PromptRegistry, text: str, may_hand_off: bool) -> str:
+    """``text`` with its handoff slots filled, or taken out with the blank lines before them."""
+    for slot, asset in HANDOFF_SLOTS:
+        if may_hand_off:
+            text = text.replace(slot, prompts.get(asset).strip())
+        else:
+            text = re.sub(r"\n*" + re.escape(slot), "", text)
+    return text
 
 
 def _failure_detail(detail: str) -> str:
@@ -168,18 +182,34 @@ _LETTERS = (" The letters in front of {names} only set the order to write these 
             "results name them without the letters.")
 
 
-def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+def _plan_schema(base: Mapping[str, Any], course: Optional[CoursePoints], may_hand_off: bool,
+                 *, required: bool = True) -> Dict[str, Any]:
+    schema = plan_schema(base, course, required=required)
+    if not may_hand_off:
+        schema["properties"]["handoff"] = {
+            "type": "string",
+            "enum": ["none"],
+            "description": "none: this turn is taught here.",
+        }
+        schema["properties"].pop("handoff_request", None)
+    return schema
+
+
+def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None, *,
+                            may_hand_off: bool) -> Dict[str, Any]:
+    handoff_note = (" With handoff academic_affairs, student and points may be [], nothing is checked, and "
+                    "submit_plan hands it in." if may_hand_off else "")
     return _tool(protocol, OUTLINE,
                  "Write the outline of this turn's plan in English, whole: every item in one sentence, with the items it "
                  "follows from. It replaces everything "
                  "written so far; to change part of a plan, use fill_plan. The result lists the outline; read it "
                  "there as a whole, then fill it with fill_plan. What there is none of is null or [], not a word for"
-                 " it. With handoff academic_affairs, student and points may be [], nothing is checked, and "
-                 "submit_plan hands it in." + _LETTERS.format(names="a_student, b_question and c_points"),
-                 schema_to_write(plan_schema(OUTLINE_SCHEMA, course)))
+                 " it." + handoff_note + _LETTERS.format(names="a_student, b_question and c_points"),
+                 schema_to_write(_plan_schema(OUTLINE_SCHEMA, course, may_hand_off)))
 
 
-def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None, *,
+                         may_hand_off: bool) -> Dict[str, Any]:
     return _tool(protocol, FILL,
                  "Fill the items of the outline in English: the notes of every point and of the question, line by "
                  "line, each line with its basis and run, all in one call. Items about the student need no filling. The same "
@@ -195,11 +225,14 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
                  "true when this call completes the plan and you do not need to see it again: without a problem the "
                  "plan is handed in and planning ends, and with one it comes back as from submit_plan. Leave submit "
                  "out when you want to read the whole plan or the results of the claims before you decide. In an "
-                 "item null is a cell not given. shape, point_closed and handoff_request are taken away by null."
+                 "item null is a cell not given. "
+                 + ("shape and point_closed are taken away by null."
+                    if not may_hand_off else
+                    "shape, point_closed and handoff_request are taken away by null.")
                  + _LETTERS.format(names="a_note, b_basis and c_run")
                  + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
                     "explains; when it does not, give it here again, whole." if course else ""),
-                 schema_to_write(plan_schema(FILL_SCHEMA, course, required=False)))
+                 schema_to_write(_plan_schema(FILL_SCHEMA, course, may_hand_off, required=False)))
 
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
@@ -731,6 +764,8 @@ class PlannerContext:
     #: The registered model a second request goes to (:data:`SECOND_REQUEST_SECONDS`). Empty, or one that cannot
     #: stream tool calls, means the planner's own.
     second_model: str = ""
+    #: Whether this turn may be passed on to academic affairs; the request says so (``handoff_allowed``).
+    may_hand_off: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -875,7 +910,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     searcher = MaterialSearch(context)
     claims = ClaimRunner(verify_fn=calculation.verify_fn if calculation else verify,
                          enabled=calculation is not None)
-    drafting = PlanDrafting(claims, has_course=context.course is not None)
+    drafting = PlanDrafting(claims, has_course=context.course is not None,
+                            may_hand_off=context.may_hand_off)
     second_requests: List[Dict[str, Any]] = []
     unconfirmed = False  # pictures were left out, and no call has succeeded since
 
@@ -909,10 +945,11 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     mode = ("json" if not registry.supports_tools(model_id)
             else "chat_tools" if protocol == "chat" else "responses_tools")
     # The approved sample uses a double-brace slot; do not format its JSON or LaTeX.
-    system = context.prompts.get(SYSTEM_ASSET).replace(
-        "{{wiki_index}}", context.prompts.get(INDEX_ASSET))
+    system = with_handoff(context.prompts, context.prompts.get(SYSTEM_ASSET).replace(
+        "{{wiki_index}}", context.prompts.get(INDEX_ASSET)), context.may_hand_off)
     if mode == "json":
-        system += "\n\n" + context.prompts.get("dialogue/planner/runtime/json_mode").strip()
+        system += "\n\n" + with_handoff(
+            context.prompts, context.prompts.get("dialogue/planner/runtime/json_mode").strip(), context.may_hand_off)
     can_search = mode != "json" and context.search is not None
     can_read = mode != "json" and context.earlier_turns is not None
     # The caller's list grows with every search; the first message keeps what it began with.
@@ -1167,6 +1204,8 @@ _PlanCall = Tuple[str, str, Union[Dict[str, Any], str]]
 class _Reply:
     mode: Mode
     text: str
+    #: Whether the plan may pass the turn on; its schema allows ``handoff: none`` only when not.
+    may_hand_off: bool
     output_items: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
     assistant: Optional[Dict[str, Any]] = None
     calls: List[Mapping[str, Any]] = dataclasses.field(default_factory=list)
@@ -1177,8 +1216,8 @@ class _Reply:
 
     def _read_text(self, course: Optional[CoursePoints]) -> Arguments:
         return read_arguments(self.text, {"type": "object", "required": ["outline"], "properties": {
-            "outline": plan_schema(OUTLINE_SCHEMA, course),
-            "fill": plan_schema(FILL_SCHEMA, course, required=False)}}, NAMES_WRITTEN)
+            "outline": _plan_schema(OUTLINE_SCHEMA, course, self.may_hand_off),
+            "fill": _plan_schema(FILL_SCHEMA, course, self.may_hand_off, required=False)}}, NAMES_WRITTEN)
 
     def problem(self, course: Optional[CoursePoints] = None) -> str:
         """Why no plan could be read in the text."""
@@ -1197,8 +1236,9 @@ class _Reply:
             if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
                 return []
             return _calls_of_text(plan)
-        schemas = {OUTLINE: plan_schema(OUTLINE_SCHEMA, course),
-                   FILL: plan_schema(FILL_SCHEMA, course, required=False), SUBMIT: _parameters(submit_tool_definition)}
+        schemas = {OUTLINE: _plan_schema(OUTLINE_SCHEMA, course, self.may_hand_off),
+                   FILL: _plan_schema(FILL_SCHEMA, course, self.may_hand_off, required=False),
+                   SUBMIT: _parameters(submit_tool_definition)}
         found = []
         for call in self.calls:
             function = call.get("function") or {}
@@ -1302,6 +1342,7 @@ class _Caller:
         self._search_enabled = context.search is not None
         self._earlier_turns_enabled = context.earlier_turns is not None
         self._course = context.course
+        self._may_hand_off = context.may_hand_off
         self._turner = turner
         self._clock = clock
         self._budget = clock.budget
@@ -1423,7 +1464,8 @@ class _Caller:
             raise _CallError("timeout", why, retry=True) from exc
 
     def _tools(self, protocol: str, plan_only: bool) -> List[Dict[str, Any]]:
-        tools = [outline_tool_definition(protocol, self._course), fill_tool_definition(protocol, self._course),
+        tools = [outline_tool_definition(protocol, self._course, may_hand_off=self._may_hand_off),
+                 fill_tool_definition(protocol, self._course, may_hand_off=self._may_hand_off),
                  submit_tool_definition(protocol)]
         if plan_only:
             return tools
@@ -1447,7 +1489,8 @@ class _Caller:
             # Another provider cannot read this one's reasoning, nor find an item by its id.
             items = [{key: value for key, value in item.items() if key != "id"} for item in items
                      if item.get("type") != "reasoning"]
-        return _Reply(self.mode, _output_text(items), calls=list(reply.get("tool_calls") or []), output_items=items)
+        return _Reply(self.mode, _output_text(items), may_hand_off=self._may_hand_off,
+                      calls=list(reply.get("tool_calls") or []), output_items=items)
 
     async def _send(self, model: _Model, system: str, conversation: List[Dict[str, Any]],
                     timeout: float, plan_only: bool,
@@ -1471,12 +1514,12 @@ class _Caller:
                 tools=self._tools("chat", plan_only),
                 tool_choice="required", parallel_tool_calls=True)
             _raise_on(error)
-            return _Reply(self.mode, _message_text(message.get("content")),
+            return _Reply(self.mode, _message_text(message.get("content")), may_hand_off=self._may_hand_off,
                           calls=list(message.get("tool_calls") or []), assistant=message)
         send = self._gateway.chat if self._protocol == "chat" else self._gateway.responses
         text, error = await send(*model.address, messages, *sizes)
         _raise_on(error)
-        return _Reply("json", text)
+        return _Reply("json", text, may_hand_off=self._may_hand_off)
 
 
 _JSON_FORM = ('{"outline": {"student": [], "question": null, "points": [{"id", "gist", "from"}], ...}, '

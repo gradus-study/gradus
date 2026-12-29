@@ -36,7 +36,7 @@ _OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "i
 
 @dataclasses.dataclass(frozen=True)
 class EarlierTurn:
-    """One entry of the request's ``earlier_turns`` (``EarlierTurn`` in tm.turn_request.v8).
+    """One entry of the request's ``earlier_turns`` (``EarlierTurn`` in tm.turn_request.v9).
 
     Attributes:
         turns_ago: 1 for the turn before this one; every student turn counts.

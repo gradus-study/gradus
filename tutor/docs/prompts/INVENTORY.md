@@ -9,8 +9,8 @@
 
 ## 汇总
 
-- 逻辑提示词资产：**58**，由运行时清单逐项校验（README 不算提示词）。
-- 物理文件：**43**（对话规划器的 wiki 有 20 个处境页与 8 个技法页；README 与版本元数据不计）。
+- 逻辑提示词资产：**60**，由运行时清单逐项校验（README 不算提示词）。
+- 物理文件：**45**（对话规划器的 wiki 有 20 个处境页与 8 个技法页；README 与版本元数据不计）。
 - 版本规则：每个资产声明版本——`.md` 首行（或节首）`<!-- version: N -->`，`.json` 记在
   `_versions.json` 版本映射里；模型可见文本变更必须递增版本。
   `tests/fixtures/prompt_golden/VERSIONS.lock.json` 锁定「版本 ↔ 内容哈希」，由
@@ -79,7 +79,8 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 
 | 名字 | 位置 | 用途 | 占位符 |
 |---|---|---|---|
-| `dialogue/planner/core` | `plugin/runtime/prompts/dialogue/planner/core.md` | 教学目标、检索与转交边界、常驻索引与输出字段 | `{{wiki_index}}` |
+| `dialogue/planner/core` | `plugin/runtime/prompts/dialogue/planner/core.md` | 教学目标、检索与转交边界、常驻索引与输出字段 | `{{wiki_index}}`、`{{handoff}}` |
+| `dialogue/planner/handoff` | `plugin/runtime/prompts/dialogue/planner/handoff.md` | 请求转交学务时的判断标准与示例 | — |
 | `dialogue/planner/wiki/index` | `plugin/runtime/prompts/dialogue/planner/wiki/index.md` | 常驻教学 wiki 索引 | — |
 | `dialogue/planner/wiki/A1-first-contact` | `plugin/runtime/prompts/dialogue/planner/wiki/A1-first-contact.md` | 学生处境 A1 | — |
 | `dialogue/planner/wiki/A2-precise-definition` | `plugin/runtime/prompts/dialogue/planner/wiki/A2-precise-definition.md` | 学生处境 A2 | — |
@@ -111,7 +112,8 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 | `dialogue/planner/wiki/T8-analogies` | `plugin/runtime/prompts/dialogue/planner/wiki/T8-analogies.md` | 技法 T8 | — |
 | `dialogue/planner/runtime/turn_user` | `plugin/runtime/prompts/dialogue/planner/runtime/turn_user.md` | 检索状态占位与对话；代码前置学生资料、回复语言与记号事实 | `{sources}`、`{conversation}` |
 | `dialogue/planner/runtime/course_points` | `plugin/runtime/prompts/dialogue/planner/runtime/course_points.md` | 绑定课程时附上：可上报的知识点与 `turn_focus` 字段的填法 | `{points}` |
-| `dialogue/planner/runtime/json_mode` | `plugin/runtime/prompts/dialogue/planner/runtime/json_mode.md` | 无工具模式不能开页、检索或验算，直接提交 JSON | — |
+| `dialogue/planner/runtime/json_mode` | `plugin/runtime/prompts/dialogue/planner/runtime/json_mode.md` | 无工具模式不能开页、检索或验算，直接提交 JSON | `{{handoff_field}}` |
+| `dialogue/planner/runtime/json_handoff` | `plugin/runtime/prompts/dialogue/planner/runtime/json_handoff.md` | 无工具模式下的转交字段说明 | — |
 | `dialogue/writer/core` | `plugin/runtime/prompts/dialogue/writer/core.md` | 写作、长度、形状、记号、引用规则 | — |
 | `dialogue/writer/voice/default` | `plugin/runtime/prompts/dialogue/writer/voice/default.md` | 每轮必带的默认口吻卡，只改措辞 | — |
 | `dialogue/writer/runtime/turn_plan` | `plugin/runtime/prompts/dialogue/writer/runtime/turn_plan.md` | 本轮计划数据 | `{rows}` |

@@ -246,7 +246,7 @@ def _turn_body(
     knowledge_bases: list[str] | None = None,
 ) -> dict[str, Any]:
     body = {
-        "schema_version": "tm.turn_request.v8", "attachments": [], "earlier_turns": [],
+        "schema_version": "tm.turn_request.v9", "handoff_allowed": False, "attachments": [], "earlier_turns": [],
         "style_card": {"description": "", "example": ""},
         "session_id": "bridge-session",
         "turn_id": turn_id,

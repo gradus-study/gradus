@@ -4,7 +4,7 @@ The pydantic models here (and ``RetrievalSearchV5Request`` /
 ``FigureRetrievalRequest`` in ``retrieval_service``) are the source of the JSON Schema files under
 ``contracts/``. ``tests/contracts`` fails when a file drifts from its model. The turn request is
 owned by the tutor service; ``TmTurnRequest`` is only the sender's typed view of it and is checked against
-``contracts/tm.turn_request.v8.json``.
+``contracts/tm.turn_request.v9.json``.
 
 A search must name its version; a figures request without one means the current version. Another
 string is ``400 unsupported_schema_version``; malformed versions are ``400 bad_request``.
@@ -17,12 +17,12 @@ from collections.abc import Mapping
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
 SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v5"
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v8"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v9"
 SESSION_SOURCE_SCHEMA_VERSION = "dt.session_source.v1"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 ERROR_CODE_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
@@ -104,7 +104,7 @@ _UNPADDED = r"^(?:\S(?:[\s\S]*\S)?)?$"
 
 
 class TmStyleCard(BaseModel):
-    """``style_card`` of ``tm.turn_request.v8``: two required strings, empty while no role card exists."""
+    """``style_card`` of ``tm.turn_request.v9``: two required strings, empty while no role card exists."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,11 +156,12 @@ class TmTurnMetadata(BaseModel):
 
 
 class TmTurnRequest(BaseModel):
-    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v8``."""
+    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v9``."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["tm.turn_request.v8"] = TURN_REQUEST_SCHEMA_VERSION
+    schema_version: Literal["tm.turn_request.v9"] = TURN_REQUEST_SCHEMA_VERSION
+    handoff_allowed: StrictBool
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: TmTurnUser

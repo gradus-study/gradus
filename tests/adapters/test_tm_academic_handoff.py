@@ -26,7 +26,7 @@ from tests.adapters.test_tm_mastery_adapter import (
     _user,
 )
 from tests.agents.chat.test_agent_loop import _llm_chunk, _ScriptedChatClient
-from tests.contracts.helpers import example
+from tests.contracts.helpers import CONTRACTS, example, validator
 
 pytestmark = pytest.mark.usefixtures("no_turn_attachments")
 
@@ -64,8 +64,10 @@ def _setup(monkeypatch):
     )
 
 
-def _teaching(monkeypatch, *lines: dict[str, Any]) -> None:
+def _teaching(monkeypatch, *lines: dict[str, Any], payloads: list[dict[str, Any]] | None = None) -> None:
     async def stream(self, payload):
+        if payloads is not None:
+            payloads.append(payload)
         for index, line in enumerate(lines):
             raw = json.dumps(line).encode()
             yield self._parse_line(raw, event_count=index, max_events=50, partial_response=False)
@@ -143,6 +145,24 @@ async def test_academic_affairs_answers_in_the_same_stream(monkeypatch):
         REQUEST
     )
     assert REQUEST not in messages[0]["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("setting", "expected"), [("unset", False), ("false", False), ("true", True)])
+async def test_turn_request_declares_handoff_permission_from_backend_setting(monkeypatch, setting, expected):
+    if setting == "unset":
+        monkeypatch.delenv("TM_SERVICE_ACCEPT_HANDOFF")
+    else:
+        monkeypatch.setenv("TM_SERVICE_ACCEPT_HANDOFF", setting)
+    payloads: list[dict[str, Any]] = []
+    _teaching(monkeypatch, STATUS, CONTENT, DONE, payloads=payloads)
+
+    events = await _handle()
+
+    (payload,) = payloads
+    assert payload["handoff_allowed"] is expected
+    assert validator(CONTRACTS / "tm.turn_request.v9.json", "request").is_valid(payload)
+    assert not _of(events, StreamEventType.ERROR)
 
 
 @pytest.mark.asyncio

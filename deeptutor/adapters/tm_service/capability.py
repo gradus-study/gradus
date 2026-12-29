@@ -28,7 +28,7 @@ from . import turn_points as tm_turn_points
 from .academic_handoff import EVENT_TYPE as HANDOFF_EVENT_TYPE
 from .academic_handoff import AcademicHandoff
 from .client import TmServiceClient
-from .config import TmServiceSettings
+from .config import TmServiceSettings, accepts_handoff
 from .contracts import TmChatAttachment, TmStyleCard, TmTurnRequest, TmTurnUser
 from .drain import PostDoneDrain
 from .errors import TmServiceError, sanitize_text
@@ -257,6 +257,7 @@ def build_turn_request(
     fields: dict[str, Any] = {
         "session_id": session_id,
         "turn_id": turn_id,
+        "handoff_allowed": accepts_handoff(),
         "user": TmTurnUser(id=user_id, role=user_role),
         "messages": _message_copies(context),
         # The role-card setting comes after launch, so every turn sends an empty style card.
@@ -288,10 +289,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v8 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v9 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v8") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v9") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):
