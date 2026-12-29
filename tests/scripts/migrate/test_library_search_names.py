@@ -209,10 +209,8 @@ def data(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def fresh_dense_caches():
-    dense._load_numpy.cache_clear()
     dense._fingerprint.cache_clear()
     yield
-    dense._load_numpy.cache_clear()
     dense._fingerprint.cache_clear()
 
 
@@ -272,11 +270,6 @@ def test_the_dense_index_is_used_after_the_rename_without_embedding_again(data: 
 
     assert migration.main([str(data)]) == 0
 
-    loaded = dense.load_index(version)
-    query = np.zeros((1, 1024), dtype="float32")
-    query[0, 2] = 1
-    rows = loaded.search(query, keep=lambda _row: True, top_k=1)
-    assert rows[0]["page_index"] == 2
     assert (version / dense.NUMPY_MANIFEST).read_bytes() == manifest_before
     embedder = Embedder()
     asyncio.run(

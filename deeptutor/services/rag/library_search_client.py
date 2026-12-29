@@ -241,3 +241,85 @@ async def rerank_rows(
             )
     ranked.sort(key=lambda row: (row.get("score") is None, -(row.get("score") or 0.0)))
     return ranked, failures
+
+
+async def read_documents_passages_batch(
+    library_id: str,
+    document_keys: list[str],
+    *,
+    predicate: Any | None = None,
+    concurrency: int = 8,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    """Read passages for multiple documents reusing one HTTP client and bounded concurrency."""
+    if not document_keys:
+        return []
+    client = from_env(timeout=timeout)
+    semaphore = asyncio.Semaphore(concurrency)
+    headers = {"Authorization": f"Bearer {client.token}"}
+    url = f"{client.url}/internal/lib/read"
+    found_rows: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(
+        transport=client.transport,
+        timeout=client.timeout,
+        trust_env=False,
+    ) as http:
+
+        async def fetch_one(document_key: str) -> list[dict[str, Any]]:
+            doc_rows: list[dict[str, Any]] = []
+            cursor: int | None = None
+            digest: str | None = None
+            async with semaphore:
+                while True:
+                    response = await http.post(
+                        url,
+                        json={
+                            "schema_version": "lib.read.v1",
+                            "kind": "document_passages",
+                            "library_id": library_id,
+                            "document_key": str(document_key),
+                            "source_digest": digest,
+                            "start_ordinal": cursor,
+                            "direction": "forward",
+                            "section_contains": [],
+                            "text_prefix_contains": [],
+                            "limit": 500,
+                        },
+                        headers=headers,
+                    )
+                    if response.is_error:
+                        raise LibrarySearchServiceError(f"read_http_{response.status_code}")
+                    body = response.json()
+                    digest = body["source_digest"]
+                    for item in body["passages"]:
+                        passage = item["passage"]
+                        row = {
+                            "chunk_id": passage["chunk_id"],
+                            "row_id": item["row_id"],
+                            "document_key": item["document_key"],
+                            "file_name": passage["file_name"],
+                            "source_digest": passage["source_digest"],
+                            "page": passage["page"],
+                            "page_label": passage["page_label"],
+                            "page_index": passage["page_index"],
+                            "section": passage["section"],
+                            "locator_kind": passage["locator_kind"],
+                            "content": passage["text"],
+                            "block_ids": passage["block_ids"],
+                            "page_source": passage["page_source"],
+                            "alignment_score": passage["alignment_score"],
+                            "alignment_method": passage["alignment_method"],
+                            "reference_text": passage["reference_text"],
+                            "score": 0.0,
+                            "snippet": "",
+                            "ordinal": int(passage["ordinal"]),
+                        }
+                        if predicate is None or predicate(row):
+                            doc_rows.append(row)
+                    if not body["truncated"]:
+                        return doc_rows
+                    cursor = int(body["next_start_ordinal"]) + 1
+
+        for doc_rows in await asyncio.gather(*(fetch_one(key) for key in document_keys)):
+            found_rows.extend(doc_rows)
+    return found_rows

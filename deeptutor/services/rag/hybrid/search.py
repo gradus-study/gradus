@@ -456,7 +456,7 @@ async def _search_kb_service(
         )
     excluded = {str(value) for value in exclude_chunk_ids or ()}
     own = await OwnLibraries.open(own_libraries or {})
-    held_here, held_unread = await _all_held_contents(excluded, [*own.directories, directory])
+    held_here, held_unread = await _all_held_contents(excluded, [directory, *own.directories])
     is_held = _held_test(excluded, held_here | set(held_hashes))
     held_hits: set[str] = set()
     searched_keys = document_keys

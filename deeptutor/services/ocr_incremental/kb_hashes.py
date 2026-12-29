@@ -87,6 +87,19 @@ def _active_signatures(kb_dir: Path) -> dict[str, str]:
         from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
         records = read_parse_signatures(parse_artifacts_dir(kb_dir))
+        if not records:
+            legacy_versions = sorted(
+                (
+                    p
+                    for p in kb_dir.glob("version-*")
+                    if p.name.removeprefix("version-").isdigit()
+                    and (p / "parse_signatures.json").is_file()
+                ),
+                key=lambda p: int(p.name.removeprefix("version-")),
+                reverse=True,
+            )
+            if legacy_versions:
+                records = read_parse_signatures(legacy_versions[0])
         try:
             paths = {
                 document_id: str(entry.get("path"))

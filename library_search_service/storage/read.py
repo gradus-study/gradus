@@ -98,12 +98,17 @@ def _owned_store(
                 for other_label in registry.labels():
                     if other_label == label:
                         continue
-                    other = registry.open(other_label, create=False, read_only=True)
+                    try:
+                        other = registry.open(other_label, create=False, read_only=True)
+                    except (sqlite3.Error, OSError):
+                        continue
                     try:
                         foreign = other.connection.execute(
                             f"SELECT 1 FROM library_passages WHERE chunk_id IN ({marks}) LIMIT 1",
                             chunk_ids,
                         ).fetchone()
+                    except sqlite3.Error:
+                        continue
                     finally:
                         other.close()
                     if foreign:
