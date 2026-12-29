@@ -29,7 +29,7 @@ from deeptutor.services.path_service import PathService
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
 
-def _settings_files(root: Path) -> list[Path]:
+def _account_roots(root: Path) -> list[Path]:
     roots = [root]
     users = root / "users"
     if users.is_symlink():
@@ -40,8 +40,12 @@ def _settings_files(root: Path) -> list[Path]:
                 raise ValueError(f"Refusing symbolic link: {user}")
             if user.is_dir():
                 roots.append(user)
+    return roots
+
+
+def _settings_files(root: Path) -> list[Path]:
     files = []
-    for account_root in roots:
+    for account_root in _account_roots(root):
         if (account_root / "user").is_symlink():
             raise ValueError(f"Refusing symbolic link: {account_root / 'user'}")
         paths = PathService(workspace_root=account_root)
@@ -58,17 +62,17 @@ def _settings_files(root: Path) -> list[Path]:
 
 
 def _retired_document_parsing_files(root: Path) -> list[Path]:
-    path_service = PathService(workspace_root=root)
-    settings_dir = path_service.get_settings_dir()
-    if settings_dir.is_symlink():
-        raise ValueError(f"Refusing symbolic link: {settings_dir}")
     files = []
-    for name in ("document_parsing.json", "mineru.json"):
-        path = settings_dir / name
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-            raise ValueError(f"Refusing symbolic link in settings path: {path}")
-        if path.is_file():
-            files.append(path)
+    for account_root in _account_roots(root):
+        settings_dir = PathService(workspace_root=account_root).get_settings_dir()
+        if settings_dir.is_symlink():
+            raise ValueError(f"Refusing symbolic link: {settings_dir}")
+        for name in ("document_parsing.json", "mineru.json"):
+            path = settings_dir / name
+            if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+                raise ValueError(f"Refusing symbolic link in settings path: {path}")
+            if path.is_file():
+                files.append(path)
     return files
 
 

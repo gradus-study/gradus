@@ -186,7 +186,9 @@ def test_document_parsing_files_are_printed_backed_up_and_deleted(tmp_path, caps
         ),
         encoding="utf-8",
     )
-    legacy.write_text(json.dumps({"engine": "mineru", "auto_ocr_fallback": False}), encoding="utf-8")
+    legacy.write_text(
+        json.dumps({"engine": "mineru", "auto_ocr_fallback": False}), encoding="utf-8"
+    )
     originals = {path: path.read_bytes() for path in (current, legacy)}
     args = ["--data-root", str(tmp_path)]
 
@@ -204,3 +206,18 @@ def test_document_parsing_files_are_printed_backed_up_and_deleted(tmp_path, caps
     capsys.readouterr()
     assert main([*args, "--apply"]) == 0
     assert capsys.readouterr().out == "0 files changed\n"
+
+
+def test_a_personal_document_parsing_file_is_backed_up_and_deleted(tmp_path):
+    account = tmp_path / "users" / "student-1"
+    settings = PathService(workspace_root=account).get_settings_dir()
+    settings.mkdir(parents=True)
+    personal = settings / "document_parsing.json"
+    personal.write_text(json.dumps({"engine": "text_only"}), encoding="utf-8")
+    original = personal.read_bytes()
+
+    assert main(["--data-root", str(tmp_path), "--apply"]) == 0
+
+    assert not personal.exists()
+    backup = personal.with_name("document_parsing.json.before-settings-migration.bak")
+    assert backup.read_bytes() == original
