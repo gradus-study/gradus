@@ -103,7 +103,7 @@ def casdoor_kbs(explicit_account, synthetic_casdoor):
 
 
 @pytest.fixture
-def libraries(synthetic_casdoor, mu_isolated_root):
+def libraries(synthetic_casdoor, mu_isolated_root, library_search):
     """Real libraries, and grants of them to accounts that the test can take back."""
     from tests._support.libraries import Libraries
 
@@ -253,9 +253,6 @@ def _guard_real_owner_secrets():
                 f"{root}: {sorted(added)}. Redirect paths.SYSTEM_ROOT and "
                 "paths.ADMIN_WORKSPACE_ROOT."
             )
-
-
-
 
 
 # ---------------------------------------------------------------------------
