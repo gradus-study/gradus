@@ -344,7 +344,7 @@ def test_model_availability_credentials_redaction_and_selection(owner_files, ser
 
     write_models(
         owner_files,
-        [profile("team", "openai"), profile("bound", "codebuddy")],
+        [profile("team", "custom"), profile("bound", "custom") | {"owner_bound": True}],
         active_profile_id="team",
         active_model_id="m",
     )
@@ -369,7 +369,10 @@ def test_model_availability_credentials_redaction_and_selection(owner_files, ser
     listed = selected.models(Principal("d", ""))
     assert listed["llm"][0]["is_active_default"]
     assert "must-not-leak" not in json.dumps(listed)
-    write_models(owner_files / "users" / "d", [profile("personal", "codebuddy")])
+    write_models(
+        owner_files / "users" / "d",
+        [profile("personal", "custom") | {"owner_bound": True}],
+    )
     server.calls.clear()
     assert allowed("d", "account:d:model:personal/m")
     assert [operation for operation, _ in server.calls] == ["get-user"]
@@ -517,7 +520,10 @@ def test_real_catalog_read_failure_discards_owned(owner_files, client, monkeypat
     selected = native_backend(client)
     principal = Principal("d", "")
     if kind is ResourceType.model:
-        write_models(owner_files / "users" / "d", [model_profile("personal", "codebuddy")])
+        write_models(
+            owner_files / "users" / "d",
+            [model_profile("personal", "custom") | {"owner_bound": True}],
+        )
     if kind in MANIFESTS:
         # One unreadable item refuses the list, although this one can be read.
         write_manifest(owner_files / "users" / "d", kind, "readable")
@@ -543,7 +549,7 @@ def test_admin_model_gate_survives_empty_catalog(owner_files, client):
 @pytest.mark.parametrize("shared_catalog", [False, True])
 def test_direct_llm_grant_matches_check_and_listing(owner_files, client, server, shared_catalog):
     if shared_catalog:
-        write_models(owner_files, [model_profile("shared", "openai")])
+        write_models(owner_files, [model_profile("shared", "custom")])
     server.policies["permissions"].append(
         Permission(
             "gradus/default",

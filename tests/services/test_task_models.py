@@ -17,7 +17,7 @@ def _catalog(service: ModelCatalogService, **task: Any) -> dict[str, Any]:
         {
             "id": "llm-1",
             "name": "OpenAI",
-            "binding": "openai",
+            "binding": "custom",
             "base_url": "https://api.openai.com/v1",
             "api_key": "sk-live",
             "models": [{"id": "llm-model", "model": "gpt-5"}],
@@ -59,7 +59,7 @@ def test_a_configured_task_service_is_used(tmp_path: Path) -> None:
                 {
                     "id": "task-1",
                     "name": "OpenAI",
-                    "binding": "openai",
+                    "binding": "custom",
                     "base_url": "https://api.openai.com/v1",
                     "api_key": "sk-live",
                     "models": [{"id": "task-model", "model": "gpt-5-mini"}],
@@ -83,7 +83,7 @@ def test_a_profile_without_a_model_id_still_inherits(tmp_path: Path) -> None:
                 {
                     "id": "task-1",
                     "name": "OpenAI",
-                    "binding": "openai",
+                    "binding": "custom",
                     "api_key": "sk-live",
                     "models": [{"id": "task-model", "model": ""}],
                 }
@@ -107,7 +107,7 @@ def test_the_task_service_resolves_its_own_model(tmp_path: Path) -> None:
                 {
                     "id": "task-1",
                     "name": "OpenAI",
-                    "binding": "openai",
+                    "binding": "custom",
                     "base_url": "https://api.openai.com/v1",
                     "api_key": "sk-task",
                     "models": [{"id": "task-model", "model": "gpt-5-mini"}],
@@ -145,7 +145,7 @@ def _with_task_model(service: ModelCatalogService, **task: Any) -> dict[str, Any
             {
                 "id": "task-1",
                 "name": "OpenAI",
-                "binding": "openai",
+                "binding": "custom",
                 "base_url": "https://api.openai.com/v1",
                 "api_key": "sk-task",
                 "models": [

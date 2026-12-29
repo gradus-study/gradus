@@ -22,7 +22,6 @@ from deeptutor.services.keypool import primary_api_key
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
     api_format_from_legacy,
-    canonical_provider_name,
     effective_backend,
     find_by_name,
     normalize_api_format,
@@ -65,11 +64,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _is_openai_compatible(binding: str | None, api_format: str = "auto") -> bool:
-    canonical = canonical_provider_name(binding) or (binding or "").strip().lower()
-    spec = find_by_name(canonical)
+    spec = find_by_name(binding)
     if not spec:
         return False
-    return effective_backend(spec, api_format) in {"openai_compat", "azure_openai"}
+    return effective_backend(spec, api_format) == "openai_compat"
 
 
 def _set_openai_env_vars(
@@ -116,7 +114,7 @@ class LLMConfig:
     api_key: str | list[str]
     base_url: str | None = None
     effective_url: str | None = None
-    binding: str = "openai"
+    binding: str = "custom"
     provider_name: str = "routing"
     provider_mode: str = "standard"
     api_version: str | None = None
@@ -190,20 +188,6 @@ def _get_llm_config_from_resolver() -> LLMConfig:
     if not resolved.effective_url and resolved.provider_mode != "oauth":
         raise LLMConfigError(
             "No effective LLM endpoint resolved. Please configure base_url or provider defaults."
-        )
-    # api_key may be a list (key pool); only the resolved primary key counts
-    # for the placeholder check — set membership on the raw list raises
-    # TypeError for unhashable list (PR #962 semantics).
-    primary_key = primary_api_key(resolved.api_key)
-    is_placeholder_key = primary_key in {None, "", "no-key", "sk-no-key-required"}
-    if (
-        resolved.provider_name == "openai"
-        and resolved.provider_mode == "standard"
-        and is_placeholder_key
-    ):
-        raise LLMConfigError(
-            "OpenAI API key is not configured. Set it in Settings > Providers, "
-            "or select a local provider such as Ollama."
         )
     return LLMConfig(
         model=resolved.model,

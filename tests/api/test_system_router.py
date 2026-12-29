@@ -34,7 +34,7 @@ async def test_embeddings_connection_uses_batch_probe(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         system_router,
         "get_embedding_config",
-        lambda: SimpleNamespace(model="embed-test", binding="openai"),
+        lambda: SimpleNamespace(model="embed-test", binding="custom"),
     )
     monkeypatch.setattr(system_router, "get_embedding_client", lambda: _FakeClient())
 
@@ -55,7 +55,7 @@ async def test_embeddings_connection_rejects_partial_batch_response(
     monkeypatch.setattr(
         system_router,
         "get_embedding_config",
-        lambda: SimpleNamespace(model="embed-test", binding="openai"),
+        lambda: SimpleNamespace(model="embed-test", binding="custom"),
     )
     monkeypatch.setattr(system_router, "get_embedding_client", lambda: _FakeClient())
 

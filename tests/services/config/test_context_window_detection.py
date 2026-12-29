@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -15,8 +16,8 @@ def _config(**overrides):
         "api_key": "sk-test",
         "base_url": "https://api.example.com/v1",
         "effective_url": "https://api.example.com/v1",
-        "binding": "openai",
-        "provider_name": "openai",
+        "binding": "custom",
+        "provider_name": "custom",
         "provider_mode": "standard",
         "api_version": None,
         "extra_headers": {},

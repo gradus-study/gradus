@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for OpenAI SDK HTTP client options shared across providers."""
 
 from __future__ import annotations
@@ -71,22 +72,6 @@ def test_provider_core_passes_disable_ssl_http_client(monkeypatch: pytest.Monkey
     assert clients[0].kwargs["verify"] is False
 
 
-def test_azure_provider_passes_disable_ssl_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deeptutor.services.llm.provider_core import azure_openai_provider as azure_mod
-
-    clients = _enable_ssl_override(monkeypatch)
-    captured = _capture_async_openai(monkeypatch, azure_mod)
-
-    azure_mod.AzureOpenAIProvider(
-        api_key="sk-test",
-        api_base="https://example.openai.azure.com",
-        default_model="gpt-test",
-    )
-
-    assert captured[0]["http_client"] is clients[0]
-    assert clients[0].kwargs["verify"] is False
-
-
 def test_agentic_client_passes_disable_ssl_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
     """The agentic handle builds its SDK client through the same helper as provider_core."""
     from deeptutor.runtime.agentic import client as agentic_mod
@@ -110,24 +95,3 @@ def test_agentic_client_passes_disable_ssl_http_client(monkeypatch: pytest.Monke
     assert captured[0]["default_headers"]["X-Test"] == "1"
     assert "x-session-affinity" in captured[0]["default_headers"]
 
-
-def test_embedding_sdk_passes_disable_ssl_http_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from deeptutor.services.embedding.adapters import openai_sdk as embedding_mod
-
-    clients = _enable_ssl_override(monkeypatch)
-    captured = _capture_async_openai(monkeypatch, embedding_mod)
-
-    adapter = embedding_mod.OpenAISDKEmbeddingAdapter(
-        {
-            "api_key": "sk-test",
-            "base_url": "https://example.com/v1",
-            "model": "text-embedding-3-large",
-            "request_timeout": 30,
-        }
-    )
-    adapter._build_client()
-
-    assert captured[0]["http_client"] is clients[0]
-    assert clients[0].kwargs == {"verify": False, "timeout": 60}

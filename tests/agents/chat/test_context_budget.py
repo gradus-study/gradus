@@ -411,7 +411,7 @@ async def test_turn_result_carries_the_context_budget(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         "deeptutor.agents.loop.pipeline.get_llm_config",
         lambda: SimpleNamespace(
-            binding="openai",
+            binding="custom",
             model="gpt-test",
             api_key="k",
             base_url="u",
@@ -484,7 +484,7 @@ async def test_forced_finish_still_reports_the_tools_the_turn_carried(
     monkeypatch.setattr(
         "deeptutor.agents.loop.pipeline.get_llm_config",
         lambda: SimpleNamespace(
-            binding="openai",
+            binding="custom",
             model="gpt-test",
             api_key="k",
             base_url="u",

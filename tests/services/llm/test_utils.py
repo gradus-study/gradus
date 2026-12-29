@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for LLM utility helpers."""
 
 import pytest
@@ -110,7 +111,6 @@ def test_collect_model_names() -> None:
 
 
 def test_build_auth_headers() -> None:
-    """Auth headers should vary by provider binding."""
+    """Auth headers follow the selected custom endpoint format."""
     assert build_auth_headers("key", binding="anthropic")["x-api-key"] == "key"
-    assert build_auth_headers("key", binding="azure")["api-key"] == "key"
-    assert build_auth_headers("key")["Authorization"] == "Bearer key"
+    assert build_auth_headers("key", binding="custom")["Authorization"] == "Bearer key"

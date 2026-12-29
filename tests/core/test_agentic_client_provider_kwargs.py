@@ -27,7 +27,7 @@ def test_agentic_kwargs_leave_deepseek_flash_thinking_to_the_provider() -> None:
         temperature=0.7,
         model="deepseek-v4-flash",
         max_tokens=1024,
-        binding="deepseek",
+        binding="custom",
     )
 
     assert kwargs["max_tokens"] == 1024
@@ -40,7 +40,7 @@ def test_agentic_kwargs_enable_deepseek_pro_thinking_by_default() -> None:
         temperature=0.7,
         model="deepseek-v4-pro",
         max_tokens=1024,
-        binding="deepseek",
+        binding="custom",
     )
 
     assert kwargs["reasoning_effort"] == "high"
@@ -52,7 +52,7 @@ def test_agentic_kwargs_use_provider_minimal_thinking_without_top_level_effort()
         temperature=0.7,
         model="deepseek-v4-pro",
         max_tokens=1024,
-        binding="deepseek",
+        binding="custom",
         reasoning_effort="minimal",
     )
 
@@ -161,10 +161,11 @@ async def _stream_for(provider: object, monkeypatch, **request_kwargs):
     )
     client = build_openai_client(
         LLMClientConfig(
-            binding="custom_anthropic",
+            binding="custom",
             model="m",
             api_key="test-key",
             base_url="https://provider.example/v1",
+            api_format="anthropic",
         )
     )
     if "max_completion_tokens" not in request_kwargs:
@@ -308,25 +309,13 @@ async def test_provider_stream_does_not_retry_a_permanent_error(monkeypatch) -> 
     assert "x-api-key" in str(excinfo.value)
 
 
-@pytest.mark.parametrize("binding", ["moonshot", "openai", "custom"])
-def test_agentic_kwargs_drop_temperature_for_bare_kimi_k3(binding: str) -> None:
-    kwargs = build_completion_kwargs(
-        temperature=0.2,
-        model="k3",
-        max_tokens=256,
-        binding=binding,
-    )
-
-    assert kwargs == {"max_tokens": 256}
-
-
 @pytest.mark.parametrize("model", ["sk3", "k30", "vendor/k3"])
 def test_short_k3_override_does_not_match_unrelated_models(model: str) -> None:
     kwargs = build_completion_kwargs(
         temperature=0.2,
         model=model,
         max_tokens=256,
-        binding="moonshot",
+        binding="custom",
     )
 
     assert kwargs["temperature"] == pytest.approx(0.2)
@@ -335,10 +324,6 @@ def test_short_k3_override_does_not_match_unrelated_models(model: str) -> None:
 @pytest.mark.parametrize(
     ("binding", "model"),
     [
-        ("azure_openai", "gpt-5-mini"),
-        ("azure_openai", "o3-mini"),
-        ("azure_openai", "o4-mini"),
-        ("openai", "gpt-5"),
         ("custom", "gpt-5-mini"),
         ("custom", "o3-mini"),
         ("custom", "o4-mini"),
@@ -358,7 +343,7 @@ def test_agentic_kwargs_drop_temperature_for_openai_reasoning_models(
     assert "temperature" not in kwargs
 
 
-@pytest.mark.parametrize("binding", ["azure_openai", "openai", "custom"])
+@pytest.mark.parametrize("binding", ["custom"])
 def test_agentic_kwargs_keep_temperature_for_gpt_4o(binding: str) -> None:
     kwargs = build_completion_kwargs(
         temperature=0.2,
@@ -371,7 +356,7 @@ def test_agentic_kwargs_keep_temperature_for_gpt_4o(binding: str) -> None:
 
 
 def test_native_provider_adapters_accept_tool_calling() -> None:
-    assert can_use_native_tool_calling(binding="custom_anthropic", model="test-model") is True
+    assert can_use_native_tool_calling(binding="custom", model="test-model") is True
 
 
 def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatch) -> None:
@@ -392,11 +377,12 @@ def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatc
 
     client = build_openai_client(
         LLMClientConfig(
-            binding="custom_anthropic",
+        binding="custom",
             model="claude-test",
             api_key="sk-test",
             base_url="https://anthropic.example/v1",
             extra_headers={"X-Test": "1"},
+        api_format="anthropic",
         )
     )
 
@@ -447,7 +433,7 @@ async def test_build_openai_client_tries_every_api_key_after_429(monkeypatch) ->
     )
     client = build_openai_client(
         LLMClientConfig(
-            binding="openai",
+            binding="custom",
             model="gpt-test",
             api_key=["key-a", "key-b", "key-c"],
             base_url="https://example.test/v1",
@@ -462,7 +448,7 @@ async def test_build_openai_client_tries_every_api_key_after_429(monkeypatch) ->
 
 
 @pytest.mark.asyncio
-async def test_direct_openai_gpt5_agentic_tools_use_provider_adapter(monkeypatch) -> None:
+async def test_explicit_responses_format_uses_provider_adapter(monkeypatch) -> None:
     captured: dict = {}
 
     class FakeResponses:
@@ -506,10 +492,11 @@ async def test_direct_openai_gpt5_agentic_tools_use_provider_adapter(monkeypatch
     await agentic_client.close_agentic_client_pool()
     client = build_openai_client(
         LLMClientConfig(
-            binding="openai",
+            binding="custom",
             model="gpt-5.6-luna",
             api_key="sk-test",
             base_url="https://api.openai.com/v1",
+            api_format="openai_responses",
         )
     )
     tools = [
@@ -543,70 +530,25 @@ async def test_direct_openai_gpt5_agentic_tools_use_provider_adapter(monkeypatch
 
 
 def test_anthropic_backend_can_use_native_tool_calling() -> None:
-    assert can_use_native_tool_calling(binding="custom_anthropic", model="claude-test") is True
-    assert can_use_native_tool_calling(binding="minimax_anthropic", model="MiniMax-M3") is True
+    assert can_use_native_tool_calling(binding="custom", model="claude-test") is True
 
 
 def test_custom_qwen_can_use_native_tool_calling() -> None:
     assert can_use_native_tool_calling(binding="custom", model="qwen3.6-plus") is True
-    assert can_use_native_tool_calling(binding="dashscope", model="qwen-plus") is True
 
 
 def test_siliconflow_deepseek_can_use_native_tool_calling() -> None:
     assert (
         can_use_native_tool_calling(
-            binding="siliconflow",
+            binding="custom",
             model="deepseek-ai/DeepSeek-V4-Pro",
         )
         is True
     )
 
 
-def test_registered_cloud_openai_compat_providers_enable_native_tools() -> None:
-    # Registered cloud OpenAI-compatible providers are tool-capable by default,
-    # even without a dedicated PROVIDER_CAPABILITIES entry — function calling is
-    # part of the OpenAI-compatible API contract. Guards against silently
-    # disabling native tools when a new cloud provider joins the registry (the
-    # gap that affected SiliconFlow before #584).
-    for binding in (
-        "gemini",
-        "zhipu",
-        "qianfan",
-        "stepfun",
-        "xiaomi_mimo",
-        "nvidia_nim",
-        "aihubmix",
-        "atlascloud",
-        "unifically",
-        "cheaperinference",
-        "api_route",
-        "requesty",
-        "futureinfra",
-        "opper",
-        "y_api",
-        "onomeo",
-        "runcrate",
-        "llmtr",
-        "cloudgpu",
-        "edenai",
-        "novita",
-        "volcengine_coding_plan",
-        "byteplus_coding_plan",
-    ):
-        assert can_use_native_tool_calling(binding=binding, model=None) is True, binding
-
-
-def test_local_backends_stay_opted_out_of_native_tools() -> None:
-    # Local OpenAI-compatible servers have model-dependent, unreliable tool support.
-    for binding in (
-        "ollama",
-        "vllm",
-        "lm_studio",
-        "llama_cpp",
-        "lemonade",
-        "ovms",
-    ):
-        assert can_use_native_tool_calling(binding=binding, model=None) is False, binding
+def test_custom_endpoint_can_use_native_tool_calling() -> None:
+    assert can_use_native_tool_calling(binding="custom", model=None) is True
 
 
 def test_unknown_binding_does_not_enable_native_tools() -> None:
@@ -698,7 +640,7 @@ async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> Non
         agentic_client, "load_system_settings", lambda: {"disable_ssl_verify": False}
     )
     base = LLMClientConfig(
-        binding="openai",
+        binding="custom",
         model="model-0",
         api_key="secret",
         base_url="https://example.test/v1",
@@ -711,7 +653,7 @@ async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> Non
         clients.append(
             build_openai_client(
                 LLMClientConfig(
-                    binding="openai",
+                    binding="custom",
                     model=f"model-{index}",
                     api_key="secret",
                     base_url="https://example.test/v1",

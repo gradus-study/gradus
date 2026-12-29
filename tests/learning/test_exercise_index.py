@@ -757,17 +757,6 @@ class TestRuleWriterRequest:
         assert seen["response_format"] == {"type": "json_object"}
         assert seen["messages"] == messages and seen["temperature"] == 0.0
 
-    def test_dashscope_turns_thinking_off_with_enable_thinking_false(self):
-        from deeptutor.services.llm.reasoning_params import build_openai_compatible_reasoning_kwargs
-        from deeptutor.services.provider_registry import find_by_name
-
-        spec = find_by_name("dashscope")
-        kwargs = build_openai_compatible_reasoning_kwargs(
-            spec=spec, binding="dashscope", model="deepseek-v4.1-flash", reasoning_effort="none"
-        )
-        assert kwargs == {"extra_body": {"enable_thinking": False}}
-
-
 class TestRegexSafety:
     def test_a_long_pattern_is_refused(self):
         with pytest.raises(RuleSpecError):

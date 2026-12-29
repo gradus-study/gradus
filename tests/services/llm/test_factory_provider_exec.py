@@ -23,7 +23,7 @@ from deeptutor.services.llm.provider_factory import close_runtime_provider_pool
 def publish_llm_profile(casdoor_models):
     def publish(
         *,
-        binding: str = "openai",
+        binding: str = "custom",
         model: str = "gpt-4o-mini",
         headers: dict[str, str] | None = None,
         reasoning_effort: str | None = None,
@@ -214,7 +214,7 @@ async def test_explicit_call_inherits_profile_reasoning_and_headers(
             model="gpt-4o-mini",
             api_key="synthetic-key",
             base_url="https://models.example.test/v1",
-            binding="openai",
+            binding="custom",
         )
         == "ok"
     )
@@ -233,8 +233,8 @@ async def test_complete_with_config_uses_snapshot_without_global_resolution(
         model="snapshot-model",
         api_key="snapshot-key",
         base_url="https://snapshot.example.test/v1",
-        binding="openai",
-        provider_name="openai",
+        binding="custom",
+        provider_name="custom",
         extra_headers={},
     )
 
@@ -285,8 +285,8 @@ async def test_stream_does_not_replay_reasoning_as_final_content(monkeypatch):
         model="synthetic-model",
         api_key="synthetic-key",
         base_url="https://models.example.test/v1",
-        binding="openai",
-        provider_name="openai",
+        binding="custom",
+        provider_name="custom",
         extra_headers={},
     )
     provider = _ReasoningOnlyProvider()
@@ -305,7 +305,7 @@ async def test_stream_does_not_replay_reasoning_as_final_content(monkeypatch):
 @pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
 async def test_complete_hides_content_duplicated_from_reasoning(publish_llm_profile, http_boundary):
-    publish_llm_profile(binding="anthropic", model="claude-sonnet-4-20250514")
+    publish_llm_profile(binding="custom", model="claude-sonnet-4-20250514", api_format="anthropic")
     requests, clients, _, responses, prepare_anthropic = http_boundary
     prepare_anthropic()
     same_trace = "Let me draft ~320 words."
@@ -338,7 +338,7 @@ async def test_complete_injects_openai_image_parts(publish_llm_profile, http_bou
 @pytest.mark.real_llm_resolver
 @pytest.mark.asyncio
 async def test_complete_injects_anthropic_image_parts(publish_llm_profile, http_boundary):
-    publish_llm_profile(binding="anthropic", model="claude-sonnet-4-20250514")
+    publish_llm_profile(binding="custom", model="claude-sonnet-4-20250514", api_format="anthropic")
     requests, _, _, _, prepare_anthropic = http_boundary
     prepare_anthropic()
 
@@ -374,7 +374,7 @@ async def test_complete_injects_custom_anthropic_image_parts(publish_llm_profile
 async def test_complete_omits_unsupported_deepseek_response_format(
     publish_llm_profile, http_boundary
 ):
-    publish_llm_profile(binding="deepseek", model="deepseek-reasoner")
+    publish_llm_profile(binding="custom", model="deepseek-reasoner")
     requests, _, _, _, _ = http_boundary
 
     assert await complete("hello", response_format={"type": "json_object"}) == "ok"

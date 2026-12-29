@@ -88,7 +88,7 @@ def _seed_catalog(tmp_path: Path, *, service: str, profile: str, model: str) -> 
             {
                 "id": profile,
                 "name": "Test profile",
-                "binding": "openai",
+                "binding": "custom",
                 "base_url": "https://example.invalid/v1",
                 "api_key": "sk-test",
                 "models": [{"id": model, "name": model, "model": model}],
@@ -289,7 +289,7 @@ async def test_a_passing_probe_commits(
     outcome = await apply_setting("catalog.llm", "p1::m2")
 
     assert outcome.ok, outcome.error
-    assert probed == [("openai", "m2")], "the selected provider and model must both be probed"
+    assert probed == [("custom", "m2")], "the selected provider and model must both be probed"
     stored = get_model_catalog_service().load()["services"]["llm"]
     assert stored["active_model_id"] == "m2"
 

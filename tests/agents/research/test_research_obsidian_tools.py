@@ -103,7 +103,7 @@ def _make_pipeline(
     kb_name: str | None = None,
 ) -> ResearchPipeline:
     class _FakeLLM:
-        binding = "openai"
+        binding = "custom"
         model = "gpt-x"
         api_key = "k"
         base_url = "u"

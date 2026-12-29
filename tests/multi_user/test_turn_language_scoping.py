@@ -29,7 +29,7 @@ def turn_admission(monkeypatch, make_user):
                 "profiles": [
                     {
                         "id": "test-profile",
-                        "binding": "openai",
+                        "binding": "custom",
                         "api_key": "synthetic-key",
                         "models": [{"id": "test-model", "model": "test-model"}],
                     }

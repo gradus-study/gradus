@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Anthropic provider — direct SDK integration for Claude models.
 
 Handles message format conversion (OpenAI -> Anthropic Messages API),
@@ -16,7 +17,6 @@ from typing import Any
 import json_repair
 
 from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
-from deeptutor.services.llm.reasoning_params import minimax_reasoning_kwargs
 from deeptutor.services.provider_registry import ANTHROPIC_EFFORT_BASED_FAMILIES
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
@@ -415,15 +415,7 @@ class AnthropicProvider(LLMProvider):
         if system:
             kwargs["system"] = system
 
-        minimax = (
-            minimax_reasoning_kwargs(model_name, effort, anthropic=True)
-            if getattr(self, "_binding", "anthropic") in {"minimax", "minimax_anthropic"}
-            else None
-        )
-        if minimax is not None:
-            kwargs.update(minimax)
-            thinking_enabled = minimax["thinking"]["type"] != "disabled"
-        elif thinking_enabled and effort_based:
+        if thinking_enabled and effort_based:
             # These families reject enabled+budget_tokens with a 400 —
             # adaptive is their only on-mode, so any real effort level maps
             # to adaptive (no budget headroom needed). Off-sentinels omit

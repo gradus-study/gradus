@@ -143,7 +143,7 @@ def judge_model(make_user, casdoor_models, monkeypatch):
     profile = {
         "id": "site",
         "name": "Site",
-        "binding": "openai",
+        "binding": "custom",
         "base_url": "https://api.openai.com/v1",
         "api_key": "sk-test",
         "models": [{"name": model["id"], **model} for model in models],

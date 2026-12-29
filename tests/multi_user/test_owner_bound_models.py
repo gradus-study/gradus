@@ -36,7 +36,7 @@ def _catalog(*, owner_bound: bool) -> dict:
     profile: dict = {
         "id": CODEX_PROFILE,
         "name": "OpenAI Codex",
-        "binding": "openai",
+        "binding": "custom",
         "api_key": "synthetic-team-key",
         "models": [
             {
@@ -117,7 +117,7 @@ def test_ordinary_shared_profiles_stay_grantable(tmp_path, monkeypatch):
         granted = model_access.redacted_model_access()["llm"]
         assert [item["model_id"] for item in granted] == ["m-sol"]
         option = model_access.allowed_llm_options()["options"][0]
-        assert option["provider"] == "openai"
+        assert option["provider"] == "custom"
         assert option["reasoning_effort"] == "high"
         assert option["is_active_default"] is True
         assert model_access.allowed_llm_options()["active"] == {
@@ -143,9 +143,9 @@ def test_a_codebuddy_profile_is_owner_bound_by_its_binding() -> None:
     assert model_access.is_owner_bound({"binding": "codebuddy"}) is True
     assert model_access.is_owner_bound({"binding": "CodeBuddy"}) is True
     # An ordinary team key stays grantable.
-    assert model_access.is_owner_bound({"binding": "openai"}) is False
+    assert model_access.is_owner_bound({"binding": "custom"}) is False
     # The explicit flag still wins for anything else that sets it.
-    assert model_access.is_owner_bound({"binding": "openai", "owner_bound": True}) is True
+    assert model_access.is_owner_bound({"binding": "custom", "owner_bound": True}) is True
 
 
 def test_individual_provider_references_keep_subscription_models_private(tmp_path, monkeypatch):

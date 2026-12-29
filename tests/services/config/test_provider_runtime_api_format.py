@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from deeptutor.runtime.agentic.client import can_use_native_tool_calling
 from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
 from deeptutor.services.llm import provider_factory
@@ -14,7 +16,6 @@ from deeptutor.services.llm.capabilities import (
 )
 from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
-from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
 
 
@@ -78,19 +79,6 @@ def test_custom_endpoint_in_anthropic_format_gets_the_anthropic_backend() -> Non
     assert isinstance(provider, AnthropicProvider)
 
 
-def test_legacy_custom_anthropic_binding_resolves_exactly_as_before() -> None:
-    resolved = resolve_llm_runtime_config(
-        catalog=_catalog(
-            _profile(binding="custom_anthropic", base_url="https://relay.example/anthropic")
-        )
-    )
-    assert resolved.provider_name == "custom_anthropic"
-    assert resolved.api_format == "anthropic"
-    assert isinstance(
-        provider_factory._build_runtime_provider(_runtime_config(resolved)), AnthropicProvider
-    )
-
-
 def test_openai_responses_format_sets_wire_api() -> None:
     resolved = resolve_llm_runtime_config(catalog=_catalog(_profile(api_format="openai_responses")))
     assert resolved.wire_api == "responses"
@@ -105,43 +93,21 @@ def test_legacy_wire_api_still_drives_the_protocol() -> None:
     assert resolved.wire_api == "responses"
 
 
-def test_minimax_anthropic_format_uses_the_vendor_anthropic_endpoint() -> None:
-    resolved = resolve_llm_runtime_config(
-        catalog=_catalog(_profile(binding="minimax", base_url="", api_format="anthropic"))
-    )
-    # The profile left base_url blank, so the vendor default for *this format*
-    # is what the runtime should fall back to.
-    assert resolved.effective_url == "https://api.minimax.io/anthropic"
-    provider = provider_factory._build_runtime_provider(_runtime_config(resolved))
-    assert isinstance(provider, AnthropicProvider)
-    assert str(provider._client.base_url).rstrip("/") == "https://api.minimax.io/anthropic"
-
-
-def test_openai_profile_with_api_version_is_an_azure_deployment() -> None:
-    config = LLMConfig(
-        model="deployment",
-        api_key="k",
-        base_url="https://example.openai.azure.com",
-        binding="openai",
-        provider_name="openai",
-        api_version="2024-02-01",
-    )
-    assert isinstance(provider_factory._build_runtime_provider(config), AzureOpenAIProvider)
-
-
 def test_model_capability_overrides_are_published_on_resolution() -> None:
-    profile = _profile(binding="ollama", base_url="http://localhost:11434/v1", api_key="")
+    profile = _profile(binding="custom", base_url="http://localhost:11434/v1", api_key="")
     profile["models"][0]["capabilities"] = {"tools": True, "vision": False}
     resolve_llm_runtime_config(catalog=_catalog(profile))
-    assert catalog_capability_override("ollama", "some-model", "supports_tools") is True
-    assert supports_tools("ollama", "some-model") is True
-    # The agentic gate normally refuses tools on local servers; the
-    # user's declaration is exactly what should override that.
-    assert can_use_native_tool_calling(binding="ollama", model="some-model") is True
-    assert can_use_native_tool_calling(binding="ollama", model="another-model") is False
+    assert catalog_capability_override("custom", "some-model", "supports_tools") is True
+    assert supports_tools("custom", "some-model") is True
+    assert can_use_native_tool_calling(binding="custom", model="some-model") is True
 
     # Removing the override in the catalog removes it at runtime too.
     del profile["models"][0]["capabilities"]
     resolve_llm_runtime_config(catalog=_catalog(profile))
-    assert catalog_capability_override("ollama", "some-model", "supports_tools") is None
-    assert can_use_native_tool_calling(binding="ollama", model="some-model") is False
+    assert catalog_capability_override("custom", "some-model", "supports_tools") is None
+
+
+@pytest.mark.parametrize("binding", ["openai", "anthropic", "openrouter", "ollama", "made-up"])
+def test_unknown_catalog_provider_fails_during_resolution(binding: str) -> None:
+    with pytest.raises(ValueError, match=repr(binding)):
+        resolve_llm_runtime_config(catalog=_catalog(_profile(binding=binding)))

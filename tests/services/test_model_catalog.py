@@ -114,7 +114,7 @@ def test_load_does_not_sync_existing_active_profiles_from_dotenv(tmp_path: Path)
         {
           "id": "llm-profile-default",
           "name": "Default LLM Endpoint",
-          "binding": "openai",
+          "binding": "custom",
           "base_url": "https://old-llm.example/v1",
           "api_key": "old-llm-key",
           "api_version": "",
@@ -132,7 +132,7 @@ def test_load_does_not_sync_existing_active_profiles_from_dotenv(tmp_path: Path)
         {
           "id": "embedding-profile-default",
           "name": "Default Embedding Endpoint",
-          "binding": "openai",
+          "binding": "custom",
           "base_url": "https://old-emb.example/v1",
           "api_key": "old-emb-key",
           "api_version": "",
@@ -163,13 +163,13 @@ def test_load_does_not_sync_existing_active_profiles_from_dotenv(tmp_path: Path)
     emb_profile = catalog["services"]["embedding"]["profiles"][0]
     emb_model = emb_profile["models"][0]
 
-    assert llm_profile["binding"] == "openai"
+    assert llm_profile["binding"] == "custom"
     assert llm_profile["base_url"] == "https://old-llm.example/v1"
     assert llm_profile["api_key"] == "old-llm-key"
     assert llm_model["model"] == "old-model"
     assert llm_model["name"] == "old-model"
-    assert emb_profile["binding"] == "openai"
-    assert emb_profile["base_url"] == "https://old-emb.example/v1/embeddings"
+    assert emb_profile["binding"] == "custom"
+    assert emb_profile["base_url"] == "https://old-emb.example/v1"
     assert emb_profile["api_key"] == "old-emb-key"
     assert emb_model["model"] == "old-embedding"
     assert emb_model["name"] == "old-embedding"
@@ -294,7 +294,7 @@ def test_load_migrates_only_legacy_dashscope_stt_model(tmp_path: Path):
                             },
                             {
                                 "id": "other-profile",
-                                "binding": "openai",
+                                "binding": "custom",
                                 "models": [
                                     {
                                         "id": "other-model",
@@ -348,7 +348,7 @@ def test_load_migrates_legacy_stt_for_effective_provider_refs(tmp_path: Path):
                             },
                             {
                                 "id": "model-ref",
-                                "binding": "openai",
+                                "binding": "custom",
                                 "models": [
                                     {
                                         "id": "model-ref-model",
@@ -398,32 +398,32 @@ def test_load_migrates_legacy_stt_for_effective_provider_refs(tmp_path: Path):
     assert json.loads(catalog_path.read_text(encoding="utf-8")) == loaded
 
 
-def test_load_normalizes_wire_api_to_supported_profile_backends(tmp_path: Path):
+def test_load_keeps_custom_wire_api_and_normalizes_unknown_wire_api(tmp_path: Path):
     catalog_path = tmp_path / "model_catalog.json"
     catalog_path.write_text(
         json.dumps(
             {
                 "services": {
                     "llm": {
-                        "active_profile_id": "azure-profile",
-                        "active_model_id": "azure-model",
+                        "active_profile_id": "custom-profile",
+                        "active_model_id": "custom-model",
                         "profiles": [
                             {
-                                "id": "azure-profile",
-                                "name": "Azure",
-                                "binding": "azure_openai",
+                                "id": "custom-profile",
+                                "name": "Custom",
+                                "binding": "custom",
                                 "wire_api": "responses",
                                 "models": [
                                     {
-                                        "id": "azure-model",
-                                        "name": "Deployment",
-                                        "model": "deployment-name",
+                                        "id": "custom-model",
+                                        "name": "Model",
+                                        "model": "test-model",
                                     }
                                 ],
                             },
                             {
-                                "id": "custom-profile",
-                                "name": "Custom",
+                                "id": "unknown-wire-profile",
+                                "name": "Unknown wire",
                                 "binding": "custom",
                                 "wire_api": "unknown-protocol",
                                 "models": [],
@@ -439,66 +439,8 @@ def test_load_normalizes_wire_api_to_supported_profile_backends(tmp_path: Path):
     loaded = ModelCatalogService(path=catalog_path).load()
     profiles = loaded["services"]["llm"]["profiles"]
 
-    assert profiles[0]["wire_api"] == "auto"
+    assert profiles[0]["wire_api"] == "responses"
     assert profiles[1]["wire_api"] == "auto"
-
-
-def _gemini_embedding_catalog(path: Path, model: str) -> Path:
-    path.write_text(
-        json.dumps(
-            {
-                "services": {
-                    "embedding": {
-                        "active_profile_id": "gemini-profile",
-                        "active_model_id": "gemini-model",
-                        "profiles": [
-                            {
-                                "id": "gemini-profile",
-                                "name": "Gemini",
-                                "binding": "gemini",
-                                "base_url": "",
-                                "api_key": "test-key",
-                                "models": [
-                                    {
-                                        "id": "gemini-model",
-                                        "name": model,
-                                        "model": model,
-                                    }
-                                ],
-                            }
-                        ],
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
-
-
-def test_load_sets_gemini_native_endpoint_from_active_embedding_model(tmp_path: Path):
-    catalog_path = _gemini_embedding_catalog(tmp_path / "model_catalog.json", "gemini-embedding-2")
-
-    catalog = ModelCatalogService(path=catalog_path).load()
-
-    profile = catalog["services"]["embedding"]["profiles"][0]
-    assert profile["base_url"].endswith("/models/gemini-embedding-2:batchEmbedContents")
-
-
-def test_load_keeps_older_gemini_embedding_models_on_the_openai_path(tmp_path: Path):
-    """The native route sends a taskType and L2-normalizes, so moving an
-    existing gemini-embedding-001 profile there would change its document
-    vectors and invalidate the index built from them."""
-    catalog_path = _gemini_embedding_catalog(
-        tmp_path / "model_catalog.json", "gemini-embedding-001"
-    )
-
-    catalog = ModelCatalogService(path=catalog_path).load()
-
-    profile = catalog["services"]["embedding"]["profiles"][0]
-    assert profile["base_url"] == (
-        "https://generativelanguage.googleapis.com/v1beta/openai/embeddings"
-    )
 
 
 def test_load_persists_normalized_active_ids(tmp_path: Path):
@@ -514,7 +456,7 @@ def test_load_persists_normalized_active_ids(tmp_path: Path):
                             {
                                 "id": "llm-profile-a",
                                 "name": "A",
-                                "binding": "openai",
+                                "binding": "custom",
                                 "base_url": "https://example.test/v1",
                                 "api_key": "sk",
                                 "models": [

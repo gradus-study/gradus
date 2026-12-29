@@ -278,7 +278,7 @@ def student(make_user: Any, casdoor_models: Any) -> Iterator[Student]:
                     "profiles": [
                         {
                             "id": "team",
-                            "binding": "openai",
+                            "binding": "custom",
                             "api_key": "synthetic-key",
                             "models": models,
                         }

@@ -1,13 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Tests for the opt-in ``encoding_format`` request param.
 
-The dataclass default is ``None`` (see ``EmbeddingRequest``). Adapters then
-diverge on purpose:
+The dataclass default is ``None`` (see ``EmbeddingRequest``). The custom
+OpenAI-compatible adapter omits the parameter unless the caller sets one:
 
-* ``OpenAICompatibleEmbeddingAdapter`` (gateways) OMITS the param unless the
-  caller sets one explicitly — several gateways (e.g. SiliconFlow) return
-  HTTP 400 when it is present. Regression guard for #651.
-* ``OpenAISDKEmbeddingAdapter`` (official OpenAI/Azure) pins ``"float"`` when
-  none is set, because that API accepts it and callers expect float vectors.
+Some endpoints return HTTP 400 when ``encoding_format`` is present. Regression
+guard for that compatibility behavior.
 """
 
 from __future__ import annotations
