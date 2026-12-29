@@ -47,8 +47,6 @@
   "Model names, context windows, capabilities, and connection tests.": "Model names, context windows, capabilities, and connection tests.",
   "The model behind the calls Gradus makes on its own.": "The model behind the calls Gradus makes on its own.",
   "Embedding models, dimensions, and connection tests.": "Embedding models, dimensions, and connection tests.",
-  "Text-to-speech for reading replies aloud.": "Text-to-speech for reading replies aloud.",
-  "Speech-to-text for the composer microphone.": "Speech-to-text for the composer microphone.",
   "Upload caps and extraction budgets for chat attachments.": "Upload caps and extraction budgets for chat attachments.",
   "Claude Code": "Claude Code",
   "Model, reasoning effort, and run params for the local Claude Code.": "Model, reasoning effort, and run params for the local Claude Code.",

@@ -1,7 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
 import type { SettingsAccess } from "./settings-access";
-import { resolveSettingsKey } from "./settings-nav";
 
 /**
  * User settings: one rail for every role, holding only
@@ -45,7 +44,6 @@ export interface SettingsRoute {
 
 /** Keys whose page fully moved into a shared tab for every role. */
 const MOVED_TO_TAB: Record<string, SettingsTabKey> = {
-  overview: "general",
   knowledge: "kb",
   // The shortcuts tab became an app-wide help dialog (? / Ctrl-⌘-/), with a
   // View row on General.
@@ -60,14 +58,10 @@ const MOVED_TO_TAB: Record<string, SettingsTabKey> = {
 const ADMIN_ONLY = new Set([
   "connections",
   "llm",
-  "models",
   "task-models",
   "embedding",
   "search",
-  "tts",
-  "stt",
   "voice",
-  "agents",
   "tools",
   "capabilities",
   "attachments",
@@ -85,15 +79,15 @@ export function isAdminOnlySettingsKey(key: string): boolean {
 }
 
 /**
- * Map every `/settings/<section>` key — canonical, aliased or legacy — onto
- * the user rail, the profile page, or the admin panel.
+ * Map every `/settings/<section>` key onto the user rail, the profile page,
+ * or the admin panel.
  */
 export function resolveSettingsRoute(
   section: string,
   access: SettingsAccess,
 ): SettingsRoute {
   const rawKey = (section || "general").trim() || "general";
-  const key = resolveSettingsKey(rawKey);
+  const key = rawKey;
   const admin = access.resolved && !access.hideAdminOnly;
 
   if (isSettingsTabKey(key)) return { tab: key };

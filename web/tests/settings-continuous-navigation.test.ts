@@ -21,6 +21,7 @@ const admin = {
 test("legacy settings bookmarks resolve to independent pages, preserving profile links", () => {
   assert.equal(legacySettingsDestination("", ""), "/settings/general");
   assert.equal(legacySettingsDestination("#overview", ""), "/settings/general");
+  assert.equal(legacySettingsDestination("#document-parsing", ""), "/settings/general");
   assert.equal(
     legacySettingsDestination("#llm?profile=old%20id", ""),
     "/settings/llm?profile=old+id",
@@ -112,14 +113,16 @@ test("settings routes expose their configuration storage destinations", () => {
 });
 
 
-test("voice settings have independent legacy destinations", () => {
+test("voice settings keep one canonical destination", () => {
   const keys = visibleSettingsPages(admin).map(page => page.key);
   assert.ok(keys.includes("voice"));
+  assert.equal(settingsAnchorHref("voice"), "/settings/voice");
+  assert.equal(
+    legacySettingsDestination("#voice", "?profile=saved"),
+    "/settings/voice?profile=saved",
+  );
+  assert.equal(storagePathFor("/settings/voice"), "data/user/settings/model_catalog.json");
   for (const key of ["tts", "stt"]) {
-    assert.equal(settingsAnchorHref(key), "/settings/voice");
-    assert.equal(legacySettingsDestination(`#${key}`, "?profile=saved"), "/settings/voice?profile=saved");
-  }
-  for (const key of ["voice", "tts", "stt"]) {
-    assert.equal(storagePathFor(`/settings/${key}`), "data/user/settings/model_catalog.json");
+    assert.equal(legacySettingsDestination(`#${key}`, ""), "/settings/general");
   }
 });

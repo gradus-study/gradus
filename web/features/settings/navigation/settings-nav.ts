@@ -41,7 +41,7 @@ import type { SettingsAccess } from "@/features/settings/navigation/settings-acc
 /**
  * Settings information architecture.
  *
- * Independent settings pages, with legacy fragment aliases preserved.
+ * Independent settings pages and their navigation metadata.
  * This module remains the source for labels, visibility,
  * search metadata, and persistence hints.
  */
@@ -167,30 +167,6 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     icon: Search,
     tile: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
     service: "search",
-  },
-  {
-    key: "tts",
-    href: "/settings#tts",
-    label: { zh: "语音合成", en: "Text-to-Speech" },
-    blurb: {
-      zh: "朗读助手回复的 TTS 供应商。",
-      en: "Text-to-speech for reading replies aloud.",
-    },
-    icon: AudioLines,
-    tile: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
-    service: "tts",
-  },
-  {
-    key: "stt",
-    href: "/settings#stt",
-    label: { zh: "语音识别", en: "Speech-to-Text" },
-    blurb: {
-      zh: "转写麦克风录音的 STT 供应商。",
-      en: "Speech-to-text for the composer microphone.",
-    },
-    icon: Mic,
-    tile: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
-    service: "stt",
   },
 ];
 
@@ -450,23 +426,8 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 
 export const SETTINGS_HUB_HREF = "/settings";
 
-/** Stable aliases keep existing bookmarks and links from older clients working. */
-export const SETTINGS_ALIASES: Record<string, string> = {
-  tts: "voice",
-  stt: "voice",
-  overview: "general",
-  models: "llm",
-  chat: "general",
-  agents: "agent-claude-code",
-};
-
-export function resolveSettingsKey(key: string): string {
-  return SETTINGS_ALIASES[key] ?? key;
-}
-
-/** Kept as an API name for callers; URLs now address independent pages. */
 export function settingsAnchorHref(key: string): string {
-  return `${SETTINGS_HUB_HREF}/${resolveSettingsKey(key)}`;
+  return `${SETTINGS_HUB_HREF}/${key}`;
 }
 
 // The on-disk file (under data/user/settings/) each leaf module persists to.
@@ -482,8 +443,6 @@ const STORAGE_PATHS: Record<string, string> = {
   "/settings#llm": "data/user/settings/model_catalog.json",
   "/settings#embedding": "data/user/settings/model_catalog.json",
   "/settings#search": "data/user/settings/model_catalog.json",
-  "/settings#tts": "data/user/settings/model_catalog.json",
-  "/settings#stt": "data/user/settings/model_catalog.json",
   appearance: "data/user/settings/interface.json",
   network: "data/user/settings/system.json",
   workspace: "data/user/.runtime/workspaces.sqlite3",
@@ -493,8 +452,6 @@ const STORAGE_PATHS: Record<string, string> = {
   llm: "data/user/settings/model_catalog.json",
   embedding: "data/user/settings/model_catalog.json",
   search: "data/user/settings/model_catalog.json",
-  tts: "data/user/settings/model_catalog.json",
-  stt: "data/user/settings/model_catalog.json",
   tools: "data/user/settings/interface.json",
   attachments: "data/user/settings/system.json",
   capabilities: "data/user/settings/main.yaml · agents.yaml",
@@ -514,7 +471,7 @@ export function storagePathFor(
   if (pathname === SETTINGS_HUB_HREF) {
     return activeSection ? (STORAGE_PATHS[activeSection] ?? null) : null;
   }
-  const key = resolveSettingsKey(pathname.replace(/^\/settings[\/#]?/, ""));
+  const key = pathname.replace(/^\/settings[\/#]?/, "");
   if (key === "general") return "data/user/settings/interface.json";
   if (key.startsWith("agent-")) return "data/user/settings/subagent.json";
   return STORAGE_PATHS[key] ?? STORAGE_PATHS[pathname] ?? null;
