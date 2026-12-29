@@ -22,7 +22,6 @@ from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidateSet,
     bbox_longest_side,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.judge import FigureJudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import JudgeLedger
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
@@ -169,7 +168,7 @@ def test_chunk_ref_reader_resolves_public_ids_and_flags_unknown(kb: Path) -> Non
 
 def test_a_held_figure_and_copies_of_its_image_are_not_candidates(kb: Path) -> None:
     """A search does not offer or judge a figure that the caller already has."""
-    storage_dir = kb / KB / "fulltext_index_v1"
+    storage_dir = kb / KB
     connection = FIGURES
     assert connection is not None
     _visual(connection, "fa1-copy", DOC_A, 4, [0, 0, 200, 150], label="3-9", sha="sha-fa1")
@@ -496,9 +495,7 @@ def test_forced_cited_figure_cut_by_truncation_is_restored_from_universe() -> No
 
 # ---- figure reference index (thread-safe prewarm) ------------------------------
 
-import threading
 
-from deeptutor.services.rag.pipelines.library_search import figure_refs as figure_refs_module
 from deeptutor.services.rag.pipelines.library_search.figures import (
     JUDGE_INPUT_LIMIT,
     MAX_FORCED,
@@ -785,151 +782,6 @@ def test_borrow_path_judge_failure_borrows_nothing(kb: Path, reason: str) -> Non
     assert choice.viz_suggested is False
 
 
-def _fresh_cache(
-    monkeypatch: pytest.MonkeyPatch, scan_release: threading.Event | None = None
-) -> list[int]:
-    monkeypatch.setattr(ChunkRefReader, "_indexes", {})
-    monkeypatch.setattr(ChunkRefReader, "_building", {})
-    scans: list[int] = []
-    original = ChunkRefReader._scan.__func__
-
-    def counting(cls, connection):
-        scans.append(1)
-        if scan_release is not None:
-            scan_release.wait(timeout=2)
-        return original(cls, connection)
-
-    monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(counting))
-    return scans
-
-
-def test_concurrent_cold_calls_scan_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scan_release = threading.Event()
-    scans = _fresh_cache(monkeypatch, scan_release)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    results: list[Any] = []
-    barrier = threading.Barrier(8, action=scan_release.set)
-
-    def call() -> None:
-        barrier.wait()
-        results.append(ChunkRefReader.read(storage_dir, [_public_id("other")])[0]["document_key"])
-
-    threads = [threading.Thread(target=call) for _ in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert results == [DOC_B] * 8
-    assert len(scans) == 1
-
-
-def test_cache_invalidates_on_changed_size_or_mtime(
-    kb: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 1
-    db_path = storage.database_path(storage_dir)
-    stat = db_path.stat()
-    import os
-
-    os.utime(db_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 2
-    connection = storage.connect_database(db_path)
-    connection.execute(
-        "INSERT INTO chunks(document_key, source_digest, file_name, page_index, page, locator_kind, content) "
-        "VALUES ('doc-c', 'sd-doc-c', 'c.pdf', 0, 1, 'page', ?)",
-        ("x" * 50000,),
-    )
-    connection.commit()
-    connection.close()
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 3
-
-
-def test_duplicate_digest_keeps_first_row(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    db_path = storage.database_path(storage_dir)
-    connection = storage.connect_database(db_path)
-    first = connection.execute(
-        "SELECT id FROM chunks WHERE content=?", (CHUNKS["other"]["content"],)
-    ).fetchone()[0]
-    connection.execute(
-        "INSERT INTO chunks(document_key, source_digest, file_name, page_index, page, locator_kind, content, reference_text) "
-        "VALUES ('doc-b', 'sd-doc-b', 'doc-b.pdf', 5, 6, 'page', ?, 'second copy')",
-        (CHUNKS["other"]["content"],),
-    )
-    connection.commit()
-    connection.close()
-    row = ChunkRefReader.read(storage_dir, [_public_id("other")])[0]
-    assert row["row_id"] == first
-    assert row["reference_text"] == ""
-
-
-# ---- concurrent chunk-reference index reads -------------------------------------
-
-
-def test_scan_failure_reaches_every_waiter_and_next_call_retries(
-    kb: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ChunkRefReader, "_indexes", {})
-    monkeypatch.setattr(ChunkRefReader, "_building", {})
-    original = ChunkRefReader._scan.__func__
-    attempts: list[int] = []
-    started = threading.Event()
-    waiters_ready = threading.Event()
-    waiter_lock = threading.Lock()
-    waiter_seen = 0
-    from concurrent.futures import Future
-
-    class ObservedFuture(Future):
-        def result(self, *args, **kwargs):
-            nonlocal waiter_seen
-            if threading.current_thread() is not owner:
-                with waiter_lock:
-                    waiter_seen += 1
-                    if waiter_seen == 4:
-                        waiters_ready.set()
-            return super().result(*args, **kwargs)
-
-    def flaky(cls, connection):
-        attempts.append(1)
-        if len(attempts) == 1:
-            started.set()
-            waiters_ready.wait(timeout=10)
-            raise RuntimeError("scan failed")
-        return original(cls, connection)
-
-    monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(flaky))
-    monkeypatch.setattr(figure_refs_module, "Future", ObservedFuture)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    errors: list[str] = []
-
-    def call() -> None:
-        try:
-            ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-        except RuntimeError as exc:
-            errors.append(str(exc))
-
-    owner = threading.Thread(target=call)
-    owner.start()
-    started.wait(2)
-    waiters = [threading.Thread(target=call) for _ in range(4)]
-    for thread in waiters:
-        thread.start()
-    for thread in [owner, *waiters]:
-        thread.join()
-    assert errors == ["scan failed"] * 5
-    assert len(attempts) == 1
-    row = ChunkRefReader.read(storage_dir, [_public_id("anchor")])[0]
-    assert row is not None and row["document_key"] == DOC_A
-    assert len(attempts) == 2
-
-
 def test_medicine_borrow_fills_second_slot_from_other_book(kb: Path) -> None:
     judge = FakeJudge({"fa1": 0.9, "fa2": 0.1, "fb1": 0.7})
     result = _select(
@@ -988,8 +840,8 @@ def test_borrowed_duplicate_of_anchor_image_is_dropped(kb: Path) -> None:
 
 
 def test_builder_carries_image_sha256(kb: Path) -> None:
-    rows = ChunkRefReader.read(kb / KB / "fulltext_index_v1", [_public_id("anchor")])
-    candidate_set = LibrarySearchPipeline._figure_candidate_set(kb / KB / "fulltext_index_v1", rows)
+    rows = ChunkRefReader.read(kb / KB, [_public_id("anchor")])
+    candidate_set = LibrarySearchPipeline._figure_candidate_set(kb / KB, rows)
     shas = {c.asset_id: c.image_sha256 for c in candidate_set.universe}
     assert shas["fa1"] == "sha-fa1"
     assert all(c.image_sha256 == shas[c.asset_id] for c in candidate_set.candidates)

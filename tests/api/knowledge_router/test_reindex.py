@@ -225,9 +225,9 @@ def test_reindex_records_only_files_confirmed_in_library_search(
     kb_dir = base_dir / "kb"
     skipped = kb_dir / "raw" / "skipped.docx"
     skipped.write_bytes(b"not-a-zip-file")
-    (kb_dir / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"removed.txt": "stale"}}), encoding="utf-8"
-    )
+    metadata = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
+    metadata["file_hashes"] = {"removed.txt": "stale"}
+    (kb_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
 
     _run_reindex_task(base_dir, "reindex-hashes-test")
 

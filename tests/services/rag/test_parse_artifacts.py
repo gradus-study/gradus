@@ -208,7 +208,9 @@ def test_failed_parse_does_not_register_document_or_parse_artifacts(
 
     import pytest
 
-    with pytest.raises(LibrarySearchCoverageError):
+    from deeptutor.services.parsing.types import ParserError
+
+    with pytest.raises(ParserError, match="valid Office file"):
         asyncio.run(pipeline.initialize("failed-library", [str(source)]))
 
     assert document_registry(metadata) == {}

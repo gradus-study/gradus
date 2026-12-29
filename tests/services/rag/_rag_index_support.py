@@ -78,7 +78,13 @@ def replace_figures(directory: Path, document_id: str, figures: list[dict[str, A
                 "library_id": label,
                 "document_key": document_id,
                 "vector_enabled": False,
-                "passages": [item["passage"] for item in response["passages"]],
+                "passages": [
+                    {
+                        **item["passage"],
+                        "search_view": item["passage"].get("search_view", item["passage"]["text"]),
+                    }
+                    for item in response["passages"]
+                ],
                 "figures": figures,
             }
         )
@@ -158,7 +164,15 @@ def seed_visuals(
                     "library_id": label,
                     "document_key": document_id,
                     "vector_enabled": False,
-                    "passages": [item["passage"] for item in response["passages"]],
+                    "passages": [
+                        {
+                            **item["passage"],
+                            "search_view": item["passage"].get(
+                                "search_view", item["passage"]["text"]
+                            ),
+                        }
+                        for item in response["passages"]
+                    ],
                     "figures": selected,
                 }
             )
@@ -238,9 +252,17 @@ class FigureLibrary:
     def publish(self) -> None:
         from deeptutor.services.rag.pipelines.library_search.chunk_types import ChunkIdentity
 
+        docs = list(dict.fromkeys(chunk["document_key"] for chunk in self.chunks.values()))
+        metadata_file = self.directory / "metadata.json"
+        metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+        metadata["library_search_documents"] = {
+            doc: {"document_id": doc, "path": doc} for doc in docs
+        }
+        metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+
         async def write() -> None:
             client = from_env()
-            for doc in dict.fromkeys(chunk["document_key"] for chunk in self.chunks.values()):
+            for doc in docs:
                 rows = [row for row in self.chunks.values() if row["document_key"] == doc]
                 await client.add_document(
                     {

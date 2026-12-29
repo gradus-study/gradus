@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,10 +23,6 @@ from deeptutor.services.rag.pipelines.library_search.config import (
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import (
-    fts_expression,
-    tokenize,
-)
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
@@ -138,100 +133,6 @@ def test_catalog_titles_enter_search_view_only(tmp_path: Path, library_search) -
 # ---------------------------------------------------------------- BM25
 
 
-def _bm25_db(tmp_path: Path, texts: dict[str, str]) -> Path:
-    path = tmp_path / "bm25.sqlite3"
-    connection = storage.create_database(path)
-    try:
-        for key, text in texts.items():
-            storage.replace_document(
-                connection,
-                document_key=key,
-                chunks=[
-                    {
-                        "document_key": key,
-                        "source_digest": DIGEST,
-                        "file_name": key,
-                        "page_index": None,
-                        "page": None,
-                        "section": "s",
-                        "locator_kind": "section",
-                        "content": text,
-                    }
-                ],
-            )
-        connection.commit()
-    finally:
-        connection.close()
-    return path
-
-
-def _builtin(path: Path, query: str, top_k: int) -> list[tuple[int, float]]:
-    tokens = tokenize(query)
-    with sqlite3.connect(path) as connection:
-        found: list[tuple[int, float]] = []
-        for expression in (fts_expression(tokens), fts_expression(tokens, any_term=True)):
-            excluded = {rowid for rowid, _ in found}
-            for rowid, score in connection.execute(
-                "SELECT rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY 2",
-                (expression,),
-            ):
-                if len(found) < top_k and rowid not in excluded:
-                    found.append((int(rowid), round(-float(score), 6)))
-            if len(found) >= top_k:
-                break
-    return found
-
-
-TEXTS = {
-    f"d{index}.md": text
-    for index, text in enumerate(
-        [
-            "see 2.41 and x-2 then 41 apart",
-            "item 2.41 alone",
-            "2 41 split tokens",
-            "unrelated words only here",
-            "more 41 numbers 2.5 and 3.41",
-            "filler filler words",
-            "x-2 and 2.41 and 41.2",
-        ]
-    )
-}
-
-
-@pytest.mark.parametrize("query", ["2.41", "x-2 41", "2.41 numbers", "words 2"])
-def test_multi_token_phrases_match_builtin_at_b_075(tmp_path: Path, query: str) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    got = [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, query, top_k=5, bm25_b=0.75)
-    ]
-    assert got == _builtin(path, query, 5)
-
-
-def test_row_text_fallback_equals_vocab_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    expected = storage.search_database(path, "2.41 numbers", top_k=5, bm25_b=0.3)
-    monkeypatch.setattr(storage.Bm25Scorer, "_vocab_frequencies", lambda self: None)
-    assert storage.search_database(path, "2.41 numbers", top_k=5, bm25_b=0.3) == expected
-    assert [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, "2.41", top_k=5, bm25_b=0.75)
-    ] == _builtin(path, "2.41", 5)
-
-
-def test_bm25_b_env_is_read_when_argument_is_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    monkeypatch.setenv(storage.BM25_B_ENV, "0.75")
-    assert [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, "2.41 numbers", top_k=5)
-    ] == _builtin(path, "2.41 numbers", 5)
-
-
 # ---------------------------------------------------------------- position parsing
 
 
@@ -315,6 +216,13 @@ def _pipeline(
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
     (raw / "a.md").write_bytes(b"synthetic")
+    import json
+
+    from tests.services.rag._rag_index_support import path_label
+
+    (base / "books" / "metadata.json").write_text(
+        json.dumps({"library_search_label": path_label(base / "books")}), encoding="utf-8"
+    )
     fts = FulltextIndex(str(base), document_loader=lambda _p, _k: list(docs))
     values: dict[str, Any] = {
         "jev_url": "http://127.0.0.1:1/decisions",

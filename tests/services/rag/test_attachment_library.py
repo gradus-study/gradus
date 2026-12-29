@@ -90,7 +90,7 @@ async def test_failed_batch_coverage_writes_no_documents(library, library_search
     readable.write_text("amber-comet synthetic passage", encoding="utf-8")
     unreadable.write_bytes(b"not a document archive")
 
-    with pytest.raises(LibrarySearchCoverageError, match="did not cover"):
+    with pytest.raises(RuntimeError, match="broken.docx"):
         await add_documents(
             "personal",
             [str(readable), str(unreadable)],

@@ -157,7 +157,7 @@ def test_unpublished_index_failure_remains_an_error(
             response.json()["task_id"]
         )
         assert task["status"] == "error", task
-        assert "needs a reindex" in task["error"]
+        assert "valid Office file" in task["error"]
         assert "valid Office file" in caplog.text
         assert client.get("/api/knowledge-bases/notes/progress").json()["stage"] == "error"
         assert client.get("/api/knowledge-bases/notes").json()["status"] == "error"
@@ -206,7 +206,7 @@ def test_failed_rebuild_does_not_treat_the_previous_published_version_as_success
             rebuilt.json()["task_id"]
         )
         assert task["status"] == "error", task
-        assert "needs a reindex" in task["error"]
+        assert "valid Office file" in task["error"]
         assert "valid Office file" in caplog.text
         assert client.get("/api/knowledge-bases/notes/progress").json()["stage"] == "error"
         assert client.get("/api/knowledge-bases/notes").json()["status"] == "error"
