@@ -303,6 +303,34 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert set(_read_json(settings_dir / "model_catalog.json")["services"]) == set(SERVICE_NAMES)
 
 
+@pytest.mark.parametrize("legacy_name", ["document_parsing.json", "mineru.json"])
+def test_startup_rejects_unmigrated_document_parsing_settings(
+    monkeypatch, tmp_path: Path, explicit_account, legacy_name: str
+) -> None:
+    _clear_runtime_env(monkeypatch)
+    settings_dir = tmp_path / "data" / "user" / "settings"
+    settings_dir.mkdir(parents=True)
+    (settings_dir / legacy_name).write_text("{}", encoding="utf-8")
+
+    from deeptutor.services.config import model_catalog as model_catalog_module
+    from deeptutor.services.config import runtime_settings as runtime_settings_module
+
+    runtime_settings_module.RuntimeSettingsService._instances.clear()
+    model_catalog_module.ModelCatalogService._instances.clear()
+    monkeypatch.setattr(runtime_settings_module, "_global_settings_dir", lambda: settings_dir)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        ensure_runtime_settings_files()
+
+    message = str(exc_info.value)
+    assert legacy_name in message
+    assert (
+        "python -m scripts.migrate.settings_catalog_and_tools "
+        f"--data-root {tmp_path / 'data'} --apply"
+    ) in message
+    assert not (settings_dir / "system.json").exists()
+
+
 def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:
     service = RuntimeSettingsService(
         tmp_path / "settings",

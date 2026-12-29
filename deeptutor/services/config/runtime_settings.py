@@ -312,12 +312,27 @@ class RuntimeSettingsService:
         return payload
 
     def ensure_defaults(self) -> None:
+        self._reject_unmigrated_document_parsing_settings()
         self.load_system(include_process_overrides=False)
         self.load_auth(include_process_overrides=False)
         self.load_integrations(include_process_overrides=False)
         self.load_ima(include_process_overrides=False)
         self.load_query_rewrite(include_process_overrides=False)
         self.load_lightrag_server()
+
+    def _reject_unmigrated_document_parsing_settings(self) -> None:
+        for name in ("document_parsing.json", "mineru.json"):
+            if not self.path_for(name).is_file():
+                continue
+            data_root = self.settings_dir.parent.parent
+            command = (
+                "python -m scripts.migrate.settings_catalog_and_tools "
+                f"--data-root {data_root} --apply"
+            )
+            raise RuntimeError(
+                f"Unmigrated settings file {name} found in {self.settings_dir}. "
+                f"Run `{command}` before starting the application."
+            )
 
     def render_environment(self) -> dict[str, str]:
         """Render non-model settings into process env names for subprocesses."""

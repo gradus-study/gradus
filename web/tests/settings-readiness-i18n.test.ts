@@ -99,7 +99,7 @@ test("every detail code the backend can emit has copy or is a running state", ()
     ...declared.slice(0, declared.indexOf("\n)")).matchAll(/"([a-z0-9_]+)"/g),
   ].map((match) => match[1]);
 
-  assert.ok(codes.length >= 40, `expected the backend's set, found ${codes.length}`);
+  assert.ok(codes.length >= 30, `expected the backend's set, found ${codes.length}`);
   const unexplained = codes.filter(
     (code) => !EXPLAINED_DETAIL_CODES.has(code) && !RUNNING.has(code),
   );
@@ -136,7 +136,7 @@ test("every row label the backend writes itself has copy in both locales", () =>
     ...declared.slice(0, declared.indexOf("\n)")).matchAll(/"([^"]+)"/g),
   ].map((match) => match[1]);
 
-  assert.ok(labels.length >= 14, `expected the label set, found ${labels.length}`);
+  assert.ok(labels.length >= 10, `expected the label set, found ${labels.length}`);
   const missing = labels.filter((label) => !(label in en) || !(label in zh));
   assert.deepEqual(
     missing,

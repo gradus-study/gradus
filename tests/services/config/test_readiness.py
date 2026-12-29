@@ -9,7 +9,6 @@ from deeptutor.api.routers import settings as settings_router
 from deeptutor.services.config.model_catalog import SERVICE_NAMES
 from deeptutor.services.config.readiness import (
     DETAIL_CODES,
-    PARSER_REPORT_REASONS,
     READINESS_STATES,
     catalog_service_rows,
     coordination_rows,
@@ -254,7 +253,6 @@ def test_every_detail_code_this_module_emits_is_declared() -> None:
     # somehow arrives without a code, which is not itself a documented code.
     undeclared = emitted - DETAIL_CODES - {"misconfigured"}
     assert undeclared == set(), sorted(undeclared)
-    assert PARSER_REPORT_REASONS <= DETAIL_CODES
 
 
 def test_declared_row_labels_cover_the_label_tables() -> None:

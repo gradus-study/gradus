@@ -3,19 +3,18 @@
 
 The matrix deliberately exposes identities, booleans, and stable reason codes
 only.  Provider URLs, model names, credentials, and exception text stay on the
-server.  Network probes are limited to configured infrastructure backends and
-selected remote document parsers; model providers are never called here.
+server. Network probes are limited to configured infrastructure backends;
+model providers are never called here.
 
 Readiness is not the same thing as correctness.  Most of what DeepTutor can be
-configured with is optional: nobody has to own a video model, and a parser that
-is not installed is not a fault.  Every row therefore carries ``required`` --
+configured with is optional: nobody has to own a video model. Every row
+carries ``required`` --
 whether the install genuinely depends on it -- and the snapshot grades what it
 found into three severities instead of treating every non-green row as a
 problem:
 
 ``blocker``
-    Something the install *needs* is not usable (no chat model; the selected
-    document parser is broken).
+    Something the install *needs* is not usable (for example, no chat model).
 ``warning``
     Something the operator *did* configure or select does not work.  An
     optional capability that was simply never set up never lands here.
@@ -62,8 +61,7 @@ USABLE_STATES: frozenset[str] = frozenset({"enabled_verified", "available_disabl
 #: The Settings UI carries one translated sentence per code, so a code that
 #: ships without an entry here (and there) reaches users as a raw identifier.
 #: ``tests/services/config/test_readiness.py`` walks this module's AST to keep
-#: the set honest; the four parser reasons come from engine readiness reports
-#: rather than from a literal in this file.
+#: the set honest.
 DETAIL_CODES: frozenset[str] = frozenset(
     {
         # Nothing to explain -- the row is running.
@@ -81,14 +79,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
         "model_identifier_missing",
         "provider_not_selected",
         "required_credential_missing",
-        # Document parsers, including the engines' own readiness reasons
-        "selected_parser_unavailable",
-        "selected_parser_unreachable",
-        "selected_parser_unknown",
-        "parser_not_ready",
-        "parser_probe_failed",
-        "parser_not_selected",
-        "parser_package_missing",
         "not_configured",
         "update_required",
         "models_missing",
@@ -118,11 +108,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
     }
 )
 
-#: Reason codes that reach a parser row from an engine's readiness report.
-PARSER_REPORT_REASONS: frozenset[str] = frozenset(
-    {"not_configured", "update_required", "models_missing", "cli_missing"}
-)
-
 #: Catalog services the install cannot do without.  Everything else -- speech
 #: and web search -- is opt-in, and reporting it
 #: as a fault for being unset is how a readiness view turns into noise.
@@ -146,8 +131,8 @@ _TOOL_LABELS = {
 }
 
 #: Row labels this module writes itself, as opposed to names that come from
-#: user data (knowledge bases) or third-party catalogs (parser engines,
-#: visualizer manifests).  The Settings UI runs each through ``t()``, so these
+#: user data (knowledge bases) or visualizer manifests. The Settings UI runs
+#: each through ``t()``, so these
 #: are the strings that need a locale entry to avoid an English row in a
 #: Chinese page.  ``tests/settings-readiness-i18n.test.ts`` enforces that.
 TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
@@ -162,7 +147,6 @@ TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
         "Web search tool",
         "Paper search tool",
         "Reason tool",
-        "Selected parser",
         "Knowledge bases",
         "In-memory turn coordination",
         "Redis turn coordination",
@@ -782,7 +766,6 @@ async def build_settings_readiness() -> dict[str, Any]:
 __all__ = [
     "DETAIL_CODES",
     "TRANSLATABLE_ROW_LABELS",
-    "PARSER_REPORT_REASONS",
     "READINESS_STATES",
     "REQUIRED_CATALOG_SERVICES",
     "SCHEMA_VERSION",
