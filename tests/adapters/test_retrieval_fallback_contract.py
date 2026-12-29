@@ -854,7 +854,7 @@ def test_empty_sources_trigger_web(
     assert result["sources"][0]["source_identity"] == "web"
 
 
-def test_qgate_unavailable_attempts_web_and_retains_candidates(
+def test_qgate_unavailable_skips_web_and_retains_candidates(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -864,7 +864,7 @@ def test_qgate_unavailable_attempts_web_and_retains_candidates(
     web = _WebRetryHarness(monkeypatch, [{"search_results": []}], good_urls=set())
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
 
-    assert web.queries == ["derivative"]
+    assert web.queries == []
     assert result["reason_code"] == "match_unmeasured"
 
 

@@ -885,7 +885,9 @@ def test_high_rerank_score_skips_web(
     assert "mean value theorem" in response.json()["sources"][0]["text"].lower()
 
 
-def test_an_all_fallback_pool_does_not_skip_web(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_all_fallback_pool_with_unmeasured_match_skips_web(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
 
     result = {
@@ -919,7 +921,7 @@ def test_an_all_fallback_pool_does_not_skip_web(monkeypatch: pytest.MonkeyPatch)
     response = asyncio.run(
         service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
-    assert web_calls == [1], "an all-fallback pool must not skip web"
+    assert web_calls == [], "match_unmeasured must not fall back to web"
     assert response["outcome"] == "weak"
     assert response["reason_code"] == "match_unmeasured"
     assert [source["chunk_id"] for source in response["sources"]] == [
@@ -1020,11 +1022,12 @@ def test_qgate_does_not_bypass_web_with_low_or_missing_score(monkeypatch, status
     response = asyncio.run(
         service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
-    assert calls == [1]
-    assert response["outcome"] == "weak"
-    assert response["reason_code"] == (
+    expected_reason = (
         "low_match" if status == "passed" and score is not None else "match_unmeasured"
     )
+    assert calls == ([1] if expected_reason == "low_match" else [])
+    assert response["outcome"] == "weak"
+    assert response["reason_code"] == expected_reason
 
 
 def test_wire_model_rejects_internal_figure_diagnostics() -> None:

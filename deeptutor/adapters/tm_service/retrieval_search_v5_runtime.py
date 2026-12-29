@@ -253,18 +253,28 @@ def classify_kb_search(
     )
 
 
+_WEB_SUPPLEMENT_WEAK_REASONS = frozenset({"low_match", "no_sources", "no_more_sources"})
+
+
 def web_supplement_allowed(
     *,
     kb_response: RetrievalSearchV5Response,
     scope: RetrievalScope | None,
 ) -> bool:
-    """Allow every weak reason to add web recall only when no hard scope is present.
+    """Allow web recall only on measured weak outcomes when no hard scope is present.
 
-    Return false for results and unavailable, including timeouts and failures
-    that carry internal candidates. Deadline exhaustion is recorded separately
-    as a web note and cannot change the KB outcome.
+    Return true for ``low_match``, ``no_sources``, and ``no_more_sources`` without
+    a scope. Return false for ``results``, ``match_unmeasured`` (unmeasured
+    relevance due to rerank or service degradation), any other weak reason, and
+    ``unavailable`` (search failure), including timeouts and failures that carry
+    internal candidates. Deadline exhaustion is recorded separately as a web
+    note and cannot change the KB outcome.
     """
-    return kb_response.outcome == "weak" and scope is None
+    return (
+        kb_response.outcome == "weak"
+        and kb_response.reason_code in _WEB_SUPPLEMENT_WEAK_REASONS
+        and scope is None
+    )
 
 
 def finalize_search_response(
@@ -931,7 +941,11 @@ async def handle_search_v5(
                 return response
 
             if not web_supplement_allowed(kb_response=kb, scope=request_body.scope):
-                if kb.outcome == "weak" and request_body.scope is not None:
+                if (
+                    kb.outcome == "weak"
+                    and kb.reason_code in _WEB_SUPPLEMENT_WEAK_REASONS
+                    and request_body.scope is not None
+                ):
                     kb = kb.model_copy(
                         update={"notes": safe_notes([*kb.notes, "Web supplement skipped: scope."])}
                     )
