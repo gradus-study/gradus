@@ -49,6 +49,28 @@ def test_metadata_rejects_unreadable_catalog_structure(tmp_path, content):
         ModelCatalogService(path=path).read_metadata()
 
 
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["imagegen"],
+        ["videogen"],
+        ["made_up_service"],
+        ["videogen", "made_up_service", "imagegen"],
+    ],
+)
+def test_metadata_rejects_unknown_services_without_changing_saved_catalog(tmp_path, names):
+    path = tmp_path / "catalog.json"
+    services = {"llm": {"profiles": []}, **{name: {"profiles": []} for name in names}}
+    content = json.dumps({"services": services})
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        ModelCatalogService(path=path).read_metadata()
+
+    assert str(error.value) == f"Unknown model catalog services: {', '.join(sorted(names))}"
+    assert path.read_text(encoding="utf-8") == content
+
+
 def test_load_creates_empty_catalog_without_dotenv_hydration(tmp_path: Path):
     env_path = tmp_path / ".env"
     env_path.write_text(
@@ -64,37 +86,18 @@ def test_load_creates_empty_catalog_without_dotenv_hydration(tmp_path: Path):
     assert catalog["services"]["search"]["profiles"] == []
 
 
-def test_load_discards_retired_generation_services_from_saved_catalog(tmp_path: Path):
+@pytest.mark.parametrize("name", ["imagegen", "videogen", "made_up_service"])
+def test_load_rejects_unknown_services_without_changing_saved_catalog(tmp_path: Path, name: str):
     catalog_path = tmp_path / "model_catalog.json"
-    catalog_path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "services": {
-                    "imagegen": {
-                        "active_profile_id": "image-profile",
-                        "active_model_id": "image-model",
-                        "profiles": [{"id": "image-profile", "models": [{"id": "image-model"}]}],
-                    },
-                    "videogen": {
-                        "active_profile_id": "video-profile",
-                        "active_model_id": "video-model",
-                        "profiles": [{"id": "video-profile", "models": [{"id": "video-model"}]}],
-                    },
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    catalog = ModelCatalogService(path=catalog_path).load()
-
-    assert "imagegen" not in catalog["services"]
-    assert "videogen" not in catalog["services"]
-    assert set(catalog["services"]) == set(SERVICE_NAMES)
-    saved = json.loads(catalog_path.read_text(encoding="utf-8"))
-    assert "imagegen" not in saved["services"]
-    assert "videogen" not in saved["services"]
+    original = json.dumps({"version": 1, "services": {name: {}}})
+    catalog_path.write_text(original, encoding="utf-8")
+    service = ModelCatalogService(path=catalog_path)
+    with pytest.raises(ValueError, match=f"Unknown model catalog services: {name}"):
+        service.load()
+    assert catalog_path.read_text(encoding="utf-8") == original
+    with pytest.raises(ValueError, match=name):
+        service.save({"services": {name: {}}})
+    assert catalog_path.read_text(encoding="utf-8") == original
 
 
 def test_load_does_not_sync_existing_active_profiles_from_dotenv(tmp_path: Path):
