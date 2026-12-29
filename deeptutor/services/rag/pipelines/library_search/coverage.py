@@ -14,6 +14,7 @@ from deeptutor.knowledge.library_work import is_worked_on
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.rag.doc_weights import kb_config_entry
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.library_search_readers import read_documents
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
 from deeptutor.services.rag.source_pages import parse_artifacts_dir
@@ -139,9 +140,11 @@ def failed_documents(kb_dir: Path) -> set[str]:
     supported, _ = _source_inventory(kb_dir / "raw")
     try:
         indexed = _indexed_documents(kb_dir)
-    except (OSError, ValueError, RuntimeError):
-        return set()
+    except (OSError, ValueError, RuntimeError, LibrarySearchServiceError):
+        # Without a readable index, only the last run's unread list can establish reader failures.
+        return _unread_by_last_run(kb_dir)
     failed = set(supported) - indexed - textless_files(kb_dir)
+    failed |= _unread_by_last_run(kb_dir)
     if entry.get("status") == "error":
         # Those may be fine: only the index could not be written.
         return failed.difference(unfinished_files(kb_dir))

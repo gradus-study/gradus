@@ -14,25 +14,21 @@ import json
 from pathlib import Path
 
 from deeptutor.knowledge.add_documents import DocumentAdder
-from tests.rag_fixtures import seed_ready_fts
 
 
-def _ready_library_search_kb(kb_dir: Path) -> None:
+def _ready_library_search_kb(kb_dir: Path, library_search) -> None:
     (kb_dir / "raw").mkdir(parents=True)
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir()
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "library_search", "signature": "library_search", "version": "version-1"}),
+    (kb_dir / "metadata.json").write_text(
+        json.dumps({"library_search_label": library_search.fresh_label()}),
         encoding="utf-8",
     )
-    seed_ready_fts(version_dir)
 
 
-def test_add_documents_preserves_subfolder_structure_under_source_root(tmp_path: Path) -> None:
+def test_add_documents_preserves_subfolder_structure_under_source_root(
+    tmp_path: Path, library_search
+) -> None:
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     linked_folder = tmp_path / "linked"
     sub = linked_folder / "sub"
@@ -49,10 +45,10 @@ def test_add_documents_preserves_subfolder_structure_under_source_root(tmp_path:
 
 
 def test_add_documents_same_name_in_different_subfolders_does_not_collide(
-    tmp_path: Path,
+    tmp_path: Path, library_search
 ) -> None:
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     linked_folder = tmp_path / "linked"
     (linked_folder / "a").mkdir(parents=True)
@@ -73,10 +69,12 @@ def test_add_documents_same_name_in_different_subfolders_does_not_collide(
     assert (kb_dir / "raw" / "b" / "note.md").read_text(encoding="utf-8") == "from b"
 
 
-def test_add_documents_without_source_root_still_flattens_to_basename(tmp_path: Path) -> None:
+def test_add_documents_without_source_root_still_flattens_to_basename(
+    tmp_path: Path, library_search
+) -> None:
     """Direct (non-folder-sync) uploads are unaffected: no source_root, same as before."""
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     external = tmp_path / "somewhere-else" / "deep" / "path"
     external.mkdir(parents=True)
@@ -90,11 +88,11 @@ def test_add_documents_without_source_root_still_flattens_to_basename(tmp_path: 
 
 
 def test_add_documents_source_outside_source_root_falls_back_to_basename(
-    tmp_path: Path,
+    tmp_path: Path, library_search
 ) -> None:
     """A file that is not actually under source_root still flattens, not KeyErrors."""
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     linked_folder = tmp_path / "linked"
     linked_folder.mkdir()
@@ -110,14 +108,14 @@ def test_add_documents_source_outside_source_root_falls_back_to_basename(
 
 
 def test_batched_syncs_of_sibling_folders_keep_both_same_named_files(
-    tmp_path: Path,
+    tmp_path: Path, library_search
 ) -> None:
     """A folder too large to sync at once is added one subfolder at a time, so
     each batch roots at its own folder and both files want ``raw/README.md``.
     Preserving structure does not help here — the second one used to be dropped
     as a "filename collision", losing a document with no error (#866)."""
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     cli = tmp_path / "docs" / "cli"
     events = tmp_path / "docs" / "events"
@@ -139,11 +137,11 @@ def test_batched_syncs_of_sibling_folders_keep_both_same_named_files(
     }
 
 
-def test_restaging_identical_bytes_reuses_the_staged_copy(tmp_path: Path) -> None:
+def test_restaging_identical_bytes_reuses_the_staged_copy(tmp_path: Path, library_search) -> None:
     """Keeping colliding documents must not turn a repeated sync into "(2)"
     churn: identical content still recovers the file already staged."""
     kb_dir = tmp_path / "kb"
-    _ready_library_search_kb(kb_dir)
+    _ready_library_search_kb(kb_dir, library_search)
 
     linked_folder = tmp_path / "linked"
     linked_folder.mkdir()

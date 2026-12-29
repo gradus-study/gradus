@@ -9,32 +9,23 @@ engine-backed index queried via its bound ``rag_provider``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from tests.rag_fixtures import seed_ready_fts
+from tests._support.library_seed import seed_library
 
 
-def _external_index(tmp_path: Path) -> Path:
-    """A self-contained external folder holding a ready LibrarySearch version."""
+def _external_index(tmp_path: Path, library_search) -> Path:
+    """Create an external library through the real search service."""
     ext = tmp_path / "external_kb"
-    version = ext / "version-1"
-    version.mkdir(parents=True)
-    (version / "docstore.json").write_text("{}", encoding="utf-8")
-    (version / "index_store.json").write_text("{}", encoding="utf-8")
-    (version / "meta.json").write_text(
-        json.dumps({"version": "version-1", "signature": "abc", "layout": "flat"}),
-        encoding="utf-8",
-    )
-    seed_ready_fts(version)
+    seed_library(ext, library_search.fresh_label(), {"notes.txt": "Synthetic linked passage."})
     return ext
 
 
-def test_register_linked_kb_writes_pointer(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_register_linked_kb_writes_pointer(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
 
     entry = manager.register_linked_kb("Linked", str(ext), "library_search", stats={"doc_count": 5})
@@ -54,16 +45,16 @@ def test_register_linked_kb_rejects_missing_folder(tmp_path: Path) -> None:
         manager.register_linked_kb("X", str(tmp_path / "nope"), "library_search")
 
 
-def test_register_linked_kb_rejects_name_clash(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_register_linked_kb_rejects_name_clash(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Dup", str(ext), "library_search")
     with pytest.raises(ValueError):
         manager.register_linked_kb("Dup", str(ext), "library_search")
 
 
-def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_delete_linked_kb_preserves_external_folder(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Linked", str(ext), "library_search")
 
@@ -71,11 +62,12 @@ def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
 
     # The pointer entry is gone, but the user's external index is untouched.
     assert "Linked" not in manager.list_knowledge_bases()
-    assert (ext / "version-1" / "docstore.json").exists()
+    assert (ext / "raw" / "notes.txt").exists()
+    assert (ext / "metadata.json").exists()
 
 
-def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_linked_entry_survives_orphan_prune(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Linked", str(ext), "library_search")
 
@@ -83,8 +75,8 @@ def test_linked_entry_survives_orphan_prune(tmp_path: Path) -> None:
     assert "Linked" in manager.list_knowledge_bases()
 
 
-def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Linked", str(ext), "library_search")
 
@@ -94,8 +86,8 @@ def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path) -> Non
     assert meta["rag_provider"] == "library_search"
 
 
-def test_reconcile_skips_linked_entry(tmp_path: Path) -> None:
-    ext = _external_index(tmp_path)
+def test_reconcile_skips_linked_entry(tmp_path: Path, library_search) -> None:
+    ext = _external_index(tmp_path, library_search)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     manager.register_linked_kb("Linked", str(ext), "library_search")
 

@@ -408,6 +408,7 @@ class DocumentAdder:
         """Index every staged file in one provider add_documents call."""
         requested = {str(path.resolve()): path for path in new_files}
         confirmed: list[Path] = []
+        read_failures: dict[str, DocumentIndexFailure] = {}
         seen: set[str] = set()
         callback_fired = False
 
@@ -424,6 +425,15 @@ class DocumentAdder:
                     continue
                 seen.add(key)
                 confirmed.append(path)
+
+        def on_read_failure(raw: str, error: Exception) -> None:
+            try:
+                key = str(Path(raw).resolve())
+            except OSError:
+                return
+            path = requested.get(key)
+            if path is not None:
+                read_failures[key] = DocumentIndexFailure.of(path, error)
 
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         total_files = len(new_files)
@@ -442,6 +452,7 @@ class DocumentAdder:
                 self.kb_name,
                 [str(path) for path in new_files],
                 indexed_file_callback=on_indexed,
+                read_failure_callback=on_read_failure,
             )
         except PermissionError as exc:
             logger.exception(
@@ -475,7 +486,10 @@ class DocumentAdder:
         # batch. A receipt that omits a file means that file was skipped.
         processed = list(new_files) if not callback_fired else confirmed
         failures = [
-            DocumentIndexFailure(path, "Provider skipped this file.")
+            read_failures.get(
+                str(path.resolve()),
+                DocumentIndexFailure(path, "Provider skipped this file."),
+            )
             for path in new_files
             if path not in processed
         ]
