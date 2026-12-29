@@ -1588,7 +1588,7 @@ _SPEAKERS = {"user": "Student: ", "assistant": "Tutor: ", POINTS_ROLE: ""}
 #: The tags this message is built from. Written in the conversation they would pass for the program's; any other
 #: ``<`` is the student's mathematics or code.
 _OWN_TAG = re.compile(r"<(?=/?(?:sources|earlier_points|missing_turn|session_summary|attachments|student_information"
-                      r"|about_me|learning_records|reply_language|notation_context|course_points|turn_focus)\b"
+                      r"|about_me|reply_language|notation_context|course_points|turn_focus)\b"
                       r"|source\s+id\b|/source\b)", re.I)
 
 

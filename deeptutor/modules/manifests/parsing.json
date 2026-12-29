@@ -29,6 +29,5 @@
   ],
   "executables": [],
   "http_paths": [
-    "/api/settings/document-parsing"
   ]
 }

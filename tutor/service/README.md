@@ -29,11 +29,11 @@ sh service/start.sh
 
 ## 接口
 
-`POST /v1/turns` 收 `tm.turn_request.v7`，返回 NDJSON，每行一个 `tm.stream_event.v7` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v7/`。`GET /healthz` 查看是否在运行。
+`POST /v1/turns` 收 `tm.turn_request.v8`，返回 NDJSON，每行一个 `tm.stream_event.v7` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v8/`。`GET /healthz` 查看是否在运行。
 
 ```bash
 curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d @../contracts/examples/tm.turn_request.v7/request.minimal.json http://127.0.0.1:8000/v1/turns
+  -d @../contracts/examples/tm.turn_request.v8/request.minimal.json http://127.0.0.1:8000/v1/turns
 ```
 
 - 正常结束只有一个 `done`，在最后一行。失败时，`error` 紧接在 `done` 之前。
@@ -47,6 +47,6 @@ curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: applicati
 
 - 注册表里没有的 `id`，服务拒绝启动，报错里写明是哪一项。
 - 两个文件每轮都重新读。运行中写错，这一轮在规划前失败，日志 `turn_outcome` 里有 `reason=model_not_registered`。
-- 已经停用的设置项会被忽略，启动日志里有 `retired_valve_ignored`。
+- 不认识的设置项或无效的 `dialogue_experiment` 会使服务拒绝启动，错误指出字段名。
 
 凭据不写日志：上游的错误文字、每个事件和日志都会先去掉它们。

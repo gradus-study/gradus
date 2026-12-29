@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import { Activity, Archive, BarChart3, Bot, Library, Settings2 } from 'lucide-react'
+import { Activity, Archive, BarChart3, Bot, Settings2 } from 'lucide-react'
 import {
   SETTINGS_CATEGORIES,
   isSettingsCategoryVisible,
@@ -40,14 +40,6 @@ export function settingsPageFamily(key: string): string[] {
 }
 
 const extraPages: SettingsLeaf[] = [
-  {
-    key: 'document-parsing',
-    label: { en: 'Document Parsing', zh: '文档解析' },
-    blurb: { en: 'Document parsing engine', zh: '文档解析引擎' },
-    icon: Library,
-    href: '/settings/document-parsing',
-    tile: '',
-  },
   {
     key: 'data-migration',
     label: { en: 'Data migration', zh: '数据迁移' },

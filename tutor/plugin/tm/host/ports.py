@@ -117,10 +117,6 @@ class BridgeRetrievalPort(Protocol):
         """
         ...
 
-    async def learning_record(self, *, kp_id: str, limit: int = 20) -> Mapping[str, Any]:
-        """Return a dt.learning_record.v1 page for one point using this turn's grant, or raise BridgeError."""
-        ...
-
     async def about_me(self) -> Mapping[str, Any]:
         """Read saved learner information with this turn's grant, or raise BridgeError."""
         ...

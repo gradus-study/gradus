@@ -165,7 +165,6 @@ const RAIL_ORDER = [
   "Embedding models",
   "Search",
   "Voice",
-  "Document Parsing",
   "Attachments",
   "Tools",
   "Capabilities",
