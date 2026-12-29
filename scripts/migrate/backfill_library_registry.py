@@ -35,11 +35,15 @@ def _imported_document_ids(store_root: Path, label: str) -> dict[str, str]:
                 (label,),
             )
         )
-        location = connection.execute(
-            "SELECT path FROM library_locations WHERE label=?", (label,)
-        ).fetchone() if connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
-        ).fetchone() else None
+        location = (
+            connection.execute(
+                "SELECT path FROM library_locations WHERE label=?", (label,)
+            ).fetchone()
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
+            ).fetchone()
+            else None
+        )
     finally:
         connection.close()
 
@@ -49,8 +53,7 @@ def _imported_document_ids(store_root: Path, label: str) -> dict[str, str]:
     library = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
     try:
         imported = {
-            str(row[0])
-            for row in library.execute("SELECT document_key FROM library_documents")
+            str(row[0]) for row in library.execute("SELECT document_key FROM library_documents")
         }
     finally:
         library.close()
@@ -108,6 +111,13 @@ def _registry_plan(store_root: Path, label: str, metadata_file: Path) -> dict:
     }
 
 
+def planned_document_ids(store_root: Path, label: str, metadata_file: Path) -> dict[str, str]:
+    """The ``path -> document id`` registry a backfill would write, without writing it."""
+    plan = _registry_plan(store_root, label, metadata_file)
+    documents = json.loads(plan["after"])["library_search_documents"]
+    return {path: entry["document_id"] for path, entry in documents.items()}
+
+
 def backfill_registry(
     store_root: Path,
     label: str,
@@ -117,7 +127,6 @@ def backfill_registry(
 ) -> dict[str, int | bool]:
     plan = _registry_plan(store_root, label, metadata_file)
     if dry_run:
-        print(plan["after"].decode("utf-8"), end="")
         return {"documents": int(plan["document_count"]), "written": False, "dry_run": True}
     backup = _backup_path(metadata_file)
     before = plan["before"]
@@ -155,6 +164,9 @@ def main() -> int:
         return 0
     if args.store_root is None or args.library_id is None:
         parser.error("--store-root and --library-id are required unless restoring")
+    if args.dry_run:
+        plan = _registry_plan(args.store_root, args.library_id, args.metadata)
+        print(plan["after"].decode("utf-8"), end="")
     print(
         json.dumps(
             backfill_registry(
