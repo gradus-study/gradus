@@ -2,7 +2,7 @@
 """An ordinary account cannot point the server at its own network."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import itertools
@@ -581,15 +581,15 @@ def certificate(tmp_path, service, monkeypatch):
     """Serve ``service`` over TLS with a trusted certificate for rag.example.com."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "rag.example.com")])
-    now = datetime(2026, 12, 28, tzinfo=UTC)
+    # TLS checks the real clock, so a fixed date needs a window wide enough to hold "now".
     cert = (
         x509.CertificateBuilder()
         .subject_name(name)
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(1)
-        .not_valid_before(now - timedelta(days=1))
-        .not_valid_after(now + timedelta(days=1))
+        .not_valid_before(datetime(2000, 1, 1, tzinfo=UTC))
+        .not_valid_after(datetime(2100, 1, 1, tzinfo=UTC))
         .add_extension(x509.SubjectAlternativeName([x509.DNSName("rag.example.com")]), False)
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
         .sign(key, hashes.SHA256())
