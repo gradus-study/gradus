@@ -34,7 +34,7 @@
 
 一次性导入命令和删除条件见 [`scripts/migrate/README.md`](../scripts/migrate/README.md)。
 
-`storage/` 里，`library.py` 管库标签、持久编号、附加表、待补算段和跨库事务；`vectors.py` 原样装载 SQ8；`index_manager.py` 管启动装载和逐库状态。修改公开入口时补行为测试，尤其保留指纹核对和跨文件崩溃恢复的验证。
+SQLite 和 FAISS 文件只在 `storage/` 里读写；HTTP、检索和写入流程只调用本层公开的函数，不直接导入 `sqlite3`。`storage/` 里，`library.py` 管库标签、持久编号、附加表、待补算段和跨库事务；`vectors.py` 原样装载 SQ8；`index_manager.py` 管启动装载和逐库状态。修改公开入口时补行为测试，尤其保留指纹核对和跨文件崩溃恢复的验证。
 
 ## 运行
 
