@@ -36,6 +36,7 @@ DEFAULT_UI_SETTINGS: dict[str, Any] = {
     # When true, TTS verbalizes LaTeX (fractions, powers, Greek). Dollar
     # delimiters are stripped either way so the voice never says "dollar".
     "voice_math_speak": True,
+    "enabled_optional_tools": list(USER_TOGGLEABLE_TOOL_NAMES),
 }
 
 
@@ -305,6 +306,13 @@ def get_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
         try:
             with open(settings_file, encoding="utf-8") as f:
                 saved = json.load(f) or {}
+        except Exception:
+            # On any parse error, fall back to defaults (safe)
+            return {**DEFAULT_UI_SETTINGS, **locale_defaults}
+        else:
+            enabled = sanitize_enabled_tools(
+                saved.get("enabled_optional_tools", list(USER_TOGGLEABLE_TOOL_NAMES))
+            )
             languages = (
                 resolve_languages(saved)
                 if has_explicit_language_preference(saved)
@@ -315,24 +323,28 @@ def get_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
                 **saved,
                 **languages,
                 **resolve_display_settings(saved),
+                "enabled_optional_tools": enabled,
             }
-        except Exception:
-            # On any parse error, fall back to defaults (safe)
-            return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
     return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
 
 def sanitize_enabled_tools(value: Any) -> list[str]:
-    """Normalize saved optional-tool names against the runtime catalog."""
+    """Validate optional-tool names and remove duplicate selections.
+
+    Raises:
+        ValueError: The value is not a list or contains an unknown tool name.
+    """
 
     if not isinstance(value, list):
-        return list(USER_TOGGLEABLE_TOOL_NAMES)
+        raise ValueError("enabled_optional_tools must be a list")
     allowed = set(USER_TOGGLEABLE_TOOL_NAMES)
     seen: set[str] = set()
     result: list[str] = []
     for name in value:
-        if isinstance(name, str) and name in allowed and name not in seen:
+        if not isinstance(name, str) or name not in allowed:
+            raise ValueError(f"Unknown enabled_optional_tools name: {name!r}")
+        if name not in seen:
             seen.add(name)
             result.append(name)
     return result
@@ -343,7 +355,9 @@ def get_enabled_optional_tools() -> list[str]:
 
     from deeptutor.access.tools import allowed_optional_tools
 
-    enabled = sanitize_enabled_tools(get_ui_settings().get("enabled_optional_tools"))
+    enabled = sanitize_enabled_tools(
+        get_ui_settings().get("enabled_optional_tools", list(USER_TOGGLEABLE_TOOL_NAMES))
+    )
     allowed = allowed_optional_tools()
     if allowed is not None:
         enabled = [name for name in enabled if name in allowed]
@@ -355,7 +369,9 @@ async def aget_enabled_optional_tools() -> list[str]:
 
     from deeptutor.access.tools import aallowed_optional_tools
 
-    enabled = sanitize_enabled_tools(get_ui_settings().get("enabled_optional_tools"))
+    enabled = sanitize_enabled_tools(
+        get_ui_settings().get("enabled_optional_tools", list(USER_TOGGLEABLE_TOOL_NAMES))
+    )
     allowed = await aallowed_optional_tools()
     if allowed is not None:
         enabled = [name for name in enabled if name in allowed]

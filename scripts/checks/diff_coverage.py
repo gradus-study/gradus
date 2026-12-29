@@ -544,7 +544,9 @@ def _diff(base: str, root: Path = ROOT) -> str:
 
 def _python_paths(report_dir: Path, block: str) -> list[Path]:
     if block == "backend":
-        return sorted(report_dir.glob(".coverage.backend.*"))
+        return sorted(report_dir.glob(".coverage.backend.*")) + sorted(
+            report_dir.glob(".coverage.library-service")
+        )
     return [report_dir / ".coverage.tutor"] if (report_dir / ".coverage.tutor").is_file() else []
 
 

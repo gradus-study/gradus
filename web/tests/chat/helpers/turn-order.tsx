@@ -261,6 +261,7 @@ export function setupTurnOrder() {
   Socket.all = [];
   Socket.reachable = true;
   Upload.all = [];
+  server.session = {};
   server.refusal = "attachment_unavailable";
   server.read = Promise.resolve();
   shown = [];

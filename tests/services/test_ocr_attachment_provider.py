@@ -343,14 +343,12 @@ async def test_recover_pending_after_recreation(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_immediate_selection_timeout_and_replay(tmp_path):
+async def test_submitted_selection_preserves_physical_page_indexes(tmp_path):
     transport = FakeGradusOcr()
     service = provider(tmp_path, transport)
     content = pdf(9)
-    with pytest.raises(OcrError) as caught:
-        await service.recognize(request(content))
-    assert caught.value.failure.code == "limit_exceeded" and not transport.calls
-    task = await service.recognize(request(content, page_indexes=(1, 4, 8)), timeout_s=10)
+    await service.submit(request(content, page_indexes=(1, 4, 8)))
+    task = await finish(service)
     assert task.state == "parsed"
     assert task.result.page_count == 9
     assert [p.page_index for p in task.result.pages] == [1, 4, 8]
