@@ -146,14 +146,22 @@ def test_a_changed_file_replaces_every_fact_and_an_unknown_one_goes_absent(tmp_p
 # ------------------------------------------------------------------ I3
 
 
-def test_the_same_digest_only_fills_missing_facts(tmp_path, monkeypatch):
+def test_the_same_digest_only_fills_missing_facts(tmp_path, monkeypatch, library_search):
     base = tmp_path / "data"
     kb = base / "kb"
     name = "Synthetic Title Alpha.pdf"
     pdf = make_pdf(kb / "raw" / name, 3, text=TEXT)
     digest = file_digest(pdf)
     write_doc_meta(_job(base, name, pdf))
-    (kb / "metadata.json").write_text(json.dumps({"file_hashes": {name: digest}}), encoding="utf-8")
+    (kb / "metadata.json").write_text(
+        json.dumps(
+            {
+                "library_search_label": library_search.fresh_label(),
+                "file_hashes": {name: digest},
+            }
+        ),
+        encoding="utf-8",
+    )
     # An index of the same digest that disagrees by two pages.
     version = write_index(kb, page_counts={name: 5}, digest=digest)
     patch_index(monkeypatch, version, {})

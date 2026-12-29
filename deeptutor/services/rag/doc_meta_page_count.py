@@ -144,9 +144,10 @@ class IndexPageCounts:
     def of(cls, library_dir: str | Path | None) -> "IndexPageCounts":
         if library_dir is None:
             return cls()
+        library_path = Path(library_dir)
         try:
             payload = json.loads(
-                (parse_artifacts_dir(Path(library_dir)) / SOURCE_PAGES_NAME).read_text(
+                (parse_artifacts_dir(library_path) / SOURCE_PAGES_NAME).read_text(
                     encoding="utf-8"
                 )
             )
@@ -155,6 +156,15 @@ class IndexPageCounts:
         pages = payload.get("pages") if isinstance(payload, dict) else None
         if not isinstance(pages, list):
             return cls()
+        from deeptutor.knowledge.document_registry import document_registry
+
+        paths = {
+            document_id: str(entry["path"])
+            for document_id, entry in document_registry(
+                library_path / "metadata.json"
+            ).items()
+            if isinstance(entry.get("path"), str)
+        }
         by_key_digest: dict[tuple[str, str], int] = {}
         by_key: dict[str, int] = {}
         for page in pages:
@@ -164,6 +174,7 @@ class IndexPageCounts:
             count = page.get("page_count")
             if not isinstance(key, str) or not key:
                 continue
+            key = paths.get(key, key)
             if type(count) is not int or count <= 0:
                 continue
             by_key[key] = max(by_key.get(key, 0), count)

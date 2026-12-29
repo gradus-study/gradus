@@ -175,18 +175,18 @@ def build_pdf_documents(path: Path, parsed: Any, kb_dir: Path) -> list[Any]:
     raw = (kb_dir / "raw").resolve()
     if not resolved.is_relative_to(raw):
         return []
-    key = resolved.relative_to(raw).as_posix()
+    relative = resolved.relative_to(raw).as_posix()
     digest = source_digest(path)
     source = AdapterSource(
         path=path,
         kb_dir=kb_dir,
-        document_key=key,
+        document_key=relative,
         source_digest=digest,
         parsed=parsed,
     )
     adapter = OcrAdapterRegistry.for_engine(getattr(parsed, "engine", None))
     document = adapter.convert(source)
-    return PageTextBuilder(path, document_key=key).build(document)
+    return PageTextBuilder(path, document_key=relative).build(document)
 
 
 def page_catalog(storage_dir: Path) -> list[dict[str, Any]]:

@@ -41,6 +41,7 @@ from typing import Any, ClassVar
 import unicodedata
 
 from deeptutor.core.errors import AccessError
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE, is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn
@@ -334,20 +335,26 @@ class RecordedHashes:
     @classmethod
     def _active_signatures(cls, kb_dir: Path) -> dict[str, str]:
         """``raw name -> source_digest`` from the library's parse artefacts."""
-        try:
-            from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-                read_parse_signatures,
-            )
-            from deeptutor.services.rag.source_pages import parse_artifacts_dir
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            read_parse_signatures,
+        )
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-            records = read_parse_signatures(parse_artifacts_dir(kb_dir))
-            return {
-                str(key): str(value.get("source_digest") or "")
-                for key, value in records.items()
-            }
-        except Exception:  # noqa: BLE001 - a broken version store only removes this source
-            logger.warning("kb_catalog: could not read the parse signatures of %s", kb_dir.name)
-        return {}
+        records = read_parse_signatures(parse_artifacts_dir(kb_dir))
+        if not records:
+            return {}
+        paths = {
+            document_id: str(entry.get("path"))
+            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
+        unknown_ids = records.keys() - paths.keys()
+        if unknown_ids:
+            raise KeyError(f"Parse artefacts reference unknown documents: {sorted(unknown_ids)}")
+        return {
+            paths[str(key)]: str(value.get("source_digest") or "")
+            for key, value in records.items()
+        }
 
     @staticmethod
     def _json(path: Path) -> dict[str, Any]:

@@ -34,6 +34,7 @@ import re
 import stat
 import threading
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.textless import textless_files
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,16 @@ def _active_signatures(kb_dir: Path) -> dict[str, str]:
         from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
         records = read_parse_signatures(parse_artifacts_dir(kb_dir))
-        return {k: str(v.get("source_digest") or "") for k, v in records.items()}
+        paths = {
+            document_id: str(entry.get("path"))
+            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
+        return {
+            paths[document_id]: str(value.get("source_digest") or "")
+            for document_id, value in records.items()
+            if document_id in paths
+        }
     except Exception:  # noqa: BLE001 - a broken version store only removes this source
         logger.warning("ocr_incremental: could not read the active parse signatures of %s", kb_dir.name)
     return {}

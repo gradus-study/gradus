@@ -3367,11 +3367,16 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
     shutil.move(str(src), str(dest))
     if entry.get("rag_provider") == "library_search":
         from deeptutor.knowledge.document_registry import (
-            document_id_for_path,
+            document_registry,
             move_library_document,
         )
 
         metadata_file = manager.get_knowledge_base_path(kb_name) / "metadata.json"
+        registered_paths = {
+            str(value["path"]): document_id
+            for document_id, value in document_registry(metadata_file).items()
+            if isinstance(value.get("path"), str)
+        }
         destination_rel = dest.relative_to(raw_dir.resolve()).as_posix()
         for old_rel in material_paths:
             old_path = Path(old_rel)
@@ -3379,8 +3384,8 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
                 new_rel = (Path(destination_rel) / old_path.relative_to(source_rel)).as_posix()
             else:
                 new_rel = destination_rel
-            document_id = document_id_for_path(metadata_file, old_rel)
-            if document_id is not None:
+            document_id = registered_paths.get(old_rel)
+            if document_id:
                 move_library_document(metadata_file, document_id, new_rel)
     await asyncio.to_thread(
         _move_material_adders,

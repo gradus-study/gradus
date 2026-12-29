@@ -16,10 +16,10 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from deeptutor.knowledge.document_registry import (
+    document_id_for_path,
     ensure_library_label,
     register_library_document,
 )
-from deeptutor.knowledge.metadata import read_library_metadata
 from deeptutor.services.rag.index_probe import (
     latest_published_fulltext_index_version,
     latest_ready_provider_version,
@@ -382,17 +382,19 @@ class LibrarySearchPipeline:
         library_id = ensure_library_label(kb_dir / "metadata.json")
         figures = self._figure_inputs(visuals, kb_dir)
         written: list[str] = []
+        document_ids: dict[str, str] = {}
         try:
-            for local_key, rows in grouped.items():
-                _, document_key = register_library_document(
-                    kb_dir / "metadata.json", local_key
+            for path_key, rows in grouped.items():
+                _, document_id = register_library_document(
+                    kb_dir / "metadata.json", path_key
                 )
-                passages = self._passages(local_key, rows)
+                document_ids[path_key] = document_id
+                passages = self._passages(path_key, rows)
                 await client.add_document(
                     {
                         "schema_version": "lib.add_document.v1",
                         "library_id": library_id,
-                        "document_key": document_key,
+                        "document_key": document_id,
                         "vector_enabled": bool(self.kb_base_dir)
                         and kb_purpose(self.kb_base_dir, kb_name) == "textbook",
                         "passages": passages,
@@ -403,11 +405,11 @@ class LibrarySearchPipeline:
                                 if key != "source_document_key"
                             }
                             for figure in figures
-                            if figure["source_document_key"] == local_key
+                            if figure["source_document_key"] == path_key
                         ],
                     }
                 )
-                written.append(document_key)
+                written.append(document_id)
         except Exception:
             for document_key in written:
                 try:
@@ -424,17 +426,26 @@ class LibrarySearchPipeline:
         parse_dir = parse_artifacts_dir(kb_dir)
         parse_dir.mkdir(parents=True, exist_ok=True)
         signatures = {
-            key: value
-            for key, value in self._fts._parse_records.items()
-            if key in grouped
+            document_ids[key]: self._fts._parse_records[key]
+            for key in grouped
+            if key in self._fts._parse_records
         }
+        page_documents = []
+        for document in catalog_documents:
+            metadata = dict(getattr(document, "metadata", {}))
+            path_key = str(metadata.get("document_key") or "")
+            if path_key in document_ids:
+                metadata["document_key"] = document_ids[path_key]
+                document.metadata = metadata
+            page_documents.append(document)
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             write_parse_signatures,
         )
 
         with parse_artifacts_lock(parse_dir):
-            write_parse_signatures(parse_dir, signatures, replaced=set(grouped), merge=True)
-            persist_page_catalog(catalog_documents, parse_dir, replaced=set(grouped))
+            replaced = set(document_ids.values())
+            write_parse_signatures(parse_dir, signatures, replaced=replaced, merge=True)
+            persist_page_catalog(page_documents, parse_dir, replaced=replaced)
         return True
 
     async def _prepare_and_write(
@@ -452,6 +463,7 @@ class LibrarySearchPipeline:
             list(file_paths),
             skip_unreadable=skip_unreadable,
         )
+        self._fts._record_textless(kb_dir)
         expected = {
             self._fts._document_key(Path(path), kb_dir)
             for path in file_paths
@@ -509,22 +521,17 @@ class LibrarySearchPipeline:
 
     async def remove_document(self, kb_name: str, document_key: str) -> bool:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        metadata = read_library_metadata(kb_dir / "metadata.json")
-        entry = next(
-            (
-                value
-                for value in metadata.get("library_search_documents", {}).values()
-                if isinstance(value, dict) and value.get("path") == document_key
-            ),
-            None,
-        )
-        if entry is None:
+        try:
+            stored_document_id = document_id_for_path(
+                kb_dir / "metadata.json", document_key
+            )
+        except KeyError:
             return True
         await library_search_client().remove_document(
             {
                 "schema_version": "lib.remove_document.v1",
                 "library_id": ensure_library_label(kb_dir / "metadata.json"),
-                "document_key": entry["document_id"],
+                "document_key": stored_document_id,
             }
         )
         parse_dir = parse_artifacts_dir(kb_dir)
@@ -534,12 +541,12 @@ class LibrarySearchPipeline:
 
         with parse_artifacts_lock(parse_dir):
             write_parse_signatures(
-                parse_dir, {}, replaced={document_key}, merge=True
+                parse_dir, {}, replaced={stored_document_id}, merge=True
             )
-            remove_page_catalog_documents({document_key}, parse_dir)
+            remove_page_catalog_documents({stored_document_id}, parse_dir)
         from deeptutor.knowledge.document_registry import remove_library_document
 
-        remove_library_document(kb_dir / "metadata.json", entry["document_id"])
+        remove_library_document(kb_dir / "metadata.json", stored_document_id)
         return True
 
     # ---- search plumbing ----------------------------------------------

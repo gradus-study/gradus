@@ -659,6 +659,7 @@ class ReflowPageReader:
         cache_root: Path,
         source_file_path: Path,
     ) -> dict[str, Any]:
+        from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             read_parse_signatures,
         )
@@ -677,7 +678,9 @@ class ReflowPageReader:
         if library_dir is None:
             return missing
         parse_dir = parse_artifacts_dir(library_dir)
-        signature = read_parse_signatures(parse_dir).get(source_path)
+        signature = read_parse_signatures(parse_dir).get(
+            document_id_for_path(library_dir / "metadata.json", source_path)
+        )
         if not signature:
             return missing
         source_hash = signature.get("source_digest", "")

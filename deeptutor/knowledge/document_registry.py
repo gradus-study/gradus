@@ -74,16 +74,12 @@ def document_registry(metadata_file: Path) -> dict[str, dict[str, Any]]:
     }
 
 
-def document_id_for_path(metadata_file: Path, relative_path: str) -> str | None:
+def document_id_for_path(metadata_file: Path, relative_path: str) -> str:
     path = _relative_path(relative_path)
-    return next(
-        (
-            document_id
-            for document_id, entry in document_registry(metadata_file).items()
-            if entry.get("path") == path
-        ),
-        None,
-    )
+    for document_id, entry in document_registry(metadata_file).items():
+        if entry.get("path") == path:
+            return document_id
+    raise KeyError(f"Document is missing from the library registry: {path}")
 
 
 def remove_library_document(metadata_file: Path, document_id: str) -> None:

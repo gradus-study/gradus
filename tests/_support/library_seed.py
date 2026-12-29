@@ -80,7 +80,7 @@ def _passage(
         "chunk_id": str(row.get("chunk_id") or uuid4()),
         "text": str(row.get("text") or ""),
         "page_index": int(row.get("page_index", ordinal)),
-        "source_digest": digest,
+        "source_digest": str(row.get("source_digest") or digest),
         "file_name": file_name,
         "page": int(row.get("page", ordinal + 1)),
         "page_label": str(row.get("page_label") or ordinal + 1),

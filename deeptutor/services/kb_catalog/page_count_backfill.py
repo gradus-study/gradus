@@ -33,6 +33,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.services.rag.doc_meta_page_count import (
     DocMetaPageCount,
@@ -413,13 +414,17 @@ class PageCountBackfill:
         count = index_counts.for_document(document_key, source_digest)
         if count is not None:
             return count
+        from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
         try:
+            stored_document_id = document_id_for_path(
+                Path(resource.base_dir) / "metadata.json", document_key
+            )
             count = TreeCatalogBuilder.document_page_count(
-                resource, document_key, source_digest, immutable=True
+                resource, stored_document_id, source_digest, immutable=True
             )
         except Exception:  # noqa: BLE001 - the next source still applies
             count = None
@@ -435,8 +440,11 @@ class PageCountBackfill:
             # version of the book, so the last-page fallback is not evidence.
             return None
         try:
+            stored_document_id = document_id_for_path(
+                Path(resource.base_dir) / "metadata.json", document_key
+            )
             return TreeCatalogBuilder.indexed_page_count(
-                resource, document_key, source_digest, immutable=True
+                resource, stored_document_id, source_digest, immutable=True
             )
         except Exception:  # noqa: BLE001 - an unreadable index has no fallback
             return None
@@ -478,9 +486,20 @@ class PageCountBackfill:
 
             del immutable
             storage_dir = parse_artifacts_dir(kb_dir)
-            return storage_dir, read_parse_signatures(storage_dir)
+            records = read_parse_signatures(storage_dir)
         except Exception:  # noqa: BLE001 - sources b and c still work
             return None, {}
+        if not records:
+            return storage_dir, {}
+        paths = {
+            document_id: str(entry.get("path"))
+            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
+        unknown_ids = records.keys() - paths.keys()
+        if unknown_ids:
+            raise KeyError(f"Parse artefacts reference unknown documents: {sorted(unknown_ids)}")
+        return storage_dir, {paths[document_id]: value for document_id, value in records.items()}
 
     @classmethod
     def _recorded_hashes(cls, kb_dir: Path) -> dict[str, str]:

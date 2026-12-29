@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
+from deeptutor.knowledge.document_registry import document_registry, register_library_document
 from deeptutor.services.kb_catalog.page_count_backfill import (
     SOURCE_INDEX,
     SOURCE_PARSE_CACHE,
@@ -24,6 +25,7 @@ from deeptutor.services.rag.doc_meta_page_count import (
     IndexPageCounts,
     PdfFacts,
 )
+from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
 PARSE_SIG = "b824bca31da7ef16"
 DIGEST = hashlib.sha256(b"synthetic source bytes").hexdigest()
@@ -107,7 +109,10 @@ def make_kb(tmp_path: Path, *, entries: dict[str, dict] | None = None) -> tuple[
     base = tmp_path / "data" / "knowledge_bases"
     kb = base / "kb"
     (kb / "raw").mkdir(parents=True)
-    (kb / "metadata.json").write_text("{}", encoding="utf-8")
+    (kb / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-page-count"}),
+        encoding="utf-8",
+    )
     (kb / "doc_meta.json").write_text(
         json.dumps(entries or {}, ensure_ascii=False), encoding="utf-8"
     )
@@ -121,12 +126,18 @@ def write_index(
     signatures: dict[str, dict[str, str]] | None = None,
     digest: str = DIGEST,
 ) -> Path:
+    from deeptutor.knowledge.document_registry import register_library_document
+
     version = kb / "parse_artifacts"
     version.mkdir()
+    ids = {
+        key: register_library_document(kb / "metadata.json", key)[1]
+        for key in set(page_counts or {}) | set(signatures or {})
+    }
     if page_counts is not None:
         pages = [
             {
-                "document_key": key,
+                "document_key": ids[key],
                 "source_digest": digest,
                 "page_index": 0,
                 "page_count": count,
@@ -138,9 +149,50 @@ def write_index(
         )
     if signatures is not None:
         (version / "parse_signatures.json").write_text(
-            json.dumps({"version": 1, "documents": signatures}), encoding="utf-8"
+            json.dumps(
+                {
+                    "version": 1,
+                    "documents": {ids[key]: value for key, value in signatures.items()},
+                }
+            ),
+            encoding="utf-8",
         )
     return version
+
+
+def test_empty_parse_artifacts_do_not_require_a_library_label(tmp_path):
+    from deeptutor.services.kb_catalog.books import RecordedHashes
+
+    kb = tmp_path / "unindexed"
+    kb.mkdir()
+    (kb / "metadata.json").write_text("{}", encoding="utf-8")
+    assert RecordedHashes.of(kb) == {}
+
+
+def test_parse_signature_for_an_unknown_document_id_is_an_error(tmp_path):
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "metadata.json").write_text(
+        json.dumps({"library_search_label": "synthetic-page-count"}),
+        encoding="utf-8",
+    )
+    artifacts = parse_artifacts_dir(kb)
+    artifacts.mkdir()
+    (artifacts / "parse_signatures.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "documents": {
+                    "synthetic-unknown-document-id": {
+                        "source_digest": DIGEST,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(KeyError, match="unknown documents"):
+        PageCountBackfill._index_signatures(kb)
 
 
 def signature(key: str) -> dict[str, str]:
@@ -393,6 +445,228 @@ def test_index_helper_is_reused_when_source_pages_is_absent(tmp_path, monkeypatc
     assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 12
 
 
+def _write_current_parse_records(
+    kb: Path,
+    *,
+    pages: list[dict],
+    signatures: dict[str, dict[str, str]],
+) -> dict[str, str]:
+    ids = {
+        name: register_library_document(kb / "metadata.json", name)[1]
+        for name in {str(row["document_key"]) for row in pages} | set(signatures)
+    }
+    artifact_dir = parse_artifacts_dir(kb)
+    artifact_dir.mkdir(exist_ok=True)
+    (artifact_dir / "source_pages.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "pages": [{**row, "document_key": ids[str(row["document_key"])]} for row in pages],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (artifact_dir / "parse_signatures.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "documents": {ids[name]: record for name, record in signatures.items()},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ids
+
+
+def test_reingested_key_reads_the_current_digest_in_dry_run_and_real_run(
+    tmp_path, library_search
+):
+    from tests._support.library_seed import seed_library
+
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic superseded passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 3,
+                },
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 8,
+                },
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 9)
+    _write_current_parse_records(
+        kb,
+        pages=[
+            {"document_key": "a.pdf", "source_digest": SUPERSEDED_DIGEST, "page_count": 4},
+            {"document_key": "a.pdf", "source_digest": CURRENT_DIGEST, "page_count": 9},
+        ],
+        signatures={
+            "a.pdf": {
+                "source_digest": CURRENT_DIGEST,
+                "engine": "ovisocr",
+                "parser_signature": PARSE_SIG,
+            }
+        },
+    )
+    dry = PageCountBackfill.run(kb, dry_run=True)
+    real = PageCountBackfill.run(kb)
+
+    assert real.documents[0].candidates.index == dry.documents[0].candidates.index == 9
+
+
+@pytest.mark.parametrize("record_digest", [CURRENT_DIGEST, None])
+def test_stale_index_chunks_are_not_a_page_count_on_the_fallback(
+    tmp_path, library_search, record_digest
+):
+    from tests._support.library_seed import seed_library
+
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic stale passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 40,
+                }
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 2)
+    current_digest = file_digest(kb / "raw" / "a.pdf")
+    metadata_path = kb / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["file_hashes"] = {"a.pdf": current_digest}
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    if record_digest:
+        _write_current_parse_records(
+            kb,
+            pages=[],
+            signatures={"a.pdf": {"source_digest": current_digest}},
+        )
+    dry = PageCountBackfill.run(kb, dry_run=True)
+    real = PageCountBackfill.run(kb)
+    assert dry.documents[0].candidates.index is None
+    assert real.documents[0].candidates.index is None
+    assert dry.source_counts[SOURCE_INDEX] == 0
+    assert real.source_counts[SOURCE_INDEX] == 0
+    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 2
+
+
+def test_matching_index_chunks_still_produce_the_last_page_candidate(
+    tmp_path, library_search
+):
+    from tests._support.library_seed import seed_library
+
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 40,
+                }
+            ]
+        },
+    )
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
+    dry = PageCountBackfill.run(kb, dry_run=True)
+    real = PageCountBackfill.run(kb)
+    assert dry.documents[0].candidates.index == 41
+    assert real.documents[0].candidates.index == 41
+
+
+def test_max_indexed_page_plus_one_is_the_last_index_fallback(tmp_path, library_search):
+    from tests._support.library_seed import seed_library
+
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": {
+                "source_digest": CURRENT_DIGEST,
+                "passages": [{"text": "synthetic indexed", "page_index": 4}],
+            }
+        },
+    )
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
+    PageCountBackfill.run(kb)
+    assert read_meta(kb)["a.pdf"]["bib"]["page_count"] == 5
+
+
+def test_tree_catalog_resolves_a_reingested_key_to_the_parse_record_digest(
+    tmp_path, library_search
+):
+    from types import SimpleNamespace
+
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from tests._support.library_seed import seed_library
+
+    _, kb = make_kb(tmp_path, entries={"a.pdf": {"bib": {"title": "A"}}})
+    seed_library(
+        kb,
+        library_search.fresh_label(),
+        {
+            "a.pdf": [
+                {
+                    "text": "synthetic superseded passage",
+                    "source_digest": SUPERSEDED_DIGEST,
+                    "page_index": 40,
+                },
+                {
+                    "text": "synthetic current passage",
+                    "source_digest": CURRENT_DIGEST,
+                    "page_index": 4,
+                },
+            ]
+        },
+    )
+    make_pdf(kb / "raw" / "a.pdf", 5)
+    _write_current_parse_records(
+        kb,
+        pages=[],
+        signatures={"a.pdf": {"source_digest": CURRENT_DIGEST}},
+    )
+    resource = SimpleNamespace(name=kb.name, base_dir=kb)
+    document_id = next(iter(document_registry(kb / "metadata.json")))
+    documents, _storage, _database = TreeCatalogBuilder.build(resource)
+    keyed = [item for item in documents if item.document_key == document_id]
+    assert [item.source_digest for item in keyed] == [CURRENT_DIGEST]
+    assert keyed[0].max_page == 4
+    catalog = TreeCatalogBuilder.document_sections(resource, document_id)
+    assert catalog is not None
+    assert catalog.document.source_digest == CURRENT_DIGEST
+    assert (
+        TreeCatalogBuilder.indexed_page_count(
+            resource, document_id, CURRENT_DIGEST, immutable=True
+        )
+        == 5
+    )
+
+
 def test_backfill_writes_doc_meta_once_for_a_three_file_kb(tmp_path, monkeypatch):
     """Batching keeps one locked atomic write and one backup for the whole KB."""
     _, kb = make_kb(tmp_path)
@@ -497,7 +771,13 @@ def test_nested_document_with_changed_content_gets_no_stale_index_candidate(tmp_
     base, kb = make_kb(tmp_path)
     make_pdf(kb / "raw" / "sub" / "book.pdf", 4)
     (kb / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"sub/book.pdf": CURRENT_DIGEST}}), encoding="utf-8"
+        json.dumps(
+            {
+                "library_search_label": "synthetic-page-count",
+                "file_hashes": {"sub/book.pdf": CURRENT_DIGEST},
+            }
+        ),
+        encoding="utf-8",
     )
     version = write_index(kb, page_counts={"sub/book.pdf": 99}, digest=SUPERSEDED_DIGEST)
     patch_index(monkeypatch, version, {})
