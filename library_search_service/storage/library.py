@@ -414,6 +414,28 @@ class LibraryStore:
             for document, chunk, content, fingerprint in rows
         ]
 
+    def list_vector_enabled_passages(self) -> list[PendingPassage]:
+        """Return all passages belonging to vector-enabled documents ordered by row_id."""
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_passages'"
+            ).fetchone()
+            is None
+        ):
+            return []
+        rows = self.connection.execute(
+            """SELECT p.document_key, p.chunk_id, c.content, p.content_fingerprint
+               FROM library_passages AS p
+               JOIN chunks AS c ON c.id=p.internal_chunk_id
+               JOIN library_documents AS d ON d.document_key=p.document_key
+               WHERE d.vector_enabled=1
+               ORDER BY p.row_id"""
+        )
+        return [
+            PendingPassage(str(document), str(chunk), str(content), str(fingerprint))
+            for document, chunk, content, fingerprint in rows
+        ]
+
     def write_passage_code(self, chunk_id: str, expected_fingerprint: str, code: bytes) -> None:
         """Persist one raw SQ8 code only while its source passage still matches."""
         with self.transaction() as connection:
@@ -481,6 +503,8 @@ class LibraryStore:
         chunk_id: str,
         expected_fingerprint: str,
         code: bytes,
+        *,
+        require_pending: bool = True,
     ) -> None:
         """Write one SQ8 code and clear vector_pending inside an active transaction."""
         row = connection.execute(
@@ -502,7 +526,7 @@ class LibraryStore:
             or str(stored_fingerprint) != expected_fingerprint
         ):
             raise OperationConflict("The passage changed during vector backfill.")
-        if not int(enabled) or not int(pending):
+        if not int(enabled) or (require_pending and not int(pending)):
             raise OperationConflict("The passage is not pending vector backfill.")
         if dimensions is None or len(code) != int(dimensions):
             raise ValueError("SQ8 code does not match the stored vector dimensions.")
