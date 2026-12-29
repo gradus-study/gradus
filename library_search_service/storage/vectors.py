@@ -3,11 +3,68 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import sqlite3
 from typing import Any
 
 import faiss
 import numpy as np
+
+from library_search_service.storage.library import (
+    LibraryRegistry,
+    OperationConflict,
+    PendingPassage,
+)
+
+
+def persist_backfill(
+    registry: LibraryRegistry,
+    label: str,
+    pending: list[PendingPassage],
+    embeddings: np.ndarray,
+    model_id: str,
+) -> None:
+    """Encode new passages against existing parameters and ignore superseded snapshots."""
+    store = registry.open(label, create=False)
+    try:
+        params = store.connection.execute(
+            "SELECT dimensions, centroid, minima, ranges FROM library_vector_parameters "
+            "WHERE singleton=1"
+        ).fetchone()
+        if params is None:
+            minima = embeddings.min(axis=0).astype(np.float32)
+            ranges = (embeddings.max(axis=0) - minima).astype(np.float32)
+            ranges[ranges == 0] = 1.0
+            centroid = np.zeros(embeddings.shape[1], dtype=np.float32)
+            with store.transaction() as transaction:
+                store_vector_parameters(
+                    transaction,
+                    embeddings.shape[1],
+                    model_id,
+                    centroid,
+                    np.vstack((minima, ranges)),
+                )
+            params = (embeddings.shape[1], centroid.tobytes(), minima.tobytes(), ranges.tobytes())
+        dimensions = int(params[0])
+        centroid = np.frombuffer(params[1], dtype=np.float32)
+        minima = np.frombuffer(params[2], dtype=np.float32)
+        ranges = np.frombuffer(params[3], dtype=np.float32)
+        if embeddings.shape != (len(pending), dimensions):
+            raise ValueError("Embedding dimensions do not match the library index.")
+        codes = np.clip(np.rint((embeddings - centroid - minima) / ranges * 255), 0, 255).astype(
+            np.uint8
+        )
+        for row, code in zip(pending, codes):
+            try:
+                store.write_passage_code(row.chunk_id, row.content_fingerprint, code.tobytes())
+                store.clear_passage_pending(row.chunk_id, row.content_fingerprint)
+            except OperationConflict:
+                # A committed replacement or removal supersedes this snapshot.
+                continue
+    except sqlite3.Error:
+        raise RuntimeError("Vector storage is unavailable.") from None
+    finally:
+        store.close()
 
 
 def store_vector_parameters(
@@ -47,7 +104,9 @@ def store_vector_parameters(
     )
 
 
-def load_faiss_index(connection: sqlite3.Connection) -> tuple[Any, dict[int, str]]:
+def load_faiss_index(
+    connection: sqlite3.Connection, *, empty: bool = False
+) -> tuple[Any, dict[int, str]]:
     """Load stored raw codes into IVF1/SQ8 without decoding or re-encoding."""
     params = connection.execute(
         """SELECT dimensions, centroid, minima, ranges
@@ -79,8 +138,22 @@ def load_faiss_index(connection: sqlite3.Connection) -> tuple[Any, dict[int, str
     trained = np.concatenate((minima, ranges)).astype(np.float32, copy=False)
     faiss.copy_array_to_vector(trained, index.sq.trained)
     index.is_trained = True
+    chunk_by_id: dict[int, str] = {}
+    if not empty:
+        append_faiss_codes(connection, index, chunk_by_id)
+    return index, chunk_by_id
+
+
+def append_faiss_codes(
+    connection: sqlite3.Connection,
+    index: Any,
+    chunk_by_id: dict[int, str],
+    row_ids: list[int] | None = None,
+) -> None:
+    """Append only selected durable codes, preserving their stored scan order."""
+    restriction = "" if row_ids is None else "AND v.row_id IN (SELECT value FROM json_each(?))"
     rows = connection.execute(
-        """SELECT v.row_id, v.chunk_id, v.content_fingerprint, v.code, p.content
+        f"""SELECT v.row_id, v.chunk_id, v.content_fingerprint, v.code, p.content
            FROM library_vectors AS v
            JOIN library_passages AS m ON m.row_id=v.row_id AND m.chunk_id=v.chunk_id
            JOIN chunks AS p ON p.id=m.internal_chunk_id
@@ -88,11 +161,12 @@ def load_faiss_index(connection: sqlite3.Connection) -> tuple[Any, dict[int, str
            LEFT JOIN library_vector_order AS o ON o.row_id=v.row_id
            WHERE d.vector_enabled=1 AND m.vector_pending=0
              AND v.content_fingerprint=m.content_fingerprint
-           ORDER BY coalesce(o.position, v.row_id), v.row_id"""
+             {restriction}
+           ORDER BY coalesce(o.position, v.row_id), v.row_id""",
+        () if row_ids is None else (json.dumps(row_ids),),
     ).fetchall()
     row_ids: list[int] = []
     codes: list[bytes] = []
-    chunk_by_id: dict[int, str] = {}
     import hashlib
 
     for row_id, chunk_id, vector_fp, code, content in rows:
@@ -100,17 +174,16 @@ def load_faiss_index(connection: sqlite3.Connection) -> tuple[Any, dict[int, str
         if current_fp != vector_fp:
             continue
         raw = bytes(code)
-        if len(raw) != dimensions:
+        if len(raw) != index.d:
             raise ValueError("Stored SQ8 code has invalid dimensions.")
         row_ids.append(int(row_id))
         codes.append(raw)
         chunk_by_id[int(row_id)] = str(chunk_id)
     if codes:
-        packed = np.frombuffer(b"".join(codes), dtype=np.uint8).reshape(-1, dimensions).copy()
+        packed = np.frombuffer(b"".join(codes), dtype=np.uint8).reshape(-1, index.d).copy()
         ids = np.asarray(row_ids, dtype=np.int64)
         index.invlists.add_entries(0, len(ids), faiss.swig_ptr(ids), faiss.swig_ptr(packed))
-        index.ntotal = len(ids)
-    return index, chunk_by_id
+        index.ntotal += len(ids)
 
 
 def search(

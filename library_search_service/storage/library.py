@@ -12,6 +12,8 @@ import sqlite3
 from typing import Iterable, Iterator
 from uuid import UUID, uuid5
 
+from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
+
 LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 FULLTEXT_DATABASE = "fulltext_index.sqlite3"
 FULLTEXT_SCHEMA_VERSION = 9
@@ -38,6 +40,241 @@ class PendingPassage:
     chunk_id: str
     content: str
     content_fingerprint: str
+
+
+def add_document(
+    registry: LibraryRegistry,
+    label: str,
+    document_key: str,
+    vector_enabled: bool,
+    passages: list[dict[str, object]],
+    figures: list[dict[str, object]],
+) -> int:
+    """Replace one document and all of its searchable source rows atomically."""
+    store = registry.open(label)
+    try:
+        if len({str(row["chunk_id"]) for row in passages}) != len(passages):
+            raise ValueError("Passage identifiers must be unique.")
+        row_ids = [registry.allocate_row_id() for _ in passages]
+        with store.transaction() as connection:
+            internal_start = int(
+                connection.execute("SELECT coalesce(max(id), 0) + 1 FROM chunks").fetchone()[0]
+            )
+            old_ids = [
+                int(row[0])
+                for row in connection.execute(
+                    "SELECT internal_chunk_id FROM library_passages WHERE document_key=?",
+                    (document_key,),
+                )
+            ]
+            _delete_document_rows(connection, document_key, old_ids)
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, ?)",
+                (document_key, int(vector_enabled)),
+            )
+            for offset, (passage, row_id) in enumerate(zip(passages, row_ids)):
+                internal_id = internal_start + offset
+                text = str(passage["text"])
+                connection.execute(
+                    """INSERT INTO chunks(
+                        id, document_key, source_digest, file_name, page_index, page,
+                        page_label, section, locator_kind, content, search_view, block_ids,
+                        page_source, alignment_score, alignment_method, reference_text
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        internal_id,
+                        document_key,
+                        passage["source_digest"],
+                        passage["file_name"],
+                        passage["page_index"],
+                        passage["page"],
+                        passage["page_label"],
+                        passage["section"],
+                        passage["locator_kind"],
+                        text,
+                        text,
+                        _json(passage["block_ids"]),
+                        passage["page_source"],
+                        passage["alignment_score"],
+                        passage["alignment_method"],
+                        passage["reference_text"],
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (internal_id, text, document_key),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                        chunk_id, internal_chunk_id, document_key, row_id,
+                        content_fingerprint, vector_pending
+                    ) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        passage["chunk_id"],
+                        internal_id,
+                        document_key,
+                        row_id,
+                        content_fingerprint(text),
+                        int(vector_enabled),
+                    ),
+                )
+            _insert_figures(connection, document_key, figures)
+        VOCABULARY_CACHE.clear()
+        return len(passages)
+    except sqlite3.IntegrityError as exc:
+        raise OperationConflict("The write conflicts with stored data.") from exc
+    finally:
+        store.close()
+
+
+def remove_documents(
+    registry: LibraryRegistry, label: str, document_key: str | None
+) -> tuple[bool, int]:
+    """Delete one document or every document in a label in one transaction."""
+    store = registry.open(label, create=False)
+    try:
+        with store.transaction() as connection:
+            if document_key is None:
+                documents = [
+                    str(row[0])
+                    for row in connection.execute("SELECT document_key FROM library_documents")
+                ]
+            else:
+                documents = [
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT document_key FROM library_documents WHERE document_key=?",
+                        (document_key,),
+                    )
+                ]
+            internal_ids = (
+                [
+                    int(row[0])
+                    for row in connection.execute(
+                        "SELECT internal_chunk_id FROM library_passages WHERE document_key IN ({})".format(
+                            ",".join("?" for _ in documents) or "NULL"
+                        ),
+                        documents,
+                    )
+                ]
+                if documents
+                else []
+            )
+            passage_count = len(internal_ids)
+            for key in documents:
+                _delete_document_rows(connection, key)
+        VOCABULARY_CACHE.clear()
+        return bool(documents and passage_count or documents), passage_count
+    finally:
+        store.close()
+
+
+def _delete_document_rows(
+    connection: sqlite3.Connection, document_key: str, known_internal_ids: list[int] | None = None
+) -> None:
+    rows = known_internal_ids
+    if rows is None:
+        rows = [
+            int(row[0])
+            for row in connection.execute(
+                "SELECT internal_chunk_id FROM library_passages WHERE document_key=?",
+                (document_key,),
+            )
+        ]
+    for table in ("visual_labels", "visual_extras", "visual_blocks"):
+        connection.execute(f"DELETE FROM {table} WHERE document_key=?", (document_key,))
+    connection.execute(
+        "DELETE FROM library_vector_order WHERE row_id IN "
+        "(SELECT row_id FROM library_passages WHERE document_key=?)",
+        (document_key,),
+    )
+    connection.execute(
+        "DELETE FROM library_vectors WHERE chunk_id IN "
+        "(SELECT chunk_id FROM library_passages WHERE document_key=?)",
+        (document_key,),
+    )
+    connection.execute("DELETE FROM library_passages WHERE document_key=?", (document_key,))
+    for internal_id in rows:
+        connection.execute("DELETE FROM chunks_fts WHERE rowid=?", (internal_id,))
+        connection.execute("DELETE FROM chunks WHERE id=?", (internal_id,))
+    connection.execute("DELETE FROM library_documents WHERE document_key=?", (document_key,))
+
+
+def _insert_figures(
+    connection: sqlite3.Connection, document_key: str, figures: list[dict[str, object]]
+) -> None:
+    import json
+
+    for figure in figures:
+        visual = figure
+        connection.execute(
+            """INSERT INTO visual_blocks(
+                asset_id, document_key, source_digest, parser_signature, file_name, block_id,
+                block_order, kind, page_index, page, caption, page_context, bbox_json,
+                figure_label_display, image_sha256, mime_type, size
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                visual["asset_id"],
+                document_key,
+                visual["source_digest"],
+                visual["parser_signature"],
+                visual["file_name"],
+                visual["block_id"],
+                visual["block_order"],
+                visual["kind"],
+                visual["page_index"],
+                visual["page"],
+                visual["caption"],
+                visual["page_context"],
+                json.dumps(visual["bbox"]) if visual["bbox"] is not None else None,
+                visual["figure_label_display"],
+                visual["image_sha256"],
+                visual["mime_type"],
+                visual["size"],
+            ),
+        )
+        extras = visual["extras"]
+        connection.execute(
+            """INSERT INTO visual_extras(
+                asset_id, document_key, bound_caption, caption_source, bind_side, bind_gap,
+                bind_panel, bind_caption_block_id, front_matter, weak_candidate
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                visual["asset_id"],
+                document_key,
+                extras["bound_caption"],
+                extras["caption_source"],
+                extras["bind_side"],
+                extras["bind_gap"],
+                int(extras["bind_panel"]),
+                extras["bind_caption_block_id"],
+                int(extras["front_matter"]),
+                int(extras["weak_candidate"]),
+            ),
+        )
+        for label in visual["labels"]:
+            connection.execute(
+                """INSERT INTO visual_labels(
+                    document_key, source_digest, asset_id, block_id, kind, label_key,
+                    label_display, occurrence
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    document_key,
+                    visual["source_digest"],
+                    visual["asset_id"],
+                    visual["block_id"],
+                    label["kind"],
+                    label["label_key"],
+                    label["label_display"],
+                    label["occurrence"],
+                ),
+            )
+
+
+def _json(value: object) -> str:
+    import json
+
+    return json.dumps(value, separators=(",", ":"))
 
 
 def content_fingerprint(content: str) -> str:
@@ -145,6 +382,13 @@ class LibraryStore:
 
     def list_pending_passages(self) -> list[PendingPassage]:
         """Return enabled passages queued for vector calculation in source order."""
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_passages'"
+            ).fetchone()
+            is None
+        ):
+            return []
         rows = self.connection.execute(
             """SELECT p.document_key, p.chunk_id, c.content, p.content_fingerprint
                FROM library_passages AS p

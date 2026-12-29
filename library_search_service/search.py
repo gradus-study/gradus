@@ -19,7 +19,7 @@ from library_search_service.contracts import (
 from library_search_service.model_client import ModelClient, ModelUnavailable
 from library_search_service.ranking import phase_normalized, reciprocal_rank_fusion
 from library_search_service.runner import BlockingWorkRunner
-from library_search_service.storage import recall, vectors
+from library_search_service.storage import recall
 from library_search_service.storage.index_manager import VectorIndexManager
 
 
@@ -155,9 +155,7 @@ class SearchExecutor:
                 depth = min(index.ntotal, max(100, plan.vector_recall_count))
                 while depth:
                     hits = (
-                        await self.runner.run_blocking(
-                            vectors.search, index, identities, embedding, depth
-                        )
+                        await self.runner.run_blocking(self.manager.search, label, embedding, depth)
                     )[0]
                     rows = await self._read(request, [identity for identity, _ in hits])
                     rows = [
@@ -212,6 +210,17 @@ class SearchExecutor:
         if plan.vector_mode == "disabled":
             nearest = []
         else:
+            vector_enabled = False
+            for label in request.library_ids:
+                enabled, _model = await self.runner.run_blocking(
+                    recall.vector_metadata, self.registry, label
+                )
+                vector_enabled = vector_enabled or enabled
+            if not vector_enabled:
+                return SearchResponse(
+                    results=[ranked_passage(row) for row in deduplicate(fts)[: request.limit]],
+                    degradations=[],
+                )
             nearest, degradations = await self._dense(request)
         if not degradations:
             keyword_ranks = {row["chunk_id"]: row["keyword_rank"] for row in fts}

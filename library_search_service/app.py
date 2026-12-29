@@ -11,10 +11,19 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from library_search_service.backfill import BackfillCoordinator
 from library_search_service.config import Settings
 from library_search_service.contracts import (
     SCHEMA_MODELS,
+    AddDocumentRequest,
+    AddDocumentResponse,
     ErrorEnvelope,
+    MoveDocumentRequest,
+    MoveDocumentResponse,
+    ReadRequest,
+    ReadResponse,
+    RemoveDocumentRequest,
+    RemoveDocumentResponse,
     RerankRequest,
     RerankResponse,
     SearchRequest,
@@ -27,7 +36,15 @@ from library_search_service.runner import BlockingWorkRunner
 from library_search_service.search import SearchExecutor
 from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
-from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.library import (
+    LibraryRegistry,
+    OperationConflict,
+    add_document,
+    move_document,
+    remove_documents,
+)
+from library_search_service.storage.read import ReadFailure
+from library_search_service.storage.read import read as read_library
 from library_search_service.storage.recall import StorageUnavailable
 
 
@@ -43,15 +60,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     VOCABULARY_CACHE.max_terms = settings.bm25_cache_terms
     VOCABULARY_CACHE.max_bytes = settings.bm25_cache_bytes
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
-    app.state.index_manager = VectorIndexManager(LibraryRegistry(settings.data_directory))
+    registry = LibraryRegistry(settings.data_directory)
+    app.state.index_manager = VectorIndexManager(registry)
+    model_client = ModelClient(ModelSettings.from_environment())
     app.state.search_executor = SearchExecutor(
-        app.state.index_manager, app.state.runner, ModelClient(ModelSettings.from_environment())
+        app.state.index_manager, app.state.runner, model_client
+    )
+    app.state.backfill = BackfillCoordinator(
+        app.state.index_manager, app.state.runner, model_client
     )
     preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
+
+    async def finish_startup() -> None:
+        await preload
+        await app.state.backfill.schedule_pending()
+
+    startup = asyncio.create_task(finish_startup())
     try:
         yield
     finally:
-        await preload
+        await startup
+        await app.state.backfill.close()
         app.state.runner.close()
 
 
@@ -63,6 +92,11 @@ async def storage_failure(_request: Request, _exc: StorageUnavailable) -> JSONRe
     return error_response(503, "storage_unavailable", "Library storage is unavailable.")
 
 
+@app.exception_handler(OperationConflict)
+async def write_conflict(_request: Request, _exc: OperationConflict) -> JSONResponse:
+    return error_response(409, "operation_conflict", "The write conflicts with stored data.")
+
+
 @app.exception_handler(FileNotFoundError)
 async def library_missing(_request: Request, _exc: FileNotFoundError) -> JSONResponse:
     return error_response(404, "library_not_found", "The requested library does not exist.")
@@ -71,7 +105,13 @@ async def library_missing(_request: Request, _exc: FileNotFoundError) -> JSONRes
 @app.exception_handler(RequestValidationError)
 async def validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
     """Return invalid requests using the published error codes without echoing input."""
-    unsupported_version = any(error["loc"] == ("body", "schema_version") for error in exc.errors())
+    version_errors = [error for error in exc.errors() if error["loc"] == ("body", "schema_version")]
+    missing_version = any(error["type"] == "missing" for error in version_errors)
+    unsupported_version = bool(version_errors) and not missing_version
+    if missing_version:
+        return error_response(
+            400, "bad_request", "The request does not match the current contract."
+        )
     code = "unsupported_schema_version" if unsupported_version else "bad_request"
     return error_response(400, code, "The request does not match the current contract.")
 
@@ -131,6 +171,83 @@ async def rerank(payload: RerankRequest, request: Request) -> RerankResponse:
 
 
 @app.post(
+    "/internal/lib/add_document",
+    response_model=AddDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def add(payload: AddDocumentRequest, request: Request) -> AddDocumentResponse:
+    """Atomically replace a document and queue its optional vector backfill."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    async with request.app.state.backfill.writing(payload.library_id):
+        count = await request.app.state.runner.run_blocking(
+            manager.write,
+            [payload.library_id],
+            add_document,
+            manager.registry,
+            payload.library_id,
+            payload.document_key,
+            payload.vector_enabled,
+            [passage.model_dump() for passage in payload.passages],
+            [figure.model_dump() for figure in payload.figures],
+        )
+        await request.app.state.backfill.schedule(payload.library_id)
+    state = "queued" if payload.vector_enabled and payload.passages else "not_applicable"
+    return AddDocumentResponse(
+        library_id=payload.library_id,
+        document_key=payload.document_key,
+        passage_count=count,
+        vector_backfill=state,
+    )
+
+
+@app.post(
+    "/internal/lib/remove_document",
+    response_model=RemoveDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def remove(payload: RemoveDocumentRequest, request: Request) -> RemoveDocumentResponse:
+    """Atomically remove one document or every document in a label."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    removed, count = await request.app.state.runner.run_blocking(
+        manager.write,
+        [payload.library_id],
+        remove_documents,
+        manager.registry,
+        payload.library_id,
+        payload.document_key,
+    )
+    return RemoveDocumentResponse(removed=removed, passage_count=count)
+
+
+@app.post(
+    "/internal/lib/move_document",
+    response_model=MoveDocumentResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def move(payload: MoveDocumentRequest, request: Request) -> MoveDocumentResponse:
+    """Atomically move a document, including its full-text and vector rows."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    count = await request.app.state.runner.run_blocking(
+        manager.write,
+        [payload.source_library_id, payload.target_library_id],
+        move_document,
+        manager.registry,
+        payload.source_library_id,
+        payload.target_library_id,
+        payload.document_key,
+    )
+    if count:
+        await request.app.state.backfill.schedule(payload.target_library_id)
+    return MoveDocumentResponse(
+        document_key=payload.document_key,
+        source_library_id=payload.source_library_id,
+        target_library_id=payload.target_library_id,
+        moved=bool(count),
+        passage_count=count,
+    )
+
+
+@app.post(
     "/internal/lib/status",
     response_model=StatusResponse,
     responses={401: {"model": ErrorEnvelope}},
@@ -149,3 +266,19 @@ async def status(payload: StatusRequest, request: Request) -> StatusResponse:
         service_state=manager.service_state,
         libraries=libraries,
     )
+
+
+@app.post(
+    "/internal/lib/read",
+    response_model=ReadResponse,
+    responses={401: {"model": ErrorEnvelope}},
+    dependencies=[Depends(require_bearer)],
+)
+async def read(payload: ReadRequest, request: Request) -> ReadResponse:
+    """Return bounded passage, text, or visual reads from service storage."""
+    registry: LibraryRegistry = request.app.state.index_manager.registry
+    try:
+        return await request.app.state.runner.run_blocking(read_library, registry, payload)
+    except ReadFailure as exc:
+        status_code = 400 if exc.code == "bad_request" else 404
+        return error_response(status_code, exc.code, str(exc))

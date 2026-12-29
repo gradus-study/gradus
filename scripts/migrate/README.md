@@ -17,4 +17,7 @@ For each legacy document and passage id, the importer derives a UUIDv5 from a fi
 When no legacy vector matches a current passage, the import writes no vector
 parameters, so the library stays keyword-only and reports a missing dense index.
 
+A legacy database without per-document settings turns vectors on only for the
+documents that have legacy vector rows; the others stay keyword-only.
+
 Delete it after the vector rollback period has ended and the legacy exports are no longer needed.
