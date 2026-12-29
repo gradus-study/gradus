@@ -591,7 +591,9 @@ def test_a_rebuild_does_not_lose_the_recognized_text(chat, ocr, result_kept):
             shutil.rmtree(ocr.queue.state_dir / "work")
         base = str(account_kb_manager().base_dir)
         owner = get_current_user()
-        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner))
+        asyncio.run(
+            knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner)
+        )
         status = account_kb_manager().get_kb_entry(MINE)["status"]
     assert status == "ready"
     assert textless_files(ocr.folder()) == set()
@@ -603,7 +605,9 @@ def rebuild(ocr) -> None:
     with account_context("bob"):
         base = str(account_kb_manager().base_dir)
         owner = get_current_user()
-        asyncio.run(knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner))
+        asyncio.run(
+            knowledge.run_reindex_task(MINE, base, "rebuild", "library_search", owner=owner)
+        )
         assert account_kb_manager().get_kb_entry(MINE)["status"] == "ready"
 
 

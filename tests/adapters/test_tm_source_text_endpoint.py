@@ -1,6 +1,5 @@
 """Synthetic parser artifacts -> published retrieval index -> real HTTP endpoint."""
 
-import asyncio
 from io import BytesIO
 import json
 
@@ -16,6 +15,11 @@ from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.models import KnowledgeResource
 from deeptutor.services.parsing import cache
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+    write_parse_signatures,
+)
+from deeptutor.services.rag.source_pages import parse_artifacts_dir, source_digest
+from tests._support.library_seed import seed_library
 from tests._support.pdf_fixtures import PDFBuilder
 
 SECRET = "synthetic-source-text-secret-0123456789"
@@ -24,7 +28,7 @@ ROUTE = "/internal/tm/source/text"
 
 
 @pytest.fixture
-def endpoint(tmp_path, monkeypatch, explicit_account):
+def endpoint(tmp_path, monkeypatch, explicit_account, library_search):
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
@@ -54,6 +58,8 @@ def endpoint(tmp_path, monkeypatch, explicit_account):
         digest = cache.source_hash_from_path(path)
         work = cache.signature_dir(cache_root, digest, "synthetic-signature")
         work.mkdir(parents=True)
+        (work / "images").mkdir()
+        (work / "images" / "synthetic.png").write_bytes(image.getvalue())
         blocks = []
         for index in range(count):
             if name == "empty-pages.pdf":
@@ -65,7 +71,8 @@ def endpoint(tmp_path, monkeypatch, explicit_account):
                         dict(
                             page_idx=index,
                             type="image",
-                            img_path="synthetic.png",
+                            img_path="images/synthetic.png",
+                            bbox=[72, 72, 172, 172],
                             image_caption=[],
                             image_footnote=[],
                         )
@@ -95,7 +102,8 @@ def endpoint(tmp_path, monkeypatch, explicit_account):
                     dict(
                         page_idx=index,
                         type="image",
-                        img_path="synthetic.png",
+                        img_path="images/synthetic.png",
+                        bbox=[72, 72, 172, 172],
                         image_caption=[f"Figure {index}"],
                         image_footnote=[],
                     )
@@ -105,9 +113,27 @@ def endpoint(tmp_path, monkeypatch, explicit_account):
         cache.write_manifest(
             work, dict(engine="mineru", signature="synthetic-signature", source_hash=digest)
         )
-    pipeline = FulltextIndex(str(base), cache_root=cache_root)
-    assert asyncio.run(
-        pipeline.initialize("books", [str(raw / name) for name, _count in documents])
+    pdfs = {name: (raw / name).read_bytes() for name, _count in documents}
+    seed_library(
+        base / "books",
+        library_search.fresh_label(),
+        {name: "Synthetic service registration" for name, _count in documents},
+    )
+    for name, content in pdfs.items():
+        (raw / name).write_bytes(content)
+    converter = FulltextIndex(str(base), cache_root=cache_root)
+    for name, _count in documents:
+        assert converter._load_mineru_pages(raw / name, base / "books") is not None
+    write_parse_signatures(
+        parse_artifacts_dir(base / "books"),
+        {
+            name: {
+                "source_digest": source_digest(raw / name),
+                "engine": "mineru",
+                "parser_signature": "synthetic-signature",
+            }
+            for name, _count in documents
+        },
     )
     resource = KnowledgeResource(id="admin:kb:books", name="books", base_dir=base, source="admin")
     monkeypatch.setattr(source_text, "resolve_kb", lambda name: resource)
