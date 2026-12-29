@@ -40,6 +40,7 @@ from deeptutor.services.rag.pipelines.library_search.query_expander import (
     ExpandedQueries,
     decompose_concepts,
 )
+from tests.services.rag._pipe_a_support import make_pipeline
 
 DIGEST = "c" * 64
 INTENT_DEFINITION = {
@@ -156,40 +157,54 @@ def _pipeline(
     concept_client: Any = None,
     config: LibrarySearchConfig | None = None,
 ) -> LibrarySearchPipeline:
-    raw = root / "knowledge_bases" / "books" / "raw"
-    raw.mkdir(parents=True)
-    paths = []
-    for name in documents:
-        path = raw / name
-        path.write_bytes(b"fake")
-        paths.append(str(path))
-    fts = FulltextIndex(
-        str(root / "knowledge_bases"),
-        document_loader=lambda path, _kb: list(documents.get(path.name, [])),
-    )
-    pipeline = LibrarySearchPipeline(
-        str(root / "knowledge_bases"),
+    pipeline, _ids = make_pipeline(
+        root,
+        documents,
         config=config or _config(),
         expander=_Expander(queries),
         judge=_Judge(),
-        fts_pipeline=fts,
         concept_client=concept_client,
     )
-    assert asyncio.run(pipeline.initialize("books", paths))
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+
+    scanner_dir = root / "scanner_index"
+    scanner_dir.mkdir(parents=True, exist_ok=True)
+    db_path = scanner_dir / "fulltext_index.sqlite3"
+    connection = storage.LocatorSchema.define(sqlite3.connect(db_path))
+    try:
+        for name, pages in documents.items():
+            storage.replace_document(
+                connection,
+                document_key=name,
+                chunks=[
+                    {
+                        "document_key": name,
+                        "source_digest": DIGEST,
+                        "file_name": name,
+                        "page_index": int(page.metadata["page_index"]),
+                        "page": int(page.metadata["page"]),
+                        "section": page.metadata.get("section"),
+                        "locator_kind": "page",
+                        "content": page.text,
+                    }
+                    for page in pages
+                ],
+            )
+        connection.commit()
+    finally:
+        connection.close()
     return pipeline
 
 
 def _db(root: Path) -> Path:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    return storage.database_path(next(root.rglob("fulltext_index.sqlite3")).parent)
+    return root / "scanner_index" / "fulltext_index.sqlite3"
 
 
 def _exercise_rows_from_synthetic_index(db_path: Path) -> list[dict[str, Any]]:
     """Exercise the section mapper against a synthetic SQLite corpus."""
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
-    connection = storage.connect_database(db_path, read_only=True)
+    connection = storage.connect_database(db_path, immutable=True)
     try:
         raw = connection.execute(
             "SELECT id, file_name, document_key, source_digest, page, page_label, page_index, "
@@ -456,7 +471,10 @@ def test_english_position_question_over_chinese_book_runs_the_chinese_position_q
     pipeline = _pipeline(tmp_path, ZH_BOOK, queries=["eigenvalue exercise"])
     result = asyncio.run(
         pipeline.search(
-            "Chapter 2 exercise 5", "books", intent=INTENT_EXERCISE, document_keys=["zh_book.md"]
+            "Chapter 2 exercise 5",
+            "books",
+            intent=INTENT_EXERCISE,
+            document_keys=["zh_book.md"],
         )
     )
     assert _round_one(result, "zh") == ["第 2 章 习题 5"], (
@@ -498,7 +516,10 @@ def test_concept_question_without_position_adds_no_type_word_query(tmp_path: Pat
     )
     result = asyncio.run(
         pipeline.search(
-            "比较 特征值 和 秩", "books", intent=INTENT_CONCEPT, document_keys=["en_book.md"]
+            "比较 特征值 和 秩",
+            "books",
+            intent=INTENT_CONCEPT,
+            document_keys=["en_book.md"],
         )
     )
     assert _round_one(result, "en") == []
