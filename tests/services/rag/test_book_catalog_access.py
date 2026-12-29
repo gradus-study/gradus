@@ -9,6 +9,8 @@ from deeptutor.access.account import account_context
 from deeptutor.services.kb_visibility import KbRecordView
 from tests._support.recognized_books import CatalogRoute, kept_catalogs
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 KB = "books"
 GUIDE = "# 安装\n\n合成正文。\n"
 
