@@ -13,6 +13,10 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from deeptutor.capabilities.academic.course_tools import CONFIRMED_TOOLS
+from deeptutor.capabilities.academic.history import (
+    ReadEarlierTurnTool,
+    ReadPointLearningRecordTool,
+)
 from deeptutor.capabilities.academic.reading import ANY_COURSE, CourseReading
 from deeptutor.capabilities.academic.records import CourseRecords
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
@@ -33,6 +37,8 @@ ACADEMIC_TOOLS: frozenset[str] = frozenset(
         "export_document",
         "find_practice_material",
         "list_courses",
+        "read_earlier_turn",
+        "read_point_learning_record",
         "read_sent_file",
         "web_fetch",
         "web_search",
@@ -195,4 +201,6 @@ __all__ = [
     "AcademicStatusTool",
     "AcademicWriteFileTool",
     "ListCoursesTool",
+    "ReadEarlierTurnTool",
+    "ReadPointLearningRecordTool",
 ]

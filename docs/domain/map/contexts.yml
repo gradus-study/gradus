@@ -346,6 +346,13 @@ relations:
     down: ACL
     what: 学务读“关于我”原文，转给讲解；“关于我”改了，账号会发通知，学务还没有接。学务可以帮忙起草，学生确认后由账号保存。对话记录开讲前先问学务这一轮属于哪门课；删掉或重来一轮时通知学务，学务据此更新记录
     rules: conversation-account.md、academic.md
+  - from: accounts
+    to: academic
+    gives: 以前的对话原文
+    up: OHS/PL
+    down: 遵奉者
+    what: 学务按会话和轮次编号经对话记录的公开读取入口取原文；已删除、回收站或缺失的会话和轮次不返回内容
+    rules: conversation-account.md、academic.md
   - from: evidence
     to: ui
     gives: 上传文件

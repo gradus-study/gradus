@@ -11,6 +11,7 @@ import time
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 import uuid
 
+from deeptutor.learning.earlier_turns import EarlierTurn
 from deeptutor.learning.elo import EloConfig, EloMastery
 from deeptutor.learning.grading import classify_error, grade_answer
 from deeptutor.learning.models import (
@@ -638,6 +639,12 @@ class LearningService:
             tuple(page),
             token,
         )
+
+    async def read_earlier_turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
+        """Read one live transcript turn through the session owner's public port."""
+        from deeptutor.learning.earlier_turns import EarlierTurnReader
+
+        return await EarlierTurnReader.read(session_id, turn_id)
 
     @classmethod
     def for_database(cls, path: Path, *, scope: SessionScope | None = None) -> LearningService:
@@ -1444,6 +1451,7 @@ class LearningService:
                     "source_ref": page.source_ref,
                 }
             )
+
         def present(tx):
             known = {
                 (_source_page_key(row), row.get("session_id"), row.get("turn_id"))
@@ -3936,9 +3944,7 @@ class LearningService:
                 ):
                     await semantic.bind_question(self._store, progress, question, config)
                     source_updates[question.question_id] = question.source_evidence
-                await asyncio.to_thread(
-                    semantic.validate_question, self._store, progress, question
-                )
+                await asyncio.to_thread(semantic.validate_question, self._store, progress, question)
                 objectives[question.knowledge_point_id] = objective_fingerprint(
                     progress, question.knowledge_point_id
                 )
