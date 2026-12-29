@@ -3254,6 +3254,122 @@
         "title": "KnowledgeBaseInfo",
         "type": "object"
       },
+      "KnowledgeBaseVectorRebuildResponse": {
+        "description": "Accepted manual vector rebuild request.",
+        "properties": {
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "state"
+        ],
+        "title": "KnowledgeBaseVectorRebuildResponse",
+        "type": "object"
+      },
+      "KnowledgeBaseVectorStatusResponse": {
+        "description": "Per-library vector index status returned by the library search service.",
+        "properties": {
+          "clipped_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clipped Ratio"
+          },
+          "document_count": {
+            "title": "Document Count",
+            "type": "integer"
+          },
+          "last_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated At"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "reason_code": {
+            "enum": [
+              "none",
+              "vector_index_missing",
+              "vector_index_corrupt",
+              "vector_model_mismatch",
+              "vector_backfill_failed",
+              "service_loading"
+            ],
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "vector_documents_backfilling": {
+            "title": "Vector Documents Backfilling",
+            "type": "integer"
+          },
+          "vector_documents_complete": {
+            "title": "Vector Documents Complete",
+            "type": "integer"
+          },
+          "vector_documents_disabled": {
+            "title": "Vector Documents Disabled",
+            "type": "integer"
+          },
+          "vector_state": {
+            "enum": [
+              "disabled",
+              "ready",
+              "missing",
+              "backfilling",
+              "corrupt",
+              "model_mismatch",
+              "error",
+              "loading"
+            ],
+            "title": "Vector State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vector_state",
+          "reason_code",
+          "last_updated_at",
+          "clipped_ratio",
+          "operation_id",
+          "document_count",
+          "vector_documents_disabled",
+          "vector_documents_complete",
+          "vector_documents_backfilling"
+        ],
+        "title": "KnowledgeBaseVectorStatusResponse",
+        "type": "object"
+      },
       "KnowledgeKind": {
         "description": "The role a node plays in the course structure (the planner fields contract).\n\nDistinct from ``KnowledgeType``, which sets review spacing; the two coexist.",
         "enum": [
@@ -19147,6 +19263,156 @@
           }
         },
         "summary": "Upload Files",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/knowledge-bases/{kb_name}/vector-rebuild": {
+      "post": {
+        "description": "Trigger a manual vector index rebuild for ``kb_name`` (admin only).",
+        "operationId": "rebuild_knowledge_base_vectors_api_knowledge_bases__kb_name__vector_rebuild_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_name",
+            "required": true,
+            "schema": {
+              "title": "Kb Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBaseVectorRebuildResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Knowledge Base Vectors",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/knowledge-bases/{kb_name}/vector-status": {
+      "get": {
+        "description": "Return vector index status for ``kb_name`` from the library search service.",
+        "operationId": "get_knowledge_base_vector_status_api_knowledge_bases__kb_name__vector_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_name",
+            "required": true,
+            "schema": {
+              "title": "Kb Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeBaseVectorStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Knowledge Base Vector Status",
         "tags": [
           "knowledge-bases"
         ]

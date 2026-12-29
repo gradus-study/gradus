@@ -95,6 +95,32 @@ async def read_library_statuses_async(
     }
 
 
+async def read_library_vector_status_async(kb_dir: Path) -> dict[str, Any]:
+    """Read normalized vector status fields for one library."""
+    target = Path(kb_dir)
+    status = (await read_library_statuses_async([target]))[target]
+    return {
+        "vector_state": status["vector_state"],
+        "reason_code": status["reason_code"],
+        "last_updated_at": status["last_updated_at"],
+        "clipped_ratio": status["clipped_ratio"],
+        "operation_id": status["operation_id"],
+        "document_count": status["document_count"],
+        "vector_documents_disabled": status["vector_documents_disabled"],
+        "vector_documents_complete": status["vector_documents_complete"],
+        "vector_documents_backfilling": status["vector_documents_backfilling"],
+    }
+
+
+async def trigger_library_vector_rebuild_async(kb_dir: Path) -> dict[str, Any]:
+    """Request a manual vector index rebuild for one library label."""
+    response = await from_env().rebuild(_library_id(Path(kb_dir)))
+    return {
+        "operation_id": response["operation_id"],
+        "state": response["state"],
+    }
+
+
 def status_version_entry(directory: Path, status: dict[str, Any], provider: str) -> dict[str, Any]:
     """Expose service status to callers that still consume a version entry.
 
