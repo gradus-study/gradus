@@ -109,7 +109,13 @@ class ObjectiveConditions:
     @staticmethod
     async def _call(kind: TaskKind, **values: str) -> Any:
         prompts = LearningPrompts.section(str(kind))
-        with task_llm_scope(kind) as config:
+        # Each call site names its kind, so the task-model check can list them.
+        scope = (
+            task_llm_scope(TaskKind.OBJECTIVE_CONDITIONS_WRITE)
+            if kind == TaskKind.OBJECTIVE_CONDITIONS_WRITE
+            else task_llm_scope(TaskKind.OBJECTIVE_CONDITIONS_CHECK)
+        )
+        with scope as config:
             # Without a task override the step runs on the configured default model.
             config = config or get_llm_config()
             if not config.model.strip():
