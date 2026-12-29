@@ -8,7 +8,6 @@ notebook.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from pathlib import Path
 import re
@@ -16,7 +15,7 @@ import urllib.parse
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # ``docx_converter`` imports python-docx lazily, so this stays import-cheap.
 from deeptutor.multi_user.notes.docx_converter import (
@@ -62,16 +61,16 @@ def _validate_doc_id(doc_id: str) -> str:
 
 
 class CreateDocumentRequest(BaseModel):
-    blocks: list[dict] | None = None
-    parent_id: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     content: str = ""
 
 
 class UpdateDocumentRequest(BaseModel):
-    blocks: list[dict] | None = None
+    model_config = ConfigDict(extra="forbid")
+
     expected_revision: int | None = Field(default=None, ge=0)
-    parent_id: str | None = None
     icon: str = Field(default="", max_length=100)
     cover: str = Field(default="", max_length=2000)
     pinned: bool = False
@@ -320,6 +319,11 @@ async def read_note_asset(doc_id: str, name: str):
     return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
 
 
+def _safe_link(value: str) -> bool:
+    """Only links the editor can display without executing page-provided code."""
+    return not value or bool(re.match(r"^(https?://|mailto:|/(?!/)|#)", value, re.I))
+
+
 class ClipRequest(BaseModel):
     title: str = Field(default="", max_length=200)
     markdown: str = Field(max_length=200000)
@@ -332,49 +336,17 @@ class ClipRequest(BaseModel):
 
 @router.post("/documents/{doc_id}/clips", response_model=DocumentResponse)
 async def append_note_clip(doc_id: str, request: ClipRequest):
-    import uuid
-
-    from deeptutor.multi_user.notes.blocks import blocks_to_markdown, safe_link, validate_blocks
-
-    if not safe_link(request.source_url):
+    if not _safe_link(request.source_url):
         raise HTTPException(status_code=400, detail="Unsupported source URL")
     storage = get_co_writer_storage()
     with storage.locked():
         doc = storage.load_document(_validate_doc_id(doc_id))
         if doc is None:
             raise HTTPException(status_code=404, detail="Page not found")
-        if doc.blocks is None and doc.content.strip():
-            # Preserve legacy Markdown opaquely until the browser migrates it.
-            doc.content += f"\n\n## {request.title}\n\n{request.markdown}" + (
-                f"\n\n[Source]({request.source_url})"
-                if request.source_url and safe_link(request.source_url)
-                else ""
-            )
-        else:
-            if doc.blocks is None:
-                doc.blocks = []
-            doc.blocks.append(
-                {
-                    "id": uuid.uuid4().hex,
-                    "type": "clip",
-                    "props": {
-                        "title": request.title,
-                        "markdown": request.markdown,
-                        "sourceUrl": request.source_url,
-                        "sourceId": request.source_id,
-                        "favoriteType": request.favorite_type,
-                        "summary": request.summary,
-                        "metadata": json.dumps(request.favorite_metadata, ensure_ascii=False),
-                        "expanded": False,
-                    },
-                    "children": [],
-                }
-            )
-            try:
-                validate_blocks(doc.blocks)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            doc.content = blocks_to_markdown(doc.blocks)
+        clip = f"## {request.title}\n\n{request.markdown}" + (
+            f"\n\n[Source]({request.source_url})" if request.source_url else ""
+        )
+        doc.content = f"{doc.content}\n\n{clip}" if doc.content.strip() else clip
         doc.revision += 1
         import time
 
