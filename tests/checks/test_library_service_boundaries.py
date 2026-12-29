@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.checks.library_service_boundary import fulltext_sqlite_violations
 from scripts.checks.library_service_boundary import violations as import_violations
 from scripts.checks.library_sqlite_boundary import violations as sqlite_violations
 
@@ -82,7 +83,75 @@ def test_sqlite_import_in_storage_layer_is_allowed(tmp_path: Path) -> None:
     assert sqlite_violations(tmp_path) == []
 
 
+def test_direct_fulltext_sqlite_import_fails(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "deeptutor/bad_reader.py",
+        "from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (\n"
+        "    connect_database,\n"
+        "    VisualBlockReader,\n"
+        "    read_passages,\n"
+        ")\n",
+    )
+    messages = fulltext_sqlite_violations(tmp_path)
+    assert len(messages) == 3
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+
+
+def test_direct_fulltext_sqlite_call_and_connect_fail(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/bad_probe.py",
+        "import sqlite3\n"
+        "def run(storage, root):\n"
+        "    storage.connect_database(root)\n"
+        "    db = root / 'fulltext_index.sqlite3'\n"
+        "    sqlite3.connect(f'file:{db}?mode=ro', uri=True)\n"
+        "    sqlite3.connect(root / 'fulltext_index.sqlite3')\n",
+    )
+    messages = fulltext_sqlite_violations(tmp_path)
+    assert len(messages) == 3
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+
+
+def test_aliased_sqlite_connect_to_fulltext_fails(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/bad_alias_module.py",
+        "import sqlite3 as sql\nsql.connect('fulltext_index.sqlite3')\n",
+    )
+    write(
+        tmp_path,
+        "deeptutor/bad_alias_func.py",
+        "from sqlite3 import connect as open_db\ndb = 'fulltext_index.sqlite3'\nopen_db(db)\n",
+    )
+    messages = fulltext_sqlite_violations(tmp_path)
+    assert len(messages) == 2
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+
+
+def test_direct_fulltext_sqlite_exemptions_pass(tmp_path: Path) -> None:
+    for rel in (
+        "deeptutor/services/rag/pipelines/library_search/fulltext_index/storage.py",
+        "deeptutor/services/rag/hybrid/index.py",
+        "scripts/migrate/import_library_vectors.py",
+        "scripts/build_kb_dense_index.py",
+    ):
+        write(
+            tmp_path,
+            rel,
+            "import sqlite3\n"
+            "from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (\n"
+            "    connect_database,\n"
+            ")\n"
+            "connect_database('x')\n"
+            "sqlite3.connect('fulltext_index.sqlite3')\n",
+        )
+    assert fulltext_sqlite_violations(tmp_path) == []
+
+
 def test_repository_respects_service_boundaries() -> None:
     root = Path(__file__).resolve().parents[2]
     assert import_violations(root) == []
     assert sqlite_violations(root) == []
+    assert fulltext_sqlite_violations(root) == []
