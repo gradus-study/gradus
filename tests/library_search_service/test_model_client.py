@@ -170,6 +170,18 @@ async def test_waiting_for_a_model_slot_counts_against_the_call_budget() -> None
     client.semaphore.release()
 
 
+@pytest.mark.asyncio
+async def test_a_reply_that_never_finishes_is_cut_off_at_the_call_budget() -> None:
+    async def handle(_request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()  # the reply never completes
+        return httpx.Response(200)
+
+    client = ModelClient(settings(timeout=0.05), transport=httpx.MockTransport(handle))
+    with pytest.raises(ModelUnavailable):
+        await asyncio.wait_for(client.post(client.endpoint("rerank"), {}), timeout=5)
+    assert client.admitted == 0
+
+
 def test_environment_values_use_documented_names_and_safe_defaults(monkeypatch) -> None:
     monkeypatch.setenv("LIBRARY_SEARCH_API_KEY_ENV", "SYNTHETIC_KEY")
     monkeypatch.setenv("LIBRARY_SEARCH_CONCURRENCY", "not-an-integer")

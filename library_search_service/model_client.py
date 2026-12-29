@@ -152,12 +152,19 @@ class ModelClient:
                             remaining = deadline - self.clock()
                             if remaining <= 0:
                                 raise httpx.TimeoutException("request deadline exceeded")
-                            response = await client.post(
-                                url,
-                                json=payload,
-                                headers={"Authorization": f"Bearer {key}"} if key else {},
-                                timeout=remaining,
-                            )
+                            # httpx limits each read, not the whole call: a trickling reply must not outlive the budget.
+                            try:
+                                response = await asyncio.wait_for(
+                                    client.post(
+                                        url,
+                                        json=payload,
+                                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                                        timeout=remaining,
+                                    ),
+                                    timeout=remaining,
+                                )
+                            except TimeoutError:
+                                raise httpx.TimeoutException("request deadline exceeded") from None
                             response.raise_for_status()
                         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
                             retryable = isinstance(exc, httpx.TransportError) or (

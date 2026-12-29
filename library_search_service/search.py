@@ -204,11 +204,16 @@ class SearchExecutor:
         cap = plan.keyword_candidate_cap
         fts = reciprocal_rank_fusion(rankings, limit=cap, weights=weights)
         # Locator reservations must survive a keyword cap even when their single vote is weak.
+        reserved_ids = {row["chunk_id"] for row in reserved}
         missing = [
             row for row in reserved if row["chunk_id"] not in {hit["chunk_id"] for hit in fts}
         ]
         if missing:
-            fts = fts[: max(0, cap - len(missing))] + missing
+            room = max(0, cap - len(reserved))
+            others = [hit for hit in fts if hit["chunk_id"] not in reserved_ids][:room]
+            kept = {hit["chunk_id"] for hit in others}
+            fts = [hit for hit in fts if hit["chunk_id"] in kept or hit["chunk_id"] in reserved_ids]
+            fts += missing
         if plan.merge_mode == "keyword_groups":
             return await self._groups(request, fts)
         if (
