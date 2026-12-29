@@ -268,7 +268,6 @@ class SearchExecutor:
         ranked = []
         for query in request.plan.backfill.queries:
             for label in request.library_ids:
-                # Selection precedes hard row exclusions in the existing backfill.
                 rows = await self.runner.run_blocking(
                     recall.keyword, self.registry, label, query, request
                 )
@@ -290,14 +289,14 @@ class SearchExecutor:
                     )
                     ranked.append((-norm, rank, str(key), query.query, row))
         ranked.sort(key=lambda item: item[:4])
-        seen, lists = set(), {}
+        seen, lists, taken = set(), {}, 0
         for _, _, _, text, row in ranked:
-            if row["chunk_id"] in seen:
+            if row["chunk_id"] in seen or not keep(row, request):
                 continue
             seen.add(row["chunk_id"])
-            if keep(row, request):
-                lists.setdefault(text, []).append(dict(row, backfill=True))
-            if len(seen) >= deficit:
+            lists.setdefault(text, []).append(dict(row, backfill=True))
+            taken += 1
+            if taken >= deficit:
                 break
         return reciprocal_rank_fusion(list(lists.values()), limit=deficit)
 

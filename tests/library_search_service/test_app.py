@@ -262,6 +262,70 @@ async def test_keyword_search_filters_rows_before_recall_limit(
     assert [row["passage"]["chunk_id"] for row in response.json()["results"]] == ["eligible-hit"]
 
 
+async def test_backfill_fills_the_deficit_with_rows_that_pass_exclusions(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-backfill-book")
+    rows = [
+        ("excluded-hit", "distinctive keyword evidence", 1),
+        ("eligible-hit", "distinctive keyword evidence", 2),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for chunk_id, text, index in rows:
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           locator_kind, content, search_view
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, 'page', ?, ?)""",
+                    (index, index - 1, index, text, text),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-backfill-book"],
+            "plan": {
+                "question": "distinctive keyword",
+                "keyword_queries": [{"query": "absent", "lane": "synthetic", "recall_count": 1}],
+                "in_scope_document_keys": ["in-scope.pdf"],
+                "backfill": {
+                    "minimum_candidates": 1,
+                    "queries": [
+                        {"query": "distinctive keyword", "lane": "wide", "recall_count": 5}
+                    ],
+                },
+                "vector_mode": "disabled",
+                "keyword_candidate_cap": 1,
+                "candidate_cap": 1,
+            },
+            "exclude_chunk_ids": ["excluded-hit"],
+            "limit": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert [row["passage"]["chunk_id"] for row in response.json()["results"]] == ["eligible-hit"]
+
+
 @pytest.mark.parametrize(
     ("environment", "message"),
     [
