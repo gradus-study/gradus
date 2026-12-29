@@ -1,0 +1,138 @@
+"""Unit tests for the library search service benchmark harness."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from library_search_service import benchmark
+from library_search_service.storage.index_manager import VectorIndexManager
+
+pytestmark = pytest.mark.no_account
+
+
+def test_percentile_and_summary_formatting() -> None:
+    assert benchmark.percentile([], 0.95) == 0.0
+    assert benchmark.percentile([10.0, 30.0, 20.0, 40.0], 0.50) == 20.0
+    assert benchmark.percentile([10.0, 30.0, 20.0, 40.0], 0.95) == 40.0
+
+    samples = [
+        benchmark.StageTimings(
+            total_seconds=0.02, fts_seconds=0.005, faiss_seconds=0.003, model_seconds=0.01
+        ),
+        benchmark.StageTimings(
+            total_seconds=0.04, fts_seconds=0.008, faiss_seconds=0.004, model_seconds=0.02
+        ),
+    ]
+    summary = benchmark.summarize_timings(
+        label="unit",
+        samples=samples,
+        concurrency=2,
+        worker_threads=4,
+        omp_threads=1,
+        wall_seconds=0.05,
+    )
+    assert summary.queries == 2
+    assert summary.total_p50_ms == pytest.approx(20.0)
+    assert summary.total_p95_ms == pytest.approx(40.0)
+    assert summary.fts_p95_ms == pytest.approx(8.0)
+    assert summary.faiss_p95_ms == pytest.approx(4.0)
+    assert summary.model_p95_ms == pytest.approx(20.0)
+    assert summary.qps == pytest.approx(40.0)
+    rendered = benchmark.format_summary(summary)
+    assert "[unit]" in rendered
+    assert "workers=4 omp=1" in rendered
+
+
+def test_parse_thread_pairs_validation() -> None:
+    assert benchmark.parse_thread_pairs("4:1, 4:2, 8:1,") == [(4, 1), (4, 2), (8, 1)]
+    for bad in ("", "4", "0:1", "4:-1", "a:b"):
+        with pytest.raises(ValueError):
+            benchmark.parse_thread_pairs(bad)
+
+
+def test_generate_corpus_rejects_non_positive_count(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        benchmark.generate_corpus(tmp_path / "empty", passage_count=0)
+
+
+def test_workload_with_vectors_and_stage_timings(tmp_path: Path) -> None:
+    registry = benchmark.generate_corpus(
+        tmp_path / "with-vec",
+        passage_count=20,
+        with_vectors=True,
+        passages_per_doc=10,
+        backfill_batch_size=12,
+        dimensions=benchmark.EMBED_DIMENSIONS,
+    )
+    manager = VectorIndexManager(registry, expected_model_id=benchmark.BENCH_MODEL_ID)
+    manager.load_all()
+
+    summary = asyncio.run(
+        benchmark.run_workload(
+            registry,
+            manager,
+            label="vec-conc2",
+            queries=benchmark.CONCISE_QUERIES[:2],
+            concurrency=2,
+            worker_threads=2,
+            omp_threads=1,
+            model_latency_ms=0.0,
+            vector_enabled=True,
+            warmup=1,
+            repeats=1,
+        )
+    )
+    assert summary.queries == 2
+    assert summary.total_p95_ms >= 0.0
+    assert summary.fts_p95_ms >= 0.0
+    assert summary.faiss_p95_ms >= 0.0
+    assert summary.model_p95_ms >= 0.0
+
+
+def test_cli_sweep_and_scale_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    exit_sweep = benchmark.main(
+        [
+            "--passages",
+            "16",
+            "--passages-per-doc",
+            "8",
+            "--concurrency",
+            "2",
+            "--thread-sweep",
+            "2:1",
+            "--model-latency-ms",
+            "0",
+            "--repeats",
+            "1",
+            "--skip-vectors",
+        ]
+    )
+    assert exit_sweep == 0
+    sweep_out = capsys.readouterr().out
+    assert "corpus ready:" in sweep_out
+    assert "[single-2x1]" in sweep_out
+    assert "[conc2-2x1]" in sweep_out
+
+    exit_scale = benchmark.main(
+        [
+            "--passages",
+            "16",
+            "--passages-per-doc",
+            "8",
+            "--repeats",
+            "1",
+            "--scale-check",
+            "--scale-threshold-s",
+            "5.0",
+            "--data-dir",
+            str(tmp_path / "scale"),
+        ]
+    )
+    assert exit_scale == 0
+    scale_out = capsys.readouterr().out
+    assert "[scale-concise]" in scale_out
+    assert "[scale-stopword-long]" in scale_out
+    assert "scale-check PASS:" in scale_out

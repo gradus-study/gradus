@@ -27,7 +27,7 @@ class Settings:
             data_directory=Path(
                 os.environ.get("LIBRARY_SEARCH_DATA_DIR", "/var/lib/library-search")
             ).resolve(),
-            # Operator configuration; defaults remain provisional until the first load test.
+            # Defaults validated by the 4-core synthetic concurrency benchmark (see README.md).
             worker_threads=_positive_int("LIBRARY_SEARCH_WORKER_THREADS", "4"),
             omp_threads=_positive_int("LIBRARY_SEARCH_OMP_THREADS", "1"),
         )
