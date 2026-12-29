@@ -82,8 +82,8 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "behavior": "keyword_and_rerank",
     }
     examples = {
-        "lib.search.v1/request.basic.json": {
-            "schema_version": "lib.search.v1",
+        "lib.search.v2/request.basic.json": {
+            "schema_version": "lib.search.v2",
             "library_ids": ["library-synthetic"],
             "plan": {
                 "question": "How does the synthetic theorem relate to the synthetic lemma?",
@@ -111,7 +111,6 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 "in_scope_document_keys": ["document-synthetic"],
                 "backfill": {
                     "minimum_candidates": 100,
-                    "ordering": "phase_normalized",
                     "queries": [
                         {
                             "query": "synthetic theorem",
@@ -151,8 +150,8 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "page_index_end": None,
             "limit": 10,
         },
-        "lib.search.v1/response.vector_missing.json": {
-            "schema_version": "lib.search.v1",
+        "lib.search.v2/response.vector_missing.json": {
+            "schema_version": "lib.search.v2",
             "results": [{**ranked, "vector_rank": None}],
             "degradations": [degradation],
         },
@@ -264,7 +263,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "lib.status.v1/response.loading.json": {
             "schema_version": "lib.status.v1",
             "contract_versions": {
-                "search": "lib.search.v1",
+                "search": "lib.search.v2",
                 "rerank": "lib.rerank.v1",
                 "add_document": "lib.add_document.v1",
                 "remove_document": "lib.remove_document.v1",
@@ -365,24 +364,24 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "vector_service_unavailable",
         "service_loading",
     ):
-        examples[f"lib.search.v1/response.{reason}.json"] = {
-            "schema_version": "lib.search.v1",
+        examples[f"lib.search.v2/response.{reason}.json"] = {
+            "schema_version": "lib.search.v2",
             "results": [{**ranked, "vector_rank": None}],
             "degradations": [{**degradation, "reason_code": reason}],
         }
-    examples["lib.search.v1/response.rerank_failed.json"] = {
-        "schema_version": "lib.search.v1",
+    examples["lib.search.v2/response.rerank_failed.json"] = {
+        "schema_version": "lib.search.v2",
         "results": [{**ranked, "vector_rank": None, "match_score": None}],
         "degradations": [examples["lib.rerank.v1/response.failed.json"]["degradation"]],
     }
     for state in ("ready", "backfilling", "disabled"):
-        examples[f"lib.search.v1/response.{state}.json"] = {
-            "schema_version": "lib.search.v1",
+        examples[f"lib.search.v2/response.{state}.json"] = {
+            "schema_version": "lib.search.v2",
             "results": [{**ranked, "vector_rank": None if state == "disabled" else 2}],
             "degradations": [],
         }
     for state in ("ready", "backfilling"):
-        examples[f"lib.search.v1/response.{state}.json"]["results"].append(
+        examples[f"lib.search.v2/response.{state}.json"]["results"].append(
             {
                 **ranked,
                 "passage": {
@@ -463,8 +462,8 @@ def build_examples() -> dict[str, dict[str, Any]]:
             }
         ],
     }
-    own = examples["lib.search.v1/request.basic.json"]
-    examples["lib.search.v1/request.own.json"] = {
+    own = examples["lib.search.v2/request.basic.json"]
+    examples["lib.search.v2/request.own.json"] = {
         **own,
         "plan": {
             **own["plan"],

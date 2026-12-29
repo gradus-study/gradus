@@ -24,8 +24,6 @@ from .contracts import (
     WireContractVersion,
 )
 from .errors import TmServiceError
-from .learning_draft_contract import LearningRecordRequest
-from .learning_record import TmLearningRecordService
 from .retrieval_grant import RetrievalGrantVerifier
 from .retrieval_search_v5_contract import RetrievalSearchV5Request
 from .retrieval_service import (
@@ -45,8 +43,6 @@ _ROUTE_PATH = "/internal/tm/retrieval/search"
 # Figure-only selection for one blueprint step, same router and auth.
 _FIGURES_PATH = "/internal/tm/retrieval/figures"
 _SESSION_SOURCE_PATH = "/internal/tm/session/source"
-# One knowledge point's learning record (dt.learning_record.v1), same token and per-turn grant.
-_LEARNING_RECORD_PATH = "/internal/tm/learning/record"
 _ABOUT_ME_PATH = "/internal/tm/learning/about_me"
 
 
@@ -70,14 +66,12 @@ class TmRetrievalEndpoint:
         settings: TmRetrievalSettings,
         service: TmRetrievalService,
         session_source_service: TmSessionSourceService | None = None,
-        learning_record_service: TmLearningRecordService | None = None,
         about_me_service: TmAboutMeService | None = None,
         source_text_service: TmSourceTextService | None = None,
     ) -> None:
         self._settings = settings
         self._service = service
         self._session_source_service = session_source_service
-        self._learning_record_service = learning_record_service
         self._about_me_service = about_me_service
         self._source_text_service = source_text_service
         self._search_version = WireContractVersion(SEARCH_SCHEMA_VERSION)
@@ -156,25 +150,6 @@ class TmRetrievalEndpoint:
                     return self._error(exc.status, exc.code, exc.message)
                 except Exception:
                     return self._error(500, "session_source_failed", "Session source read failed")
-
-        learning_record_service = self._learning_record_service
-        if learning_record_service is not None:
-
-            @router.post(_LEARNING_RECORD_PATH)
-            async def learning_record(request: Request):
-                if not self._bearer_is_valid(request):
-                    return self._error(401, "unauthorized", "Unauthorized")
-                try:
-                    parsed = LearningRecordRequest.model_validate(await request.json())
-                except (ValueError, TypeError):
-                    return self._error(400, "bad_request", "Invalid request")
-                try:
-                    return await learning_record_service.handle(parsed)
-                except RetrievalHttpError as exc:
-                    return self._error(exc.status, exc.code, exc.message)
-                except Exception:
-                    logger.warning("learning record read failed", exc_info=True)
-                    return self._error(500, "learning_record_failed", "Learning record read failed")
 
         about_me_service = self._about_me_service
         if about_me_service is not None:
@@ -303,7 +278,6 @@ class TmRetrievalMount:
                 settings,
                 service,
                 TmSessionSourceService(verifier),
-                TmLearningRecordService(verifier),
                 TmAboutMeService(verifier),
                 TmSourceTextService(verifier),
             ).build_router()

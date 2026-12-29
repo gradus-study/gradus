@@ -26,8 +26,8 @@ def _config(**overrides: Any) -> LLMConfig:
         "api_key": "secret",
         "base_url": "https://api.example.test/v1",
         "effective_url": "https://api.example.test/v1",
-        "binding": "openai",
-        "provider_name": "openai",
+        "binding": "custom",
+        "provider_name": "custom",
         "provider_mode": "standard",
         "extra_headers": {},
     }

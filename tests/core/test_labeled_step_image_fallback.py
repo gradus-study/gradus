@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Stage-2 image fallback on the chat agentic path (``run_labeled_step``).
 
 When a model rejects image content and is not in the known-vision allowlist,
@@ -102,7 +103,7 @@ async def test_retries_without_images_for_non_vision_model() -> None:
         return await run_labeled_step(
             client=client,
             model="moonshot-v1-8k",  # not in the known-vision allowlist
-            binding="moonshot",
+            binding="custom",
             messages=messages,
             completion_kwargs={},
             tool_schemas=None,
@@ -142,7 +143,7 @@ async def test_known_vision_model_propagates_error_without_stripping() -> None:
         return await run_labeled_step(
             client=client,
             model="gpt-4o",  # known vision-capable → do not degrade
-            binding="openai",
+            binding="custom",
             messages=messages,
             completion_kwargs={},
             tool_schemas=None,

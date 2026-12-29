@@ -62,7 +62,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
                         {
                             "id": "p1",
                             "name": "Site",
-                            "binding": "openai",
+                            "binding": "custom",
                             "base_url": INTERNAL,
                             "api_key": "site-model-key",
                             "models": [

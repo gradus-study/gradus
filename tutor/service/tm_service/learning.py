@@ -38,7 +38,7 @@ from .contracts import (
 from .contracts import (
     LearningEvent as LearningEvent,
 )
-from .schemas import StreamEvent, TurnRequest
+from .schemas import StreamEvent, TurnMetadata, TurnRequest
 
 log = logging.getLogger("tm_service.learning")
 
@@ -51,7 +51,7 @@ class LearningEventRelay:
         self.session_id = str(getattr(turn, "session_id", ""))
         self.turn_id = str(getattr(turn, "turn_id", ""))
         raw = getattr(turn, "metadata", None)
-        metadata = getattr(raw, "model_extra", raw)   # TurnMetadata keeps its other keys as extras
+        metadata = raw.model_dump(exclude_unset=True) if isinstance(raw, TurnMetadata) else raw
         deeptutor = metadata.get("deeptutor") if isinstance(metadata, Mapping) else None
         deeptutor = deeptutor if isinstance(deeptutor, Mapping) else {}
         declaration = deeptutor.get("learning_ingest")

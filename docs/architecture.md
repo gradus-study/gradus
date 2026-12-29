@@ -111,7 +111,7 @@ flowchart TB
 |---|---|---|---|---|
 | 对话记录 | 保存消息、附件原文件、每轮的事件和要点；开始、取消、回放一轮；删对话时通知别的模块 | `chat_history.db`，上传的文件 | 一轮的命令只经 `TurnApplicationService`（`deeptutor/app/service.py`）；别的模块只用 `deeptutor/services/session/ports.py` 和 `events.py`；讲解读较早的原文用 `/internal/tm/session/source` | `deeptutor/services/session/`；一轮的执行在 `deeptutor/app/`、`deeptutor/runtime/` |
 | 账号与权限 | 你是谁、你能做什么。登录会话、“关于我”、笔记；判定转交 Casdoor | `data/system/` 下的账号资料、登录会话、审计和各人的凭据；笔记（工作区的 `co-writer/documents/`） | 业务代码只用 `deeptutor/access/` 的 `check`、`require`、`list_visible`，不看角色，不直接请求 Casdoor | `deeptutor/access/`、`deeptutor/multi_user/`，先读 [access](../deeptutor/access/README.md) |
-| 学务 | 课程、学到哪了、学习记录、掌握度；判断一轮属于哪门课；接手讲解转来的请求（学务 agent） | `mastery.sqlite3` | 后端代码用 `deeptutor/learning/service.py` 的 `LearningService`、`turn_hooks.py`；界面用 `/api/courses` 等；讲解用 `/internal/tm/learning/about_me`，`/internal/tm/learning/record` 接口已有，讲解还没调用 | `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`，先读 [AGENTS.md](../deeptutor/learning/AGENTS.md) |
+| 学务 | 课程、学到哪了、学习记录、掌握度；判断一轮属于哪门课；接手讲解转来的请求（学务 agent） | `mastery.sqlite3` | 后端代码用 `deeptutor/learning/service.py` 的 `LearningService`、`turn_hooks.py`；界面用 `/api/courses` 等；讲解用 `/internal/tm/learning/about_me` | `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`，先读 [AGENTS.md](../deeptutor/learning/AGENTS.md) |
 | 证据 | 资料库、课本、题库；按请求找材料并注明出处；读出附件里的文字 | `knowledge_bases/`、`parse_cache/`、题库，各账号在每本书读到哪页（`system/reading/positions.sqlite3`） | 讲解用 `/internal/tm/retrieval/search`、`/internal/tm/source/text`，`/internal/tm/retrieval/figures` 接口已有，讲解还没调用；后端代码用 `deeptutor/services/rag/__init__.py` 导出的名字和 `deeptutor/evidence/catalog.py` | `deeptutor/services/rag/`、`kb_catalog/`、`parsing/`、`ocr_incremental/` 等，先读 [AGENTS.md](../deeptutor/services/rag/AGENTS.md) |
 | 普通模式与工具 | 普通模式的回答：让模型反复调用工具直到做完。工具的登记和调用 | 不读写学生记录 | 能力和工具登记在 `deeptutor/modules/manifests/` | `deeptutor/agents/chat/`、`deeptutor/tools/`、`deeptutor/capabilities/` |
 | 网页搜索 | 搜网页、读网页、找论文 | 无学生数据 | 只用 `web_service_impl.py` 的 `WebServiceFacade` | `deeptutor/services/search/` |
@@ -155,7 +155,6 @@ flowchart TB
 **还没做到：**
 
 - 学务和证据还在互相直接引用代码，都登记在 `ignore_imports` 里。
-- 复习记录归学务，却存在 `chat_history.db` 里，两边直接查对方的表。
 - 人设的代码 `deeptutor/services/persona/` 还登记在学务名下。
 - 文字识别、网页搜索和模型各记各的用量，没有统一的账本，也没有按学生的额度。
 
@@ -224,7 +223,7 @@ sequenceDiagram
 | 位置（在 `data/` 下） | 内容 | 归谁 |
 |---|---|---|
 | `user/settings/` | 设置和供应商密钥，JSON 和 YAML | 后端 |
-| `user/chat_history.db` | 对话、消息、轮次和事件；复习记录也还在这里 | 对话记录 |
+| `user/chat_history.db` | 对话、消息、轮次和事件 | 对话记录 |
 | `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记（`co-writer/documents/`）和生成的文件 | 学习记录归学务，笔记归账号与权限 |
 | `user/.runtime/` | 运行状态，如工作区登记 `workspaces.sqlite3` | 后端 |
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |

@@ -46,22 +46,6 @@ const ok = () =>
 
 const refused = (status: number) => async () => new Response("", { status });
 
-const documentParsingOk = () =>
-  jsonResponse({
-    engine: "text_only",
-    engines: { text_only: {} },
-    available_engines: [
-      {
-        id: "text_only",
-        name: "Text-only",
-        description: "",
-        needs_local_models: false,
-        available: true,
-      },
-    ],
-    readiness: { text_only: { ready: true, reason: "", message: "" } },
-  });
-
 beforeEach(() => {
   account.isAdmin = false;
   account.userId = null;
@@ -79,9 +63,7 @@ beforeEach(() => {
     }
     return api.fetch(request.url);
   });
-  api.fetch.mockImplementation(async (url: string) =>
-    url.includes("/document-parsing") ? documentParsingOk() : ok(),
-  );
+  api.fetch.mockImplementation(async () => ok());
 });
 
 describe("library storage row (student)", () => {
@@ -113,14 +95,12 @@ describe("library storage row (student)", () => {
     // A different account must never inherit the previous account's probe.
     account.userId = "account-b";
     invalidateAuthStatusCache();
-    api.fetch.mockImplementation(async (url: string) =>
-      url.includes("/document-parsing")
-        ? documentParsingOk()
-        : jsonResponse({
-            features: [
-              { feature: "knowledge_bases", bytes: 2147483648, files: 5 },
-            ],
-          }),
+    api.fetch.mockImplementation(async () =>
+      jsonResponse({
+        features: [
+          { feature: "knowledge_bases", bytes: 2147483648, files: 5 },
+        ],
+      }),
     );
     render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 2.0 GB")).toBeTruthy();
@@ -139,11 +119,7 @@ describe("library storage row (student)", () => {
   });
 
   it("offers Retry on a 5xx and recovers when the retry succeeds", async () => {
-    api.fetch
-      .mockImplementationOnce(refused(503))
-      .mockImplementation(async (url: string) =>
-        url.includes("/document-parsing") ? documentParsingOk() : ok(),
-      );
+    api.fetch.mockImplementationOnce(refused(503)).mockImplementation(async () => ok());
     render(<KnowledgeSettingsSection />);
     expect(
       await screen.findByText("Unable to load storage usage."),
@@ -159,9 +135,7 @@ describe("library storage row (student)", () => {
       .mockImplementationOnce(async () => {
         throw new Error("network down");
       })
-      .mockImplementation(async (url: string) =>
-        url.includes("/document-parsing") ? documentParsingOk() : ok(),
-      );
+      .mockImplementation(async () => ok());
     render(<KnowledgeSettingsSection />);
     expect(
       await screen.findByText("Unable to load storage usage."),
@@ -179,18 +153,10 @@ describe("the Library tab is identical for admins", () => {
     account.isAdmin = true;
   });
 
-  it("shows the storage row and no engine rows", async () => {
+  it("shows the storage row", async () => {
     render(<KnowledgeSettingsSection />);
     expect(await screen.findByText("Used 1.0 GB")).toBeTruthy();
     expect(screen.getByText("Storage usage")).toBeTruthy();
-    expect(screen.queryByText("Engine")).toBeNull();
-    expect(screen.queryByText("Document Parsing")).toBeNull();
-    // The engine settings are never fetched from the Library tab anymore.
-    expect(
-      api.fetch.mock.calls.some((call) =>
-        String(call[0]).includes("/document-parsing"),
-      ),
-    ).toBe(false);
   });
 
   it("hides behind the same empty state when discovery is closed", async () => {
@@ -200,6 +166,5 @@ describe("the Library tab is identical for admins", () => {
       await screen.findByText("No library settings available."),
     ).toBeTruthy();
     expect(screen.queryByText("Storage usage")).toBeNull();
-    expect(screen.queryByText("Engine")).toBeNull();
   });
 });

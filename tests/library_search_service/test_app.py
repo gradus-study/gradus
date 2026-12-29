@@ -134,6 +134,7 @@ async def test_search_and_rerank_require_bearer_and_validate_contract(
 ) -> None:
     for path, payload in (
         ("/internal/lib/search", {"schema_version": "lib.search.v0"}),
+        ("/internal/lib/search", {"schema_version": "lib.search.v1"}),
         ("/internal/lib/rerank", {"schema_version": "lib.rerank.v0"}),
     ):
         unauthorized = await client.post(path, json=payload)
@@ -212,7 +213,7 @@ async def test_search_returns_visual_ids_for_matching_passage_blocks(
         "/internal/lib/search",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
-            "schema_version": "lib.search.v1",
+            "schema_version": "lib.search.v2",
             "library_ids": ["synthetic-book"],
             "plan": {
                 "question": "evidence",
@@ -271,7 +272,7 @@ async def test_keyword_search_filters_rows_before_recall_limit(
         "/internal/lib/search",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
-            "schema_version": "lib.search.v1",
+            "schema_version": "lib.search.v2",
             "library_ids": ["synthetic-filtered-book"],
             "plan": {
                 "question": "distinctive keyword",
@@ -330,7 +331,7 @@ async def test_backfill_fills_the_deficit_with_rows_that_pass_exclusions(
         "/internal/lib/search",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
-            "schema_version": "lib.search.v1",
+            "schema_version": "lib.search.v2",
             "library_ids": ["synthetic-backfill-book"],
             "plan": {
                 "question": "distinctive keyword",
@@ -397,7 +398,7 @@ async def test_reserved_passages_all_survive_the_keyword_cap(
         "/internal/lib/search",
         headers={"Authorization": "Bearer synthetic-service-token"},
         json={
-            "schema_version": "lib.search.v1",
+            "schema_version": "lib.search.v2",
             "library_ids": ["synthetic-reserved-book"],
             "plan": {
                 "question": "distinctive keyword",

@@ -311,7 +311,6 @@ export default function NoteWorkspace({
       await flush()
       const document = await createNote(
         `${recovery.title} (${t('Recovered draft')})`,
-        null,
         recovery.content,
       )
       if (draftKey) browserStorage.removeRaw('local', draftKey)
@@ -360,7 +359,6 @@ export default function NoteWorkspace({
         status={status}
         busy={busy}
         embedded={embedded}
-        onNavigate={navigate}
         onOpenPage={id => void openPage(id)}
         onMetadata={patch => void metadata(patch)}
         onExport={format => void exportFile(format)}

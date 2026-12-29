@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider admission for native execution, before any turn effects begin."""
 
 from __future__ import annotations
@@ -20,12 +21,6 @@ def compatibility_reason(config: Any) -> str:
         return "Responses API"
     if isinstance(config.api_key, list) and len(config.api_key) > 1:
         return "API key pool"
-    if (
-        "azure" in str(config.binding).lower()
-        or ".openai.azure.com" in str(config.effective_url)
-        or (config.binding == "openai" and config.api_version)
-    ):
-        return "Azure deployment authentication"
     # The lean Node transport deliberately has no proxy/custom-CA machinery.
     # Select compatibility before effects instead of silently ignoring settings.
     if any(

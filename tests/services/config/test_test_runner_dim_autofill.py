@@ -33,7 +33,7 @@ def _catalog(
                     {
                         "id": "profile-1",
                         "name": "Synthetic OpenAI",
-                        "binding": "openai",
+                        "binding": "custom",
                         "api_key": "synthetic-key",
                         "base_url": base_url,
                         "models": [{"id": "model-1", "model": model, "dimension": dim}],

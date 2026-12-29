@@ -27,7 +27,6 @@ from deeptutor.services.llm.capabilities import (
     disable_response_format_at_runtime,
     is_forced_tool_choice_disabled_at_runtime,
 )
-from deeptutor.services.llm.exceptions import LLMConfigError
 from deeptutor.services.llm.openai_http_client import openai_sdk_client_kwargs
 from deeptutor.services.llm.provider_core.base import LLMProvider, LLMResponse, ToolCallRequest
 from deeptutor.services.llm.provider_core.openai_responses import (
@@ -156,13 +155,6 @@ def _provider_state_output_items(message: dict[str, Any]) -> list[dict[str, Any]
     return [dict(item) for item in items if isinstance(item, dict)]
 
 
-def _is_direct_openai_base(api_base: str | None) -> bool:
-    if not api_base:
-        return False
-    base = api_base.lower()
-    return "api.openai.com" in base
-
-
 def _responses_circuit_key(
     model: str | None,
     default_model: str,
@@ -207,19 +199,6 @@ class OpenAICompatProvider(LLMProvider):
 
         effective_base = api_base or (spec.default_api_base if spec else None) or None
         self._effective_base = effective_base
-        endpoint = (effective_base or "").rstrip("/")
-        # api_key may be a list (key pool); only the resolved primary key
-        # counts for the configured-key check.
-        placeholder_key = primary_key in {None, "", "no-key", "sk-no-key-required"}
-        if (
-            provider_name == "openai"
-            and (not endpoint or endpoint == "https://api.openai.com/v1")
-            and placeholder_key
-        ):
-            raise LLMConfigError(
-                "OpenAI API key is not configured. Set it in Settings > Providers, "
-                "or select a local provider such as Ollama."
-            )
         self._client = AsyncOpenAI(
             **openai_sdk_client_kwargs(
                 api_key=primary_key or "no-key",
@@ -537,23 +516,9 @@ class OpenAICompatProvider(LLMProvider):
         if self._wire_api == "chat_completions":
             return False
 
-        spec = self._spec
         if self._uses_native_web_search(model, tools):
             return self._responses_circuit_allows(model, reasoning_effort)
-        if spec and spec.name != "openai":
-            return False
-        if not _is_direct_openai_base(self._effective_base):
-            return False
-
-        model_name = (model or self.default_model).lower()
-        wants_reasoning = bool(reasoning_effort and reasoning_effort.lower() != "none")
-        wants_responses = wants_reasoning or any(
-            token in model_name for token in ("gpt-5", "o1", "o3", "o4")
-        )
-        if not wants_responses:
-            return False
-
-        return self._responses_circuit_allows(model, reasoning_effort)
+        return False
 
     def _responses_circuit_allows(
         self,
@@ -727,7 +692,7 @@ class OpenAICompatProvider(LLMProvider):
         return is_response_format_unsupported(exc)
 
     def _binding_name(self) -> str:
-        return self._provider_name or (self._spec.name if self._spec else "openai")
+        return self._provider_name or (self._spec.name if self._spec else "custom")
 
     def _effective_tool_choice(
         self,
@@ -1059,7 +1024,7 @@ class OpenAICompatProvider(LLMProvider):
                 if request_kwargs.get(
                     "response_format"
                 ) is not None and self._is_response_format_error(exc):
-                    binding = self._provider_name or (self._spec.name if self._spec else "openai")
+                    binding = self._provider_name or (self._spec.name if self._spec else "custom")
                     disable_response_format_at_runtime(binding, request_kwargs.get("model"))
                     retry_kwargs = dict(request_kwargs)
                     retry_kwargs.pop("response_format", None)
@@ -1216,7 +1181,7 @@ class OpenAICompatProvider(LLMProvider):
                 if request_kwargs.get(
                     "response_format"
                 ) is not None and self._is_response_format_error(exc):
-                    binding = self._provider_name or (self._spec.name if self._spec else "openai")
+                    binding = self._provider_name or (self._spec.name if self._spec else "custom")
                     disable_response_format_at_runtime(binding, request_kwargs.get("model"))
                     retry_kwargs = dict(request_kwargs)
                     retry_kwargs.pop("response_format", None)

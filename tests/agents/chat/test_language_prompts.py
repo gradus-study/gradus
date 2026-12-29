@@ -15,7 +15,7 @@ from deeptutor.runtime.agentic.tool_dispatch import MAX_PARALLEL_TOOL_CALLS
 @pytest.fixture(autouse=True)
 def _fake_llm_config(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = SimpleNamespace(
-        binding="openai",
+        binding="custom",
         model="gpt-test",
         api_key="sk-test",
         base_url="https://example.test/v1",

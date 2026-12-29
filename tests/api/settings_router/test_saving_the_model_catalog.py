@@ -20,7 +20,7 @@ SPEECH = {
         {
             "id": "stt-profile",
             "name": "Live STT",
-            "binding": "openai",
+            "binding": "custom",
             "base_url": "https://old-stt.example/v1",
             "api_key": "old-stt-key",
             "models": [{"id": "stt-model", "name": "Whisper", "model": "whisper-1"}],
@@ -59,7 +59,7 @@ def test_model_menu_shows_models_without_address_or_key(admin, catalog_file, mak
 def test_keys_are_masked_when_the_catalog_is_read(admin, catalog_file, make_catalog, route):
     catalog = make_catalog("old")
     _profile(catalog, "llm")["extra_headers"] = {"Authorization": "Bearer old-header-key"}
-    catalog["connections"] = [{"id": "shared", "provider": "openai", "api_key": "old-shared-key"}]
+    catalog["connections"] = [{"id": "shared", "provider": "custom", "api_key": "old-shared-key"}]
     catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
 
     response = admin.get(route)

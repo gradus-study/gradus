@@ -61,7 +61,7 @@ NO_FILES = {"read_sent_file"}
 @pytest.fixture(autouse=True)
 def _model(monkeypatch):
     config = SimpleNamespace(
-        binding="openai",
+        binding="custom",
         model="gpt-test",
         api_key="k",
         base_url="u",

@@ -3,19 +3,18 @@
 
 The matrix deliberately exposes identities, booleans, and stable reason codes
 only.  Provider URLs, model names, credentials, and exception text stay on the
-server.  Network probes are limited to configured infrastructure backends and
-selected remote document parsers; model providers are never called here.
+server. Network probes are limited to configured infrastructure backends;
+model providers are never called here.
 
 Readiness is not the same thing as correctness.  Most of what DeepTutor can be
-configured with is optional: nobody has to own a video model, and a parser that
-is not installed is not a fault.  Every row therefore carries ``required`` --
+configured with is optional: nobody has to own a video model. Every row
+carries ``required`` --
 whether the install genuinely depends on it -- and the snapshot grades what it
 found into three severities instead of treating every non-green row as a
 problem:
 
 ``blocker``
-    Something the install *needs* is not usable (no chat model; the selected
-    document parser is broken).
+    Something the install *needs* is not usable (for example, no chat model).
 ``warning``
     Something the operator *did* configure or select does not work.  An
     optional capability that was simply never set up never lands here.
@@ -62,8 +61,7 @@ USABLE_STATES: frozenset[str] = frozenset({"enabled_verified", "available_disabl
 #: The Settings UI carries one translated sentence per code, so a code that
 #: ships without an entry here (and there) reaches users as a raw identifier.
 #: ``tests/services/config/test_readiness.py`` walks this module's AST to keep
-#: the set honest; the four parser reasons come from engine readiness reports
-#: rather than from a literal in this file.
+#: the set honest.
 DETAIL_CODES: frozenset[str] = frozenset(
     {
         # Nothing to explain -- the row is running.
@@ -80,14 +78,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
         "model_identifier_missing",
         "provider_not_selected",
         "required_credential_missing",
-        # Document parsers, including the engines' own readiness reasons
-        "selected_parser_unavailable",
-        "selected_parser_unreachable",
-        "selected_parser_unknown",
-        "parser_not_ready",
-        "parser_probe_failed",
-        "parser_not_selected",
-        "parser_package_missing",
         "not_configured",
         "update_required",
         "models_missing",
@@ -114,11 +104,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
     }
 )
 
-#: Reason codes that reach a parser row from an engine's readiness report.
-PARSER_REPORT_REASONS: frozenset[str] = frozenset(
-    {"not_configured", "update_required", "models_missing", "cli_missing"}
-)
-
 #: Catalog services the install cannot do without.  Everything else -- speech
 #: and web search -- is opt-in, and reporting it
 #: as a fault for being unset is how a readiness view turns into noise.
@@ -142,8 +127,8 @@ _TOOL_LABELS = {
 }
 
 #: Row labels this module writes itself, as opposed to names that come from
-#: user data (knowledge bases) or third-party catalogs (parser engines). The
-#: Settings UI runs each through ``t()``, so these
+#: user data (knowledge bases). The Settings UI runs each through ``t()``, so
+#: these
 #: are the strings that need a locale entry to avoid an English row in a
 #: Chinese page.  ``tests/settings-readiness-i18n.test.ts`` enforces that.
 TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
@@ -158,7 +143,6 @@ TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
         "Web search tool",
         "Paper search tool",
         "Reason tool",
-        "Selected parser",
         "Knowledge bases",
         "In-memory turn coordination",
         "Redis turn coordination",
@@ -388,81 +372,6 @@ def catalog_service_rows(
                 configured=ready,
                 verified=ready,
                 required=required,
-            )
-        )
-    return rows
-
-
-def document_parser_rows(
-    entries: list[dict[str, Any]],
-    selected_engine: str,
-    readiness: dict[str, dict[str, Any]],
-    *,
-    selected_remote_reachable: bool | None = None,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    known_ids: set[str] = set()
-    for entry in entries:
-        engine_id = str(entry.get("id") or "")
-        if not engine_id:
-            continue
-        known_ids.add(engine_id)
-        selected = engine_id == selected_engine
-        installed = bool(entry.get("available"))
-        report = readiness.get(engine_id) if isinstance(readiness.get(engine_id), dict) else {}
-        ready = bool(report.get("ready"))
-        if selected and not installed:
-            state: ReadinessState = "misconfigured"
-            detail_code = "selected_parser_unavailable"
-        elif selected and not ready:
-            state = "misconfigured"
-            detail_code = str(report.get("reason") or "parser_not_ready")
-        elif selected and selected_remote_reachable is False:
-            state = "misconfigured"
-            detail_code = "selected_parser_unreachable"
-        elif selected:
-            state = "enabled_verified"
-            detail_code = (
-                "remote_endpoint_verified"
-                if selected_remote_reachable is True
-                else "configuration_verified"
-            )
-        elif installed:
-            state = "available_disabled"
-            detail_code = "parser_not_selected"
-        else:
-            state = "unavailable"
-            detail_code = "parser_package_missing"
-        rows.append(
-            readiness_row(
-                f"parser.{engine_id}",
-                "document_parsing",
-                str(entry.get("name") or engine_id),
-                state,
-                detail_code,
-                enabled=selected,
-                available=installed,
-                configured=ready,
-                verified=state == "enabled_verified",
-                # Uploads run through whichever engine is selected, so only
-                # that one is load-bearing; the rest are alternatives.
-                required=selected,
-            )
-        )
-
-    if selected_engine and selected_engine not in known_ids:
-        rows.append(
-            readiness_row(
-                f"parser.{selected_engine}",
-                "document_parsing",
-                "Selected parser",
-                "misconfigured",
-                "selected_parser_unknown",
-                enabled=True,
-                available=False,
-                configured=False,
-                verified=False,
-                required=True,
             )
         )
     return rows
@@ -742,44 +651,6 @@ async def build_settings_readiness() -> dict[str, Any]:
     rows.extend(catalog_rows)
 
     runtime_service = get_runtime_settings_service()
-    parsing = runtime_service.load_document_parsing(include_process_overrides=True)
-    parser_entries = []
-    if module_enabled("parsing"):
-        from deeptutor.services.parsing.engines.factory import get_parser, list_engines
-
-        parser_entries = list_engines()
-    parser_readiness: dict[str, dict[str, Any]] = {}
-    selected_engine = str(parsing.get("engine") or "")
-    selected_remote_reachable: bool | None = None
-    for entry in parser_entries:
-        engine_id = str(entry.get("id") or "")
-        if not entry.get("available") and engine_id != selected_engine:
-            continue
-        try:
-            parser = get_parser(engine_id)
-            config = parser.resolve_config()
-            report = parser.is_ready(config)
-            parser_readiness[engine_id] = {
-                "ready": bool(report.ready),
-                "reason": str(report.reason or ""),
-            }
-        except Exception:
-            # Keep the row fail-closed, but leave a trail: without this the
-            # UI only ever says "parser_probe_failed" and the real cause
-            # (permissions, import errors, ...) is unrecoverable.
-            logger.warning("Parser readiness probe failed for %r", engine_id, exc_info=True)
-            parser_readiness[engine_id] = {
-                "ready": False,
-                "reason": "parser_probe_failed",
-            }
-    rows.extend(
-        document_parser_rows(
-            parser_entries,
-            selected_engine,
-            parser_readiness,
-            selected_remote_reachable=selected_remote_reachable,
-        )
-    )
 
     default_kb = manager.get_default() if manager else None
     knowledge_entries: list[dict[str, Any]] = []
@@ -850,7 +721,6 @@ async def build_settings_readiness() -> dict[str, Any]:
 __all__ = [
     "DETAIL_CODES",
     "TRANSLATABLE_ROW_LABELS",
-    "PARSER_REPORT_REASONS",
     "READINESS_STATES",
     "REQUIRED_CATALOG_SERVICES",
     "SCHEMA_VERSION",
@@ -859,7 +729,6 @@ __all__ = [
     "build_settings_readiness",
     "catalog_service_rows",
     "coordination_rows",
-    "document_parser_rows",
     "knowledge_base_rows",
     "readiness_row",
     "readiness_snapshot",

@@ -30,7 +30,7 @@ class Provider(LLMProvider):
 
 @pytest.mark.asyncio
 async def test_factory_records_background_completion_and_stream_without_turn(monkeypatch):
-    config = LLMConfig(model="test-model", api_key="test", binding="openai", provider_name="openai")
+    config = LLMConfig(model="test-model", api_key="test", binding="custom", provider_name="custom")
     monkeypatch.setattr(factory, "get_llm_config", lambda: config)
     monkeypatch.setattr(factory, "get_runtime_provider", lambda _: Provider())
     assert metrics.current_usage.get() is None

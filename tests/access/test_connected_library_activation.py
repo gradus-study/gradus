@@ -56,7 +56,7 @@ async def mounted(casdoor, client, owner_files, monkeypatch):
         pipeline,
         "get_llm_config",
         lambda: LLMConfig(
-            model="gpt-4o", api_key="synthetic", base_url="http://model.test", binding="openai"
+            model="gpt-4o", api_key="synthetic", base_url="http://model.test", binding="custom"
         ),
     )
     monkeypatch.setattr(pipeline.AgenticLoopPipeline, "_build_openai_client", lambda self: None)

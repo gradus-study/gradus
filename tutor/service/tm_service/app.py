@@ -33,10 +33,13 @@ PLUGIN_DIR = REPO_ROOT / "plugin"
 if str(PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(PLUGIN_DIR))
 
+import teaching_pipe as _teaching_pipe
 from tm.host.ports import BridgeFatalError
 from tm.services.presentation import closing_delimiters
 from tm.services.required_prompts import RequiredPrompts, RequiredPromptsMissing
 from tm.services.turn_outcome import FAILURE_REPLIES
+
+_VALVES_MODEL = _teaching_pipe.Pipe.Valves
 
 from .bridge import DeepTutorBridgeFactory
 from .sources import CitationSourcesRelay
@@ -61,16 +64,6 @@ def _redact_text(
 def _redact(message: Any, config: ServiceConfig) -> str:
     """Redact a bounded diagnostic string (status/error text)."""
     return _redact_text(message, config, limit=1000)
-
-
-class _RequestMetadata:
-    """Builds the pipe metadata mapping of a turn request."""
-
-    @staticmethod
-    def of(turn: TurnRequest) -> Dict[str, Any]:
-        """Drop retired inputs even though the metadata intentionally admits extra keys."""
-        return {key: value for key, value in (turn.metadata.model_extra or {}).items()
-                if key not in {"explanation_prefs", "mastery_tier", "about_me"}}
 
 
 @dataclass(frozen=True)
@@ -369,7 +362,7 @@ def create_app(
         RequiredPrompts(config.runtime_dir).check()
     except RequiredPromptsMissing as exc:
         raise RuntimeError(f"tm-service refuses to start: {exc}") from exc
-    config.validate()
+    config.validate(valves_model=_VALVES_MODEL)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -455,7 +448,7 @@ def create_app(
         try:
             import teaching_pipe
 
-            snapshot_errors = SnapshotChecker.errors(turn.metadata.model_extra)
+            snapshot_errors = SnapshotChecker.errors(turn.metadata.model_dump(exclude_unset=True))
             if snapshot_errors:
                 return _error_response(
                     turn, "invalid_snapshot", "; ".join(snapshot_errors[:5])
@@ -469,7 +462,7 @@ def create_app(
                          sum(item.kind == "image" for item in turn.attachments),
                          sum(item.kind == "file" for item in turn.attachments),
                          sum(item.turns_ago == 0 for item in turn.attachments))
-            metadata = _RequestMetadata.of(turn)
+            metadata = turn.metadata.model_dump(exclude_unset=True)
             # Persona is writer-only; saved learner information comes through the grant-scoped query.
             metadata["style_card"] = turn.style_card.model_dump()
             # Always set, so a caller's own metadata key never counts as an attachment.

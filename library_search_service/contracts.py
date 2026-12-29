@@ -174,7 +174,7 @@ class KeywordQuery(ContractModel):
         description="Finite positive RRF vote multiplier, weight/(60+rank); today every list uses 1.",
     )
     recall_count: RecallCount = Field(
-        default=100, description="Per-query AND-first, OR-fill BM25 top-k, before row exclusions."
+        default=100, description="Per-query OR BM25 top-k, before row exclusions."
     )
     document_keys: list[StrictStr] | None = Field(
         default=None,
@@ -198,10 +198,6 @@ class DisciplineBackfill(ContractModel):
     queries: list[KeywordQuery] = Field(
         min_length=1,
         description="Wide queries in backend execution order, with their original document weights; query scopes are normally null.",
-    )
-    ordering: Literal["phase_normalized"] = Field(
-        default="phase_normalized",
-        description="Normalize BM25 within each query with AND above OR, sort by descending normalized score, zero-based rank, row key, query text; deduplicate before filling the deficit.",
     )
 
 
@@ -287,7 +283,7 @@ class ExcludedPageRange(PageRange):
 class SearchRequest(PageRange):
     """Execute one backend search plan over explicitly authorized libraries."""
 
-    schema_version: Literal["lib.search.v1"] = Field(
+    schema_version: Literal["lib.search.v2"] = Field(
         description="Identifies the exact search request/response contract version.",
     )
     library_ids: list[OpaqueLibraryId] = Field(
@@ -381,8 +377,8 @@ class Degradation(ContractModel):
 class SearchResponse(ContractModel):
     """Ranked passages and explicit fallback diagnostics for each requested library."""
 
-    schema_version: Literal["lib.search.v1"] = Field(
-        default="lib.search.v1",
+    schema_version: Literal["lib.search.v2"] = Field(
+        default="lib.search.v2",
         description="Identifies the exact search request/response contract version.",
     )
     results: list[RankedPassage] = Field(description="Results in final relevance order.")
@@ -859,7 +855,7 @@ class ErrorEnvelope(ContractModel):
 
 
 SCHEMA_MODELS = {
-    "lib.search.v1.json": (SearchRequest, SearchResponse),
+    "lib.search.v2.json": (SearchRequest, SearchResponse),
     "lib.rerank.v1.json": (RerankRequest, RerankResponse),
     "lib.add_document.v1.json": (AddDocumentRequest, AddDocumentResponse),
     "lib.remove_document.v1.json": (RemoveDocumentRequest, RemoveDocumentResponse),

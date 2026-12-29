@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import asyncio
 from types import SimpleNamespace
 
@@ -64,13 +65,6 @@ def test_runtime_config_preserves_wire_api() -> None:
     assert resolved.wire_api == "responses"
 
 
-@pytest.mark.parametrize("binding", ["azure_openai", "custom_anthropic"])
-def test_runtime_config_ignores_wire_api_for_unsupported_backends(binding: str) -> None:
-    resolved = resolve_llm_runtime_config(catalog=_catalog(binding=binding))
-
-    assert resolved.wire_api == "auto"
-
-
 def test_agentic_client_routes_forced_responses_through_adapter(monkeypatch) -> None:
     captured = {}
 
@@ -97,36 +91,6 @@ def test_agentic_client_routes_forced_responses_through_adapter(monkeypatch) -> 
     assert captured["wire_api"] == "responses"
 
 
-def test_agentic_client_does_not_force_responses_for_azure(monkeypatch) -> None:
-    class FakeAzureClient:
-        def __init__(self, **_kwargs):
-            pass
-
-    class UnexpectedCompatProvider:
-        def __init__(self, **_kwargs):
-            raise AssertionError("Azure must keep its native provider route")
-
-    monkeypatch.setattr(agentic_client, "AsyncAzureOpenAI", FakeAzureClient)
-    monkeypatch.setattr(
-        "deeptutor.services.llm.provider_core.OpenAICompatProvider",
-        UnexpectedCompatProvider,
-    )
-
-    client = agentic_client._build_openai_client(
-        agentic_client.LLMClientConfig(
-            binding="azure_openai",
-            model="deployment-name",
-            api_key="test-key",
-            base_url="https://azure.example",
-            api_version="2025-01-01-preview",
-            wire_api="responses",
-        ),
-        disable_ssl_verify=False,
-    )
-
-    assert isinstance(client, FakeAzureClient)
-
-
 def test_agentic_client_forced_chat_completions_beats_auto_responses(monkeypatch) -> None:
     class FakeChatCompletionsClient:
         def __init__(self, **_kwargs):
@@ -136,7 +100,7 @@ def test_agentic_client_forced_chat_completions_beats_auto_responses(monkeypatch
 
     client = agentic_client._build_openai_client(
         agentic_client.LLMClientConfig(
-            binding="openai",
+            binding="custom",
             model="gpt-5-test",
             api_key="test-key",
             base_url="https://api.openai.com/v1",
@@ -191,13 +155,13 @@ def test_custom_base_can_force_responses_api() -> None:
     )
 
 
-def test_direct_openai_can_force_chat_completions() -> None:
+def test_custom_can_force_chat_completions() -> None:
     provider = OpenAICompatProvider(
         api_key="test-key",
         api_base="https://api.openai.com/v1",
         default_model="gpt-5-test",
-        spec=find_by_name("openai"),
-        provider_name="openai",
+        spec=find_by_name("custom"),
+        provider_name="custom",
         wire_api="chat_completions",
     )
 

@@ -24,7 +24,7 @@ CATALOG = {
             "profiles": [
                 {
                     "id": "team",
-                    "binding": "openai",
+                    "binding": "custom",
                     "api_key": "synthetic-key",
                     "models": [{"id": "m", "name": "Model", "model": "llm"}],
                 }

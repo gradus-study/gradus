@@ -32,7 +32,6 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from deeptutor.multi_user.notes.blocks import blocks_to_markdown, validate_blocks
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
 from deeptutor.services.path_service import get_path_service
 
@@ -47,10 +46,8 @@ class CoWriterDocument(BaseModel):
     id: str
     title: str = ""
     content: str = ""
-    blocks: list[dict[str, Any]] | None = None
     schema_version: int = 1
     revision: int = 0
-    parent_id: str | None = None
     icon: str = ""
     cover: str = ""
     pinned: bool = False
@@ -66,7 +63,6 @@ class CoWriterDocumentSummary(BaseModel):
     created_at: float
     updated_at: float
     preview: str = ""
-    parent_id: str | None = None
     icon: str = ""
     cover: str = ""
     pinned: bool = False
@@ -220,7 +216,6 @@ class CoWriterStorage:
                     created_at=doc.created_at,
                     updated_at=doc.updated_at,
                     preview=_build_preview(doc.content, title=doc.title),
-                    parent_id=doc.parent_id,
                     icon=doc.icon,
                     cover=doc.cover,
                     pinned=doc.pinned,
@@ -235,14 +230,8 @@ class CoWriterStorage:
         *,
         title: str | None = None,
         content: str = "",
-        blocks: list[dict[str, Any]] | None = None,
-        parent_id: str | None = None,
     ) -> CoWriterDocument:
         with self.locked():
-            if parent_id and self.load_document(parent_id) is None:
-                raise ValueError("Parent page does not exist")
-            if blocks is not None:
-                content = blocks_to_markdown(validate_blocks(blocks))
             doc_id = uuid.uuid4().hex[:12]
             # Avoid extremely unlikely collisions.
             while self.doc_exists(doc_id):
@@ -254,8 +243,6 @@ class CoWriterStorage:
                 id=doc_id,
                 title=resolved_title,
                 content=content,
-                blocks=blocks,
-                parent_id=parent_id,
                 created_at=now,
                 updated_at=now,
             )
@@ -266,6 +253,9 @@ class CoWriterStorage:
         data = _read_json(self.manifest_path(doc_id))
         if data is None:
             return None
+        if isinstance(data, dict) and ({"blocks", "parent_id"} & data.keys()):
+            fields = ", ".join(sorted({"blocks", "parent_id"} & data.keys()))
+            raise ValueError(f"Note {doc_id} still has retired fields: {fields}")
         try:
             return CoWriterDocument.model_validate(data)
         except Exception as exc:
@@ -306,7 +296,6 @@ class CoWriterStorage:
         *,
         title: str | None = None,
         content: str | None = None,
-        blocks: list[dict[str, Any]] | None = None,
         expected_revision: int | None = None,
         **metadata,
     ) -> CoWriterDocument | None:
@@ -316,40 +305,12 @@ class CoWriterStorage:
                 return None
             if expected_revision is not None and document.revision != expected_revision:
                 raise RevisionConflict("This page changed elsewhere. Reload before saving.")
-            if (
-                blocks is not None or (document.blocks is not None and content is not None)
-            ) and expected_revision is None:
-                raise RevisionConflict("Block pages require expected_revision.")
-            if content is not None and blocks is None:
-                # Markdown is authoritative after a plain-text edit; do not let
-                # a stale block projection overwrite the user's saved copy.
-                document.blocks = None
-            if blocks is not None:
-                validate_blocks(blocks)
-                if document.blocks is None:
-                    backup = self.doc_root(doc_id) / "legacy.md"
-                    if not backup.exists():
-                        _atomic_write_text(backup, document.content)
-                document.blocks = blocks
-                content = blocks_to_markdown(blocks)
             if content is not None:
                 document.content = content
                 if title is None and (not document.title or document.title == "Untitled draft"):
                     document.title = _derive_title(content, document.title or "Untitled draft")
             if title is not None:
                 document.title = title.strip() or _derive_title(document.content)
-            if "parent_id" in metadata:
-                parent = metadata["parent_id"] or None
-                cursor, seen = parent, {doc_id}
-                while cursor:
-                    if cursor in seen:
-                        raise ValueError("Pages cannot contain themselves")
-                    seen.add(cursor)
-                    ancestor = self.load_document(cursor)
-                    if ancestor is None:
-                        raise ValueError("Parent page does not exist")
-                    cursor = ancestor.parent_id
-                document.parent_id = parent
             for key in ("icon", "cover", "pinned"):
                 if key in metadata:
                     setattr(document, key, metadata[key])
@@ -360,16 +321,8 @@ class CoWriterStorage:
 
     def delete_document(self, doc_id: str) -> bool:
         with self.locked():
-            document = self.load_document(doc_id)
-            if document is None:
+            if not self.doc_exists(doc_id):
                 return False
-            # Preserve children by promoting them to the deleted page's parent.
-            for summary in self.list_documents():
-                if summary.parent_id == doc_id:
-                    child = self.load_document(summary.id)
-                    child.parent_id = document.parent_id
-                    child.revision += 1
-                    self._write(child)
             shutil.rmtree(self.doc_root(doc_id))
             return True
 

@@ -19,8 +19,8 @@ class EmbeddingConfig:
     api_key: str | list[str]
     base_url: str | None = None
     effective_url: str | None = None
-    binding: str = "openai"
-    provider_name: str = "openai"
+    binding: str = "custom"
+    provider_name: str = "custom"
     provider_mode: str = "standard"
     api_version: str | None = None
     extra_headers: dict[str, str] | None = None

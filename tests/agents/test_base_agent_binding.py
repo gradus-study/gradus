@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for BaseAgent runtime binding behavior."""
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ def test_base_agent_defaults_to_resolved_binding(monkeypatch) -> None:
         model="google/gemini-3-flash-preview",
         api_key="sk-test",
         base_url="https://openrouter.ai/api/v1",
-        binding="openrouter",
-        provider_name="openrouter",
+        binding="custom",
+        provider_name="custom",
         provider_mode="gateway",
     )
     monkeypatch.setattr("deeptutor.agents.base_agent.get_llm_config", lambda: resolved)
@@ -29,4 +30,4 @@ def test_base_agent_defaults_to_resolved_binding(monkeypatch) -> None:
         language="en",
     )
 
-    assert agent.binding == "openrouter"
+    assert agent.binding == "custom"
