@@ -36,4 +36,18 @@ metadata file; `--restore --metadata BACKEND_LIBRARY_DIRECTORY/metadata.json`
 restores it. Repeating the write is safe, and a failed metadata publication can
 be retried without changing the backup.
 
+Copy the parse artefacts only after the registry backfill:
+
+```bash
+python scripts/migrate/copy_parse_artifacts.py \
+  --version-dir BACKEND_LIBRARY_DIRECTORY/version-IMPORTED \
+  --dry-run
+```
+
+Review both planned files, their entry counts, unmapped paths, and the version
+directory checksums. Repeat without `--dry-run` to copy the legacy files into
+`BACKEND_LIBRARY_DIRECTORY/parse_artifacts/`; the script never edits the
+published version. Run `--verify` afterwards to compare both target files
+without writing.
+
 Delete the vector importer after the vector rollback period has ended and the legacy exports are no longer needed.
