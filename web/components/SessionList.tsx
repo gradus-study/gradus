@@ -2,20 +2,16 @@
 // Modified by the Gradus project, 2026.
 
 import { Check, Pencil, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
+import type { SessionSummary } from "@/lib/session-api";
 import { normalizeMessageContent, truncateText } from "@/core/turn/message-content";
 import {
   deriveSessionMark,
   SessionAvatar,
 } from "@/components/sidebar/SessionAvatar";
 import { useUnreadSessions } from "@/lib/session-unread";
-import {
-  formatRelativeTime,
-  getDayGroupKey,
-  type DayGroupKey,
-} from "@/lib/relative-time";
+import { formatRelativeTime } from "@/lib/relative-time";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
 
 interface SessionListProps {
@@ -52,27 +48,6 @@ export default function SessionList({
   // something "alive" while the title is being generated in the
   // background instead of a literal English sentinel.
   const placeholderLabel = t("New chat");
-
-  // The group-key tokens stay stable; only the translated labels change.
-  const groupLabels = useMemo<Record<DayGroupKey, string>>(
-    () => ({
-      today: t("Today"),
-      this_week: t("Within a week"),
-      earlier: t("Earlier"),
-    }),
-    [t],
-  );
-
-  const grouped = useMemo(() => {
-    const buckets = new Map<DayGroupKey, SessionSummary[]>();
-    for (const session of sessions) {
-      const key = getDayGroupKey(session.updated_at);
-      const current = buckets.get(key) ?? [];
-      current.push(session);
-      buckets.set(key, current);
-    }
-    return Array.from(buckets.entries());
-  }, [sessions]);
 
   const startEdit = (session: SessionSummary) => {
     setEditingId(session.session_id);
@@ -158,8 +133,6 @@ export default function SessionList({
               }`}
             >
               <SessionAvatar
-                sessionId={session.session_id}
-                workspaceId={sessionWorkspaceId(session)}
                 mark={deriveSessionMark(session, undefined, unread)}
                 className={
                   session.status === "running" ? "opacity-100" : "opacity-80"
@@ -238,14 +211,8 @@ export default function SessionList({
 
   /* ---- Classic style ---- */
   return (
-    <div className="space-y-4">
-      {grouped.map(([key, items]) => (
-        <div key={key}>
-          <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-widest text-[var(--muted-foreground)]">
-            {groupLabels[key]}
-          </div>
-          <div className="divide-y divide-border/45 overflow-hidden rounded-lg border border-border/45 bg-card/50">
-            {items.map((session) => {
+    <div className="divide-y divide-border/45 overflow-hidden rounded-lg border border-border/45 bg-card/50">
+            {sessions.map((session) => {
               const active = activeSessionId === session.session_id;
               const isEditing = editingId === session.session_id;
               return (
@@ -362,9 +329,6 @@ export default function SessionList({
                 </div>
               );
             })}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

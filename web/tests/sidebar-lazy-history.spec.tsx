@@ -122,7 +122,7 @@ it("keeps Home pinned even when a previous layout folded it into More", async ()
   localStorage.setItem(
     "deeptutor.sidebar.navLayout",
     JSON.stringify({
-      order: ["/calendar", "/chat", "/space"],
+      order: ["/chat", "/space"],
       collapsed: ["/chat"],
     }),
   );

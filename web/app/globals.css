@@ -86,28 +86,6 @@
     font-weight: inherit;
   }
 
-  /* Tailwind 4 trims date and time fields, which makes them 2px shorter. */
-  ::-webkit-date-and-time-value,
-  ::-webkit-datetime-edit,
-  ::-webkit-datetime-edit-fields-wrapper,
-  ::-webkit-datetime-edit-year-field,
-  ::-webkit-datetime-edit-month-field,
-  ::-webkit-datetime-edit-day-field,
-  ::-webkit-datetime-edit-hour-field,
-  ::-webkit-datetime-edit-minute-field,
-  ::-webkit-datetime-edit-second-field,
-  ::-webkit-datetime-edit-millisecond-field,
-  ::-webkit-datetime-edit-meridiem-field {
-    display: revert;
-    min-height: revert;
-    padding: revert;
-    text-align: revert;
-  }
-
-  ::-webkit-calendar-picker-indicator {
-    line-height: revert;
-  }
-
   ::file-selector-button {
     margin: revert;
     padding: revert;

@@ -393,11 +393,6 @@ export default function ChatWorkspace() {
   // What the composer's skill / MCP pickers may offer, clipped to what this
   // conversation's workspace already allows.
   const resourceCatalog = useComposerResources(state.workspaceId, workspaces);
-  const [draftTaskSelections, setDraftTaskSelections] = useState<Record<string, string[]>>({});
-  const draftTaskIds = useMemo(
-    () => draftTaskSelections[state.sessionKey] ?? [],
-    [draftTaskSelections, state.sessionKey],
-  );
   const appliedLaunchKeyRef = useRef<string | null>(null);
   const agentPreselectKeyRef = useRef<string | null>(null);
   const {
@@ -2504,9 +2499,6 @@ export default function ChatWorkspace() {
         _persistent_knowledge_bases: isLearning ? [] : retainedKnowledgeBases(state.knowledgeBases, agentNameSet, resourceReuse.policy),
       };
 
-      if (!state.sessionId && draftTaskIds.length) {
-        config = { ...(config ?? {}), linked_task_ids: draftTaskIds };
-      }
       const messageContent =
         content ||
         (selectedHistorySessions.length ||
@@ -2564,7 +2556,7 @@ export default function ChatWorkspace() {
       if (!resourceReuse.policy.my_agents) setSelectedAgentSessions([]);
     },
     [
-      draftTaskIds, state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentNameSet, setKBs, setPersonaSelection, setResourceSelection,
+      state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentNameSet, setKBs, setPersonaSelection, setResourceSelection,
       isLearning,
       attachments,
       historyReferencesPayload,
@@ -2814,11 +2806,6 @@ export default function ChatWorkspace() {
   const handleRefreshLLMOptions = useCallback(() => {
     void refreshLLMOptions({ force: true });
   }, [refreshLLMOptions]);
-  const handleDraftTaskIdsChange = useCallback(
-    (ids: string[]) =>
-      setDraftTaskSelections((value) => ({ ...value, [state.sessionKey]: ids })),
-    [state.sessionKey],
-  );
   const handleAutoOpenViewer = useCallback(() => setViewerOpen(true), [setViewerOpen]);
   const composerInputHeader = useMemo(
     () =>
@@ -3332,7 +3319,6 @@ export default function ChatWorkspace() {
                 dragCounter={dragCounter}
                 dragging={dragging}
                 capMenuOpen={capMenuOpen}
-                workspaceId={state.workspaceId || ""}
                 draftSessionId={draft.sessionId}
                 draftConversation={draft.number}
                 isOpening={effectiveSessionLoading || sessionLoadFailed}
@@ -3379,10 +3365,6 @@ export default function ChatWorkspace() {
                 onSetSpaceMenuOpen={setSpaceMenuOpen}
                 onToggleKB={handleToggleKB}
                 onSelectLLM={setLLMSelection}
-                taskSessionId={state.sessionId}
-                draftTaskIds={draftTaskIds}
-                onDraftTaskIdsChange={handleDraftTaskIdsChange}
-                onTasksLinked={ensureActivityPanelOpen}
                 onSelectHistoryPicker={handleSelectHistoryPicker}
                 onSelectAgentsPicker={handleSelectAgentsPicker}
                 onSelectPersonaPicker={handleSelectPersonaPicker}
@@ -3473,8 +3455,6 @@ export default function ChatWorkspace() {
             ) : null}
             <SessionViewerPanel
               defaultWidth={gradusLayout ? GRADUS_PANEL_WIDTH : undefined}
-              taskDraftIds={draftTaskIds}
-              onTaskDraftChange={handleDraftTaskIdsChange}
               ref={viewerPanelRef}
               open={viewerPanelOpen && previewSource === null}
               sessionId={state.sessionId}

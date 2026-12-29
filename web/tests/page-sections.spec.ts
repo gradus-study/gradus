@@ -8,8 +8,7 @@ const sections = () =>
 describe('page sections', () => {
   it('places each index page in the shelf the sidebar shows it under', () => {
     expect(locatePage('/learning', sections())?.section.id).toBe('learning')
-    expect(locatePage('/kanban', sections())?.section.id).toBe('home')
-    expect(locatePage('/kanban', sections())?.page.account).toBeUndefined()
+    expect(locatePage('/removed-feature', sections())).toBeNull()
     expect(locatePage('/space', sections())?.page.account).toBeUndefined()
   })
 
