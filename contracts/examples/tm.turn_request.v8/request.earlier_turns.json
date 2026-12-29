@@ -151,7 +151,7 @@
     }
   ],
   "metadata": {},
-  "schema_version": "tm.turn_request.v7",
+  "schema_version": "tm.turn_request.v8",
   "session_id": "session-1",
   "style_card": {
     "description": "",

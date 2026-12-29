@@ -30,7 +30,7 @@ from deeptutor.learning.notation import NotationKey, NotationPayload
 from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _user
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
-TURN = CONTRACTS / "tm.turn_request.v7.json"
+TURN = CONTRACTS / "tm.turn_request.v8.json"
 STREAM = CONTRACTS / "tm.stream_event.v7.json"
 PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
@@ -74,7 +74,7 @@ def test_turn_request_matches_the_published_schema_and_carries_the_version(
     monkeypatch: pytest.MonkeyPatch, configured: bool
 ) -> None:
     payload = _build(monkeypatch, configured=configured)
-    assert payload["schema_version"] == "tm.turn_request.v7"
+    assert payload["schema_version"] == "tm.turn_request.v8"
     assert payload["style_card"] == {"description": "", "example": ""}
     assert payload["attachments"] == []
     assert payload["earlier_turns"] == []
@@ -149,13 +149,16 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
         "attachments": [],
         "earlier_turns": [],
     }
-    assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v7"}) == []
+    assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v8"}) == []
     TmTurnRequest(**good)
     for field, bad in (
         ("messages", {**good, "messages": []}),
         ("turn_id", {**good, "turn_id": ""}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v1"}),
         ("schema_version", {**good, "schema_version": "tm.turn_request.v5"}),
+        ("schema_version", {**good, "schema_version": "tm.turn_request.v7"}),
+        ("unknown_root", {**good, "unknown_root": "private-value"}),
+        ("metadata", {**good, "metadata": {"unknown_metadata": "private-value"}}),
         ("user", {k: v for k, v in good.items() if k != "user"}),
         ("style_card", {k: v for k, v in good.items() if k != "style_card"}),
         ("attachments", {k: v for k, v in good.items() if k != "attachments"}),
@@ -379,14 +382,14 @@ def test_numbers_in_the_schema_are_finite_json_numbers() -> None:
 
 def test_turn_request_examples_are_accepted_by_the_sender_model() -> None:
     names = {
-        path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v7").glob("*.json")
+        path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v8").glob("*.json")
     }
     assert {"request.photo_only.json", "request.photo_follow_up.json", "request.earlier_turns.json"} <= names
     for name in sorted(names):
-        body = example("tm.turn_request.v7", name)
+        body = example("tm.turn_request.v8", name)
         assert errors(TURN, "request", body) == []
         model = TmTurnRequest(**body)
-        assert model.schema_version == "tm.turn_request.v7"
+        assert model.schema_version == "tm.turn_request.v8"
         assert model.to_wire()["session_id"] == body["session_id"]
         assert model.to_wire()["attachments"] == body["attachments"]
         assert model.to_wire()["earlier_turns"] == body["earlier_turns"]
