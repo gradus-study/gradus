@@ -1339,6 +1339,44 @@ def test_import_skips_vector_disabled_documents(tmp_path: Path) -> None:
     }
 
 
+def test_import_with_no_matching_fingerprint_keeps_library_keyword_only(
+    tmp_path: Path,
+) -> None:
+    version, registry = _single_export(tmp_path)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        connection.execute("UPDATE library_passages SET content_fingerprint='changed-fingerprint'")
+    store.close()
+
+    first_result = import_vectors(version, registry, "library", dry_run=False)
+    store = registry.open("library")
+    assert (
+        store.connection.execute("SELECT count(*) FROM library_vector_parameters").fetchone()[0]
+        == 0
+    )
+    assert store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0] == 0
+    store.close()
+
+    manager = VectorIndexManager(LibraryRegistry(tmp_path))
+    manager.load_all()
+    status = manager.statuses(["library"])[0]
+    assert (status.fulltext_available, status.vector_state, status.reason_code) == (
+        True,
+        "missing",
+        "vector_index_missing",
+    )
+
+    second_result = import_vectors(version, registry, "library", dry_run=False)
+    assert (first_result["matched"], first_result["written"]) == (0, 0)
+    assert (second_result["matched"], second_result["written"]) == (0, 0)
+    store = registry.open("library")
+    assert (
+        store.connection.execute("SELECT count(*) FROM library_vector_parameters").fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
 def test_repeat_import_rejects_different_codes_or_parameters(tmp_path: Path) -> None:
     version, registry = _single_export(tmp_path)
     import_vectors(version, registry, "library", dry_run=False)
