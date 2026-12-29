@@ -23,9 +23,8 @@
 | 接口 | 用途 | 提供 | 使用 |
 |---|---|---|---|
 | `tm.turn_request.v9` | 把一轮对话交给讲解 | 讲解 | 后端 |
-| `tm.stream_event.v7` | 讲解边写边返回的事件 | 讲解 | 后端 |
-| `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
-| `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
+| `tm.stream_event.v8` | 讲解边写边返回的事件 | 讲解 | 后端 |
+| `tm.learning_event.v4` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
 | `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
 | `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
 | `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
@@ -310,7 +309,7 @@
 |---|---|
 | `course` | 这一轮的课程，`deeptutor.course.v1`，整块最多 4096 字节 |
 | `mastery_snapshot` | 学习情况，见[下面](#学习情况) |
-| `learning_ingest` | `{"schema": "tm.learning_event.v3"}`，表示后端收学习事件；没有就不发 |
+| `learning_ingest` | `{"schema": "tm.learning_event.v4"}`，表示后端收学习事件；没有就不发 |
 | `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
 
 **附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v2` 去读。
@@ -346,7 +345,7 @@
 
 ### 事件流
 
-`tm.stream_event.v7`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
+`tm.stream_event.v8`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
 
 | 事件 | 内容 |
 |---|---|
@@ -355,7 +354,6 @@
 | `sources` | 正文里 `[n]` 对应的出处，见[下面](#引用出处的事件) |
 | `turn_points` | 这一轮的要点，见[下面](#要点事件) |
 | `learning_event` | 这轮的学习情况，见[下面](#学习事件) |
-| `practice_request` | 请学务出一道练习 |
 | `handoff` | 这一轮归学务，见[下面](#转交学务) |
 | `error` | 出错，后面仍有 `done` |
 | `done` | 最后一行。没有它就是没收完 |
@@ -399,7 +397,7 @@
 
 ### 学习事件
 
-`tm.learning_event.v3`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
+`tm.learning_event.v4`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
 
 信封里的 `session_id`、`turn_id` 和 `course_id` 由学务核对，对不上就整批不收。每轮最多 64 个。单个事件不对就丢掉那个，多余的字段去掉，都计数。
 
@@ -423,10 +421,6 @@
 **不给浏览器。** 后端把 `turn_focus` 的事实也附在那条回答上，写摘要时用。里面有对学生表现的描述，读对话的接口都要去掉它。
 
 **看过答案。** `hint_given` 带 `answer_shown` 或 `chapter_answers_seen` 时，学务长期记下学生看过哪道题或哪一章的答案；这一轮后来失败、停止或重来，都不撤销，因为学生已经看到了。看过答案的那道题，以后再答不算独立作答；看过一章的答案不影响计分。带知识点的 `hint_given`，会让本对话里同一知识点后面的作答不算独立。
-
-### 练习请求
-
-`tm.practice_request.v1` 归学务所有。现在讲解不发。后端仍能处理：每轮最多一个，`done` 之后的不收，这一轮正常结束后才出题。
 
 ## 草案
 

@@ -1,8 +1,4 @@
-"""Plugin-owned validation models for academic outputs, independent of HTTP.
-
-The service re-exports these definitions when it publishes the ``practice_request`` and
-``learning_event`` schemas, so plugin callers validate data without importing the HTTP edge.
-"""
+"""Plugin-owned validation models for academic outputs, independent of HTTP."""
 
 from __future__ import annotations
 
@@ -12,18 +8,18 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Literal, Optional, Union, get_args
+from typing import Any, Dict, List, Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 from typing_extensions import Annotated
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-LEARNING_EVENT_SCHEMA = "tm.learning_event.v3"
+LEARNING_EVENT_SCHEMA = "tm.learning_event.v4"
 
 # Identity and timing belong to the HTTP edge, not to pipe-produced event data.
 PIPE_KEYS = ("event_type", "phase", "move", "move_subtype", "kp_id", "payload")
 PAYLOAD_KEYS_BY_TYPE = {
-    "move_executed": frozenset({"kind", "source", "difficulty"}),
+    "move_executed": frozenset({"kind", "source"}),
     "validator_result": frozenset({
         "validator", "outcome", "passed", "attempt_index", "failure_codes", "candidate_moves", "kind", "source",
         "reason", "signal_source", "final_move",
@@ -36,25 +32,6 @@ PAYLOAD_KEYS_BY_TYPE = {
     #: Only turn_focus carries per-point reports and navigation.
     "turn_focus": frozenset({"points", "navigation"}),
 }
-PRACTICE_ANSWER_KEYS = frozenset(
-    {"expected_answer", "answer", "answers", "accepted_answers", "explanation", "correct"}
-)
-
-
-def carries_practice_answer(value: Any) -> bool:
-    """Reject answer-bearing keys at any nesting depth on the practice channel."""
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            name = str(key).strip().lower()
-            if name in PRACTICE_ANSWER_KEYS or name.startswith("correct_"):
-                return True
-            if carries_practice_answer(item):
-                return True
-    elif isinstance(value, (list, tuple)):
-        return any(carries_practice_answer(item) for item in value)
-    return False
-
-
 def learning_event_wire(
     data: Any, *, session_id: str, turn_id: str, course_id: str, seq: int, created_at: float,
 ) -> Dict[str, Any]:
@@ -240,7 +217,6 @@ class LearningEventPayload(BaseModel):
 
     question_id: Optional[Ident] = None
     reason: Optional[Code] = None
-    difficulty: Optional[Code] = None
     source: Optional[Code] = None
     kind: Optional[Code] = None
     signal_source: Optional[Code] = None
@@ -309,7 +285,7 @@ TURN_FOCUS_SCHEMA_RULE = {
 
 class LearningEvent(BaseModel):
     """One ``learning_event`` stream line's ``data``, emitted only when the request declared
-    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v3"}``.
+    ``metadata.deeptutor.learning_ingest = {"schema": "tm.learning_event.v4"}``.
 
     Identity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A
     ``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.
@@ -368,7 +344,7 @@ class LearningEvent(BaseModel):
         },
     )
 
-    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v3(\.\d+)*$")] = Field(alias="schema")
+    schema_: Annotated[StrictStr, Field(pattern=r"^tm\.learning_event\.v4(\.\d+)*$")] = Field(alias="schema")
     session_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
     turn_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
     course_id: Annotated[StrictStr, Field(max_length=MAX_STRING_CHARS)]
@@ -453,42 +429,4 @@ class LearningEvent(BaseModel):
         if self.event_type == "turn_focus":
             wire["kp_id"] = self.kp_id
         return wire
-
-
-# ---- practice_request ----------------------------------------------------------------------------------
-
-
-class PracticeSourceRef(BaseModel):
-    """Where this turn's retrieval evidence came from; a location, never content."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    document_key: StrictStr = Field(min_length=1, max_length=300)
-    page: Union[StrictInt, Annotated[StrictStr, Field(max_length=64)], None] = None
-    chunk: Optional[StrictStr] = Field(default=None, max_length=300)
-
-
-class PracticeSourcePolicy(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    allow_exam_questions: StrictBool = False
-
-
-class PracticeRequestData(BaseModel):
-    """The ``data`` of one ``practice_request`` event (at most one per turn). It never carries an answer:
-    answer-bearing keys (expected_answer, answer, answers, accepted_answers, explanation, correct,
-    correct_*) are a protocol error; ``extra="forbid"`` keeps them out of this schema.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    knowledge_point: StrictStr = Field(min_length=1, max_length=200)
-    knowledge_point_id: StrictStr = Field(default="", max_length=200)
-    question_type: Literal["choice", "short", "group"]
-    difficulty: Literal["", "easy", "medium", "hard"] = ""
-    requirements: StrictStr = Field(min_length=1, max_length=4000)
-    source_refs: List[PracticeSourceRef] = Field(default_factory=list, max_length=8)
-    source_policy: PracticeSourcePolicy
-    practice_only: StrictBool = False
-
 

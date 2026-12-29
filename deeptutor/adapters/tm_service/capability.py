@@ -32,7 +32,6 @@ from .config import TmServiceSettings, accepts_handoff
 from .contracts import TmChatAttachment, TmStyleCard, TmTurnRequest, TmTurnUser
 from .drain import PostDoneDrain
 from .errors import TmServiceError, sanitize_text
-from .practice import PracticeCardPoser, PracticeRequest
 from .redaction import StreamingTokenRedactor
 from .retrieval_grant import RetrievalGrantSigner
 from .retrieval_purpose import KbPurposeResolver
@@ -335,7 +334,6 @@ class TmMasteryCapability(TurnCapability):
         emitted_content = False
         terminal_done = False
         upstream_error: tuple[str, str] | None = None
-        practice: PracticeRequest | None = None
         sources_seen = False
         points = tm_turn_points.TurnPoints()
         handoff = AcademicHandoff(enabled=settings.accept_handoff, token=settings.token)
@@ -361,7 +359,7 @@ class TmMasteryCapability(TurnCapability):
                     stage = data.get("stage")
                     if not isinstance(stage, str) or stage not in _STATUS_STAGES:
                         raise _protocol_error(
-                            "status event requires a valid tm.stream_event.v7 stage",
+                            "status event requires a valid tm.stream_event.v8 stage",
                             partial_response=emitted_content,
                         )
                     description = data.get("description")
@@ -430,17 +428,6 @@ class TmMasteryCapability(TurnCapability):
                     points.accept(data)
                     continue
 
-                if event_type == "practice_request":
-                    if practice is not None:
-                        raise _protocol_error(
-                            "tm-service sent more than one practice_request in a turn",
-                            partial_response=emitted_content,
-                        )
-                    # Posed only after a valid done, so a turn that later
-                    # breaks the protocol never leaves a registered question.
-                    practice = PracticeRequest.parse(data, partial_response=emitted_content)
-                    continue
-
                 if event_type == LearningIngestBuffer.EVENT_TYPE and ingest.declared:
                     # Buffered until the stream ends, then written once; never content.
                     ingest.accept(data)
@@ -506,9 +493,7 @@ class TmMasteryCapability(TurnCapability):
                         ingest.delivery_ref = {"turn_id": request_turn_id,
                                                "content_delivered_at": ingest.delivered_at}
                     terminal_done = True
-                    drain = PostDoneDrain(
-                        rejected_types=frozenset({"practice_request", HANDOFF_EVENT_TYPE})
-                    )
+                    drain = PostDoneDrain(rejected_types=frozenset({HANDOFF_EVENT_TYPE}))
                     # Late learning events are counted, never ingested.
                     post_done_events = await drain.drain(ingest.late_counter(events))
                     if post_done_events:
@@ -520,11 +505,6 @@ class TmMasteryCapability(TurnCapability):
                         HANDOFF_EVENT_TYPE in drain.rejected_seen
                     ):
                         raise handoff.broken("done must be the last line of a turn with a handoff")
-                    if drain.rejected:
-                        raise _protocol_error(
-                            "tm-service sent a practice_request after done",
-                            partial_response=emitted_content,
-                        )
                     break
 
                 raise _protocol_error(
@@ -558,19 +538,6 @@ class TmMasteryCapability(TurnCapability):
                     retryable=True,
                     partial_response=False,
                 )
-            if practice is not None:
-                await PracticeCardPoser(
-                    stream=stream,
-                    # The turn language lives on the context, not in its metadata.
-                    metadata={**metadata, "language": context.language or metadata.get("language", "")},
-                    session_id=payload["session_id"],
-                    turn_id=request_turn_id,
-                    # Practice is posed from the question sources of exactly the
-                    # knowledge bases this turn was granted.
-                    knowledge_bases=tuple(context.knowledge_bases or ()),
-                ).pose(practice)
-            # The turn is done only once the practice card has been dealt with; a cancellation
-            # during pose() therefore still ends the turn as cancelled, with nothing ingested.
             outcome = "done"
             # Also for a turn that is passed on: it may replace an explanation, whose records then go.
             await ingest.flush(outcome)

@@ -21,7 +21,6 @@ from tm.infra.prompt_registry import PromptRegistry
 from tm.services import (
     discipline,
     notation,
-    practice,
 )
 
 PLUGIN = pathlib.Path(teaching_pipe.__file__).resolve().parent
@@ -85,7 +84,7 @@ def test_the_discipline_registry_resolves_the_custom_runtime_dir(custom_runtime:
 def test_every_prompt_asset_is_read_from_the_custom_runtime(custom_runtime: pathlib.Path) -> None:
     root = custom_runtime / "prompts"
     names = sorted(PromptLayout.logical_names(root))
-    assert len(names) == 60
+    assert len(names) == 56
     registry = PromptRegistry(custom_runtime)
     for name in names:
         text = registry.get(name)
@@ -99,8 +98,6 @@ def test_each_service_output_carries_the_custom_runtime_marker(custom_runtime: p
     runtime = str(custom_runtime)
 
     outputs = {
-        "practice/requirements": practice.PracticeCardPlanner._requirements(
-            "practice", "特征值", "choice", runtime_dir=runtime),
         "notation/table": notation.NotationConvention(runtime).prompt("math"),
     }
 
@@ -115,19 +112,3 @@ def test_registry_uses_tm_runtime_dir_when_no_explicit_dir(
     registry = PromptRegistry()
     assert pathlib.Path(registry.prompts_dir) == custom_runtime / "prompts"
     assert MARKER in registry.get("notation/recap_header")
-
-
-def test_practice_writer_note_prefers_the_custom_runtime(custom_runtime: pathlib.Path) -> None:
-    contract: dict[str, Any] = {}
-    assert practice.PracticeCardPlanner.forbid_inline_questions(
-        "practice", contract, runtime_dir=str(custom_runtime))
-    assert MARKER in contract["practice_card_note"]
-
-
-def test_practice_writer_note_falls_back_when_the_runtime_has_no_prompts(
-    tmp_path: pathlib.Path,
-) -> None:
-    contract: dict[str, Any] = {}
-    assert practice.PracticeCardPlanner.forbid_inline_questions(
-        "practice", contract, runtime_dir=str(tmp_path))
-    assert contract["practice_card_note"] == practice.PracticeCardPlanner.WRITER_NOTE

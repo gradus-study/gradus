@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import inspect
 import json
 import pathlib
 import re
@@ -24,7 +23,6 @@ from tm.services import (
     discipline,
     notation,
     notation_first_use,
-    practice,
 )
 
 
@@ -58,21 +56,6 @@ def _prompt_text(name: str, fallback: str = "") -> str:
         return (_runtime_dir() / "prompts" / (name + ".md")).read_text(encoding="utf-8")
     except OSError:
         return fallback
-
-
-def _call_with_runtime(fn: Any, *args: Any, runtime_dir: Any = None, **kwargs: Any) -> Any:
-    """Call ``fn`` with ``runtime_dir`` only when the tree's signature accepts it.
-
-    The refactor added keyword-only ``runtime_dir`` parameters; the baseline predates them.
-    Passing the keyword unconditionally would make the generator unusable on ``origin/dev``.
-    """
-    try:
-        parameters = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        parameters = {}
-    if "runtime_dir" in parameters:
-        kwargs["runtime_dir"] = str(runtime_dir if runtime_dir is not None else _runtime_dir())
-    return fn(*args, **kwargs)
 
 
 def _dump(value: Any) -> str:
@@ -143,14 +126,6 @@ def collect() -> Dict[str, str]:
     body = "令 $\\lambda$ 为特征值，并取特征向量 $v$。"
     cases["notation/sections"] = notation_first_use.NotationPromptSections.sections(
         notation_rows, body, runtime_dir=str(_runtime_dir()))
-
-    # ── practice ──────────────────────────────────────────────────────────────
-    note_contract: Dict[str, Any] = {}
-    _call_with_runtime(practice.PracticeCardPlanner.forbid_inline_questions,
-                       "practice", note_contract)
-    cases["practice/writer_note"] = note_contract["practice_card_note"]
-    cases["practice/requirements_choice"] = practice.PracticeCardPlanner._requirements(
-        "practice", "特征值", "choice")
 
     # ── discipline ────────────────────────────────────────────────────────────
     discipline_prompts = _discipline_questions()

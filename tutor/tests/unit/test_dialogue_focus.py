@@ -13,7 +13,7 @@ from test_dialogue_planner import GOOD, PROMPTS, FakeGateway, chat_call, plan, r
 
 from tm.services import dialogue_planner as dp
 from tm.services.dialogue_focus import FIELD, CoursePoints, FocusRejected
-from tm.services.practice import MasterySnapshotView
+from tm.services.snapshot_view import MasterySnapshotView
 
 LEFT = {"zh": "请求进入下一个知识点。", "en": "Asked to move on to the next point."}
 

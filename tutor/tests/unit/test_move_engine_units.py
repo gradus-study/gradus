@@ -6,7 +6,7 @@ from service.tm_service.learning import LearningEventRelay
 
 def _relay() -> LearningEventRelay:
     turn = SimpleNamespace(session_id="s", turn_id="t",
-                           metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v3"}}})
+                           metadata={"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v4"}}})
     return LearningEventRelay(turn)
 
 

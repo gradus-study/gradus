@@ -528,7 +528,7 @@ allow_indirect_imports = true
 source_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
     "deeptutor.services.persona",
 ]
@@ -558,9 +558,6 @@ ignore_imports = [
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_grant",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_purpose",
     "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_settings",
-    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.book_exercise",
-    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.exercise_index",
-    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.lesson_evidence",
     "deeptutor.learning.learning_data -> deeptutor.learning.book_exercise",
     "deeptutor.learning.semantic_assessment -> deeptutor.learning.lesson_evidence",
     "deeptutor.learning.service -> deeptutor.learning.lesson_evidence",
@@ -584,7 +581,7 @@ source_modules = [
 forbidden_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
     "deeptutor.services.persona",
 ]
@@ -688,7 +685,7 @@ session_modules = ["deeptutor.services.session"]
 academic_modules = [
     "deeptutor.learning", "deeptutor.capabilities.mastery",
     "deeptutor.capabilities.academic",
-    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.snapshot",
     "deeptutor.adapters.tm_service.capability",
     "deeptutor.api.routers.courses", "deeptutor.api.routers.mastery_path",
     "deeptutor.api.routers.course_map", "deeptutor.api.routers.dashboard",

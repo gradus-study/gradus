@@ -48,7 +48,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 
     harness = svc.TmServiceTests()
     declared = harness._bound_course_block()
-    declared["learning_ingest"] = {"schema": "tm.learning_event.v3"}
+    declared["learning_ingest"] = {"schema": "tm.learning_event.v4"}
     request = harness._request(deeptutor=declared)
     relay = LearningEventRelay(TurnRequest.model_validate(request))
     focus = {"type": "learning_event", "data": {
@@ -77,7 +77,7 @@ def test_relay_preserves_last_focus_and_rejects_duplicates_immediate_and_old_ing
 def test_candidate_adapter_freezes_the_v3_points_with_their_objectives():
     import snapshot_v3 as V3
 
-    from tm.services.practice import MasterySnapshotView
+    from tm.services.snapshot_view import MasterySnapshotView
 
     candidates = focus_candidates(MasterySnapshotView(V3.example("mid_course")))
     assert candidates == {
@@ -98,7 +98,7 @@ def test_qa_before_teach_selector_mixed_coverage_and_envelope_validator():
     assert [(p["relation"], p["coverage"]) for p in event["payload"]["points"]] == [
         ("qa", "complete"), ("teach", "partial")]
     assert event["kp_id"] == "kp-mean"
-    envelope = dict(schema="tm.learning_event.v3", session_id="s", turn_id="t", course_id="", seq=1, **event)
+    envelope = dict(schema="tm.learning_event.v4", session_id="s", turn_id="t", course_id="", seq=1, **event)
     LearningEvent.model_validate(envelope)
     with pytest.raises(ValueError):
         LearningEvent.model_validate({**envelope, "kp_id": "kp-chain"})

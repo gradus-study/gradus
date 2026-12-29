@@ -10,7 +10,7 @@ from collections.abc import Mapping
 import logging
 from typing import Any
 
-from .practice import MasterySnapshotView
+from .snapshot_view import MasterySnapshotView
 from .turn_focus_reporting import focus_candidates
 
 log = logging.getLogger("teaching_manifold")

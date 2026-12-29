@@ -219,22 +219,6 @@
     "sha256": "0f785cb00710ae4bf1b54944dc62043d6e7f8579851c49443dc328126253a333",
     "version": 2
   },
-  "practice/aim_recommend": {
-    "sha256": "bc50b2926858f0d5d552b9754641c300bed07e7578451db720a51bcbb7868f84",
-    "version": 1
-  },
-  "practice/kind_choice": {
-    "sha256": "adc48f557c7c016eb6b4a98c74000ef3f32e52b761c5685013f4e2f775fe2dcc",
-    "version": 1
-  },
-  "practice/requirements": {
-    "sha256": "5fb9a64269f70e0770e8816682125037b9091d1fc982e1ba32e4a186b444569f",
-    "version": 1
-  },
-  "practice/writer_note": {
-    "sha256": "292aa3af267458b6c7d8a13fbc69d0bfcba888c4b3ea08957dcee1d291574594",
-    "version": 2
-  },
   "student_information": {
     "sha256": "7d978bec6b50450058de24348d9c73d5c0ab62c285c1269f654d751bb7c8048f",
     "version": 3

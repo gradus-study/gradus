@@ -228,7 +228,7 @@ async def test_ok_turn_assembles_full_history_and_maps_events(monkeypatch, stub)
         "workspace_id": "",
         "superseded_turn_id": "",
         # The in-stream learning_event declaration.
-        "learning_ingest": {"schema": "tm.learning_event.v3"},
+        "learning_ingest": {"schema": "tm.learning_event.v4"},
         "citation_sources": True,
         # The path has no outline here, so the v3 unavailable envelope is sent, not omitted.
         "mastery_snapshot": {
@@ -375,6 +375,7 @@ async def test_status_done_is_only_progress_metadata(monkeypatch, stub):
         ("malformed", "tm_service_protocol", False, False),
         ("truncated", "tm_service_protocol", False, True),
         ("unknown_type", "tm_service_protocol", False, False),
+        ("practice_request", "tm_service_protocol", False, False),
         ("id_mismatch", "tm_service_protocol", False, True),
         ("error_then_extra", "tm_service_protocol", False, True),
         ("empty", "tm_service_empty_response", True, False),

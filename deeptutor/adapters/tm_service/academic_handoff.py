@@ -1,5 +1,5 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Receive a turn that teaching passes on to academic affairs (tm.stream_event.v7)."""
+"""Receive a turn that teaching passes on to academic affairs (tm.stream_event.v8)."""
 
 from __future__ import annotations
 

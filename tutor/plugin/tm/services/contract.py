@@ -33,7 +33,7 @@ class ContractBuilder:
         ``contract["topic_source"]`` is ``"snapshot_current"``. Any other text is the learner's own topic and wins.
         ``node_mode`` is never set (the blueprint keeps its standard mode). Returns ``"no_ready_snapshot"`` without
         a ready snapshot, else ``None``. ``focus_point`` is accepted for the caller's wiring and not read."""
-        from .practice import MasterySnapshotView
+        from .snapshot_view import MasterySnapshotView
 
         del focus_point
         view = MasterySnapshotView.from_metadata(metadata)

@@ -42,7 +42,7 @@ class _Owner:
 
     def __init__(self) -> None:
         self._host = SimpleNamespace()
-        self.valves = SimpleNamespace(enable_practice_cards=True)
+        self.valves = SimpleNamespace()
         self.logs = []
         self.kev_calls = 0
 

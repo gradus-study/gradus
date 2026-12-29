@@ -1,5 +1,5 @@
 {
-  "$comment": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+  "$comment": "Embeds tm.learning_event.v4 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
   "$defs": {
     "ContentData": {
       "additionalProperties": true,
@@ -206,7 +206,7 @@
           }
         }
       ],
-      "description": "One ``learning_event`` stream line's ``data``, emitted only when the request declared\n``metadata.deeptutor.learning_ingest = {\"schema\": \"tm.learning_event.v3\"}``.\n\nIdentity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A\n``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.\n\n``turn_focus`` reports facts about zero to four knowledge points in ``payload.points`` and one\n``payload.navigation`` per turn. Each point has a candidate ``kp_id``, relation teach | qa,\ncoverage partial | complete against its learning objective through this turn, and two one-sentence\nplain summaries in the learner's language (learner_said 1-120 characters, taught 1-200 characters;\nno Markdown or newlines). Candidate ids come from this turn's snapshot, including the current\ncursor id when the snapshot was truncated. Point ids must be unique. Envelope ``kp_id`` equals\nthe first teach item's id, else the first item's id, else explicit null. Empty points means\noff-syllabus: kp_id null and navigation none. Nonempty points take one of the moving\nnavigations continue | next | return | new_topic. The per-item limits keep four plain-text items under the\n8192-byte UTF-8 JSON payload limit, which applies as well.\n\nAt most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered\nlearning_event before ``done``. Failed, cancelled, command turns and turns without a navigation\njudgment emit none. How the academic side records these facts and moves its cursor is its own\ndecision, not this contract's. Snapshot membership, unique point ids and envelope-id selection\nrequire semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.\n\nAbsent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,\nwhile a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:\nit is required and its explicit null is the off-syllabus fact, not a dropped field.",
+      "description": "One ``learning_event`` stream line's ``data``, emitted only when the request declared\n``metadata.deeptutor.learning_ingest = {\"schema\": \"tm.learning_event.v4\"}``.\n\nIdentity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A\n``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.\n\n``turn_focus`` reports facts about zero to four knowledge points in ``payload.points`` and one\n``payload.navigation`` per turn. Each point has a candidate ``kp_id``, relation teach | qa,\ncoverage partial | complete against its learning objective through this turn, and two one-sentence\nplain summaries in the learner's language (learner_said 1-120 characters, taught 1-200 characters;\nno Markdown or newlines). Candidate ids come from this turn's snapshot, including the current\ncursor id when the snapshot was truncated. Point ids must be unique. Envelope ``kp_id`` equals\nthe first teach item's id, else the first item's id, else explicit null. Empty points means\noff-syllabus: kp_id null and navigation none. Nonempty points take one of the moving\nnavigations continue | next | return | new_topic. The per-item limits keep four plain-text items under the\n8192-byte UTF-8 JSON payload limit, which applies as well.\n\nAt most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered\nlearning_event before ``done``. Failed, cancelled, command turns and turns without a navigation\njudgment emit none. How the academic side records these facts and moves its cursor is its own\ndecision, not this contract's. Snapshot membership, unique point ids and envelope-id selection\nrequire semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.\n\nAbsent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,\nwhile a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:\nit is required and its explicit null is the off-syllabus fact, not a dropped field.",
       "properties": {
         "course_id": {
           "maxLength": 2000,
@@ -321,7 +321,7 @@
           "title": "Phase"
         },
         "schema": {
-          "pattern": "^tm\\.learning_event\\.v3(\\.\\d+)*$",
+          "pattern": "^tm\\.learning_event\\.v4(\\.\\d+)*$",
           "title": "Schema",
           "type": "string"
         },
@@ -519,20 +519,6 @@
           ],
           "default": null,
           "title": "Chapter Key"
-        },
-        "difficulty": {
-          "anyOf": [
-            {
-              "maxLength": 64,
-              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Difficulty"
         },
         "document_key": {
           "anyOf": [
@@ -975,132 +961,6 @@
       "title": "PointNote",
       "type": "object"
     },
-    "PracticeRequestData": {
-      "additionalProperties": false,
-      "description": "The ``data`` of one ``practice_request`` event (at most one per turn). It never carries an answer:\nanswer-bearing keys (expected_answer, answer, answers, accepted_answers, explanation, correct,\ncorrect_*) are a protocol error; ``extra=\"forbid\"`` keeps them out of this schema.",
-      "properties": {
-        "difficulty": {
-          "default": "",
-          "enum": [
-            "",
-            "easy",
-            "medium",
-            "hard"
-          ],
-          "title": "Difficulty",
-          "type": "string"
-        },
-        "knowledge_point": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Knowledge Point",
-          "type": "string"
-        },
-        "knowledge_point_id": {
-          "default": "",
-          "maxLength": 200,
-          "title": "Knowledge Point Id",
-          "type": "string"
-        },
-        "practice_only": {
-          "default": false,
-          "title": "Practice Only",
-          "type": "boolean"
-        },
-        "question_type": {
-          "enum": [
-            "choice",
-            "short",
-            "group"
-          ],
-          "title": "Question Type",
-          "type": "string"
-        },
-        "requirements": {
-          "maxLength": 4000,
-          "minLength": 1,
-          "title": "Requirements",
-          "type": "string"
-        },
-        "source_policy": {
-          "$ref": "#/$defs/PracticeSourcePolicy"
-        },
-        "source_refs": {
-          "items": {
-            "$ref": "#/$defs/PracticeSourceRef"
-          },
-          "maxItems": 8,
-          "title": "Source Refs",
-          "type": "array"
-        }
-      },
-      "required": [
-        "knowledge_point",
-        "question_type",
-        "requirements",
-        "source_policy"
-      ],
-      "title": "PracticeRequestData",
-      "type": "object"
-    },
-    "PracticeSourcePolicy": {
-      "additionalProperties": false,
-      "properties": {
-        "allow_exam_questions": {
-          "default": false,
-          "title": "Allow Exam Questions",
-          "type": "boolean"
-        }
-      },
-      "title": "PracticeSourcePolicy",
-      "type": "object"
-    },
-    "PracticeSourceRef": {
-      "additionalProperties": false,
-      "description": "Where this turn's retrieval evidence came from; a location, never content.",
-      "properties": {
-        "chunk": {
-          "anyOf": [
-            {
-              "maxLength": 300,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Chunk"
-        },
-        "document_key": {
-          "maxLength": 300,
-          "minLength": 1,
-          "title": "Document Key",
-          "type": "string"
-        },
-        "page": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "maxLength": 64,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Page"
-        }
-      },
-      "required": [
-        "document_key"
-      ],
-      "title": "PracticeSourceRef",
-      "type": "object"
-    },
     "SourceRow": {
       "additionalProperties": false,
       "description": "One citation of the answer: ``n`` is the ``[n]`` in the text and in its 参考与引用 list.\n\n``rag`` rows name the book (``kb_name`` + ``document_key``) and the 1-based ``page`` the reader opens; a row\nmissing one of them still claims its number but cannot open the reader. ``web`` rows carry the ``url``.\nNo passage text is sent.",
@@ -1347,25 +1207,6 @@
           "if": {
             "properties": {
               "type": {
-                "const": "practice_request"
-              }
-            },
-            "required": [
-              "type"
-            ]
-          },
-          "then": {
-            "properties": {
-              "data": {
-                "$ref": "#/$defs/PracticeRequestData"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
                 "const": "learning_event"
               }
             },
@@ -1452,7 +1293,6 @@
             "content",
             "error",
             "done",
-            "practice_request",
             "learning_event",
             "sources",
             "turn_points",
@@ -1699,7 +1539,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.stream_event.v7",
+  "$id": "urn:gradus:contract:tm.stream_event.v8",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Stream event envelope",
   "x-roles": {
