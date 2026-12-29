@@ -229,3 +229,347 @@ def test_fulltext_connection_and_empty_boundaries(tmp_path):
         == []
     )
     assert fulltext._snippet("no match", ["absent"]) == "no match"
+
+
+def test_stopword_filtering_skips_function_words_and_preserves_top_k_relevance(tmp_path):
+    """Stopwords are dropped from OR queries unless none remain; disabling hits distractors."""
+    path = tmp_path / "stopwords.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY, document_key TEXT NOT NULL, source_digest TEXT NOT NULL,
+            file_name TEXT NOT NULL, page_index INTEGER, page INTEGER, page_label TEXT,
+            section TEXT, locator_kind TEXT NOT NULL, content TEXT NOT NULL,
+            search_view TEXT NOT NULL, block_ids TEXT NOT NULL DEFAULT '[]', page_source TEXT,
+            alignment_score REAL, alignment_method TEXT, reference_text NOT NULL DEFAULT ''
+        );
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+            search_text, document_key UNINDEXED, tokenize='unicode61'
+        );
+        """
+    )
+    corpus = [
+        (1, "the derivative of a continuous function defines the slope"),
+        (2, "eigenvalue and eigenvector of a square matrix"),
+        (3, "conservation of momentum in an elastic collision"),
+    ]
+    # Add stopword-only distractor passages that match unfiltered OR queries.
+    for idx in range(4, 24):
+        corpus.append((idx, "what is the of a in to and for that with on as by"))
+    for row_id, text in corpus:
+        connection.execute(
+            """INSERT INTO chunks(
+                   id, document_key, source_digest, file_name, page_index,
+                   locator_kind, content, search_view
+               ) VALUES (?, 'doc', 'digest', 'doc.pdf', ?, 'section', ?, ?)""",
+            (row_id, row_id, text, text),
+        )
+        connection.execute(
+            "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, 'doc')",
+            (row_id, " ".join(tokenize(text))),
+        )
+    connection.execute("PRAGMA user_version=9")
+    connection.commit()
+    connection.close()
+
+    class RecordingConnection(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.match_expressions: list[str] = []
+
+        def execute(self, sql, parameters=()):
+            if "MATCH ?" in sql and parameters:
+                self.match_expressions.append(parameters[0])
+            return super().execute(sql, parameters)
+
+    labeled = [
+        ("what is the derivative of a function", 1),
+        ("how do you find the eigenvalue of a matrix", 2),
+        ("what is the conservation of momentum in a collision", 3),
+    ]
+    recorder = sqlite3.connect(path, factory=RecordingConnection)
+    try:
+        for question, expected_id in labeled:
+            filtered_hits = fulltext.search_connection(recorder, question, top_k=10)
+            assert [row["chunk_id"] for row in filtered_hits] == [expected_id]
+            expr = recorder.match_expressions[-1]
+            for stopword in ('"what"', '"is"', '"the"', '"of"', '"a"', '"in"'):
+                assert stopword not in expr
+
+            # Break-it check: without stopword filtering, the OR query matches all
+            # stopword-only distractor passages as well.
+            unfiltered_hits = fulltext.search_connection(
+                recorder, question, top_k=10, strip_stopwords=False
+            )
+            assert len(unfiltered_hits) == 10
+            assert unfiltered_hits[0]["chunk_id"] == expected_id
+            assert '"the"' in recorder.match_expressions[-1]
+
+        # All-stopword queries fall back to original tokens instead of returning empty.
+        fallback_hits = fulltext.search_connection(recorder, "what is the", top_k=5)
+        assert len(fallback_hits) == 5
+        assert '"what"' in recorder.match_expressions[-1]
+    finally:
+        recorder.close()
+
+
+def test_academic_identifiers_preserved_in_ranking_and_snippets(tmp_path):
+    """Uppercase academic identifiers (vitamin A, matrix I, NOT gate) survive stopword filtering."""
+    path = tmp_path / "identifiers.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY, document_key TEXT NOT NULL, source_digest TEXT NOT NULL,
+            file_name TEXT NOT NULL, page_index INTEGER, page INTEGER, page_label TEXT,
+            section TEXT, locator_kind TEXT NOT NULL, content TEXT NOT NULL,
+            search_view TEXT NOT NULL, block_ids TEXT NOT NULL DEFAULT '[]', page_source TEXT,
+            alignment_score REAL, alignment_method TEXT, reference_text NOT NULL DEFAULT ''
+        );
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+            search_text, document_key UNINDEXED, tokenize='unicode61'
+        );
+        """
+    )
+    rows = [
+        (1, "vitamin A deficiency impairs vision"),
+        (2, "vitamin B complex supports metabolism"),
+        (3, "matrix I is the identity matrix in linear algebra"),
+        (4, "matrix J is an all-ones matrix in linear algebra"),
+        (5, "NOT gate inverts the binary input signal"),
+        (6, "XOR gate outputs true when inputs differ"),
+        (7, "维生素 A 缺乏会影响视力"),
+        (8, "维生素 B 参与新陈代谢"),
+        (9, "矩阵 I 是线性代数中的单位矩阵"),
+        (10, "矩阵 J 是全一矩阵"),
+        (11, "逻辑 NOT 门 把输入信号取反"),
+        (12, "逻辑 XOR 门 在输入不同时输出真"),
+    ]
+    for row_id, text in rows:
+        connection.execute(
+            """INSERT INTO chunks(
+                   id, document_key, source_digest, file_name, page_index,
+                   locator_kind, content, search_view
+               ) VALUES (?, 'doc', 'digest', 'doc.pdf', ?, 'section', ?, ?)""",
+            (row_id, row_id, text, text),
+        )
+        connection.execute(
+            "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, 'doc')",
+            (row_id, " ".join(tokenize(text))),
+        )
+    connection.execute("PRAGMA user_version=9")
+    connection.commit()
+    connection.close()
+
+    for query, expected_id, competing_id, identifier in [
+        ("vitamin A", 1, 2, "vitamin A"),
+        ("matrix I", 3, 4, "matrix I"),
+        ("NOT gate", 5, 6, "NOT gate"),
+        ("维生素 A", 7, 8, "维生素 A"),
+        ("矩阵 I", 9, 10, "矩阵 I"),
+        ("NOT 门", 11, 12, "NOT 门"),
+    ]:
+        hits = fulltext.search_database(path, query, top_k=5)
+        assert hits[0]["chunk_id"] == expected_id
+        assert hits[0]["score"] > next(h["score"] for h in hits if h["chunk_id"] == competing_id)
+        assert identifier in hits[0]["snippet"]
+
+
+def _build_large_fixture(path: Path, count: int = 1050) -> None:
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE chunks (
+            id INTEGER PRIMARY KEY, document_key TEXT NOT NULL, source_digest TEXT NOT NULL,
+            file_name TEXT NOT NULL, page_index INTEGER, page INTEGER, page_label TEXT,
+            section TEXT, locator_kind TEXT NOT NULL, content TEXT NOT NULL,
+            search_view TEXT NOT NULL, block_ids TEXT NOT NULL DEFAULT '[]', page_source TEXT,
+            alignment_score REAL, alignment_method TEXT, reference_text NOT NULL DEFAULT ''
+        );
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+            search_text, document_key UNINDEXED, tokenize='unicode61'
+        );
+        """
+    )
+    rows = []
+    for idx in range(1, count + 1):
+        if idx == 1:
+            doc, text = "doc-target", "matrix introduction chapter overview"
+        elif idx == 2:
+            doc, text = "doc-other", "eigenvalue spectrum decomposition theorem"
+        elif idx == 3:
+            doc, text = "doc-both", "matrix eigenvalue computation method"
+        elif idx <= 400:
+            doc, text = "doc-bulk-a", "alpha beta matrix gamma delta"
+        elif idx <= 700:
+            doc, text = "doc-bulk-b", "alpha beta gamma delta theta"
+        else:
+            doc, text = "doc-bulk-c", "alpha beta epsilon zeta theta"
+        rows.append((idx, doc, doc, idx, text, text))
+    connection.executemany(
+        """INSERT INTO chunks(
+               id, document_key, source_digest, file_name, page_index,
+               locator_kind, content, search_view
+           ) VALUES (?, ?, 'digest', ?, ?, 'section', ?, ?)""",
+        rows,
+    )
+    connection.executemany(
+        "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+        [(row_id, " ".join(tokenize(text)), doc) for row_id, doc, _, _, text, _ in rows],
+    )
+    connection.execute("PRAGMA user_version=9")
+    connection.commit()
+    connection.close()
+
+
+def test_large_corpus_and_first_df_prune_and_scoped_retry(tmp_path, monkeypatch):
+    """Exercise AND-first, constant DF pruning, all-high-DF fallback, and scoped retry."""
+    path = tmp_path / "large.sqlite3"
+    _build_large_fixture(path, count=1050)
+    monkeypatch.setattr(fulltext, "OR_FALLBACK_MAX_DF", 10)
+
+    # AND-first hits the passage containing both terms before OR fallback.
+    and_hits = fulltext.search_database(path, "matrix eigenvalue", top_k=1)
+    assert [row["chunk_id"] for row in and_hits] == [3]
+
+    # When AND yields fewer than top_k, OR keeps low-DF 'eigenvalue' (df=2) first, then fills
+    # remaining slots from the bounded common-term pool.
+    pruned_hits = fulltext.search_database(path, "matrix eigenvalue", top_k=3)
+    assert [row["chunk_id"] for row in pruned_hits][:2] == [3, 2]
+    assert len(pruned_hits) == 3
+
+    filled_hits = fulltext.search_database(path, "matrix eigenvalue", top_k=5)
+    assert [row["chunk_id"] for row in filled_hits][:2] == [3, 2]
+    assert len(filled_hits) == 5
+
+    # Heavily downweighted docs must not receive preferential recovery over unweighted hits.
+    downweighted_hits = fulltext.search_database(
+        path, "matrix eigenvalue", top_k=3, doc_weights={"doc-bulk-a": 0.01}
+    )
+    assert [row["chunk_id"] for row in downweighted_hits] == [3, 2, 1]
+
+    # Zero-valued page bounds must be recognized as an active scope.
+    assert fulltext._has_active_scope({"page_index_start": 0, "page_index_end": 0})
+    assert not fulltext._has_active_scope({"page_index_start": None, "page_index_end": None})
+
+    # Mixed-DF pruning with doc_weights still scores boosted docs against pruned high-DF terms.
+    mixed_weighted_hits = fulltext.search_database(
+        path, "matrix eigenvalue", top_k=3, doc_weights={"doc-target": 5.0}
+    )
+    assert 1 in [row["chunk_id"] for row in mixed_weighted_hits]
+    assert next(r for r in mixed_weighted_hits if r["chunk_id"] == 1)["doc_weight"] == 5.0
+
+    # Same weighted merge holds even when an active scope/exclusion filter fills top_k.
+    scoped_weighted_hits = fulltext.search_database(
+        path,
+        "matrix eigenvalue",
+        top_k=1,
+        excluded_chunk_ids={3},
+        doc_weights={"doc-target": 20.0},
+    )
+    assert [row["chunk_id"] for row in scoped_weighted_hits] == [1]
+    assert scoped_weighted_hits[0]["doc_weight"] == 20.0
+
+    # With an active document scope containing only high-DF 'matrix', scope-aware retry recovers it.
+    scoped_hits = fulltext.search_database(
+        path, "matrix eigenvalue", top_k=3, document_keys=["doc-target"]
+    )
+    assert [row["chunk_id"] for row in scoped_hits] == [1]
+
+    # When ALL query terms exceed OR_FALLBACK_MAX_DF, use bounded pair-AND then bounded OR cap.
+    monkeypatch.setattr(fulltext, "OR_FALLBACK_CANDIDATE_CAP", 50)
+    pair_hits = fulltext.search_database(path, "alpha beta", top_k=5)
+    assert len(pair_hits) == 5
+    disjoint_hits = fulltext.search_database(path, "gamma epsilon", top_k=5)
+    assert len(disjoint_hits) == 5
+
+    # Weighted disjoint all-high-DF queries stay bounded and retain boosted high-rowid docs.
+    weighted_hits = fulltext.search_database(
+        path, "gamma epsilon", top_k=5, doc_weights={"doc-bulk-c": 5.0}
+    )
+    assert len(weighted_hits) == 5
+    assert all(row["document_key"] == "doc-bulk-c" for row in weighted_hits)
+    assert all(row["doc_weight"] == 5.0 for row in weighted_hits)
+
+    # A lower-rowid, lower-weight doc must not exhaust the budget for a higher-weight doc.
+    multi_weighted_hits = fulltext.search_database(
+        path, "gamma epsilon", top_k=5, doc_weights={"doc-bulk-a": 1.1, "doc-bulk-c": 5.0}
+    )
+    assert len(multi_weighted_hits) == 5
+    assert all(row["document_key"] == "doc-bulk-c" for row in multi_weighted_hits)
+    assert all(row["doc_weight"] == 5.0 for row in multi_weighted_hits)
+
+    # Heavily downweighted docs must not crowd out unweighted docs in bounded OR fallback.
+    downweighted_bounded = fulltext.search_database(
+        path, "gamma epsilon", top_k=5, doc_weights={"doc-bulk-a": 0.01}
+    )
+    assert len(downweighted_bounded) == 5
+    assert all(row["document_key"] in {"doc-bulk-b", "doc-bulk-c"} for row in downweighted_bounded)
+
+    # Near-neutral downweighting must not act as a hard exclusion against rarer matches.
+    monkeypatch.setattr(fulltext, "OR_FALLBACK_CANDIDATE_CAP", 1000)
+    near_neutral_hits = fulltext.search_database(
+        path, "gamma epsilon", top_k=5, doc_weights={"doc-bulk-c": 0.99}
+    )
+    assert len(near_neutral_hits) == 5
+    assert all(row["document_key"] == "doc-bulk-c" for row in near_neutral_hits)
+    monkeypatch.setattr(fulltext, "OR_FALLBACK_CANDIDATE_CAP", 50)
+
+    # Same per-document budget applies on the mixed-DF weighted merge path.
+    mixed_multi_hits = fulltext.search_database(
+        path,
+        "gamma epsilon eigenvalue",
+        top_k=5,
+        doc_weights={"doc-bulk-a": 1.1, "doc-bulk-c": 5.0},
+    )
+    assert any(
+        row["document_key"] == "doc-bulk-c" and row["doc_weight"] == 5.0 for row in mixed_multi_hits
+    )
+
+    # Adjacent-pair recovery fills top_k without reaching the OR fallback.
+    seen_expressions: list[str] = []
+    real_bounded = fulltext._bounded_or_candidates
+
+    def spy_bounded(connection, expression, **kwargs):
+        seen_expressions.append(expression)
+        return real_bounded(connection, expression, **kwargs)
+
+    monkeypatch.setattr(fulltext, "_bounded_or_candidates", spy_bounded)
+    # Full AND of alpha+gamma+epsilon is empty, but adjacent pair alpha+gamma matches doc-bulk-a.
+    recovery_hits = fulltext.search_database(path, "alpha gamma epsilon", top_k=5)
+    assert len(recovery_hits) == 5
+    assert seen_expressions == ['"alpha" AND "gamma"']
+
+
+def test_sparse_ids_do_not_trigger_large_corpus_path(tmp_path):
+    """Live row count (not max(id)) controls the large-corpus threshold."""
+    path = tmp_path / "sparse.sqlite3"
+    database(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """INSERT INTO chunks(
+                   id, document_key, source_digest, file_name, page_index,
+                   locator_kind, content, search_view
+               ) VALUES (5000, 'sparse', 'digest', 'sparse.pdf', 1, 'section', 'alpha beta', 'alpha beta')"""
+        )
+        connection.execute(
+            "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (5000, 'alpha beta', 'sparse')"
+        )
+        connection.commit()
+
+    statements: list[str] = []
+
+    class RecordingConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            statements.append(sql)
+            return super().execute(sql, parameters)
+
+    conn = sqlite3.connect(path, factory=RecordingConnection)
+    try:
+        hits = fulltext.search_connection(conn, "alpha 2.41", top_k=5)
+    finally:
+        conn.close()
+    assert hits
+    match_calls = [sql for sql in statements if "MATCH ?" in sql]
+    assert len(match_calls) == 1

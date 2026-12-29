@@ -339,21 +339,36 @@ def generate_corpus(
 class TimingRunner(BlockingWorkRunner):
     """BlockingWorkRunner wrapper that records FTS5 and FAISS stage durations."""
 
-    def __init__(self, workers: int, omp_threads: int, manager: VectorIndexManager) -> None:
+    def __init__(
+        self,
+        workers: int,
+        omp_threads: int,
+        manager: VectorIndexManager,
+        *,
+        strip_stopwords: bool = True,
+    ) -> None:
         super().__init__(workers, omp_threads)
         self._faiss_search = manager.search
+        self._strip_stopwords = strip_stopwords
         self._timing_lock = threading.Lock()
 
     async def run_blocking(self, function: Callable[..., T], *args: object) -> T:
         timings = _CURRENT_TIMINGS.get()
         is_fts = function is recall.keyword
         is_faiss = function == self._faiss_search
-        if timings is None or (not is_fts and not is_faiss):
+        override_stopwords = is_fts and not self._strip_stopwords
+        if timings is None:
+            if override_stopwords:
+                return await super().run_blocking(lambda: function(*args, strip_stopwords=False))
+            return await super().run_blocking(function, *args)
+        if not is_fts and not is_faiss:
             return await super().run_blocking(function, *args)
 
         def _timed() -> T:
             start = time.perf_counter()
             try:
+                if override_stopwords:
+                    return function(*args, strip_stopwords=False)
                 return function(*args)
             finally:
                 elapsed = time.perf_counter() - start
@@ -455,11 +470,17 @@ async def run_workload(
     omp_threads: int,
     model_latency_ms: float = 0.0,
     vector_enabled: bool = True,
+    strip_stopwords: bool = True,
     warmup: int = 2,
     repeats: int = 1,
 ) -> LatencySummary:
     """Run a query workload at the given concurrency and return stage timings."""
-    runner = TimingRunner(worker_threads, omp_threads, manager)
+    runner = TimingRunner(
+        worker_threads,
+        omp_threads,
+        manager,
+        strip_stopwords=strip_stopwords,
+    )
     transport = build_fake_transport(latency_ms=model_latency_ms)
     client = ModelClient(_model_settings(max(2, concurrency)), transport=transport)
     executor = SearchExecutor(manager, runner, client)
@@ -570,6 +591,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Maximum allowed single-lane FTS5 p95 latency in seconds for --scale-check.",
     )
     parser.add_argument(
+        "--compare-unfiltered",
+        action="store_true",
+        help="With --scale-check, also time stopword-long queries without stopword filtering.",
+    )
+    parser.add_argument(
         "--data-dir",
         type=Path,
         default=None,
@@ -626,6 +652,23 @@ def _run_suite(args: argparse.Namespace, data_dir: Path) -> int:
         )
         print(format_summary(concise))
         print(format_summary(long_sw))
+        if args.compare_unfiltered:
+            unfiltered = asyncio.run(
+                run_workload(
+                    registry,
+                    manager,
+                    label="scale-stopword-long-unfiltered",
+                    queries=STOPWORD_LONG_QUERIES,
+                    concurrency=1,
+                    worker_threads=4,
+                    omp_threads=1,
+                    model_latency_ms=0.0,
+                    vector_enabled=False,
+                    strip_stopwords=False,
+                    repeats=args.repeats,
+                )
+            )
+            print(format_summary(unfiltered))
         threshold_ms = args.scale_threshold_s * 1000.0
         ok = concise.fts_p95_ms <= threshold_ms and long_sw.fts_p95_ms <= threshold_ms
         status = "PASS" if ok else "FAIL"
