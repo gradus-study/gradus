@@ -806,7 +806,6 @@ class LearningProgress(BaseModel):
     # just prefers any other eligible waypoint until only deferred ones remain.
     deferred_objectives: dict[str, DeferredObjective] = Field(default_factory=dict)
     _point_records: list[dict[str, Any]] = PrivateAttr(default_factory=list)
-    _point_migration_pending: bool = PrivateAttr(default=False)
     _legacy_cursor_state: dict[str, Any] = PrivateAttr(default_factory=dict)
     _navigation_deferred_before: dict[str, DeferredObjective | None] = PrivateAttr(
         default_factory=dict
@@ -817,9 +816,9 @@ class LearningProgress(BaseModel):
         from deeptutor.learning.point_learning import PointTeachingState
 
         return {
-            kp.id: "migration_pending"
-            if self._point_migration_pending
-            else PointTeachingState.derive([r for r in self._point_records if r["kp_id"] == kp.id])
+            kp.id: PointTeachingState.derive(
+                [r for r in self._point_records if r["kp_id"] == kp.id]
+            )
             for module in self.modules
             for kp in module.knowledge_points
         }
@@ -850,8 +849,6 @@ class LearningProgress(BaseModel):
 
     @property
     def explained_objectives(self) -> dict[str, dict[str, Any]]:
-        if self._point_migration_pending:
-            return {}
         current = self.point_learning_states
         return {
             r["kp_id"]: {

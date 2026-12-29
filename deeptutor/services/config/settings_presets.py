@@ -25,7 +25,6 @@ class SettingsPreset:
     credentials: tuple[str, ...]
     prerequisites: tuple[str, ...]
     unlocked_features: tuple[str, ...]
-    parser_engine: str
 
     def public_dict(self) -> dict[str, Any]:
         """Return the wire shape without the implementation-only write payload."""
@@ -34,7 +33,6 @@ class SettingsPreset:
             "id": self.id,
             "label": self.label,
             "description": self.description,
-            "parser": self.parser_engine,
             "resource_cost": self.resource_cost,
             "credentials": list(self.credentials),
             "prerequisites": list(self.prerequisites),
@@ -50,7 +48,6 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         credentials=("llm",),
         prerequisites=("llm_profile",),
         unlocked_features=("core_chat", "reasoning"),
-        parser_engine="text_only",
     ),
     SettingsPreset(
         id="local_multimodal",
@@ -58,9 +55,8 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         description="settings.presets.local_multimodal.description",
         resource_cost="medium",
         credentials=("llm",),
-        prerequisites=("llm_profile", "markdown_parser"),
-        unlocked_features=("document_parsing",),
-        parser_engine="text_only",
+        prerequisites=("llm_profile",),
+        unlocked_features=(),
     ),
     SettingsPreset(
         id="university_study",
@@ -68,9 +64,8 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         description="settings.presets.university_study.description",
         resource_cost="medium",
         credentials=("llm",),
-        prerequisites=("llm_profile", "markdown_parser", "search_profile"),
-        unlocked_features=("document_parsing", "web_search", "paper_search", "reasoning"),
-        parser_engine="text_only",
+        prerequisites=("llm_profile", "search_profile"),
+        unlocked_features=("web_search", "paper_search", "reasoning"),
     ),
 )
 

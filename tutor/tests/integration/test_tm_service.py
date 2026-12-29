@@ -35,7 +35,7 @@ from fake_retrieval import FakeRetrieval  # noqa: E402
 from local_teaching_backend import LocalTeachingBackend  # noqa: E402
 
 from service.tm_service.app import create_app  # noqa: E402
-from service.tm_service.config import RETIRED_VALVES, ServiceConfig  # noqa: E402
+from service.tm_service.config import ServiceConfig  # noqa: E402
 
 TOKEN = "test-service-token-not-a-real-secret"
 MODEL_KEY = "test-model-key-not-a-real-secret"
@@ -182,7 +182,7 @@ class TmServiceTests(unittest.TestCase):
         if deeptutor is not None:
             metadata["deeptutor"] = deeptutor
         return {
-            "schema_version": "tm.turn_request.v7",
+            "schema_version": "tm.turn_request.v8",
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
@@ -191,7 +191,6 @@ class TmServiceTests(unittest.TestCase):
             "user": {
                 "id": "u1",
                 "role": "user",
-                "email": "u1@example.test",
             },
             "messages": [{"role": "user", "content": content}],
             "metadata": metadata,
@@ -516,31 +515,37 @@ class TmServiceTests(unittest.TestCase):
                 self.assertEqual(events[0]["data"]["code"], "invalid_tm_params")
                 self.assertNotIn("Internal Server Error", response.text)
 
-    def test_retired_valve_keys_are_logged_at_startup_and_change_nothing(self) -> None:
+    def test_retired_valve_keys_reject_startup(self) -> None:
         valves = json.loads(self.valves.read_text(encoding="utf-8"))
-        for mode in ("handout", "dialogue"):
+        for key in ("explanation_mode", "planner_timeout_seconds"):
             self.valves.write_text(
-                json.dumps(
-                    {**valves, **dict.fromkeys(RETIRED_VALVES, 1), "explanation_mode": mode}
-                ),
+                json.dumps({**valves, key: "private-value"}),
                 encoding="utf-8",
             )
-            with self.assertLogs("tm_service", level="WARNING") as captured:
-                app = create_app(self._config(), retrieval=self._retrieval())
-            self.assertEqual(
-                [record.getMessage() for record in captured.records],
-                [f"retired_valve_ignored key={key}" for key in RETIRED_VALVES],
-            )
-            before = len(self.backend.model_requests())
-            with TestClient(app) as client:
-                response = client.post(
-                    "/v1/turns", json=self._request(), headers={"Authorization": f"Bearer {TOKEN}"}
+            with self.assertRaisesRegex(RuntimeError, key) as error:
+                create_app(self._config(), retrieval=self._retrieval())
+            self.assertNotIn("private-value", str(error.exception))
+
+    def test_unknown_request_keys_and_previous_version_are_rejected(self) -> None:
+        app = create_app(self._config(), retrieval=self._retrieval())
+        with TestClient(app) as client:
+            for location in (("unknown_root",), ("metadata", "unknown_metadata"),
+                             ("metadata", "mastery_tier"), ("metadata", "explanation_prefs"),
+                             ("metadata", "about_me"), ("user", "email"), ("schema_version",)):
+                body = self._request()
+                target = body[location[0]] if len(location) == 2 else body
+                target[location[-1]] = (
+                    "tm.turn_request.v7" if location == ("schema_version",) else "private-value"
                 )
-            types = [event["type"] for event in self._parse_ndjson(response.text)]
-            self.assertIn("content", types)
-            self.assertNotIn("error", types)
-            writer = self.backend.model_requests()[before:][-1]
-            self.assertIn(WRITER_MARK, json.dumps(writer["body"], ensure_ascii=False))
+                response = client.post(
+                    "/v1/turns", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
+                )
+                self.assertEqual(response.status_code, 422)
+                detail = response.json()["detail"]
+                self.assertEqual(detail[0]["loc"], ["body", *location])
+                self.assertEqual(detail[0]["type"],
+                                 "literal_error" if location == ("schema_version",) else "extra_forbidden")
+                self.assertNotIn("private-value", response.text)
 
     def test_null_tm_params_is_treated_as_empty(self) -> None:
         app = create_app(self._config(), retrieval=self._retrieval())
@@ -656,13 +661,13 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(*, session_id: str = "session-1", turn_id: str = "turn-1") -> dict[str, Any]:
         return {
-            "schema_version": "tm.turn_request.v7",
+            "schema_version": "tm.turn_request.v8",
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
             "session_id": session_id,
             "turn_id": turn_id,
-            "user": {"id": "u1", "role": "user", "email": "u1@example.test"},
+            "user": {"id": "u1", "role": "user"},
             "messages": [{"role": "user", "content": "请讲解一个合成示例"}],
             "metadata": {
                 "tm_params": {"course": "数学"},
@@ -885,6 +890,19 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         instances = []
         judge_done = threading.Event()
+        judge_log: list[str] = []
+
+        class _Collect(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                judge_log.append(record.getMessage())
+
+        collector = _Collect(level=logging.DEBUG)
+        judge_logger = logging.getLogger("teaching_manifold")
+        judge_logger.addHandler(collector)
+        previous_level = judge_logger.level
+        judge_logger.setLevel(logging.DEBUG)
+        self.addCleanup(judge_logger.setLevel, previous_level)
+        self.addCleanup(judge_logger.removeHandler, collector)
         server = _CancelRetryServer()
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
@@ -934,13 +952,25 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                     with self._stream_request(client, owner) as response:
                         first = json.loads(next(response.iter_lines()))
                         self.assertEqual(first["data"]["content"], "started")
-                        await asyncio.to_thread(server.first_seen.wait)
+                        self.assertTrue(
+                            await asyncio.to_thread(server.first_seen.wait, 30),
+                            f"Timed out waiting for server.first_seen; "
+                            f"loopback request count: {server.request_count}; judge log: {judge_log}",
+                        )
                         self.assertEqual(server.request_count, 1)
                     self.assertTrue(instances[0].cancel_event.is_set())
                 finally:
                     server.release_first.set()
-                await asyncio.to_thread(judge_done.wait)
-                await asyncio.to_thread(instances[0].done.wait)
+                self.assertTrue(
+                    await asyncio.to_thread(judge_done.wait, 30),
+                    f"Timed out waiting for judge_done; "
+                    f"loopback request count: {server.request_count}; judge log: {judge_log}",
+                )
+                self.assertTrue(
+                    await asyncio.to_thread(instances[0].done.wait, 30),
+                    f"Timed out waiting for instances[0].done; "
+                    f"loopback request count: {server.request_count}; judge log: {judge_log}",
+                )
                 self.assertEqual(server.request_count, 1)
         finally:
             server.release_first.set()

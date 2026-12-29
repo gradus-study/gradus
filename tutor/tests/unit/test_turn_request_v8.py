@@ -1,4 +1,4 @@
-"""The live v6 request replaces v5 and retains open metadata."""
+"""The current request rejects undeclared fields and older versions."""
 
 import json
 from pathlib import Path
@@ -13,26 +13,31 @@ CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
 
 def request_body():
-    return json.loads((CONTRACTS / "examples/tm.turn_request.v7/request.minimal.json").read_text())
+    return json.loads((CONTRACTS / "examples/tm.turn_request.v8/request.minimal.json").read_text())
 
 
-def test_retired_metadata_is_dropped_and_style_card_address_is_rejected():
+@pytest.mark.parametrize("key", ["mastery_tier", "explanation_prefs", "about_me", "unknown_metadata"])
+def test_unknown_metadata_is_rejected_by_schema_and_model(key):
     body = request_body()
-    body["metadata"] = {"mastery_tier": "high", "explanation_prefs": {"secret": "old"}}
-    document = json.loads((CONTRACTS / "tm.turn_request.v7.json").read_text())
+    body["metadata"] = {key: "private-value"}
+    document = json.loads((CONTRACTS / "tm.turn_request.v8.json").read_text())
     schema = {**document, "$ref": "#/$defs/TurnRequest"}
-    Draft202012Validator(schema).validate(body)
-    parsed = TurnRequest.model_validate(body)
-    from service.tm_service.app import _RequestMetadata
-    assert not {"mastery_tier", "explanation_prefs"} & set(_RequestMetadata.of(parsed))
+    assert list(Draft202012Validator(schema).iter_errors(body))
+    with pytest.raises(ValidationError) as error:
+        TurnRequest.model_validate(body)
+    assert error.value.errors()[0]["loc"] == ("metadata", key)
+    assert error.value.errors()[0]["type"] == "extra_forbidden"
+
+
+def test_style_card_address_is_rejected():
+    body = request_body()
     with pytest.raises(ValidationError):
         TurnRequest.model_validate({**body, "style_card": {"description": "", "example": "", "address": "old"}})
-    assert "address" not in document["$defs"]["StyleCard"]["properties"]
 
 
-def test_v5_request_is_rejected_by_the_existing_literal_version_check():
+def test_previous_request_version_is_rejected():
     with pytest.raises(ValidationError) as error:
-        TurnRequest.model_validate({**request_body(), "schema_version": "tm.turn_request.v5"})
+        TurnRequest.model_validate({**request_body(), "schema_version": "tm.turn_request.v7"})
     assert error.value.errors()[0]["type"] == "literal_error"
     assert error.value.errors()[0]["loc"] == ("schema_version",)
 

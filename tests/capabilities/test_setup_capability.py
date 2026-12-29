@@ -34,12 +34,10 @@ from deeptutor.capabilities import active_loop_capabilities, any_exclusive_capab
 from deeptutor.capabilities.setup import SETUP_TOOL_NAMES, SetupCapability
 from deeptutor.capabilities.setup.apply import apply_setting
 from deeptutor.capabilities.setup.binding import message_signals_setup, setup_gaps
-from deeptutor.capabilities.setup.jobs import run_job
 from deeptutor.capabilities.setup.tools import (
     ApplySettingTool,
     InspectSetupTool,
     RequestCredentialTool,
-    RunSetupJobTool,
 )
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
@@ -208,23 +206,6 @@ async def test_apply_rejects_an_unknown_key(isolated_settings: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_apply_rejects_a_removed_engine(
-    isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Removed engines cannot be selected through setup."""
-    from deeptutor.services.config.runtime_settings import get_runtime_settings_service
-    from deeptutor.services.parsing.engines import factory
-
-    monkeypatch.setattr(factory, "is_engine_available", lambda name: name == "text_only")
-
-    outcome = await apply_setting("document_parsing.engine", "docling")
-
-    assert not outcome.ok
-    stored = get_runtime_settings_service().load_document_parsing()
-    assert stored["engine"] == "text_only"
-
-
-@pytest.mark.asyncio
 async def test_a_failing_probe_leaves_the_stored_value_untouched(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,7 +288,7 @@ async def test_a_non_admin_cannot_write_a_global_row(
 
     monkeypatch.setattr(account, "get_current_user", lambda: SimpleNamespace(is_admin=False))
 
-    outcome = await apply_setting("document_parsing.engine", "markitdown")
+    outcome = await apply_setting("catalog.llm", "p1::m1")
 
     assert not outcome.ok
     assert "administrator" in outcome.error
@@ -326,60 +307,21 @@ async def test_a_non_admin_can_still_write_a_personal_row(
     assert outcome.ok
 
 
-@pytest.mark.asyncio
-async def test_run_setup_job_is_refused_for_a_non_admin(
-    isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Installing software changes the machine for every account on it."""
-    from deeptutor.access import account
-
-    monkeypatch.setattr(account, "get_current_user", lambda: SimpleNamespace(is_admin=False))
-
-    result = await RunSetupJobTool().execute(action="install_engine", engine="docling")
-
-    assert not result.success
-    assert "administrator" in result.content
-
-
-# ---------------------------------------------------------------------------
-# Jobs
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_run_job_refuses_an_unknown_action(isolated_settings: Path) -> None:
-    outcome = await run_job("rm_rf", "docling")
-
-    assert not outcome.ok
-    assert "Unknown setup job" in outcome.message
-
-
-@pytest.mark.asyncio
-async def test_run_job_refuses_an_engine_outside_the_install_allow_list(
-    isolated_settings: Path,
-) -> None:
-    """The model names an engine id, never a package — the allow-list decides."""
-    outcome = await run_job("install_engine", "requests")
-
-    assert not outcome.ok
-    assert "no one-step install" in outcome.message
-
-
 # ---------------------------------------------------------------------------
 # Tools
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_inspect_reports_rows_gaps_and_jobs(isolated_settings: Path) -> None:
+async def test_inspect_reports_rows_and_gaps(isolated_settings: Path) -> None:
     result = await InspectSetupTool().execute()
 
     payload = json.loads(result.content)
     assert result.success
-    assert {"settings", "gaps", "jobs_available"} <= set(payload)
+    assert {"settings", "gaps"} <= set(payload)
     keys = {row["key"] for row in payload["settings"]}
     assert "interface.language" in keys
-    assert "document_parsing.engine" in keys
+    assert all(not key.startswith("document_parsing.") for key in keys)
     for row in payload["settings"]:
         assert "effect" in row and "scope" in row and "options" in row
 
@@ -652,18 +594,11 @@ async def test_unresolvable_identity_refuses_global_writes(
 
     monkeypatch.setattr(account, "get_current_user", _explode)
 
-    outcome = await apply_setting("document_parsing.engine", "markitdown")
+    outcome = await apply_setting("catalog.llm", "p1::m1")
     assert not outcome.ok
     assert "administrator" in outcome.error
     personal = await apply_setting("interface.theme", "dark")
     assert personal.ok, "personal rows stay reachable"
-
-
-def test_setup_jobs_are_never_listed_twice(isolated_settings: Path) -> None:
-    from deeptutor.capabilities.setup.jobs import available_jobs
-
-    jobs = [(job["action"], job["engine"]) for job in available_jobs()]
-    assert len(jobs) == len(set(jobs))
 
 
 def test_system_block_names_the_installs_gaps(isolated_settings: Path) -> None:
