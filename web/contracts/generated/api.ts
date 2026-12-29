@@ -8460,19 +8460,11 @@ export interface components {
     };
     /** CreateDocumentRequest */
     readonly CreateDocumentRequest: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /**
        * Content
        * @default
        */
       readonly content: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /** Title */
       readonly title?: string | null;
     };
@@ -8668,12 +8660,6 @@ export interface components {
     };
     /** DocumentResponse */
     readonly DocumentResponse: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /**
        * Content
        * @default
@@ -8693,8 +8679,6 @@ export interface components {
       readonly icon: string;
       /** Id */
       readonly id: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
@@ -8734,8 +8718,6 @@ export interface components {
       readonly icon: string;
       /** Id */
       readonly id: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
@@ -11804,12 +11786,6 @@ export interface components {
     };
     /** UpdateDocumentRequest */
     readonly UpdateDocumentRequest: {
-      /** Blocks */
-      readonly blocks?:
-        | readonly {
-            readonly [key: string]: unknown;
-          }[]
-        | null;
       /** Content */
       readonly content?: string | null;
       /**
@@ -11824,8 +11800,6 @@ export interface components {
        * @default
        */
       readonly icon: string;
-      /** Parent Id */
-      readonly parent_id?: string | null;
       /**
        * Pinned
        * @default false
