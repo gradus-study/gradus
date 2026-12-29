@@ -170,6 +170,7 @@ class TurnInputs:
         contract: the turn contract (request fields, notation snapshot).
         attachments: the photos and files of the conversation, by reference, newest first.
         earlier_turns: the points of earlier turns, oldest first; for the planner only.
+        handoff_allowed: whether the backend will start academic affairs if this turn is handed off.
     """
 
     messages: Sequence[Mapping[str, Any]]
@@ -181,6 +182,7 @@ class TurnInputs:
     contract: MutableMapping[str, Any]
     attachments: Sequence[AttachmentRef] = ()
     earlier_turns: Sequence[turn_points.EarlierTurn] = ()
+    handoff_allowed: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -845,7 +847,7 @@ class _Turn:
             search=self._search_material if self._search_enabled() else None,
             known_answer=self._known_answer,
             memory=self.memory, earlier_turns=self.earlier_turns, course=self.course,
-            attachments=self.attachments,
+            attachments=self.attachments, may_hand_off=self.inputs.handoff_allowed,
             calculation=CalculationChecker(),
             calculation_enabled=bool(getattr(self.valves, "planner_calculation_check", True)),
             reply_language=str(getattr(self.owner, "_turn_language", "") or ""),

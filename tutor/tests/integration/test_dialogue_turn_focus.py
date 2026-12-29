@@ -118,7 +118,7 @@ def test_a_cancelled_turn_reports_nothing(service_files) -> None:  # noqa: F811
 
 
 def test_a_handoff_reports_nothing(service_files) -> None:  # noqa: F811
-    turn, events, script = _run(service_files, _plan(_point(), handoff="academic_affairs"))
+    turn, events, script = _run(service_files, _plan(_point(), handoff="academic_affairs"), handoff_allowed=True)
     assert events == [] and turn.types[-2:] == ["handoff", "done"] and script.kinds() == ["planner"]
 
 

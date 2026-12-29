@@ -9,7 +9,7 @@ from contracts_examples import TURN_POINTS
 from plans import assumption, line, teaching_plan
 from plans import item as plan_item
 import pytest
-from test_turn_request_v8 import request_body
+from test_turn_request_v9 import request_body
 
 from service.tm_service.schemas import TURN_POINTS_MAX_BYTES, TurnRequest
 from service.tm_service.turn_points import TurnPointsRelay, readable_earlier_turns

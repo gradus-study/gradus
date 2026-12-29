@@ -193,6 +193,11 @@
           "title": "Earlier Turns",
           "type": "array"
         },
+        "handoff_allowed": {
+          "description": "true: the backend starts academic affairs when this turn is passed on to it, so the planner may pass it on. false: the planner answers the turn itself and never sends a handoff.",
+          "title": "Handoff Allowed",
+          "type": "boolean"
+        },
         "knowledge_bases": {
           "items": {
             "type": "string"
@@ -224,7 +229,7 @@
           "title": "Retrieval Grant"
         },
         "schema_version": {
-          "const": "tm.turn_request.v8",
+          "const": "tm.turn_request.v9",
           "title": "Schema Version",
           "type": "string"
         },
@@ -252,6 +257,7 @@
       },
       "required": [
         "schema_version",
+        "handoff_allowed",
         "session_id",
         "turn_id",
         "user",
@@ -284,7 +290,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.turn_request.v8",
+  "$id": "urn:gradus:contract:tm.turn_request.v9",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Turn request",
   "x-roles": {

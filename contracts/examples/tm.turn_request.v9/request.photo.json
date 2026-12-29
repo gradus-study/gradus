@@ -9,15 +9,16 @@
     }
   ],
   "earlier_turns": [],
+  "handoff_allowed": false,
   "messages": [
     {
-      "content": "",
+      "content": "第 2 问怎么做？",
       "role": "user"
     }
   ],
   "metadata": {},
   "retrieval_grant": "synthetic-per-turn-grant",
-  "schema_version": "tm.turn_request.v8",
+  "schema_version": "tm.turn_request.v9",
   "session_id": "session-1",
   "style_card": {
     "description": "",

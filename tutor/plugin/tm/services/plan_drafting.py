@@ -14,6 +14,7 @@ student is waiting for an answer.
 from __future__ import annotations
 
 from collections import Counter
+import dataclasses
 import re
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
@@ -70,9 +71,10 @@ class PlanDrafting:
             planner was told to write again. ``lines`` counts the lines of notes the plan then had.
     """
 
-    def __init__(self, claims: ClaimRunner, *, has_course: bool = False) -> None:
+    def __init__(self, claims: ClaimRunner, *, may_hand_off: bool, has_course: bool = False) -> None:
         self._claims = claims
         self._has_course = has_course
+        self._may_hand_off = may_hand_off
         self._plan: Optional[TurnPlan] = None
         self._focus: Any = None
         self._claim_problems: List[Problem] = []
@@ -277,6 +279,10 @@ class PlanDrafting:
                        **{("notes", item.id): _words_of(item) for item in plan.items if item.notes}}
             if any(item.notes for item in plan.items):
                 entry["with_outline"] = len(plan.points)
+        if not self._may_hand_off and (plan.handoff != NONE_MARK or plan.handoff_request is not None):
+            plan = dataclasses.replace(plan, handoff=NONE_MARK, handoff_request=None)
+            left_out = (*left_out, "handoff: this turn is taught here, so handoff stays none")
+            entry["handoff_refused"] = True
         self._plan = plan
         self._used_ids |= {*changed, *(item.id for item in plan.items)}
         sent_back = self._send_back(plan, written, entry, may_wait)

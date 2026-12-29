@@ -214,7 +214,7 @@ sequenceDiagram
 - **新的入口都走 `TurnApplicationService`，不直接调用 `ChatOrchestrator`。** 去重、保存、回放、取消和恢复只在那里做。
 - **讲解要的东西都经后端的 `/internal/tm/` 接口拿。** 每个请求带两样凭据：请求头里的 `TM_RETRIEVAL_TOKEN`，证明是讲解；请求里的授权，由后端每轮用 `TM_RETRIEVAL_SECRET` 签名，写明账号、工作区、这一轮、能读哪些资料库和过期时间（`retrieval_grant.py`）。这个密钥只留在后端。后端调讲解用 `TM_SERVICE_TOKEN`。
 - **讲解只报告这一轮讲了什么（`learning_event`），怎么记由学务决定。** 讲解不写学生的记录。
-- **转交学务的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，默认关。** 关着时讲解发来 `handoff`，这一轮以“讲解服务不可用”结束。
+- **转交学务的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，默认关。** 后端每轮在请求里写明能不能转交（`handoff_allowed`）；关着时讲解不转交，这一轮自己答。
 - 接口每个字段的意思、出错时返回什么，见 [CONTRACTS.md](../contracts/CONTRACTS.md)。
 
 **普通模式不经过讲解。** 后端的 `chat` 能力（`deeptutor/agents/chat/`）按后端自己的模型设置请模型回答，可以调用工具；保存、回放和断线重连和学习模式一样，都经 `TurnApplicationService`。

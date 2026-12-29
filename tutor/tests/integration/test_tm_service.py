@@ -182,7 +182,8 @@ class TmServiceTests(unittest.TestCase):
         if deeptutor is not None:
             metadata["deeptutor"] = deeptutor
         return {
-            "schema_version": "tm.turn_request.v8",
+            "schema_version": "tm.turn_request.v9",
+            "handoff_allowed": False,
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
@@ -661,7 +662,8 @@ class TmServiceDisconnectTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(*, session_id: str = "session-1", turn_id: str = "turn-1") -> dict[str, Any]:
         return {
-            "schema_version": "tm.turn_request.v8",
+            "schema_version": "tm.turn_request.v9",
+            "handoff_allowed": False,
             "attachments": [],
             "earlier_turns": [],
             "style_card": {"description": "", "example": ""},
