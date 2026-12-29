@@ -255,20 +255,44 @@ EVIDENCE_SESSION_LEGACY_ALLOWLIST = frozenset(
 
 
 def _evidence_paths_from_contexts_yml(root: Path) -> list[Path]:
-    import yaml
-
+    """Parse ``contexts.证据.paths`` from ``contexts.yml`` without third-party YAML deps."""
     yml_path = root / "contexts.yml"
     if not yml_path.is_file():
         raise RuntimeError(f"Missing contexts manifest: {yml_path}")
-    data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
-    contexts = data.get("contexts") or {}
-    evidence = contexts.get("证据") or contexts.get("evidence") or {}
-    patterns = evidence.get("paths") or []
-    if not isinstance(patterns, list) or not patterns:
+    patterns: list[str] = []
+    in_contexts = False
+    in_evidence = False
+    in_paths = False
+    for raw in yml_path.read_text(encoding="utf-8").splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        if indent == 0:
+            in_contexts = stripped == "contexts:"
+            in_evidence = False
+            in_paths = False
+            continue
+        if not in_contexts:
+            continue
+        if indent == 2:
+            in_evidence = stripped in {"证据:", "evidence:"}
+            in_paths = False
+            continue
+        if not in_evidence:
+            continue
+        if indent == 4:
+            in_paths = stripped == "paths:"
+            continue
+        if in_paths and stripped.startswith("- "):
+            entry = stripped[2:].split("#", 1)[0].strip().strip('"').strip("'")
+            if entry:
+                patterns.append(entry)
+    if not patterns:
         raise RuntimeError(f"No evidence paths found in {yml_path}")
     paths: list[Path] = []
     for pattern in patterns:
-        if not isinstance(pattern, str) or not pattern.endswith((".py", "/**")):
+        if not pattern.endswith((".py", "/**")):
             continue
         glob_pattern = f"{pattern}/*.py" if pattern.endswith("/**") else pattern
         for candidate in sorted(root.glob(glob_pattern)):

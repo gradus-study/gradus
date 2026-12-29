@@ -23,11 +23,34 @@ from deeptutor.knowledge.document_registry import (
 )
 from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.staging import content_hash
-from deeptutor.services.rag.attachment_library import save_attachment_to_library, saved_material
+from deeptutor.services.rag.attachment_library import (
+    save_attachment_to_library as _save_attachment_to_library,
+)
+from deeptutor.services.rag.attachment_library import saved_material
 from deeptutor.services.rag.upload_submission import UploadSubmission
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import get_attachment_store, resolve_attachment_original
 from tests._support.libraries import create_library
+
+
+async def save_attachment_to_library(*args, **kwargs):
+    async def _verify_owner(sid: str) -> bool:
+        return await get_session_store().get_session(sid) is not None
+
+    async def _fallback_filename(sid: str, aid: str) -> str | None:
+        for message in await get_session_store().get_messages(sid):
+            for attachment in message.get("attachments") or ():
+                if (
+                    isinstance(attachment, dict)
+                    and str(attachment.get("id") or attachment.get("attachment_id") or "") == aid
+                ):
+                    return str(attachment.get("filename") or "file")
+        return None
+
+    kwargs.setdefault("verify_owner", _verify_owner)
+    kwargs.setdefault("fallback_filename", _fallback_filename)
+    return await _save_attachment_to_library(*args, **kwargs)
+
 
 PERSONAL = "account:kb:personal"
 
@@ -42,9 +65,7 @@ async def _service_search(service, query: str, metadata_file: Path) -> list[dict
             "library_ids": [ensure_library_label(metadata_file)],
             "plan": {
                 "question": query,
-                "keyword_queries": [
-                    {"query": query, "lane": "test", "recall_count": 20}
-                ],
+                "keyword_queries": [{"query": query, "lane": "test", "recall_count": 20}],
                 "candidate_cap": 20,
             },
             "limit": 20,
@@ -170,11 +191,10 @@ async def test_mid_batch_service_failure_compensates_the_first_document(
         )
 
     assert await _service_search(library_search, "cobalt-planet", kb_dir / "metadata.json") == []
-    assert [row["passage"]["text"] for row in await _service_search(
-        library_search, "reserved", kb_dir / "metadata.json"
-    )] == [
-        "reserved synthetic chunk"
-    ]
+    assert [
+        row["passage"]["text"]
+        for row in await _service_search(library_search, "reserved", kb_dir / "metadata.json")
+    ] == ["reserved synthetic chunk"]
 
 
 @pytest_asyncio.fixture

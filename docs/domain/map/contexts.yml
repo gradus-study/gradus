@@ -609,10 +609,6 @@ deviations:
     label: 还在直接用对方的代码
     still: [app/pyproject.toml, "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.course_store"]
     what: 有些地方已经走公开接口，还有些没有。学务直接用证据整理讲课材料、挑题的代码；证据直接用学务的课程存储、学科匹配和知识点的代码。这些地方都登记在自动检查里，不许再增加
-  - between: [evidence, accounts]
-    label: 附件还存在对话记录这里
-    still: [app/deeptutor/services/rag/attachment_library.py, from deeptutor.services.session import get_session_store]
-    what: 附件原文件和传了没发的文件还存在对话记录那里，证据翻对话的消息找附件、判断是谁的；删对话时两边各删各的。按规则，附件应该放在证据的对话附件库里，消息只存引用
   - between: [evidence, explanation]
     label: 证据还建议要不要画图
     still: [contracts/dt.retrieval_figures.v4.json, viz_suggested]
