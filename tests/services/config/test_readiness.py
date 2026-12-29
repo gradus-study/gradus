@@ -9,11 +9,9 @@ from deeptutor.api.routers import settings as settings_router
 from deeptutor.services.config.model_catalog import SERVICE_NAMES
 from deeptutor.services.config.readiness import (
     DETAIL_CODES,
-    PARSER_REPORT_REASONS,
     READINESS_STATES,
     catalog_service_rows,
     coordination_rows,
-    document_parser_rows,
     readiness_snapshot,
     tool_rows,
     visualizer_rows,
@@ -129,30 +127,6 @@ def test_task_reference_rejects_stale_provider_link() -> None:
         if row["id"] == "tool.reason"
     )
     assert reason["state"] != "enabled_verified"
-
-
-def test_selected_remote_parser_must_be_installed_ready_and_reachable() -> None:
-    entries = [
-        {"id": "tika", "name": "Tika", "available": True},
-        {"id": "example_parser", "name": "Example parser", "available": False},
-    ]
-
-    unreachable = document_parser_rows(
-        entries,
-        "tika",
-        {"tika": {"ready": True}},
-        selected_remote_reachable=False,
-    )
-    unavailable = document_parser_rows(
-        entries,
-        "example_parser",
-        {"tika": {"ready": True}},
-    )
-
-    assert unreachable[0]["state"] == "misconfigured"
-    assert unreachable[0]["detail_code"] == "selected_parser_unreachable"
-    assert unavailable[1]["state"] == "misconfigured"
-    assert unavailable[1]["detail_code"] == "selected_parser_unavailable"
 
 
 def test_embedding_only_becomes_required_once_a_knowledge_base_exists() -> None:
@@ -279,7 +253,6 @@ def test_every_detail_code_this_module_emits_is_declared() -> None:
     # somehow arrives without a code, which is not itself a documented code.
     undeclared = emitted - DETAIL_CODES - {"misconfigured"}
     assert undeclared == set(), sorted(undeclared)
-    assert PARSER_REPORT_REASONS <= DETAIL_CODES
 
 
 def test_declared_row_labels_cover_the_label_tables() -> None:

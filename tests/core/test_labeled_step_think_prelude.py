@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the pre-label ``<think>...</think>`` prelude handling in
 :func:`deeptutor.runtime.agentic.labeled_step.run_labeled_step`.
 
@@ -155,7 +156,7 @@ async def _run(
             source="test",
             stage="test",
             iter_meta=iter_meta,
-            binding="openai",
+            binding="custom",
             final_meta=final_meta,
             implicit_think_label=implicit_think_label,
         )

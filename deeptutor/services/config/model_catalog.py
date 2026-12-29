@@ -22,10 +22,7 @@ from deeptutor.services.provider_registry import (
     wire_api_from_api_format,
 )
 
-from .embedding_endpoint import (
-    is_gemini_native_embedding_endpoint,
-    normalize_embedding_endpoint_for_display,
-)
+from .embedding_endpoint import normalize_embedding_endpoint_for_display
 
 # Fallback only — frozen at admin scope at import time. Production code should
 # enter through ``get_model_catalog_service()`` so the path is resolved from the
@@ -161,8 +158,6 @@ SERVICE_NAMES: tuple[str, ...] = (
     "stt",
 )
 
-RETIRED_SERVICE_NAMES: tuple[str, ...] = ("imagegen", "videogen")
-
 # Services whose profiles a connection can supply credentials to. ``search``
 # is excluded: its providers are a different namespace (Brave, Tavily, ...)
 # that happens to overlap by name with a handful of model vendors only.
@@ -219,11 +214,8 @@ def _normalize_model_capabilities(model: dict[str, Any]) -> bool:
 def _normalize_profile_api_format(profile: dict[str, Any]) -> bool:
     """Settle ``api_format`` and keep ``wire_api`` in step with it.
 
-    Files written before ``api_format`` existed carry only ``wire_api`` (and,
-    for Anthropic endpoints, one of the legacy ``*_anthropic`` bindings); the
-    format is derived from those so behaviour is unchanged. ``wire_api`` is
-    still written because a downgraded DeepTutor reads only that field, and
-    ``binding`` is deliberately left alone for the same reason.
+    Files written before ``api_format`` existed carry only ``wire_api``; derive
+    the interface format from it when loading those catalog entries.
     """
     spec = find_by_name(profile.get("binding"))
     before_format = profile.get("api_format")
@@ -271,6 +263,9 @@ class ModelCatalogService:
         catalog = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(catalog, dict) or not isinstance(catalog.get("services"), dict):
             raise ValueError("Invalid model catalog")
+        unknown = set(catalog["services"]) - set(SERVICE_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown model catalog services: {', '.join(sorted(unknown))}")
         for service_name, service in catalog["services"].items():
             if not isinstance(service, dict) or not isinstance(service.get("profiles", []), list):
                 raise ValueError("Invalid model service")
@@ -492,14 +487,6 @@ class ModelCatalogService:
                 changed = True
         base_url = str(override.get("base_url") or connection.get("base_url") or "").strip()
         if base_url:
-            # Gemini's native embedding endpoint carries the model in its path,
-            # so it is not derivable from an API base — leave those alone.
-            if (
-                not override.get("base_url")
-                and service_name == "embedding"
-                and is_gemini_native_embedding_endpoint(profile.get("base_url"))
-            ):
-                return changed
             resolved = _connection_base_url_for(service_name, base_url)
             if profile.get("base_url") != resolved:
                 profile["base_url"] = resolved
@@ -509,11 +496,9 @@ class ModelCatalogService:
     def _normalize(self, catalog: dict[str, Any]) -> bool:
         services = catalog.setdefault("services", {})
         changed = False
-        # Image and video generation were removed; their saved
-        # configuration is dropped on load. Other unknown keys are left alone.
-        for name in RETIRED_SERVICE_NAMES:
-            if services.pop(name, None) is not None:
-                changed = True
+        unknown = set(services) - set(SERVICE_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown model catalog services: {', '.join(sorted(unknown))}")
         connections = self._normalize_connections(catalog)
         for name in SERVICE_NAMES:
             services.setdefault(name, _search_shell() if name == "search" else _service_shell())
@@ -535,7 +520,21 @@ class ModelCatalogService:
                     profile.setdefault("proxy", "")
                     profile["models"] = []
                 else:
-                    profile.setdefault("binding", "openai")
+                    profile.setdefault(
+                        "binding",
+                        "custom" if service_name in {"llm", "task", "embedding"} else "openai",
+                    )
+                    if service_name in {"llm", "task", "embedding"}:
+                        if not str(profile.get("binding") or "").strip():
+                            profile["binding"] = "custom"
+                            changed = True
+                        for field in ("provider", "binding"):
+                            binding = str(profile.get(field) or "")
+                            if binding and binding != "custom":
+                                raise ValueError(
+                                    f"Unknown {service_name} model provider {binding!r}; "
+                                    "only 'custom' is supported."
+                                )
                     profile.setdefault("extra_headers", {})
                     if service_name in LLM_SHAPED_SERVICES and _normalize_profile_api_format(
                         profile
@@ -560,6 +559,14 @@ class ModelCatalogService:
                     else:
                         models = profile.setdefault("models", [])
                     for model in models:
+                        if service_name in {"llm", "task", "embedding"}:
+                            for field in ("provider", "binding"):
+                                model_binding = str(model.get(field) or "")
+                                if model_binding and model_binding != "custom":
+                                    raise ValueError(
+                                        f"Unknown {service_name} model provider "
+                                        f"{model_binding!r}; only 'custom' is supported."
+                                    )
                         model.setdefault("id", f"{service_name}-model-{uuid4().hex[:8]}")
                         model.setdefault("name", model.get("model") or "Untitled Model")
                         model.setdefault("model", "")

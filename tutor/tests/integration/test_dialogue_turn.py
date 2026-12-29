@@ -123,14 +123,17 @@ class Script:
     def planning_events(self, body: dict[str, Any]) -> list[dict[str, Any]]:
         if not any(tool.get("name") == "submit_plan" for tool in body.get("tools") or []):
             raise AssertionError("a tool call that is not the dialogue planner's")
-        if self.reads:
+        # A provider told which tool to call calls it, scripted or not.
+        named = body.get("tool_choice") if isinstance(body.get("tool_choice"), dict) else {}
+        forced = named.get("name") == "search_material"
+        if self.reads and not forced:
             archive = self.reads.pop(0)
             item = {"type": "function_call", "id": f"fc_read_{archive}", "call_id": f"call_read_{archive}",
                     "name": "read_earlier_turn", "arguments": json.dumps({"archive_id": archive})}
             return [{"type": "response.output_item.done", "output_index": 0, "item": item},
                     {"type": "response.completed", "response": {"status": "completed", "output": [item]}}]
-        if self.queries:
-            query = self.queries.pop(0)
+        if self.queries or forced:
+            query = self.queries.pop(0) if self.queries else QUERY
             self.searches_sent += 1
             if self.on_plan is not None:
                 self.on_plan()
@@ -898,7 +901,7 @@ def test_a_turn_calls_no_model_beside_the_planner_and_writer_and_judges_no_focus
     turn = _turn(service_files, script, valves=_dialogue(), deeptutor={"mastery_snapshot": course_state})
     judged = [row for row in service_files.backend.judge_requests()[before:]
               if "SYNTH 顶点式" in json.dumps(row["body"], ensure_ascii=False)]
-    assert judged == [] and turn.searches == [] and _record(turn)["searches"] == []
+    assert judged == [] and len(turn.searches) == 1 and len(_record(turn)["searches"]) == 1
     assert script.kinds() == ["planner", "writer"]
 
 
@@ -917,7 +920,7 @@ def test_a_planner_handoff_is_passed_on_and_nothing_is_written(service_files):  
     # With the debug channel on, every stage of a turn reaches the stream.
     turn = _turn(service_files, script, valves={**_dialogue(), "debug": True}, handoff_allowed=True)
     assert _handed_over(turn) == ASKED
-    assert script.kinds() == ["planner"] and turn.searches == []
+    assert script.kinds() == ["planner"] and len(turn.searches) == 1
     record = _record(turn)
     assert record["handoff"] == {"to": "academic_affairs", "request_from": "plan", "chars": len(ASKED)}
     assert record["plan"]["model"]
@@ -1388,13 +1391,13 @@ def _own_rows() -> list[dict[str, Any]]:
     ([("from_student", "一")], _search_response([], "unavailable", "search_failed"), True),
     ([("from_student", "一")], _search_response([], "weak", "no_sources", [
         _NONE_LONG, "Student files not read yet: 1."]), True),
-], ids=["found", "no_match", "no_more", "reference_only", "no_search", "failed", "still_being_read"])
+], ids=["found", "no_match", "no_more", "reference_only", "mandatory_search", "failed", "still_being_read"])
 def test_the_student_is_told_of_a_long_file_only_when_it_was_not_searched(
         service_files, queries, answer, noted) -> None:  # noqa: F811
     script = Script([plan()], queries=queries, search=bool(queries))
     turn = _turn(service_files, script, valves=_dialogue(), attachments=_long_file,
                  refs=(_ref("f", "SYNTH-LONG.pdf", "file"),), chunks=lambda body: copy.deepcopy(answer))
-    assert len(turn.searches) == len(queries)
+    assert len(turn.searches) == max(1, len(queries))
     assert turn.text.endswith(_LONG_NOTE) is noted
     assert ("没有通读" in turn.text) is noted and "只查了" not in turn.text
 
@@ -1709,7 +1712,9 @@ def test_planner_reads_the_exchange_behind_a_summary_note(service_files) -> None
                     reads=("hs-tutor-16", "hs-tutor-99"))
     turn = _turn(service_files, script, valves=_dialogue(), messages=_long_session(),
                  archives={"hs-tutor-16": ARCHIVE_16})
-    read, unknown, _search = _search_results(script)
+    results = _search_results(script)
+    read = next(row for row in results if row.get("archive_id") == "hs-tutor-16")
+    unknown = next(row for row in results if "error" in row)
     assert read.pop("total_chars") == len(read["text"])
     assert read == {"archive_id": "hs-tutor-16", "offset": 0, "text":
                     "Student: 配方我只做到 $\\alpha(x-h)^2$ 这一步\n\n"
@@ -1740,7 +1745,7 @@ def test_the_apps_pointer_to_an_oversized_turn_is_not_the_students_message(
     # The planner is told that the previous turn is missing, and can open it.
     assert '<missing_turn archive_id=\\"hs-tutor-18\\">' in script.bodies("planner")[0]
     # The student's message continues from the end of that turn, so the end comes first.
-    read = _search_results(script)[0]
+    read = next(row for row in _search_results(script) if row.get("archive_id") == "hs-tutor-18")
     assert read["text"].endswith("最后留给你：$\\alpha h^2$ 该加还是该减？") and ":cite" not in read["text"]
     assert read["total_chars"] > 24_000 and read["offset"] == read["total_chars"] - len(read["text"])
     assert _record(turn)["session_summary"]["missing_turn"] is True
@@ -1768,7 +1773,8 @@ def test_the_planner_reads_earlier_turns_by_their_points_and_the_writer_by_their
                                             "顶点怎么找？", "POINT ONE AGO", "REPLY ONE AGO")]
     assert order == sorted(order) and "REPLY TWO AGO" not in told
     # Without a summary too, the words of a turn that shows only its points can be opened.
-    assert _search_results(script)[0]["text"].startswith("Student: 配方我只做到")
+    read = next(row for row in _search_results(script) if row.get("archive_id") == "hs-tutor-3")
+    assert read["text"].startswith("Student: 配方我只做到")
     writer = script.bodies("writer")[0]
     assert "REPLY TWO AGO" in writer and "REPLY ONE AGO" in writer
     assert "AGO" not in writer.replace("REPLY TWO AGO", "").replace("REPLY ONE AGO", "") and "学过配方" not in writer

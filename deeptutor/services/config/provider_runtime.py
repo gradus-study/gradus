@@ -4,13 +4,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import ipaddress
 import json
 import os
 from typing import Any
-from urllib.parse import urlparse
 
-from deeptutor.services.keypool import primary_api_key
 from deeptutor.services.model_selection import LLMSelection, apply_llm_selection_to_catalog
 from deeptutor.services.provider_registry import (
     NANOBOT_LLM_PROVIDERS,
@@ -18,10 +15,6 @@ from deeptutor.services.provider_registry import (
     ProviderSpec,
     api_format_for_provider,
     api_format_from_legacy,
-    canonical_provider_name,
-    find_by_model,
-    find_by_name,
-    find_gateway,
     wire_api_for_provider,
     wire_api_from_api_format,
 )
@@ -36,11 +29,7 @@ from deeptutor.services.voice.config import (
 )
 
 from .embedding_endpoint import (
-    EMBEDDING_PROVIDER_ALIASES,
-    EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS,
-    dashscope_embedding_endpoint,
     embedding_endpoint_validation_error,
-    gemini_default_embedding_endpoint,
     normalize_embedding_endpoint_for_display,
 )
 from .loader import load_config_with_main
@@ -128,7 +117,7 @@ def supported_search_providers_hint() -> str:
     return ", ".join(name for name in SEARCH_PROVIDERS if name != "none")
 
 
-LLM_LOCALHOST_PROVIDERS = ("ollama", "vllm")
+LLM_LOCALHOST_PROVIDERS: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -157,143 +146,12 @@ class EmbeddingProviderSpec:
 
 
 EMBEDDING_PROVIDERS: dict[str, EmbeddingProviderSpec] = {
-    "openai": EmbeddingProviderSpec(
-        label="OpenAI",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["openai"],
-        keywords=("openai", "text-embedding", "ada-002", "embedding-3"),
-        is_local=False,
-        default_model="text-embedding-3-large",
-        default_dim=3072,
-    ),
-    "mistral": EmbeddingProviderSpec(
-        label="Mistral",
-        adapter="openai_compat",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["mistral"],
-        keywords=("mistral", "mistral-embed", "codestral-embed"),
-        is_local=False,
-        default_model="mistral-embed",
-        default_dim=1024,
-    ),
-    "gemini": EmbeddingProviderSpec(
-        label="Gemini",
-        adapter="gemini",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["gemini"],
-        keywords=("gemini", "gemini-embedding", "text-embedding"),
-        is_local=False,
-        default_model="gemini-embedding-2",
-        default_dim=3072,
-    ),
-    "azure_openai": EmbeddingProviderSpec(
-        label="Azure OpenAI",
-        mode="direct",
-        default_api_base="",
-        keywords=("azure", "aoai"),
-        is_local=False,
-    ),
-    "cohere": EmbeddingProviderSpec(
-        label="Cohere",
-        adapter="cohere",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["cohere"],
-        keywords=("cohere", "embed-v4", "embed-english", "embed-multilingual"),
-        is_local=False,
-        default_model="embed-v4.0",
-        default_dim=1024,
-        multimodal=True,
-    ),
-    "jina": EmbeddingProviderSpec(
-        label="Jina",
-        adapter="jina",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["jina"],
-        keywords=("jina", "jina-embeddings"),
-        is_local=False,
-        default_model="jina-embeddings-v3",
-        default_dim=1024,
-    ),
-    "ollama": EmbeddingProviderSpec(
-        label="Ollama",
-        adapter="ollama",
-        mode="local",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["ollama"],
-        keywords=("ollama", "nomic-embed", "mxbai", "snowflake-arctic", "all-minilm"),
-        is_local=True,
-        default_model="nomic-embed-text",
-        default_dim=768,
-    ),
-    "vllm": EmbeddingProviderSpec(
-        label="vLLM / LM Studio",
-        mode="local",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["vllm"],
-        keywords=("vllm", "lmstudio"),
-        is_local=True,
-    ),
-    "lemonade": EmbeddingProviderSpec(
-        label="Lemonade Server",
-        mode="local",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["lemonade"],
-        keywords=("lemonade",),
-        is_local=True,
-    ),
-    "siliconflow": EmbeddingProviderSpec(
-        label="SiliconFlow",
-        adapter="openai_compat",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["siliconflow"],
-        keywords=(
-            "siliconflow",
-            "qwen3-embedding",
-            "qwen3-vl-embedding",
-            "bge-m3",
-            "Pro/BAAI",
-        ),
-        is_local=False,
-        default_model="Qwen/Qwen3-Embedding-8B",
-        default_dim=4096,
-        max_batch_items=32,
-        multimodal=True,
-    ),
-    "aliyun": EmbeddingProviderSpec(
-        label="Aliyun DashScope",
-        adapter="dashscope_native",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["aliyun"],
-        keywords=("dashscope", "qwen3-vl-embedding", "qwen3-embedding", "aliyun", "bailian"),
-        is_local=False,
-        default_model="qwen3-vl-embedding",
-        default_dim=2560,
-        max_batch_items=20,
-        multimodal=True,
-    ),
     "custom": EmbeddingProviderSpec(
-        label="OpenAI Compatible",
-        mode="direct",
+        label="Custom",
         default_api_base="",
         keywords=(),
         is_local=False,
-    ),
-    # Retained for legacy configs only. Public Settings providers use exact
-    # endpoint URLs and raw HTTP adapters so no request path is hidden.
-    "custom_openai_sdk": EmbeddingProviderSpec(
-        label="Custom (OpenAI SDK)",
-        adapter="openai_sdk",
-        mode="direct",
-        default_api_base="",
-        keywords=(),
-        is_local=False,
-    ),
-    "openrouter": EmbeddingProviderSpec(
-        label="OpenRouter",
-        adapter="openai_compat",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["openrouter"],
-        keywords=("openrouter",),
-        is_local=False,
-    ),
-    "opper": EmbeddingProviderSpec(
-        label="Opper",
-        adapter="openai_compat",
-        default_api_base=EMBEDDING_PROVIDER_DEFAULT_ENDPOINTS["opper"],
-        keywords=("opper",),
-        is_local=False,
-        default_model="openai/text-embedding-3-large",
-        default_dim=3072,
-    ),
+    )
 }
 
 
@@ -575,6 +433,10 @@ def _as_str(value: Any) -> str:
     return str(value).strip() if value is not None else ""
 
 
+def _model_provider_name(profile: dict[str, Any]) -> str:
+    return _as_str(profile.get("binding")) or _as_str(profile.get("provider")) or "custom"
+
+
 def _as_api_key(value: Any) -> str | list[str]:
     if isinstance(value, list):
         return [key for item in value if (key := _as_str(item))]
@@ -592,17 +454,6 @@ def _to_headers(value: Any) -> dict[str, str]:
         if isinstance(parsed, dict):
             return {str(k): str(v) for k, v in parsed.items() if str(k).strip() and v is not None}
     return {}
-
-
-def _is_local_base_url(base_url: str | None) -> bool:
-    if not base_url:
-        return False
-    try:
-        parsed = urlparse(base_url if "://" in base_url else f"http://{base_url}")
-    except Exception:
-        return False
-    host = (parsed.hostname or "").lower()
-    return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local")
 
 
 def _load_catalog(catalog: dict[str, Any] | None) -> dict[str, Any]:
@@ -651,12 +502,12 @@ def _register_catalog_capabilities(catalog: dict[str, Any]) -> None:
         for profile in service.get("profiles", []) or []:
             if not isinstance(profile, dict):
                 continue
-            binding = canonical_provider_name(_as_str(profile.get("binding"))) or ""
+            binding = _as_str(profile.get("binding"))
             for model in profile.get("models", []) or []:
                 if not isinstance(model, dict):
                     continue
                 effective = resolve_profile_provider(catalog, service_name, profile, model)
-                binding = canonical_provider_name(_as_str(effective.get("binding"))) or ""
+                binding = _as_str(effective.get("binding"))
                 overrides = _model_capabilities(model)
                 if overrides:
                     entries.append((binding, _as_str(model.get("model")), overrides))
@@ -680,9 +531,11 @@ def _collect_provider_pool(catalog: dict[str, Any]) -> dict[str, NormalizedProvi
         profile = resolve_profile_provider(
             catalog, "llm", raw, next(iter(raw.get("models", [])), None)
         )
-        name = canonical_provider_name(_as_str(profile.get("binding")))
-        if not name:
-            continue
+        name = _model_provider_name(profile)
+        if name != "custom":
+            raise ValueError(
+                f"Unknown LLM model provider {name!r}; only 'custom' is supported."
+            )
         providers[name] = NormalizedProviderConfig(
             name=name,
             api_key=_as_api_key(profile.get("api_key")),
@@ -701,51 +554,9 @@ def _choose_resolved_provider(
     api_base: str | None,
     provider_pool: dict[str, NormalizedProviderConfig],
 ) -> ProviderSpec:
-    explicit_spec = find_by_name(hint) if hint else None
-    detected_gateway = find_gateway(
-        provider_name=None,
-        api_key=primary_api_key(api_key),
-        api_base=api_base or None,
-    )
-    # Keep backward compatibility: old `binding=openai` should not block
-    # gateway detection when key/base clearly indicates a gateway provider.
-    if (
-        explicit_spec
-        and detected_gateway
-        and detected_gateway.is_gateway
-        and explicit_spec.name == "openai"
-    ):
-        return detected_gateway
-    if explicit_spec:
-        return explicit_spec
-    if detected_gateway:
-        return detected_gateway
-
-    model_spec = find_by_model(model)
-    if model_spec:
-        return model_spec
-
-    if _is_local_base_url(api_base):
-        if api_base and "11434" in api_base:
-            return find_by_name("ollama") or find_by_name("vllm") or find_by_name("openai")
-        return find_by_name("vllm") or find_by_name("ollama") or find_by_name("openai")
-
-    for spec in PROVIDERS:
-        configured = provider_pool.get(spec.name)
-        if not configured:
-            continue
-        if spec.is_gateway and (configured.api_key or configured.api_base):
-            return spec
-    for spec in PROVIDERS:
-        configured = provider_pool.get(spec.name)
-        if not configured:
-            continue
-        if spec.is_local and configured.api_base:
-            return spec
-        if configured.api_key:
-            return spec
-
-    return find_by_name("openai") or PROVIDERS[0]
+    if hint != "custom":
+        raise ValueError(f"Unknown LLM model provider {hint!r}; only 'custom' is supported.")
+    return PROVIDERS[0]
 
 
 def resolve_llm_runtime_config(
@@ -782,10 +593,18 @@ def resolve_llm_runtime_config(
     loaded = apply_llm_selection_to_catalog(loaded, selection)
 
     profile, model = _active_profile_and_model(loaded, catalog_service, service_name)
+    if profile is not None:
+        profile = resolve_profile_provider(loaded, service_name, profile, model)
     resolved_model = _as_str((model or {}).get("model"))
 
-    binding_hint_raw = _as_str((profile or {}).get("binding"))
-    binding_hint = canonical_provider_name(binding_hint_raw)
+    binding_hint_raw = _model_provider_name(profile) if profile is not None else "custom"
+    if binding_hint_raw != "custom":
+        service_label = "task" if service_name == "task" else "LLM"
+        raise ValueError(
+            f"Unknown {service_label} model provider {binding_hint_raw!r}; "
+            "only 'custom' is supported."
+        )
+    binding_hint = binding_hint_raw
 
     active_api_key = _as_api_key((profile or {}).get("api_key"))
     active_api_base = _as_str((profile or {}).get("base_url"))
@@ -860,20 +679,6 @@ def resolve_llm_runtime_config(
     )
 
 
-def _canonical_embedding_provider_name(name: str | None) -> str | None:
-    if not name:
-        return None
-    key = name.strip().replace("-", "_")
-    if not key:
-        return None
-    key = EMBEDDING_PROVIDER_ALIASES.get(key, key)
-    key = canonical_provider_name(key) or key
-    key = EMBEDDING_PROVIDER_ALIASES.get(key, key)
-    if key in EMBEDDING_PROVIDERS:
-        return key
-    return None
-
-
 def _collect_embedding_provider_pool(
     catalog: dict[str, Any],
 ) -> dict[str, NormalizedProviderConfig]:
@@ -883,9 +688,11 @@ def _collect_embedding_provider_pool(
         profile = resolve_profile_provider(
             catalog, "embedding", raw, next(iter(raw.get("models", [])), None)
         )
-        name = _canonical_embedding_provider_name(_as_str(profile.get("binding")))
-        if not name:
-            continue
+        name = _model_provider_name(profile)
+        if name != "custom":
+            raise ValueError(
+                f"Unknown embedding model provider {name!r}; only 'custom' is supported."
+            )
         providers[name] = NormalizedProviderConfig(
             name=name,
             api_key=_as_api_key(profile.get("api_key")),
@@ -943,53 +750,6 @@ def _coerce_optional_int(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _is_nonpublic_embedding_host(hostname: str) -> bool:
-    """Loopback, LAN, and container names that are not a public vendor host."""
-    host = hostname.lower().strip("[]").rstrip(".")
-    if not host:
-        return False
-    if host in {
-        "localhost",
-        "127.0.0.1",
-        "::1",
-        "lemonade",
-        "host.docker.internal",
-        "gateway.docker.internal",
-    }:
-        return True
-    if host.endswith(".local") or host.endswith(".internal"):
-        return True
-    # Docker Compose service names are a single DNS label.
-    if "." not in host:
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return bool(address.is_private or address.is_loopback or address.is_link_local)
-
-
-def _is_legacy_lemonade_endpoint(api_base: str) -> bool:
-    """Keyless Lemonade servers saved as a generic OpenAI-compatible URL.
-
-    Unraid and Docker installs often point at a LAN address or
-    ``host.docker.internal`` and store the chat root (``/api/v1``) rather than
-    the embeddings path. Those still have to resolve as local Lemonade, or
-    knowledge-base creation demands an API key the server does not use (#1782).
-    A public host on the same port stays a remote OpenAI-compatible endpoint.
-    """
-    try:
-        endpoint = urlparse(api_base if "://" in api_base else f"http://{api_base}")
-        if endpoint.port != 13305:
-            return False
-    except ValueError:
-        return False
-    if not _is_nonpublic_embedding_host(endpoint.hostname or ""):
-        return False
-    path = endpoint.path.rstrip("/")
-    return path.endswith(("/embeddings", "/v1")) or path in {"", "/"}
-
-
 def _resolve_embedding_provider(
     *,
     hint: str | None,
@@ -997,47 +757,11 @@ def _resolve_embedding_provider(
     api_base: str | None,
     provider_pool: dict[str, NormalizedProviderConfig],
 ) -> str:
-    if api_base and _is_legacy_lemonade_endpoint(api_base) and hint in {None, "custom", "openai"}:
-        # Older keyless Lemonade profiles were saved as generic OpenAI
-        # Compatible embeddings. Recognize that endpoint before a Qwen3 model
-        # name is mistaken for a remote embedding vendor (#1568, #1782).
-        return "lemonade"
-
-    if _is_local_base_url(api_base) and hint in {None, "custom", "openai"}:
-        # Ollama also serves OpenAI-compatible embeddings on /v1/embeddings.
-        # Select the wire protocol by path, not by a port substring.
-        endpoint = urlparse(api_base if "://" in api_base else f"http://{api_base}")
-        path = endpoint.path.rstrip("/")
-        try:
-            native_root = not path and endpoint.port == 11434
-        except ValueError:
-            native_root = False
-        if path in {"/api/embed", "/api/embeddings"} or native_root:
-            return "ollama"
-        return "vllm"
-
-    if hint and hint in EMBEDDING_PROVIDERS:
-        return hint
-
-    model_lower = (model or "").lower()
-    model_prefix = model_lower.split("/", 1)[0].replace("-", "_") if "/" in model_lower else ""
-    if model_prefix in EMBEDDING_PROVIDERS:
-        return model_prefix
-
-    for provider_name, spec in EMBEDDING_PROVIDERS.items():
-        if any(keyword in model_lower for keyword in spec.keywords):
-            return provider_name
-
-    for provider_name, spec in EMBEDDING_PROVIDERS.items():
-        configured = provider_pool.get(provider_name)
-        if not configured:
-            continue
-        if spec.is_local and configured.api_base:
-            return provider_name
-        if configured.api_key:
-            return provider_name
-
-    return "openai"
+    if hint and hint != "custom":
+        raise ValueError(
+            f"Unknown embedding model provider {hint!r}; only 'custom' is supported."
+        )
+    return "custom"
 
 
 def resolve_embedding_runtime_config(
@@ -1049,14 +773,19 @@ def resolve_embedding_runtime_config(
     catalog_service = service or get_model_catalog_service()
     loaded = _load_catalog(catalog)
     profile, model = _active_profile_and_model(loaded, catalog_service, "embedding")
+    if profile is not None:
+        profile = resolve_profile_provider(loaded, "embedding", profile, model)
     resolved_model = _as_str((model or {}).get("model"))
     if not resolved_model:
         raise ValueError(
             "No active embedding model is configured. Set it in Settings > Embedding models."
         )
 
-    binding_hint_raw = _as_str((profile or {}).get("binding"))
-    binding_hint = _canonical_embedding_provider_name(binding_hint_raw)
+    binding_hint = _model_provider_name(profile) if profile is not None else "custom"
+    if binding_hint != "custom":
+        raise ValueError(
+            f"Unknown embedding model provider {binding_hint!r}; only 'custom' is supported."
+        )
 
     active_api_key = _as_api_key((profile or {}).get("api_key"))
     active_api_base = _as_str((profile or {}).get("base_url"))
@@ -1087,24 +816,7 @@ def resolve_embedding_runtime_config(
     api_key = active_api_key or (mapped.api_key if mapped else "")
     api_base = active_api_base or ((mapped.api_base or "") if mapped else "")
     if not api_base:
-        if provider_name == "gemini":
-            # Gemini's native endpoint embeds the selected model in the path,
-            # and only Embedding 2 defaults to it — see
-            # gemini_default_embedding_endpoint for why 001 stays where it was.
-            api_base = gemini_default_embedding_endpoint(resolved_model)
-        elif spec.default_api_base:
-            api_base = spec.default_api_base
-    if provider_name == "lemonade" and api_base:
-        # Chat-root URLs such as ``/api/v1`` are what Settings saves for an
-        # OpenAI-compatible Lemonade connection. Embedding calls need the
-        # ``/embeddings`` path or the client rejects them after the key check.
-        api_base = normalize_embedding_endpoint_for_display("lemonade", api_base)
-    if provider_name == "aliyun":
-        # DashScope's SDK derives the endpoint from the model id and ignores any
-        # configured URL, so a saved multimodal endpoint would mislead the
-        # diagnostic for a text model (issue #660). Surface the true per-model
-        # endpoint the SDK will actually POST to.
-        api_base = dashscope_embedding_endpoint(resolved_model)
+        api_base = spec.default_api_base
     api_version = active_api_version or ((mapped.api_version or "") if mapped else "")
     extra_headers = active_extra_headers or ((mapped.extra_headers or {}) if mapped else {})
 
@@ -1448,7 +1160,6 @@ __all__ = [
     "STT_PROVIDERS",
     "resolve_tts_runtime_config",
     "resolve_stt_runtime_config",
-    "EMBEDDING_PROVIDER_ALIASES",
     "embedding_endpoint_validation_error",
     "normalize_embedding_endpoint_for_display",
     "NormalizedProviderConfig",

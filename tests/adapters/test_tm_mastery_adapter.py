@@ -26,6 +26,7 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.runtime.orchestrator import ChatOrchestrator
 from deeptutor.runtime.stream_bus import StreamBus
+from tests._support.timing import eventually
 from tests.adapters.tm_service_stub import SYNTHETIC_TOKEN, StubRequest, TmServiceStub
 
 pytestmark = pytest.mark.usefixtures("no_turn_attachments")
@@ -146,14 +147,6 @@ async def _run(
     finally:
         reset_current_user(token)
     return stream
-
-
-async def _wait_for(predicate, *, timeout: float = 2.0) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while not predicate():
-        if asyncio.get_running_loop().time() >= deadline:
-            raise AssertionError("condition was not met in time")
-        await asyncio.sleep(0)
 
 
 def _first_request(stub: TmServiceStub) -> StubRequest:
@@ -572,7 +565,7 @@ async def test_read_idle_timeout_maps_to_timeout_and_closes(monkeypatch, stub):
     assert exc_info.value.error_code == "tm_service_timeout"
     assert exc_info.value.retryable is True
     assert exc_info.value.partial_response is True
-    await _wait_for(lambda: _first_request(stub).client_disconnected, timeout=2)
+    await eventually(lambda: _first_request(stub).client_disconnected)
 
 
 @pytest.mark.asyncio
@@ -605,11 +598,13 @@ async def test_cancellation_propagates_and_disconnects(monkeypatch, stub):
     )
     stream = RecordingStream()
     task = asyncio.create_task(TmMasteryCapability().run(_context(mode="slow"), stream))
-    await _wait_for(lambda: stub.request_count == 1 and _first_request(stub).sent_event_types)
+    await eventually(
+        lambda: stub.request_count == 1 and bool(_first_request(stub).sent_event_types)
+    )
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    await _wait_for(lambda: _first_request(stub).client_disconnected, timeout=2)
+    await eventually(lambda: _first_request(stub).client_disconnected)
     assert all(
         event.type not in {StreamEventType.ERROR, StreamEventType.DONE} for event in stream.events
     )

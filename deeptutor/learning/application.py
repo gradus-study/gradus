@@ -79,7 +79,7 @@ from deeptutor.learning.teaching_repository import TeachingRepository
 from deeptutor.learning.turn_focus import revoke_turn_focus
 from deeptutor.learning.turn_operations import TurnOperations
 from deeptutor.services.session.events import SessionDeleted, SessionScope
-from deeptutor.services.session.ports import SessionReadPort, is_reserved_session_id
+from deeptutor.services.session.ports import is_reserved_session_id
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -230,8 +230,6 @@ class _CourseOperations:
                         now,
                     )
                 )
-                if user_id:
-                    TeachingRepository(conn).stamp_clean_point_user(user_id)
                 self._insert_alias(
                     conn, course_id, user_id, discipline, name, name_key, "canonical", now
                 )
@@ -2081,7 +2079,7 @@ class _PathOperations:
     def load(self, book_id: str) -> LearningProgress | None:
         path_id = self._validate_id(book_id)
         self._import_legacy_if_needed(path_id)
-        with self._point_read(path_id=path_id) as conn:
+        with self._point_read() as conn:
             return PathRepository(conn).load(
                 path_id,
                 user_id=self._point_owner_id(conn, path_id=path_id),
@@ -2103,7 +2101,7 @@ class _PathOperations:
     ) -> tuple[LearningProgress | None, list[LearningEvidence], int]:
         path_id = self._validate_id(book_id)
         self._import_legacy_if_needed(path_id)
-        with self._point_read(path_id=path_id) as conn:
+        with self._point_read() as conn:
             return PathRepository(conn).load_with_learning_evidence(
                 path_id,
                 knowledge_point_id,
@@ -3478,27 +3476,11 @@ class LearningApplication(
         return user_id
 
     @contextmanager
-    def _point_read(
-        self, *, course_id: str = "", path_id: str = ""
-    ) -> Iterator[sqlite3.Connection]:
-        needs_stamp = False
+    def _point_read(self) -> Iterator[sqlite3.Connection]:
         with self._read() as conn:
             nested = conn.in_transaction
             with self._database.transaction(connection=conn, mode=None if nested else "DEFERRED"):
                 yield conn
-                if not nested and (
-                    not path_id
-                    or conn.execute(
-                        "SELECT 1 FROM mastery_paths WHERE path_id=?", (path_id,)
-                    ).fetchone()
-                    is not None
-                ):
-                    repo = TeachingRepository(conn)
-                    user_id = self._point_owner_id(conn, course_id=course_id, path_id=path_id)
-                    needs_stamp = repo.clean_point_user_needs_stamp(user_id)
-        if needs_stamp:
-            with self._write() as conn:
-                TeachingRepository(conn).stamp_clean_point_user(user_id)
 
     @contextmanager
     def import_probe(self) -> Iterator[_ImportReadProbe]:
@@ -3555,124 +3537,6 @@ class LearningApplication(
                 turn_id=turn_id,
             )
 
-    async def migrate_point_learning_records(
-        self,
-        readers: Mapping[str, SessionReadPort],
-        *,
-        user_id: str,
-        apply: bool = False,
-        backup_path: Path | None = None,
-    ) -> dict[str, Any]:
-        """Migrate a user's legacy facts; callers must pass every workspace of the user.
-
-        An existing backup destination is retained for retries and batch migration.
-        """
-        from deeptutor.learning.point_migration import PointMigrationPlanner
-
-        if not user_id:
-            raise ValueError("Migration requires an explicit user_id")
-        if "" not in readers or any(reader is None for reader in readers.values()):
-            raise ValueError('Migration requires readers for every workspace, including default ""')
-        user = user_id
-        with self._database.connect(initialize=False, read_only=True) as conn:
-            with self._database.transaction(connection=conn, mode="DEFERRED"):
-                unowned = PathRepository(conn).unowned_point_migration_paths()
-                if self._database.point_legacy_migration_applied(conn, user_id=user):
-                    return {
-                        "accepted": [],
-                        "preserved": [],
-                        "conflicts": [],
-                        "unowned": unowned,
-                        "applied": False,
-                        "already_applied": True,
-                    }
-                paths = PathRepository(conn).point_migration_paths(user)
-                sources = TeachingRepository(conn).legacy_point_sources(user)
-                turns = TeachingRepository(conn).migration_point_turns(user)
-                revocations = []
-        report = await PointMigrationPlanner.plan(sources, paths, turns, readers, user, revocations)
-        report["unowned"] = unowned
-        report["applied"] = False
-        if not apply:
-            return report
-        if report["conflicts"]:
-            raise ValueError("Conflicting point facts; migration refused")
-        if backup_path is None:
-            raise ValueError("Apply requires a backup destination")
-        self._database.backup_once(backup_path)
-        self._database.ensure_initialized()
-        with self._write() as conn:
-            if self._database.point_legacy_migration_applied(conn, user_id=user):
-                return {
-                    "accepted": [],
-                    "preserved": [],
-                    "conflicts": [],
-                    "unowned": unowned,
-                    "applied": False,
-                    "already_applied": True,
-                }
-            if (
-                PathRepository(conn).point_migration_paths(user) != paths
-                or TeachingRepository(conn).legacy_point_sources(user) != sources
-                or TeachingRepository(conn).migration_point_turns(user) != turns
-            ):
-                raise ValueError("Library changed during migration; retry from a fresh snapshot")
-            repo = TeachingRepository(conn)
-            for workspace in readers:
-                sessions = {
-                    session
-                    for session, holders in report["session_workspaces"].items()
-                    if holders == [workspace]
-                }
-                for (session, turn), context in turns.items():
-                    if session in sessions and (
-                        context["status"] != "active" or context["deleted"]
-                    ):
-                        repo.revoke_points(
-                            user_id=user,
-                            workspace_id=workspace,
-                            session_id=session,
-                            turn_ids=[turn],
-                            now=time.time(),
-                            change_event_id="migration",
-                        )
-            for record in report["accepted"]:
-                workspace = record["workspace_id"]
-                if repo.point_revoked(
-                    user,
-                    workspace,
-                    record["session_id"],
-                    record["turn_id"],
-                    record["message_id"] or "",
-                ):
-                    continue
-                repo.append_point(
-                    **record,
-                    user_id=user,
-                    entry_key=f"migration:{record['session_id']}:{record['turn_id']}:{record['kp_id']}",
-                    entry_type="teaching_turn",
-                    source_ref=record["turn_id"],
-                    origin="migration",
-                    created_at=time.time(),
-                )
-                repo.migration_focus_receipt(
-                    user, workspace, record["session_id"], record["turn_id"], record["path_id"]
-                )
-            for path_id in paths:
-                PathRepository(conn).strip_legacy_point_fields(path_id)
-            self._database.record_point_migration(conn)
-            self._database.record_point_legacy_migration(conn, user_id=user)
-        report["applied"] = True
-        return report
-
-    def point_migration_users(self) -> list[str]:
-        with self._database.connect(initialize=False, read_only=True) as conn:
-            return PathRepository(conn).point_migration_users()
-
-    def point_migration_applied(self, user_id: str) -> bool:
-        with self._database.connect(initialize=False, read_only=True) as conn:
-            return self._database.point_legacy_migration_applied(conn, user_id=user_id)
-
     def turn_course_id(self, session_id: str, turn_id: str) -> str:
         """The course a recorded turn ran in, or ``""`` when the turn has none or is unknown."""
         from deeptutor.learning.point_learning import PointLearningUnavailable
@@ -3692,7 +3556,7 @@ class LearningApplication(
         if not user_id or (user_id, workspace_id) != (self.scope.user_id, self.scope.workspace_id):
             raise PointLearningUnavailable("Point learning scope unavailable")
         try:
-            with self._point_read(course_id=course_id) as conn:
+            with self._point_read() as conn:
                 if (
                     conn.execute(
                         "SELECT 1 FROM mastery_schema_migrations WHERE name=?",
@@ -3719,15 +3583,11 @@ class LearningApplication(
                 TeachingRepository(conn).project_points(
                     progress, user_id=owner_id, workspace_id=workspace_id
                 )
-                return progress, (
-                    []
-                    if progress._point_migration_pending
-                    else [
-                        {k: v for k, v in r.items() if k not in ("turn_created_at", "turn_order")}
-                        for r in progress._point_records
-                        if r["entry_type"] != "navigation"
-                    ]
-                )
+                return progress, [
+                    {k: v for k, v in r.items() if k not in ("turn_created_at", "turn_order")}
+                    for r in progress._point_records
+                    if r["entry_type"] != "navigation"
+                ]
         except (sqlite3.OperationalError, FileNotFoundError) as exc:
             raise PointLearningUnavailable("Point learning library unavailable") from exc
 
@@ -3746,7 +3606,7 @@ class LearningApplication(
         if not user_id or (user_id, workspace_id) != (self.scope.user_id, self.scope.workspace_id):
             raise PointLearningUnavailable("Point learning scope unavailable")
         try:
-            with self._point_read(course_id=course_id) as conn:
+            with self._point_read() as conn:
                 if (
                     conn.execute(
                         "SELECT 1 FROM mastery_schema_migrations WHERE name=?",
@@ -3771,11 +3631,7 @@ class LearningApplication(
                 if kp_id not in ids:
                     raise PointLearningUnavailable("Knowledge point unavailable")
                 repository = TeachingRepository(conn)
-                migration_pending = repository.point_migration_pending(owner_id)
-
                 def read_page(before: tuple[float, int] | None, limit: int) -> list[dict[str, Any]]:
-                    if migration_pending:
-                        return []
                     return repository.point_record_page(
                         path_id,
                         kp_id,

@@ -50,12 +50,31 @@ test("in learning mode the tutor answers, and the answer is still there after a 
 
 test("stopping keeps what was written, also after a reload, and the next question is answered", async ({ page }) => {
   const [stopped, next] = [scenario("stopped"), scenario("after-stop")];
+  let confirmStopped: () => void = () => {};
+  const stoppedOnServer = new Promise<void>(resolve => {
+    confirmStopped = resolve;
+  });
+  await page.routeWebSocket(/\/ws(\?|$)/, socket => {
+    const server = socket.connectToServer();
+    server.onMessage(message => {
+      const event = JSON.parse(String(message)) as {
+        type?: string;
+        metadata?: { status?: string };
+      };
+      if (event.type === "done" && event.metadata?.status === "cancelled") {
+        confirmStopped();
+      }
+      socket.send(message);
+    });
+  });
   await page.goto("/chat");
   await ask(page, `case:${stopped}:hold`);
   await expect(answers(page)).toHaveText(`Opening of ${stopped}.`);
 
   await stop(page).click();
   await expect(stop(page)).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: /^Stopped$/ })).toBeVisible();
+  await stoppedOnServer;
   await release(stopped);
   for (const reload of [false, true]) {
     if (reload) await page.reload();

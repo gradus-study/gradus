@@ -1,5 +1,5 @@
 // Modified by the Gradus project, 2026.
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "@/i18n/init";
 import { composerText } from "@/tests/helpers/composer-editor";
@@ -41,7 +41,6 @@ beforeEach(() => {
         const doc = DOCS[match[1]];
         return Response.json({
           ...doc,
-          parent_id: null,
           icon: "",
           cover: "",
           pinned: false,
@@ -54,7 +53,6 @@ beforeEach(() => {
           documents: Object.values(DOCS).map((doc) => ({
             ...doc,
             preview: doc.content,
-            parent_id: null,
             icon: "",
             cover: "",
             pinned: false,
@@ -87,5 +85,13 @@ describe("co-writer route integration", () => {
         "Limits and continuity",
       ),
     );
+  });
+
+  it("does not offer sub-page or parent-level controls on a note page", async () => {
+    render(<CoWriterPage />);
+    await screen.findByRole("textbox", { name: "Note content" });
+    fireEvent.click(screen.getByRole("button", { name: "More note actions" }));
+    expect(screen.queryByRole("menuitem", { name: /subpage|top level/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /subpage/i })).toBeNull();
   });
 });

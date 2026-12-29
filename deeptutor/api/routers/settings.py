@@ -16,7 +16,7 @@ from copy import deepcopy
 import json
 import logging
 import time
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
@@ -317,10 +317,17 @@ class ModelCapabilitiesQuery(BaseModel):
 
 
 class ProviderProbePayload(BaseModel):
-    binding: str = "openai"
+    binding: str = "custom"
     base_url: str = ""
     api_key: str | list[str] | None = None
-    api_format: str = "auto"
+    api_format: str = Field(
+        default="auto",
+        description=(
+            "Interface format for the custom model endpoint. Select "
+            "'openai_responses' explicitly to use the Responses API; 'auto' "
+            "uses Chat Completions (native web search may use Responses)."
+        ),
+    )
     api_version: str = ""
     extra_headers: dict[str, str] | str | None = None
     proxy: str = ""
@@ -368,19 +375,6 @@ class PersonaDefaultUpdate(BaseModel):
     """
 
     default_persona: str = Field(default="", max_length=64)
-
-
-class DocumentParsingUpdate(BaseModel):
-    """Update the active document parser settings."""
-
-    engine: Optional[str] = None
-    engines: Optional[dict[str, dict]] = None
-
-
-class DocumentParsingTest(BaseModel):
-    """Readiness test for one engine (defaults to the active engine)."""
-
-    engine: Optional[str] = None
 
 
 @contextlib.contextmanager
@@ -477,15 +471,13 @@ def load_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
                     ),
                     **resolve_display_settings(saved),
                 }
-                # Filter persisted enabled_optional_tools to current
-                # toggleable set so retired tool names can't leak into
-                # the per-turn payload.
-                merged["enabled_optional_tools"] = sanitize_enabled_tools(
-                    merged.get("enabled_optional_tools")
-                )
-                return merged
         except Exception:
             pass
+        else:
+            merged["enabled_optional_tools"] = sanitize_enabled_tools(
+                merged["enabled_optional_tools"]
+            )
+            return merged
     return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
 
@@ -549,13 +541,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
         [
             {
                 "value": s.name,
-                "label": (
-                    "Custom (OpenAI API)"
-                    if s.name == "custom"
-                    else "Custom (Anthropic API)"
-                    if s.name == "custom_anthropic"
-                    else s.label
-                ),
+                "label": s.label,
                 "base_url": s.default_api_base,
                 "supports_wire_api_selection": s.supports_wire_api_selection,
                 # Which protocols a profile on this vendor may pick, and the
@@ -567,10 +553,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
                     for api_format in s.api_formats
                     if s.default_api_base_for(api_format)
                 },
-                # Legacy entries stay resolvable for stored catalogs but are
-                # not offered for new profiles; the same thing is expressed
-                # today as a provider plus an API format.
-                "status": "legacy" if s.is_legacy else "supported",
+                "status": "supported",
             }
             for s in PROVIDERS
         ],
@@ -585,7 +568,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
                 "default_dim": str(spec.default_dim) if spec.default_dim else "",
             }
             for name, spec in EMBEDDING_PROVIDERS.items()
-            if name != "custom_openai_sdk"
+            if name == "custom"
         ],
         key=lambda p: p["label"].lower(),
     )
@@ -681,7 +664,7 @@ def _connection_targets() -> list[dict[str, Any]]:
     from deeptutor.services.provider_registry import PROVIDERS
 
     service_tables: dict[str, dict[str, Any]] = {
-        "embedding": {k: v for k, v in EMBEDDING_PROVIDERS.items() if k != "custom_openai_sdk"},
+        "embedding": EMBEDDING_PROVIDERS,
         "tts": TTS_PROVIDERS,
         "stt": STT_PROVIDERS,
     }
@@ -715,13 +698,7 @@ def _connection_targets() -> list[dict[str, Any]]:
         targets.append(
             {
                 "provider": spec.name,
-                "label": (
-                    "Custom (OpenAI API)"
-                    if spec.name == "custom"
-                    else "Custom (Anthropic API)"
-                    if spec.name == "custom_anthropic"
-                    else spec.label
-                ),
+                "label": spec.label,
                 "default_base_url": spec.default_api_base,
                 "services": services,
             }
@@ -904,51 +881,6 @@ async def update_chat_attachment_settings(payload: ChatAttachmentSettingsUpdate)
     return _chat_attachments_payload()
 
 
-def _document_parsing_payload() -> dict[str, Any]:
-    """Return selectable parsers, their readiness and image preferences."""
-    from deeptutor.services.parsing.engines.factory import (
-        get_parser,
-        list_engines,
-    )
-
-    service = get_runtime_settings_service()
-    full = service.load_document_parsing(include_process_overrides=True)
-    engines = full.get("engines", {})
-
-    redacted: dict[str, Any] = {}
-    for name, slice_ in engines.items():
-        clean = dict(slice_)
-        clean.pop("api_token", None)
-        redacted[name] = clean
-
-    readiness: dict[str, Any] = {}
-    available = list_engines()
-    for entry in available:
-        try:
-            parser = get_parser(entry["id"])
-            report = parser.is_ready(parser.resolve_config())
-            readiness[entry["id"]] = {
-                "ready": report.ready,
-                "reason": report.reason,
-                "message": report.message,
-            }
-        except Exception:  # pragma: no cover - defensive
-            continue
-
-    return {
-        "engine": full.get("engine"),
-        "engines": redacted,
-        "available_engines": available,
-        "readiness": readiness,
-    }
-
-
-@router.get("/document-parsing")
-async def get_document_parsing_settings():
-    _require_settings_admin()
-    return _document_parsing_payload()
-
-
 @router.get("/readiness")
 async def get_settings_readiness():
     """Return the value-free cross-setting capability readiness matrix."""
@@ -986,56 +918,6 @@ async def get_settings_presets():
     return {
         "schema_version": SETTINGS_PRESETS_SCHEMA_VERSION,
         "presets": list_settings_presets(),
-    }
-
-
-@router.put("/document-parsing")
-async def update_document_parsing_settings(payload: DocumentParsingUpdate):
-    _require_settings_admin()
-    service = get_runtime_settings_service()
-    full = service.load_document_parsing(include_process_overrides=False)
-    engines = {name: dict(slice_) for name, slice_ in full.get("engines", {}).items()}
-
-    for name, update in (payload.engines or {}).items():
-        if name not in engines:
-            continue
-        merged = dict(update or {})
-        engines[name].update(merged)
-
-    new_engine = payload.engine or full.get("engine")
-    service.save_document_parsing(
-        {
-            "engine": new_engine,
-            "engines": engines,
-        }
-    )
-    return _document_parsing_payload()
-
-
-@router.post("/document-parsing/test")
-async def test_document_parsing(payload: DocumentParsingTest):
-    """Check availability and readiness of a selectable parser."""
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.factory import (
-        KNOWN_ENGINES,
-        get_parser,
-        is_engine_available,
-    )
-
-    service = get_runtime_settings_service()
-    engine = payload.engine or service.load_document_parsing().get("engine") or ""
-    # Cache-only engines (mineru, ovisocr, paddlevl) are not selectable parsers.
-    if engine not in KNOWN_ENGINES or not is_engine_available(engine):
-        return {"ok": False, "message": f"The '{engine}' parsing engine isn't installed."}
-    try:
-        parser = get_parser(engine)
-        config = parser.resolve_config()
-        report = parser.is_ready(config)
-    except Exception as exc:  # noqa: BLE001 - surface as a test result
-        return {"ok": False, "message": str(exc)}
-    return {
-        "ok": report.ready,
-        "message": report.message or ("Ready to parse." if report.ready else "Not ready."),
     }
 
 
@@ -1397,7 +1279,10 @@ async def update_sidebar_nav_order(update: SidebarNavOrderUpdate):
 
 @router.put("/enabled-tools")
 async def update_enabled_tools(update: EnabledToolsUpdate):
-    sanitized = sanitize_enabled_tools(update.enabled_tools)
+    try:
+        sanitized = sanitize_enabled_tools(update.enabled_tools)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     patch_ui_settings(enabled_optional_tools=sanitized)
     return {"enabled_optional_tools": sanitized}
 

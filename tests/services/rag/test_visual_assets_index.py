@@ -5,10 +5,6 @@ from pathlib import Path
 
 from PIL import Image
 
-from deeptutor.services.config.runtime_settings import (
-    DEFAULT_DOCUMENT_PARSING_SETTINGS,
-    RuntimeSettingsService,
-)
 from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
 from tests._support.visuals import visual_block
 
@@ -95,29 +91,3 @@ def test_visual_records_preserve_tm_block_metadata(tmp_path: Path) -> None:
     assert figure["bbox"] == [1, 2, 30, 40]
     assert figure["source_locator"] == "tm_blocks:figure-1"
     assert candidates[2].record["table_html"] == "<table><tr><td>1</td></tr></table>"
-    assert DEFAULT_DOCUMENT_PARSING_SETTINGS["visual_assets_referenced_blocks_only"] is True
-
-
-def test_runtime_setting_defaults_true_and_persists_false(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings")
-
-    saved_default = service.save_document_parsing({})
-    assert saved_default["visual_assets_referenced_blocks_only"] is True
-
-    saved_disabled = service.save_document_parsing({"visual_assets_referenced_blocks_only": False})
-    assert saved_disabled["visual_assets_referenced_blocks_only"] is False
-    assert (
-        service.load_document_parsing(include_process_overrides=False)[
-            "visual_assets_referenced_blocks_only"
-        ]
-        is False
-    )
-
-
-def test_legacy_visual_filter_setting_is_not_retained(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings")
-
-    saved = service.save_document_parsing({"visual_assets_image_blocks_only": False})
-
-    assert "visual_assets_image_blocks_only" not in saved
-    assert saved["visual_assets_referenced_blocks_only"] is True

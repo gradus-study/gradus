@@ -1,0 +1,6 @@
+{
+  "document_key": "document-synthetic",
+  "schema_version": "lib.move_document.v1",
+  "source_library_id": "library-synthetic",
+  "target_library_id": "library-destination-synthetic"
+}

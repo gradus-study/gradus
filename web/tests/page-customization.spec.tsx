@@ -134,20 +134,6 @@ it('keeps the draft on save failure and does not save on cancel', async () => {
   ).toHaveLength(1)
 })
 
-it('shows only selected learning methods that modules and account policy allow', async () => {
-  serverValue.learning.hidden_features = ['mastery']
-  render(
-    <PageCustomizationProvider>
-      <NewLearningPage />
-    </PageCustomizationProvider>
-  )
-  const practiceButton = await screen.findByRole('button', { name: /^Practice/ })
-  expect(screen.queryByRole('button', { name: /Course/ })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /^Books/ })).not.toBeInTheDocument()
-  fireEvent.click(practiceButton)
-  expect(nav.push).toHaveBeenCalledWith('/learning/practice?create=1&dt_workspace=workspace-a')
-})
-
 it('offers a new learning conversation card that opens the chat page in learning mode', async () => {
   render(
     <PageCustomizationProvider>
@@ -160,7 +146,7 @@ it('offers a new learning conversation card that opens the chat page in learning
 })
 
 it('leaves a way to restore choices when every learning method is hidden', async () => {
-  serverValue.learning.hidden_features = ['books', 'mastery', 'practice']
+  serverValue.learning.hidden_features = ['books', 'mastery']
   render(
     <PageCustomizationProvider>
       <NewLearningPage />

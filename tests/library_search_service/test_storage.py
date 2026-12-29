@@ -1,0 +1,1903 @@
+"""Behavior tests for persistent library storage and raw SQ8 reconstruction."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import runpy
+import sqlite3
+import sys
+
+import numpy as np
+import pytest
+
+from library_search_service.storage.index_manager import VectorIndexManager
+from library_search_service.storage.library import (
+    FULLTEXT_DATABASE,
+    LibraryRegistry,
+    OperationConflict,
+    _recover_move_targets,
+    content_fingerprint,
+    deterministic_import_id,
+    move_document,
+    read_migration_id_map,
+    record_migration_id_map,
+)
+from library_search_service.storage.vectors import (
+    load_faiss_index,
+    search,
+    store_vector_parameters,
+)
+from scripts.migrate.import_library_vectors import _apply_import_id_plan, import_vectors
+from scripts.migrate.import_library_vectors import main as import_main
+
+
+def _legacy_fingerprint(database: Path) -> str:
+    connection = sqlite3.connect(database)
+    try:
+        records = connection.execute(
+            "SELECT id, document_key, source_digest, page_index, section, locator_kind, content "
+            "FROM chunks ORDER BY id"
+        )
+        payload = b"".join(json.dumps(list(row)).encode() + b"\n" for row in records)
+        return hashlib.sha256(payload).hexdigest()
+    finally:
+        connection.close()
+
+
+def _fulltext_dump(database: Path) -> str:
+    connection = sqlite3.connect(database)
+    try:
+        return "\n".join(line for line in connection.iterdump() if "library_" not in line)
+    finally:
+        connection.close()
+
+
+def _single_export(root: Path) -> tuple[Path, LibraryRegistry]:
+    version = root / "published"
+    version.mkdir()
+    registry = LibraryRegistry(root, {"library": version / FULLTEXT_DATABASE})
+    add_passage(root, "library", "doc-a", "synthetic original", registry=registry)
+    manifest = {
+        "format": 2,
+        "quantizer": "QT_8bit",
+        "by_residual": True,
+        "dimensions": 3,
+        "count": 1,
+        "model": "synthetic-model",
+        "fingerprint": _legacy_fingerprint(version / FULLTEXT_DATABASE),
+    }
+    for key, array in {
+        "codes": np.asarray([[7, 8, 9]], dtype=np.uint8),
+        "ids": np.asarray([1], dtype=np.int64),
+        "parameters": np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+        "centroid": np.zeros(3, dtype=np.float32),
+    }.items():
+        manifest[key] = key + ".npy"
+        np.save(version / manifest[key], array, allow_pickle=False)
+    (version / "bge_m3.numpy.manifest.json").write_text(json.dumps(manifest))
+    return version, registry
+
+
+def _legacy_export_with_two_documents(
+    root: Path, exported_ids: list[int]
+) -> tuple[Path, LibraryRegistry]:
+    version, registry = _single_export(root)
+    add_passage(root, "library", "doc-b", "synthetic second document", registry=registry)
+    database = version / FULLTEXT_DATABASE
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["fingerprint"] = _legacy_fingerprint(database)
+    manifest["count"] = len(exported_ids)
+    np.save(
+        version / manifest["ids"],
+        np.asarray(exported_ids, dtype=np.int64),
+        allow_pickle=False,
+    )
+    np.save(
+        version / manifest["codes"],
+        np.ones((len(exported_ids), manifest["dimensions"]), dtype=np.uint8),
+        allow_pickle=False,
+    )
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    store = registry.open("library")
+    store.close()
+    with sqlite3.connect(database) as connection:
+        for table in (
+            "library_vectors",
+            "library_vector_parameters",
+            "library_passages",
+            "library_documents",
+        ):
+            connection.execute(f"DROP TABLE {table}")
+    return version, registry
+
+
+def add_passage(
+    root: Path,
+    label: str,
+    document: str,
+    text: str,
+    *,
+    enabled: bool = True,
+    registry: LibraryRegistry | None = None,
+) -> str:
+    selected_registry = registry or LibraryRegistry(root)
+    store = selected_registry.open(label)
+    chunk_id = f"stable-{document}"
+    internal_id = int(
+        store.connection.execute("SELECT coalesce(max(id), 0) + 1 FROM chunks").fetchone()[0]
+    )
+    row_id = selected_registry.allocate_row_id()
+    fingerprint = content_fingerprint(text)
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES (?, ?)", (document, int(enabled)))
+        connection.execute(
+            """INSERT INTO chunks(id, document_key, source_digest, file_name, locator_kind,
+                                  content, search_view) VALUES (?, ?, 'source', 'synthetic',
+                                  'page', ?, ?)""",
+            (internal_id, document, text, text),
+        )
+        connection.execute(
+            "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+            (internal_id, text, document),
+        )
+        connection.execute(
+            """INSERT INTO library_passages
+               (chunk_id, internal_chunk_id, document_key, row_id, content_fingerprint,
+                vector_pending)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (chunk_id, internal_id, document, row_id, fingerprint, int(enabled)),
+        )
+    store.close()
+    return chunk_id
+
+
+def test_faiss_load_uses_raw_codes_and_filters_changed_passage(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    chunk_id = add_passage(tmp_path, "shared", "doc-a", "current content")
+    store = registry.open("shared")
+    passage = store.connection.execute(
+        "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?", (chunk_id,)
+    ).fetchone()
+    raw = np.asarray([[0, 30, 255]], dtype=np.uint8)
+    params = np.asarray([[0.0, -1.0, 0.0], [1.0, 2.0, 1.0]], dtype=np.float32)
+    with store.transaction() as connection:
+        store_vector_parameters(connection, 3, "synthetic-model", np.zeros(3, np.float32), params)
+        connection.execute(
+            "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+            (passage[0], chunk_id, passage[1], raw.tobytes()),
+        )
+        connection.execute(
+            "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+        )
+    index, identities = load_faiss_index(store.connection)
+    assert index.ntotal == 1
+    assert identities == {int(passage[0]): chunk_id}
+    import faiss
+
+    assert faiss.rev_swig_ptr(index.invlists.get_codes(0), 3).copy().tobytes() == raw.tobytes()
+    assert (
+        search(index, identities, np.asarray([[0, 1, 0]], dtype=np.float32), 1)[0][0][0] == chunk_id
+    )
+    with store.transaction() as connection:
+        connection.execute("UPDATE chunks SET content='reused id has different content'")
+    filtered, filtered_ids = load_faiss_index(store.connection)
+    assert filtered.ntotal == 0
+    assert filtered_ids == {}
+    store.close()
+
+
+def _snapshot(
+    root: Path, label: str, document: str
+) -> tuple[list[tuple], list[tuple], list[tuple], list[tuple], list[tuple], tuple | None]:
+    store = LibraryRegistry(root).open(label, create=False)
+    try:
+        return (
+            [
+                tuple(row)
+                for row in store.connection.execute(
+                    "SELECT document_key, vector_enabled FROM library_documents WHERE document_key=?",
+                    (document,),
+                )
+            ],
+            [
+                tuple(row)
+                for row in store.connection.execute(
+                    """SELECT m.chunk_id, m.row_id, c.document_key, c.source_digest,
+                              c.file_name, c.page_index, c.page, c.page_label, c.section,
+                              c.locator_kind, c.content, c.search_view, c.block_ids,
+                              c.page_source, c.alignment_score, c.alignment_method,
+                              m.vector_pending, c.reference_text
+                       FROM library_passages AS m
+                       JOIN chunks AS c ON c.id=m.internal_chunk_id WHERE m.document_key=?""",
+                    (document,),
+                )
+            ],
+            [
+                tuple(row)
+                for row in store.connection.execute(
+                    "SELECT search_text, document_key FROM chunks_fts WHERE document_key=?",
+                    (document,),
+                )
+            ],
+            [
+                tuple(row)
+                for row in store.connection.execute(
+                    "SELECT row_id, chunk_id, content_fingerprint, code "
+                    "FROM library_vectors ORDER BY row_id"
+                )
+            ],
+            [
+                tuple(row)
+                for table in ("visual_blocks", "visual_extras", "visual_labels")
+                for row in store.connection.execute(
+                    f"SELECT * FROM {table} WHERE document_key=? ORDER BY 1", (document,)
+                )
+            ],
+            (
+                tuple(
+                    store.connection.execute(
+                        "SELECT dimensions, model_id, centroid, minima, ranges "
+                        "FROM library_vector_parameters WHERE singleton=1"
+                    ).fetchone()
+                )
+                if store.connection.execute(
+                    "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+                ).fetchone()
+                else None
+            ),
+        )
+    finally:
+        store.close()
+
+
+def _add_movable_vector_and_visuals(root: Path, label: str, chunk_id: str) -> None:
+    store = LibraryRegistry(root).open(label)
+    passage = store.connection.execute(
+        "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?", (chunk_id,)
+    ).fetchone()
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            3,
+            "synthetic-model",
+            np.zeros(3, dtype=np.float32),
+            np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+        )
+        connection.execute(
+            "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+            (passage[0], chunk_id, passage[1], bytes((7, 8, 9))),
+        )
+        connection.execute(
+            "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+        )
+        connection.execute(
+            """INSERT INTO visual_blocks
+               (asset_id, document_key, source_digest, parser_signature, file_name, block_id,
+                block_order, kind, page_index, page, caption, page_context, bbox_json,
+                figure_label_display, image_sha256, mime_type, size)
+               VALUES ('asset-a', 'doc-a', 'source', 'parser', 'synthetic', 'block-a', 0,
+                       'image', 0, 1, 'synthetic caption', 'synthetic context', NULL, 'Figure 1',
+                       'digest', 'image/png', 3)"""
+        )
+        connection.execute(
+            """INSERT INTO visual_extras(asset_id, document_key, bound_caption)
+               VALUES ('asset-a', 'doc-a', 'synthetic bound caption')"""
+        )
+        connection.execute(
+            """INSERT INTO visual_labels
+               (document_key, source_digest, asset_id, block_id, kind, label_key,
+                label_display, occurrence)
+               VALUES ('doc-a', 'source', 'asset-a', 'block-a', 'figure', '1', 'Figure 1', 0)"""
+        )
+    store.close()
+
+
+def _vectors(root: Path, label: str) -> tuple[list[tuple], tuple | None]:
+    store = LibraryRegistry(root).open(label, create=False)
+    try:
+        rows = [
+            tuple(row)
+            for row in store.connection.execute(
+                "SELECT row_id, chunk_id, content_fingerprint, code "
+                "FROM library_vectors ORDER BY row_id"
+            )
+        ]
+        params = store.connection.execute(
+            "SELECT dimensions, model_id, centroid, minima, ranges "
+            "FROM library_vector_parameters WHERE singleton=1"
+        ).fetchone()
+        return rows, tuple(params) if params is not None else None
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "failed_stage",
+    (
+        "before_target_create",
+        "target_created",
+        "read_source",
+        "copy_document",
+        "copy_passages",
+        "copy_visuals",
+        "copy_vectors_and_settings",
+        "delete_source",
+        "before_commit",
+    ),
+)
+def test_cross_library_move_rolls_back_every_stage(tmp_path: Path, failed_stage: str) -> None:
+    add_passage(tmp_path, "origin", "doc-a", "synthetic passage")
+    _add_movable_vector_and_visuals(tmp_path, "origin", "stable-doc-a")
+    expected = _snapshot(tmp_path, "origin", "doc-a")
+
+    def fail(stage: str) -> None:
+        if stage == failed_stage:
+            raise RuntimeError(stage)
+
+    with pytest.raises(RuntimeError, match=failed_stage):
+        move_document(LibraryRegistry(tmp_path), "origin", "destination", "doc-a", stage_hook=fail)
+    assert _snapshot(tmp_path, "origin", "doc-a") == expected
+    assert "destination" not in LibraryRegistry(tmp_path).labels()
+    assert not (tmp_path / "destination.sqlite3").exists()
+
+
+def test_cross_library_move_commits_document_passages_and_fts_once(tmp_path: Path) -> None:
+    add_passage(tmp_path, "origin", "doc-a", "synthetic passage")
+    _add_movable_vector_and_visuals(tmp_path, "origin", "stable-doc-a")
+    source_before = _snapshot(tmp_path, "origin", "doc-a")
+    count = move_document(LibraryRegistry(tmp_path), "origin", "destination", "doc-a")
+    assert count == 1
+    assert _snapshot(tmp_path, "origin", "doc-a") == ([], [], [], [], [], source_before[-1])
+    assert _snapshot(tmp_path, "destination", "doc-a") == source_before
+
+
+def test_failed_move_keeps_a_preexisting_empty_target(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "origin", "doc-a", "synthetic")
+    registry.open("destination").close()
+
+    def fail(stage: str) -> None:
+        if stage == "before_commit":
+            raise RuntimeError("synthetic failure")
+
+    with pytest.raises(RuntimeError, match="synthetic failure"):
+        move_document(registry, "origin", "destination", "doc-a", stage_hook=fail)
+    assert "destination" in LibraryRegistry(tmp_path).labels()
+    assert _snapshot(tmp_path, "destination", "doc-a") == ([], [], [], [], [], None)
+    assert _snapshot(tmp_path, "origin", "doc-a")[0] == [("doc-a", 1)]
+
+
+def test_move_keeps_disabled_setting_and_exact_fts_with_occupied_target(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "origin", "doc-a", "original body", enabled=False)
+    add_passage(tmp_path, "destination", "doc-b", "unrelated target")
+    source = registry.open("origin")
+    with source.transaction() as connection:
+        connection.execute("UPDATE chunks SET search_view='a different search view'")
+        connection.execute("UPDATE chunks_fts SET search_text='original tokenized terms'")
+    source.close()
+    before = _snapshot(tmp_path, "origin", "doc-a")
+    target_before = _snapshot(tmp_path, "destination", "doc-b")
+    assert move_document(registry, "origin", "destination", "doc-a") == 1
+    assert _snapshot(tmp_path, "destination", "doc-a") == before
+    assert _snapshot(tmp_path, "destination", "doc-b") == target_before
+    store = registry.open("destination")
+    assert (
+        store.connection.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'tokenized'"
+        ).fetchone()[0]
+        == 2
+    )
+    store.close()
+
+
+def test_move_with_incompatible_quantizers_commits_pending_keyword_document(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    source_id = add_passage(tmp_path, "origin", "doc-a", "source passage")
+    target_id = add_passage(tmp_path, "destination", "doc-b", "target passage")
+    for label, chunk_id, offset in (
+        ("origin", source_id, 0.0),
+        ("destination", target_id, 0.25),
+    ):
+        store = registry.open(label)
+        row = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        parameters = np.asarray(
+            [[offset, 0, 0], [1, 1, 1]],
+            dtype=np.float32,
+        )
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection, 3, f"model-{label}", np.zeros(3, dtype=np.float32), parameters
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (row[0], chunk_id, row[1], bytes((1, 2, 3))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+            )
+        store.close()
+    target_vectors = _vectors(tmp_path, "destination")
+    assert move_document(registry, "origin", "destination", "doc-a") == 1
+    store = registry.open("destination", read_only=True)
+    assert store.list_pending_passages()[0].chunk_id == source_id
+    store.close()
+    assert _snapshot(tmp_path, "origin", "doc-a")[0] == []
+    moved = _snapshot(tmp_path, "destination", "doc-a")
+    assert moved[0] == [("doc-a", 1)]
+    assert moved[1][0][0] == source_id
+    assert _vectors(tmp_path, "destination") == target_vectors
+    assert _vectors(tmp_path, "origin")[0] == []
+    store = registry.open("destination")
+    loaded, identities = load_faiss_index(store.connection)
+    assert loaded.ntotal == 1
+    assert source_id not in identities.values()
+    assert (
+        store.connection.execute(
+            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH 'source'"
+        ).fetchone()
+        is not None
+    )
+    store.close()
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    status = manager.statuses(["destination"])[0]
+    assert (status.vector_state, status.vector_documents_backfilling) == ("backfilling", 1)
+
+
+def test_same_quantizer_move_preserves_source_codes_byte_for_byte(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    source_id = add_passage(tmp_path, "origin", "doc-a", "source passage")
+    target_id = add_passage(tmp_path, "destination", "doc-b", "target passage")
+    parameters = np.asarray([[0.0, 0, 0], [1, 1, 1]], dtype=np.float32)
+    for label, chunk_id, code in (
+        ("origin", source_id, bytes((7, 8, 9))),
+        ("destination", target_id, bytes((4, 5, 6))),
+    ):
+        store = registry.open(label)
+        row = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection, 3, "synthetic-model", np.zeros(3, dtype=np.float32), parameters
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (row[0], chunk_id, row[1], code),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+            )
+        store.close()
+    source_code = {row[1]: row[3] for row in _vectors(tmp_path, "origin")[0]}[source_id]
+    assert move_document(registry, "origin", "destination", "doc-a") == 1
+    target_codes = {row[1]: row[3] for row in _vectors(tmp_path, "destination")[0]}
+    assert target_codes[source_id] == source_code
+
+
+def test_pending_passage_backfill_completes_and_becomes_vector_recallable(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    source_id = add_passage(tmp_path, "origin", "doc-a", "source passage")
+    target_id = add_passage(tmp_path, "destination", "doc-b", "target passage")
+    for label, chunk_id, offset in (
+        ("origin", source_id, 0.0),
+        ("destination", target_id, 0.25),
+    ):
+        store = registry.open(label)
+        passage = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                3,
+                f"model-{label}",
+                np.zeros(3, dtype=np.float32),
+                np.asarray([[offset, 0, 0], [1, 1, 1]], dtype=np.float32),
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (passage[0], chunk_id, passage[1], bytes((1, 2, 3))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+            )
+        store.close()
+    assert move_document(registry, "origin", "destination", "doc-a") == 1
+
+    store = registry.open("destination")
+    pending = store.list_pending_passages()
+    assert [(item.chunk_id, item.content) for item in pending] == [(source_id, "source passage")]
+    store.write_passage_code(source_id, pending[0].content_fingerprint, bytes((9, 8, 7)))
+    assert [item.chunk_id for item in store.list_pending_passages()] == [source_id]
+    store.clear_passage_pending(source_id, pending[0].content_fingerprint)
+    assert store.list_pending_passages() == []
+    index, identities = load_faiss_index(store.connection)
+    assert source_id in identities.values()
+    assert source_id in {
+        chunk_id
+        for chunk_id, _score in search(
+            index, identities, np.asarray([[0, 1, 0]], dtype=np.float32), 10
+        )[0]
+    }
+    store.close()
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    status = manager.statuses(["destination"])[0]
+    assert (status.vector_state, status.vector_documents_complete) == ("ready", 2)
+    assert status.vector_documents_backfilling == 0
+
+
+def test_pending_backfill_refuses_a_passage_changed_after_listing(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    chunk_id = add_passage(tmp_path, "library", "doc-a", "original passage")
+    store = registry.open("library")
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            2,
+            "synthetic-model",
+            np.zeros(2, dtype=np.float32),
+            np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        )
+        connection.execute("UPDATE chunks SET content='changed passage'")
+    pending = store.list_pending_passages()
+    assert pending[0].chunk_id == chunk_id
+    with pytest.raises(OperationConflict, match="changed during vector backfill"):
+        store.write_passage_code(chunk_id, pending[0].content_fingerprint, bytes((5, 6)))
+    assert (
+        store.connection.execute(
+            "SELECT count(*) FROM library_vectors WHERE chunk_id=?", (chunk_id,)
+        ).fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+def test_backfill_refuses_missing_disabled_or_completed_passages(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    enabled_id = add_passage(tmp_path, "library", "enabled", "enabled passage")
+    disabled_id = add_passage(tmp_path, "library", "disabled", "disabled passage", enabled=False)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            2,
+            "synthetic-model",
+            np.zeros(2, dtype=np.float32),
+            np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        )
+    pending = {item.chunk_id: item for item in store.list_pending_passages()}
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.write_passage_code("missing", content_fingerprint("missing"), bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="not pending"):
+        store.write_passage_code(
+            disabled_id, content_fingerprint("disabled passage"), bytes((1, 2))
+        )
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(
+            enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2, 3))
+        )
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1,)))
+    store.connection.execute("DELETE FROM library_vector_parameters")
+    with pytest.raises(ValueError, match="stored vector dimensions"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            2,
+            "synthetic-model",
+            np.zeros(2, dtype=np.float32),
+            np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        )
+    store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.clear_passage_pending("missing", content_fingerprint("missing"))
+    with pytest.raises(OperationConflict, match="changed during vector backfill"):
+        store.clear_passage_pending(enabled_id, content_fingerprint("wrong passage"))
+    store.clear_passage_pending(enabled_id, pending[enabled_id].content_fingerprint)
+    with pytest.raises(OperationConflict, match="not pending"):
+        store.write_passage_code(enabled_id, pending[enabled_id].content_fingerprint, bytes((1, 2)))
+    with pytest.raises(OperationConflict, match="no longer present"):
+        store.clear_passage_pending("missing", content_fingerprint("missing"))
+    with pytest.raises(OperationConflict, match="changed during vector backfill"):
+        store.clear_passage_pending(enabled_id, content_fingerprint("wrong passage"))
+    store.close()
+
+
+def test_empty_registry_and_migration_id_inputs_have_stable_public_results(
+    tmp_path: Path,
+) -> None:
+    assert LibraryRegistry(tmp_path / "not-created").labels() == []
+    assert read_migration_id_map(tmp_path, "library") == {"document": {}, "passage": {}}
+    for invalid_label in ("../outside", ""):
+        with pytest.raises(ValueError, match="Invalid library label"):
+            deterministic_import_id(invalid_label, "document", "legacy-id")
+        with pytest.raises(ValueError, match="Invalid library label"):
+            read_migration_id_map(tmp_path, invalid_label)
+        with pytest.raises(ValueError, match="Invalid library label"):
+            record_migration_id_map(tmp_path, invalid_label, [])
+    for kind, old_id in (("unknown", "legacy-id"), ("document", "")):
+        with pytest.raises(ValueError, match="Invalid migration identifier"):
+            deterministic_import_id("library", kind, old_id)
+
+
+def test_migration_mapping_refuses_non_deterministic_and_conflicting_ids(tmp_path: Path) -> None:
+    expected = deterministic_import_id("library", "document", "legacy-id")
+    with pytest.raises(ValueError, match="does not match"):
+        record_migration_id_map(tmp_path, "library", [("document", "legacy-id", "wrong-id")])
+    record_migration_id_map(tmp_path, "library", [("document", "legacy-id", expected)])
+    catalog = sqlite3.connect(tmp_path / "service-row-ids.sqlite3")
+    catalog.execute(
+        "UPDATE library_id_map SET new_id='conflicting-id' WHERE library_label='library'"
+    )
+    catalog.commit()
+    catalog.close()
+    with pytest.raises(ValueError, match="already maps"):
+        record_migration_id_map(tmp_path, "library", [("document", "legacy-id", expected)])
+    assert read_migration_id_map(tmp_path, "library")["document"]["legacy-id"] == "conflicting-id"
+
+
+def test_migration_id_collision_rolls_back_document_rewrite(tmp_path: Path) -> None:
+    store = LibraryRegistry(tmp_path).open("library")
+    current_id = "old-document"
+    new_id = deterministic_import_id("library", "document", current_id)
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES (?, 1)", (current_id,))
+        connection.execute("INSERT INTO library_documents VALUES (?, 0)", (new_id,))
+    with pytest.raises(ValueError, match="already belongs to another record"):
+        _apply_import_id_plan(store, [(current_id, new_id, 1)], [])
+    assert (
+        store.connection.execute(
+            "SELECT vector_enabled FROM library_documents WHERE document_key=?", (current_id,)
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        store.connection.execute(
+            "SELECT vector_enabled FROM library_documents WHERE document_key=?", (new_id,)
+        ).fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+def test_import_cli_rejects_missing_database_and_direct_entrypoint_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    version, _registry = _single_export(tmp_path)
+    missing_version = tmp_path / "missing"
+    missing_version.mkdir()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(missing_version),
+            "--store-root",
+            str(tmp_path / "unused"),
+            "--library-id",
+            "library",
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        import_main()
+    assert error.value.code == 2
+    assert "no full-text database" in capsys.readouterr().err
+
+    repository_root = str(Path(__file__).resolve().parents[2])
+    monkeypatch.setattr(sys, "path", [entry for entry in sys.path if entry != repository_root])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(tmp_path / "unused-root"),
+            "--library-id",
+            "library",
+            "--dry-run",
+        ],
+    )
+    with pytest.raises(SystemExit) as entrypoint:
+        runpy.run_path(
+            str(Path(repository_root) / "scripts/migrate/import_library_vectors.py"),
+            run_name="__main__",
+        )
+    assert entrypoint.value.code == 0
+    assert json.loads(capsys.readouterr().out)["dry_run"] is True
+
+
+def _exit_during_move(root: str, failed_stage: str) -> None:
+    def exit_at_stage(stage: str) -> None:
+        if stage == failed_stage:
+            os._exit(73)
+
+    move_document(
+        LibraryRegistry(Path(root)), "origin", "destination", "doc-a", stage_hook=exit_at_stage
+    )
+
+
+@pytest.mark.parametrize(
+    "failed_stage",
+    (
+        "before_target_create",
+        "target_created",
+        "read_source",
+        "copy_document",
+        "copy_passages",
+        "copy_visuals",
+        "copy_vectors_and_settings",
+        "delete_source",
+        "before_commit",
+        "after_commit",
+    ),
+)
+def test_process_exit_during_move_recovers_to_one_complete_side(
+    tmp_path: Path, failed_stage: str
+) -> None:
+    add_passage(tmp_path, "origin", "doc-a", "synthetic passage")
+    _add_movable_vector_and_visuals(tmp_path, "origin", "stable-doc-a")
+    expected = _snapshot(tmp_path, "origin", "doc-a")
+    process = multiprocessing.Process(target=_exit_during_move, args=(str(tmp_path), failed_stage))
+    process.start()
+    process.join(timeout=10)
+    assert process.exitcode == 73
+    source = _snapshot(tmp_path, "origin", "doc-a")
+    labels = LibraryRegistry(tmp_path).labels()
+    target = (
+        _snapshot(tmp_path, "destination", "doc-a")
+        if "destination" in labels
+        else ([], [], [], [], [], None)
+    )
+    source_empty = ([], [], [], [], [], expected[-1])
+    target_empty = ([], [], [], [], [], None)
+    assert (source, target) in ((expected, target_empty), (source_empty, expected))
+    assert ("destination" in labels) == (failed_stage == "after_commit")
+
+
+@pytest.mark.parametrize(
+    "failed_stage",
+    (
+        "before_target_create",
+        "target_created",
+        "read_source",
+        "copy_document",
+        "copy_passages",
+        "copy_visuals",
+        "copy_vectors_and_settings",
+        "delete_source",
+        "before_commit",
+        "after_commit",
+    ),
+)
+def test_process_exit_with_incompatible_quantizers_is_atomic_at_each_stage(
+    tmp_path: Path, failed_stage: str
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    source_id = add_passage(tmp_path, "origin", "doc-a", "source passage")
+    target_id = add_passage(tmp_path, "destination", "doc-b", "target passage")
+    for label, chunk_id, offset in (
+        ("origin", source_id, 0.0),
+        ("destination", target_id, 0.25),
+    ):
+        store = registry.open(label)
+        passage = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                3,
+                f"model-{label}",
+                np.zeros(3, dtype=np.float32),
+                np.asarray([[offset, 0, 0], [1, 1, 1]], dtype=np.float32),
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (passage[0], chunk_id, passage[1], bytes((1, 2, 3))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+            )
+        store.close()
+    source_before = _snapshot(tmp_path, "origin", "doc-a")
+    target_before = _snapshot(tmp_path, "destination", "doc-a")
+    target_unrelated_before = _snapshot(tmp_path, "destination", "doc-b")
+
+    process = multiprocessing.Process(target=_exit_during_move, args=(str(tmp_path), failed_stage))
+    process.start()
+    process.join(timeout=10)
+    assert process.exitcode == 73
+    source_after = _snapshot(tmp_path, "origin", "doc-a")
+    target_after = _snapshot(tmp_path, "destination", "doc-a")
+    target_unrelated_after = _snapshot(tmp_path, "destination", "doc-b")
+    assert target_unrelated_after == target_unrelated_before
+    if failed_stage == "after_commit":
+        assert source_after == ([], [], [], [], [], source_before[-1])
+        assert target_after[0] == [("doc-a", 1)]
+        assert target_after[1][0][0] == source_id
+        assert target_after[3] == target_before[3]
+        assert target_after[-1] == target_before[-1]
+        assert target_after[1][0][-2] == 1
+        assert _vectors(tmp_path, "origin")[0] == []
+    else:
+        assert source_after == source_before
+        assert target_after == target_before
+
+
+def test_process_exit_during_move_preserves_preexisting_empty_target(tmp_path: Path) -> None:
+    add_passage(tmp_path, "origin", "doc-a", "synthetic")
+    LibraryRegistry(tmp_path).open("destination").close()
+    before = _snapshot(tmp_path, "origin", "doc-a")
+    process = multiprocessing.Process(
+        target=_exit_during_move, args=(str(tmp_path), "before_commit")
+    )
+    process.start()
+    process.join(timeout=10)
+    assert process.exitcode == 73
+    registry = LibraryRegistry(tmp_path)
+    assert registry.labels() == ["destination", "origin"]
+    assert _snapshot(tmp_path, "origin", "doc-a") == before
+    assert _snapshot(tmp_path, "destination", "doc-a") == ([], [], [], [], [], None)
+
+
+def test_library_label_is_opaque_and_never_resolved_as_a_path(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Invalid library label"):
+        LibraryRegistry(tmp_path).open("../outside")
+
+
+def test_recovery_and_move_reject_invalid_or_unopenable_targets(tmp_path: Path) -> None:
+    _recover_move_targets(tmp_path)
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "origin", "doc-a", "synthetic")
+    with pytest.raises(ValueError, match="Invalid library label"):
+        move_document(registry, "origin", "../invalid", "doc-a")
+    invalid_target = tmp_path / "missing-parent" / "destination.sqlite3"
+    broken_registry = LibraryRegistry(tmp_path, {"unopenable": invalid_target})
+    before = _snapshot(tmp_path, "origin", "doc-a")
+    with pytest.raises(sqlite3.OperationalError, match="unable to open database"):
+        move_document(broken_registry, "origin", "unopenable", "doc-a")
+    assert _snapshot(tmp_path, "origin", "doc-a") == before
+
+
+def test_storage_uses_rollback_journal_mode(tmp_path: Path) -> None:
+    store = LibraryRegistry(tmp_path).open("library")
+    assert store.connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 9
+    store.close()
+
+
+def test_startup_finishes_with_corrupt_parameters_reported_per_library(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("broken")
+    with store.transaction() as connection:
+        connection.execute("INSERT INTO library_documents VALUES ('doc-a', 1)")
+        connection.execute(
+            """INSERT INTO library_vector_parameters
+               (singleton, dimensions, model_id, centroid, minima, ranges)
+               VALUES (1, 2, 'synthetic', x'00', x'00', x'00')"""
+        )
+    store.close()
+    manager = VectorIndexManager(registry)
+    assert manager.service_state == "loading"
+    assert manager.statuses(["broken"])[0].vector_state == "loading"
+    manager.load_all()
+    assert manager.service_state == "ready"
+    status = manager.statuses(["broken"])[0]
+    assert status.vector_state == "corrupt"
+    assert status.reason_code == "vector_index_corrupt"
+
+
+def test_startup_continues_loading_other_libraries_after_database_corruption(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    chunk_id = add_passage(tmp_path, "healthy", "doc-a", "synthetic passage")
+    store = registry.open("healthy")
+    passage = store.connection.execute(
+        "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?", (chunk_id,)
+    ).fetchone()
+    with store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            3,
+            "synthetic-model",
+            np.zeros(3, dtype=np.float32),
+            np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+        )
+        connection.execute(
+            "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+            (passage[0], chunk_id, passage[1], bytes((1, 2, 3))),
+        )
+        connection.execute(
+            "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?", (chunk_id,)
+        )
+    store.close()
+    (tmp_path / "aaa-corrupt.sqlite3").write_bytes(b"not a SQLite database")
+
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    assert manager.service_state == "ready"
+    assert manager.get("healthy") is not None
+    assert manager.statuses(["healthy"])[0].vector_state == "ready"
+    assert manager.statuses(["aaa-corrupt"])[0].reason_code == "vector_index_corrupt"
+
+
+def test_startup_reports_missing_vector_table_without_stopping_other_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import library_search_service.storage.index_manager as index_manager
+
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "broken", "doc-broken", "synthetic")
+    add_passage(tmp_path, "healthy", "doc-healthy", "synthetic")
+    for label in ("broken", "healthy"):
+        store = registry.open(label)
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                1,
+                "synthetic-model",
+                np.zeros(1, dtype=np.float32),
+                np.asarray([[0], [1]], dtype=np.float32),
+            )
+        store.close()
+    original_loader = index_manager.load_faiss_index
+
+    def fail_missing_table(connection: sqlite3.Connection):
+        if connection.execute("PRAGMA database_list").fetchone()[2].endswith("broken.sqlite3"):
+            raise sqlite3.OperationalError("no such table: library_vectors")
+        return original_loader(connection)
+
+    monkeypatch.setattr(index_manager, "load_faiss_index", fail_missing_table)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    assert manager.statuses(["broken"])[0].reason_code == "vector_index_missing"
+    assert manager.statuses(["healthy"])[0].vector_state == "backfilling"
+
+
+def test_status_distinguishes_missing_disabled_and_backfilling_libraries(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "disabled", "disabled-doc", "synthetic", enabled=False)
+    add_passage(tmp_path, "missing-parameters", "missing-doc", "synthetic")
+    add_passage(tmp_path, "backfilling", "pending-doc", "synthetic")
+    backfill_store = registry.open("backfilling")
+    with backfill_store.transaction() as connection:
+        store_vector_parameters(
+            connection,
+            1,
+            "synthetic-model",
+            np.zeros(1, dtype=np.float32),
+            np.asarray([[0], [1]], dtype=np.float32),
+        )
+    backfill_store.close()
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    missing = manager.statuses(["absent"])[0]
+    disabled = manager.statuses(["disabled"])[0]
+    no_parameters = manager.statuses(["missing-parameters"])[0]
+    backfilling = manager.statuses(["backfilling"])[0]
+
+    assert (missing.vector_state, missing.reason_code) == ("missing", "vector_index_missing")
+    assert (disabled.vector_state, disabled.reason_code) == ("disabled", "none")
+    assert (no_parameters.vector_state, no_parameters.reason_code) == (
+        "missing",
+        "vector_index_missing",
+    )
+    assert (backfilling.vector_state, backfilling.reason_code) == (
+        "backfilling",
+        "vector_index_missing",
+    )
+
+
+def test_empty_export_keeps_keyword_search_without_a_dense_index(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dimensions = manifest["dimensions"]
+    np.save(version / manifest["codes"], np.empty((0, dimensions), dtype=np.uint8))
+    np.save(version / manifest["ids"], np.empty(0, dtype=np.int64))
+    manifest["count"] = 0
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (0, 0)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    status = manager.statuses(["library"])[0]
+    assert (status.fulltext_available, status.vector_state, status.reason_code) == (
+        True,
+        "missing",
+        "vector_index_missing",
+    )
+    from library_search_service.storage.fulltext import search_database
+
+    hits = search_database(version / FULLTEXT_DATABASE, "synthetic", top_k=1)
+    assert [row["content"] for row in hits] == ["synthetic original"]
+
+
+def test_legacy_empty_export_disables_every_document(tmp_path: Path) -> None:
+    version, registry = _legacy_export_with_two_documents(tmp_path, [])
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (0, 0)
+    store = registry.open("library")
+    rows = store.connection.execute(
+        "SELECT document_key, vector_enabled FROM library_documents ORDER BY document_key"
+    )
+    assert [tuple(row) for row in rows] == [
+        (deterministic_import_id("library", "document", "doc-a"), 0),
+        (deterministic_import_id("library", "document", "doc-b"), 0),
+    ]
+    store.close()
+
+
+def test_legacy_partial_export_enables_only_documents_with_codes(tmp_path: Path) -> None:
+    version, registry = _legacy_export_with_two_documents(tmp_path, [1])
+    result = import_vectors(version, registry, "library", dry_run=False)
+    assert (result["matched"], result["written"]) == (1, 1)
+    store = registry.open("library")
+    rows = store.connection.execute(
+        "SELECT document_key, vector_enabled FROM library_documents ORDER BY document_key"
+    )
+    assert [tuple(row) for row in rows] == [
+        (deterministic_import_id("library", "document", "doc-a"), 1),
+        (deterministic_import_id("library", "document", "doc-b"), 0),
+    ]
+    store.close()
+
+
+def test_library_added_after_preload_is_reported_as_missing(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    add_passage(tmp_path, "created-later", "doc", "synthetic")
+    status = manager.statuses(["created-later"])[0]
+    assert (status.vector_state, status.reason_code) == ("missing", "vector_index_missing")
+
+
+def test_import_dry_run_is_read_only_and_repeat_is_noop(tmp_path: Path) -> None:
+    version = tmp_path / "published"
+    version.mkdir()
+    registry = LibraryRegistry(tmp_path, {"library": version / FULLTEXT_DATABASE})
+    chunk_id = add_passage(
+        tmp_path,
+        "library",
+        "doc-a",
+        "synthetic indexed text",
+        registry=registry,
+    )
+    store = registry.open("library")
+    row = store.connection.execute(
+        "SELECT internal_chunk_id FROM library_passages WHERE chunk_id=?", (chunk_id,)
+    ).fetchone()
+    before = [
+        tuple(record)
+        for record in store.connection.execute(
+            "SELECT id, document_key, content, search_view FROM chunks ORDER BY id"
+        )
+    ]
+    store.close()
+    arrays = {
+        "codes": np.asarray([[1, 2, 3]], dtype=np.uint8),
+        "ids": np.asarray([row[0]], dtype=np.int64),
+        "parameters": np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+        "centroid": np.zeros(3, dtype=np.float32),
+    }
+    manifest: dict[str, object] = {
+        "format": 2,
+        "quantizer": "QT_8bit",
+        "by_residual": True,
+        "dimensions": 3,
+        "count": 1,
+        "model": "synthetic-model",
+        "fingerprint": _legacy_fingerprint(version / FULLTEXT_DATABASE),
+    }
+    for key, array in arrays.items():
+        filename = f"synthetic.{key}.npy"
+        np.save(version / filename, array, allow_pickle=False)
+        manifest[key] = filename
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    fulltext_before = _fulltext_dump(version / FULLTEXT_DATABASE)
+    database_before = (version / FULLTEXT_DATABASE).read_bytes()
+    mapping_before = read_migration_id_map(tmp_path, "library")
+    dry = import_vectors(version, registry, "library", dry_run=True)
+    assert dry == {
+        "matched": 1,
+        "written": 0,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": True,
+    }
+    assert (version / FULLTEXT_DATABASE).read_bytes() == database_before
+    assert read_migration_id_map(tmp_path, "library") == mapping_before
+    store = registry.open("library")
+    assert store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0] == 0
+    assert [
+        tuple(record)
+        for record in store.connection.execute(
+            "SELECT id, document_key, content, search_view FROM chunks ORDER BY id"
+        )
+    ] == before
+    store.close()
+    first = import_vectors(version, registry, "library", dry_run=False)
+    imported_database = (version / FULLTEXT_DATABASE).read_bytes()
+    second = import_vectors(version, registry, "library", dry_run=False)
+    assert first == {
+        "matched": 1,
+        "written": 1,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": False,
+    }
+    assert second == {
+        "matched": 1,
+        "written": 0,
+        "documents_renumbered": 0,
+        "passages_renumbered": 0,
+        "dry_run": False,
+    }
+    assert (version / FULLTEXT_DATABASE).read_bytes() == imported_database
+    assert _fulltext_dump(version / FULLTEXT_DATABASE) == fulltext_before
+    assert manifest_path.is_file()
+    assert all((version / f"synthetic.{key}.npy").is_file() for key in arrays)
+    store = registry.open("library")
+    new_document_id = deterministic_import_id("library", "document", "doc-a")
+    new_chunk_id = deterministic_import_id("library", "passage", "stable-doc-a")
+    assert (
+        store.connection.execute("SELECT document_key FROM library_documents").fetchone()[0]
+        == new_document_id
+    )
+    assert tuple(
+        store.connection.execute("SELECT document_key, chunk_id FROM library_passages").fetchone()
+    ) == (new_document_id, new_chunk_id)
+    assert read_migration_id_map(tmp_path, "library") == {
+        "document": {"doc-a": new_document_id},
+        "passage": {"stable-doc-a": new_chunk_id},
+    }
+    assert (
+        store.connection.execute(
+            "SELECT code FROM library_vectors WHERE chunk_id=?", (new_chunk_id,)
+        ).fetchone()[0]
+        == arrays["codes"][0].tobytes()
+    )
+    store.close()
+
+
+def test_import_assigns_stable_distinct_ids_per_library_and_records_both_maps(
+    tmp_path: Path,
+) -> None:
+    versions = {label: tmp_path / f"version-{label}" for label in ("alpha", "beta")}
+    for version in versions.values():
+        version.mkdir()
+    registry = LibraryRegistry(
+        tmp_path,
+        {label: version / FULLTEXT_DATABASE for label, version in versions.items()},
+    )
+    fulltext_before: dict[str, str] = {}
+    for label, version in versions.items():
+        add_passage(
+            tmp_path,
+            label,
+            "same-document",
+            "synthetic same file",
+            registry=registry,
+        )
+        fulltext_before[label] = _fulltext_dump(version / FULLTEXT_DATABASE)
+        manifest: dict[str, object] = {
+            "format": 2,
+            "quantizer": "QT_8bit",
+            "by_residual": True,
+            "dimensions": 2,
+            "count": 1,
+            "model": "synthetic-model",
+            "fingerprint": _legacy_fingerprint(version / FULLTEXT_DATABASE),
+        }
+        arrays = {
+            "codes": np.asarray([[3, 4]], dtype=np.uint8),
+            "ids": np.asarray([1], dtype=np.int64),
+            "parameters": np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+            "centroid": np.zeros(2, dtype=np.float32),
+        }
+        for key, array in arrays.items():
+            manifest[key] = f"{key}.npy"
+            np.save(version / manifest[key], array, allow_pickle=False)
+        (version / "bge_m3.numpy.manifest.json").write_text(json.dumps(manifest))
+
+    observed: dict[str, tuple[str, str]] = {}
+    for label, version in versions.items():
+        first = import_vectors(version, registry, label, dry_run=False)
+        second = import_vectors(version, registry, label, dry_run=False)
+        assert first["written"] == 1
+        assert second["written"] == 0
+        assert second["documents_renumbered"] == 0
+        assert second["passages_renumbered"] == 0
+        store = registry.open(label)
+        document_id = str(
+            store.connection.execute("SELECT document_key FROM library_documents").fetchone()[0]
+        )
+        passage_id = str(
+            store.connection.execute("SELECT chunk_id FROM library_passages").fetchone()[0]
+        )
+        store.close()
+        observed[label] = (document_id, passage_id)
+        assert _fulltext_dump(version / FULLTEXT_DATABASE) == fulltext_before[label]
+        assert read_migration_id_map(tmp_path, label) == {
+            "document": {"same-document": document_id},
+            "passage": {"stable-same-document": passage_id},
+        }
+
+    assert observed["alpha"][0] != observed["beta"][0]
+    assert observed["alpha"][1] != observed["beta"][1]
+    assert observed == {
+        label: (
+            deterministic_import_id(label, "document", "same-document"),
+            deterministic_import_id(label, "passage", "stable-same-document"),
+        )
+        for label in versions
+    }
+
+
+def test_import_dry_run_does_not_add_tables_to_legacy_database(tmp_path: Path) -> None:
+    version = tmp_path / "legacy-version"
+    version.mkdir()
+    database = version / FULLTEXT_DATABASE
+    connection = sqlite3.connect(database)
+    connection.execute(
+        """CREATE TABLE chunks(
+               id INTEGER PRIMARY KEY, document_key TEXT, source_digest TEXT, file_name TEXT,
+               page_index INTEGER, page INTEGER, page_label TEXT, section TEXT,
+               locator_kind TEXT, content TEXT, search_view TEXT, block_ids TEXT,
+               page_source TEXT, alignment_score REAL, alignment_method TEXT, reference_text TEXT
+           )"""
+    )
+    connection.execute(
+        "INSERT INTO chunks VALUES (1, 'doc', 'source', 'name', 0, NULL, NULL, NULL, "
+        "'page', 'synthetic', '', '[]', NULL, NULL, NULL, '')"
+    )
+    connection.commit()
+    connection.close()
+    arrays = {
+        "codes": np.asarray([[4, 5]], dtype=np.uint8),
+        "ids": np.asarray([1], dtype=np.int64),
+        "parameters": np.asarray([[0, 0], [1, 1]], dtype=np.float32),
+        "centroid": np.zeros(2, dtype=np.float32),
+    }
+    manifest: dict[str, object] = {
+        "format": 2,
+        "quantizer": "QT_8bit",
+        "by_residual": True,
+        "dimensions": 2,
+        "count": 1,
+        "model": "synthetic-model",
+        "fingerprint": _legacy_fingerprint(database),
+    }
+    for key, array in arrays.items():
+        filename = f"legacy.{key}.npy"
+        np.save(version / filename, array, allow_pickle=False)
+        manifest[key] = filename
+    (version / "bge_m3.numpy.manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    registry = LibraryRegistry(tmp_path, {"library": database})
+    result = import_vectors(version, registry, "library", dry_run=True)
+    assert result == {
+        "matched": 1,
+        "written": 0,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": True,
+    }
+    connection = sqlite3.connect(database)
+    tables = {
+        row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert "chunks" in tables
+    assert not {"library_documents", "library_passages", "library_vectors"}.intersection(tables)
+    assert connection.execute("SELECT content FROM chunks WHERE id=1").fetchone()[0] == "synthetic"
+    connection.close()
+
+
+def test_import_dry_run_leaves_pending_move_recovery_untouched(tmp_path: Path) -> None:
+    version, _ = _single_export(tmp_path)
+    add_passage(tmp_path, "origin", "doc-a", "synthetic move")
+    process = multiprocessing.Process(
+        target=_exit_during_move, args=(str(tmp_path), "before_commit")
+    )
+    process.start()
+    process.join(timeout=10)
+    assert process.exitcode == 73
+    before = {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    result = import_vectors(version, LibraryRegistry(tmp_path), "library", dry_run=True)
+    assert result == {
+        "matched": 1,
+        "written": 0,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": True,
+    }
+    assert {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    } == before
+    assert "destination" not in LibraryRegistry(tmp_path).labels()
+
+
+@pytest.mark.parametrize("dry_run", (True, False))
+def test_import_rejects_legacy_export_after_passage_id_reused(
+    tmp_path: Path, dry_run: bool
+) -> None:
+    version, registry = _single_export(tmp_path)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        connection.execute("UPDATE chunks SET content='reused id different text'")
+    store.close()
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        import_vectors(version, registry, "library", dry_run=dry_run)
+    store = registry.open("library")
+    assert store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0] == 0
+    store.close()
+
+
+def test_imported_location_is_loaded_after_registry_restart(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    import_vectors(version, registry, "library", dry_run=False)
+    manager = VectorIndexManager(LibraryRegistry(tmp_path))
+    manager.load_all()
+    assert manager.service_state == "ready"
+    assert manager.statuses(["library"])[0].vector_state == "ready"
+    index, identities = manager.get("library")
+    assert search(index, identities, np.ones((1, 3), np.float32), 1)[0][0][0] == (
+        deterministic_import_id("library", "passage", "stable-doc-a")
+    )
+
+
+def test_import_cli_dry_run_reports_count_without_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    version, _ = _single_export(tmp_path)
+    database = version / FULLTEXT_DATABASE
+    before = database.read_bytes()
+    files_before = {path.relative_to(tmp_path) for path in tmp_path.rglob("*")}
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "scripts/migrate/import_library_vectors.py",
+            "--version-dir",
+            str(version),
+            "--store-root",
+            str(tmp_path / "unused-root"),
+            "--library-id",
+            "library",
+            "--dry-run",
+        ],
+    )
+    assert import_main() == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "matched": 1,
+        "written": 0,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": True,
+    }
+    assert database.read_bytes() == before
+    assert {path.relative_to(tmp_path) for path in tmp_path.rglob("*")} == files_before
+
+
+def test_import_skips_vector_disabled_documents(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    store = registry.open("library")
+    store.register_document("doc-a", False)
+    store.close()
+    assert import_vectors(version, registry, "library", dry_run=False) == {
+        "matched": 0,
+        "written": 0,
+        "documents_renumbered": 1,
+        "passages_renumbered": 1,
+        "dry_run": False,
+    }
+
+
+def test_import_with_no_matching_fingerprint_keeps_library_keyword_only(
+    tmp_path: Path,
+) -> None:
+    version, registry = _single_export(tmp_path)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        connection.execute("UPDATE library_passages SET content_fingerprint='changed-fingerprint'")
+    store.close()
+
+    first_result = import_vectors(version, registry, "library", dry_run=False)
+    store = registry.open("library")
+    assert (
+        store.connection.execute("SELECT count(*) FROM library_vector_parameters").fetchone()[0]
+        == 0
+    )
+    assert store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0] == 0
+    store.close()
+
+    manager = VectorIndexManager(LibraryRegistry(tmp_path))
+    manager.load_all()
+    status = manager.statuses(["library"])[0]
+    assert (status.fulltext_available, status.vector_state, status.reason_code) == (
+        True,
+        "missing",
+        "vector_index_missing",
+    )
+
+    second_result = import_vectors(version, registry, "library", dry_run=False)
+    assert (first_result["matched"], first_result["written"]) == (0, 0)
+    assert (second_result["matched"], second_result["written"]) == (0, 0)
+    store = registry.open("library")
+    assert (
+        store.connection.execute("SELECT count(*) FROM library_vector_parameters").fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+def test_repeat_import_rejects_different_codes_or_parameters(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    import_vectors(version, registry, "library", dry_run=False)
+    np.save(version / "codes.npy", np.asarray([[10, 8, 9]], np.uint8), allow_pickle=False)
+    with pytest.raises(ValueError, match="different vector rows"):
+        import_vectors(version, registry, "library", dry_run=False)
+    np.save(version / "codes.npy", np.asarray([[7, 8, 9]], np.uint8), allow_pickle=False)
+    np.save(version / "centroid.npy", np.ones(3, np.float32), allow_pickle=False)
+    with pytest.raises(ValueError, match="different vector parameters"):
+        import_vectors(version, registry, "library", dry_run=False)
+    assert _vectors(tmp_path, "library")[0][0][-1] == bytes((7, 8, 9))
+
+
+@pytest.mark.parametrize("corruption", ("shape", "nonfinite", "range", "code"))
+def test_startup_reports_invalid_quantizer_or_codes_as_corrupt(
+    tmp_path: Path, corruption: str
+) -> None:
+    version, registry = _single_export(tmp_path)
+    import_vectors(version, registry, "library", dry_run=False)
+    store = registry.open("library")
+    with store.transaction() as connection:
+        if corruption == "code":
+            connection.execute("UPDATE library_vectors SET code=x'00'")
+        else:
+            payload = {
+                "shape": b"\x00",
+                "nonfinite": np.full(3, np.nan, np.float32).tobytes(),
+                "range": -np.ones(3, np.float32),
+            }[corruption]
+            if isinstance(payload, np.ndarray):
+                payload = payload.tobytes()
+            connection.execute("UPDATE library_vector_parameters SET ranges=?", (payload,))
+    store.close()
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    assert manager.get("library") is None
+    status = manager.statuses(["library"])[0]
+    assert (status.vector_state, status.reason_code) == ("corrupt", "vector_index_corrupt")
+
+
+def test_parameter_write_rejects_invalid_values_without_replacing_existing(tmp_path: Path) -> None:
+    store = LibraryRegistry(tmp_path).open("library")
+    with pytest.raises(ValueError, match="invalid dimensions or values"):
+        store_vector_parameters(store.connection, 3, "synthetic", np.zeros(2), np.zeros((2, 3)))
+    assert (
+        store.connection.execute("SELECT count(*) FROM library_vector_parameters").fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    (
+        ("format", 1, "Unsupported dense export"),
+        ("codes", "../codes.npy", "Invalid array filename"),
+        ("dimensions", 4, "arrays do not match"),
+    ),
+)
+def test_import_rejects_malformed_export_before_writing(
+    tmp_path: Path, key: str, value: object, message: str
+) -> None:
+    version, registry = _single_export(tmp_path)
+    manifest_path = version / "bge_m3.numpy.manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest[key] = value
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match=message):
+        import_vectors(version, registry, "library", dry_run=False)
+    assert _vectors(tmp_path, "library") == ([], None)
+
+
+def test_import_ignores_export_ids_missing_from_fulltext(tmp_path: Path) -> None:
+    version, registry = _single_export(tmp_path)
+    np.save(version / "ids.npy", np.asarray([999], np.int64), allow_pickle=False)
+    assert import_vectors(version, registry, "library", dry_run=False)["written"] == 0
+
+
+def test_move_rejects_source_codes_without_parameters_and_rolls_back(tmp_path: Path) -> None:
+    add_passage(tmp_path, "origin", "doc-a", "synthetic passage")
+    _add_movable_vector_and_visuals(tmp_path, "origin", "stable-doc-a")
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("origin")
+    with store.transaction() as connection:
+        connection.execute("DELETE FROM library_vector_parameters")
+    store.close()
+    before = _snapshot(tmp_path, "origin", "doc-a")
+    with pytest.raises(sqlite3.IntegrityError, match="missing quantizer parameters"):
+        move_document(registry, "origin", "destination", "doc-a")
+    assert _snapshot(tmp_path, "origin", "doc-a") == before
+    assert "destination" not in LibraryRegistry(tmp_path).labels()
+
+
+def test_move_rejects_aliases_for_the_same_physical_store(tmp_path: Path) -> None:
+    registry = LibraryRegistry(
+        tmp_path, {"one": tmp_path / "same.sqlite3", "two": tmp_path / "same.sqlite3"}
+    )
+    registry.open("one").close()
+    with pytest.raises(ValueError, match="different stores"):
+        move_document(registry, "one", "two", "doc")
+
+
+def test_faiss_load_requires_parameters_and_supports_store_constructor(tmp_path: Path) -> None:
+    from library_search_service.storage.library import LibraryStore
+
+    store = LibraryStore.open(tmp_path, "library")
+    with pytest.raises(ValueError, match="parameters are missing"):
+        load_faiss_index(store.connection)
+    store.close()
+
+
+def test_existing_passages_get_backend_compatible_global_ids(tmp_path: Path) -> None:
+    path = tmp_path / "existing.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        """CREATE TABLE chunks(
+               id INTEGER PRIMARY KEY, document_key TEXT, source_digest TEXT, file_name TEXT,
+               page_index INTEGER, page INTEGER, page_label TEXT, section TEXT,
+               locator_kind TEXT, content TEXT, search_view TEXT, block_ids TEXT,
+               page_source TEXT, alignment_score REAL, alignment_method TEXT, reference_text TEXT
+           )"""
+    )
+    connection.execute(
+        "INSERT INTO chunks VALUES (4, 'doc', 'source', 'name', 7, 8, '8', 'section', 'page', 'body', '', '[]', NULL, NULL, NULL, '')"
+    )
+    connection.commit()
+    connection.close()
+    store = LibraryRegistry(tmp_path).open("existing")
+    row = store.connection.execute(
+        """SELECT chunk_id, internal_chunk_id, row_id, content_fingerprint
+           FROM library_passages"""
+    ).fetchone()
+    expected = hashlib.sha256(b"doc|page|7|section|body").hexdigest()[:32]
+    assert (row[0], row[1]) == (expected, 4)
+    assert row[2] > 0
+    assert row[3] == content_fingerprint("body")
+    store.close()
+
+
+def test_document_setting_upsert_and_missing_move_behaviour(tmp_path: Path) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("library")
+    store.register_document("doc", True)
+    store.register_document("doc", False)
+    assert (
+        store.connection.execute(
+            "SELECT vector_enabled FROM library_documents WHERE document_key='doc'"
+        ).fetchone()[0]
+        == 0
+    )
+    store.close()
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        registry.open("absent", create=False)
+    add_passage(tmp_path, "source", "existing", "synthetic")
+    assert move_document(registry, "source", "target", "missing") == 0
+    assert "target" not in registry.labels()
+    with pytest.raises(ValueError, match="must differ"):
+        move_document(registry, "source", "source", "existing")
+
+
+def _add_indexed_passage(registry: LibraryRegistry, label: str, document: str, text: str) -> str:
+    chunk_id = add_passage(registry.root, label, document, text, registry=registry)
+    store = registry.open(label)
+    try:
+        passage = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                3,
+                "synthetic-model",
+                np.zeros(3, dtype=np.float32),
+                np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (passage[0], chunk_id, passage[1], bytes((7, 8, 9))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?",
+                (chunk_id,),
+            )
+    finally:
+        store.close()
+    return chunk_id
+
+
+def test_different_libraries_search_concurrently_without_global_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    import library_search_service.storage.index_manager as index_manager
+
+    registry = LibraryRegistry(tmp_path)
+    alpha_id = _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    beta_id = _add_indexed_passage(registry, "beta", "doc-b", "beta passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    barrier = threading.Barrier(2)
+    original_search = index_manager.search
+
+    def synchronized_search(index, identities, queries, limit):
+        barrier.wait(timeout=2)
+        return original_search(index, identities, queries, limit)
+
+    monkeypatch.setattr(index_manager, "search", synchronized_search)
+    results: dict[str, list[list[tuple[str, float]]]] = {}
+    errors: list[BaseException] = []
+    query = np.ones((1, 3), dtype=np.float32)
+
+    def run(label: str) -> None:
+        try:
+            results[label] = manager.search(label, query, 1)
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=run, args=("alpha",)),
+        threading.Thread(target=run, args=("beta",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    assert errors == []
+    assert results["alpha"][0][0][0] == alpha_id
+    assert results["beta"][0][0][0] == beta_id
+
+
+def test_write_operation_does_not_block_search_on_same_library(tmp_path: Path) -> None:
+    import threading
+
+    registry = LibraryRegistry(tmp_path)
+    alpha_id = _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    write_entered = threading.Event()
+    release_write = threading.Event()
+    writer_errors: list[BaseException] = []
+
+    def blocking_op() -> str:
+        write_entered.set()
+        assert release_write.wait(timeout=5)
+        return "done"
+
+    def run_write() -> None:
+        try:
+            assert manager.write(["alpha"], blocking_op) == "done"
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            writer_errors.append(exc)
+
+    writer = threading.Thread(target=run_write)
+    writer.start()
+    try:
+        assert write_entered.wait(timeout=2)
+        hits = manager.search("alpha", np.ones((1, 3), dtype=np.float32), 1)
+        assert hits[0][0][0] == alpha_id
+    finally:
+        release_write.set()
+        writer.join(timeout=5)
+        assert not writer.is_alive()
+    assert writer_errors == []
+
+
+def test_load_all_clears_stale_index_and_failure_when_all_documents_disabled(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    assert manager.get("alpha") is not None
+
+    with manager._lock:
+        manager._failures["alpha"] = "vector_index_corrupt"
+    store = registry.open("alpha")
+    try:
+        store.register_document("doc-a", False)
+    finally:
+        store.close()
+
+    manager.load_all()
+    assert manager.get("alpha") is None
+    status = manager.statuses(["alpha"])[0]
+    assert (status.vector_state, status.reason_code) == ("disabled", "none")
+
+
+def test_library_vector_order_table_not_created(tmp_path: Path) -> None:
+    from library_search_service.storage.library import STORAGE_TABLES
+
+    assert "library_vector_order" not in STORAGE_TABLES
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("fresh")
+    try:
+        tables = {
+            str(row[0])
+            for row in store.connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    finally:
+        store.close()
+    assert "library_vector_order" not in tables
+
+
+def test_allocate_row_ids_batches_in_single_transaction_and_handles_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage import library as library_module
+    from library_search_service.storage.library import (
+        add_document,
+        allocate_row_id,
+        allocate_row_ids,
+    )
+
+    assert allocate_row_ids(tmp_path, 0) == []
+    assert not (tmp_path / "service-row-ids.sqlite3").exists()
+    with pytest.raises(ValueError, match="non-negative"):
+        allocate_row_ids(tmp_path, -1)
+
+    assert allocate_row_ids(tmp_path, 5) == [1, 2, 3, 4, 5]
+    assert allocate_row_ids(tmp_path, 3) == [6, 7, 8]
+    assert allocate_row_id(tmp_path) == 9
+
+    registry = LibraryRegistry(tmp_path)
+    counts: list[int] = []
+    original = library_module.allocate_row_ids
+
+    def tracked(root: Path, count: int) -> list[int]:
+        counts.append(count)
+        return original(root, count)
+
+    monkeypatch.setattr(library_module, "allocate_row_ids", tracked)
+    passages = [
+        {
+            "chunk_id": f"c-{index}",
+            "source_digest": "digest",
+            "file_name": "file.pdf",
+            "page_index": index,
+            "page": index + 1,
+            "page_label": str(index + 1),
+            "section": None,
+            "locator_kind": "page",
+            "text": f"text {index}",
+            "search_view": f"text {index}",
+            "block_ids": [],
+            "page_source": None,
+            "alignment_score": None,
+            "alignment_method": None,
+            "reference_text": "",
+        }
+        for index in range(4)
+    ]
+    assert add_document(registry, "batched", "doc-1", True, passages, []) == 4
+    assert counts == [4]
+    store = registry.open("batched")
+    try:
+        stored_ids = [
+            int(row[0])
+            for row in store.connection.execute(
+                "SELECT row_id FROM library_passages ORDER BY row_id"
+            )
+        ]
+    finally:
+        store.close()
+    assert stored_ids == [10, 11, 12, 13]
+
+
+def test_ensure_schema_adopts_legacy_chunks_in_single_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage import library as library_module
+
+    legacy_path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(legacy_path)
+    connection.execute(
+        """CREATE TABLE chunks(
+               id INTEGER PRIMARY KEY, document_key TEXT, source_digest TEXT, file_name TEXT,
+               page_index INTEGER, page INTEGER, page_label TEXT, section TEXT,
+               locator_kind TEXT, content TEXT, search_view TEXT, block_ids TEXT,
+               page_source TEXT, alignment_score REAL, alignment_method TEXT, reference_text TEXT
+           )"""
+    )
+    connection.executemany(
+        """INSERT INTO chunks VALUES (?, 'doc', 'source', 'name', ?, ?, ?, NULL, 'page', ?, '', '[]', NULL, NULL, NULL, '')""",
+        [(i, i, i + 1, str(i + 1), f"body {i}") for i in range(1, 6)],
+    )
+    connection.commit()
+    connection.close()
+
+    counts: list[int] = []
+    original = library_module.allocate_row_ids
+
+    def tracked(root: Path, count: int) -> list[int]:
+        counts.append(count)
+        return original(root, count)
+
+    monkeypatch.setattr(library_module, "allocate_row_ids", tracked)
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("legacy")
+    try:
+        rows = store.connection.execute(
+            "SELECT row_id, vector_pending FROM library_passages ORDER BY internal_chunk_id"
+        ).fetchall()
+    finally:
+        store.close()
+
+    assert counts == [5]
+    assert [(int(row_id), int(pending)) for row_id, pending in rows] == [
+        (1, 1),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (5, 1),
+    ]
+
+
+def test_allocate_row_ids_handles_missing_sqlite_sequence_entry(tmp_path: Path) -> None:
+    from library_search_service.storage.library import allocate_row_ids
+
+    catalog = tmp_path / "service-row-ids.sqlite3"
+    connection = sqlite3.connect(catalog)
+    connection.execute("CREATE TABLE row_ids (row_id INTEGER PRIMARY KEY AUTOINCREMENT)")
+    connection.execute("INSERT INTO row_ids(row_id) VALUES (5)")
+    connection.execute("DELETE FROM sqlite_sequence WHERE name='row_ids'")
+    connection.commit()
+    connection.close()
+
+    assert allocate_row_ids(tmp_path, 3) == [6, 7, 8]
+    assert allocate_row_ids(tmp_path, 2) == [9, 10]

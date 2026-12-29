@@ -47,10 +47,10 @@ class LLMClient:
         """
         import os
 
-        binding = getattr(self.config, "binding", "openai")
+        binding = getattr(self.config, "binding", "custom")
 
         # Only set env vars for OpenAI-compatible bindings
-        if binding in ("openai", "azure_openai", "gemini"):
+        if binding == "custom" and getattr(self.config, "api_format", "auto") != "anthropic":
             if api_key := self.config.get_api_key():
                 os.environ["OPENAI_API_KEY"] = api_key
                 self.logger.debug("Set OPENAI_API_KEY env var")
@@ -92,7 +92,7 @@ class LLMClient:
             api_key=self.config.api_key,
             base_url=self.config.base_url,
             api_version=getattr(self.config, "api_version", None),
-            binding=getattr(self.config, "binding", "openai"),
+            binding=getattr(self.config, "binding", "custom"),
             reasoning_effort=getattr(self.config, "reasoning_effort", None),
             extra_headers=getattr(self.config, "extra_headers", None),
             messages=messages,

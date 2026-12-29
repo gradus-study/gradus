@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Reasoning-content handling for OpenAI-compatible providers."""
 
 from __future__ import annotations
@@ -136,43 +137,20 @@ def _build_services_kwargs(
 
 
 def test_services_provider_minimal_reasoning_uses_extra_body_only() -> None:
-    kwargs = _build_services_kwargs("deepseek", "minimal")
+    kwargs = _build_services_kwargs("custom", "minimal")
 
     assert "reasoning_effort" not in kwargs
     assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
 
 
-def test_openrouter_none_reasoning_is_excluded_from_response() -> None:
-    kwargs = _build_services_kwargs(
-        "openrouter",
-        "none",
-        model="z-ai/glm-4.5-air",
-    )
-
-    assert "reasoning_effort" not in kwargs
-    assert kwargs["extra_body"] == {
-        "reasoning": {"effort": "none", "exclude": True},
-    }
-
-    qwen_kwargs = _build_services_kwargs("openrouter", "none", model="qwen/qwen3-30b-a3b")
-    assert qwen_kwargs["extra_body"] == {
-        "reasoning": {"effort": "none", "exclude": True},
-    }
-
-
-@pytest.mark.parametrize("provider", ["deepseek", "dashscope"])
 @pytest.mark.parametrize("effort", ["none", "minimal", "minimum"])
-def test_provider_native_off_reasoning_disables_thinking(provider: str, effort: str) -> None:
-    kwargs = _build_services_kwargs(provider, effort)
-
+def test_custom_deepseek_model_disables_thinking_for_off_effort(effort: str) -> None:
+    kwargs = _build_services_kwargs("custom", effort)
     assert "reasoning_effort" not in kwargs
-    if provider == "deepseek":
-        assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
-    else:
-        assert kwargs["extra_body"] == {"enable_thinking": False}
+    assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
 
 
-@pytest.mark.parametrize("binding", ["deepseek", "openai"])
+@pytest.mark.parametrize("binding", ["custom"])
 def test_deepseek_v4_flash_is_left_to_its_own_default(binding: str) -> None:
     """We no longer switch flash's thinking off, on any binding.
 
@@ -190,9 +168,9 @@ def test_deepseek_v4_flash_is_left_to_its_own_default(binding: str) -> None:
     assert "extra_body" not in kwargs
 
 
-def test_openai_binding_deepseek_v4_pro_enables_thinking_by_default() -> None:
+def test_custom_deepseek_v4_pro_enables_thinking_by_default() -> None:
     kwargs = _build_services_kwargs(
-        "openai",
+        "custom",
         None,
         model="deepseek-v4-pro",
     )
@@ -202,7 +180,7 @@ def test_openai_binding_deepseek_v4_pro_enables_thinking_by_default() -> None:
 
 
 def test_services_deepseek_v4_pro_enables_thinking_by_default() -> None:
-    kwargs = _build_services_kwargs("deepseek", None)
+    kwargs = _build_services_kwargs("custom", None)
 
     assert kwargs["reasoning_effort"] == "high"
     assert kwargs["extra_body"] == {"thinking": {"type": "enabled"}}
@@ -211,7 +189,7 @@ def test_services_deepseek_v4_pro_enables_thinking_by_default() -> None:
 def test_services_deepseek_replays_persisted_reasoning_content() -> None:
     provider = ServicesOpenAICompatProvider.__new__(ServicesOpenAICompatProvider)
     provider.default_model = "deepseek-v4-pro"
-    provider._spec = find_service_provider("deepseek")
+    provider._spec = find_service_provider("custom")
 
     kwargs = provider._build_kwargs(
         messages=[
@@ -247,7 +225,7 @@ def test_replay_is_not_gated_on_the_model_being_named_deepseek() -> None:
     """
     provider = ServicesOpenAICompatProvider.__new__(ServicesOpenAICompatProvider)
     provider.default_model = "ep-20260101120000-abcde"
-    provider._spec = find_service_provider("volcengine")
+    provider._spec = find_service_provider("custom")
 
     kwargs = provider._build_kwargs(
         messages=[
@@ -273,7 +251,7 @@ def test_a_model_that_never_reasoned_carries_no_reasoning_content() -> None:
     """No state, no field — the replay adds nothing to an ordinary history."""
     provider = ServicesOpenAICompatProvider.__new__(ServicesOpenAICompatProvider)
     provider.default_model = "gpt-test"
-    provider._spec = find_service_provider("openai")
+    provider._spec = find_service_provider("custom")
 
     kwargs = provider._build_kwargs(
         messages=[{"role": "assistant", "content": "previous answer"}],
@@ -292,7 +270,7 @@ def test_a_model_that_never_reasoned_carries_no_reasoning_content() -> None:
 def test_responses_body_replays_persisted_native_output_items() -> None:
     provider = ServicesOpenAICompatProvider.__new__(ServicesOpenAICompatProvider)
     provider.default_model = "gpt-test"
-    provider._spec = find_service_provider("openai")
+    provider._spec = find_service_provider("custom")
     native_items = [{"type": "reasoning", "id": "rs_1", "summary": []}]
 
     body = provider._build_responses_body(
@@ -314,13 +292,6 @@ def test_responses_body_replays_persisted_native_output_items() -> None:
     assert body["input"] == native_items
 
 
-def test_services_dashscope_minimal_reasoning_uses_enable_thinking_only() -> None:
-    kwargs = _build_services_kwargs("dashscope", "minimal")
-
-    assert "reasoning_effort" not in kwargs
-    assert kwargs["extra_body"] == {"enable_thinking": False}
-
-
 def test_services_custom_qwen_enables_thinking_without_top_level_effort() -> None:
     kwargs = _build_services_kwargs(
         "custom",
@@ -331,28 +302,3 @@ def test_services_custom_qwen_enables_thinking_without_top_level_effort() -> Non
     assert "reasoning_effort" not in kwargs
     assert kwargs["extra_body"] == {"enable_thinking": True}
 
-
-@pytest.mark.parametrize(
-    "model",
-    [
-        "kimi-k3",
-        "kimi-k2.7-code",
-        "kimi-k2.7-code-highspeed",
-        "kimi-k2.6",
-        "kimi-k2.5",
-        "kimi-latest",
-    ],
-)
-def test_services_moonshot_kimi_drops_temperature(model: str) -> None:
-    # Kimi models reject any explicit temperature (HTTP 400 "only 1 is
-    # allowed for this model"); the parameter must be omitted entirely.
-    kwargs = _build_services_kwargs("moonshot", None, model=model)
-
-    assert "temperature" not in kwargs
-
-
-def test_services_moonshot_v1_keeps_temperature() -> None:
-    # The tunable moonshot-v1-* series must still receive the caller's value.
-    kwargs = _build_services_kwargs("moonshot", None, model="moonshot-v1-8k")
-
-    assert kwargs["temperature"] == 0.7

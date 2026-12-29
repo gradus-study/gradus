@@ -92,24 +92,6 @@ DEFAULT_INTEGRATIONS_SETTINGS: dict[str, Any] = {
     },
 }
 
-DOCUMENT_PARSING_SETTINGS_NAME = "document_parsing"
-_LEGACY_DOCUMENT_PARSING_SETTINGS_NAME = "mineru"
-DOCUMENT_PARSING_ENGINE_TEXT_ONLY = "text_only"
-_DOCUMENT_PARSING_ENGINES = frozenset({DOCUMENT_PARSING_ENGINE_TEXT_ONLY})
-_WARNED_RETIRED_ENGINES: set[str] = set()
-_DEFAULT_DOCUMENT_PARSING_ENGINE = DOCUMENT_PARSING_ENGINE_TEXT_ONLY
-
-DEFAULT_DOCUMENT_PARSING_SETTINGS: dict[str, Any] = {
-    "version": 2,
-    "engine": _DEFAULT_DOCUMENT_PARSING_ENGINE,
-    # Automatic scanned-PDF fallback is opt-in.
-    "auto_ocr_fallback": False,
-    "visual_assets_referenced_blocks_only": True,
-    "engines": {
-        DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {},
-    },
-}
-
 # Query-rewrite layer for retrieval (``RAGService.search``). Disabled by
 # default so behaviour is unchanged until an operator opts in; ``strategy``
 # reserves the ``multi_query`` slot for a follow-up PR.
@@ -296,24 +278,6 @@ class RuntimeSettingsService:
             payload = self._apply_integrations_process_overrides(payload)
         return payload
 
-    def load_document_parsing(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
-        """Return the document-parsing settings, defaulting retired engines safely."""
-        self._migrate_legacy_document_parsing_file()
-        payload = self._load_or_create(
-            DOCUMENT_PARSING_SETTINGS_NAME,
-            DEFAULT_DOCUMENT_PARSING_SETTINGS,
-            self._normalize_document_parsing,
-        )
-        return payload
-
-    def save_document_parsing(self, settings: dict[str, Any]) -> dict[str, Any]:
-        self._migrate_legacy_document_parsing_file()
-        payload = self._normalize_document_parsing(
-            {**DEFAULT_DOCUMENT_PARSING_SETTINGS, **settings}
-        )
-        _atomic_write_json(self.path_for(DOCUMENT_PARSING_SETTINGS_NAME), payload)
-        return payload
-
     def load_query_rewrite(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
         payload = self._load_or_create(
             "query_rewrite",
@@ -348,13 +312,27 @@ class RuntimeSettingsService:
         return payload
 
     def ensure_defaults(self) -> None:
+        self._reject_unmigrated_document_parsing_settings()
         self.load_system(include_process_overrides=False)
         self.load_auth(include_process_overrides=False)
         self.load_integrations(include_process_overrides=False)
-        self.load_document_parsing(include_process_overrides=False)
         self.load_ima(include_process_overrides=False)
         self.load_query_rewrite(include_process_overrides=False)
         self.load_lightrag_server()
+
+    def _reject_unmigrated_document_parsing_settings(self) -> None:
+        for name in ("document_parsing.json", "mineru.json"):
+            if not self.path_for(name).is_file():
+                continue
+            data_root = self.settings_dir.parent.parent
+            command = (
+                "python -m scripts.migrate.settings_catalog_and_tools "
+                f"--data-root {data_root} --apply"
+            )
+            raise RuntimeError(
+                f"Unmigrated settings file {name} found in {self.settings_dir}. "
+                f"Run `{command}` before starting the application."
+            )
 
     def render_environment(self) -> dict[str, str]:
         """Render non-model settings into process env names for subprocesses."""
@@ -448,24 +426,6 @@ class RuntimeSettingsService:
         normalized = normalizer(_deepcopy_default(defaults))
         _atomic_write_json(path, normalized)
         return normalized
-
-    def _migrate_legacy_document_parsing_file(self) -> None:
-        """Rename the legacy ``mineru.json`` to ``document_parsing.json``.
-
-        The file holds the full multi-engine parsing config; the MinerU-specific
-        name predates the other engines. Move it in place on first access so
-        existing installs keep their settings (content migration to v2 happens in
-        ``_normalize_document_parsing``). Idempotent: a no-op once migrated.
-        """
-        new_path = self.path_for(DOCUMENT_PARSING_SETTINGS_NAME)
-        legacy_path = self.path_for(_LEGACY_DOCUMENT_PARSING_SETTINGS_NAME)
-        if not legacy_path.exists():
-            return
-        if new_path.exists():
-            # New file is authoritative; drop the stale legacy copy.
-            legacy_path.unlink(missing_ok=True)
-            return
-        legacy_path.rename(new_path)
 
     def _ignore_process_overrides(self) -> bool:
         return _coerce_bool(self.process_env.get(IGNORE_PROCESS_OVERRIDES_ENV), False)
@@ -590,30 +550,6 @@ class RuntimeSettingsService:
             "version": 1,
             "server_url": _string(settings.get("server_url")).rstrip("/"),
             "api_key": _string(settings.get("api_key")),
-        }
-
-    def _normalize_document_parsing(self, settings: dict[str, Any]) -> dict[str, Any]:
-        """Normalize settings; retired or unknown engine names fall back safely."""
-        engine = _string(settings.get("engine")).lower().replace("-", "_").replace(" ", "_")
-        if engine not in _DOCUMENT_PARSING_ENGINES:
-            # Warn once per retired name; an empty value is just "not set".
-            if engine and engine not in _WARNED_RETIRED_ENGINES:
-                _WARNED_RETIRED_ENGINES.add(engine)
-                logger.warning(
-                    "Stored document parsing engine %r is unavailable; using %s.",
-                    engine,
-                    _DEFAULT_DOCUMENT_PARSING_ENGINE,
-                )
-            engine = _DEFAULT_DOCUMENT_PARSING_ENGINE
-
-        return {
-            "version": 2,
-            "engine": engine,
-            "auto_ocr_fallback": _coerce_bool(settings.get("auto_ocr_fallback"), False),
-            "visual_assets_referenced_blocks_only": _coerce_bool(
-                settings.get("visual_assets_referenced_blocks_only"), True
-            ),
-            "engines": {DOCUMENT_PARSING_ENGINE_TEXT_ONLY: {}},
         }
 
     def _normalize_system(self, settings: dict[str, Any]) -> dict[str, Any]:
@@ -841,9 +777,6 @@ def load_lightrag_server_settings() -> dict[str, Any]:
     return get_runtime_settings_service().load_lightrag_server()
 
 
-def load_document_parsing_settings() -> dict[str, Any]:
-    return get_runtime_settings_service().load_document_parsing()
-
 
 def export_runtime_settings_to_env(*, overwrite: bool = True) -> dict[str, str]:
     return get_runtime_settings_service().export_environment(overwrite=overwrite)
@@ -854,13 +787,11 @@ __all__ = [
     "CHAT_ATTACHMENT_MAX_FILE_MB_RANGE",
     "CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE",
     "DEFAULT_AUTH_SETTINGS",
-    "DEFAULT_DOCUMENT_PARSING_SETTINGS",
     "DEFAULT_IMA_SETTINGS",
     "DEFAULT_INTEGRATIONS_SETTINGS",
     "DEFAULT_LIGHTRAG_SERVER_SETTINGS",
     "DEFAULT_QUERY_REWRITE_SETTINGS",
     "DEFAULT_SYSTEM_SETTINGS",
-    "DOCUMENT_PARSING_ENGINE_TEXT_ONLY",
     "QUERY_REWRITE_STRATEGIES",
     "SETTINGS_DERIVED_ENV_KEYS",
     "ChatAttachmentLimits",
@@ -871,7 +802,6 @@ __all__ = [
     "get_chat_attachment_limits",
     "get_runtime_settings_service",
     "load_auth_settings",
-    "load_document_parsing_settings",
     "load_integrations_settings",
     "load_lightrag_server_settings",
     "load_query_rewrite_settings",

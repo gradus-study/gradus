@@ -159,14 +159,12 @@ beforeEach(() => {
 
 const RAIL_ORDER = [
   "Users",
-  "Question sources",
   "Providers",
   "Models",
   "Task models",
   "Embedding models",
   "Search",
   "Voice",
-  "Document Parsing",
   "Attachments",
   "Tools",
   "Capabilities",
@@ -205,7 +203,6 @@ describe("the admin panel rail", () => {
     fireEvent.keyDown(screen.getByRole("tab", { name: "Users" }), {
       key: "ArrowDown",
     });
-    expect(nav.push).toHaveBeenCalledWith("/admin/question-sources");
 
     fireEvent.keyDown(screen.getByRole("tab", { name: "Users" }), { key: "End" });
     expect(nav.push).toHaveBeenCalledWith("/admin/status");
@@ -280,14 +277,13 @@ describe("admin panel page routing", () => {
     );
   });
 
-  it("folds the tts alias onto the voice page key", async () => {
-    const { container } = renderWithProviders(<AdminPanelContent section="tts" />);
-    await screen.findByRole("heading", { name: "Models" });
-    expect(container.querySelector("[data-admin-page]")).toHaveAttribute(
-      "data-admin-page",
-      "voice",
-    );
-  });
+  it.each(["tts", "stt", "models", "overview", "chat", "agents"])(
+    "treats the old alias %s as an unknown page",
+    async (section) => {
+      renderWithProviders(<AdminPanelContent section={section} />);
+      await screen.findByText("This settings page is unavailable.");
+    },
+  );
 
   it("shows the unavailable state for an unknown key", async () => {
     renderWithProviders(<AdminPanelContent section="not-a-page" />);

@@ -1,6 +1,8 @@
 // Modified by the Gradus project, 2026.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 function listCodeFiles(dir) {
@@ -93,6 +95,79 @@ function translationKeys(file, content) {
 }
 
 const REQUIRED_LOCALES = ["en", "zh", "ja"];
+const PLURAL_SUFFIXES = ["zero", "one", "two", "few", "many", "other"];
+const UNREFERENCED_BASELINE = path.join(webRoot, "scripts", "i18n_unreferenced_keys.txt");
+
+/** Every string the code spells out, and the fixed head of every template string. */
+function codeStrings(file, content) {
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+  const exact = new Set();
+  const heads = new Set();
+  function visit(node) {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) exact.add(node.text);
+    else if (ts.isTemplateExpression(node) && node.head.text) heads.add(node.head.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { exact, heads };
+}
+
+// A key counts as used when the code spells it out anywhere, not only inside t(): many labels sit
+// in tables and reach t() through a variable. Keys built from a template string count by its head.
+// The baseline lists the keys that were already unused when this check came in; it may only shrink.
+// The backend writes some messages for the interface to translate, so no web code spells them. The
+// backend lists them itself, from its own source, and the same list is what its test checks.
+const SERVER_MESSAGES = fileURLToPath(
+  new URL("../../deeptutor/services/voice/translated_hints.py", import.meta.url),
+);
+
+function serverMessages() {
+  return JSON.parse(execFileSync("python3", [SERVER_MESSAGES], { encoding: "utf8" }));
+}
+
+function reportUnreferencedKeys(english, roots) {
+  const exact = new Set(serverMessages());
+  const heads = new Set();
+  for (const dir of roots) {
+    for (const file of listCodeFiles(dir)) {
+      const found = codeStrings(file, fs.readFileSync(file, "utf8"));
+      for (const value of found.exact) exact.add(value);
+      for (const value of found.heads) heads.add(value);
+    }
+  }
+  const used = (key) =>
+    exact.has(key) ||
+    [...heads].some((head) => key.startsWith(head)) ||
+    PLURAL_SUFFIXES.some((form) => key.endsWith(`_${form}`) && used(key.slice(0, -(form.length + 1))));
+  const unreferenced = new Set(Object.keys(english).filter((key) => !used(key)));
+  const baselineFile = toRel(UNREFERENCED_BASELINE, webRoot);
+  const lines = fs.existsSync(UNREFERENCED_BASELINE)
+    ? fs.readFileSync(UNREFERENCED_BASELINE, "utf8").split("\n").filter(Boolean)
+    : [];
+  const baseline = [];
+  for (const [index, line] of lines.entries()) {
+    try {
+      baseline.push(JSON.parse(line));
+    } catch {
+      process.exitCode = 1;
+      console.error(`[i18n:audit] ${baselineFile}:${index + 1} is not a JSON string: ${line}`);
+    }
+  }
+  const listed = new Set(baseline);
+  const added = [...unreferenced].filter((key) => !listed.has(key)).sort();
+  const stale = baseline.filter((key) => !unreferenced.has(key)).sort();
+  if (added.length) {
+    process.exitCode = 1;
+    console.error(`[i18n:audit] locales/en/app.json: ${added.length} keys no code uses; delete them from every locale, or use them`);
+    for (const key of added) console.error(`  ${JSON.stringify(key)}`);
+  }
+  if (stale.length) {
+    process.exitCode = 1;
+    console.error(`[i18n:audit] ${baselineFile}: ${stale.length} entries are now used or gone; take them out of the baseline`);
+    for (const key of stale) console.error(`  ${JSON.stringify(key)}`);
+  }
+  console.log(`[i18n:audit] en: ${unreferenced.size} unused keys, ${baseline.length} in ${baselineFile}`);
+}
 
 function hasTranslation(entries, pluralForms, key) {
   if (Object.hasOwn(entries, key)) return true;
@@ -153,6 +228,8 @@ function reportUntranslatedKeys() {
       }
     }
   }
+
+  reportUnreferencedKeys(english, roots);
 
   for (const [locale, entries] of known) {
     const pluralForms = new Intl.PluralRules(locale).resolvedOptions().pluralCategories;

@@ -753,14 +753,6 @@ def test_update_followup_session_id(store: SQLiteSessionStore) -> None:
     assert entry["followup_session_id"] == "sess_fu"
 
 
-def test_find_notebook_entry(store: SQLiteSessionStore) -> None:
-    session = asyncio.run(store.create_session())
-    asyncio.run(store.upsert_notebook_entries(session["id"], _make_items(("q1", "Q?", False))))
-    found = asyncio.run(store.find_notebook_entry(session["id"], "q1"))
-    assert found is not None
-    assert found["question_id"] == "q1"
-    assert asyncio.run(store.find_notebook_entry(session["id"], "nope")) is None
-
 
 def test_delete_notebook_entry(store: SQLiteSessionStore) -> None:
     session = asyncio.run(store.create_session())
@@ -812,7 +804,7 @@ def test_bank_counts_skip_entries_of_recycled_sessions(store: SQLiteSessionStore
         item = _make_items(("q1", "Q?", False))[0]
         item.update(material_id=material, material_title=material)
         asyncio.run(store.upsert_notebook_entries(session["id"], [item]))
-        entry = asyncio.run(store.find_notebook_entry(session["id"], "q1"))
+        entry = asyncio.run(store.find_notebook_entry_by_origin("conversation", session["id"], "q1"))
         asyncio.run(store.update_notebook_entry(entry["id"], {"bookmarked": True}))
         asyncio.run(store.add_entry_to_category(entry["id"], category["id"]))
 
@@ -893,7 +885,7 @@ def test_entry_category_association(store: SQLiteSessionStore) -> None:
     assert by_cat["total"] == 1
 
     asyncio.run(store.remove_entry_from_category(eid, cat["id"]))
-    assert asyncio.run(store.get_entry_categories(eid)) == []
+    assert asyncio.run(store.get_notebook_entry(eid))["categories"] == []
 
 
 def test_category_cascade_on_entry_delete(store: SQLiteSessionStore) -> None:

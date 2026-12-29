@@ -271,13 +271,16 @@ def loop_libraries(casdoor_kbs):
     casdoor_kbs("kb-a", "kb-b")
 
 
-def loop_catalog(model: str = "gpt-test", binding: str = "openai", **fields: Any) -> dict[str, Any]:
+def loop_catalog(
+    model: str = "gpt-test", binding: str = "custom", api_format: str = "auto", **fields: Any
+) -> dict[str, Any]:
     """The administrator's settings with one model."""
     row = {"id": "m-default", "name": "Default", "model": model, **fields}
     profile = {
         "id": "p-default",
         "name": "Default",
         "binding": binding,
+        "api_format": api_format,
         "base_url": "https://models.test/v1",
         "api_key": "k",
         "models": [row],

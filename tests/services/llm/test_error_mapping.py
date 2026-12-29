@@ -29,21 +29,21 @@ class DummyError(Exception):
 
 def test_map_error_status_code_auth() -> None:
     """401 errors should map to authentication failures."""
-    mapped = map_error(DummyError("auth failed", status_code=401), provider="openai")
+    mapped = map_error(DummyError("auth failed", status_code=401), provider="custom")
     assert isinstance(mapped, LLMAuthenticationError)
-    assert str(mapped) == "[openai] HTTP 401 auth failed"
+    assert str(mapped) == "[custom] HTTP 401 auth failed"
     assert mapped.message == "auth failed"
-    assert mapped.provider == "openai"
+    assert mapped.provider == "custom"
     assert mapped.status_code == 401
 
 
 def test_map_error_status_code_rate_limit() -> None:
     """429 errors should map to rate limit failures."""
-    mapped = map_error(DummyError("rate limited", status_code=429), provider="openai")
+    mapped = map_error(DummyError("rate limited", status_code=429), provider="custom")
     assert isinstance(mapped, LLMRateLimitError)
-    assert str(mapped) == "[openai] HTTP 429 rate limited"
+    assert str(mapped) == "[custom] HTTP 429 rate limited"
     assert mapped.message == "rate limited"
-    assert mapped.provider == "openai"
+    assert mapped.provider == "custom"
     assert mapped.status_code == 429
     assert mapped.retry_after is None
 
@@ -56,10 +56,10 @@ def test_map_error_preserves_retry_after_header() -> None:
         {"headers": {"Retry-After": "12.5"}},
     )()
 
-    mapped = map_error(error, provider="openai")
+    mapped = map_error(error, provider="custom")
 
     assert isinstance(mapped, LLMRateLimitError)
-    assert str(mapped) == "[openai] HTTP 429 rate limited"
+    assert str(mapped) == "[custom] HTTP 429 rate limited"
     assert mapped.retry_after == 12.5
 
 
@@ -86,21 +86,21 @@ def test_parse_retry_after_seconds_rejects_invalid_values(value: object) -> None
 
 def test_map_error_message_context_window() -> None:
     """Context length errors should map to the provider context window error."""
-    mapped = map_error(DummyError("maximum context length exceeded"), provider="openai")
+    mapped = map_error(DummyError("maximum context length exceeded"), provider="custom")
     assert isinstance(mapped, ProviderContextWindowError)
-    assert str(mapped) == "[openai] maximum context length exceeded"
+    assert str(mapped) == "[custom] maximum context length exceeded"
     assert mapped.message == "maximum context length exceeded"
-    assert mapped.provider == "openai"
+    assert mapped.provider == "custom"
     assert mapped.status_code is None
 
 
 def test_map_error_falls_back_to_api_error() -> None:
     """Unknown errors should fall back to generic API error mapping."""
-    mapped = map_error(DummyError("boom", status_code=500), provider="openai")
+    mapped = map_error(DummyError("boom", status_code=500), provider="custom")
     assert isinstance(mapped, LLMAPIError)
-    assert str(mapped) == "[openai] HTTP 500 boom"
+    assert str(mapped) == "[custom] HTTP 500 boom"
     assert mapped.message == "boom"
-    assert mapped.provider == "openai"
+    assert mapped.provider == "custom"
     assert mapped.status_code == 500
 
 

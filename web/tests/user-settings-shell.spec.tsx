@@ -275,10 +275,10 @@ describe("the user settings rail", () => {
       tab: "general",
       unknown: true,
     });
-    // Admin configuration is closed to students.
+    // Old settings aliases are unknown to students.
     expect(resolveSettingsRoute("document-parsing", studentAccess)).toEqual({
       tab: "general",
-      adminOnly: true,
+      unknown: true,
     });
     expect(resolveSettingsRoute("tools", studentAccess)).toEqual({
       tab: "general",
@@ -300,7 +300,7 @@ describe("the user settings rail", () => {
     });
     expect(resolveSettingsRoute("document-parsing", adminAccess)).toEqual({
       tab: "general",
-      externalRedirectTo: "/admin/document-parsing",
+      unknown: true,
     });
     expect(resolveSettingsRoute("memory", adminAccess)).toEqual({
       tab: "general",
@@ -310,9 +310,10 @@ describe("the user settings rail", () => {
       tab: "general",
       externalRedirectTo: "/admin/network",
     });
-    // Aliases fold to the canonical panel key.
-    expect(resolveSettingsRoute("tts", adminAccess).externalRedirectTo).toBe("/admin/voice");
-    expect(resolveSettingsRoute("models", adminAccess).externalRedirectTo).toBe("/admin/llm");
+    expect(resolveSettingsRoute("agents", adminAccess)).toEqual({
+      tab: "general",
+      unknown: true,
+    });
   });
 
   it("selects the owning tab when a legacy deep link is opened", async () => {

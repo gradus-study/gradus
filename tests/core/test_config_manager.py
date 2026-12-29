@@ -21,7 +21,7 @@ def test_atomic_save_and_deep_merge(tmp_path: Path):
     project = tmp_path
     cfg_path = project / "data" / "user" / "settings" / "main.yaml"
     base_cfg = {
-        "llm": {"model": "Pro/Flash", "provider": "openai"},
+        "llm": {"model": "Pro/Flash", "provider": "custom"},
         "paths": {
             "user_data_dir": "./data/user",
             "knowledge_bases_dir": "./data/knowledge_bases",
@@ -40,5 +40,5 @@ def test_atomic_save_and_deep_merge(tmp_path: Path):
 
     updated = cm.load_config(force_reload=True)
     assert updated["llm"]["model"] == "Other"
-    assert updated["llm"]["provider"] == "openai"
+    assert updated["llm"]["provider"] == "custom"
     assert updated["features"]["enable_solve"] is True

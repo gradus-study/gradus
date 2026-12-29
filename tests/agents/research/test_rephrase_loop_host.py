@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for ``_RephraseLoopHost``.
 
 Covers the two pieces unique to the rephrase mini-loop:
@@ -21,7 +22,7 @@ from deeptutor.runtime.stream_bus import StreamBus
 
 
 class _FakeLLM:
-    binding = "openai"
+    binding = "custom"
     model = "gpt-x"
     api_key = "k"
     base_url = "u"

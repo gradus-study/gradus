@@ -27,9 +27,9 @@
 | `service.py` 的 `session_deletion_consumer` | 删对话时清掉这个对话的记录 |
 | `turn_hooks.py` | 每轮前后，对话调用学务 |
 | `/api/courses`、`/api/mastery-paths`、`/api/question-notebook/practice` | 界面 |
-| `/internal/tm/learning/record`、`/internal/tm/learning/about_me` | 讲解查学习记录和“关于我” |
+| `/internal/tm/learning/about_me` | 讲解查“关于我” |
 
-交给讲解的接口文件是 [contracts/](../../contracts/CONTRACTS.md) 里的 `deeptutor.mastery_snapshot`、`dt.learning_record` 和 `dt.about_me`。讲解报告的 `turn_focus` 由 `turn_focus.py` 变成学习记录和进度。
+交给讲解的接口文件是 [contracts/](../../contracts/CONTRACTS.md) 里的 `deeptutor.mastery_snapshot` 和 `dt.about_me`。讲解报告的 `turn_focus` 由 `turn_focus.py` 变成学习记录和进度。
 
 ## 4. 容易踩的坑
 

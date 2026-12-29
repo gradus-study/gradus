@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-/** History and question-bank reference panels in the chat composer. */
+/** History reference panel in the chat composer. */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -70,27 +70,4 @@ describe('reference panels', () => {
     )
   })
 
-  it('question bank: switching filters keeps the same list area and says when a filter is empty', async () => {
-    const { QuestionBankReferencePanel } = await import('@/features/ui-layout/tm/reference/ReferencePanels')
-    render(<QuestionBankReferencePanel open onClose={noop} onApply={noop} anchorRef={anchor} />)
-    const dialog = await screen.findByRole('dialog', { name: 'Refer to the question bank' })
-    await within(dialog).findByText('求极限 lim (1−cos x)/x²')
-    const list = dialog.querySelector('.tm-ref-list')
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Wrong' }))
-    expect(await within(dialog).findByText('No wrong answers')).toBeInTheDocument()
-    expect(dialog.querySelector('.tm-ref-list')).toBe(list)
-    expect(within(dialog).getByRole('radio', { name: 'Wrong' })).toHaveAttribute('aria-checked', 'true')
-  })
-
-  it('closing keeps the selection; Escape closes', async () => {
-    const { QuestionBankReferencePanel } = await import('@/features/ui-layout/tm/reference/ReferencePanels')
-    const onClose = vi.fn()
-    const { rerender } = render(<QuestionBankReferencePanel open onClose={onClose} onApply={noop} anchorRef={anchor} />)
-    fireEvent.click(await screen.findByRole('checkbox', { name: /求极限/ }))
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalled()
-    rerender(<QuestionBankReferencePanel open={false} onClose={onClose} onApply={noop} anchorRef={anchor} />)
-    rerender(<QuestionBankReferencePanel open onClose={onClose} onApply={noop} anchorRef={anchor} />)
-    expect(await screen.findByRole('checkbox', { name: /求极限/ })).toBeChecked()
-  })
 })

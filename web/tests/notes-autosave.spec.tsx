@@ -21,7 +21,6 @@ const page: NotePage = {
   id: 'abcdef123456',
   title: 'Initial',
   content: 'Body',
-  parent_id: null,
   icon: '',
   cover: '',
   pinned: false,
@@ -170,7 +169,6 @@ it('keeps a rejected revision locally and recovers it independently after reload
   await waitFor(() => expect(createRequests()).toHaveLength(1))
   expect(createRequests()[0].json()).toEqual({
     title: 'Initial (Recovered draft)',
-    parent_id: null,
     content: 'Local edit',
   })
   expect(saveRequests()).toHaveLength(1)

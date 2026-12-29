@@ -62,7 +62,6 @@ const ENGLISH_TO_CHINESE = {
 // the check stays data-driven rather than snapshotting whole catalogs.
 const USAGE_PINS = [
   { key: "Start a fresh session on this path", chinese: ["课程"] },
-  { key: "Questions from chat and mastery paths collect automatically", chinese: ["课程"] },
 ] as const;
 
 // Retired Chinese feature names. Matching is by whole label, not substring:

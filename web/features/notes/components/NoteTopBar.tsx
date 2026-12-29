@@ -1,8 +1,7 @@
 // Modified by the Gradus project, 2026.
 'use client'
 
-import { useState, type MouseEvent } from 'react'
-import Link from 'next/link'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileDown, MoreHorizontal, Pin, PinOff, Paperclip } from 'lucide-react'
 import Tooltip from '@/shared/ui/Tooltip'
@@ -13,32 +12,12 @@ import type { NotePage, NoteSummary } from '@/lib/notes-api'
 
 export type NoteSaveStatus = 'Saved' | 'Saving…' | 'Unsaved changes' | 'Save failed'
 
-function Crumb({
-  page,
-  onNavigate,
-}: {
-  page: Pick<NoteSummary, 'id' | 'title'>
-  onNavigate: (event: MouseEvent<HTMLAnchorElement>, id: string) => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <Link
-      href={`/co-writer/${page.id}`}
-      className="dt-note-crumb"
-      onClick={event => onNavigate(event, page.id)}
-    >
-      <span className="truncate">{page.title || t('Untitled')}</span>
-    </Link>
-  )
-}
-
 export default function NoteTopBar({
   page,
   pages,
   status,
   busy,
   embedded,
-  onNavigate,
   onOpenPage,
   onMetadata,
   onExport,
@@ -49,7 +28,6 @@ export default function NoteTopBar({
   status: NoteSaveStatus
   busy: boolean
   embedded: boolean
-  onNavigate: (event: MouseEvent<HTMLAnchorElement>, id: string) => void
   /** Opens another page from the page switcher, saving this one first. */
   onOpenPage: (id: string) => void
   onMetadata: (patch: Partial<NotePage>) => void
@@ -64,16 +42,6 @@ export default function NoteTopBar({
     setOpenState(next)
   }
   const menu = useMenuPopover<HTMLDivElement>(open, setOpen)
-  const byId = new Map(pages.map(p => [p.id, p]))
-  const ancestors: NoteSummary[] = []
-  for (
-    let parent = page?.parent_id ? byId.get(page.parent_id) : undefined, guard = 0;
-    parent && guard < 12;
-    parent = parent.parent_id ? byId.get(parent.parent_id) : undefined, guard++
-  )
-    ancestors.unshift(parent)
-  // Deep pages keep their first and last ancestor; the middle folds away.
-  const shown = ancestors.length > 2 ? [ancestors[0], null, ancestors.at(-1)!] : ancestors
   return (
     <header className="dt-note-topbar">
       <nav className="dt-note-breadcrumb" aria-label={t('Breadcrumb')}>
@@ -82,25 +50,11 @@ export default function NoteTopBar({
             <FeatureCrumb section={feature.section} page={feature.page} />
           </span>
         )}
-        {shown.map((ancestor, i) => (
-          <span key={ancestor?.id ?? `gap-${i}`} className="contents">
-            {(i > 0 || (!embedded && feature)) && (
-              <span aria-hidden className="dt-crumb-sep">
-                /
-              </span>
-            )}
-            {ancestor ? (
-              <Crumb page={ancestor} onNavigate={onNavigate} />
-            ) : (
-              <span className="dt-note-crumb is-gap">…</span>
-            )}
-          </span>
-        ))}
         {page && (
           <span className="dt-note-current" aria-current="page">
             <InstanceCrumb
               label={page.title || t('Untitled')}
-              separator={shown.length > 0 || (!embedded && Boolean(feature))}
+              separator={!embedded && Boolean(feature)}
               menuLabel={t('All notes')}
               currentId={page.id}
               load={async () =>
@@ -152,14 +106,6 @@ export default function NoteTopBar({
               {page.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               {t(page.pinned ? 'Unpin' : 'Pin to top')}
             </button>
-            {page.parent_id && (
-              <button role="menuitem" className="dt-menu-item" disabled={busy} onClick={() => {
-                setOpen(false)
-                onMetadata({ parent_id: null })
-              }}>
-                {t('Move to top level')}
-              </button>
-            )}
             <button role="menuitem" className="dt-menu-item" disabled={busy} onClick={() => {
               setOpen(false)
               onAttach()

@@ -30,7 +30,7 @@ def _catalog() -> dict:
                 "profiles": [
                     {
                         "id": "llm-profile",
-                        "binding": "openai",
+                        "binding": "custom",
                         "base_url": "https://provider.example.test/v1",
                         "api_key": "secret-api-key",
                         "extra_headers": {"Authorization": "Bearer secret-header"},
@@ -69,21 +69,6 @@ def _configured_service(tmp_path) -> RuntimeSettingsService:
         ),
         encoding="utf-8",
     )
-    service.save_document_parsing(
-        {
-            "engine": "tika",
-            "engines": {
-                "mineru": {
-                    "mode": "cloud",
-                    "api_base_url": "https://mineru.example.test",
-                    "api_token": "secret-token",
-                    "local_cli_path": "/private/mineru",
-                    "model_version": "vlm",
-                },
-                "tika": {"server_url": "http://tika.example.test:9998"},
-            },
-        }
-    )
     return service
 
 
@@ -112,12 +97,9 @@ def test_export_is_value_free_and_preserves_safe_configuration(tmp_path) -> None
         "recovery_interval_seconds": 10,
         "stream_retention_seconds": 86_400,
     }
-    assert profile["settings"]["document_parsing"] == {
-        "engine": "text_only", "engines": {"text_only": {}},
-    }
     llm = profile["settings"]["catalog"]["services"]["llm"]["profiles"][0]
     assert llm["id"] == "llm-profile"
-    assert llm["binding"] == "openai"
+    assert llm["binding"] == "custom"
     assert llm["api_key"] == {"present": True}
     assert llm["extra_headers"] == {"present": True}
 

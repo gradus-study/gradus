@@ -5,7 +5,7 @@
 | 文件 | 内容 |
 |---|---|
 | `capability.py`、`client.py` | `tm_mastery` 能力：组请求、读事件流、转给界面 |
-| `snapshot.py`、`practice.py`、`learning_record.py`、`about_me.py` | 学生的情况，归学务 |
+| `snapshot.py`、`practice.py`、`about_me.py` | 学生的情况，归学务 |
 | `retrieval_*.py`、`own_materials.py`、`student_content_search.py`、`source_text.py` | 找材料和读文件，归证据 |
 | `session_source.py` | 读本对话较早的原文 |
 | `retrieval_grant.py` | 签发和核对每轮的授权 |

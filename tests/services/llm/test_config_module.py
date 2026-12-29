@@ -24,10 +24,10 @@ def test_get_llm_config_from_resolver(monkeypatch) -> None:
     def _fake_resolver(*_args, **_kwargs) -> ResolvedLLMConfig:
         return ResolvedLLMConfig(
             model="openai/gpt-4o-mini",
-            provider_name="openrouter",
-            provider_mode="gateway",
-            binding_hint="openrouter",
-            binding="openrouter",
+            provider_name="custom",
+            provider_mode="standard",
+            binding_hint="custom",
+            binding="custom",
             api_key="sk-or-test",
             base_url="https://openrouter.ai/api/v1",
             effective_url="https://openrouter.ai/api/v1",
@@ -42,16 +42,16 @@ def test_get_llm_config_from_resolver(monkeypatch) -> None:
 
     assert isinstance(config, LLMConfig)
     assert config.model == "openai/gpt-4o-mini"
-    assert config.provider_name == "openrouter"
-    assert config.provider_mode == "gateway"
+    assert config.provider_name == "custom"
+    assert config.provider_mode == "standard"
     assert config.base_url == "https://openrouter.ai/api/v1"
     assert config.extra_headers == {"X-Test": "1"}
     assert config.reasoning_effort == "medium"
     assert config.context_window == 128000
 
 
-def test_early_setup_does_not_set_openai_env_for_unknown_binding(monkeypatch) -> None:
-    """An unrecognized provider must not configure OpenAI SDK environment."""
+def test_early_setup_does_not_set_openai_env_for_anthropic_format(monkeypatch) -> None:
+    """The Anthropic interface format does not configure the OpenAI SDK env."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     monkeypatch.setattr(
@@ -59,10 +59,10 @@ def test_early_setup_does_not_set_openai_env_for_unknown_binding(monkeypatch) ->
         "resolve_llm_runtime_config",
         lambda *_args, **_kwargs: ResolvedLLMConfig(
             model="custom-model",
-            provider_name="custom-provider",
+            provider_name="custom",
             provider_mode="standard",
-            binding_hint="custom-provider",
-            binding="custom-provider",
+            binding_hint="custom",
+            binding="custom",
             api_key="sk-test",
             base_url="https://custom.example/v1",
             effective_url="https://custom.example/v1",
@@ -70,6 +70,7 @@ def test_early_setup_does_not_set_openai_env_for_unknown_binding(monkeypatch) ->
             extra_headers={},
             reasoning_effort=None,
             context_window=None,
+            api_format="anthropic",
         ),
     )
 
@@ -98,10 +99,10 @@ def test_scoped_llm_config_takes_precedence_over_global_cache(monkeypatch) -> No
         "resolve_llm_runtime_config",
         lambda *_args, **_kwargs: ResolvedLLMConfig(
             model="gpt-global",
-            provider_name="openai",
+            provider_name="custom",
             provider_mode="standard",
-            binding_hint="openai",
-            binding="openai",
+            binding_hint="custom",
+            binding="custom",
             api_key="sk-global",
             base_url="https://global.example/v1",
             effective_url="https://global.example/v1",
@@ -131,10 +132,10 @@ def test_resolver_missing_model_raises(monkeypatch) -> None:
         "resolve_llm_runtime_config",
         lambda *_args, **_kwargs: ResolvedLLMConfig(
             model="",
-            provider_name="openai",
+            provider_name="custom",
             provider_mode="standard",
-            binding_hint="openai",
-            binding="openai",
+            binding_hint="custom",
+            binding="custom",
             api_key="test-key",
             base_url="https://example.com/v1",
             effective_url="https://example.com/v1",
@@ -145,31 +146,6 @@ def test_resolver_missing_model_raises(monkeypatch) -> None:
         ),
     )
     with pytest.raises(LLMConfigError):
-        config_module.get_llm_config()
-
-
-def test_official_openai_without_real_key_raises(monkeypatch) -> None:
-    _reset_config_cache()
-    monkeypatch.setattr(
-        config_module,
-        "resolve_llm_runtime_config",
-        lambda *_args, **_kwargs: ResolvedLLMConfig(
-            model="gpt-4o-mini",
-            provider_name="openai",
-            provider_mode="standard",
-            binding_hint="openai",
-            binding="openai",
-            api_key="",
-            base_url="https://api.openai.com/v1",
-            effective_url="https://api.openai.com/v1",
-            api_version=None,
-            extra_headers={},
-            reasoning_effort=None,
-            context_window=None,
-        ),
-    )
-
-    with pytest.raises(LLMConfigError, match="OpenAI API key is not configured"):
         config_module.get_llm_config()
 
 
@@ -188,10 +164,10 @@ def test_profile_api_key_list_resolves_without_crash(monkeypatch) -> None:
         "resolve_llm_runtime_config",
         lambda *_args, **_kwargs: ResolvedLLMConfig(
             model="doubao-seed-1-6",
-            provider_name="openai_compat_test",
+            provider_name="custom",
             provider_mode="standard",
-            binding_hint="openai_compat_test",
-            binding="openai_compat_test",
+            binding_hint="custom",
+            binding="custom",
             api_key=list(keys),
             base_url="https://example.com/v1",
             effective_url="https://example.com/v1",
@@ -216,40 +192,13 @@ def test_profile_api_key_list_reaches_provider_key_pool() -> None:
         model="doubao-seed-1-6",
         api_key=list(keys),
         base_url="https://example.com/v1",
-        binding="openai_compat_test",
-        provider_name="openai_compat_test",
+        binding="custom",
+        provider_name="custom",
     )
 
     provider = _build_runtime_provider(config)
     assert provider._key_pool is not None
     assert list(provider._key_pool._keys) == keys
-
-
-def test_placeholder_detection_uses_primary_key_of_list(monkeypatch) -> None:
-    """A list whose keys are all placeholders still counts as unconfigured."""
-    _reset_config_cache()
-
-    monkeypatch.setattr(
-        config_module,
-        "resolve_llm_runtime_config",
-        lambda *_args, **_kwargs: ResolvedLLMConfig(
-            model="gpt-4o-mini",
-            provider_name="openai",
-            provider_mode="standard",
-            binding_hint="openai",
-            binding="openai",
-            api_key=[""],
-            base_url="https://api.openai.com/v1",
-            effective_url="https://api.openai.com/v1",
-            api_version=None,
-            extra_headers={},
-            reasoning_effort=None,
-            context_window=None,
-        ),
-    )
-
-    with pytest.raises(LLMConfigError, match="OpenAI API key is not configured"):
-        config_module.get_llm_config()
 
 
 def _catalog_with_profiles() -> dict:
@@ -261,12 +210,12 @@ def _catalog_with_profiles() -> dict:
                 "profiles": [
                     {
                         "id": "prof-active-weak",
-                        "binding": "openai_compat_test",
+                        "binding": "custom",
                         "models": [{"id": "model-active-weak-1", "model": "glmfree-air"}],
                     },
                     {
                         "id": "prof-strong",
-                        "binding": "openai_compat_test",
+                        "binding": "custom",
                         "active_model_id": "model-strong-2",
                         "models": [
                             {"id": "model-strong-1", "model": "doubao-seed-other"},
@@ -301,10 +250,10 @@ def _resolved_for_selection(selection: dict | None) -> ResolvedLLMConfig:
         raise AssertionError(f"unexpected selection payload: {selection}")
     return ResolvedLLMConfig(
         model=model,
-        provider_name="openai_compat_test",
+        provider_name="custom",
         provider_mode="standard",
-        binding_hint="openai_compat_test",
-        binding="openai_compat_test",
+        binding_hint="custom",
+        binding="custom",
         api_key="sk-test",
         base_url="https://example.com/v1",
         effective_url="https://example.com/v1",

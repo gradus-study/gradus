@@ -100,8 +100,8 @@ def _provider(model: str) -> OpenAICompatProvider:
         api_key="test-key",
         api_base="https://api.deepseek.com",
         default_model=model,
-        spec=find_by_name("deepseek"),
-        provider_name="deepseek",
+        spec=find_by_name("custom"),
+        provider_name="custom",
     )
 
 
@@ -158,23 +158,23 @@ def test_agent_client_routes_supported_models_through_provider_adapter(monkeypat
         "_build_direct_openai_adapter",
         lambda *_args, **_kwargs: sentinel,
     )
-    spec = find_by_name("deepseek")
+    spec = find_by_name("custom")
     assert spec is not None
     flash = LLMClientConfig(
-        binding="deepseek",
+        binding="custom",
         model="deepseek-v4-flash",
         api_key="k",
         base_url="https://api.deepseek.com",
     )
     reasoner = LLMClientConfig(
-        binding="deepseek",
+        binding="custom",
         model="deepseek-reasoner",
         api_key="k",
         base_url="https://api.deepseek.com",
     )
     assert client_module._build_native_provider_adapter(flash, spec) is sentinel
     pro = LLMClientConfig(
-        binding="deepseek",
+        binding="custom",
         model="deepseek-v4-pro",
         api_key="k",
         base_url="https://api.deepseek.com",
