@@ -443,8 +443,11 @@ class OwnLibraries:
 
         def read(library: _OpenLibrary) -> tuple[list[dict[str, Any]], int]:
             from deeptutor.knowledge.document_registry import document_registry
+            from deeptutor.services.rag.library_search_client import from_env
             from deeptutor.services.rag.library_search_readers import (
-                read_document_passages,
+                _library_id,
+                _run,
+                passage_row,
                 read_documents,
             )
 
@@ -461,13 +464,66 @@ class OwnLibraries:
                 read_documents(library.directory),
                 key=lambda doc_id: paths.get(doc_id, doc_id),
             )
-            rows: list[dict[str, Any]] = []
-            for document_key in ordered_keys:
-                rows.extend(
-                    row
-                    for row in read_document_passages(library.directory, document_key)
-                    if is_other(str(row.get("content") or ""))
-                )
+            label = _library_id(library.directory)
+
+            async def fetch_all() -> list[dict[str, Any]]:
+                import httpx
+
+                client = from_env()
+                found_rows: list[dict[str, Any]] = []
+                semaphore = asyncio.Semaphore(8)
+                async with httpx.AsyncClient(
+                    transport=client.transport,
+                    timeout=client.timeout,
+                    trust_env=False,
+                ) as http:
+                    headers = {"Authorization": f"Bearer {client.token}"}
+                    url = f"{client.url}/internal/lib/read"
+
+                    async def fetch_one(document_key: str) -> list[dict[str, Any]]:
+                        doc_rows: list[dict[str, Any]] = []
+                        cursor: int | None = None
+                        digest: str | None = None
+                        async with semaphore:
+                            while True:
+                                response = await http.post(
+                                    url,
+                                    json={
+                                        "schema_version": "lib.read.v1",
+                                        "kind": "document_passages",
+                                        "library_id": label,
+                                        "document_key": str(document_key),
+                                        "source_digest": digest,
+                                        "start_ordinal": cursor,
+                                        "direction": "forward",
+                                        "section_contains": [],
+                                        "text_prefix_contains": [],
+                                        "limit": 500,
+                                    },
+                                    headers=headers,
+                                )
+                                if response.is_error:
+                                    raise LibrarySearchServiceError(
+                                        f"read_http_{response.status_code}"
+                                    )
+                                body = response.json()
+                                digest = body["source_digest"]
+                                doc_rows.extend(
+                                    row
+                                    for item in body["passages"]
+                                    if is_other(
+                                        str((row := passage_row(item)).get("content") or "")
+                                    )
+                                )
+                                if not body["truncated"]:
+                                    return doc_rows
+                                cursor = int(body["next_start_ordinal"]) + 1
+
+                    for doc_rows in await asyncio.gather(*(fetch_one(key) for key in ordered_keys)):
+                        found_rows.extend(doc_rows)
+                return found_rows
+
+            rows = _run(fetch_all())
             more = max(0, len(rows) - _MAX_READ)
             return [
                 _labelled(library, pipeline._as_candidate(row, "")) for row in rows[:_MAX_READ]

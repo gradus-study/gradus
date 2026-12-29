@@ -457,8 +457,11 @@ def _library_reading(session_id: str, attachment_id: str, filename: str) -> _Rea
         return _Reading("running" if row.state in {"queued", "ocr_running"} else "failed")
     if is_worked_on(folder, kb_config_entry(folder.parent, folder.name)):
         return _Reading("running")
-    # Shared libraries built by other tools record no hashes.
-    return _Reading("done") if not ref and name in _searchable(folder) else None
+    # Shared libraries built by other tools record no hashes; a damaged metadata file also
+    # hides them, while the OCR ledger still records completed ingestion.
+    if not ref and ((row and row.state == "ingested") or name in _searchable(folder)):
+        return _Reading("done", tuple(row.gap_pages) if row else ())
+    return None
 
 
 def _searchable(kb_dir: Path) -> Collection[str]:

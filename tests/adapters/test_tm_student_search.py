@@ -34,7 +34,6 @@ from tests.adapters.test_tm_own_materials import (
     lists_unanswered,
     outcome,
     scores,
-    slow_reads,
 )
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
@@ -383,7 +382,7 @@ def test_a_handout_does_not_crowd_the_textbook_out_of_the_ranking(chat, monkeypa
     assert ("own_material", "unit100.md") in found(
         chat.ask(material_kind="from_student", query=ASKED)
     )
-    chat.reranker.requests.clear()
+    chat.reranker.requests = []
     chat.writer.extra = ["hand in traces per pair"]
     assert ("own_material", "unit100.md") in found(chat.ask(query=ASKED))
     assert max(map(len, chat.reranker.requests)) <= 20
@@ -539,12 +538,17 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
 
 
 def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
     chat.own("bob", "notes", {"lecture.md": LECTURE})
-    release = slow_reads(monkeypatch, "notes", chat.reranker.models)
-    try:
-        response = chat.ask(material_kind="from_student")
-    finally:
-        release.set()
+    never = asyncio.Event()
+
+    async def hang_search(self, payload):
+        del self, payload
+        await never.wait()
+
+    monkeypatch.setattr(LibrarySearchClient, "search", hang_search)
+    response = chat.ask(material_kind="from_student")
     assert (outcome(response), response["notes"]) == (("weak", "no_sources"), TIMED_OUT)
 
 
