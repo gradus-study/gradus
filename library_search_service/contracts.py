@@ -193,7 +193,7 @@ class DisciplineBackfill(ContractModel):
 
     minimum_candidates: Annotated[StrictInt, Field(ge=1, le=1000)] = Field(
         default=100,
-        description="Run only below this in-scope pool size; select at most the deficit before exclusions.",
+        description="Run only below this in-scope pool size; fill the deficit with rows that pass the request exclusions.",
     )
     queries: list[KeywordQuery] = Field(
         min_length=1,

@@ -58,7 +58,4 @@ def phase_normalized(scores: Sequence[float], stages: Sequence[Any]) -> list[flo
         out[i] = scores[i] / and_scale
     for i in ors:
         out[i] = (scores[i] / or_scale) * floor_and * 0.999
-    for i, st in enumerate(stages):
-        if st not in ("AND", "OR"):
-            out[i] = scores[i] / scale_all
     return out

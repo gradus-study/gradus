@@ -117,6 +117,71 @@ def test_endpoint_and_retry_after_validation() -> None:
     assert retry_after(httpx.Response(200, headers={"Retry-After": "invalid"})) == 0
 
 
+def test_availability_checks_only_the_requested_operation() -> None:
+    rerank_only = ModelClient(settings(embed_url=""))
+    rerank_only.check_available("rerank")
+    with pytest.raises(ModelUnavailable, match="embed_url_invalid"):
+        rerank_only.check_available("embed")
+
+
+@pytest.mark.asyncio
+async def test_retry_after_wait_is_limited_by_the_total_call_budget() -> None:
+    now = 0.0
+    waits = []
+
+    def clock() -> float:
+        return now
+
+    async def advance(seconds: float) -> None:
+        nonlocal now
+        waits.append(seconds)
+        now += seconds
+
+    client = ModelClient(
+        settings(attempts=3, timeout=2.0),
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(503, headers={"Retry-After": "999"})
+        ),
+        sleep=advance,
+        clock=clock,
+    )
+    with pytest.raises(ModelUnavailable, match="hybrid_request_failed"):
+        await client.post(client.endpoint("rerank"), {})
+    assert waits == [2.0]
+    assert client.admitted == 0
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_a_model_slot_counts_against_the_call_budget() -> None:
+    times = iter([0.0, 5.0])
+    called = []
+    client = ModelClient(
+        settings(concurrency=1, queue_size=1, timeout=2.0),
+        transport=httpx.MockTransport(
+            lambda request: called.append(request) or httpx.Response(200)
+        ),
+        clock=lambda: next(times),
+    )
+    await client.semaphore.acquire()  # another call holds the only slot past the deadline
+    with pytest.raises(ModelUnavailable, match="hybrid_queue_full"):
+        await client.post(client.endpoint("rerank"), {})
+    assert called == []
+    assert client.admitted == 0
+    client.semaphore.release()
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_never_finishes_is_cut_off_at_the_call_budget() -> None:
+    async def handle(_request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()  # the reply never completes
+        return httpx.Response(200)
+
+    client = ModelClient(settings(timeout=0.05), transport=httpx.MockTransport(handle))
+    with pytest.raises(ModelUnavailable):
+        await asyncio.wait_for(client.post(client.endpoint("rerank"), {}), timeout=5)
+    assert client.admitted == 0
+
+
 def test_environment_values_use_documented_names_and_safe_defaults(monkeypatch) -> None:
     monkeypatch.setenv("LIBRARY_SEARCH_API_KEY_ENV", "SYNTHETIC_KEY")
     monkeypatch.setenv("LIBRARY_SEARCH_CONCURRENCY", "not-an-integer")
@@ -146,6 +211,33 @@ async def test_invalid_embedding_shape_and_missing_or_duplicate_indices() -> Non
         await client.embed(["first", "second"])
     with pytest.raises(ModelUnavailable, match="embedding_invalid"):
         await client.embed(["first", "second"])
+
+
+@pytest.mark.asyncio
+async def test_non_object_transport_reply_and_overflowed_embedding_are_rejected() -> None:
+    client = ModelClient(
+        settings(),
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=[])),
+    )
+    with pytest.raises(ModelUnavailable, match="hybrid_request_failed"):
+        await client.post(client.endpoint("rerank"), {})
+    with pytest.raises(ModelUnavailable, match="embedding_invalid"):
+        normalized([[3.0e38, 3.0e38]], dimensions=2)
+
+
+@pytest.mark.asyncio
+async def test_rerank_requires_a_complete_index_permutation() -> None:
+    client = ModelClient(
+        settings(),
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={"results": [{"index": 0, "relevance_score": 0.5}]},
+            )
+        ),
+    )
+    with pytest.raises(ModelUnavailable, match="rerank_invalid"):
+        await client.rerank("question", [{"content": "first"}, {"content": "second"}])
 
 
 @pytest.mark.asyncio

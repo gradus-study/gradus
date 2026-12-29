@@ -302,7 +302,7 @@ class Bm25Scorer:
         if values:
             rows = int(values[0])
             total = sum(int(value) for value in values[1:])
-        else:  # pragma: no cover - FTS5 always writes the averages record
+        else:  # pragma: no cover -- FTS5 always writes the averages record
             rows = int(self.connection.execute("SELECT count(*) FROM chunks_fts").fetchone()[0])
             total = sum(
                 len(_unicode61_tokens(str(text or "")))

@@ -104,8 +104,20 @@ class SearchExecutor:
     async def _keywords(
         self, request: SearchRequest, query: Any, label: str
     ) -> list[dict[str, Any]]:
-        rows = await self.runner.run_blocking(recall.keyword, self.registry, label, query, request)
-        return [row for row in rows if keep(row, request)]
+        depth = query.recall_count
+        while True:
+            rows = await self.runner.run_blocking(
+                recall.keyword,
+                self.registry,
+                label,
+                query,
+                request,
+                depth,
+            )
+            eligible = [row for row in rows if keep(row, request)]
+            if len(eligible) >= query.recall_count or len(rows) < depth:
+                return eligible[: query.recall_count]
+            depth *= 2
 
     async def _read(self, request: SearchRequest, ids: list[str]) -> list[dict[str, Any]]:
         rows = await self.runner.run_blocking(
@@ -144,7 +156,7 @@ class SearchExecutor:
         if not eligible:
             return [], []
         try:
-            self.client.check_available()
+            self.client.check_available("embed")
             embedding = await self.client.embed([plan.question])
             # The original index normalizes again at its search boundary.
             from library_search_service.model_client import normalized
@@ -190,11 +202,16 @@ class SearchExecutor:
         cap = plan.keyword_candidate_cap
         fts = reciprocal_rank_fusion(rankings, limit=cap, weights=weights)
         # Locator reservations must survive a keyword cap even when their single vote is weak.
+        reserved_ids = {row["chunk_id"] for row in reserved}
         missing = [
             row for row in reserved if row["chunk_id"] not in {hit["chunk_id"] for hit in fts}
         ]
         if missing:
-            fts = fts[: max(0, cap - len(missing))] + missing
+            room = max(0, cap - len(reserved))
+            others = [hit for hit in fts if hit["chunk_id"] not in reserved_ids][:room]
+            kept = {hit["chunk_id"] for hit in others}
+            fts = [hit for hit in fts if hit["chunk_id"] in kept or hit["chunk_id"] in reserved_ids]
+            fts += missing
         if plan.merge_mode == "keyword_groups":
             return await self._groups(request, fts)
         if (
@@ -210,17 +227,6 @@ class SearchExecutor:
         if plan.vector_mode == "disabled":
             nearest = []
         else:
-            vector_enabled = False
-            for label in request.library_ids:
-                enabled, _model = await self.runner.run_blocking(
-                    recall.vector_metadata, self.registry, label
-                )
-                vector_enabled = vector_enabled or enabled
-            if not vector_enabled:
-                return SearchResponse(
-                    results=[ranked_passage(row) for row in deduplicate(fts)[: request.limit]],
-                    degradations=[],
-                )
             nearest, degradations = await self._dense(request)
         if not degradations:
             keyword_ranks = {row["chunk_id"]: row["keyword_rank"] for row in fts}
@@ -235,7 +241,7 @@ class SearchExecutor:
             fused.sort(key=lambda row: bool(row.get("backfill")))
             candidates = deduplicate(fused)[: plan.candidate_cap]
             try:
-                self.client.check_available()
+                self.client.check_available("rerank")
                 ranked = await self.client.rerank(plan.question, candidates)
             except ModelUnavailable:
                 degradations = [degradation("rerank", "rerank_service_unavailable")]
@@ -265,7 +271,6 @@ class SearchExecutor:
         ranked = []
         for query in request.plan.backfill.queries:
             for label in request.library_ids:
-                # Selection precedes hard row exclusions in the existing backfill.
                 rows = await self.runner.run_blocking(
                     recall.keyword, self.registry, label, query, request
                 )
@@ -287,14 +292,14 @@ class SearchExecutor:
                     )
                     ranked.append((-norm, rank, str(key), query.query, row))
         ranked.sort(key=lambda item: item[:4])
-        seen, lists = set(), {}
+        seen, lists, taken = set(), {}, 0
         for _, _, _, text, row in ranked:
-            if row["chunk_id"] in seen:
+            if row["chunk_id"] in seen or not keep(row, request):
                 continue
             seen.add(row["chunk_id"])
-            if keep(row, request):
-                lists.setdefault(text, []).append(dict(row, backfill=True))
-            if len(seen) >= deficit:
+            lists.setdefault(text, []).append(dict(row, backfill=True))
+            taken += 1
+            if taken >= deficit:
                 break
         return reciprocal_rank_fusion(list(lists.values()), limit=deficit)
 
@@ -305,7 +310,7 @@ class SearchExecutor:
         for start in range(0, len(rows), 50):
             batch = [dict(row, score=None) for row in rows[start : start + 50]]
             try:
-                self.client.check_available()
+                self.client.check_available("rerank")
                 # Earlier batches must leave time for the rest, as in passage ranking today.
                 async with asyncio.timeout(3.0 if start + 50 < len(rows) else None):
                     ranked.extend(await self.client.rerank(query, batch))

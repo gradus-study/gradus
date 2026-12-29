@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.index_manager, app.state.runner, model_client
     )
     preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
+    app.state.preload = preload
 
     async def finish_startup() -> None:
         await preload

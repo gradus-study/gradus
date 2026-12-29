@@ -9,6 +9,7 @@ from email.utils import parsedate_to_datetime
 import math
 import os
 import random
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -96,10 +97,12 @@ class ModelClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Any = asyncio.sleep,
+        clock: Any = time.monotonic,
     ) -> None:
         self.config = config
         self.transport = transport
         self.sleep = sleep
+        self.clock = clock
         self.semaphore = asyncio.Semaphore(config.concurrency)
         self.admitted = 0
 
@@ -117,10 +120,13 @@ class ModelClient:
             raise ModelUnavailable(kind + "_url_invalid")
         return value
 
-    def check_available(self) -> None:
-        """Preserve the current joint availability requirement for both endpoints."""
-        self.endpoint("embed")
-        self.endpoint("rerank")
+    def check_available(self, kind: str | None = None) -> None:
+        """Validate one operation's endpoint, or both for overall readiness."""
+        if kind is None:
+            self.endpoint("embed")
+            self.endpoint("rerank")
+        else:
+            self.endpoint(kind)
 
     async def post(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Post with bounded retries for transport errors, 429 and server failures."""
@@ -131,17 +137,34 @@ class ModelClient:
             raise ModelUnavailable("hybrid_queue_full")
         self.admitted += 1
         try:
-            async with self.semaphore:
-                async with httpx.AsyncClient(
-                    transport=self.transport, timeout=self.config.timeout, trust_env=False
-                ) as client:
+            deadline = self.clock() + self.config.timeout
+            # Waiting for a slot counts against the same budget as the request and its retries.
+            try:
+                await asyncio.wait_for(
+                    self.semaphore.acquire(), timeout=max(0.0, deadline - self.clock())
+                )
+            except TimeoutError:
+                raise ModelUnavailable("hybrid_queue_full") from None
+            try:
+                async with httpx.AsyncClient(transport=self.transport, trust_env=False) as client:
                     for attempt in range(self.config.attempts):
                         try:
-                            response = await client.post(
-                                url,
-                                json=payload,
-                                headers={"Authorization": f"Bearer {key}"} if key else {},
-                            )
+                            remaining = deadline - self.clock()
+                            if remaining <= 0:
+                                raise httpx.TimeoutException("request deadline exceeded")
+                            # httpx limits each read, not the whole call: a trickling reply must not outlive the budget.
+                            try:
+                                response = await asyncio.wait_for(
+                                    client.post(
+                                        url,
+                                        json=payload,
+                                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                                        timeout=remaining,
+                                    ),
+                                    timeout=remaining,
+                                )
+                            except TimeoutError:
+                                raise httpx.TimeoutException("request deadline exceeded") from None
                             response.raise_for_status()
                         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
                             retryable = isinstance(exc, httpx.TransportError) or (
@@ -154,17 +177,22 @@ class ModelClient:
                                 if isinstance(exc, httpx.HTTPStatusError)
                                 else 0
                             )
-                            await self.sleep(minimum + random.uniform(0, min(8, 0.5 * 2**attempt)))
+                            remaining = deadline - self.clock()
+                            if remaining <= 0:
+                                raise httpx.TimeoutException("request deadline exceeded")
+                            delay = minimum + random.uniform(0, min(8, 0.5 * 2**attempt))
+                            await self.sleep(min(delay, remaining))
                         else:
                             result = response.json()
                             if not isinstance(result, dict):
                                 raise ValueError
                             return result
+            finally:
+                self.semaphore.release()
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise ModelUnavailable("hybrid_request_failed") from None
         finally:
             self.admitted -= 1
-        raise ModelUnavailable("hybrid_request_failed")
 
     async def embed(self, texts: list[str]) -> np.ndarray:
         result = await self.post(
