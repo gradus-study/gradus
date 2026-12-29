@@ -148,7 +148,7 @@ def test_document_language_is_loaded_once_per_document(tmp_path: Path) -> None:
     asyncio.run(
         pipeline.search("特征值 条目", "books", intent=INTENT, document_keys=list(documents))
     )
-    storage_dir = next(tmp_path.rglob("fulltext_index.sqlite3")).parent
+    storage_dir = tmp_path / "knowledge_bases" / "books"
     assert pipeline._document_languages[str(storage_dir)].loads == 3
 
 
@@ -170,6 +170,7 @@ from tests._support.library_seed import seed_library
 def _ex(row_id: int, document: str, section: str | None, content: str) -> dict[str, Any]:
     return {
         "chunk_id": row_id,
+        "ordinal": row_id,
         "document_key": document,
         "section": section,
         "content": content,

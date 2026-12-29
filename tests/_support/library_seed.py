@@ -90,11 +90,21 @@ def _passage(
                 part for part in (str(row.get("text") or ""), str(row.get("section") or "")) if part
             )
         ),
-        "page_index": int(row.get("page_index", ordinal)),
+        "page_index": (
+            row["page_index"]
+            if "page_index" in row and row["page_index"] is None
+            else int(row.get("page_index", ordinal))
+        ),
         "source_digest": str(row.get("source_digest") or digest),
         "file_name": file_name,
-        "page": int(row.get("page", ordinal + 1)),
-        "page_label": str(row.get("page_label") or ordinal + 1),
+        "page": (
+            row["page"] if "page" in row and row["page"] is None else int(row.get("page", ordinal + 1))
+        ),
+        "page_label": (
+            None
+            if "page_label" in row and row["page_label"] is None
+            else str(row.get("page_label") or ordinal + 1)
+        ),
         "locator_kind": str(
             row.get("locator_kind") or ("section" if row.get("section") else "page")
         ),

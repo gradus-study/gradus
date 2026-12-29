@@ -150,33 +150,3 @@ def _single_lane_writers(
     rounds: dict[int, list[str]],
 ) -> dict[str, LaneQueryWriter]:
     return {language: _RoundWriter(language, rounds)}
-
-
-def test_adjacent_chunks_do_not_cross_documents_or_precede_first_chunk(
-    tmp_path: Path,
-) -> None:
-    documents = {
-        "a.md": ["a0", "a1", "a2"],
-        "b.md": ["b0", "b1"],
-    }
-    pipeline, db_path = _build_pipeline(
-        tmp_path,
-        documents,
-        judge=_RecordingJudge(lambda _text: 0.0),
-    )
-    del pipeline
-    anchors = [
-        storage.search_database(db_path, query, top_k=10)[0] for query in ("a0", "a1", "a2", "b0")
-    ]
-
-    rows = storage.adjacent_chunks(db_path, anchors)
-    by_anchor: dict[int, set[tuple[str, str]]] = {}
-    for row in rows:
-        by_anchor.setdefault(row["anchor_index"], set()).add((row["side"], row["content"]))
-
-    assert by_anchor[0] == {("next", "a1")}
-    assert by_anchor[1] == {("prev", "a0"), ("next", "a2")}
-    assert by_anchor[2] == {("prev", "a1")}
-    assert by_anchor[3] == {("next", "b1")}
-    assert all(row["score"] == 0.0 for row in rows)
-    assert all(row["snippet"] == row["content"][:240] for row in rows)

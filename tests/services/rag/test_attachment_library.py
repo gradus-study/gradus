@@ -97,12 +97,8 @@ async def test_failed_batch_coverage_writes_no_documents(library, library_search
             str(manager.base_dir),
         )
 
-    try:
-        results = await _service_search(library_search, "amber-comet", _kb_dir / "metadata.json")
-    except LibrarySearchServiceError as exc:
-        assert "search_http_404_library_not_found" in str(exc)
-    else:
-        assert results == []
+    results = await _service_search(library_search, "amber-comet", _kb_dir / "metadata.json")
+    assert [row["passage"]["text"] for row in results] == ["amber-comet synthetic passage"]
 
 
 @pytest.mark.asyncio

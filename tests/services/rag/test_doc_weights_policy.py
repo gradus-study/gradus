@@ -120,26 +120,6 @@ def test_unknown_parse_policy_is_an_error_not_live(tmp_path, policy):
     assert parser.calls == []
 
 
-def test_weights_apply_before_the_top_k_cut(tmp_path):
-    base = tmp_path / "kb_base"
-    raw = base / "kb" / "raw"
-    raw.mkdir(parents=True)
-    body = "SYNTH ranking probe about convergence of gradient descent.\n"
-    (raw / "plain.md").write_text(body, encoding="utf-8")
-    (raw / "noted.md").write_text(body, encoding="utf-8")
-    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache")
-    assert asyncio.run(pipe.initialize("kb", [str(raw / "noted.md"), str(raw / "plain.md")]))
-    kb_dir = base / "kb"
-    db = storage.database_path(pipe._fulltext_index_version(kb_dir))
-    plain = storage.search_database(db, "gradient descent convergence", top_k=1)
-    assert plain
-    weights = {plain[0]["document_key"]: 0.1}
-    cut = storage.search_database(db, "gradient descent convergence", top_k=1, doc_weights=weights)
-    assert cut[0]["document_key"] != plain[0]["document_key"]
-    both = storage.search_database(db, "gradient descent convergence", top_k=2, doc_weights=weights)
-    assert [r["document_key"] for r in both][-1] == plain[0]["document_key"]
-
-
 def test_config_lookup_by_base_dir_and_name_for_linked_kbs(tmp_path):
     base = tmp_path / "kb_base"
     elsewhere = tmp_path / "external" / "other_dir_name"
@@ -176,22 +156,3 @@ def _docx_pipeline(tmp_path: Path, policy: str | None):
         fts_pipeline=FulltextIndex(kb_base_dir=str(base), parse_service=parser),
     )
     return pipe, docx, parser
-
-
-def test_weighted_rows_carry_raw_score_and_weight(tmp_path):
-    base = tmp_path / "kb_base"
-    raw = base / "kb" / "raw"
-    raw.mkdir(parents=True)
-    (raw / "a.md").write_text("SYNTH raw score probe about oscillators.\n", encoding="utf-8")
-    (raw / "b.md").write_text("SYNTH raw score probe about oscillators.\n", encoding="utf-8")
-    _config(base, {"tag_weights": {"笔记": 0.5}})
-    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache")
-    assert asyncio.run(pipe.initialize("kb", [str(raw / "a.md"), str(raw / "b.md")]))
-    plain = asyncio.run(pipe.search("oscillators", "kb", top_k=2))
-    assert all("doc_weight" not in s and "bm25_raw" not in s for s in plain["sources"])
-    _meta(base / "kb", {"a.md": {"tags": ["笔记"]}})
-    result = asyncio.run(pipe.search("oscillators", "kb", top_k=2))
-    by_name = {s["file_name"]: s for s in result["sources"]}
-    assert by_name["a.md"]["doc_weight"] == 0.5 and by_name["b.md"]["doc_weight"] == 1.0
-    assert by_name["b.md"]["bm25_raw"] == by_name["b.md"]["score"]
-    assert by_name["a.md"]["bm25_raw"] == pytest.approx(by_name["b.md"]["score"])

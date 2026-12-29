@@ -79,8 +79,12 @@ class Library:
 
     def open_book(self, key: str) -> None:
         """Have the reader open a book, which keeps its table of contents."""
+        from deeptutor.knowledge.document_registry import document_id_for_path
+
         resource = SimpleNamespace(base_dir=self.base, name=self.name)
-        assert TreeCatalogBuilder.document_sections(resource, key) is not None
+        metadata = self.base / self.name / "metadata.json"
+        doc_key = document_id_for_path(metadata, key) if metadata.exists() else key
+        assert TreeCatalogBuilder.document_sections(resource, doc_key) is not None
 
     def add_figure(self, key: str, png: bytes, **block: Any) -> str:
         """Publish a figure a parser cut out of a document, and return its asset id."""

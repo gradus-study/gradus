@@ -138,7 +138,7 @@ def test_concept_queries_reach_fts_without_jev_seat_quotas(tmp_path: Path) -> No
     }
     assert "compactness k-cells" in retrieval["queries"]
     assert "analytic function definition" in retrieval["queries"]
-    assert all(source["score"] is None for source in result["sources"])
+    assert all(isinstance(source["score"], (int, float)) for source in result["sources"])
     assert pipeline._judge.calls == 0
     assert len(result["sources"]) == 6
     assert len(client.prompts) == 1

@@ -285,7 +285,7 @@ def test_pipeline_reserves_figure_page_and_traces_it(tmp_path: Path, library_sea
     assert len(trace["figure_locator"]["chunk_ids"]) == 1
     assert trace["position"] is None
     assert result["sources"][0]["page_index"] == 2
-    assert result["sources"][0]["score"] is None
+    assert isinstance(result["sources"][0]["score"], (int, float))
     assert judge.batches == []
 
 

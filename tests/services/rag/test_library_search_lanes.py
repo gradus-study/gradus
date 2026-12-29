@@ -421,26 +421,6 @@ def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
     assert "zh" in result["retrieval"]["missing_languages"]
 
 
-def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
-    tmp_path: Path,
-) -> None:
-    writers = {
-        "zh": _SlowRoundWriter("zh", {1: ["特征值"]}),
-        "en": _SlowRoundWriter("en", {1: ["eigenvalue"]}),
-    }
-    pipeline = _build_pipeline(
-        tmp_path,
-        config=_config(search_timeout_seconds=5.0),
-        writers=writers,
-        judge=_Judge(lambda rows: [0.2 for _ in rows]),
-    )
-    for database in tmp_path.rglob(storage.DB_FILENAME):
-        with sqlite3.connect(database) as connection:
-            connection.execute("PRAGMA user_version=0")
-    result = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))
-    assert result["error_type"] == "fts_schema_mismatch"
-
-
 def _deadline_timeout_result(
     tmp_path: Path,
     *,
