@@ -778,7 +778,7 @@ def search_connection(
     doc_weights: Mapping[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """:func:`search_database` on an open index, which the caller closes."""
-    tokens = tokenize(query)
+    tokens = list(dict.fromkeys(tokenize(query)))
     if not tokens or top_k <= 0:
         return []
     b = bm25_b_from_env() if bm25_b is None else float(bm25_b)
