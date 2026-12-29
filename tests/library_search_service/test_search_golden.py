@@ -26,7 +26,7 @@ from library_search_service.contracts import (
     SearchRequest,
     SearchResponse,
 )
-from library_search_service.model_client import ModelClient, ModelSettings
+from library_search_service.model_client import ModelClient, ModelSettings, ModelUnavailable
 from library_search_service.storage.library import LibraryStore, content_fingerprint
 from library_search_service.storage.vectors import store_vector_parameters
 
@@ -607,6 +607,31 @@ async def test_score_batches_share_total_deadline(search_client) -> None:
     unscored = [row for row in ranked if row["batch_id"] == 1]
     assert len(scored) == 50 and all(row["score"] == 0.8 for row in scored)
     assert len(unscored) == 10 and all(row["score"] is None for row in unscored)
+
+
+@pytest.mark.asyncio
+async def test_score_batches_empty_and_unavailable_rerank(search_client) -> None:
+    _client, _models = search_client
+    executor = app.state.search_executor
+    current_client = executor.client
+
+    class UnavailableClient:
+        config = current_client.config
+
+        def check_available(self, _kind: str | None = None) -> None:
+            raise ModelUnavailable("rerank_url_invalid")
+
+    assert await executor._score_batches("question", []) == ([], False)
+    executor.client = UnavailableClient()
+    try:
+        ranked, failed = await executor._score_batches(
+            "question", [{"content": "a"}, {"content": "b"}]
+        )
+    finally:
+        executor.client = current_client
+    assert failed
+    assert [row["score"] for row in ranked] == [None, None]
+    assert [row["content"] for row in ranked] == ["a", "b"]
 
 
 @pytest.mark.asyncio
