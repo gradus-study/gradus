@@ -484,6 +484,30 @@ class RemoveDocumentResponse(ContractModel):
     )
 
 
+class DeleteLibraryRequest(ContractModel):
+    """Delete one library label and all storage owned by it."""
+
+    schema_version: Literal["lib.delete_library.v1"] = Field(
+        description="Identifies the exact delete-library contract version.",
+    )
+    library_id: OpaqueLibraryId = Field(
+        description="Opaque library identifier; never a filesystem path."
+    )
+
+
+class DeleteLibraryResponse(ContractModel):
+    """Report whether a library and its passages were removed."""
+
+    schema_version: Literal["lib.delete_library.v1"] = Field(
+        default="lib.delete_library.v1",
+        description="Identifies the exact delete-library contract version.",
+    )
+    removed: bool = Field(description="Whether a physical library existed and was deleted.")
+    passage_count: Annotated[StrictInt, Field(ge=0)] = Field(
+        description="Number of passages removed with the library."
+    )
+
+
 class MoveDocumentRequest(ContractModel):
     """Atomically move a document and its indexed data to another library label."""
 
@@ -599,7 +623,7 @@ class LibraryStatus(ContractModel):
 class StatusRequest(ContractModel):
     """Read status for all libraries or a selected subset."""
 
-    schema_version: Literal["lib.status.v1"] = Field(
+    schema_version: Literal["lib.status.v2"] = Field(
         description="Identifies the exact status contract version."
     )
     library_ids: list[OpaqueLibraryId] = Field(
@@ -612,8 +636,8 @@ class StatusRequest(ContractModel):
 class StatusResponse(ContractModel):
     """Service version and per-library vector status."""
 
-    schema_version: Literal["lib.status.v1"] = Field(
-        default="lib.status.v1", description="Identifies the exact status contract version."
+    schema_version: Literal["lib.status.v2"] = Field(
+        default="lib.status.v2", description="Identifies the exact status contract version."
     )
     contract_versions: dict[
         Literal[
@@ -621,6 +645,7 @@ class StatusResponse(ContractModel):
             "rerank",
             "add_document",
             "remove_document",
+            "delete_library",
             "move_document",
             "rebuild",
             "status",
@@ -859,9 +884,10 @@ SCHEMA_MODELS = {
     "lib.rerank.v1.json": (RerankRequest, RerankResponse),
     "lib.add_document.v1.json": (AddDocumentRequest, AddDocumentResponse),
     "lib.remove_document.v1.json": (RemoveDocumentRequest, RemoveDocumentResponse),
+    "lib.delete_library.v1.json": (DeleteLibraryRequest, DeleteLibraryResponse),
     "lib.move_document.v1.json": (MoveDocumentRequest, MoveDocumentResponse),
     "lib.rebuild.v1.json": (RebuildRequest, RebuildResponse),
-    "lib.status.v1.json": (StatusRequest, StatusResponse),
+    "lib.status.v2.json": (StatusRequest, StatusResponse),
     "lib.read.v1.json": (ReadRequest, ReadResponse),
     "lib.error.v1.json": (ErrorEnvelope,),
 }

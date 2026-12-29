@@ -15,6 +15,7 @@ from deeptutor.knowledge.document_registry import (
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchClient,
     LibrarySearchServiceError,
+    from_env,
     project_passage,
     rerank_rows,
 )
@@ -97,7 +98,7 @@ def test_library_search_source_uses_first_visual_in_layout_order() -> None:
 
 
 def example(name: str, stem: str) -> dict:
-    version = "v2" if name == "search" else "v1"
+    version = "v2" if name in {"search", "status"} else "v1"
     return json.loads(
         (ROOT / "contracts" / "examples" / f"lib.{name}.{version}" / f"{stem}.json").read_text()
     )
@@ -138,6 +139,24 @@ async def test_document_writes_validate_requests_and_responses(
     )
     result = await getattr(client, operation)(example(operation, request_name))
     assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_delete_library_client_calls_live_service(library_search) -> None:
+    client = from_env()
+    payload = example("add_document", "request.basic")
+    payload["library_id"] = "client-delete-library"
+    payload["document_key"] = "client-delete-document"
+    payload["passages"][0]["chunk_id"] = "client-delete-chunk"
+    await client.add_document(payload)
+    response = await client.delete_library(
+        {"schema_version": "lib.delete_library.v1", "library_id": "client-delete-library"}
+    )
+    assert response == {
+        "schema_version": "lib.delete_library.v1",
+        "removed": True,
+        "passage_count": 1,
+    }
 
 
 @pytest.mark.asyncio

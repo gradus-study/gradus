@@ -27,6 +27,7 @@ class LibrarySearchTimeoutError(LibrarySearchServiceError, TimeoutError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMA_VERSIONS = {
     "search": "v2",
+    "status": "v2",
 }
 _SCHEMAS = {
     name: json.loads(
@@ -39,6 +40,7 @@ _SCHEMAS = {
         "rerank",
         "add_document",
         "remove_document",
+        "delete_library",
         "read",
         "status",
         "rebuild",
@@ -103,7 +105,8 @@ class LibrarySearchClient:
                 trust_env=False,
             ) as client:
                 response = await client.post(
-                    f"{self.url}/internal/lib/{operation}",
+                    f"{self.url}/internal/lib/"
+                    + ("libraries/delete" if operation == "delete_library" else operation),
                     json=payload,
                     headers={"Authorization": f"Bearer {self.token}"},
                 )
@@ -141,6 +144,9 @@ class LibrarySearchClient:
     async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("remove_document", payload)
 
+    async def delete_library(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("delete_library", payload)
+
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)
 
@@ -150,7 +156,7 @@ class LibrarySearchClient:
     async def verify_service_compatibility(self) -> dict[str, Any]:
         """Fetch service status and fail when any expected contract version differs."""
         try:
-            payload = await self.status({"schema_version": "lib.status.v1", "library_ids": []})
+            payload = await self.status({"schema_version": "lib.status.v2", "library_ids": []})
         except LibrarySearchServiceError as exc:
             detail = str(exc)
             if (

@@ -38,7 +38,58 @@ from scripts.migrate.import_library_vectors import (
     import_vectors,
     relocate_library,
 )
-from scripts.migrate.import_library_vectors import main as import_main
+from scripts.migrate.import_library_vectors import (
+    main as import_main,
+)
+
+
+def test_registry_delete_removes_external_store_and_catalog_rows(tmp_path: Path) -> None:
+    external = tmp_path / "external" / "library.sqlite3"
+    external.parent.mkdir()
+    registry = LibraryRegistry(tmp_path, {"registered": external})
+    store = registry.open("registered")
+    store.close()
+    catalog = tmp_path / "service-row-ids.sqlite3"
+    connection = sqlite3.connect(catalog)
+    try:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS move_targets "
+            "(source_path TEXT NOT NULL, target_path TEXT PRIMARY KEY)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert registry.delete("registered") == (True, 0)
+    assert not external.exists()
+    connection = sqlite3.connect(catalog)
+    try:
+        assert (
+            connection.execute(
+                "SELECT 1 FROM library_locations WHERE label='registered'"
+            ).fetchone()
+            is None
+        )
+        assert (
+            connection.execute(
+                "SELECT 1 FROM move_targets WHERE source_path=? OR target_path=?",
+                (str(external), str(external)),
+            ).fetchone()
+            is None
+        )
+    finally:
+        connection.close()
+    assert registry.delete("registered") == (False, 0)
+
+
+def test_missing_vector_index_search_is_empty(tmp_path: Path) -> None:
+    manager = VectorIndexManager(LibraryRegistry(tmp_path))
+    assert manager.search("missing", np.zeros((1, 2), dtype=np.float32), 10) == [[]]
+
+
+def test_registry_delete_rejects_invalid_label(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Invalid library label"):
+        LibraryRegistry(tmp_path).delete("../outside")
 
 
 def _legacy_fingerprint(database: Path) -> str:

@@ -184,7 +184,7 @@ BACKUP=<备份目录>
            labels.append(label)
    request = urllib.request.Request(
        "http://library-search:8000/internal/lib/status",
-       data=json.dumps({"schema_version": "lib.status.v1", "library_ids": labels}).encode(),
+       data=json.dumps({"schema_version": "lib.status.v2", "library_ids": labels}).encode(),
        headers={"Authorization": "Bearer " + os.environ["LIBRARY_SEARCH_TOKEN"],
                 "Content-Type": "application/json"},
    )

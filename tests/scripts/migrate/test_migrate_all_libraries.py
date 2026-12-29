@@ -345,7 +345,7 @@ def test_public_and_account_libraries_are_served_after_both_passes(
         status = _post(
             service,
             "/internal/lib/status",
-            {"schema_version": "lib.status.v1", "library_ids": list(labels.values())},
+            {"schema_version": "lib.status.v2", "library_ids": list(labels.values())},
         )
         states = {row["library_id"]: row["vector_state"] for row in status["libraries"]}
         assert states == {
