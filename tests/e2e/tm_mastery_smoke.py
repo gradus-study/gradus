@@ -93,7 +93,7 @@ def _write_model_catalog(home: Path, model_base_url: str, deeptutor_root: Path) 
     profile = {
         "id": "p-stub",
         "name": "local stub",
-        "binding": "openai",
+        "binding": "custom",
         "base_url": model_base_url + "/v1",
         "api_key": SYNTHETIC_DEEPTUTOR_KEY,
         "wire_api": "chat",

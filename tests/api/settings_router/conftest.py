@@ -94,7 +94,7 @@ def _service(name: str, model: dict[str, Any], base_url: str, api_key: str) -> d
     profile = {
         "id": f"{name}-profile",
         "name": f"First {name} provider",
-        "binding": "openai",
+        "binding": "custom",
         "base_url": base_url,
         "api_key": api_key,
         "models": [{"id": f"{name}-model", "name": model["model"], **model}],

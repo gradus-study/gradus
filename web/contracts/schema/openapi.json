@@ -5814,6 +5814,7 @@
         "properties": {
           "api_format": {
             "default": "auto",
+            "description": "Interface format for the custom model endpoint. Select 'openai_responses' explicitly to use the Responses API; 'auto' uses Chat Completions (native web search may use Responses).",
             "title": "Api Format",
             "type": "string"
           },
@@ -5845,7 +5846,7 @@
             "type": "string"
           },
           "binding": {
-            "default": "openai",
+            "default": "custom",
             "title": "Binding",
             "type": "string"
           },

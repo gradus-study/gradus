@@ -317,10 +317,17 @@ class ModelCapabilitiesQuery(BaseModel):
 
 
 class ProviderProbePayload(BaseModel):
-    binding: str = "openai"
+    binding: str = "custom"
     base_url: str = ""
     api_key: str | list[str] | None = None
-    api_format: str = "auto"
+    api_format: str = Field(
+        default="auto",
+        description=(
+            "Interface format for the custom model endpoint. Select "
+            "'openai_responses' explicitly to use the Responses API; 'auto' "
+            "uses Chat Completions (native web search may use Responses)."
+        ),
+    )
     api_version: str = ""
     extra_headers: dict[str, str] | str | None = None
     proxy: str = ""
@@ -534,13 +541,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
         [
             {
                 "value": s.name,
-                "label": (
-                    "Custom (OpenAI API)"
-                    if s.name == "custom"
-                    else "Custom (Anthropic API)"
-                    if s.name == "custom_anthropic"
-                    else s.label
-                ),
+                "label": s.label,
                 "base_url": s.default_api_base,
                 "supports_wire_api_selection": s.supports_wire_api_selection,
                 # Which protocols a profile on this vendor may pick, and the
@@ -552,10 +553,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
                     for api_format in s.api_formats
                     if s.default_api_base_for(api_format)
                 },
-                # Legacy entries stay resolvable for stored catalogs but are
-                # not offered for new profiles; the same thing is expressed
-                # today as a provider plus an API format.
-                "status": "legacy" if s.is_legacy else "supported",
+                "status": "supported",
             }
             for s in PROVIDERS
         ],
@@ -570,7 +568,7 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
                 "default_dim": str(spec.default_dim) if spec.default_dim else "",
             }
             for name, spec in EMBEDDING_PROVIDERS.items()
-            if name != "custom_openai_sdk"
+            if name == "custom"
         ],
         key=lambda p: p["label"].lower(),
     )
@@ -666,7 +664,7 @@ def _connection_targets() -> list[dict[str, Any]]:
     from deeptutor.services.provider_registry import PROVIDERS
 
     service_tables: dict[str, dict[str, Any]] = {
-        "embedding": {k: v for k, v in EMBEDDING_PROVIDERS.items() if k != "custom_openai_sdk"},
+        "embedding": EMBEDDING_PROVIDERS,
         "tts": TTS_PROVIDERS,
         "stt": STT_PROVIDERS,
     }
@@ -700,13 +698,7 @@ def _connection_targets() -> list[dict[str, Any]]:
         targets.append(
             {
                 "provider": spec.name,
-                "label": (
-                    "Custom (OpenAI API)"
-                    if spec.name == "custom"
-                    else "Custom (Anthropic API)"
-                    if spec.name == "custom_anthropic"
-                    else spec.label
-                ),
+                "label": spec.label,
                 "default_base_url": spec.default_api_base,
                 "services": services,
             }

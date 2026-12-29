@@ -322,7 +322,7 @@ def test_system_workspace_snapshot_is_allowlisted_and_skills_are_retained(servic
                     {
                         "id": "p1",
                         "name": "Provider",
-                        "binding": "openai",
+                        "binding": "custom",
                         "api_key": "SECRET-API-KEY",
                         "base_url": "https://user:SECRET-PASSWORD@example.com/path/SECRET-PATH?token=SECRET-QUERY",
                         "headers": {"Authorization": "SECRET-HEADER"},

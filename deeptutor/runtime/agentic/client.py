@@ -46,12 +46,6 @@ from deeptutor.services.provider_registry import (
     wire_api_from_api_format,
 )
 
-# Providers that don't reliably support OpenAI function-calling. The loop
-# still runs without tool schemas — the model just produces prose.
-_NATIVE_TOOL_BLOCKED_BINDINGS: frozenset[str] = frozenset(
-    {"anthropic", "claude", "ollama", "lm_studio", "vllm", "llama_cpp"}
-)
-
 # Native provider adapters whose backends speak OpenAI-style function calling
 # end to end (schema serialization + tool-call parsing). Backends validated
 # here get tools attached regardless of the binding blocklist above.
@@ -125,12 +119,6 @@ def AsyncOpenAI(**kwargs: Any) -> Any:
     return Client(**kwargs)
 
 
-def AsyncAzureOpenAI(**kwargs: Any) -> Any:
-    from openai import AsyncAzureOpenAI as Client
-
-    return Client(**kwargs)
-
-
 def _build_openai_client(
     config: LLMClientConfig,
     *,
@@ -183,13 +171,6 @@ def _build_openai_client(
         disable_ssl_verify=disable_ssl_verify,
         sdk_max_retries=sdk_max_retries,
     )
-    if config.binding == "azure_openai" or (config.binding == "openai" and config.api_version):
-        sdk_kwargs.pop("base_url", None)
-        return AsyncAzureOpenAI(
-            azure_endpoint=config.base_url,
-            api_version=config.api_version,
-            **sdk_kwargs,
-        )
     return AsyncOpenAI(**sdk_kwargs)
 
 
@@ -342,17 +323,7 @@ _NATIVE_ADAPTER_BUILDERS: dict[str, Callable[[LLMClientConfig, Any], Any]] = {
 def _build_native_provider_adapter(
     config: LLMClientConfig, spec: Any, backend: str | None = None
 ) -> Any | None:
-    endpoint = (config.base_url or spec.default_api_base or "").lower()
     model = (config.model or "").lower()
-    if (
-        spec.name == "openai"
-        and not config.api_version
-        and "api.openai.com" in endpoint
-        and any(token in model for token in ("gpt-5", "o1", "o3", "o4"))
-    ):
-        # Reuse the services provider: it already converts messages, tools,
-        # streaming events and token limits for the Responses API.
-        return _build_direct_openai_adapter(config, spec)
     native_web_search_models = {
         str(name).strip().lower()
         for name in getattr(spec, "native_web_search_models", ())
@@ -390,18 +361,6 @@ class _ProviderOpenAIAdapter:
         if max_tokens is None:
             max_tokens = kwargs.pop("max_tokens", 4096)
         reasoning_effort = kwargs.pop("reasoning_effort", None)
-        if getattr(self._provider, "_binding", "") in {"minimax", "minimax_anthropic"} and (
-            model or self._provider.default_model
-        ).lower() in {"minimax-m3.1-flash", "minimax-m3"}:
-            # Convert the facade's OpenAI-only controls back to intent before
-            # the native Anthropic provider builds its protocol-specific body.
-            extra_body = dict(kwargs.pop("extra_body", None) or {})
-            thinking = extra_body.pop("thinking", None)
-            extra_body.pop("reasoning_split", None)
-            if thinking and reasoning_effort is None:
-                reasoning_effort = "none" if thinking.get("type") == "disabled" else "adaptive"
-            if extra_body:
-                kwargs["extra_body"] = extra_body
         kwargs.pop("stream_options", None)
 
         if stream:
@@ -765,8 +724,6 @@ def can_use_native_tool_calling(
     backend = effective_backend(spec, api_format)
     if spec and backend in _NATIVE_TOOL_BACKENDS:
         return True
-    if binding in _NATIVE_TOOL_BLOCKED_BINDINGS or (spec and spec.is_local):
-        return False
     if supports_tools(binding, model):
         return True
     return bool(spec and backend == "openai_compat")

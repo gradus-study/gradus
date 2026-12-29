@@ -45,7 +45,7 @@ def write_model_settings(home: Path, model_url: str) -> None:
     profile = {
         "id": "scripted",
         "name": "Scripted",
-        "binding": "openai",
+        "binding": "custom",
         "base_url": model_url,
         "api_key": "not-a-real-key",
         "wire_api": "chat",

@@ -7,17 +7,12 @@ import asyncio
 from collections.abc import AsyncGenerator, Mapping
 import contextlib
 from types import SimpleNamespace
-from typing import Any, TypedDict
+from typing import Any
 
 from deeptutor.config.settings import settings
-from deeptutor.services.keypool import primary_api_key
 from deeptutor.services.provider_registry import (
-    PROVIDERS,
-    canonical_provider_name,
     effective_backend,
-    find_by_model,
     find_by_name,
-    find_gateway,
 )
 
 from .capabilities import supports_response_format, supports_vision
@@ -27,7 +22,6 @@ from .multimodal import prepare_multimodal_messages
 from .provider_core.base import LLMProvider
 from .provider_factory import build_isolated_provider, get_runtime_provider
 from .types import StreamOutcome
-from .utils import is_local_llm_server
 
 DEFAULT_MAX_RETRIES = settings.retry.max_retries
 DEFAULT_RETRY_DELAY = settings.retry.base_delay
@@ -37,31 +31,6 @@ DEFAULT_STREAM_COALESCE_SECONDS = 0.04
 STREAM_CONTROL_TOKENS = {"<think>", "</think>"}
 
 CallKwargs = dict[str, Any]
-
-
-class ApiProviderPreset(TypedDict, total=False):
-    """Typed representation of API provider presets."""
-
-    name: str
-    base_url: str
-    requires_key: bool
-    models: list[str]
-    binding: str
-
-
-class LocalProviderPreset(TypedDict, total=False):
-    """Typed representation of local provider presets."""
-
-    name: str
-    base_url: str
-    requires_key: bool
-    default_key: str
-    binding: str
-
-
-ProviderPreset = ApiProviderPreset | LocalProviderPreset
-ProviderPresetMap = Mapping[str, ProviderPreset]
-ProviderPresetBundle = Mapping[str, ProviderPresetMap]
 
 
 def _build_retry_delays(
@@ -87,29 +56,11 @@ def _resolve_provider_spec(
     base_url: str | None,
     fallback: str | None,
 ):
-    explicit = find_by_name(binding)
-    gateway = find_gateway(
-        provider_name=explicit.name if explicit else None,
-        api_key=primary_api_key(api_key),
-        api_base=base_url or None,
-    )
-    if explicit and gateway and gateway.is_gateway and explicit.name == "openai":
-        return gateway
-    if explicit:
-        return explicit
-    if gateway:
-        return gateway
-
-    model_spec = find_by_model(model)
-    if model_spec:
-        return model_spec
-
-    if is_local_llm_server(base_url):
-        if base_url and "11434" in base_url:
-            return find_by_name("ollama") or find_by_name("vllm")
-        return find_by_name("vllm") or find_by_name("ollama")
-
-    return find_by_name(fallback) or find_by_name("openai")
+    name = binding or fallback or "custom"
+    spec = find_by_name(name)
+    if spec is None:
+        raise ValueError(f"Unknown LLM model provider {name!r}; only 'custom' is supported.")
+    return spec
 
 
 def _url_matches_current(explicit_url: str | None, current: LLMConfig) -> bool:
@@ -123,7 +74,7 @@ def _url_matches_current(explicit_url: str | None, current: LLMConfig) -> bool:
 def _binding_matches_current(binding: str | None, current: LLMConfig) -> bool:
     if not binding:
         return True
-    canonical = canonical_provider_name(binding) or binding
+    canonical = binding
     return canonical in {current.binding, current.provider_name}
 
 
@@ -188,12 +139,12 @@ def _resolve_call_config(
             model=model,
             api_key=api_key,
             base_url=base_url,
-            fallback=binding or "openai",
+            fallback=binding or "custom",
         )
         provider_name = (
             provider_spec.name
             if provider_spec is not None
-            else canonical_provider_name(binding) or binding or "openai"
+            else binding or "custom"
         )
         provider_mode = provider_spec.mode if provider_spec is not None else "standard"
         config = LLMConfig(
@@ -232,7 +183,7 @@ def _resolve_call_config(
     )
     provider_name = provider_spec.name if provider_spec is not None else current.provider_name
     provider_mode = provider_spec.mode if provider_spec is not None else current.provider_mode
-    resolved_binding = provider_name or binding_hint or current.binding or "openai"
+    resolved_binding = provider_name or binding_hint or current.binding or "custom"
 
     config = current.model_copy(
         update={
@@ -259,10 +210,8 @@ def _capability_binding(config: LLMConfig, provider_spec: Any) -> str:
     backend = effective_backend(provider_spec, config.api_format)
     if backend == "anthropic":
         return "anthropic"
-    if backend == "azure_openai":
-        return "azure_openai"
     return (
-        getattr(provider_spec, "name", None) or config.provider_name or config.binding or "openai"
+        getattr(provider_spec, "name", None) or config.provider_name or config.binding or "custom"
     )
 
 
@@ -732,53 +681,9 @@ async def stream(
                 await task
 
 
-def _build_api_provider_presets() -> dict[str, ApiProviderPreset]:
-    presets: dict[str, ApiProviderPreset] = {}
-    for spec in PROVIDERS:
-        if spec.is_local:
-            continue
-        presets[spec.name] = {
-            "name": spec.label,
-            "base_url": spec.default_api_base,
-            "requires_key": True,
-            "models": [],
-            "binding": spec.name,
-        }
-    return presets
-
-
-def _build_local_provider_presets() -> dict[str, LocalProviderPreset]:
-    presets: dict[str, LocalProviderPreset] = {}
-    for spec in PROVIDERS:
-        if not spec.is_local:
-            continue
-        presets[spec.name] = {
-            "name": spec.label,
-            "base_url": spec.default_api_base,
-            "requires_key": False,
-            "default_key": "sk-no-key-required",
-            "binding": spec.name,
-        }
-    return presets
-
-
-API_PROVIDER_PRESETS: dict[str, ApiProviderPreset] = _build_api_provider_presets()
-LOCAL_PROVIDER_PRESETS: dict[str, LocalProviderPreset] = _build_local_provider_presets()
-
-
-def get_provider_presets() -> ProviderPresetBundle:
-    return {
-        "api": API_PROVIDER_PRESETS,
-        "local": LOCAL_PROVIDER_PRESETS,
-    }
-
-
 __all__ = [
     "complete",
     "stream",
-    "get_provider_presets",
-    "API_PROVIDER_PRESETS",
-    "LOCAL_PROVIDER_PRESETS",
     "DEFAULT_MAX_RETRIES",
     "DEFAULT_RETRY_DELAY",
     "DEFAULT_EXPONENTIAL_BACKOFF",

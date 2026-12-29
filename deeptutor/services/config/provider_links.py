@@ -38,9 +38,7 @@ def provider_source(catalog: dict, ref: dict) -> tuple[dict, str | None]:
     raise ValueError("This provider is no longer configured. Choose an existing provider.")
 
 
-def provider_endpoint(
-    url: str, source_service: str | None, service: str, binding: str = "custom"
-) -> str:
+def provider_endpoint(url: str, source_service: str | None, service: str) -> str:
     """Keep legacy endpoints exact for their original use; derive only new uses."""
     if service == source_service or {service, source_service} <= {"llm", "task"}:
         return url
@@ -66,15 +64,7 @@ def provider_endpoint(
         from urllib.parse import urlsplit, urlunsplit
 
         parsed = urlsplit(base)
-        if binding == "ollama":
-            path = parsed.path.removesuffix("/v1").removesuffix("/api") + "/api/embed"
-        elif binding == "cohere":
-            path = (
-                parsed.path.removesuffix("/v1").removesuffix("/v2").removesuffix("/embed")
-                + "/v2/embed"
-            )
-        else:
-            path = parsed.path + "/embeddings"
+        path = parsed.path + "/embeddings"
         return urlunsplit(parsed._replace(path=path))
     return base
 
@@ -166,7 +156,7 @@ def resolve_profile_provider(
             _source_default_url({**source, "binding": binding}, service) or target_default
         )
     result["base_url"] = (
-        provider_endpoint(source_url, source_service, service, binding)
+        provider_endpoint(source_url, source_service, service)
         if source_url
         else target_default
     )

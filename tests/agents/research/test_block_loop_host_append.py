@@ -37,7 +37,7 @@ def _make_pipeline(monkeypatch: pytest.MonkeyPatch) -> ResearchPipeline:
     """Build a pipeline without touching real LLM config / registry I/O."""
 
     class _FakeLLM:
-        binding = "openai"
+        binding = "custom"
         model = "gpt-x"
         api_key = "k"
         base_url = "u"
@@ -141,7 +141,7 @@ def _make_pipeline_with_registry(
     registry: _ToolRegistry,
     enabled_tools: list[str],
     kb_name: str | None = None,
-    binding: str = "openai",
+    binding: str = "custom",
     model: str = "gpt-x",
 ) -> ResearchPipeline:
     fake_binding = binding
@@ -229,12 +229,16 @@ async def test_block_host_rejects_finish_before_tool_when_tools_available(
 async def test_block_host_allows_finish_when_model_cannot_call_native_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        "deeptutor.agents.research.pipeline.can_use_native_tool_calling",
+        lambda *, binding, model: False,
+    )
     registry = _ToolRegistry({"web_search"})
     pipeline = _make_pipeline_with_registry(
         monkeypatch,
         registry=registry,
         enabled_tools=["web_search"],
-        binding="ollama",
+        binding="custom",
         model="llama3.2",
     )
     queue = DynamicTopicQueue("t", max_length=5)

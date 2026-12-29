@@ -24,7 +24,7 @@ def model_catalog() -> dict[str, Any]:
     default = {
         "id": "p-default",
         "name": "Default",
-        "binding": "openai",
+        "binding": "custom",
         "base_url": "https://api.openai.com/v1",
         "api_key": "sk-test",
         "models": [{"id": "m-default", "name": "Default", "model": "gpt-4o-mini"}],
@@ -32,7 +32,7 @@ def model_catalog() -> dict[str, Any]:
     other = {
         "id": "p-alt",
         "name": "Alt",
-        "binding": "openrouter",
+        "binding": "custom",
         "base_url": "https://openrouter.ai/api/v1",
         "api_key": "sk-alt",
         "models": [{"id": "m-alt", "name": "Alt Model", "model": "anthropic/claude-sonnet-4"}],

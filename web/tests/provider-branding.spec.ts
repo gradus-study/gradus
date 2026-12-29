@@ -16,8 +16,11 @@ describe('provider branding', () => {
   it('covers every branded provider in all service registries', () => {
     const llm = readFileSync(path.join(root, 'deeptutor/services/provider_registry.py'), 'utf8')
     const services = readFileSync(path.join(root, 'deeptutor/services/config/provider_runtime.py'), 'utf8')
+    // Chat models connect only through a custom OpenAI-compatible connection.
+    const llmIds = Array.from(llm.matchAll(/ProviderSpec\(\s*"([a-z_]+)"/g), m => m[1])
+    expect(llmIds).toEqual(['custom'])
     const ids = new Set([
-      ...Array.from(llm.matchAll(/name="([a-z_]+)"/g), m => m[1]),
+      ...llmIds,
       ...Array.from(services.matchAll(/^    "([a-z_]+)": \w+ProviderSpec\(/gm), m => m[1]),
     ])
     // Y-API and google-browser-scraper have no verified official brand asset;
@@ -27,7 +30,6 @@ describe('provider branding', () => {
       'google_browser_scraper', 'xai', // No bundled verified xAI brand asset yet.
       'auto', // The default search chain, not one brand.
     ])
-    expect(ids.size).toBeGreaterThan(50)
     for (const id of ids) {
       if (generic.has(id)) expect(providerIconSpec(id), id).toBeUndefined()
       else expect(providerIconSpec(id), id).toBeDefined()

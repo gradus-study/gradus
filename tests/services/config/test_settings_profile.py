@@ -30,7 +30,7 @@ def _catalog() -> dict:
                 "profiles": [
                     {
                         "id": "llm-profile",
-                        "binding": "openai",
+                        "binding": "custom",
                         "base_url": "https://provider.example.test/v1",
                         "api_key": "secret-api-key",
                         "extra_headers": {"Authorization": "Bearer secret-header"},
@@ -99,7 +99,7 @@ def test_export_is_value_free_and_preserves_safe_configuration(tmp_path) -> None
     }
     llm = profile["settings"]["catalog"]["services"]["llm"]["profiles"][0]
     assert llm["id"] == "llm-profile"
-    assert llm["binding"] == "openai"
+    assert llm["binding"] == "custom"
     assert llm["api_key"] == {"present": True}
     assert llm["extra_headers"] == {"present": True}
 

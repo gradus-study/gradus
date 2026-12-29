@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for Responses-error fallback classification on the OpenAI-compatible provider."""
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ class TestResponsesReasoningReplayFallback:
         assert OpenAICompatProvider._should_fallback_from_responses_error(exc) is False
 
     @pytest.mark.asyncio
-    async def test_automatic_responses_mode_retries_through_chat_completions(self) -> None:
+    async def test_auto_uses_chat_completions_without_native_web_search(self) -> None:
         calls = {"responses": 0, "chat": 0}
 
         class FailingResponses:
@@ -85,8 +86,8 @@ class TestResponsesReasoningReplayFallback:
         provider = OpenAICompatProvider(
             api_key="test-key",
             default_model="deepseek-v4-flash",
-            spec=find_by_name("deepseek"),
-            provider_name="deepseek",
+            spec=find_by_name("custom"),
+            provider_name="custom",
             wire_api="auto",
         )
         provider._client = SimpleNamespace(
@@ -101,8 +102,8 @@ class TestResponsesReasoningReplayFallback:
                 {
                     "type": "function",
                     "function": {
-                        "name": "web_search",
-                        "description": "Search the web",
+                        "name": "lookup",
+                        "description": "Look up a local record",
                         "parameters": {"type": "object", "properties": {}},
                     },
                 }
@@ -110,4 +111,4 @@ class TestResponsesReasoningReplayFallback:
         )
 
         assert result.content == "fallback answer"
-        assert calls == {"responses": 1, "chat": 1}
+        assert calls == {"responses": 0, "chat": 1}

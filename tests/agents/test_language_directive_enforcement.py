@@ -38,7 +38,7 @@ class TestLanguageDirectiveEnforcement:
             base_url="https://example.invalid/v1",
             model="test-model",
             api_version=None,
-            binding="openai",
+            binding="custom",
             extra_headers={},
         )
         monkeypatch.setattr(

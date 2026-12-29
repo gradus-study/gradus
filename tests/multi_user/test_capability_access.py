@@ -59,7 +59,7 @@ def test_user_with_available_model_has_access(tmp_path, monkeypatch):
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "model_catalog.json").write_text(json.dumps({
         "services": {"llm": {"profiles": [{
-            "id": "p", "binding": "openai", "api_key": "fixture-key",
+            "id": "p", "binding": "custom", "api_key": "fixture-key",
             "models": [{"id": "m", "name": "Test", "model": "test"}],
         }]}}
     }))

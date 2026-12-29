@@ -17,7 +17,6 @@ import pytest
 
 from deeptutor.services.llm import capabilities as llm_capabilities
 from deeptutor.services.llm.capabilities import is_forced_tool_choice_disabled_at_runtime
-from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
 from deeptutor.services.llm.provider_core.openai_compat_provider import OpenAICompatProvider
 from deeptutor.services.provider_registry import find_by_name
 
@@ -48,8 +47,8 @@ def test_openai_compatible_responses_body_names_the_tool_at_the_top_level() -> N
         api_key="test-key",
         api_base="https://api.deepseek.com",
         default_model="deepseek-v4-flash",
-        spec=find_by_name("deepseek"),
-        provider_name="deepseek",
+        spec=find_by_name("custom"),
+        provider_name="custom",
     )
 
     body = provider._build_responses_body(
@@ -67,34 +66,13 @@ def test_openai_compatible_responses_body_names_the_tool_at_the_top_level() -> N
     assert "ask_user" in {tool.get("name") for tool in body["tools"]}
 
 
-def test_azure_responses_body_names_the_tool_at_the_top_level() -> None:
-    provider = AzureOpenAIProvider(
-        api_key="test-key",
-        api_base="https://example.openai.azure.com",
-        api_version="2025-04-01-preview",
-        default_model="gpt-5",
-    )
-
-    body = provider._build_body(
-        [{"role": "user", "content": "什么是 agent"}],
-        _TOOLS,
-        "gpt-5",
-        256,
-        0.7,
-        None,
-        _CHAT_SHAPE,
-    )
-
-    assert body["tool_choice"] == _RESPONSES_SHAPE
-
-
 def test_an_unforced_round_still_asks_for_auto() -> None:
     provider = OpenAICompatProvider(
         api_key="test-key",
         api_base="https://api.deepseek.com",
         default_model="deepseek-v4-flash",
-        spec=find_by_name("deepseek"),
-        provider_name="deepseek",
+        spec=find_by_name("custom"),
+        provider_name="custom",
     )
 
     body = provider._build_responses_body(
@@ -115,8 +93,8 @@ def _provider() -> OpenAICompatProvider:
         api_key="test-key",
         api_base="https://api.deepseek.com",
         default_model="deepseek-v4-flash",
-        spec=find_by_name("deepseek"),
-        provider_name="deepseek",
+        spec=find_by_name("custom"),
+        provider_name="custom",
     )
 
 
@@ -137,7 +115,7 @@ class TestForcedToolChoiceDowngrade:
         )
 
         assert provider._note_forced_tool_choice_rejected(refusal, _CHAT_SHAPE, "deepseek-v4-flash")
-        assert is_forced_tool_choice_disabled_at_runtime("deepseek", "deepseek-v4-flash")
+        assert is_forced_tool_choice_disabled_at_runtime("custom", "deepseek-v4-flash")
 
     def test_a_recorded_pair_is_softened_before_the_request(self) -> None:
         provider = _provider()
