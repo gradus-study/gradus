@@ -68,6 +68,16 @@ class PassageInput(ContractModel):
     )
 
 
+class DocumentPassage(PassageInput):
+    """A passage to store, with the text the keyword index is built from."""
+
+    # Required: without it the service would index raw text, which the query tokenizer
+    # never matches for CJK and which keeps markup the backend strips.
+    search_view: StrictStr = Field(
+        description="Backend-built keyword text: titles added, non-searchable markup removed. The service tokenizes it for full-text search; `text` is what reads and results return."
+    )
+
+
 class FigureInput(ContractModel):
     """A stored figure/table located by document version and layout block."""
 
@@ -424,7 +434,7 @@ class AddDocumentRequest(ContractModel):
         min_length=1,
         description="Globally unique stable document identifier supplied by the backend; unchanged by library moves.",
     )
-    passages: list[PassageInput] = Field(
+    passages: list[DocumentPassage] = Field(
         max_length=10000, description="Backend-parsed and chunked passages to store."
     )
     figures: list[FigureInput] = Field(

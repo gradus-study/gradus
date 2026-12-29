@@ -17,6 +17,7 @@ import pytest_asyncio
 
 from library_search_service.app import app
 from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.tokenizer import tokenize
 from tests.library_search_service.test_app import _passage
 
 pytestmark = [pytest.mark.no_account, pytest.mark.asyncio]
@@ -276,6 +277,107 @@ async def test_duplicate_chunk_id_returns_operation_conflict(writes):
     assert response.json()["error"]["code"] == "operation_conflict"
 
 
+async def test_search_uses_backend_search_view_and_returns_original_text(writes, tmp_path):
+    client, _ = writes
+    original = "共形映射由 mathcal 专题定义。"
+    view = "共形映射由 专题目录标题 定义。"
+    passage = _passage("cjk-passage", original)
+    passage["search_view"] = view
+    response = await client.post(
+        "/internal/lib/add_document",
+        json={
+            "schema_version": "lib.add_document.v1",
+            "library_id": "shared",
+            "document_key": "cjk-document",
+            "vector_enabled": False,
+            "passages": [passage],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    async def query(value):
+        result = await client.post(
+            "/internal/lib/search",
+            json={
+                "schema_version": "lib.search.v1",
+                "library_ids": ["shared"],
+                "limit": 10,
+                "plan": {
+                    "question": value,
+                    "keyword_queries": [{"query": value, "lane": "synthetic", "recall_count": 10}],
+                    "vector_mode": "disabled",
+                    "candidate_cap": 10,
+                },
+            },
+            headers=HEADERS,
+        )
+        assert result.status_code == 200, result.text
+        return result.json()["results"]
+
+    cjk_results = await query("共形映射")
+    assert [row["passage"]["text"] for row in cjk_results] == [original]
+    assert [row["passage"]["text"] for row in await query("专题目录标题")] == [original]
+    assert await query("mathcal") == []
+
+    store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
+    try:
+        stored = store.connection.execute(
+            """SELECT c.content, c.search_view, f.search_text
+               FROM chunks AS c JOIN chunks_fts AS f ON f.rowid=c.id
+               WHERE c.document_key='cjk-document'"""
+        ).fetchone()
+        assert tuple(stored) == (original, view, " ".join(tokenize(view)))
+    finally:
+        store.close()
+
+
+async def test_written_search_views_match_backend_tokenizer_outputs(writes, tmp_path):
+    client, _ = writes
+    samples = [
+        ("chunk-cjk", "共形映射 定理", "共形映射 定理"),
+        ("chunk-mixed", "矩阵 A-matrices mixed", "矩阵 A-matrices mixed"),
+        ("chunk-latex", r"公式 \mathcal{V} 与 矩阵", r"公式 \mathcal{V} 与 矩阵"),
+        ("chunk-section", "第三章 线性代数", "第三章 线性代数"),
+    ]
+    expected_fts = [
+        "共形 形映 映射 定理",
+        "矩阵 a-matrices mixed",
+        "公式 mathcal v 与 矩阵",
+        "第三 三章 线性 性代 代数",
+    ]
+    passages = []
+    for chunk_id, text, search_view in samples:
+        passage = _passage(chunk_id, text)
+        passage["search_view"] = search_view
+        passages.append(passage)
+    response = await client.post(
+        "/internal/lib/add_document",
+        json={
+            "schema_version": "lib.add_document.v1",
+            "library_id": "shared",
+            "document_key": "tokenizer-document",
+            "vector_enabled": False,
+            "passages": passages,
+        },
+        headers=HEADERS,
+    )
+    assert response.status_code == 200, response.text
+
+    store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
+    try:
+        rows = store.connection.execute(
+            """SELECT c.content, c.search_view, f.search_text
+               FROM chunks AS c JOIN chunks_fts AS f ON f.rowid=c.id
+               WHERE c.document_key='tokenizer-document' ORDER BY c.id"""
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [
+            (text, search_view, expected)
+            for (_chunk_id, text, search_view), expected in zip(samples, expected_fts)
+        ]
+    finally:
+        store.close()
+
+
 async def test_remove_maximum_internal_id_then_add_never_recalls_deleted_vector(writes, tmp_path):
     client, _ = writes
     await add(client, "keep")
@@ -513,6 +615,30 @@ async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_fig
     finally:
         store.close()
     assert (await search(client))["results"] == []
+
+
+async def test_add_without_search_view_is_rejected_and_stores_nothing(writes):
+    client, _ = writes
+    passage = _passage("no-view", "共形映射")
+    del passage["search_view"]
+    response = await client.post(
+        "/internal/lib/add_document",
+        json={
+            "schema_version": "lib.add_document.v1",
+            "library_id": "shared",
+            "document_key": "no-view-document",
+            "vector_enabled": False,
+            "passages": [passage],
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "bad_request"
+    status = await client.post(
+        "/internal/lib/status",
+        json={"schema_version": "lib.status.v1", "library_ids": ["shared"]},
+    )
+    assert status.status_code == 200, status.text
+    assert status.json()["libraries"][0]["document_count"] == 0
 
 
 @pytest.mark.parametrize("operation", ["add_document", "remove_document", "move_document"])

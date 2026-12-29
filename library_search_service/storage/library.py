@@ -13,6 +13,7 @@ from typing import Iterable, Iterator
 from uuid import UUID, uuid5
 
 from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
+from library_search_service.storage.tokenizer import tokenize
 
 LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 FULLTEXT_DATABASE = "fulltext_index.sqlite3"
@@ -75,6 +76,7 @@ def add_document(
             for offset, (passage, row_id) in enumerate(zip(passages, row_ids)):
                 internal_id = internal_start + offset
                 text = str(passage["text"])
+                search_view = str(passage["search_view"])
                 connection.execute(
                     """INSERT INTO chunks(
                         id, document_key, source_digest, file_name, page_index, page,
@@ -92,7 +94,7 @@ def add_document(
                         passage["section"],
                         passage["locator_kind"],
                         text,
-                        text,
+                        search_view,
                         _json(passage["block_ids"]),
                         passage["page_source"],
                         passage["alignment_score"],
@@ -102,7 +104,7 @@ def add_document(
                 )
                 connection.execute(
                     "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
-                    (internal_id, text, document_key),
+                    (internal_id, " ".join(tokenize(search_view)), document_key),
                 )
                 connection.execute(
                     """INSERT INTO library_passages(

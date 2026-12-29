@@ -302,6 +302,7 @@ def _passage(chunk_id: str, text: str, ordinal: int = 0) -> dict[str, object]:
     return {
         "chunk_id": chunk_id,
         "text": text,
+        "search_view": text,
         "page_index": 0,
         "source_digest": "synthetic-digest",
         "file_name": "synthetic.txt",
