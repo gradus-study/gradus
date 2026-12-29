@@ -112,19 +112,20 @@ def test_service_failure_categories_are_distinct_from_soft_degradation() -> None
 
 
 def test_status_reports_each_operation_contract_version() -> None:
-    sample = build_examples()["lib.status.v1/response.loading.json"]
+    sample = build_examples()["lib.status.v2/response.loading.json"]
     assert sample["contract_versions"] == {
         "search": "lib.search.v2",
         "rerank": "lib.rerank.v1",
         "add_document": "lib.add_document.v1",
         "remove_document": "lib.remove_document.v1",
+        "delete_library": "lib.delete_library.v1",
         "move_document": "lib.move_document.v1",
         "rebuild": "lib.rebuild.v1",
-        "status": "lib.status.v1",
+        "status": "lib.status.v2",
         "read": "lib.read.v1",
         "error": "lib.error.v1",
     }
-    assert errors(CONTRACTS / "lib.status.v1.json", "response", sample) == []
+    assert errors(CONTRACTS / "lib.status.v2.json", "response", sample) == []
 
 
 def test_document_move_is_a_generated_contract_with_stable_global_ids() -> None:
@@ -148,7 +149,7 @@ def test_read_allows_global_document_lookup_without_library_label() -> None:
 
 
 def test_status_counts_vector_policy_per_document() -> None:
-    status = example("lib.status.v1", "response.disabled.json")["libraries"][0]
+    status = example("lib.status.v2", "response.disabled.json")["libraries"][0]
     assert status["vector_documents_disabled"] == 1
     assert status["vector_documents_complete"] == 0
     assert status["vector_documents_backfilling"] == 0
@@ -299,7 +300,7 @@ def test_keyword_library_is_intentional_and_does_not_queue_vectors() -> None:
         example("lib.add_document.v1", "response.keyword.json")["vector_backfill"]
         == "not_applicable"
     )
-    status = example("lib.status.v1", "response.disabled.json")["libraries"][0]
+    status = example("lib.status.v2", "response.disabled.json")["libraries"][0]
     assert (status["vector_state"], status["reason_code"]) == ("disabled", "none")
     result = example("lib.search.v2", "response.disabled.json")
     assert result["degradations"] == []
@@ -473,7 +474,7 @@ def test_read_contract_preserves_fields_needed_by_existing_consumers() -> None:
         }
     )
     assert request.root.direction == "backward"
-    status = example("lib.status.v1", "response.loading.json")["libraries"][0]
+    status = example("lib.status.v2", "response.loading.json")["libraries"][0]
     assert {
         key: status[key]
         for key in (

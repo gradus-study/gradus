@@ -52,7 +52,9 @@ def test_never_seen_library_has_no_index_and_allows_adding(tmp_path, library_sea
     )
     status = read_library_statuses([tmp_path])[tmp_path]
     assert (status["usable"], status["document_count"], status["reason_code"]) == (
-        False, 0, "vector_index_missing",
+        False,
+        0,
+        "vector_index_missing",
     )
     assert status["fulltext_schema_version"] is None
     index_probe.require_index_for_adding(tmp_path, "library_search")
@@ -64,7 +66,9 @@ def test_unreachable_service_raises_instead_of_reporting_no_index(
     seed_library(tmp_path, library_search.fresh_label(), {"first.txt": "alpha"})
     with socket.socket() as port:
         port.bind(("127.0.0.1", 0))
-        monkeypatch.setenv("LIBRARY_SEARCH_SERVICE_URL", f"http://127.0.0.1:{port.getsockname()[1]}")
+        monkeypatch.setenv(
+            "LIBRARY_SEARCH_SERVICE_URL", f"http://127.0.0.1:{port.getsockname()[1]}"
+        )
         with pytest.raises(LibrarySearchServiceError, match="status_unavailable"):
             index_probe.require_index_for_adding(tmp_path, "library_search")
 
@@ -88,13 +92,16 @@ def test_multi_library_status_uses_one_real_request(tmp_path, library_search, mo
     )
     statuses = read_library_statuses([first, second, first])
     assert {directory: row["document_count"] for directory, row in statuses.items()} == {
-        first: 1, second: 2,
+        first: 1,
+        second: 2,
     }
     assert all(row["usable"] for row in statuses.values())
-    assert requests == [{
-        "schema_version": "lib.status.v1",
-        "library_ids": [statuses[first]["library_id"], statuses[second]["library_id"]],
-    }]
+    assert requests == [
+        {
+            "schema_version": "lib.status.v2",
+            "library_ids": [statuses[first]["library_id"], statuses[second]["library_id"]],
+        }
+    ]
 
 
 @pytest.mark.parametrize("damage", ["field", "missing_library", "duplicate_library"])

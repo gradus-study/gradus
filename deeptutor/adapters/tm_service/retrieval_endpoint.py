@@ -25,7 +25,7 @@ from .contracts import (
 )
 from .errors import TmServiceError
 from .retrieval_grant import RetrievalGrantVerifier
-from .retrieval_search_v5_contract import RetrievalSearchV5Request
+from .retrieval_search_v5_contract import RetrievalSearchV5Request, RetrievalSearchV5Response
 from .retrieval_service import (
     FigureRetrievalRequest,
     LibrarySearchKbSearcher,
@@ -44,6 +44,54 @@ _ROUTE_PATH = "/internal/tm/retrieval/search"
 _FIGURES_PATH = "/internal/tm/retrieval/figures"
 _SESSION_SOURCE_PATH = "/internal/tm/session/source"
 _ABOUT_ME_PATH = "/internal/tm/learning/about_me"
+
+
+class RetrievalSearchError(RetrievalHttpError):
+    """In-process search failure with the HTTP error's status, code and message."""
+
+
+def _build_retrieval_service(
+    settings: TmRetrievalSettings,
+) -> tuple[RetrievalGrantVerifier, TmRetrievalService]:
+    verifier = RetrievalGrantVerifier(settings.secret, clock=time.time)
+    service = TmRetrievalService(
+        verifier,
+        LibrarySearchKbSearcher(),
+        time.time,
+        figure_image_source=VisualAssetFigureImageSource(),
+    )
+    return verifier, service
+
+
+async def search_in_process(request: RetrievalSearchV5Request) -> RetrievalSearchV5Response:
+    """Search for academic callers using the complete request, including its grant.
+
+    Args:
+        request: A validated dt.retrieval_search.v5 request with a signed grant.
+
+    Returns:
+        The same response model as the HTTP search route.
+
+    Raises:
+        RetrievalSearchError: The HTTP status, code and message on failure. Missing
+            or invalid bridge configuration gives 404 retrieval_not_configured,
+            corresponding to an unmounted HTTP route.
+    """
+    try:
+        settings = TmRetrievalSettings.from_env()
+    except TmServiceError:
+        raise RetrievalSearchError(
+            404, "retrieval_not_configured", "Retrieval is not configured"
+        ) from None
+    if not settings.configured:
+        raise RetrievalSearchError(404, "retrieval_not_configured", "Retrieval is not configured")
+    try:
+        _, service = _build_retrieval_service(settings)
+        return await service.handle(request)
+    except RetrievalHttpError as exc:
+        raise RetrievalSearchError(exc.status, exc.code, exc.message) from exc
+    except Exception as exc:
+        raise RetrievalSearchError(500, "retrieval_failed", "Retrieval failed") from exc
 
 
 async def _while_connected(request: Request, work: Coroutine[Any, Any, Any]) -> Any:
@@ -266,13 +314,7 @@ class TmRetrievalMount:
         )
         if registered:
             return True
-        verifier = RetrievalGrantVerifier(settings.secret)
-        service = TmRetrievalService(
-            verifier,
-            LibrarySearchKbSearcher(),
-            time.time,
-            figure_image_source=VisualAssetFigureImageSource(),
-        )
+        verifier, service = _build_retrieval_service(settings)
         app.include_router(
             TmRetrievalEndpoint(
                 settings,
@@ -287,4 +329,10 @@ class TmRetrievalMount:
 
 mount_tm_retrieval = TmRetrievalMount.mount
 
-__all__ = ["TmRetrievalEndpoint", "TmRetrievalMount", "mount_tm_retrieval"]
+__all__ = [
+    "RetrievalSearchError",
+    "TmRetrievalEndpoint",
+    "TmRetrievalMount",
+    "mount_tm_retrieval",
+    "search_in_process",
+]

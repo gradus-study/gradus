@@ -63,7 +63,7 @@ def read_library_statuses(directories: Iterable[str | Path]) -> dict[Path, dict[
 
     async def read() -> dict[str, Any]:
         return await from_env().status(
-            {"schema_version": "lib.status.v1", "library_ids": list(dict.fromkeys(labels.values()))}
+            {"schema_version": "lib.status.v2", "library_ids": list(dict.fromkeys(labels.values()))}
         )
 
     response = _run(read())
@@ -84,7 +84,7 @@ async def read_library_statuses_async(
     if not labels:
         return {}
     response = await from_env().status(
-        {"schema_version": "lib.status.v1", "library_ids": list(dict.fromkeys(labels.values()))}
+        {"schema_version": "lib.status.v2", "library_ids": list(dict.fromkeys(labels.values()))}
     )
     rows = {row["library_id"]: row for row in response["libraries"]}
     if len(rows) != len(response["libraries"]) or set(rows) != set(labels.values()):
