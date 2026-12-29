@@ -177,6 +177,46 @@ def read_document_passages(
     return _run(read())
 
 
+def read_document_page_count(
+    directory: Path,
+    document_key: str,
+    source_digest: str,
+) -> int | None:
+    """Highest printed page among the service passages for one document version."""
+
+    async def read() -> int | None:
+        client = from_env()
+        cursor: int | None = None
+        highest: int | None = None
+        while True:
+            response = await client.read(
+                {
+                    "schema_version": "lib.read.v1",
+                    "kind": "document_passages",
+                    "library_id": _library_id(directory),
+                    "document_key": str(document_key),
+                    "source_digest": source_digest,
+                    "start_ordinal": cursor,
+                    "direction": "forward",
+                    "section_contains": [],
+                    "text_prefix_contains": [],
+                    "limit": 500,
+                }
+            )
+            for item in response["passages"]:
+                page = item["passage"]["page"]
+                if type(page) is int:
+                    highest = page if highest is None else max(highest, page)
+            if not response["truncated"]:
+                return highest
+            cursor = int(response["next_start_ordinal"]) + 1
+
+    try:
+        return _run(read())
+    except (LibrarySearchServiceError, OSError, ValueError):
+        return None
+
+
 def read_documents(directory: Path) -> list[str]:
     return [str(row["document_key"]) for row in read_document_inventory(directory)]
 

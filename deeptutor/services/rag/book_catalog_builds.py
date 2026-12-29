@@ -315,10 +315,12 @@ class BookCatalogBuilds:
         threads behind a slow disk; a worker past its hard deadline is
         abandoned with the build machinery, and its late result is dropped.
         """
-        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
-            TreeCatalogBuilder,
-        )
+        from deeptutor.services.rag.library_search_readers import read_document_page_count
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
+        directory = TreeCatalogBuilder._kb_dir(resource)
+        if directory is None:
+            return None
         self._expire_stale()
         if self._page_counts >= self.MAX_CONCURRENT_PAGE_COUNTS:
             raise TimeoutError(
@@ -326,8 +328,8 @@ class BookCatalogBuilds:
             )
         task = asyncio.ensure_future(
             self._run_in_thread(
-                TreeCatalogBuilder.document_page_count,
-                resource,
+                read_document_page_count,
+                directory,
                 document_key,
                 source_digest,
             )

@@ -101,9 +101,13 @@ def make_kb(root: Path, name: str, service, documents=None) -> Path:
 def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.name == "metadata.json" and path.is_file():
-        library_label = json.loads(path.read_text(encoding="utf-8")).get("library_search_label")
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        library_label = previous.get("library_search_label")
         if library_label:
             payload = {**payload, "library_search_label": library_label}
+        document_registry = previous.get("library_search_documents")
+        if isinstance(document_registry, dict):
+            payload = {**payload, "library_search_documents": document_registry}
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
@@ -724,6 +728,9 @@ async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
             }
         },
     )
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    metadata["file_hashes"] = {"algebra.pdf": SHA_ALGEBRA}
+    write_json(kb / "metadata.json", metadata)
 
     rows = await assert_same_rows(catalog, catalog.alice)
 
@@ -751,6 +758,9 @@ async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
             }
         },
     )
+    metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
+    metadata["file_hashes"] = {"algebra.pdf": SHA_ALGEBRA}
+    write_json(kb / "metadata.json", metadata)
     rows = await assert_same_rows(catalog, catalog.alice)
     assert rows["algebra.pdf"]["page_count"] is None
 

@@ -28,9 +28,9 @@ def count(monkeypatch):
         gates[key].wait(HANG_GUARD_S)
         return PAGES[key]
 
-    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag import library_search_readers
 
-    monkeypatch.setattr(TreeCatalogBuilder, "document_page_count", page_count)
+    monkeypatch.setattr(library_search_readers, "read_document_page_count", page_count)
 
     def ask(builds: BookCatalogBuilds, key: str, *, timeout: float = HANG_GUARD_S):
         return builds.page_count(

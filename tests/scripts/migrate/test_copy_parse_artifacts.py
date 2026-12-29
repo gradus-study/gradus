@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from deeptutor.services.kb_catalog.books import IndexPageLengths
 from deeptutor.services.rag import source_pages
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import copy_parse_artifacts as migration
@@ -85,7 +84,6 @@ def test_copy_rekeys_both_files_and_backend_readers_see_them(tmp_path: Path, cap
     assert set(storage.read_parse_signatures(target)) == set(ids.values())
     pages = source_pages.page_catalog(target)
     assert {page["document_key"] for page in pages} == set(ids.values())
-    assert IndexPageLengths.of(library) == {"a" * 64: 2, "b" * 64: 1}
     assert _version_snapshot(version) == before
     output = capsys.readouterr().out
     assert "parse_signatures.json: source entries=2 target entries=2" in output

@@ -3825,8 +3825,8 @@ async def kb_book_catalog(
                 exc,
             )
         if page_count is None:
-            # Old indexes have no ``source_pages.json``; the last searchable
-            # page plus one is the most this catalog can prove.
+            # If the service has no located passage, the last catalogued page
+            # plus one is the most this response can prove.
             page_count = document.max_page + 1
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
