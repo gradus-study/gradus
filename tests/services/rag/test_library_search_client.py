@@ -408,3 +408,101 @@ async def test_verify_service_compatibility_propagates_service_unavailable() -> 
     with pytest.raises(LibrarySearchServiceError, match="status_http_503") as exc_info:
         await client.verify_service_compatibility()
     assert not isinstance(exc_info.value, LibrarySearchContractMismatchError)
+
+
+@pytest.mark.asyncio
+async def test_rebuild_validates_request_and_response() -> None:
+    expected = example("rebuild", "response.queued")
+    seen: list[tuple[str, dict]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(202, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await client.rebuild("library-synthetic")
+    assert result == expected
+    assert seen == [
+        (
+            "/internal/lib/rebuild",
+            {"schema_version": "lib.rebuild.v1", "library_id": "library-synthetic"},
+        )
+    ]
+
+    with pytest.raises(LibrarySearchServiceError, match="rebuild_request_invalid"):
+        await client.rebuild("../invalid")
+
+
+@pytest.mark.asyncio
+async def test_rebuild_rejects_invalid_response_and_http_errors() -> None:
+    malformed = dict(example("rebuild", "response.queued"))
+    malformed["state"] = "done"
+
+    def bad_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, json=malformed)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(bad_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="rebuild_response_invalid"):
+        await client.rebuild("library-synthetic")
+
+    def conflict(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409,
+            json={
+                "error": {
+                    "code": "operation_conflict",
+                    "message": "A rebuild is already running.",
+                }
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(conflict)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="rebuild_http_409_operation_conflict: A rebuild is already running.",
+    ):
+        await client.rebuild("library-synthetic")
+
+
+@pytest.mark.asyncio
+async def test_status_returns_full_per_library_vector_fields() -> None:
+    expected = example("status", "response.disabled")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await client.status(example("status", "request.all"))
+    lib = result["libraries"][0]
+    for field in (
+        "vector_state",
+        "reason_code",
+        "last_updated_at",
+        "clipped_ratio",
+        "operation_id",
+        "document_count",
+        "vector_documents_disabled",
+        "vector_documents_complete",
+        "vector_documents_backfilling",
+    ):
+        assert field in lib
+
+    damaged = json.loads(json.dumps(expected))
+    del damaged["libraries"][0]["vector_documents_backfilling"]
+
+    def damaged_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=damaged)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(damaged_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="status_response_invalid"):
+        await client.status(example("status", "request.all"))
