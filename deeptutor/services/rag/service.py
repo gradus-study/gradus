@@ -82,7 +82,7 @@ class RAGService:
     async def _index(self, kb_name, file_paths, method, kwargs):
         from deeptutor.knowledge.indexing_run import IndexingRun, current_run
 
-        from .index_probe import latest_ready_provider_version, require_index_for_adding
+        from .index_probe import require_index_for_adding
         from .kb_paths import resolve_kb_dir
 
         provider = self._resolve_provider(kb_name)
@@ -100,7 +100,7 @@ class RAGService:
             provider=provider,
             wait=True,
         ) as run:
-            if method == "add_documents" and provider != LIBRARY_SEARCH_PROVIDER:
+            if method == "add_documents" and provider == LIBRARY_SEARCH_PROVIDER:
                 await asyncio.to_thread(require_index_for_adding, run.kb_dir, provider)
             file_paths = run.sources
             receipt_callback = kwargs.get("indexed_file_callback")
@@ -128,14 +128,11 @@ class RAGService:
             if provider == LIBRARY_SEARCH_PROVIDER:
                 run.finish("completed", version="library_search_service")
                 return True
-            version = latest_ready_provider_version(run.kb_dir, provider)
-            if version is None:
-                raise RuntimeError("Index output did not pass the provider readiness check.")
             partial = any(
                 doc.get("status") in {"failed", "unknown", "pending", "parsing"}
                 for doc in run.data["documents"].values()
             )
-            run.finish("partial" if partial else "completed", version=version.get("version"))
+            run.finish("partial" if partial else "completed")
             return True
 
     @with_kb_embedding

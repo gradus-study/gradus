@@ -46,11 +46,6 @@ class _RecordingPipeline:
 @pytest.fixture
 def service_with_pipeline(tmp_path, monkeypatch) -> tuple[RAGService, _RecordingPipeline]:
     """An RAGService whose default provider resolves to a recording stub."""
-    from deeptutor.services.rag import index_probe
-
-    monkeypatch.setattr(
-        index_probe, "latest_ready_provider_version", lambda *args: {"version": "fake"}
-    )
     pipeline = _RecordingPipeline()
     service = RAGService(kb_base_dir=str(tmp_path), provider="library_search")
     service._pipelines["library_search"] = pipeline  # type: ignore[attr-defined]

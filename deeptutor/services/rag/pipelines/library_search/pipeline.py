@@ -20,17 +20,15 @@ from deeptutor.knowledge.document_registry import (
     ensure_library_label,
     register_library_document,
 )
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
-)
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_client import (
     from_env as library_search_client,
 )
 from deeptutor.services.rag.library_search_readers import (
     ServiceVisualBlockReader,
+    has_library_identity,
     read_document_passages,
+    read_library_statuses,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
@@ -1263,14 +1261,14 @@ class LibrarySearchPipeline:
         config = self._configure()
         judge = self._judge_client(config)
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
-        version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, PROVIDER)
-        if version is None:
-            version = await asyncio.to_thread(latest_published_fulltext_index_version, kb_dir)
-        if version is None:
+        status = None
+        if kb_dir.is_dir() and has_library_identity(kb_dir):
+            status = (await asyncio.to_thread(read_library_statuses, [kb_dir]))[kb_dir]
+        if status is None or not status["usable"]:
             return {"error_type": "fts_index_missing", "needs_reindex": True}
         if not candidates_mode and not getattr(judge, "is_configured", lambda: True)():
             return {"error_type": "judge_not_configured", "needs_reindex": False}
-        storage_dir = Path(str(version["storage_path"]))
+        storage_dir = kb_dir
         try:
             chunks = await asyncio.to_thread(ChunkRefReader.read, storage_dir, list(ref_chunk_ids))
         except storage.FtsSchemaMismatch:

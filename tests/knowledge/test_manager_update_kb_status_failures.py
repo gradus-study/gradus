@@ -14,8 +14,10 @@ persists the new status.
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+import socket
 
 import pytest
 
@@ -50,18 +52,24 @@ def test_persist_failure_is_logged_and_raised(
 
 
 def test_ready_metadata_failure_is_logged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    library_search,
 ) -> None:
-    from deeptutor.knowledge import manager as manager_module
-
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    (tmp_path / "kb1").mkdir()
-    (tmp_path / "kb1" / "version-1").mkdir()
-
-    def _boom(kb_dir: Path, provider: str) -> list[dict]:
-        raise RuntimeError("docstore exploded")
-
-    monkeypatch.setattr(manager_module, "inspect_kb_versions", _boom)
+    kb_dir = tmp_path / "kb1"
+    kb_dir.mkdir()
+    label = library_search.fresh_label()
+    (kb_dir / "metadata.json").write_text(
+        json.dumps({"library_search_label": label}), encoding="utf-8"
+    )
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        monkeypatch.setenv(
+            "LIBRARY_SEARCH_SERVICE_URL",
+            f"http://127.0.0.1:{port.getsockname()[1]}",
+        )
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.knowledge.manager"):
         manager.update_kb_status(name="kb1", status="ready")

@@ -41,11 +41,6 @@ class _FakePipeline:
 
 @pytest.fixture
 def fake_service(tmp_path, monkeypatch) -> tuple[RAGService, _FakePipeline]:
-    from deeptutor.services.rag import index_probe
-
-    monkeypatch.setattr(
-        index_probe, "latest_ready_provider_version", lambda *args: {"version": "fake"}
-    )
     pipeline = _FakePipeline()
     service = RAGService(kb_base_dir=str(tmp_path))
     # No metadata.json under tmp_path → KBs resolve to the default provider.
@@ -128,7 +123,9 @@ async def test_search_aliases_answer_and_content(fake_service) -> None:
 
 @pytest.mark.asyncio
 async def test_add_documents_delegates_to_pipeline(fake_service) -> None:
-    service, pipeline = fake_service
+    original, pipeline = fake_service
+    service = RAGService(kb_base_dir=original.kb_base_dir, provider="kiwix")
+    service._pipelines["kiwix"] = pipeline
     (Path(service.kb_base_dir) / "kb").mkdir()
 
     assert await service.add_documents(kb_name="kb", file_paths=["doc.txt"]) is True

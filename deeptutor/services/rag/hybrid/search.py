@@ -14,10 +14,6 @@ from deeptutor.knowledge.document_registry import (
     ensure_library_label,
 )
 from deeptutor.services.rag.doc_weights import doc_multipliers
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
-)
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_client import (
     LibrarySearchServiceError,
@@ -25,6 +21,10 @@ from deeptutor.services.rag.library_search_client import (
     rerank_rows,
 )
 from deeptutor.services.rag.library_search_client import from_env as library_search_client
+from deeptutor.services.rag.library_search_readers import (
+    has_library_identity,
+    read_library_statuses,
+)
 from deeptutor.services.rag.pipelines.library_search.coverage import (
     audit_kb_coverage,
     can_search,
@@ -110,25 +110,24 @@ async def _all_held_contents(
     return frozenset(hashes), any(texts is None for texts in found)
 
 
-def _index_directory(kb_dir: Path) -> Path | None:
-    version = latest_ready_provider_version(
-        kb_dir, "library_search"
-    ) or latest_published_fulltext_index_version(kb_dir)
-    return Path(str(version["storage_path"])) if version else None
-
-
 async def library_passage_hashes(
     folders: Collection[Path], chunk_ids: Collection[str]
 ) -> tuple[frozenset[str], bool]:
     """Content hashes of these passages in the libraries, and whether one could not be read."""
     if not folders or not any(_LIBRARY_PASSAGE.fullmatch(value) for value in chunk_ids):
         return frozenset(), False
+    identified = [
+        folder
+        for folder in folders
+        if folder.is_dir() and has_library_identity(folder)
+    ]
+    if not identified:
+        return frozenset(), False
     async with asyncio.timeout(HELD_TEXT_SECONDS):
-        directories = await asyncio.gather(
-            *(asyncio.to_thread(_index_directory, folder) for folder in folders)
-        )
+        statuses = await asyncio.to_thread(read_library_statuses, identified)
     # A library without an index has given nothing.
-    return await _all_held_contents(set(chunk_ids), [path for path in directories if path])
+    directories = [folder for folder, status in statuses.items() if status["usable"]]
+    return await _all_held_contents(set(chunk_ids), directories)
 
 
 def _held_test(
@@ -368,12 +367,30 @@ async def _search_kb_service(
     config = pipeline._configure()
     deadline = time.monotonic() + config.search_timeout_seconds
     kb_dir = resolve_kb_dir(pipeline.kb_base_dir, kb_name)
-    version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, "library_search")
-    if version is None:
-        version = await asyncio.to_thread(latest_published_fulltext_index_version, kb_dir)
-    directory = Path(str(version["storage_path"])) if version else None
-    coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=directory)
-    if directory is None or not can_search(coverage):
+    status = None
+    if kb_dir.is_dir() and has_library_identity(kb_dir):
+        status = (await asyncio.to_thread(read_library_statuses, [kb_dir]))[kb_dir]
+    if status is None or not status["usable"]:
+        coverage = await asyncio.to_thread(
+            audit_kb_coverage,
+            kb_dir,
+            prepared_document_keys=[],
+        )
+        coverage["status"] = "missing_index"
+        if status is not None:
+            coverage["detail"] = f"Service reports no usable full-text index: {status['reason_code']}."
+        return _error_result(
+            query,
+            error_type="fts_index_missing",
+            message="Knowledge base FTS index needs rebuilding.",
+            coverage=coverage,
+            needs_reindex=True,
+            requested_top_k=top_k,
+            intent=intent,
+        )
+    directory = kb_dir
+    coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=kb_dir)
+    if not can_search(coverage):
         return _error_result(
             query,
             error_type=_COVERAGE_ERRORS.get(str(coverage.get("status")), "fts_index_missing"),

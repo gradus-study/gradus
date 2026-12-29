@@ -8,17 +8,18 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 import contextvars
 from dataclasses import dataclass, field
+from datetime import datetime
 import logging
 from pathlib import Path
 from typing import Any
 
-from deeptutor.services.rag.index_probe import (
-    latest_published_fulltext_index_version,
-    latest_ready_provider_version,
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
+from deeptutor.services.rag.library_search_readers import (
+    has_library_identity,
+    read_library_statuses,
 )
 from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and_unread_documents
 from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
 from .other_language import other_language_test
 
@@ -83,17 +84,19 @@ class OwnSearchResult:
     unranked: int = 0
 
 
-def _open(ref: str, kb_dir: Path) -> tuple[_OpenLibrary | None, tuple[int, int]]:
+def _open(
+    ref: str, kb_dir: Path, status: dict[str, Any]
+) -> tuple[_OpenLibrary | None, tuple[int, int]]:
     """The library if it can be searched, and its numbers of unread and of unsupported files."""
-    version = latest_ready_provider_version(
-        kb_dir, "library_search"
-    ) or latest_published_fulltext_index_version(kb_dir)
-    directory = Path(str(version["storage_path"])) if version else None
-    documents, unread, unsupported = indexed_and_unread_documents(kb_dir, directory)
-    if directory is None or not documents:
+    documents, unread, unsupported = indexed_and_unread_documents(kb_dir, kb_dir)
+    if not status["usable"] or not documents:
         return None, (unread, unsupported)
-    indexed_at = storage.database_path(directory).stat().st_mtime
-    library = _OpenLibrary(ref, kb_dir / "raw", directory, documents, indexed_at)
+    updated = status["last_updated_at"]
+    try:
+        indexed_at = datetime.fromisoformat(updated.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError, OverflowError):
+        indexed_at = 0.0
+    library = _OpenLibrary(ref, kb_dir / "raw", kb_dir, documents, indexed_at)
     return library, (unread, unsupported)
 
 
@@ -131,9 +134,23 @@ class OwnLibraries:
     @classmethod
     async def open(cls, folders: Mapping[str, Path]) -> OwnLibraries:
         """``folders`` maps each library's reference to its folder. One bad library is left out."""
-        opened, left_out, failure = [], [], None
+        opened, failure = [], None
+        identified = {
+            ref: folder
+            for ref, folder in folders.items()
+            if folder.is_dir() and has_library_identity(folder)
+        }
+        left_out = [(0, 0)] * (len(folders) - len(identified))
+        if not identified:
+            return cls([], left_out, 0, None)
+        try:
+            statuses = await asyncio.to_thread(read_library_statuses, identified.values())
+        except LibrarySearchServiceError as exc:
+            logger.warning("own_library_status_failed type=%s", type(exc).__name__)
+            return cls([], [(0, 0)] * len(folders), 0, _reason(exc))
         for item in await _finished(
-            [(_open, ref, folder) for ref, folder in folders.items()], _STEP_SECONDS
+            [(_open, ref, folder, statuses[folder]) for ref, folder in identified.items()],
+            _STEP_SECONDS,
         ):
             if isinstance(item, Exception):
                 logger.warning("own_library_unreadable type=%s", type(item).__name__)

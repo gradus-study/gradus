@@ -18,7 +18,6 @@ from deeptutor.services.rag.factory import (
     list_pipelines,
     normalize_provider_name,
 )
-from deeptutor.services.rag.index_probe import inspect_provider_index
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
     FulltextIndex,
     FulltextIndexCacheMiss,
@@ -403,13 +402,10 @@ def test_docx_uses_active_parser_and_heading_sections(tmp_path: Path) -> None:
     assert result["sources"][0]["section"] == "Exercises"
 
 
-def test_fulltext_index_version_is_ready_and_delete_removes_storage(
+def test_fulltext_index_delete_removes_storage(
     tmp_path: Path,
 ) -> None:
     pipeline, kb_dir = _build(tmp_path)
-    probe = inspect_provider_index("library_search", kb_dir / "version-1")
-    assert probe.ready is True
-    assert probe.doc_count == 2
     meta = json.loads((kb_dir / "version-1" / "meta.json").read_text())
     assert meta["provider"] == "library_search"
     assert meta["signature"] == "library_search"
@@ -437,10 +433,6 @@ def test_outdated_tokenizer_schema_requires_rebuild(tmp_path: Path) -> None:
     assert "rebuild" in result["error"].lower()
     assert result["sources"] == []
 
-    probe = inspect_provider_index("library_search", kb_dir / "version-1")
-    assert probe.ready is False
-    assert "outdated" in probe.failure_summary
-    assert probe.diagnostics["schema_version"] == 2
 
 
 def test_remove_document_old_schema_raises_structured_reindex_without_mutation(

@@ -106,9 +106,6 @@ def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_p
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     storage.LocatorSchema.create(storage.database_path(candidate)).close()
-    from deeptutor.services.rag.index_probe import inspect_provider_index
-
-    assert not inspect_provider_index("library_search", candidate).ready
     versions = list_kb_versions(tmp_path)
     assert next(row for row in versions if row["version"] == old.name)["ready"]
     assert not next(row for row in versions if row["version"] == candidate.name)["ready"]

@@ -19,7 +19,7 @@ class LibrarySearchServiceError(RuntimeError):
 _ROOT = Path(__file__).resolve().parents[3]
 _SCHEMAS = {
     name: json.loads((_ROOT / "contracts" / f"lib.{name}.v1.json").read_text(encoding="utf-8"))
-    for name in ("search", "rerank", "add_document", "remove_document", "read", "error")
+    for name in ("search", "rerank", "add_document", "remove_document", "read", "status", "error")
 }
 
 
@@ -100,6 +100,9 @@ class LibrarySearchClient:
 
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)
+
+    async def status(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("status", payload)
 
 
 def from_env(*, timeout: float = 10.0) -> LibrarySearchClient:

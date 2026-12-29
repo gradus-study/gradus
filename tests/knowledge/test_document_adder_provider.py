@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -13,7 +15,8 @@ from deeptutor.knowledge.add_documents import (
     add_documents,
     remove_raw_document,
 )
-from deeptutor.services.rag.index_probe import require_index_for_adding
+from deeptutor.services.rag.service import RAGService
+from tests._support.library_seed import seed_library
 from tests.rag_fixtures import seed_ready_fts
 
 
@@ -35,7 +38,6 @@ def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
 ) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
     (tmp_path / "kb_config.json").write_text(
         json.dumps({"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "library_search"}}}),
         encoding="utf-8",
@@ -49,7 +51,6 @@ def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
 def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
 
     adder = DocumentAdder(
         kb_name="fts-kb",
@@ -58,6 +59,27 @@ def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> Non
     )
 
     assert adder.rag_provider == "library_search"
+
+
+def test_add_documents_rejects_a_service_reported_broken_library(
+    tmp_path: Path, library_search
+) -> None:
+    kb_dir = tmp_path / "kb"
+    label = library_search.fresh_label()
+    seed_library(kb_dir, label, {"one.txt": "synthetic passage"})
+    database = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / f"{label}.sqlite3"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("DROP TABLE chunks")
+        connection.commit()
+
+    class MustNotAdd:
+        async def add_documents(self, *_args, **_kwargs):
+            raise AssertionError("an unusable library must be rejected before writing")
+
+    service = RAGService(kb_base_dir=str(tmp_path), provider="library_search")
+    service._pipelines["library_search"] = MustNotAdd()
+    with pytest.raises(ValueError, match="reindex required: .*vector_index_corrupt"):
+        asyncio.run(service.add_documents("kb", []))
 
 
 @pytest.mark.asyncio
@@ -94,21 +116,6 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     assert seen == [(owner.id, workspace_id)]
 
 
-def test_adding_rejects_unready_existing_version(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "kb"
-    kb_dir.mkdir()
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir()
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "library_search", "signature": "sig", "version": "version-1"}),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="reindex required"):
-        require_index_for_adding(kb_dir, "library_search")
-
-
 def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Path) -> None:
     """Create-then-upload (no files at create time) must not look uninitialized."""
     (tmp_path / "Medicine").mkdir()
@@ -121,23 +128,6 @@ def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Pa
 
     assert adder.rag_provider == "library_search"
     assert adder.raw_dir.is_dir()
-
-
-def test_unready_index_reports_probe_summary(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    version = kb_dir / "version-1"
-    version.mkdir()
-    (version / "meta.json").write_text(
-        '{"provider": "library_search", "signature": "sig", "version": "version-1"}',
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="no ready library_search index") as caught:
-        require_index_for_adding(kb_dir, "library_search")
-
-    assert "not initialized" not in str(caught.value)
-    assert "Index version is not published and ready." in str(caught.value)
 
 
 def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
@@ -251,14 +241,6 @@ def test_remove_raw_document_uses_relative_key_for_nested_file(
     assert removal.rel_path == "papers/2024/a.pdf"
     remaining = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
     assert remaining["file_hashes"] == {"other.pdf": "keep"}
-
-
-@pytest.mark.parametrize("storage", ["version-1"])
-def test_empty_bootstrap_does_not_replace_broken_existing_index(tmp_path, storage):
-    kb_dir = tmp_path / "kb"
-    (kb_dir / storage).mkdir(parents=True)
-    with pytest.raises(ValueError, match="reindex|not initialized"):
-        require_index_for_adding(kb_dir, "library_search")
 
 
 def _library_search_adder(tmp_path: Path, names: list[str]) -> tuple[DocumentAdder, list[Path]]:
@@ -396,23 +378,6 @@ def test_empty_fts_kb_bootstraps_version_1_and_is_searchable(tmp_path: Path, pro
     search_result = asyncio.run(FulltextIndex(str(tmp_path)).search("Eigenvalues", "kb"))
     assert search_result["sources"]
     assert "Eigenvalues" in search_result["content"]
-
-
-@pytest.mark.parametrize("provider", ["library_search"])
-def test_broken_fts_version_still_requires_reindex(tmp_path: Path, provider: str) -> None:
-    kb_dir = tmp_path / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    version = kb_dir / "version-1"
-    version.mkdir()
-    (version / "meta.json").write_text(
-        json.dumps({"provider": provider, "signature": provider, "version": "version-1"}),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="reindex required") as caught:
-        require_index_for_adding(kb_dir, provider)
-
-    assert "not initialized" not in str(caught.value)
 
 
 @pytest.mark.parametrize("provider", ["library_search"])

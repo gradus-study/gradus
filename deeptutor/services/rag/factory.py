@@ -26,7 +26,6 @@ go through that same pipeline (enforced upstream in the knowledge router).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 LIGHTRAG_SERVER_PROVIDER = "lightrag-server"
@@ -74,30 +73,10 @@ def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> 
     return entry_provider == resolved or signature == resolved
 
 
-def has_ready_provider_index(kb_dir: str | Path, provider: Optional[str]) -> bool:
-    """Return whether ``kb_dir`` has a ready index for ``provider``."""
-    from .index_probe import has_ready_provider_index as _has_ready_provider_index
-
-    return _has_ready_provider_index(kb_dir, provider)
-
-
-def version_has_provider_output(entry: dict[str, Any], provider: Optional[str]) -> bool:
-    """Return True when a version entry is ready and has real provider output."""
-    from .index_probe import inspect_provider_version
-
-    return inspect_provider_version(entry, provider).ready
-
-
-def provider_failure_summary(
-    kb_dir: str | Path,
-    provider: Optional[str],
-    *,
-    limit: int = 3,
-) -> str:
-    """Return a short provider-specific failure summary, when available."""
-    from .index_probe import provider_failure_summary as _provider_failure_summary
-
-    return _provider_failure_summary(kb_dir, provider, limit=limit)
+from deeptutor.services.rag.index_probe import (
+    has_ready_provider_index,
+    provider_failure_summary,
+)
 
 
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
@@ -250,6 +229,5 @@ __all__ = [
     "list_pipelines",
     "normalize_provider_name",
     "provider_failure_summary",
-    "version_has_provider_output",
     "version_matches_provider",
 ]

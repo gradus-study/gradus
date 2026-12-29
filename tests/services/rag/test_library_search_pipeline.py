@@ -21,10 +21,6 @@ from deeptutor.services.rag.factory import (
     list_pipelines,
     version_matches_provider,
 )
-from deeptutor.services.rag.index_probe import (
-    inspect_provider_index,
-    latest_ready_provider_version,
-)
 from deeptutor.services.rag.pipelines.library_search import (
     pipeline as library_search_pipeline_module,
 )
@@ -438,20 +434,6 @@ def test_the_engine_name_and_description_are_translated(language: str, name: str
     assert translated[entry["description"]] not in ("", entry["description"])
 
 
-def test_existing_fulltext_index_index_is_ready_for_library_search_without_rebuild(
-    tmp_path: Path,
-) -> None:
-    _pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf"])
-    assert asyncio.run(_pipeline.search("eigenvalue", "books"))["sources"]
-    probe = inspect_provider_index("library_search", kb_dir / "version-1")
-    assert probe.provider == "library_search"
-    assert probe.ready is True
-    assert probe.doc_count == 2
-    version = latest_ready_provider_version(kb_dir, "library_search")
-    assert version is not None
-    assert version["provider"] == "library_search"
-
-
 def test_search_uses_the_same_published_ready_version_as_coverage(tmp_path: Path) -> None:
     pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "guide.md"])
     old_partial = kb_dir / "version-1"
@@ -800,6 +782,10 @@ def test_rag_service_initializes_library_search_without_embedding(
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
+    label = library_search.fresh_label()
+    (base / "books" / "metadata.json").write_text(
+        json.dumps({"library_search_label": label}), encoding="utf-8"
+    )
     source = raw / "guide.md"
     source.write_text("# Detail\n\nGamma content.", encoding="utf-8")
     (base / "kb_config.json").write_text(
@@ -815,7 +801,7 @@ def test_rag_service_initializes_library_search_without_embedding(
         LibrarySearchClient(library_search.url, library_search.token).search(
             {
                 "schema_version": "lib.search.v1",
-                "library_ids": ["books"],
+                "library_ids": [label],
                 "plan": {
                     "question": "Gamma",
                     "keyword_queries": [

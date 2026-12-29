@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from deeptutor.knowledge.document_registry import ensure_library_label
-from deeptutor.services.rag.library_search_client import from_env
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError, from_env
 
 
 def _run(coro: Any) -> Any:
@@ -27,6 +27,64 @@ def _library_id(directory: Path) -> str:
     raise ValueError(
         "Library metadata.json was not found for the library search index; run the library migration."
     )
+
+
+def has_library_identity(directory: str | Path) -> bool:
+    """Whether backend metadata contains the stored service label for this library."""
+    try:
+        _library_id(Path(directory))
+    except ValueError:
+        return False
+    return True
+
+
+def read_library_statuses(directories: Iterable[str | Path]) -> dict[Path, dict[str, Any]]:
+    """Return service status by directory with one request for all stored labels.
+
+    Full-text availability determines usability independently of vector readiness.
+    Missing metadata, unavailable service, and incomplete responses raise.
+    """
+    labels = {Path(directory): _library_id(Path(directory)) for directory in directories}
+    if not labels:
+        return {}
+
+    async def read() -> dict[str, Any]:
+        return await from_env().status(
+            {"schema_version": "lib.status.v1", "library_ids": list(dict.fromkeys(labels.values()))}
+        )
+
+    response = _run(read())
+    rows = {row["library_id"]: row for row in response["libraries"]}
+    if len(rows) != len(response["libraries"]) or set(rows) != set(labels.values()):
+        raise LibrarySearchServiceError("status_response_libraries_invalid")
+    return {
+        directory: {**rows[label], "usable": rows[label]["fulltext_available"]}
+        for directory, label in labels.items()
+    }
+
+
+def status_version_entry(directory: Path, status: dict[str, Any], provider: str) -> dict[str, Any]:
+    """Expose service status to callers that still consume a version entry.
+
+    The directory locates backend metadata for service readers, never index files.
+    """
+    return {
+        **status,
+        "provider": provider,
+        "signature": provider,
+        "version": status["fulltext_version"],
+        "storage_path": str(directory),
+        "ready": status["usable"],
+        "doc_count": status["document_count"],
+        "failure_summary": (
+            "" if status["usable"] else f"Full-text index unavailable: {status['reason_code']}."
+        ),
+        "probe_diagnostics": {
+            "schema_version": status["fulltext_schema_version"],
+            "vector_state": status["vector_state"],
+            "reason_code": status["reason_code"],
+        },
+    }
 
 
 def passage_row(item: dict[str, Any]) -> dict[str, Any]:
