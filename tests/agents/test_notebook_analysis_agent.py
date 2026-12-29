@@ -13,7 +13,7 @@ from deeptutor.core.stream import StreamEventType
 def agent(monkeypatch) -> NotebookAnalysisAgent:
     monkeypatch.setattr(
         "deeptutor.agents.notebook.analysis_agent.get_llm_config",
-        lambda: SimpleNamespace(model="gpt-test", binding="openai"),
+        lambda: SimpleNamespace(model="gpt-test", binding="custom"),
     )
     return NotebookAnalysisAgent(language="en")
 

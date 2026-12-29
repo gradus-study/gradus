@@ -47,7 +47,7 @@ def test_openai_compat_passes_url_through() -> None:
     """OpenAI-compatible providers (default vision_url_supported=True) accept
     URL-form image_url blocks unchanged."""
     att = SimpleNamespace(type="image", url="https://example.com/cat.png", base64="")
-    result = prepare_multimodal_messages(_msgs(), [att], binding="openai", model="gpt-4o")
+    result = prepare_multimodal_messages(_msgs(), [att], binding="custom", model="gpt-4o")
     assert result.url_images_dropped == 0
     assert _img_part_url(result.messages[0]) == "https://example.com/cat.png"
 
@@ -60,7 +60,7 @@ def test_openai_compat_prefers_base64_when_both_present() -> None:
         base64="QUJD",  # "ABC"
         mime_type="image/png",
     )
-    result = prepare_multimodal_messages(_msgs(), [att], binding="openai", model="gpt-4o")
+    result = prepare_multimodal_messages(_msgs(), [att], binding="custom", model="gpt-4o")
     url = _img_part_url(result.messages[0])
     assert url.startswith("data:image/png;base64,QUJD")
 
@@ -80,28 +80,25 @@ def test_text_only_model_still_injects_images() -> None:
     """A plain Moonshot text model no longer strips images at Stage 1 — the
     image is injected optimistically; degrade happens later via Stage 2."""
     att = SimpleNamespace(type="image", base64="QUJD", mime_type="image/png")
-    result = prepare_multimodal_messages(_msgs(), [att], binding="moonshot", model="moonshot-v1-8k")
+    result = prepare_multimodal_messages(_msgs(), [att], binding="custom", model="moonshot-v1-8k")
     assert _img_part_url(result.messages[0]).startswith("data:image/png;base64,QUJD")
 
 
 # ---------------------------------------------------------------------------
 # Stage 1: URL→base64 format resolution (unchanged behaviour)
 # ---------------------------------------------------------------------------
-def test_moonshot_kimi_drops_external_url_only_attachment(caplog) -> None:
-    """Moonshot rejects URL-form image_url; an external url-only attachment
-    cannot be resolved locally and must be dropped (a *format* drop, not a
-    capability gate)."""
+def test_anthropic_format_drops_external_url_only_attachment(caplog) -> None:
+    """Anthropic messages require image bytes, so an external URL is omitted."""
     att = SimpleNamespace(type="image", url="https://example.com/cat.png", base64="")
     with caplog.at_level("WARNING"):
-        result = prepare_multimodal_messages(_msgs(), [att], binding="moonshot", model="kimi-k2.6")
+        result = prepare_multimodal_messages(_msgs(), [att], binding="anthropic", model="claude")
     assert result.url_images_dropped == 1
     parts = result.messages[0]["content"]
     assert not any(p.get("type") == "image_url" for p in parts)
 
 
-def test_moonshot_kimi_resolves_local_attachment_url(tmp_path, monkeypatch) -> None:
-    """A ``/files/attachments/...`` URL is read from the AttachmentStore and
-    re-encoded as inline base64 before being sent to Moonshot."""
+def test_anthropic_format_resolves_local_attachment_url(tmp_path, monkeypatch) -> None:
+    """A local attachment URL becomes the base64 image block Anthropic needs."""
     monkeypatch.setenv("CHAT_ATTACHMENT_DIR", str(tmp_path))
     attachment_store.reset_attachment_store()
 
@@ -115,14 +112,18 @@ def test_moonshot_kimi_resolves_local_attachment_url(tmp_path, monkeypatch) -> N
     att = SimpleNamespace(type="image", url=url, base64="")
 
     try:
-        result = prepare_multimodal_messages(_msgs(), [att], binding="moonshot", model="kimi-k2.6")
+        result = prepare_multimodal_messages(_msgs(), [att], binding="anthropic", model="claude")
     finally:
         attachment_store.reset_attachment_store()
 
     assert result.url_images_dropped == 0
-    inlined = _img_part_url(result.messages[0])
+    image_part = next(p for p in result.messages[0]["content"] if p.get("type") == "image")
     expected_b64 = base64.b64encode(raw_bytes).decode("ascii")
-    assert inlined == f"data:image/png;base64,{expected_b64}"
+    assert image_part["source"] == {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": expected_b64,
+    }
 
 
 def test_anthropic_url_only_attachment_is_dropped_not_sent_empty(caplog) -> None:
@@ -159,19 +160,16 @@ def _img_messages() -> list[dict]:
 def test_should_degrade_only_for_non_vision_model_with_images() -> None:
     msgs = _img_messages()
     # Not in the known-vision allowlist → degrade to text on failure.
-    assert should_degrade_to_text("moonshot", "moonshot-v1-8k", msgs) is True
+    assert should_degrade_to_text("custom", "moonshot-v1-8k", msgs) is True
     # Known vision-capable model → keep images, surface the real error.
-    assert should_degrade_to_text("openai", "gpt-4o", msgs) is False
+    assert should_degrade_to_text("custom", "gpt-4o", msgs) is False
     # Qwen3.8-Max is multimodal even though its model ID has no ``-vl`` suffix.
-    assert should_degrade_to_text("dashscope", "qwen3.8-max", msgs) is False
-    # An allowlisted provider (VolcEngine) is trusted even for a model we have
-    # no per-model entry for.
-    assert should_degrade_to_text("volcengine", "doubao-1.5-vision-pro", msgs) is False
+    assert should_degrade_to_text("custom", "qwen3.8-max", msgs) is False
 
 
 def test_should_degrade_is_false_without_images() -> None:
     text_only = [{"role": "user", "content": "hi"}]
-    assert should_degrade_to_text("moonshot", "moonshot-v1-8k", text_only) is False
+    assert should_degrade_to_text("custom", "moonshot-v1-8k", text_only) is False
 
 
 def test_strip_image_parts_inplace_mutates_and_reports() -> None:

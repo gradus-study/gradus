@@ -8533,6 +8533,7 @@ export interface components {
     readonly ProviderProbePayload: {
       /**
        * Api Format
+       * @description Interface format for the custom model endpoint. Select 'openai_responses' explicitly to use the Responses API; 'auto' uses Chat Completions (native web search may use Responses).
        * @default auto
        */
       readonly api_format: string;
@@ -8550,7 +8551,7 @@ export interface components {
       readonly base_url: string;
       /**
        * Binding
-       * @default openai
+       * @default custom
        */
       readonly binding: string;
       /** Connection Id */

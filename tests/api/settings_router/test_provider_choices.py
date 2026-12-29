@@ -23,46 +23,15 @@ def providers(request, read_once) -> dict[str, dict[str, dict]]:
     return read_once
 
 
-@pytest.mark.parametrize(
-    ("provider", "label", "base_url"),
-    [
-        ("atlascloud", "Atlas Cloud", "https://api.atlascloud.ai/v1"),
-        ("unifically", "Unifically", "https://api.unifically.com/v1"),
-        ("cheaperinference", "Cheaper Inference", "https://api.cheaperinference.com/v1"),
-        ("api_route", "API Route", "https://global.api-route.com/v1"),
-        ("requesty", "Requesty", "https://router.requesty.ai/v1"),
-        ("futureinfra", "FutureInfra", "https://futureinfra.ai/v1/ai"),
-        ("y_api", "Y-API", "https://api.y-api.bestvirtualgoods.com/v1"),
-        ("onomeo", "onomeo", "https://onomeo.com/v1"),
-        ("runcrate", "Runcrate", "https://api.runcrate.ai/v1"),
-        ("llmtr", "LLMTR", "https://llmtr.com/v1"),
-        ("novita", "Novita AI", "https://api.novita.ai/openai"),
-        ("edenai", "Eden AI", "https://api.edenai.run/v3"),
-        ("opper", "Opper", "https://api.opper.ai/v3/compat"),
-        ("cloudgpu", "CloudGPU", "https://cloudgpu.app/v1"),
-    ],
-)
-def test_language_model_provider_fills_in_its_address(providers, provider, label, base_url):
-    choice = providers["llm"][provider]
-
-    assert (choice["label"], choice["base_url"]) == (label, base_url)
-
-
-@pytest.mark.parametrize(
-    ("provider", "base_url"),
-    [
-        ("openrouter", "https://openrouter.ai/api/v1/embeddings"),
-        ("ollama", "http://localhost:11434/api/embed"),
-        ("openai", "https://api.openai.com/v1/embeddings"),
-    ],
-)
-def test_embedding_provider_fills_in_the_complete_request_address(providers, provider, base_url):
-    assert providers["embedding"][provider]["base_url"] == base_url
-
-
-def test_retired_embedding_provider_cannot_be_picked(providers):
-    assert "openai" in providers["embedding"]
-    assert "custom_openai_sdk" not in providers["embedding"]
+def test_only_custom_is_offered_for_language_and_embedding_models(providers):
+    assert set(providers["llm"]) == {"custom"}
+    assert set(providers["embedding"]) == {"custom"}
+    assert providers["llm"]["custom"]["api_formats"] == [
+        "auto",
+        "openai_chat",
+        "openai_responses",
+        "anthropic",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -82,7 +51,7 @@ def test_dashscope_voice_is_left_for_the_administrator_to_pick(providers):
 
 @pytest.mark.parametrize(
     ("provider", "selectable"),
-    [("custom", True), ("openai", True), ("azure_openai", False), ("custom_anthropic", False)],
+    [("custom", True)],
 )
 def test_only_some_providers_offer_a_choice_of_protocol(providers, provider, selectable):
     assert providers["llm"][provider]["supports_wire_api_selection"] is selectable

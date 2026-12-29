@@ -60,7 +60,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
                         {
                             "id": "p1",
                             "name": "Site",
-                            "binding": "openai",
+                            "binding": "custom",
                             "base_url": "http://models.internal/v1",
                             "api_key": "site-model-key",
                             "models": models,
@@ -103,7 +103,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
         system,
         "get_llm_config",
         lambda: SimpleNamespace(
-            model="one", base_url="http://models.internal/v1", api_key="k", binding="openai"
+            model="one", base_url="http://models.internal/v1", api_key="k", binding="custom"
         ),
     )
 

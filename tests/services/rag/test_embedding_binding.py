@@ -26,7 +26,7 @@ class StoredCatalog:
                             {
                                 "id": "p",
                                 "name": "Provider",
-                                "binding": "openai",
+                                "binding": "custom",
                                 "api_key": "original-key",
                                 "base_url": "https://example.test/v1/embeddings",
                                 "models": [

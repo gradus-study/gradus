@@ -391,9 +391,9 @@ def _isolate_llm_config(request, monkeypatch):
     def _resolve(*_args, **_kwargs) -> ResolvedLLMConfig:
         return ResolvedLLMConfig(
             model="gpt-4o-mini",
-            provider_name="openai",
+            provider_name="custom",
             provider_mode="direct",
-            binding="openai",
+            binding="custom",
             api_key="sk-test",
             base_url="https://api.openai.com/v1",
             effective_url="https://api.openai.com/v1",

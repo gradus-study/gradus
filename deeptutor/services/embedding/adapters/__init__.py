@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Embedding adapter implementations and backend registry."""
 
 from .base import (
@@ -6,22 +7,10 @@ from .base import (
     EmbeddingRequest,
     EmbeddingResponse,
 )
-from .cohere import CohereEmbeddingAdapter
-from .dashscope_native import DashScopeMultiModalEmbeddingAdapter
-from .gemini import GeminiEmbeddingAdapter
-from .jina import JinaEmbeddingAdapter
-from .ollama import OllamaEmbeddingAdapter
 from .openai_compatible import OpenAICompatibleEmbeddingAdapter
-from .openai_sdk import OpenAISDKEmbeddingAdapter
 
 ADAPTER_BACKENDS: dict[str, type[BaseEmbeddingAdapter]] = {
     "openai_compat": OpenAICompatibleEmbeddingAdapter,
-    "openai_sdk": OpenAISDKEmbeddingAdapter,
-    "cohere": CohereEmbeddingAdapter,
-    "jina": JinaEmbeddingAdapter,
-    "ollama": OllamaEmbeddingAdapter,
-    "dashscope_native": DashScopeMultiModalEmbeddingAdapter,
-    "gemini": GeminiEmbeddingAdapter,
 }
 
 __all__ = [
@@ -31,10 +20,4 @@ __all__ = [
     "EmbeddingRequest",
     "EmbeddingResponse",
     "OpenAICompatibleEmbeddingAdapter",
-    "OpenAISDKEmbeddingAdapter",
-    "DashScopeMultiModalEmbeddingAdapter",
-    "GeminiEmbeddingAdapter",
-    "JinaEmbeddingAdapter",
-    "CohereEmbeddingAdapter",
-    "OllamaEmbeddingAdapter",
 ]

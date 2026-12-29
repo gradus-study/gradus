@@ -177,7 +177,7 @@ class TestLlmProbeUsesAgentsYaml:
                         {
                             "id": "llm-p",
                             "name": "Synthetic LLM",
-                            "binding": "openai",
+                            "binding": "custom",
                             "base_url": f"http://127.0.0.1:{server.server_port}/v1",
                             "api_key": "synthetic-llm-key",
                             "api_format": "chat_completions",
@@ -211,7 +211,7 @@ class TestLlmProbeUsesAgentsYaml:
         [request] = requests
         body = json.loads(request.content)
         assert request.url.path.endswith("/chat/completions")
-        assert body.get("max_tokens", body.get("max_completion_tokens")) == 768
+        assert body["max_completion_tokens"] == 768
         assert body["messages"][0]["content"] == "This is a connection test. Respond briefly."
         assert any(
             "Basic LLM completion succeeded" in str(event.get("message", ""))
@@ -245,7 +245,7 @@ class TestLlmProbeUsesAgentsYaml:
         catalog, requests = llm_probe_http
         profile = catalog["services"]["llm"]["profiles"][0]
         profile["api_version"] = "2026-05-01"
-        profile["api_format"] = "responses"
+        profile["api_format"] = "openai_responses"
         profile["models"][0]["reasoning_effort"] = "high"
         runner = ConfigTestRunner()
         run = TestRun(id="test-llm-probe-runtime-fields", service="llm")
@@ -253,8 +253,7 @@ class TestLlmProbeUsesAgentsYaml:
 
         [request] = requests
         body = json.loads(request.content)
-        # An API version selects the Azure-style path.
-        assert request.url.path == "/v1/openai/v1/responses"
+        assert request.url.path == "/v1/responses"
         assert body["reasoning"] == {"effort": "high"}
         assert body["max_output_tokens"] == 768
         assert any("Basic LLM completion succeeded" in event["message"] for event in run.events)

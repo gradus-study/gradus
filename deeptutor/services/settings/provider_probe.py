@@ -11,7 +11,6 @@ import aiohttp
 import requests
 
 from deeptutor.services.llm.cloud_provider import _auth_binding, _get_aiohttp_connector
-from deeptutor.services.llm.minimax_models import prioritize_model_names
 from deeptutor.services.llm.utils import build_auth_headers, collect_model_names
 
 
@@ -81,26 +80,11 @@ def detect_capabilities(items: list) -> list[dict]:
     return [{"category": category, "evidence": "metadata"} for category in sorted(detected)]
 
 
-def discovery_request(binding: str, base_url: str, api_version: str = "") -> tuple[str, dict]:
-    """Use vendor metadata on the configured host only; never infer another region."""
+def discovery_request(base_url: str) -> tuple[str, dict]:
+    """Discover model metadata from the configured custom endpoint."""
     parsed = urlsplit(base_url)
-    path = parsed.path.rstrip("/")
-    params: dict[str, str | int] = (
-        {"api-version": api_version} if api_version and binding in {"azure", "azure_openai"} else {}
-    )
-    if binding == "ollama":
-        path = path.removesuffix("/v1") + "/api/tags"
-    elif binding == "dashscope" and (parsed.hostname or "").endswith(".aliyuncs.com"):
-        # The official native catalog includes capability metadata and pagination.
-        path = path.replace("/compatible-mode/v1", "/api/v1")
-        if "/services/" in path:
-            path = path.split("/services/", 1)[0]
-        path += "/models"
-        params = {"page_no": 1, "page_size": 100}
-    else:
-        path += "/models"
-        if binding == "openrouter":
-            params["output_modalities"] = "all"
+    path = parsed.path.rstrip("/") + "/models"
+    params: dict[str, str | int] = {}
     return urlunsplit(parsed._replace(path=path, query="", fragment="")), params
 
 
@@ -230,7 +214,7 @@ async def probe_provider(
     headers = build_auth_headers(api_key, _auth_binding(binding, api_format))
     headers.pop("Content-Type", None)
     headers.update(extra_headers or {})
-    url, params = discovery_request(binding, base_url, api_version)
+    url, params = discovery_request(base_url)
     try:
         async with (
             asyncio.timeout(30),
@@ -334,7 +318,7 @@ async def probe_provider(
                     models[name] = entry
             result = {
                 "status": "connected",
-                "models": [models[name] for name in prioritize_model_names(list(models), binding)],
+                "models": list(models.values()),
             }
             capabilities = detect_capabilities(all_items)
             if capabilities:

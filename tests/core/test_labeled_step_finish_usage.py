@@ -112,7 +112,7 @@ async def _run_step(client: _Client, usage: UsageTracker) -> Any:
         source="test",
         stage="responding",
         iter_meta={"label": "Reasoning"},
-        binding="openai",
+        binding="custom",
         usage=usage,
     )
 

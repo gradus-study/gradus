@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the optional ``LoopHost.on_intermediate`` hook.
 
 The hook fires after the loop appends an intermediate-label assistant
@@ -162,7 +163,7 @@ async def test_loop_without_on_intermediate_hook_preserves_legacy_behavior() -> 
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",
@@ -209,7 +210,7 @@ async def test_loop_calls_on_intermediate_and_injects_feedback() -> None:
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",
@@ -272,7 +273,7 @@ async def test_loop_validate_terminal_can_repair_premature_finish() -> None:
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",
@@ -339,7 +340,7 @@ async def test_intermediate_label_in_final_set_streams_body_and_continues() -> N
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",
@@ -411,7 +412,7 @@ async def test_before_iteration_hook_runs_each_iteration() -> None:
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",
@@ -459,7 +460,7 @@ async def test_loop_on_intermediate_returning_none_injects_nothing() -> None:
             client=client,
             model="x",
             completion_kwargs={},
-            binding="openai",
+            binding="custom",
             tool_schemas=None,
             stream=bus,
             source="test",

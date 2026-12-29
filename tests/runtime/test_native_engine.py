@@ -286,7 +286,7 @@ async def test_native_history_uses_selected_branch_and_advances_summary_only_for
     result = await module.ContextBuilder(store).build(
         session_id="fixture",
         llm_config=LLMConfig(
-            binding="openai",
+            binding="custom",
             model="fixture",
             api_key="fixture",
             base_url=native.endpoint.removesuffix("/chat/completions"),
@@ -324,16 +324,12 @@ def test_unsupported_providers_are_routed_before_native_effects(monkeypatch):
     )
 
     config = LLMConfig(
-        binding="openai", model="gpt-4o-mini", api_key="fixture", base_url="http://fixture/v1"
+        binding="custom", model="gpt-4o-mini", api_key="fixture", base_url="http://fixture/v1"
     )
     assert compatibility_reason(config) == ""
     assert compatibility_reason(replace(config, wire_api="responses")) == "Responses API"
     assert compatibility_reason(replace(config, api_key=["a", "b"])) == "API key pool"
     assert compatibility_reason(replace(config, provider_mode="oauth"))
-    assert (
-        compatibility_reason(replace(config, api_version="2025-01-01"))
-        == "Azure deployment authentication"
-    )
     monkeypatch.setenv("HTTPS_PROXY", "http://fixture-proxy")
     assert compatibility_reason(config) == "custom proxy or certificate configuration"
     monkeypatch.delenv("HTTPS_PROXY")
