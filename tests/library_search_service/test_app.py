@@ -42,7 +42,7 @@ async def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
                 while True:
                     response = await value.post(
                         "/internal/lib/status",
-                        json={"schema_version": "lib.status.v1", "library_ids": []},
+                        json={"schema_version": "lib.status.v2", "library_ids": []},
                         headers={"Authorization": "Bearer synthetic-service-token"},
                     )
                     if response.json()["service_state"] == "ready":
@@ -58,7 +58,7 @@ async def test_health_is_public_and_status_requires_bearer(client: httpx.AsyncCl
     for headers in ({}, {"Authorization": "Bearer wrong-token"}):
         response = await client.post(
             "/internal/lib/status",
-            json={"schema_version": "lib.status.v1", "library_ids": []},
+            json={"schema_version": "lib.status.v2", "library_ids": []},
             headers=headers,
         )
         assert response.status_code == 401
@@ -68,14 +68,14 @@ async def test_health_is_public_and_status_requires_bearer(client: httpx.AsyncCl
 async def test_status_with_token_returns_valid_contract(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/internal/lib/status",
-        json={"schema_version": "lib.status.v1", "library_ids": []},
+        json={"schema_version": "lib.status.v2", "library_ids": []},
         headers={"Authorization": "Bearer synthetic-service-token"},
     )
     assert response.status_code == 200
     payload = StatusResponse.model_validate(response.json())
     assert payload.service_state == "ready"
     assert payload.libraries == []
-    assert payload.contract_versions["status"] == "lib.status.v1"
+    assert payload.contract_versions["status"] == "lib.status.v2"
 
 
 async def test_status_reports_loading_until_startup_preload_finishes(
@@ -105,7 +105,7 @@ async def test_status_reports_loading_until_startup_preload_finishes(
             headers = {"Authorization": "Bearer synthetic-service-token"}
             loading = await value.post(
                 "/internal/lib/status",
-                json={"schema_version": "lib.status.v1", "library_ids": []},
+                json={"schema_version": "lib.status.v2", "library_ids": []},
                 headers=headers,
             )
             assert StatusResponse.model_validate(loading.json()).service_state == "loading"
@@ -113,7 +113,7 @@ async def test_status_reports_loading_until_startup_preload_finishes(
             assert await asyncio.to_thread(finished.wait, 1)
             ready = await value.post(
                 "/internal/lib/status",
-                json={"schema_version": "lib.status.v1", "library_ids": []},
+                json={"schema_version": "lib.status.v2", "library_ids": []},
                 headers=headers,
             )
             assert StatusResponse.model_validate(ready.json()).service_state == "ready"

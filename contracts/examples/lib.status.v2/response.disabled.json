@@ -1,6 +1,7 @@
 {
   "contract_versions": {
     "add_document": "lib.add_document.v1",
+    "delete_library": "lib.delete_library.v1",
     "error": "lib.error.v1",
     "move_document": "lib.move_document.v1",
     "read": "lib.read.v1",
@@ -8,7 +9,7 @@
     "remove_document": "lib.remove_document.v1",
     "rerank": "lib.rerank.v1",
     "search": "lib.search.v2",
-    "status": "lib.status.v1"
+    "status": "lib.status.v2"
   },
   "libraries": [
     {
@@ -20,13 +21,13 @@
       "last_updated_at": null,
       "library_id": "library-synthetic",
       "operation_id": null,
-      "reason_code": "service_loading",
+      "reason_code": "none",
       "vector_documents_backfilling": 0,
-      "vector_documents_complete": 1,
-      "vector_documents_disabled": 0,
-      "vector_state": "loading"
+      "vector_documents_complete": 0,
+      "vector_documents_disabled": 1,
+      "vector_state": "disabled"
     }
   ],
-  "schema_version": "lib.status.v1",
-  "service_state": "loading"
+  "schema_version": "lib.status.v2",
+  "service_state": "ready"
 }

@@ -88,8 +88,22 @@
 ```bash
 compose pull app tm-service   # 若 LIBRARY_SEARCH_IMAGE 没变，不必拉取或重启 library-search
 compose stop app              # 避免旧的后端调用新的讲解
-compose up -d
 ```
+
+启动新后端和讲解服务前，先核对两项：
+
+- **迁移设置文件：** 用新后端镜像先预演，再正式迁移；不迁移，后端会以 “Unmigrated settings file” 拒绝启动。命令使用本节同一套 `compose` 配置和数据挂载，脚本会备份改动的设置文件。
+
+  ```bash
+  compose run --rm --no-deps -u 1000:1000 --entrypoint python app \
+    -m scripts.migrate.settings_catalog_and_tools --data-root /app/data --dry-run
+  compose run --rm --no-deps -u 1000:1000 --entrypoint python app \
+    -m scripts.migrate.settings_catalog_and_tools --data-root /app/data --apply
+  ```
+
+- **清理讲解服务的旧设置项：** Compose 把宿主机 `TM_CONFIG_DIR/valves.json` 挂到 `TM_VALVES_PATH=/app/config/valves.json`；不使用此挂载时，以实际 `TM_VALVES_PATH` 为准，代码默认是 `tutor/service/tm_service/valves.json`。先备份该文件，再将顶层键逐项对照新版本 [`Pipe.Valves`](../tutor/plugin/teaching_pipe.py) 的 `model_fields`，只删除模型中已不存在的键，例如 `enable_aux_models`、`planner_timeout_seconds`，不要删除仍有效的配置。模型禁止额外字段，遗留键会导致 “Extra inputs are not permitted”，服务无法启动。
+
+上述核对和需要的数据迁移完成后，运行 `compose up -d`。
 
 仅升级后端代码（不涉及数据迁移、也不需要为此停机备份），且 `LIBRARY_SEARCH_IMAGE` 和 `library-search` 的配置没有变化时，`compose up -d` 不会重建 `library-search` 容器，索引保持常驻热态、不会重新载入。
 
@@ -102,6 +116,8 @@ compose up -d
 已经迁完的库（`metadata.json` 里已有标签和资料登记）不再导入，可以放心重跑；迁完后新加的资料不会被改编号。早先原地导入、库文件还留在后端目录里的库，第一遍会把它原样搬进 `LIBRARY_SEARCH_DATA_DIR`，不重新编号；目录表里记的路径在容器里找不到时，这个库报错，按报错把那个路径挂到同一位置再跑。只用 `meta.json` 写明已发布的版本；没有发布记录的版本可能是中断的构建，不用。一个库或一个账号的目录读不了、导入失败，都只记这个库失败，不影响别的库，最后一行是汇总，有失败时退出码是 1。
 
 导入在暂存文件上做完才改成服务载入的文件名，中途被杀或断电，服务不会载入迁了一半的库；重跑时这个库的结果里 `interrupted_copy` 是 `true`，留下的暂存文件被丢掉，从版本重新复制、重新编号，中断前的那次不算导入过。后端的库文件只读：旁边有没合并的 `-wal` 或 `-journal` 时，一起复制后在副本里合并。
+
+同一文档中，定位类型、页索引、章节和正文完全相同的段落会合并，保留内部行号最小的一条；只在暂存副本上删除其余行及对应索引。每个库的 `duplicates_removed` 只报告合并掉的条数，预演的 `passages` 和正式导入一样按合并后统计。旧脚本若已留下重复段落重新带回旧编号的服务库，重跑会明确拒绝，不自动修补，以免误改后来上传的资料；按提示从迁移前备份恢复整个检索服务数据目录，再重新运行迁移。
 
 **迁移全程后端必须停着。** 复制前后都会比对库文件和旁边的日志，复制或预演读的过程中库文件变了、多出或少了 `-wal`/`-journal`，这个库就报“stop the backend and run the migration again”，不导入。这只能抓到复制那一刻的写入，所以停机不能省。预演结果里 `source_logs` 不为空，说明后端上次没正常退出或者还在写，先确认 `app` 已经停了。预演遇到这类库，会先把它复制到临时目录（`TMPDIR`）再读，临时目录要放得下最大的一个库。
 
@@ -168,7 +184,7 @@ BACKUP=<备份目录>
            labels.append(label)
    request = urllib.request.Request(
        "http://library-search:8000/internal/lib/status",
-       data=json.dumps({"schema_version": "lib.status.v1", "library_ids": labels}).encode(),
+       data=json.dumps({"schema_version": "lib.status.v2", "library_ids": labels}).encode(),
        headers={"Authorization": "Bearer " + os.environ["LIBRARY_SEARCH_TOKEN"],
                 "Content-Type": "application/json"},
    )

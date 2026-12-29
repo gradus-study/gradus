@@ -22,6 +22,7 @@ from deeptutor.capabilities.academic.history import (
     ReadEarlierTurnTool,
     ReadPointLearningRecordTool,
 )
+from deeptutor.capabilities.academic.practice_material import FindPracticeMaterialTool
 from deeptutor.capabilities.academic.reading import AcademicToolRegistry
 from deeptutor.capabilities.academic.sent_files import ReadSentFileTool, SentFiles
 from deeptutor.capabilities.academic.stored_turn import condense
@@ -208,6 +209,7 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
             CreateCourseTool(),
             AcademicEditFileTool(),
             ExportDocumentTool(self._files),
+            FindPracticeMaterialTool(),
             ListCoursesTool(),
             ReadEarlierTurnTool(),
             ReadPointLearningRecordTool(),
@@ -315,7 +317,9 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         self, tool_name: str, args: dict[str, Any], context: UnifiedContext
     ) -> dict[str, Any]:
         kwargs = super()._augment_tool_kwargs(tool_name, args, context)
-        if tool_name == "academic_status":
+        if tool_name == "find_practice_material":
+            kwargs["_turn_id"] = context.runtime.turn_id
+        if tool_name in {"academic_status", "find_practice_material"}:
             kwargs["_session_id"] = context.session_id
             kwargs["_course_path_id"] = str(context.metadata.get("mastery_path_id") or "")
         if tool_name in CONFIRMED_TOOLS:

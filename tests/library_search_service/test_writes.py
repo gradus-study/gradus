@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import sys
 
 import httpx
@@ -157,6 +158,13 @@ async def search(client, label="shared"):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def delete_library(client, label):
+    return await client.post(
+        "/internal/lib/libraries/delete",
+        json={"schema_version": "lib.delete_library.v1", "library_id": label},
+    )
 
 
 def vector_rows(root: Path, label="shared"):
@@ -445,7 +453,7 @@ async def test_corrupt_quantizer_does_not_reject_fulltext_write(writes, tmp_path
     assert "Vector backfill failed for library shared: ValueError" in caplog.text
     response = await client.post(
         "/internal/lib/status",
-        json={"schema_version": "lib.status.v1", "library_ids": ["shared"]},
+        json={"schema_version": "lib.status.v2", "library_ids": ["shared"]},
     )
     library = response.json()["libraries"][0]
     assert library["document_count"] == 1
@@ -695,6 +703,33 @@ async def test_remove_imported_document_deletes_visual_rows_under_legacy_key(wri
         store.close()
 
 
+async def test_delete_library_route_removes_store_and_returns_missing_on_search(writes, tmp_path):
+    client, _ = writes
+    await add(client, "route-delete-document", label="route-delete", enabled=False)
+    deleted = await delete_library(client, "route-delete")
+    assert deleted.status_code == 200
+    assert deleted.json() == {
+        "schema_version": "lib.delete_library.v1",
+        "removed": True,
+        "passage_count": 1,
+    }
+    assert not (tmp_path / "route-delete.sqlite3").exists()
+    missing = await client.post(
+        "/internal/lib/search",
+        json={
+            "schema_version": "lib.search.v2",
+            "library_ids": ["route-delete"],
+            "limit": 10,
+            "plan": {
+                "question": "query",
+                "keyword_queries": [{"query": "passage", "lane": "synthetic"}],
+            },
+        },
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "library_not_found"
+
+
 async def test_fresh_service_library_has_chunks_and_visual_indexes(tmp_path):
     store = LibraryRegistry(tmp_path).open("indexed")
     try:
@@ -737,7 +772,7 @@ async def test_add_without_search_view_is_rejected_and_stores_nothing(writes):
     assert response.json()["error"]["code"] == "bad_request"
     status = await client.post(
         "/internal/lib/status",
-        json={"schema_version": "lib.status.v1", "library_ids": ["shared"]},
+        json={"schema_version": "lib.status.v2", "library_ids": ["shared"]},
     )
     assert status.status_code == 200, status.text
     assert status.json()["libraries"][0]["document_count"] == 0
@@ -797,7 +832,7 @@ async def process_client(configuration):
                     try:
                         response = await client.post(
                             "/internal/lib/status",
-                            json={"schema_version": "lib.status.v1", "library_ids": []},
+                            json={"schema_version": "lib.status.v2", "library_ids": []},
                         )
                         if (
                             response.status_code == 200
@@ -828,7 +863,7 @@ async def test_process_exit_during_backfill_resumes_consistent_text_and_vectors(
             while True:
                 response = await client.post(
                     "/internal/lib/status",
-                    json={"schema_version": "lib.status.v1", "library_ids": []},
+                    json={"schema_version": "lib.status.v2", "library_ids": []},
                 )
                 library = response.json()["libraries"][0]
                 if library["vector_documents_complete"] == 1:
@@ -839,3 +874,150 @@ async def test_process_exit_during_backfill_resumes_consistent_text_and_vectors(
         assert result["results"][0]["passage"]["text"] == "passage durable"
         assert [row[0] for row in vector_rows(tmp_path)] == ["durable"]
         assert models.batches == [["passage durable"], ["passage durable"]]
+
+
+async def test_process_delete_library_removes_vectors_and_preserves_other_library(
+    provider, tmp_path
+):
+    _models, configuration = provider
+    target_path = tmp_path / "registered-target" / "library.sqlite3"
+    target_path.parent.mkdir()
+    catalog_path = tmp_path / "service-row-ids.sqlite3"
+    catalog = sqlite3.connect(catalog_path)
+    try:
+        catalog.execute(
+            "CREATE TABLE library_locations (label TEXT PRIMARY KEY, path TEXT NOT NULL)"
+        )
+        catalog.execute("INSERT INTO library_locations VALUES (?, ?)", ("target", str(target_path)))
+        catalog.commit()
+    finally:
+        catalog.close()
+    async with process_client(configuration) as (client, _):
+        await add(client, "target-document", label="target")
+        await add(client, "other-document", label="other")
+        async with asyncio.timeout(5):
+            while True:
+                status = await client.post(
+                    "/internal/lib/status",
+                    json={"schema_version": "lib.status.v2", "library_ids": ["target", "other"]},
+                )
+                states = {row["library_id"]: row for row in status.json()["libraries"]}
+                if (
+                    states["target"]["vector_documents_complete"] == 1
+                    and states["other"]["vector_documents_complete"] == 1
+                ):
+                    break
+        before = await search(client, "other")
+        assert before["results"][0]["passage"]["chunk_id"] == "other-document"
+        assert (
+            await client.post(
+                "/internal/lib/status",
+                json={"schema_version": "lib.status.v2", "library_ids": ["target"]},
+            )
+        ).json()["libraries"][0]["vector_documents_complete"] == 1
+
+        deleted = await delete_library(client, "target")
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json() == {
+            "schema_version": "lib.delete_library.v1",
+            "removed": True,
+            "passage_count": 1,
+        }
+        missing = await client.post(
+            "/internal/lib/search",
+            json={
+                "schema_version": "lib.search.v2",
+                "library_ids": ["target"],
+                "limit": 10,
+                "plan": {
+                    "question": "query",
+                    "keyword_queries": [{"query": "passage", "lane": "synthetic"}],
+                },
+            },
+        )
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "library_not_found"
+        assert not target_path.exists()
+        assert (await search(client, "other")) == before
+        repeated = await delete_library(client, "target")
+        assert repeated.status_code == 200
+        assert repeated.json()["removed"] is False
+        assert repeated.json()["passage_count"] == 0
+        connection = sqlite3.connect(catalog_path)
+        try:
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='library_locations'"
+            ).fetchone():
+                assert (
+                    connection.execute(
+                        "SELECT 1 FROM library_locations WHERE label='target'"
+                    ).fetchone()
+                    is None
+                )
+        finally:
+            connection.close()
+
+
+async def test_process_backfill_skips_library_deleted_during_embedding(provider):
+    models, configuration = provider
+    library_path = Path(configuration["LIBRARY_SEARCH_DATA_DIR"]) / "deleting.sqlite3"
+    models.release.clear()
+    try:
+        async with process_client(configuration) as (client, _):
+            await add(client, "deleted-during-backfill", label="deleting")
+            await asyncio.wait_for(models.entered.get(), 5)
+            deleted = await delete_library(client, "deleting")
+            assert deleted.status_code == 200
+            assert deleted.json()["removed"] is True
+            models.release.set()
+            response = await client.post(
+                "/internal/lib/search",
+                json={
+                    "schema_version": "lib.search.v2",
+                    "library_ids": ["deleting"],
+                    "limit": 10,
+                    "plan": {
+                        "question": "query",
+                        "keyword_queries": [{"query": "passage", "lane": "synthetic"}],
+                    },
+                },
+            )
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "library_not_found"
+    finally:
+        models.release.set()
+    assert not library_path.exists()
+
+
+async def test_process_delete_empty_library_and_persists_across_restart(provider, tmp_path):
+    _models, configuration = provider
+    async with process_client(configuration) as (client, _):
+        await add(client, "empty-after-remove", label="empty")
+        removed = await client.post(
+            "/internal/lib/remove_document",
+            json={
+                "schema_version": "lib.remove_document.v1",
+                "library_id": "empty",
+                "document_key": None,
+            },
+        )
+        assert removed.status_code == 200
+        deleted = await delete_library(client, "empty")
+        assert deleted.status_code == 200
+        assert deleted.json()["removed"] is True
+        assert deleted.json()["passage_count"] == 0
+    async with process_client(configuration) as (client, _):
+        absent = await client.post(
+            "/internal/lib/search",
+            json={
+                "schema_version": "lib.search.v2",
+                "library_ids": ["empty"],
+                "limit": 10,
+                "plan": {
+                    "question": "query",
+                    "keyword_queries": [{"query": "passage", "lane": "synthetic"}],
+                },
+            },
+        )
+        assert absent.status_code == 404
+        assert absent.json()["error"]["code"] == "library_not_found"

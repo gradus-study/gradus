@@ -51,6 +51,7 @@ EXPECTED_TOOLS = {
     "create_course",
     "edit_file",
     "export_document",
+    "find_practice_material",
     "list_courses",
     "read_earlier_turn",
     "read_point_learning_record",

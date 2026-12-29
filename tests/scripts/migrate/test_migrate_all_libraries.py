@@ -22,6 +22,7 @@ import pytest
 from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.services.rag import source_pages
 from deeptutor.services.rag.hybrid import index as dense
+from deeptutor.services.rag.hybrid.numpy_dense import encode_sq8, train_sq8
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import migrate_all_libraries as migration
 from tests._support.library_search_service import ModelServer, SearchService
@@ -75,7 +76,7 @@ class Embedder:
         return values
 
 
-def _legacy_library(data_dir: Path, name: str, offset: int) -> Path:
+def _legacy_library(data_dir: Path, name: str, offset: int, *, identical: bool = False) -> Path:
     relative, documents, dense_export = LIBRARIES[name]
     directory = data_dir / relative
     version = directory / "version-1"
@@ -100,6 +101,7 @@ def _legacy_library(data_dir: Path, name: str, offset: int) -> Path:
                     "content": f"{text} vector {offset + number * 10 + page}",
                 }
                 for page, text in enumerate(texts)
+                for _ in range((3 if number == 0 else 2) if identical else 1)
             ],
         )
         signatures[path] = {
@@ -128,7 +130,34 @@ def _legacy_library(data_dir: Path, name: str, offset: int) -> Path:
     storage.LocatorSchema.write_metadata(version)
     storage.write_parse_signatures(version, signatures)
     source_pages.persist_page_catalog(pages, version)
-    if dense_export:
+    if dense_export and identical:
+        # These fixtures need a format-2 snapshot, not the asynchronous build lifecycle.
+        with sqlite3.connect(storage.database_path(version)) as snapshot:
+            rows = snapshot.execute("SELECT id, content FROM chunks ORDER BY id").fetchall()
+            fingerprint = dense.fingerprint(snapshot)
+        vectors = np.zeros((len(rows), 1024), dtype=np.float32)
+        for index, (_, text) in enumerate(rows):
+            vectors[index, int(text.rsplit(" ", 1)[1])] = 1
+        centroid, parameters = train_sq8(vectors)
+        manifest = {
+            "format": 2,
+            "quantizer": "QT_8bit",
+            "by_residual": True,
+            "dimensions": 1024,
+            "model": "synthetic",
+            "count": len(rows),
+            "fingerprint": fingerprint,
+        }
+        for key, array in {
+            "codes": encode_sq8(vectors, centroid, parameters),
+            "ids": np.array([row[0] for row in rows], dtype=np.int64),
+            "parameters": parameters,
+            "centroid": centroid,
+        }.items():
+            manifest[key] = f"{key}.npy"
+            np.save(version / manifest[key], array, allow_pickle=False)
+        (version / "bge_m3.numpy.manifest.json").write_text(json.dumps(manifest))
+    elif dense_export:
         asyncio.run(
             dense.build_index(
                 version,
@@ -316,7 +345,7 @@ def test_public_and_account_libraries_are_served_after_both_passes(
         status = _post(
             service,
             "/internal/lib/status",
-            {"schema_version": "lib.status.v1", "library_ids": list(labels.values())},
+            {"schema_version": "lib.status.v2", "library_ids": list(labels.values())},
         )
         states = {row["library_id"]: row["vector_state"] for row in status["libraries"]}
         assert states == {
@@ -408,6 +437,132 @@ def test_repeating_both_passes_changes_no_file(
     assert _tree(data_dir) == before[0]
     code, lines, log = _service_pass(service_python, data_dir, stores, "--refresh-search-terms")
     assert lines[-1]["summary"]["unchanged"] == 3
+
+
+@pytest.mark.parametrize("dense_export", [True, False])
+def test_identical_passages_merge_before_both_passes_and_stay_merged(
+    tmp_path: Path, service_python: str, capsys, dense_export: bool
+) -> None:
+    data = tmp_path / "backend"
+    directory = _legacy_library(data, "drafts", 0, identical=True)
+    if not dense_export:
+        (directory / "version-1/bge_m3.numpy.manifest.json").unlink()
+    stores = tmp_path / "stores"
+    before = _tree(data)
+    code, preview, log = _service_pass(service_python, data, stores, "--dry-run")
+    assert code == 0, log
+    assert _tree(data) == before
+    assert not stores.exists()
+
+    code, actual, log = _service_pass(service_python, data, stores, "--refresh-search-terms")
+    assert code == 0, log
+    before_repeat = _tree(stores)
+    code, repeated, repeat_log = _service_pass(service_python, data, stores)
+    assert code == 0, repeat_log
+    assert repeated[0]["steps"]["vectors"]["duplicates_removed"] == 0
+    assert repeated[0]["steps"]["vectors"]["written"] == 0
+    assert _tree(stores) == before_repeat
+    code, _, backend_log = _backend_pass(data, stores, capsys)
+    assert code == 0, backend_log
+    planned, imported = preview[0]["steps"]["vectors"], actual[0]["steps"]["vectors"]
+    assert planned["passages"] == imported["passages"] == 2
+    assert planned["duplicates_removed"] == imported["duplicates_removed"] == 3
+    assert planned["matched"] == imported["written"] == (2 if dense_export else 0)
+    label = actual[0]["library"]
+    reopened = subprocess.run(
+        [
+            service_python,
+            "-c",
+            "import sys; from pathlib import Path; "
+            "from library_search_service.storage.library import LibraryRegistry; "
+            "r=LibraryRegistry(Path(sys.argv[1])); "
+            "[r.open(sys.argv[2], create=False).close() for _ in range(3)]",
+            str(stores),
+            label,
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert reopened.returncode == 0, reopened.stderr
+    with sqlite3.connect(stores / "service-row-ids.sqlite3") as connection:
+        mapped = {
+            row[0]
+            for row in connection.execute(
+                "SELECT new_id FROM library_id_map WHERE entity_kind='document' "
+                "AND library_label=?",
+                (label,),
+            )
+        }
+    with sqlite3.connect(stores / f"{label}.sqlite3") as connection:
+        assert {
+            row[0] for row in connection.execute("SELECT document_key FROM library_documents")
+        } == mapped
+        assert connection.execute("SELECT id FROM chunks ORDER BY id").fetchall() == [(1,), (4,)]
+        assert connection.execute("SELECT rowid FROM chunks_fts ORDER BY rowid").fetchall() == [
+            (1,),
+            (4,),
+        ]
+        assert connection.execute("SELECT count(*) FROM library_passages").fetchone() == (2,)
+        assert connection.execute("SELECT count(*) FROM library_vectors").fetchone() == (
+            2 if dense_export else 0,
+        )
+    assert set(document_registry(directory / "metadata.json")) == mapped
+    for word in PRIVATE_WORDS:
+        assert word not in log + backend_log
+    # A registered library must also remain unchanged on subsequent passes.
+    before = (_tree(data), _tree(stores))
+    assert _service_pass(service_python, data, stores)[0] == 0
+    assert _backend_pass(data, stores, capsys)[0] == 0
+    assert (_tree(data), _tree(stores)) == before
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_published_store_with_resurrected_legacy_ids_requires_backup_restore(
+    tmp_path: Path, service_python: str, dry_run: bool
+) -> None:
+    data = tmp_path / "backend"
+    directory = _legacy_library(data, "drafts", 0, identical=True)
+    stores = tmp_path / "stores"
+    label = migration.discover(data)[0].label
+    # Use the old import entry point and real schema initialization to reproduce the damage.
+    completed = subprocess.run(
+        [
+            service_python,
+            "-c",
+            "import shutil,sys; from pathlib import Path; "
+            "from library_search_service.storage.library import LibraryRegistry; "
+            "from scripts.migrate.import_library_vectors import import_vectors; "
+            "v,s,label=Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]; "
+            "s.mkdir(); shutil.copyfile(v/'fulltext_index.sqlite3',s/(label+'.sqlite3')); "
+            "r=LibraryRegistry(s); import_vectors(v,r,label,dry_run=False); "
+            "r.open(label,create=False).close()",
+            str(directory / "version-1"),
+            str(stores),
+            label,
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    with sqlite3.connect(stores / f"{label}.sqlite3") as connection:
+        assert connection.execute("SELECT count(*) FROM library_documents").fetchone() == (4,)
+        assert connection.execute("SELECT count(*) FROM library_passages").fetchone() == (4,)
+    before = (_tree(data), _tree(stores))
+
+    code, lines, log = _service_pass(
+        service_python, data, stores, *(["--dry-run"] if dry_run else [])
+    )
+
+    assert code == 1, log
+    assert lines[0]["failed_step"] == "vectors"
+    assert "restore the service data directory from the backup and rerun" in lines[0]["error"]
+    assert (_tree(data), _tree(stores)) == before
+    for word in PRIVATE_WORDS:
+        assert word not in log
 
 
 def test_a_failing_library_is_reported_and_the_others_are_migrated(

@@ -837,6 +837,49 @@ class LibraryRegistry:
             | set(self._locations)
         )
 
+    def delete(self, label: str) -> tuple[bool, int]:
+        """Remove the physical store and its service-directory registration."""
+        if not LABEL.fullmatch(label):
+            raise ValueError("Invalid library label.")
+        self._load_locations()
+        with _move_lock(self.root):
+            _recover_move_targets(self.root)
+            path = self._locations.get(label, self.root / f"{label}.sqlite3")
+            existed = path.is_file()
+            count = 0
+            if existed:
+                store = self.open(label, create=False)
+                try:
+                    count = int(
+                        store.connection.execute(
+                            "SELECT count(*) FROM library_passages"
+                        ).fetchone()[0]
+                    )
+                finally:
+                    store.close()
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    Path(f"{path}{suffix}").unlink(missing_ok=True)
+            catalog = self.root / "service-row-ids.sqlite3"
+            if catalog.is_file():
+                connection = sqlite3.connect(catalog)
+                try:
+                    if connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
+                    ).fetchone():
+                        connection.execute("DELETE FROM library_locations WHERE label=?", (label,))
+                    if connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='move_targets'"
+                    ).fetchone():
+                        connection.execute(
+                            "DELETE FROM move_targets WHERE source_path=? OR target_path=?",
+                            (str(path), str(path)),
+                        )
+                    connection.commit()
+                finally:
+                    connection.close()
+            self._locations.pop(label, None)
+            return existed, count
+
     def allocate_row_ids(self, count: int) -> list[int]:
         """Allocate contiguous durable ids unique across all stores in this service."""
         return allocate_row_ids(self.root, count)
