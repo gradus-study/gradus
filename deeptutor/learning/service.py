@@ -642,9 +642,9 @@ class LearningService:
 
     async def read_earlier_turn(self, session_id: str, turn_id: str) -> EarlierTurn | None:
         """Read one live transcript turn through the session owner's public port."""
-        from deeptutor.learning.earlier_turns import read_earlier_turn
+        from deeptutor.learning.earlier_turns import EarlierTurnReader
 
-        return await read_earlier_turn(session_id, turn_id)
+        return await EarlierTurnReader.read(session_id, turn_id)
 
     @classmethod
     def for_database(cls, path: Path, *, scope: SessionScope | None = None) -> LearningService:
