@@ -63,6 +63,7 @@ describe("reader surface", () => {
     const source = new ExistingApiReaderDataSource(async (ref) => ({
       kbName: ref.kbName,
       documentKey: ref.documentKey,
+      documentId: "doc-zh-1",
       title: "错题精讲",
       authors: ["王老师"],
       language: "zh",

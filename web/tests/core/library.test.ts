@@ -15,7 +15,8 @@ const PAGE = 100;
 const json = (body: unknown, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
 const book = (title: string, over: Json = {}): Json => ({
   book_id: `${over.kb_id ?? "user:kb:Mine"} ${title}`,
-  kb_id: "user:kb:Mine", kb_name: "Mine", kb_source: "user", document_key: `unit/${title}.pdf`,
+  kb_id: "user:kb:Mine", kb_name: "Mine", kb_source: "user",
+  document_id: `doc-${title}`, document_key: `unit/${title}.pdf`,
   title, authors: ["Ada"], page_count: 30, ocr: { state: "done" }, ...over,
 });
 const shared = (title: string, over: Json = {}) =>
@@ -68,7 +69,7 @@ beforeEach(() => {
       asked.push(`${init.method} ${url.pathname} ${init.body}`);
       return save();
     }
-    return new Response(null, { status: url.pathname.includes("/files/") ? 206 : 404 });
+    return new Response(null, { status: url.pathname.includes("/documents/") && url.pathname.endsWith("/file") ? 206 : 404 });
   }) as typeof fetch;
 });
 afterEach(() => {
@@ -495,8 +496,9 @@ test("what was read last comes first, and a book that is gone leaves", async () 
 
   const fetching = globalThis.fetch;
   globalThis.fetch = (async (input: string, init?: RequestInit) =>
-    input.includes("/files/") ? new Response(null, { status: 404 })
-      : input.includes("reflow-pages") ? json({}, 422) : fetching(input, init)) as typeof fetch;
+    input.includes("/documents/") && input.includes("/file") ? new Response(null, { status: 404 })
+      : input.includes("/api/knowledge-bases/") ? json({ name: "Mine" }, 200)
+      : fetching(input, init)) as typeof fetch;
   const gone = openBook({ bookId: own });
   await settle();
   assert.equal(gone.state.get().is, "unavailable");

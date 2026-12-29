@@ -223,23 +223,25 @@ export default function KbDocumentList({
     }
   };
 
-  const handleMove = async (source: string, destFolder: string) => {
+  const handleMove = async (file: KnowledgeBaseFile, destFolder: string) => {
     setMoveMenuFor(null);
     setDropTarget(null);
     setDragPath(null);
-    if (parentOf(source) === destFolder) return; // already there
+    if (!file.document_id) {
+      setError(t("This file is missing a document id. Refresh the file list."));
+      return;
+    }
+    if (parentOf(file.name) === destFolder) return; // already there
     setBusy(true);
     try {
-      await moveKbFile(kbName, source, destFolder);
-      const basename = source.slice(source.lastIndexOf("/") + 1);
-      const newPath = destFolder ? `${destFolder}/${basename}` : basename;
+      const moved = await moveKbFile(kbName, file.document_id, destFolder);
       await load(true);
-      // Keep the preview pointed at the moved file if it was selected.
-      if (selectedFile === source) {
-        const moved = files.find((f) => f.name === source);
+      // Keep the preview pointed at the moved document if it was selected.
+      if (selectedFile === file.document_id) {
         onSelect({
-          ...(moved ?? { name: newPath }),
-          name: newPath,
+          ...file,
+          document_id: moved.document_id,
+          name: moved.path,
           type: "file",
         });
       }
@@ -250,13 +252,19 @@ export default function KbDocumentList({
     }
   };
 
-  const handleDelete = async (path: string) => {
+  const handleDelete = async (file: KnowledgeBaseFile) => {
     setConfirmDeleteFor(null);
+    if (!file.document_id) {
+      setError(t("This file is missing a document id. Refresh the file list."));
+      return;
+    }
     setBusy(true);
     try {
-      await deleteKbFile(kbName, path);
+      await deleteKbFile(kbName, file.document_id);
       // Drop the preview if the deleted file was the one being shown.
-      if (selectedFile === path) onSelect(null);
+      if (selectedFile === file.document_id) {
+        onSelect(null);
+      }
       await load(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -283,12 +291,14 @@ export default function KbDocumentList({
           {fileEntries.map((file) => {
             const spec = docIconFor(file.name);
             const Icon = spec.Icon;
-            const active = selectedFile === file.name;
+            const fileKey = file.document_id;
+            const active = Boolean(fileKey) && selectedFile === fileKey;
             return (
               <button
-                key={file.name}
+                key={fileKey ?? file.name}
                 type="button"
-                onClick={() => onSelect(file)}
+                disabled={!fileKey}
+                onClick={() => fileKey && onSelect(file)}
 
                 aria-label={file.name}
                 className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${
@@ -331,8 +341,9 @@ export default function KbDocumentList({
               if (readOnly) return;
               e.preventDefault();
               e.stopPropagation();
-              const src = e.dataTransfer.getData("text/plain");
-              if (src) void handleMove(src, node.path);
+              const docId = e.dataTransfer.getData("text/plain");
+              const entry = fileEntries.find((f) => Boolean(f.document_id) && f.document_id === docId);
+              if (entry) void handleMove(entry, node.path);
             }}
             style={indent}
             className={`flex cursor-pointer items-center gap-1 rounded-md py-1.5 pr-2 text-left transition-colors ${
@@ -362,19 +373,21 @@ export default function KbDocumentList({
 
     const spec = docIconFor(node.name);
     const Icon = spec.Icon;
-    const active = selectedFile === node.path;
     const file = node.file!;
+    const fileKey = file.document_id;
+    const active = Boolean(fileKey) && selectedFile === fileKey;
     const state = [node.path, node.name]
       .map((name) => recognition?.get(name.normalize("NFC")))
       .find(Boolean);
     return (
-      <li key={`f:${node.path}`} className="group/row relative">
+      <li key={`f:${fileKey ?? node.path}`} className="group/row relative">
         <div
-          draggable={!readOnly}
+          draggable={!readOnly && Boolean(fileKey)}
           onDragStart={(e) => {
-            e.dataTransfer.setData("text/plain", node.path);
+            if (!fileKey) return;
+            e.dataTransfer.setData("text/plain", fileKey);
             e.dataTransfer.effectAllowed = "move";
-            setDragPath(node.path);
+            setDragPath(fileKey);
           }}
           onDragEnd={() => setDragPath(null)}
           style={indent}
@@ -382,13 +395,14 @@ export default function KbDocumentList({
             active
               ? "bg-[var(--primary)]/10 text-[var(--foreground)]"
               : "hover:bg-[var(--muted)]/50"
-          } ${dragPath === node.path ? "opacity-50" : ""}`}
+          } ${fileKey && dragPath === fileKey ? "opacity-50" : ""}`}
         >
           <button
             type="button"
-            onClick={() => onSelect(file)}
+            disabled={!fileKey}
+            onClick={() => fileKey && onSelect(file)}
             aria-label={node.path}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Icon
               size={13}
@@ -403,6 +417,11 @@ export default function KbDocumentList({
                 {file.size ? formatBytes(file.size) : ""}
                 {file.modified ? ` · ${formatRelative(file.modified)}` : ""}
               </div>
+              {!fileKey && (
+                <div className="text-[10px] text-[var(--muted-foreground)]">
+                  {t("Missing document id")}
+                </div>
+              )}
               {file.textless && recognition && (
                 <div className="text-[10px] text-[var(--muted-foreground)]">
                   {t(textlessLabel(state))}
@@ -410,7 +429,7 @@ export default function KbDocumentList({
               )}
             </div>
           </button>
-          {confirmDeleteFor === node.path ? (
+          {fileKey && confirmDeleteFor === fileKey ? (
             <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
               <span className="px-0.5 text-[10px] font-medium text-destructive-surface-foreground">
                 {t("Delete?")}
@@ -418,7 +437,7 @@ export default function KbDocumentList({
               <Tooltip label={t("Confirm delete")} side="top">
                 <button
                   type="button"
-                  onClick={() => void handleDelete(node.path)}
+                  onClick={() => void handleDelete(file)}
                   disabled={busy}
                   aria-label={t("Confirm delete")}
                   className="rounded p-1 text-destructive-surface-foreground transition-colors hover:bg-destructive/10 disabled:opacity-40"
@@ -437,16 +456,14 @@ export default function KbDocumentList({
                 </button>
               </Tooltip>
             </div>
-          ) : readOnly ? null : (
+          ) : readOnly || !fileKey ? null : (
             <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100">
               <Tooltip label={t("Move to…")} side="top">
                 <button
                   type="button"
                   onClick={() => {
                     setConfirmDeleteFor(null);
-                    setMoveMenuFor((cur) =>
-                      cur === node.path ? null : node.path,
-                    );
+                    setMoveMenuFor((cur) => (cur === fileKey ? null : fileKey));
                   }}
                   aria-label={t("Move to…")}
                   className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
@@ -459,7 +476,7 @@ export default function KbDocumentList({
                   type="button"
                   onClick={() => {
                     setMoveMenuFor(null);
-                    setConfirmDeleteFor(node.path);
+                    setConfirmDeleteFor(fileKey);
                   }}
                   aria-label={t("Delete file")}
                   className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-destructive/10 hover:text-destructive"
@@ -471,7 +488,7 @@ export default function KbDocumentList({
           )}
         </div>
 
-        {moveMenuFor === node.path && (
+        {fileKey && moveMenuFor === fileKey && (
           <>
             <div
               className="fixed inset-0 z-10"
@@ -484,7 +501,7 @@ export default function KbDocumentList({
               {parentOf(node.path) !== "" && (
                 <button
                   type="button"
-                  onClick={() => void handleMove(node.path, "")}
+                  onClick={() => void handleMove(file, "")}
                   className="block w-full truncate px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
                 >
                   / {t("Root")}
@@ -496,7 +513,7 @@ export default function KbDocumentList({
                   <button
                     key={p}
                     type="button"
-                    onClick={() => void handleMove(node.path, p)}
+                    onClick={() => void handleMove(file, p)}
                     className="block w-full truncate px-2.5 py-1.5 text-left text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]/60"
                   >
                     {p}
@@ -603,8 +620,9 @@ export default function KbDocumentList({
         onDrop={(e) => {
           if (readOnly) return;
           e.preventDefault();
-          const src = e.dataTransfer.getData("text/plain");
-          if (src) void handleMove(src, "");
+          const docId = e.dataTransfer.getData("text/plain");
+          const entry = fileEntries.find((f) => Boolean(f.document_id) && f.document_id === docId);
+          if (entry) void handleMove(entry, "");
         }}
       >
         {error ? (

@@ -41,7 +41,7 @@ describe("reader original view for PDF books", () => {
       const image = await screen.findByAltText("Page 1 of 20");
       expect(image.getAttribute("src")).toBe(
         apiUrl(
-          "/api/knowledge-bases/books/source-page?source_path=unit%2Fsource.pdf&page=1",
+          "/api/knowledge-bases/books/source-page?document_id=doc-source-1&page=1",
         ),
       );
       expect(
@@ -69,7 +69,7 @@ describe("reader original view for PDF books", () => {
 
       // Assert the exact request URL: a substring also matches a wrong prefix.
       expect(options.url).toBe(
-        apiUrl("/api/knowledge-bases/books/files/unit/source.pdf"),
+        apiUrl("/api/knowledge-bases/books/documents/doc-source-1/file"),
       );
       // 8 KB ranges (5–6 s to page 1) instead of PDF.js's 64 KB
       // default (11–12 s on the same large scan), with no read-ahead.
@@ -96,7 +96,7 @@ describe("reader original view for PDF books", () => {
         const options = await waitForPdfDocument();
         expect(options.url).toBe(
           apiUrl(
-            "/api/knowledge-bases/books/files/unit/source.pdf?opening_index=v1",
+            "/api/knowledge-bases/books/documents/doc-source-1/file?opening_index=v1",
           ),
         );
         expect(options.rangeChunkSize).toBe(65536);
@@ -111,21 +111,21 @@ describe("reader original view for PDF books", () => {
     "opens a raw PDF whose path has spaces and special characters",
     async () => {
       const documentKey = "unit/第一 章 (draft) & notes.pdf";
+      const documentId = "doc source & 1";
       renderReader({
         source: sourceFor(
-          { ...PDF_RECORD, documentKey },
+          { ...PDF_RECORD, documentKey, documentId },
           { ...CATALOG, document_key: documentKey },
         ),
         bookId: encodeReaderBookId("books", documentKey),
       });
 
       const options = await waitForPdfDocument();
-      // Each path segment is percent-encoded: a literal space here would be
-      // truncated by a `new URL()` consumer and split by proxy logs, and a bare
-      // `&` would turn the rest of the file name into a query parameter.
+      // The document id is percent-encoded as one path segment: a literal space
+      // or `&` would break URL parsing.
       expect(options.url).toBe(
         apiUrl(
-          "/api/knowledge-bases/books/files/unit/%E7%AC%AC%E4%B8%80%20%E7%AB%A0%20(draft)%20%26%20notes.pdf",
+          "/api/knowledge-bases/books/documents/doc%20source%20%26%201/file",
         ),
       );
       expect(String(options.url)).not.toContain(" ");

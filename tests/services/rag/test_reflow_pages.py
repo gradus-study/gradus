@@ -229,22 +229,25 @@ def test_reflow_route_hides_internal_paths_and_preserves_access_guard(
 
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api")
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "book.pdf").write_bytes(b"synthetic")
+    book_id = ensure_document_ids(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
 
     def deny(_name: str):
         raise HTTPException(status_code=403, detail="Access denied")
 
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", deny)
     with pytest.raises(HTTPException) as denied:
-        asyncio.run(knowledge.kb_reflow_pages("kb", source_path="book.pdf", first=1, count=1))
+        asyncio.run(knowledge.kb_reflow_pages("kb", document_id=book_id, first=1, count=1))
     assert denied.value.status_code == 403
 
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", lambda _name: raw)
-    with pytest.raises(HTTPException) as invalid_path:
-        asyncio.run(knowledge.kb_reflow_pages("kb", source_path="../secret.pdf", first=1, count=1))
-    assert invalid_path.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid_id:
+        asyncio.run(knowledge.kb_reflow_pages("kb", document_id="missing-id", first=1, count=1))
+    assert invalid_id.value.status_code == 404
 
     from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
@@ -258,7 +261,7 @@ def test_reflow_route_hides_internal_paths_and_preserves_access_guard(
         ),
     )
     with pytest.raises(HTTPException) as failed:
-        asyncio.run(knowledge.kb_reflow_pages("kb", source_path="book.pdf", first=1, count=1))
+        asyncio.run(knowledge.kb_reflow_pages("kb", document_id=book_id, first=1, count=1))
     assert failed.value.status_code == 422
     assert "/srv/secret" not in str(failed.value.detail)
 
@@ -267,12 +270,14 @@ def test_reflow_route_reads_several_pages_and_leaves_out_an_unreadable_one(
     tmp_path: Path, monkeypatch
 ) -> None:
     from deeptutor.api.routers import knowledge
+    from deeptutor.knowledge.document_registry import ensure_document_ids
     from deeptutor.services.rag import reflow_pages
     from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "book.pdf").write_bytes(b"synthetic")
+    book_id = ensure_document_ids(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
     checks = []
     monkeypatch.setattr(
         knowledge, "_resolve_kb_raw_dir", lambda name: (checks.append(name), raw)[1]
@@ -295,16 +300,16 @@ def test_reflow_route_reads_several_pages_and_leaves_out_an_unreadable_one(
     app.include_router(knowledge.router, prefix="/api")
     with TestClient(app) as client:
         url = "/api/knowledge-bases/kb/reflow-pages"
-        reply = client.get(url, params={"source_path": "book.pdf", "first": 4, "count": 3})
+        reply = client.get(url, params={"document_id": book_id, "first": 4, "count": 3})
         assert [(p["page"], p["quality"]) for p in reply.json()["pages"]] == [
             (4, "ok"),
             (6, "missing"),
         ]
         assert checks == ["kb"]
-        only_bad = client.get(url, params={"source_path": "book.pdf", "first": 5})
+        only_bad = client.get(url, params={"document_id": book_id, "first": 5})
         assert only_bad.status_code == 422
         assert "/srv/secret" not in only_bad.text
-        too_many = client.get(url, params={"source_path": "book.pdf", "first": 1, "count": 9})
+        too_many = client.get(url, params={"document_id": book_id, "first": 1, "count": 9})
         assert too_many.status_code == 422
 
 

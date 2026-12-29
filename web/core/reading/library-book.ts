@@ -23,6 +23,8 @@ export interface CatalogBookRecord {
   /** The library as reader ids name it. */
   kbName: string;
   documentKey: string;
+  /** Persistent service-issued document id from the catalogue, when present. */
+  documentId?: string | null;
   title: string;
   authors: string[];
   language: string | null;
@@ -46,6 +48,7 @@ export interface ReaderReflowPagesLoader {
     first: number,
     count: number,
     signal?: AbortSignal,
+    documentId?: string,
   ): Promise<unknown>;
 }
 
@@ -58,10 +61,16 @@ export interface ReaderAvailability {
   unavailable?: ReaderBook["unavailable"];
   /** Names the opening index of a PDF that has one. */
   openingIndex?: string;
+  /** True when the original file response reports a PDF Content-Type. */
+  isPdf?: boolean;
 }
 
 export interface ReaderAvailabilityLoader {
-  (ref: ReaderBookRef): Promise<ReaderAvailability>;
+  (
+    ref: ReaderBookRef,
+    documentId?: string,
+    documentKey?: string,
+  ): Promise<ReaderAvailability>;
 }
 
 const CATALOG_PAGE_LIMIT = 200;
@@ -107,6 +116,7 @@ export function catalogRecord(row: unknown): CatalogBookRecord | null {
   return {
     kbName,
     documentKey,
+    documentId: text(item.document_id) || null,
     // The header shows the book's display label, not the bare main title.
     // A book like "4G: LTE-Advanced Pro and the Road to 5G" carries "4G" in
     // `title` and the complete label in `display_label`; prefer the label and
@@ -155,7 +165,13 @@ async function defaultCatalogLoader(
     let shared: CatalogBookRecord | null = null;
     for (const item of items) {
       const record = catalogRecord(item);
-      if (!record || record.documentKey !== ref.documentKey) continue;
+      if (
+        !record ||
+        (record.documentKey !== ref.documentKey &&
+          record.documentId !== ref.documentKey)
+      ) {
+        continue;
+      }
       const row = item as Record<string, unknown>;
       if (text(row.kb_id) === ref.kbName) return record;
       if (record.kbName !== ref.kbName) continue;
@@ -267,11 +283,11 @@ function pageRef(pageNumber: number): ReaderPageRef {
  */
 export function sourcePageUrl(
   kbName: string,
-  documentKey: string,
+  documentId: string,
   page: number,
 ): string | null {
   const query = new URLSearchParams({
-    source_path: documentKey,
+    document_id: documentId,
     page: String(page),
   });
   const url = apiUrl(
@@ -283,12 +299,12 @@ export function sourcePageUrl(
 /** The trusted server-rendered blocks of consecutive physical pages. */
 export function reflowPagesUrl(
   kbName: string,
-  documentKey: string,
+  documentId: string,
   first: number,
   count: number,
 ): string {
   const query = new URLSearchParams({
-    source_path: documentKey,
+    document_id: documentId,
     first: String(first),
     count: String(count),
   });
@@ -305,9 +321,13 @@ async function defaultReflowPagesLoader(
   first: number,
   count: number,
   signal?: AbortSignal,
+  documentId?: string,
 ): Promise<unknown> {
+  if (!documentId) {
+    throw new Error("Document id is unavailable");
+  }
   const response = await apiFetch(
-    reflowPagesUrl(ref.kbName, ref.documentKey, first, count),
+    reflowPagesUrl(ref.kbName, documentId, first, count),
     { cache: "no-store", signal },
   );
   if (response.status === 503) throw new ReaderReflowBusyError();
@@ -339,26 +359,17 @@ function reflowPagePayload(value: unknown): ReflowPagePayload | null {
 }
 
 /**
- * The raw source file's URL, as the KB route addresses it.
- *
- * `document_key` is the POSIX path inside the library's `raw/` directory, and
- * the route accepts that path as `{filename:path}`. Each segment is encoded on
- * its own so the separators survive; the KB name is one segment.
+ * The raw source file's URL, addressed by its stable document id.
  *
  * With `openingIndex` the server sends a PDF and, as its last part, a list of all pages, which
  * PDF.js otherwise gathers from the whole file. `latest` asks for the name of the index, and the
  * server may take a few seconds to make it. Only PDF.js may read such a file: to download or open
  * the original, leave it out.
  */
-export function rawFileUrl(kbName: string, documentKey: string, openingIndex?: string): string {
-  const path = documentKey
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => encodeURIComponent(segment))
-    .join("/");
+export function rawFileUrl(kbName: string, documentId: string, openingIndex?: string): string {
   const query = openingIndex ? `?opening_index=${encodeURIComponent(openingIndex)}` : "";
   return apiUrl(
-    `/api/knowledge-bases/${encodeURIComponent(kbName)}/files/${path}${query}`,
+    `/api/knowledge-bases/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(documentId)}/file${query}`,
   );
 }
 
@@ -372,30 +383,40 @@ export function rawFileUrl(kbName: string, documentKey: string, openingIndex?: s
  */
 async function defaultAvailabilityLoader(
   ref: ReaderBookRef,
+  documentId?: string,
+  documentKey?: string,
 ): Promise<ReaderAvailability> {
+  if (!documentId) {
+    return { unavailable: "deleted" };
+  }
   try {
     // Inside the try: Safari before 16 does not have `AbortSignal.timeout`.
     const limit = AbortSignal.timeout(AVAILABILITY_TIMEOUT_MS);
-    const index = isPdfDocumentKey(ref.documentKey) ? "latest" : undefined;
-    const original = rawFileUrl(ref.kbName, ref.documentKey, index);
-    const { status, openingIndex } = await originalState(original, limit);
-    if (status !== 404) return { openingIndex };
+    const index = isPdfDocumentKey(documentKey ?? ref.documentKey) ? "latest" : undefined;
+    const original = rawFileUrl(ref.kbName, documentId, index);
+    const { status, openingIndex, isPdf } = await originalState(original, limit);
+    if (status !== 404) return { openingIndex, ...(isPdf ? { isPdf: true } : {}) };
     return { unavailable: await libraryFileMissing(ref, limit) };
   } catch {
     return {};
   }
 }
 
-/** Why the server has no file of this name: the file is gone, or perhaps hidden. */
+/** Why the server has no document for this id: the document is gone, or the library is hidden. */
 export async function libraryFileMissing(
   ref: ReaderBookRef,
   signal?: AbortSignal,
 ): Promise<"deleted" | "deletedOrHidden"> {
   const library = await apiFetch(
-    reflowPagesUrl(ref.kbName, ref.documentKey, 1, 1),
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(ref.kbName)}`),
     { cache: "no-store", signal },
   );
-  return library.ok || library.status === 422 ? "deleted" : "deletedOrHidden";
+  return library.ok ? "deleted" : "deletedOrHidden";
+}
+
+/** Whether a reference value looks like an opaque document id rather than a file path. */
+function isOpaqueDocumentId(value: string): boolean {
+  return /^[a-zA-Z0-9_-]+$/.test(value);
 }
 
 /** Whether a raw document is a PDF the browser-side viewer can open. */
@@ -584,17 +605,53 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     });
   }
 
+  private async resolveDocumentId(
+    bookId: string,
+    ref: ReaderBookRef,
+    signal?: AbortSignal,
+  ): Promise<{ book: CatalogBookRecord | null; documentId: string | null }> {
+    const book = await this.record(bookId, ref, signal).catch(() => null);
+    return {
+      book,
+      documentId:
+        book?.documentId ??
+        (!book && isOpaqueDocumentId(ref.documentKey) ? ref.documentKey : null),
+    };
+  }
+
   async getBook(bookId: string, signal?: AbortSignal): Promise<ReaderBook> {
     const ref = this.bookRef(bookId);
     // Asked on every opening: the catalogue row is kept for the session, so it
     // may name a book that was deleted since.
-    const record = this.record(bookId, ref, signal);
-    record.catch(() => undefined);
-    const { unavailable, openingIndex } = await this.loadAvailability(ref);
-    // The catalogue is read page by page, and has nothing to add here.
-    if (unavailable) return { id: bookId, title: ref.documentKey, unavailable };
-    const book = await record;
+    const book = await this.record(bookId, ref, signal);
+    const catalogDocumentId = book?.documentId ?? null;
+    if (!catalogDocumentId) {
+      if (!book && isOpaqueDocumentId(ref.documentKey)) {
+        const probe = await this.loadAvailability(ref, ref.documentKey, ref.documentKey);
+        if (!probe.unavailable) {
+          return {
+            id: bookId,
+            title: ref.documentKey,
+            originalPdfUrl: probe.isPdf
+              ? rawFileUrl(ref.kbName, ref.documentKey, probe.openingIndex)
+              : undefined,
+            hasOpeningIndex: Boolean(probe.openingIndex),
+          };
+        }
+        return { id: bookId, title: ref.documentKey, unavailable: probe.unavailable };
+      }
+      const unavailable = await libraryFileMissing(ref, signal).catch(() => "deletedOrHidden" as const);
+      return { id: bookId, title: book?.title || ref.documentKey, unavailable };
+    }
+    const documentId = catalogDocumentId;
     const documentKey = book?.documentKey ?? ref.documentKey;
+    const { unavailable, openingIndex } = await this.loadAvailability(
+      ref,
+      documentId,
+      documentKey,
+    );
+    // The catalogue is read page by page, and has nothing to add here.
+    if (unavailable) return { id: bookId, title: book?.title || ref.documentKey, unavailable };
     return {
       id: bookId,
       title: book?.title || ref.documentKey,
@@ -605,7 +662,7 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
       // Only a PDF has an original the PDF.js view can present; every other
       // raw type keeps the page-image view (and its fallbacks).
       originalPdfUrl: isPdfDocumentKey(documentKey)
-        ? rawFileUrl(ref.kbName, documentKey, openingIndex)
+        ? rawFileUrl(ref.kbName, documentId, openingIndex)
         : null,
       hasOpeningIndex: Boolean(openingIndex),
     };
@@ -697,13 +754,14 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     const ref = this.bookRef(bookId);
     const pageNumber = pageNumberFromId(pageId);
     if (!pageNumber) throw new Error(`Page ${pageId} not found`);
+    const { documentId } = await this.resolveDocumentId(bookId, ref);
     return {
       ...pageRef(pageNumber),
       bookId,
       quality: "missing",
       blocks: [],
-      imageUrl: sourcePageUrl(ref.kbName, ref.documentKey, pageNumber),
-      reflowPending: true,
+      imageUrl: documentId ? sourcePageUrl(ref.kbName, documentId, pageNumber) : null,
+      reflowPending: Boolean(documentId),
     };
   }
 
@@ -717,7 +775,10 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     if (!first || numbers.some((number, offset) => number !== first + offset)) {
       throw new Error("Reflowed pages are requested as one consecutive run");
     }
-    const answer = await this.reflowAnswer(this.bookRef(bookId), first, pageIds.length, signal);
+    const ref = this.bookRef(bookId);
+    const { documentId } = await this.resolveDocumentId(bookId, ref, signal);
+    if (!documentId) return new Map();
+    const answer = await this.reflowAnswer(ref, first, pageIds.length, signal, documentId);
     const items = (answer as { pages?: unknown } | null)?.pages;
     if (!Array.isArray(items)) throw new Error("Reflow pages have an unusable payload");
     const pages = new Map<string, ReaderPage>();
@@ -740,10 +801,11 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     first: number,
     count: number,
     signal?: AbortSignal,
+    documentId?: string,
   ): Promise<unknown> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.loadReflowPages(ref, first, count, signal);
+        return await this.loadReflowPages(ref, first, count, signal, documentId);
       } catch (error) {
         if (
           !(error instanceof ReaderReflowBusyError) ||

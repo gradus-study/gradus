@@ -145,10 +145,11 @@ async def test_who_may_not_read_the_library_gets_nothing(http, raw):
         assert hidden.status_code == 404
     assert not (raw.parent.parent / "hidden" / ".opening").exists()
     escape = "/api/knowledge-bases/visible/files/%2e%2e/%2e%2e/kb_config.json"
-    assert (await http.get(escape, params={"opening_index": "latest"})).status_code == 403
+    assert (await http.get(escape, params={"opening_index": "latest"})).status_code == 404
     assert (
         await http.get(
-            URL.format("visible").replace("book", "none"), params={"opening_index": "latest"}
+            "/api/knowledge-bases/visible/documents/missing-doc/file",
+            params={"opening_index": "latest"},
         )
     ).status_code == 404
 

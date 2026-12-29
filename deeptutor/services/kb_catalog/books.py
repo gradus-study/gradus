@@ -155,6 +155,7 @@ class BookItem:
     norm_people: str = ""
     norm_file: str = ""
     isbn_key: str = ""
+    document_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1035,14 +1036,32 @@ class BookCatalog:
         by_name = self._rows_by_name(rows)
         excluded_sha, excluded_name = self._excluded_rows(rows)
         known = set(hashes.values())
-        items: list[BookItem] = []
-        used: set[str] = set()
+        from deeptutor.knowledge.document_registry import ensure_document_ids
+
+        metadata_file = kb_dir / "metadata.json"
+        candidates: list[tuple[Path, Any, str]] = []
         for path in iter_kb_documents(raw) if documents is None else documents:
             try:
                 info = path.stat()
             except OSError:
                 continue
-            key = path.relative_to(raw).as_posix()
+            candidates.append((path, info, path.relative_to(raw).as_posix()))
+        ids_by_path = (
+            ensure_document_ids(
+                metadata_file,
+                [key for _, _, key in candidates],
+                raw_dir=raw,
+            )
+            if candidates
+            else {}
+        )
+        items: list[BookItem] = []
+        used: set[str] = set()
+        for path, info, key in candidates:
+            document_id = ids_by_path.get(key)
+            if document_id is None:
+                # Vanished between directory scan and locked registry update.
+                continue
             entry = entries.get(key) or {}
             sha = hashes.get(key) or ""
             excluded = excluded_sha.get(sha) if sha else None
@@ -1078,6 +1097,7 @@ class BookCatalog:
                     sha=recorded,
                     row=row,
                     known=known,
+                    document_id=ids_by_path.get(key),
                 )
             )
         return items, used
@@ -1188,6 +1208,7 @@ class BookCatalog:
         sha: str,
         row: Any,
         known: set[str],
+        document_id: str | None = None,
     ) -> BookItem:
         bib = entry.get("bib") if isinstance(entry.get("bib"), dict) else {}
         title, display_label, subtitle, edition = self._title(bib, file_name)
@@ -1246,6 +1267,7 @@ class BookCatalog:
             norm_people=CatalogText.normalize(" ".join((*authors, *translators))),
             norm_file=CatalogText.normalize(file_name),
             isbn_key=CatalogText.isbn_key(isbn),
+            document_id=document_id,
         )
 
     def _title(

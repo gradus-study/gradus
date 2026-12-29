@@ -326,12 +326,25 @@ def test_delete_raw_file_updates_listing_metadata_and_disk(monkeypatch, tmp_path
         files={"notes.txt": "hello", "docs/paper.md": "# paper"},
         file_hashes={"notes.txt": "h-notes", "docs/paper.md": "h-paper"},
     )
+    removed: list[tuple[str, str]] = []
+
+    class Pipeline:
+        async def remove_document(self, kb_name: str, document_key: str) -> bool:
+            removed.append((kb_name, document_key))
+            return True
+
+    import deeptutor.services.rag.factory as rag_factory
+
+    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
 
     with TestClient(_build_app()) as client:
         listing_before = client.get("/api/knowledge-bases/kb/files").json()["files"]
-        removal = client.delete("/api/knowledge-bases/kb/files/notes.txt")
+        notes_id = next(
+            entry["document_id"] for entry in listing_before if entry["name"] == "notes.txt"
+        )
+        removal = client.delete(f"/api/knowledge-bases/kb/documents/{notes_id}")
         listing_after = client.get("/api/knowledge-bases/kb/files").json()["files"]
-        repeat = client.delete("/api/knowledge-bases/kb/files/notes.txt")
+        repeat = client.delete(f"/api/knowledge-bases/kb/documents/{notes_id}")
 
     assert {entry["name"] for entry in listing_before} == {
         "notes.txt",
@@ -339,7 +352,12 @@ def test_delete_raw_file_updates_listing_metadata_and_disk(monkeypatch, tmp_path
         "docs/paper.md",
     }
     assert removal.status_code == 200
-    assert removal.json() == {"status": "ok", "path": "notes.txt", "was_indexed": True}
+    assert removal.json() == {
+        "status": "ok",
+        "document_id": notes_id,
+        "path": "notes.txt",
+        "was_indexed": True,
+    }
 
     # Listing no longer shows the file…
     assert {entry["name"] for entry in listing_after} == {"docs", "docs/paper.md"}
@@ -351,13 +369,15 @@ def test_delete_raw_file_updates_listing_metadata_and_disk(monkeypatch, tmp_path
     assert metadata["file_hashes"] == {"docs/paper.md": "h-paper"}
 
     assert repeat.status_code == 404
-    assert repeat.json()["detail"] == "File not found"
+    assert repeat.json()["detail"] == "Document not found"
 
 
 def test_delete_whole_kb_updates_listing_and_disk(monkeypatch, tmp_path: Path) -> None:
     manager = _real_manager(monkeypatch, tmp_path)
     monkeypatch.setattr("deeptutor.access.library.require_library_owner", lambda _: None)
-    monkeypatch.setattr("deeptutor.access.library.deleting_library", lambda _: nullcontext(lambda: None))
+    monkeypatch.setattr(
+        "deeptutor.access.library.deleting_library", lambda _: nullcontext(lambda: None)
+    )
     kb_dir = _seed_kb(manager, files={"notes.txt": "hello"})
     second_dir = _seed_kb(manager, "kb-two", files={"extra.md": "x"})
 

@@ -133,7 +133,9 @@ export interface KnowledgeUploadPolicy {
 }
 
 export interface KnowledgeBaseFile {
-  /** POSIX path relative to the KB's raw/ root (may include folders). */
+  /** Stable service-issued document id (present for files, omitted for folders). */
+  document_id?: string;
+  /** POSIX path relative to the KB's raw/ root (display and organization only). */
   name: string;
   /** "folder" entries are organizational only; default "file". */
   type?: "file" | "folder";
@@ -551,26 +553,20 @@ export async function listKnowledgeBaseFiles(
   );
 }
 
-/** Build the `/api/...` path for a raw KB file (caller can pass to apiUrl()). */
+/** Build the `/api/...` path for a raw KB file addressed by document id. */
 export function knowledgeBaseFilePath(
   kbName: string,
-  filename: string,
+  documentId: string,
 ): string {
-  return `/api/knowledge-bases/${encodeURIComponent(kbName)}/files/${filename
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")}${inKnowledgeLibrary() ? "?resource_library=true" : ""}`;
+  return `/api/knowledge-bases/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(documentId)}/file${inKnowledgeLibrary() ? "?resource_library=true" : ""}`;
 }
 
-/** Build the `/api/...` path for extracted plain-text preview of a raw KB file. */
+/** Build the `/api/...` path for extracted plain-text preview of a KB document. */
 export function knowledgeBaseFilePreviewTextPath(
   kbName: string,
-  filename: string,
+  documentId: string,
 ): string {
-  return `/api/knowledge-bases/${encodeURIComponent(kbName)}/file-preview-text/${filename
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/")}${inKnowledgeLibrary() ? "?resource_library=true" : ""}`;
+  return `/api/knowledge-bases/${encodeURIComponent(kbName)}/documents/${encodeURIComponent(documentId)}/preview-text${inKnowledgeLibrary() ? "?resource_library=true" : ""}`;
 }
 
 export interface KnowledgeTaskResponse {
@@ -1200,41 +1196,54 @@ export async function createKbFolder(
 
 export async function moveKbFile(
   name: string,
-  source: string,
+  documentId: string,
   destFolder: string,
-): Promise<void> {
+  filename?: string,
+): Promise<{ document_id: string; path: string }> {
   const res = await apiFetch(
     apiUrl(`/api/knowledge-bases/${encodeURIComponent(name)}/files/move`),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source, dest_folder: destFolder }),
+      body: JSON.stringify({
+        document_id: documentId,
+        dest_folder: destFolder,
+        ...(filename !== undefined ? { filename } : {}),
+      }),
     },
   );
   if (!res.ok) {
     throw new Error(await readErrorDetail(res, "Failed to move file"));
   }
   invalidateKnowledgeCaches();
+  return (await res.json()) as { document_id: string; path: string };
 }
 
 /**
- * Delete a single raw document from a KB. Works even while the KB is in an
- * error state, so an unparseable file can be dropped without rebuilding the
- * whole base. `was_indexed` signals whether a re-index is needed to purge the
- * file's vectors from retrieval.
+ * Delete a single document from a KB by document id. Works even while the KB
+ * is in an error state, so an unparseable file can be dropped without
+ * rebuilding the whole base. `was_indexed` signals whether a re-index is
+ * needed to purge the file's vectors from retrieval.
  */
 export async function deleteKbFile(
   name: string,
-  filename: string,
-): Promise<{ was_indexed: boolean }> {
-  const res = await apiFetch(apiUrl(knowledgeBaseFilePath(name, filename)), {
-    method: "DELETE",
-  });
+  documentId: string,
+): Promise<{ document_id: string; path: string; was_indexed: boolean }> {
+  const res = await apiFetch(
+    apiUrl(
+      `/api/knowledge-bases/${encodeURIComponent(name)}/documents/${encodeURIComponent(documentId)}`,
+    ),
+    { method: "DELETE" },
+  );
   if (!res.ok) {
     throw new Error(await readErrorDetail(res, "Failed to delete file"));
   }
   invalidateKnowledgeCaches();
-  return (await res.json()) as { was_indexed: boolean };
+  return (await res.json()) as {
+    document_id: string;
+    path: string;
+    was_indexed: boolean;
+  };
 }
 
 export async function setDefaultKnowledgeBase(name: string): Promise<void> {

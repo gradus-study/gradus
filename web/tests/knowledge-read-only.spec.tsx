@@ -40,13 +40,14 @@ beforeEach(() => {
     if (req.pathname.endsWith("/files") && req.method === "GET") {
       return jsonResponse({
         files: [
+          { name: "old", type: "folder" },
           { name: "unit", type: "folder" },
-          { name: "notes.txt", type: "file", size: 1 },
+          { document_id: "doc-notes-1", name: "old/notes.txt", type: "file", size: 1 },
         ],
       });
     }
     if (req.pathname.endsWith("/files/move") && req.method === "POST") {
-      return jsonResponse({});
+      return jsonResponse({ document_id: "doc-notes-1", path: "unit/notes.txt" });
     }
     if (req.pathname.endsWith("/github-sources") && req.method === "GET") {
       return jsonResponse([{ id: "s", repo: "a/b", branch: "main" }]);
@@ -82,7 +83,7 @@ it.each([true, false])("offers file changes only to a writer (read-only: %s)", a
       readOnly={readOnly}
     />,
   );
-  await screen.findByRole("button", { name: "notes.txt" });
+  await screen.findByRole("button", { name: "old/notes.txt" });
   for (const name of ["Delete file", "Move to…", "New folder"]) {
     expect(screen.queryAllByRole("button", { name })).toHaveLength(readOnly ? 0 : 1);
   }
@@ -94,17 +95,45 @@ it.each([true, false])("offers file changes only to a writer (read-only: %s)", a
     fireEvent(target, over);
     expect(over.defaultPrevented).toBe(!readOnly);
     await act(async () => {
-      fireEvent.drop(target, { dataTransfer: { getData: () => "old/notes.txt" } });
+      fireEvent.drop(target, { dataTransfer: { getData: () => "doc-notes-1" } });
     });
   }
   const moveCalls = fetchCalls
     .filter((c) => c.pathname.endsWith("/files/move") && c.method === "POST")
     .map((c) => {
-      const body = c.json() as { source: string; dest_folder: string };
-      return [body.source, body.dest_folder];
+      const body = c.json() as { document_id: string; dest_folder: string };
+      return [body.document_id, body.dest_folder];
     });
-  const moves = ["unit", ""].map((folder) => ["old/notes.txt", folder]);
+  const moves = ["unit", ""].map((folder) => ["doc-notes-1", folder]);
   expect(moveCalls).toEqual(readOnly ? [] : moves);
+});
+
+it.each([false, true])("disables selection for files missing document_id (collapsed: %s)", async (collapsed) => {
+  stubFetch((req) => {
+    if (req.pathname.endsWith("/files") && req.method === "GET") {
+      return jsonResponse({
+        files: [{ name: "orphan.pdf", type: "file", size: 10 }],
+      });
+    }
+    return undefined;
+  });
+  const onSelect = vi.fn();
+  render(
+    <KbDocumentList
+      kbName="account:u-2:kb:notes"
+      selectedFile={null}
+      onSelect={onSelect}
+      collapsed={collapsed}
+      onToggleCollapsed={vi.fn()}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "orphan.pdf" });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(onSelect).not.toHaveBeenCalled();
+  if (!collapsed) {
+    expect(screen.getByText("Missing document id")).toBeInTheDocument();
+  }
 });
 
 it.each([

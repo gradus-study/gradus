@@ -19,21 +19,37 @@ from tests.access.test_casdoor_owners import owner_files as owner_files
 from tests.access.test_casdoor_runtime import casdoor as casdoor
 
 PDF = b"%PDF-1.4\n" + bytes(range(256)) * 8
-URL = "/api/knowledge-bases/{}/files/book.pdf"
+BOOK_DOC_ID = "book-doc-id"
+NOTE_DOC_ID = "note-doc-id"
+URL = f"/api/knowledge-bases/{{}}/documents/{BOOK_DOC_ID}/file"
 
 
 @pytest_asyncio.fixture
 async def http(casdoor, client, owner_files):
+    import json
+
     from deeptutor.access.account import account_context
     from deeptutor.api.main import app
     from tests.account_fixtures import auth_headers
 
     import_knowledge_router()
     for name in ("visible", "hidden"):
-        raw = owner_files / "knowledge_bases" / name / "raw"
+        kb_dir = owner_files / "knowledge_bases" / name
+        raw = kb_dir / "raw"
         raw.mkdir()
         (raw / "book.pdf").write_bytes(PDF)
         (raw / "note.txt").write_text("plain note", encoding="utf-8")
+        (kb_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "library_search_documents": {
+                        "book.pdf": {"document_id": BOOK_DOC_ID, "path": "book.pdf"},
+                        "note.txt": {"document_id": NOTE_DOC_ID, "path": "note.txt"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
     with account_context("d"):
         headers = auth_headers()
     async with httpx.AsyncClient(
@@ -62,14 +78,14 @@ async def test_original_book_file_is_served_whole_and_by_range(http):
 async def test_original_book_file_still_refuses_unreadable_and_escaping_paths(http):
     assert (await http.get(URL.format("hidden"))).status_code == 404
     escape = "/api/knowledge-bases/visible/files/%2e%2e/%2e%2e/kb_config.json"
-    assert (await http.get(escape)).status_code == 403
+    assert (await http.get(escape)).status_code == 404
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path",
     [
-        "/api/knowledge-bases/visible/file-preview-text/note.txt",
+        f"/api/knowledge-bases/visible/documents/{NOTE_DOC_ID}/preview-text",
         "/api/knowledge-bases/visible/ocr-queue",
         "/api/knowledge-bases/visible/ocr-review",
     ],

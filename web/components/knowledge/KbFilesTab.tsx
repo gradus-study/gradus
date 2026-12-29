@@ -43,17 +43,17 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
   }, [taskExecuting]);
 
   const previewSource = useMemo<FilePreviewSource | null>(() => {
-    if (!selectedFile) return null;
+    if (!selectedFile?.document_id) return null;
     return {
       filename: selectedFile.name,
       mimeType: selectedFile.mime_type ?? undefined,
-      url: knowledgeBaseFilePath(kbRef, selectedFile.name),
+      url: knowledgeBaseFilePath(kbRef, selectedFile.document_id),
       extractedTextUrl: knowledgeBaseFilePreviewTextPath(
         kbRef,
-        selectedFile.name,
+        selectedFile.document_id,
       ),
       size: selectedFile.size,
-      id: `${kbRef}/${selectedFile.name}`,
+      id: `${kbRef}/${selectedFile.document_id}`,
     };
   }, [kbRef, selectedFile]);
 
@@ -62,14 +62,21 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
       <KbDocumentList
         kbName={kbRef}
         refreshKey={refreshKey}
-        selectedFile={selectedFile?.name ?? null}
+        selectedFile={selectedFile?.document_id ?? null}
         onSelect={setSelectedFile}
         collapsed={fileListPanel.collapsed}
         onToggleCollapsed={fileListPanel.toggle}
         readOnly={Boolean(kb.read_only)}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selectedFile && <KbVisualCoverage key={`${kbRef}/${selectedFile.name}`} kbName={kbRef} sourcePath={selectedFile.name} revision={refreshKey} />}
+        {selectedFile?.document_id && (
+          <KbVisualCoverage
+            key={`${kbRef}/${selectedFile.document_id}`}
+            kbName={kbRef}
+            documentId={selectedFile.document_id}
+            revision={refreshKey}
+          />
+        )}
         <KbFilePreview
           source={previewSource}
           fileListCollapsed={fileListPanel.collapsed}

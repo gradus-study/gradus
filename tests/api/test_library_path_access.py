@@ -15,8 +15,8 @@ import pytest
 from deeptutor.api.routers import attachments, outputs
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
-from tests._support.auth import signed_session_token
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.auth import signed_session_token
 
 ROOTS = "DEEPTUTOR_LINKED_FOLDER_ROOTS"
 SECRET = "victim's private notes"
@@ -332,9 +332,9 @@ def test_old_pointer_record_serves_nothing(lab, field):
     before = sorted(path for path in lab.victim.rglob("*"))
     responses = {
         "list": call("mallory", "GET", "/mine/files"),
-        "download": call("mallory", "GET", "/mine/files/private.txt"),
-        "preview": call("mallory", "GET", "/mine/file-preview-text/private.txt"),
-        "page": call("mallory", "GET", "/mine/source-page?source_path=private.txt&page=1"),
+        "download": call("mallory", "GET", "/mine/documents/doc-private/file"),
+        "preview": call("mallory", "GET", "/mine/documents/doc-private/preview-text"),
+        "page": call("mallory", "GET", "/mine/source-page?document_id=doc-private&page=1"),
         "upload": call(
             "mallory", "POST", "/mine/upload", files={"files": ("evil.txt", b"x", "text/plain")}
         ),
@@ -343,9 +343,9 @@ def test_old_pointer_record_serves_nothing(lab, field):
             "mallory",
             "POST",
             "/mine/files/move",
-            json={"source": "private.txt", "dest_folder": "x"},
+            json={"document_id": "doc-private", "dest_folder": "x"},
         ),
-        "delete-file": call("mallory", "DELETE", "/mine/files/private.txt"),
+        "delete-file": call("mallory", "DELETE", "/mine/documents/doc-private"),
     }
     assert {name: r.status_code for name, r in responses.items()} == dict.fromkeys(responses, 403)
     listed = next(row for row in call("mallory", "GET", "").json() if row["name"] == "mine")
@@ -413,16 +413,22 @@ def test_students_still_read_an_admin_library_linked_outside_the_roots(lab):
 
 @pytest.mark.parametrize("name", ["page.html", "image.svg", "data.xml"])
 def test_active_documents_are_served_without_the_app_origin(lab, name):
-    raw = lab.store("mallory") / "mine" / "raw"
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
+    kb_dir = lab.store("mallory") / "mine"
+    raw = kb_dir / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (raw / name).write_text("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>")
     (raw / "paper.pdf").write_bytes(b"%PDF-1.4")
-    active = lab.call("mallory", "GET", f"/mine/files/{name}")
+    ids = ensure_document_ids(kb_dir / "metadata.json", [name, "paper.pdf"])
+    active_id = ids[name]
+    pdf_id = ids["paper.pdf"]
+    active = lab.call("mallory", "GET", f"/mine/documents/{active_id}/file")
     assert active.status_code == 200
     assert active.headers["x-content-type-options"] == "nosniff"
     assert active.headers["content-security-policy"].startswith("sandbox;")
     assert active.headers["content-disposition"].startswith("inline")
-    pdf = lab.call("mallory", "GET", "/mine/files/paper.pdf")
+    pdf = lab.call("mallory", "GET", f"/mine/documents/{pdf_id}/file")
     assert pdf.headers["x-content-type-options"] == "nosniff"
     assert "content-security-policy" not in pdf.headers
 
@@ -503,10 +509,14 @@ def test_roots_that_cover_the_data_folder_open_nothing_in_it(lab, monkeypatch, r
         linked = lab.call("mallory", "POST", "/mine/link-folder", json={"folder_path": str(course)})
         assert linked.status_code == 200, linked.text
     # The account's own library keeps working whatever the roots are.
-    raw = lab.store("mallory") / "mine" / "raw"
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
+    kb_dir = lab.store("mallory") / "mine"
+    raw = kb_dir / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "own.txt").write_text("mine")
-    assert lab.call("mallory", "GET", "/mine/files/own.txt").text == "mine"
+    own_id = ensure_document_ids(kb_dir / "metadata.json", ["own.txt"])["own.txt"]
+    assert lab.call("mallory", "GET", f"/mine/documents/{own_id}/file").text == "mine"
     from deeptutor.services.rag.linked_kb import stored_path_allowed
 
     assert stored_path_allowed(lab.store("mallory"), raw)
@@ -527,9 +537,9 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
     call = lab.call
     responses = {
         "list": call("mallory", "GET", "/mine/files"),
-        "download": call("mallory", "GET", "/mine/files/private.txt"),
-        "preview": call("mallory", "GET", "/mine/file-preview-text/private.txt"),
-        "page": call("mallory", "GET", "/mine/source-page?source_path=private.txt&page=1"),
+        "download": call("mallory", "GET", "/mine/documents/doc-private/file"),
+        "preview": call("mallory", "GET", "/mine/documents/doc-private/preview-text"),
+        "page": call("mallory", "GET", "/mine/source-page?document_id=doc-private&page=1"),
         "upload": call(
             "mallory", "POST", "/mine/upload", files={"files": ("evil.txt", b"x", "text/plain")}
         ),
@@ -538,9 +548,9 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
             "mallory",
             "POST",
             "/mine/files/move",
-            json={"source": "private.txt", "dest_folder": "x"},
+            json={"document_id": "doc-private", "dest_folder": "x"},
         ),
-        "delete": call("mallory", "DELETE", "/mine/files/private.txt"),
+        "delete": call("mallory", "DELETE", "/mine/documents/doc-private"),
     }
     assert {name: r.status_code for name, r in responses.items()} == dict.fromkeys(responses, 403)
     assert call("mallory", "GET", "/mine").json()["statistics"]["raw_documents"] == 0
@@ -557,14 +567,18 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
 
 
 def test_admin_raw_folder_on_another_disk_still_reads_and_deletes(lab):
-    raw = lab.store("operator") / "shared" / "raw"
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
+    kb_dir = lab.store("operator") / "shared"
+    raw = kb_dir / "raw"
     shutil.rmtree(raw, ignore_errors=True)
     disk = lab.tmp / "disk"
     disk.mkdir()
     (disk / "a.txt").write_text("big")
     raw.symlink_to(disk, target_is_directory=True)
-    assert lab.call("operator", "GET", "/shared/files/a.txt").text == "big"
-    deleted = lab.call("operator", "DELETE", "/shared/files/a.txt")
+    doc_id = ensure_document_ids(kb_dir / "metadata.json", ["a.txt"])["a.txt"]
+    assert lab.call("operator", "GET", f"/shared/documents/{doc_id}/file").text == "big"
+    deleted = lab.call("operator", "DELETE", f"/shared/documents/{doc_id}")
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["path"] == "a.txt" and not (disk / "a.txt").exists()
 
@@ -572,7 +586,8 @@ def test_admin_raw_folder_on_another_disk_still_reads_and_deletes(lab):
 @pytest.mark.parametrize("method", ["GET", "DELETE"])
 def test_a_raw_file_name_with_nul_is_refused(lab, method):
     (lab.store("mallory") / "mine" / "raw").mkdir(parents=True, exist_ok=True)
-    assert lab.call("mallory", method, "/mine/files/a%00.txt").status_code == 403
+    path = "/mine/documents/a%00.txt/file" if method == "GET" else "/mine/documents/a%00.txt"
+    assert lab.call("mallory", method, path).status_code in {403, 404}
 
 
 def test_config_accepts_unchanged_fields_of_any_type(lab):
