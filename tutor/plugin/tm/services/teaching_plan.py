@@ -212,6 +212,10 @@ FILL_SCHEMA: Dict[str, Any] = {
     },
 }
 
+#: What an entry of ``fill_plan`` and a line of its notes may have.
+_ITEM_FIELDS = tuple(FILL_SCHEMA["properties"]["items"]["items"]["properties"])
+_LINE_FIELDS = tuple(_NOTES["items"]["properties"])
+
 
 #: The order in which a planner has to write these fields, because each is decided by those before it: who the
 #: student is, whether a step is left to them and which, then the points; of a line, what it says before what it
@@ -785,6 +789,7 @@ def _apply(lists: Dict[str, List[PlanItem]], edit: Any, used: Iterable[str]) -> 
     if not isinstance(edit, Mapping):
         raise _EntryRefused("must be an object with an id")
     action, id_ = edit.get("action") or "set", _id(edit.get("id"))
+    _refuse_unknown_fields(edit, id_ or "(no id)")
     if action == "add":
         return _add(lists, edit, id_, used)
     where = [name for name in LISTS for item in lists[name] if item.id == id_]
@@ -808,6 +813,28 @@ def _apply(lists: Dict[str, List[PlanItem]], edit: Any, used: Iterable[str]) -> 
     return id_
 
 
+def _refuse_unknown_fields(edit: Mapping[str, Any], id_: str) -> None:
+    """Refuse an entry with a field that an item or a line of its notes does not have.
+
+    Left out unread, it would change the plan in a way nobody wrote: a ``line`` beside the notes would
+    make them replace all the item's. A field that is ``null`` is one not given.
+    """
+    unknown = [name for name, value in edit.items() if value is not None and name not in _ITEM_FIELDS]
+    if "line" in unknown:
+        raise _EntryRefused(f"{id_} has line beside its notes: give line in each line of notes to change these "
+                            "lines, or in none to write all the notes again")
+    if unknown:
+        raise _EntryRefused(f"{id_} has {', '.join(unknown)}, which an item does not have"
+                            + ("; note, basis and run stand in a line of its notes" if set(unknown) & set(_LINE_FIELDS)
+                               else "") + f". An item has only {', '.join(_ITEM_FIELDS)}")
+    for row in _rows(edit.get("notes")):
+        unknown = [name for name, value in row.items() if value is not None and name not in _LINE_FIELDS] \
+            if isinstance(row, Mapping) else []
+        if unknown:
+            raise _EntryRefused(f"{id_} has {', '.join(unknown)} in a line of its notes, which a line does not have. "
+                                f"A line has only {', '.join(_LINE_FIELDS)}")
+
+
 def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) -> PlanItem:
     # Some models fill every field with ``null``: that is a cell not given.
     given = {name: value for name, value in edit.items() if value is not None}
@@ -817,29 +844,13 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
         cells["rests_on"] = _ids(given["from"])
     if "notes" in given:
         if not assumption:
-            cells["notes"] = _changed_lines(item, _numbered(item, _rows(given["notes"]), given.get("line")))
+            cells["notes"] = _changed_lines(item, _rows(given["notes"]))
         elif _lines(given["notes"]):
             cells.setdefault("gist", "\n".join(line.note for line in _lines(given["notes"])))
     if not cells:
-        misplaced = "basis" in given or "run" in given
         raise _EntryRefused(f"{item.id} is given nothing to fill or change"
-                            + ("; basis and run stand in a line of its notes" if misplaced else ""))
+                            + ("; the basis of a point stands in a line of its notes" if "basis" in given else ""))
     return dataclasses.replace(item, **cells)
-
-
-def _numbered(item: PlanItem, rows: List[Any], number: Any) -> List[Any]:
-    """The rows with the ``line`` some models write beside the id instead of in the line.
-
-    Read as notes written again, it would take all the other lines of the item away. Where it is unclear which line
-    it names, the entry is refused.
-    """
-    numbered = [isinstance(row, Mapping) and row.get("line") is not None for row in rows]
-    if number is None or numbered and all(numbered):
-        return rows
-    if len(rows) != 1 or not isinstance(rows[0], Mapping):
-        raise _EntryRefused(f"{item.id} has line beside its notes: give line in each line of notes to change "
-                            "these lines, or in none to write all the notes again")
-    return [{**rows[0], "line": number}]
 
 
 def _changed_lines(item: PlanItem, rows: List[Any]) -> Tuple[NoteLine, ...]:

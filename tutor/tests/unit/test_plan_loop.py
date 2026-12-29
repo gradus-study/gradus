@@ -201,7 +201,11 @@ def test_one_line_is_named_and_put_right_alone():
     assert result.revisions[0]["problems"] == {"wrong_label": 1, "claim_fails": 1} and result.revisions[0]["lines"] == 3
 
 
-def test_lines_put_right_with_their_number_beside_the_id_keep_the_other_lines_of_the_plan():
+BESIDE = ("1 has line beside its notes: give line in each line of notes to change these lines, or in none to write "
+          "all the notes again")
+
+
+def test_lines_numbered_beside_the_id_are_sent_back_and_the_plan_keeps_all_its_lines_until_written_as_told():
     async def search(_request):
         return FOUND
 
@@ -209,39 +213,41 @@ def test_lines_put_right_with_their_number_beside_the_id_keep_the_other_lines_of
     # beside the id instead of in the line.
     draft = plan(item("1", [line("a", "[material 9]"), line("b", "[line 1]"), line("c", "[material 9]")]),
                  item("2", [line("d", "[material 9]"), line("e", "[line 1]"), line("f", "[line 2]")]))
-    fixes = FILL, as_written({"items": [{"id": "1", "line": 1, "notes": [line("A", "[material 1]")]},
-                             {"id": "1", "line": 3, "notes": [line("C", "[material 1]")]},
-                             {"id": "2", "line": 1, "notes": [line("D", "[material 1]")]}], "submit": True})
-    result, gateway = loop([reply(SEARCH), reply((OUTLINE, draft), (SUBMIT, {})), reply(fixes)], search=search)
+    beside = FILL, as_written({"items": [{"id": "1", "line": 1, "notes": [line("A", "[material 1]")]},
+                              {"id": "1", "line": 3, "notes": [line("C", "[material 1]")]},
+                              {"id": "2", "line": 1, "notes": [line("D", "[material 1]")]}], "submit": True})
+    as_told = FILL, as_written({"items": [{"id": "1", "notes": [{**line("A", "[material 1]"), "line": 1},
+                                                               {**line("C", "[material 1]"), "line": 3}]},
+                                          {"id": "2", "notes": [{**line("D", "[material 1]"), "line": 1}]}],
+                                "submit": True})
+    result, gateway = loop([reply(SEARCH), reply((OUTLINE, draft), (SUBMIT, {})), reply(beside), reply(as_told)],
+                           search=search)
     assert "Cannot be submitted yet: 1 line 1, 1 line 3, 2 line 1." in told(gateway)[1]
-    assert result.completed_after == "" and len(gateway.calls) == 3
+    sent_back = told(gateway)[-1]
+    assert all(f"Not done, entry {n}: {BESIDE.replace('1', id_, 1)}." in sent_back
+               for n, id_ in ((1, "1"), (2, "1"), (3, "2")))
+    assert all(f"   line {n}: {note}  (basis: {basis})" in sent_back for n, note, basis in (
+        (1, "a", "[material 9]"), (2, "b", "[line 1]"), (3, "c", "[material 9]"),
+        (1, "d", "[material 9]"), (2, "e", "[line 1]"), (3, "f", "[line 2]")))
+    assert sent_back.endswith("\nNot submitted: a change before it in this reply was not made, or not all of it.")
+    assert result.completed_after == "" and len(gateway.calls) == 4
     assert [(row.note, row.basis) for point in result.plan.points for row in point.notes] == [
         ("A", "[material 1]"), ("b", "[line 1]"), ("C", "[material 1]"),
         ("D", "[material 1]"), ("e", "[line 1]"), ("f", "[line 2]")]
 
 
-def test_one_number_beside_several_lines_is_sent_back_and_the_lines_written_as_told_are_taken():
-    async def search(_request):
-        return FOUND
-
-    draft = plan(item("1", [line("a", "[material 9]"), line("b", "[line 1]"), line("c", "[material 9]")]),
-                 item("2", [line("d", "[material 1]"), line("e", "[line 1]"), line("f", "[line 2]")]))
-    unclear = FILL, as_written({"items": [{"id": "1", "line": 1, "notes": [line("A", "[material 1]"),
-                                                                          line("C", "[material 1]")]}], "submit": True})
-    as_told = FILL, as_written({"items": [{"id": "1", "notes": [{**line("A", "[material 1]"), "line": 1},
-                                                               {**line("C", "[material 1]"), "line": 3}]}],
-                                "submit": True})
-    result, gateway = loop([reply(SEARCH), reply((OUTLINE, draft), (SUBMIT, {})), reply(unclear), reply(as_told)],
-                           search=search)
-    sent_back = told(gateway)[-1]
-    assert ("Not done, entry 1: 1 has line beside its notes: give line in each line of notes to change these lines, "
-            "or in none to write all the notes again.") in sent_back
-    assert "   line 1: a  (basis: [material 9])" in sent_back and "   line 3: c  (basis: [material 9])" in sent_back
-    assert sent_back.endswith("\nNot submitted: a change before it in this reply was not made, or not all of it.")
-    assert result.completed_after == "" and len(gateway.calls) == 4
-    assert [(row.note, row.basis) for point in result.plan.points for row in point.notes] == [
-        ("A", "[material 1]"), ("b", "[line 1]"), ("C", "[material 1]"),
-        ("d", "[material 1]"), ("e", "[line 1]"), ("f", "[line 2]")]
+def test_a_checked_line_given_new_words_without_run_loses_its_claims_and_holds_the_plan_back_whichever_way_written():
+    new_words = {"note": "new", "basis": "own knowledge"}
+    beside = FILL, {"items": [{"id": "1", "line": 1, "notes": [new_words]}], "submit": True}
+    as_told = FILL, {"items": [{"id": "1", "notes": [{**new_words, "line": 1}]}], "submit": True}
+    result, gateway = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply(beside), reply(as_told),
+                            reply((SUBMIT, {}))])
+    refused, held = told(gateway, 2)[-1], told(gateway, 3)[-1]
+    assert f"Not done, entry 1: {BESIDE}." in refused and "      run 1: x = x  (x: real)" in refused
+    assert held.endswith("\nNot submitted yet. New words without the claims of the old ones: 1 line 1. Give run for "
+                         "what can be checked; when nothing is left to check, call submit_plan again.")
+    assert [row["outcome"] for row in result.revisions if row["action"] == "submit"] == ["refused", "held", "submitted"]
+    assert result.completed_after == "" and len(gateway.calls) == 4 and result.plan.said() == "new" and result.plan.points[0].notes[0].run == ()
 
 
 def test_a_better_draft_with_only_a_label_wrong_is_taken_before_an_earlier_one():
