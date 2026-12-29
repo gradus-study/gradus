@@ -757,6 +757,7 @@ class TestRuleWriterRequest:
         assert seen["response_format"] == {"type": "json_object"}
         assert seen["messages"] == messages and seen["temperature"] == 0.0
 
+
 class TestRegexSafety:
     def test_a_long_pattern_is_refused(self):
         with pytest.raises(RuleSpecError):
@@ -1433,3 +1434,63 @@ class TestPerSectionRestartAndPartialReview:
         assert run.status == "needs_review"
         mismatch = next(issue for issue in run.issues if issue["issue"] == "answer_mismatch")
         assert mismatch["matched"] == 2 and mismatch["problems"] == 3
+
+
+class TestFulltextIndexBookText:
+    def test_fingerprint_and_read_use_library_search_readers(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from deeptutor.learning.exercise_index import FulltextIndexBookText
+        from deeptutor.services.rag import library_search_readers
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+
+        kb_dir = tmp_path / "kbs" / "books"
+        kb_dir.mkdir(parents=True)
+        monkeypatch.setattr(
+            "deeptutor.access.knowledge.admin_kb_manager",
+            lambda: SimpleNamespace(get_knowledge_base_path=lambda name: str(kb_dir)),
+        )
+        monkeypatch.setattr(
+            library_search_readers,
+            "read_document_inventory",
+            lambda path: [
+                {
+                    "document_key": "doc-1",
+                    "versions": [{"source_digest": "digest-a", "passage_count": 2}],
+                }
+            ],
+        )
+        monkeypatch.setattr(
+            storage,
+            "read_parse_signatures",
+            lambda path: {"doc-1": {"source_digest": "digest-a", "parser_signature": "sig-1"}},
+        )
+        monkeypatch.setattr(
+            library_search_readers,
+            "read_document_passages",
+            lambda path, document_key, *, source_digest=None: [
+                {"chunk_id": "c2", "page_index": 1, "content": "page one"},
+                {"chunk_id": "c0", "page_index": None, "content": "skip"},
+                {"chunk_id": "c1", "page_index": 0, "content": "page zero"},
+            ],
+        )
+        monkeypatch.setattr(
+            TreeCatalogBuilder,
+            "document_sections",
+            lambda resource, document_key: SimpleNamespace(
+                sections=[{"title": "Ch 1", "start_page": 0, "end_page": 1, "level": 1}]
+            ),
+        )
+
+        reader = FulltextIndexBookText()
+        assert reader.fingerprint("books", "missing") is None
+        assert reader.read("books", "missing") is None
+        assert reader.fingerprint("books", "doc-1") == "digest-a:sig-1"
+
+        book = reader.read("books", "doc-1")
+        assert book is not None
+        assert book.fingerprint == "digest-a:sig-1"
+        assert sorted(book.pages) == [0, 1]
+        assert len(book.sections) == 1
+        assert book.sections[0].title == "Ch 1"

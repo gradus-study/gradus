@@ -379,7 +379,16 @@ def test_libraries_of_one_name_in_two_workspaces_stay_apart(catalog) -> None:
         positions.save(item, page=3, read_at=NOW)
         other = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
         with workspace_context(other):
-            twin = make_kb(current_kb_base_dir(), "alice-private") / "raw" / "mine.pdf"
+            twin = (
+                make_kb(
+                    current_kb_base_dir(),
+                    "alice-private",
+                    catalog.service,
+                    {"mine.pdf": "%PDF-1.4 mine"},
+                )
+                / "raw"
+                / "mine.pdf"
+            )
             twin.write_bytes(b"%PDF-1.4 mine")
             same = item_of(catalog.alice.id, mine)
             assert same.size == item.size

@@ -1,0 +1,508 @@
+"""The backend treats the library service as a strict HTTP boundary."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from deeptutor.knowledge.document_registry import (
+    document_registry,
+    ensure_library_label,
+    move_library_document,
+    register_library_document,
+)
+from deeptutor.services.rag.library_search_client import (
+    LibrarySearchClient,
+    LibrarySearchServiceError,
+    project_passage,
+    rerank_rows,
+)
+
+ROOT = Path(__file__).parents[3]
+
+
+def test_project_passage_preserves_visual_asset_ids() -> None:
+    value = example("search", "response.ready")["results"][0]
+    value["visual_asset_ids"] = ["asset-first", "asset-second"]
+    row = project_passage(value, library_ref="shared-book")
+    assert row["visual_asset_ids"] == ["asset-first", "asset-second"]
+
+
+def test_registry_keeps_document_id_when_its_path_moves(tmp_path: Path) -> None:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": "registry-library"}), encoding="utf-8")
+    label, document_id = register_library_document(metadata, "old.md")
+    move_library_document(metadata, document_id, "nested/new.md")
+    assert ensure_library_label(metadata) == label
+    assert document_registry(metadata)[document_id]["path"] == "nested/new.md"
+
+
+def test_searching_library_without_stored_label_fails_with_migration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text("{}", encoding="utf-8")
+
+    class Client:
+        async def read(self, _payload: dict) -> dict:
+            raise AssertionError("the label must be validated before a request is sent")
+
+    monkeypatch.setattr("deeptutor.services.rag.library_search_readers.from_env", lambda: Client())
+    from deeptutor.services.rag.library_search_readers import read_documents
+
+    with pytest.raises(ValueError, match="run the library migration"):
+        read_documents(tmp_path / "index.sqlite")
+
+
+def test_same_display_name_libraries_get_independent_labels(tmp_path: Path) -> None:
+    first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_text(json.dumps({"library_search_label": "first-library"}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": "second-library"}), encoding="utf-8")
+    first_label, _ = register_library_document(first, "book.pdf")
+    second_label, _ = register_library_document(second, "book.pdf")
+    assert first_label != second_label
+
+
+def test_same_filename_in_different_libraries_gets_distinct_document_ids(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_text(json.dumps({"library_search_label": "first-library"}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": "second-library"}), encoding="utf-8")
+    _, first_id = register_library_document(first, "book.pdf")
+    _, second_id = register_library_document(second, "book.pdf")
+    assert first_id != second_id
+
+
+def test_library_search_source_uses_first_visual_in_layout_order() -> None:
+    from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+
+    pipeline = object.__new__(LibrarySearchPipeline)
+    source = pipeline._source(
+        {
+            "content": "Synthetic passage.",
+            "chunk_id": "synthetic-passage",
+            "file_name": "synthetic-book.pdf",
+            "document_key": "synthetic-book.pdf",
+            "block_ids": ["block-a"],
+            "visual_asset_ids": ["asset-first", "asset-second"],
+        }
+    )
+    assert source["visual_asset_id"] == "asset-first"
+
+
+def example(name: str, stem: str) -> dict:
+    version = "v2" if name == "search" else "v1"
+    return json.loads(
+        (ROOT / "contracts" / "examples" / f"lib.{name}.{version}" / f"{stem}.json").read_text()
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_service_503() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "write failed"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="search_http_503_storage_unavailable"):
+        await client.search(example("search", "request.basic"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation", "request_name", "response_name"),
+    [
+        ("add_document", "request.basic", "response.queued"),
+        ("remove_document", "request.library", "response.removed"),
+    ],
+)
+async def test_document_writes_validate_requests_and_responses(
+    operation: str, request_name: str, response_name: str
+) -> None:
+    expected = example(operation, response_name)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await getattr(client, operation)(example(operation, request_name))
+    assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_add_document_503_is_a_write_failure() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "write failed"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError, match="add_document_http_503_storage_unavailable"
+    ):
+        await client.add_document(example("add_document", "request.basic"))
+
+
+@pytest.mark.asyncio
+async def test_search_rejects_missing_match_score() -> None:
+    response = example("search", "response.ready")
+    del response["results"][0]["match_score"]
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="search_response_invalid"):
+        await client.search(example("search", "request.basic"))
+
+
+@pytest.mark.asyncio
+async def test_read_validates_both_contract_sides_and_surfaces_service_error() -> None:
+    request = example("read", "request.passages")
+    response = example("read", "response.passages")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert (await client.read(request))["passages"][0]["passage"]["reference_text"]
+
+    malformed = dict(response)
+    malformed["passages"] = [{**response["passages"][0], "row_id": None}]
+
+    def malformed_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=malformed)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(malformed_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="read_response_invalid"):
+        await client.read(request)
+
+    def service_error(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            json={
+                "error": {
+                    "code": "document_not_found",
+                    "message": "The synthetic document is absent.",
+                }
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(service_error)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="read_http_404_document_not_found: The synthetic document is absent.",
+    ):
+        await client.read(request)
+
+
+@pytest.mark.asyncio
+async def test_attachment_rerank_uses_service_match_score(monkeypatch) -> None:
+    request = example("rerank", "request.basic")
+    result = dict(request["passages"][0], match_score=0.82)
+    response = {"schema_version": "lib.rerank.v1", "results": [result], "degradation": None}
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+    row = {
+        **result["passage"],
+        "document_key": result["document_key"],
+        "content": result["passage"]["text"],
+        "text": result["passage"]["text"],
+        "library_ref": result["library_id"],
+    }
+    ranked, failures = await rerank_rows([row], request["query"], timeout=1)
+    assert failures == []
+    assert ranked[0]["score"] == 0.82
+
+
+@pytest.mark.asyncio
+async def test_client_timeout_raises_timeout_error() -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchTimeoutError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchTimeoutError, match="search_timeout"):
+        await client.search(example("search", "request.basic"))
+
+
+def test_project_passage_merges_metadata_without_source_document_key() -> None:
+    value = example("search", "response.ready")["results"][0]
+    value["passage"]["metadata"] = {
+        "custom_flag": True,
+        "source_document_key": "internal-ignored",
+    }
+    row = project_passage(value, library_ref="shared-book")
+    assert row["custom_flag"] is True
+    assert "source_document_key" not in row
+
+
+@pytest.mark.asyncio
+async def test_read_documents_passages_batch_empty_paginated_and_http_error(monkeypatch) -> None:
+    from deeptutor.services.rag.library_search_client import read_documents_passages_batch
+
+    assert await read_documents_passages_batch("lib", []) == []
+
+    base_passage = example("read", "response.passages")["passages"][0]
+    calls = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "source_digest": "digest-1",
+                    "passages": [base_passage],
+                    "truncated": True,
+                    "next_start_ordinal": 0,
+                },
+            )
+        if calls == 2:
+            return httpx.Response(
+                200,
+                json={
+                    "source_digest": "digest-1",
+                    "passages": [],
+                    "truncated": False,
+                    "next_start_ordinal": None,
+                },
+            )
+        return httpx.Response(500)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    monkeypatch.setattr(
+        "deeptutor.services.rag.library_search_client.from_env", lambda **_kwargs: client
+    )
+    rows = await read_documents_passages_batch("lib", ["doc-1"])
+    assert len(rows) == 1
+    assert calls == 2
+
+    with pytest.raises(LibrarySearchServiceError, match="read_http_500"):
+        await read_documents_passages_batch("lib", ["doc-2"])
+
+
+@pytest.mark.asyncio
+async def test_verify_contract_versions_accepts_matching_status() -> None:
+    from deeptutor.services.rag.library_search_client import verify_contract_versions
+
+    status_response = example("status", "response.disabled")
+    verify_contract_versions(status_response)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/internal/lib/status"
+        return httpx.Response(200, json=status_response)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    assert await client.verify_service_compatibility() == status_response
+
+
+def test_verify_contract_versions_rejects_mismatch_and_missing() -> None:
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchContractMismatchError,
+        verify_contract_versions,
+    )
+
+    status_response = example("status", "response.disabled")
+    mismatched = {
+        **status_response,
+        "contract_versions": {**status_response["contract_versions"], "search": "lib.search.v1"},
+    }
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions(mismatched)
+
+    missing_entry = {
+        **status_response,
+        "contract_versions": {
+            k: v for k, v in status_response["contract_versions"].items() if k != "read"
+        },
+    }
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions(missing_entry)
+
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        verify_contract_versions({})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "body"),
+    [
+        (200, {"unexpected": True}),
+        (
+            400,
+            {
+                "error": {
+                    "code": "unsupported_schema_version",
+                    "message": "Unsupported version.",
+                }
+            },
+        ),
+        (400, {"error": {"code": "bad_request", "message": "Invalid status request."}}),
+    ],
+)
+async def test_verify_service_compatibility_raises_mismatch_on_invalid_or_400_status(
+    status_code: int, body: dict
+) -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchContractMismatchError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, json=body)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchContractMismatchError, match="contract_version_mismatch"):
+        await client.verify_service_compatibility()
+
+
+@pytest.mark.asyncio
+async def test_verify_service_compatibility_propagates_service_unavailable() -> None:
+    from deeptutor.services.rag.library_search_client import LibrarySearchContractMismatchError
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": {"code": "storage_unavailable", "message": "down"}}
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="status_http_503") as exc_info:
+        await client.verify_service_compatibility()
+    assert not isinstance(exc_info.value, LibrarySearchContractMismatchError)
+
+
+@pytest.mark.asyncio
+async def test_rebuild_validates_request_and_response() -> None:
+    expected = example("rebuild", "response.queued")
+    seen: list[tuple[str, dict]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(202, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await client.rebuild("library-synthetic")
+    assert result == expected
+    assert seen == [
+        (
+            "/internal/lib/rebuild",
+            {"schema_version": "lib.rebuild.v1", "library_id": "library-synthetic"},
+        )
+    ]
+
+    with pytest.raises(LibrarySearchServiceError, match="rebuild_request_invalid"):
+        await client.rebuild("../invalid")
+
+
+@pytest.mark.asyncio
+async def test_rebuild_rejects_invalid_response_and_http_errors() -> None:
+    malformed = dict(example("rebuild", "response.queued"))
+    malformed["state"] = "done"
+
+    def bad_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(202, json=malformed)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(bad_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="rebuild_response_invalid"):
+        await client.rebuild("library-synthetic")
+
+    def conflict(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409,
+            json={
+                "error": {
+                    "code": "operation_conflict",
+                    "message": "A rebuild is already running.",
+                }
+            },
+        )
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(conflict)
+    )
+    with pytest.raises(
+        LibrarySearchServiceError,
+        match="rebuild_http_409_operation_conflict: A rebuild is already running.",
+    ):
+        await client.rebuild("library-synthetic")
+
+
+@pytest.mark.asyncio
+async def test_status_returns_full_per_library_vector_fields() -> None:
+    expected = example("status", "response.disabled")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=expected)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(respond)
+    )
+    result = await client.status(example("status", "request.all"))
+    lib = result["libraries"][0]
+    for field in (
+        "vector_state",
+        "reason_code",
+        "last_updated_at",
+        "clipped_ratio",
+        "operation_id",
+        "document_count",
+        "vector_documents_disabled",
+        "vector_documents_complete",
+        "vector_documents_backfilling",
+    ):
+        assert field in lib
+
+    damaged = json.loads(json.dumps(expected))
+    del damaged["libraries"][0]["vector_documents_backfilling"]
+
+    def damaged_response(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=damaged)
+
+    client = LibrarySearchClient(
+        "http://library-search.test", "token", transport=httpx.MockTransport(damaged_response)
+    )
+    with pytest.raises(LibrarySearchServiceError, match="status_response_invalid"):
+        await client.status(example("status", "request.all"))

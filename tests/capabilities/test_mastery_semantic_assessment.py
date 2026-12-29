@@ -1,6 +1,7 @@
 # Modified by the Gradus project, 2026.
 """Semantic decisions are bounded, fenced, and never manufactured from a failure."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 
 from deeptutor.learning.models import InteractionStatus
 from deeptutor.learning.service import MasteryInteractionError
+from tests._support.library_seed import seed_library
 from tests.capabilities.test_mastery_question_groups import group, leaf
 
 pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
@@ -130,8 +132,13 @@ def model_judge(monkeypatch, answer):
 
 
 @pytest.fixture(autouse=True)
-def source_library(casdoor_kbs):
+def source_library(casdoor_kbs, library_search):
+    global SOURCE_LABEL
+    SOURCE_LABEL = library_search.fresh_label()
     casdoor_kbs("test-kb")
+
+
+SOURCE_LABEL = ""
 
 
 def prepare_sources(service, progress):
@@ -139,8 +146,7 @@ def prepare_sources(service, progress):
     from deeptutor.access.knowledge import resolve_for_rag
     from deeptutor.learning import lesson_evidence
     from deeptutor.learning.models import TopicMetadata, TopicSource, TopicSourceKind
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-    from deeptutor.services.rag.source_pages import SourceRef, source_digest
+    from deeptutor.services.rag.source_pages import SourceRef, parse_artifacts_dir, source_digest
     from tests._support.pdf_fixtures import PDFBuilder
 
     resource = resolve_for_rag("test-kb")
@@ -151,17 +157,27 @@ def prepare_sources(service, progress):
     pdf = PDFBuilder()
     pdf.add_page().text((20, 30), "Synthetic alpha and beta evidence.")
     pdf.write(pdf_path)
-    version = directory / "version-1"
-    storage.create_database(version / "fulltext_index.sqlite3").close()
-    storage.LocatorSchema.write_metadata(version)
-    (directory / "metadata.json").write_text(json.dumps({"rag_provider": "library_search"}))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        executor.submit(
+            seed_library,
+            directory,
+            SOURCE_LABEL,
+            {"lesson.pdf": "Synthetic alpha and beta evidence."},
+        ).result()
+    pdf.write(pdf_path)
+    metadata_path = directory / "metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    metadata["rag_provider"] = "library_search"
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     ref = SourceRef(
         kb_ref="test-kb",
         document_key="lesson.pdf",
         source_digest=source_digest(pdf_path),
         page_index=0,
     ).model_dump()
-    (version / "source_pages.json").write_text(json.dumps({"schema_version": 1, "pages": [ref]}))
+    artifacts = parse_artifacts_dir(directory)
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "source_pages.json").write_text(json.dumps({"schema_version": 1, "pages": [ref]}))
     service.store.put_topic(
         TopicMetadata(path_id="p"),
         [

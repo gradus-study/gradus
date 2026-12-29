@@ -1,8 +1,8 @@
 """Make the repository's ``scripts`` namespace importable from the server process.
 
-``scripts/`` (``import_ocr_cache``, ``migrate.kb_plan``) lives next to the ``deeptutor``
+``scripts/`` (``import_ocr_cache``) lives next to the ``deeptutor``
 package in a source checkout and is not part of the installed package list.  The
-incremental ingest reuses those modules unchanged, so the checkout root is added to
+incremental ingest reuses that module, so the checkout root is added to
 ``sys.path`` once when it holds a ``scripts`` directory.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).

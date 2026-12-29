@@ -11,7 +11,6 @@ from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
 
-from .contracts import RetrievalSourceItem
 from .given_passages import UNREAD_NOTE, read_given_texts
 from .own_materials import OwnMaterials, drop_copies, measure_own_rows
 from .retrieval_search_v5_runtime import (
@@ -108,7 +107,7 @@ async def search_what_the_student_has(
             mark_course_files(rows, used, own.course_names(textbook))
         except Exception:
             notes.append("Optional course preference lookup failed.")
-    held = result is not None and result.held
+    held = result is not None and result.held and not result.unranked
     notes += own.notes
     return _joined(request_body.query, sent, own, rows, notes, top_k=top_k, held=held)
 
@@ -155,6 +154,14 @@ def _joined(
     held: bool,
 ) -> RetrievalSearchV5Response:
     """One answer: the passages the student sent go first, and leave the others half the places."""
+    if (
+        own.failure
+        and own.failure != "search_timeout"
+        and own.folders
+        and not own_rows
+        and sent.outcome != "results"
+    ):
+        return classify_search_failure(phase="search", error_code=own.failure)
     sent_rows = [source.model_dump() for source in sent.sources]
     _, rows = drop_copies(sent_rows, measure_own_rows(sent_rows, own_rows))
     room = min(len(rows), max((top_k + 1) // 2, top_k - len(sent.sources)))
@@ -164,7 +171,7 @@ def _joined(
         reason = sent.reason_code
         if reason in ("no_sources", "no_more_sources"):
             held = held or reason == "no_more_sources"
-            reason = "no_more_sources" if held and not own.incomplete else "no_sources"
+            reason = "no_more_sources" if held and not own.failure else "no_sources"
         return sent.model_copy(
             update={"reason_code": reason, "notes": safe_notes([*sent.notes, *notes])}
         )
@@ -237,9 +244,7 @@ async def search_student_content(
         logger.warning("Student content search failed: %s", type(exc).__name__)
         return classify_search_failure(phase="search", error=exc)
     sources = [
-        RetrievalSourceItem.model_validate(
-            {**row, "source_identity": "from_student", "material_role": "none"}
-        )
+        source_item({**row, "source_identity": "from_student", "material_role": "none"})
         for row in rows[:top_k]
     ]
     threshold = match_threshold()
@@ -259,7 +264,11 @@ async def search_student_content(
             else []
         ),
         # The tutor service writes the same sentence when one of its own searches fails.
-        *(f"部分检索不可用:{reason}" for reason in failures),
+        *(
+            f"部分检索不可用:{reason}"
+            for reason in failures
+            if response.reason_code != "match_unmeasured"
+        ),
     ]
     return response.model_copy(
         update={

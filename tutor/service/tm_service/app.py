@@ -468,6 +468,7 @@ def create_app(
             # Always set, so a caller's own metadata key never counts as an attachment.
             metadata["attachments"] = [item.model_dump() for item in turn.attachments]
             metadata["earlier_turns"] = readable_earlier_turns(turn)
+            metadata["handoff_allowed"] = turn.handoff_allowed
             raw_tm_params = metadata.get("tm_params")
             if raw_tm_params is None:
                 # `null` (or an absent key) means "no per-turn overrides".

@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -30,43 +28,11 @@ else:  # pragma: no cover - optional dependency in lightweight envs
     router = None
 
 
+from tests._support.library_seed import seed_library
 from tests.api.knowledge_router.support import (
     _build_app,
     _store_entry,
-    _write_ready_library_search_version,
 )
-
-
-def _library_search_pipeline(kb_base: Path, fts):
-    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-    from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
-    from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
-
-    class Expander:
-        async def expand(self, original: str, *, max_queries: int):
-            del max_queries
-            return SimpleNamespace(queries=[original], generation="fallback")
-
-    class Judge:
-        @staticmethod
-        def is_configured() -> bool:
-            return True
-
-        async def score(self, _query, candidates, *, max_requests=None):
-            del max_requests
-            return JudgeResult([2.0] * len(candidates), requests_used=1)
-
-    return LibrarySearchPipeline(
-        str(kb_base),
-        config=LibrarySearchConfig(
-            jev_url="http://127.0.0.1:9/decisions",
-            jev_api_key_env="SYNTHETIC_TEST_KEY",
-            qgate_max_calls=48,
-        ),
-        expander=Expander(),
-        judge=Judge(),
-        fts_pipeline=fts,
-    )
 
 
 @pytest.mark.parametrize("name", ["默认", "default", "current"])
@@ -257,9 +223,7 @@ def test_delete_refuses_a_slash_name_with_parent_components() -> None:
     manager._save_config()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.post(
-            "/api/knowledge-bases/delete", json={"name": "missing/../outside"}
-        )
+        response = client.post("/api/knowledge-bases/delete", json={"name": "missing/../outside"})
 
     assert response.status_code == 404
     assert "missing/../outside" in manager._load_config()["knowledge_bases"]
@@ -338,9 +302,7 @@ def test_delete_slash_library_refuses_an_unavailable_account_directory(monkeypat
     with TestClient(_build_app(), headers=auth_headers()) as client:
         with monkeypatch.context() as patch:
             patch.setattr(Path, "iterdir", unavailable_accounts)
-            response = client.post(
-                "/api/knowledge-bases/delete", json={"name": "Algebra/notes"}
-            )
+            response = client.post("/api/knowledge-bases/delete", json={"name": "Algebra/notes"})
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Library cannot be safely deleted right now"
@@ -382,48 +344,34 @@ def test_delete_kb_file_success_and_traversal(monkeypatch, tmp_path: Path) -> No
         assert not test_file.exists()
 
 
-def test_delete_library_search_file_removes_the_persisted_reader_catalog(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """A deleted book must not keep answering from its persisted TOC file."""
-    from deeptutor.services.rag.pipelines.library_search.book_catalog import (
-        TreeCatalogBuilder,
-    )
-
+def test_delete_library_search_file_drops_retrieval_results(tmp_path: Path, library_search) -> None:
+    """The reader catalog no longer exposes a document after its source is deleted."""
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = Path(manager.base_dir) / "chem"
-    raw_dir = kb_dir / "raw"
-    raw_dir.mkdir(parents=True)
-    target = raw_dir / "notes.md"
-    target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
+    ids = seed_library(
+        kb_dir,
+        library_search.fresh_label(),
+        {"notes.md": [{"text": "Synthetic section text.", "section": "Notes"}]},
+    )
+    target = kb_dir / "raw" / "notes.md"
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
-    _write_ready_library_search_version(kb_dir)
-    _kb_root, storage_dir, _cache_root = TreeCatalogBuilder._paths(
-        SimpleNamespace(base_dir=manager.base_dir, name="chem")
-    )
-    catalog = TreeCatalogBuilder._document_catalog_path(storage_dir, "notes.md")
-    catalog.parent.mkdir(parents=True, exist_ok=True)
-    catalog.write_text("{}", encoding="utf-8")
+    from deeptutor.tools.rag_tool import rag_search
 
-    class Pipeline:
-        async def remove_document(self, _kb_name: str, _document_key: str) -> bool:
-            return True
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        before = asyncio.run(rag_search(query="section text", kb_name="chem"))
+        assert {source["document_key"] for source in before["sources"]} == {"notes.md"}
 
-    import deeptutor.services.rag.factory as rag_factory
+        removed = client.delete("/api/knowledge-bases/chem/files/notes.md")
+        assert removed.status_code == 200
+        after = asyncio.run(rag_search(query="section text", kb_name="chem"))
 
-    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
-
-    # Call the route directly: this environment's Starlette TestClient portal
-    # cannot start, and the behavior under test is the delete path itself.
-    result = asyncio.run(knowledge_router_module.delete_kb_file("chem", "notes.md"))
-
-    assert result["status"] == "ok"
     assert not target.exists()
-    assert not catalog.exists()
+    assert ids["notes.md"]
+    assert "notes.md" not in {source["document_key"] for source in after["sources"]}
 
 
 def test_delete_kb_file_checks_metadata_before_removing_index(monkeypatch, tmp_path: Path) -> None:
@@ -458,35 +406,18 @@ def test_delete_kb_file_checks_metadata_before_removing_index(monkeypatch, tmp_p
     assert (kb_dir / "metadata.json").read_bytes() == b"{"
 
 
-def test_delete_old_schema_file_returns_409_and_preserves_everything(
-    monkeypatch, tmp_path: Path
+def test_delete_library_search_file_keeps_other_files_searchable(
+    tmp_path: Path, library_search
 ) -> None:
-    import sqlite3
-
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
-
+    """Deleting an indexed file removes it from the service and keeps other files."""
     manager = knowledge_router_module.current_kb_manager()
-    kb_base = Path(manager.base_dir)
-    kb_dir = kb_base / "chem"
-    raw = kb_dir / "raw"
-    raw.mkdir(parents=True)
-    target = raw / "notes.md"
-    target.write_text("# Notes\n\nreaction evidence", encoding="utf-8")
-    fts = FulltextIndex(str(kb_base))
-    assert asyncio.run(fts.initialize("chem", [str(target)]))
-    storage_dir = kb_dir / "version-1"
-    db_path = storage_dir / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=3")
-        connection.commit()
-    protected = [db_path, storage_dir / "meta.json"]
-    pages_path = storage_dir / "source_pages.json"
-    if pages_path.is_file():
-        protected.append(pages_path)
-    before = {path: path.read_bytes() for path in protected}
-    original_raw = target.read_bytes()
+    kb_dir = Path(manager.base_dir) / "chem"
+    seed_library(
+        kb_dir,
+        library_search.fresh_label(),
+        {"notes.md": "Synthetic reaction evidence.", "other.md": "Synthetic other material."},
+    )
+    target = kb_dir / "raw" / "notes.md"
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
@@ -495,57 +426,31 @@ def test_delete_old_schema_file_returns_409_and_preserves_everything(
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.delete("/api/knowledge-bases/chem/files/notes.md")
+    assert response.status_code == 200
+    assert not target.exists()
+    from deeptutor.tools.rag_tool import rag_search
 
-    assert response.status_code == 409
-    detail = response.json()["detail"]
-    assert detail["error_type"] == "fts_schema_mismatch"
-    assert detail["needs_reindex"] is True
-    assert "outdated" in detail["message"]
-    assert "rebuild" in detail["message"].lower()
-    assert target.read_bytes() == original_raw
-    for path, content in before.items():
-        assert path.read_bytes() == content
+    search = asyncio.run(rag_search(query="other material", kb_name="chem"))
+    assert {source["document_key"] for source in search["sources"]} == {"other.md"}
 
 
 def test_delete_library_search_file_uses_relative_key_and_search_drops_it(
-    monkeypatch, tmp_path: Path
+    tmp_path: Path, library_search
 ) -> None:
-    from deeptutor.services.rag import factory as rag_factory
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
-
     manager = knowledge_router_module.current_kb_manager()
     kb_base = Path(manager.base_dir)
     kb_dir = kb_base / "chem"
     raw_dir = kb_dir / "raw"
+    seed_library(
+        kb_dir,
+        library_search.fresh_label(),
+        {
+            "a/book.md": "First synthetic shared chemical evidence.",
+            "b/book.md": "Second synthetic shared chemical evidence.",
+        },
+    )
     first = raw_dir / "a" / "book.md"
     second = raw_dir / "b" / "book.md"
-    first.parent.mkdir(parents=True)
-    second.parent.mkdir(parents=True)
-    first.write_text("first", encoding="utf-8")
-    second.write_text("second", encoding="utf-8")
-
-    def loader(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
-        key = path.relative_to(raw_dir).as_posix()
-        return [
-            SimpleNamespace(
-                text=f"{key} shared chemical evidence",
-                metadata={
-                    "file_name": path.name,
-                    "document_key": key,
-                    "source_digest": hashlib.sha256(key.encode()).hexdigest(),
-                    "section": key,
-                    "locator_kind": "section",
-                },
-            )
-        ]
-
-    fts = FulltextIndex(str(kb_base), document_loader=loader)
-    assert asyncio.run(fts.initialize("chem", [str(first), str(second)]))
-
-    pipeline = _library_search_pipeline(kb_base, fts)
-    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: pipeline)
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",
@@ -558,5 +463,7 @@ def test_delete_library_search_file_uses_relative_key_and_search_drops_it(
     assert not first.exists()
     assert second.exists()
 
-    result = asyncio.run(pipeline.search("shared", "chem"))
+    from deeptutor.tools.rag_tool import rag_search
+
+    result = asyncio.run(rag_search(query="chemical evidence", kb_name="chem"))
     assert {source["document_key"] for source in result["sources"]} == {"b/book.md"}

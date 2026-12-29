@@ -57,7 +57,7 @@ from .attachments import (
     record_library_copy,
 )
 from .doc_weights import kb_config_entry
-from .index_probe import latest_ready_provider_version
+from .library_search_readers import has_library_identity, read_library_statuses
 from .pipelines.library_search.coverage import indexed_and_unread_documents
 from .upload_submission import UploadSubmission
 
@@ -457,14 +457,18 @@ def _library_reading(session_id: str, attachment_id: str, filename: str) -> _Rea
         return _Reading("running" if row.state in {"queued", "ocr_running"} else "failed")
     if is_worked_on(folder, kb_config_entry(folder.parent, folder.name)):
         return _Reading("running")
-    # Shared libraries built by other tools record no hashes.
-    return _Reading("done") if not ref and name in _searchable(folder) else None
+    # Shared libraries built by other tools record no hashes; a damaged metadata file also
+    # hides them, while the OCR ledger still records completed ingestion.
+    if not ref and ((row and row.state == "ingested") or name in _searchable(folder)):
+        return _Reading("done", tuple(row.gap_pages) if row else ())
+    return None
 
 
 def _searchable(kb_dir: Path) -> Collection[str]:
-    version = latest_ready_provider_version(kb_dir, "library_search")
-    directory = Path(str(version["storage_path"])) if version else None
-    return indexed_and_unread_documents(kb_dir, directory)[0]
+    if not kb_dir.is_dir() or not has_library_identity(kb_dir):
+        return []
+    status = read_library_statuses([kb_dir])[kb_dir]
+    return indexed_and_unread_documents(kb_dir)[0] if status["usable"] else []
 
 
 def status_with_library(session_id: str, attachment_id: str, status: dict) -> dict:

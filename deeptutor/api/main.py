@@ -106,6 +106,38 @@ def _forget_recognition_records(_user_id: str, places) -> int:
     return forget_libraries_gone_from(places)
 
 
+async def _verify_library_search_compatibility() -> None:
+    if not (
+        os.environ.get("LIBRARY_SEARCH_SERVICE_URL", "").strip()
+        and os.environ.get("LIBRARY_SEARCH_TOKEN", "").strip()
+    ):
+        return
+    from deeptutor.services.rag.library_search_client import (
+        LibrarySearchContractMismatchError,
+        LibrarySearchServiceError,
+        LibrarySearchTimeoutError,
+    )
+    from deeptutor.services.rag.library_search_client import (
+        from_env as library_search_client_from_env,
+    )
+
+    try:
+        await library_search_client_from_env().verify_service_compatibility()
+    except LibrarySearchContractMismatchError:
+        raise
+    except (LibrarySearchTimeoutError, TimeoutError, OSError) as exc:
+        logger.warning("Library search service version check skipped: %s", exc)
+    except LibrarySearchServiceError as exc:
+        detail = str(exc)
+        if detail.startswith("status_http_5") or detail in (
+            "status_unavailable",
+            "status_transport_error",
+        ):
+            logger.warning("Library search service version check skipped: %s", exc)
+            return
+        raise
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from deeptutor.runtime.isolated_worker import (
@@ -182,6 +214,7 @@ async def _application_lifespan(app: FastAPI):
         from deeptutor.services.kb_catalog.reading import forget_account
 
         subscribe(AccountEvent.deleted, forget_account)
+        await _verify_library_search_compatibility()
     migration_reports = await application_container.run_startup_data_migrations()
     legacy_reports = migration_reports["legacy_chat"]
     migrated_reports = [report for report in legacy_reports if report.get("source_hash")]
@@ -273,17 +306,6 @@ async def _application_lifespan(app: FastAPI):
         opening_indexes = OpeningIndexes.of(app)
         opening_indexes.listen()
 
-    # The first search of a library need not wait for its dense index; nothing waits for this.
-    dense_preload = None
-    if module_enabled("knowledge"):
-        try:
-            from deeptutor.access.knowledge import admin_kb_base_dir
-            from deeptutor.services.rag.hybrid import preload
-
-            dense_preload = preload.start(admin_kb_base_dir())
-        except Exception as e:
-            logger.warning(f"Dense index preload failed to start: {e}")
-
     from deeptutor.modules.services import module_service_callbacks
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
@@ -353,9 +375,6 @@ async def _application_lifespan(app: FastAPI):
             logger.warning(f"Book catalog prebuild failed to stop: {e}")
     if opening_indexes is not None:
         await opening_indexes.stop()
-    if dense_preload is not None:
-        await dense_preload.stop()
-
     if ocr_ticker_started:
         try:
             await ocr_incremental_service.stop_ticker()
@@ -406,6 +425,7 @@ async def _application_lifespan(app: FastAPI):
         logger.info("Agentic LLM client pool closed")
     except Exception as e:
         logger.warning(f"Failed to close agentic LLM client pool: {e}")
+
 
 from deeptutor.api.session_renewal import SessionRenewalMiddleware  # noqa: E402
 from deeptutor.api.stream_guard import StreamGuardMiddleware  # noqa: E402

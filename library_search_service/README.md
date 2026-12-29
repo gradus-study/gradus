@@ -37,9 +37,21 @@
 
 ## 检索
 
-`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行全文检索；每次先取 AND 命中，再用 OR 命中补到该条 `recall_count`。资料权重、资料范围和行排除条件在 SQLite FTS5 `bm25()` 排序和 `LIMIT` 截断前应用。关键词列表和保留的定位段按 RRF 合并；可选学科补搜按各查询的 AND/OR 阶段归一分数后补足候选。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
+`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行一次 OR 全文检索（SQLite FTS5），取 `recall_count` 条命中。资料权重、资料范围和行排除条件在 SQLite FTS5 `bm25()` 排序和 `LIMIT` 截断前应用。关键词列表和保留的定位段按 RRF 合并；可选学科补搜同样以 RRF 合并宽查询结果并补足候选缺口。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
 
-降级策略如下：向量阶段失败（索引缺失、加载中、损坏、模型不匹配或向量服务不可用）时，按库记录向量降级并保留可用向量结果，仍对关键词（或已融合）候选执行精排；只有精排本身失败时才退回关键词顺序并返回空匹配分。失败原因在 `degradations` 中说明。精排按 50 条分批并发调用，并共用单次总超时预算（`LIBRARY_SEARCH_TIMEOUT`）。SQLite 与 FAISS 工作经有界线程池运行。
+降级策略如下：向量阶段失败（索引缺失、加载中、损坏、模型不匹配或向量服务不可用）时，按库记录向量降级并保留可用向量结果，仍对关键词（或已融合）候选执行精排；只有精排本身失败时才退回关键词顺序并返回空匹配分。失败原因在 `degradations` 中说明，并按库记录警告日志（不含查询词和正文）。精排按 50 条分批并发调用，并共用单次总超时预算（`LIBRARY_SEARCH_TIMEOUT`）。SQLite 与 FAISS 工作经有界线程池运行。
+
+### 各种情况下的降级行为
+
+| 情况 | `reason_code` | 向量召回 | 关键词召回 | 精排 / `match_score` | 日志记录 |
+|---|---|---|---|---|---|
+| 没建（已启用向量但尚无索引） | `vector_index_missing` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 补算中（部分段仍待补算） | 无（不触发整库降级） | 已完成段正常召回 | 正常（含待补算段） | 正常执行，返回 `match_score` | 不记降级警告 |
+| 损坏（索引文件或数据不可读） | `vector_index_corrupt` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 模型不符（索引与配置模型不一致） | `vector_model_mismatch` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 外部向量服务不可用 | `vector_service_unavailable` | 跳过受影响库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 载入中（启动预加载未完成） | `service_loading` | 跳过该库 | 正常 | 正常执行，返回 `match_score` | 按库记录警告（`stage=vector`） |
+| 精排失败（不可用或超时） | `rerank_service_unavailable` | 不受影响 | 正常 | 退回关键词顺序，`match_score` 为 `null` | 按实际提供候选的库逐库记录警告（`stage=rerank`）；`/internal/lib/rerank` 无库标签时记 `<none>` |
 
 检索模型的运维配置均从服务环境读取：`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_CONCURRENCY`、`LIBRARY_SEARCH_QUEUE_SIZE`、`LIBRARY_SEARCH_ATTEMPTS` 和 `LIBRARY_SEARCH_TIMEOUT`。前四项分别给出端点和模型标识；令牌值只在请求时从 `LIBRARY_SEARCH_API_KEY_ENV` 指定的环境变量读取，不写日志。未设置时默认变量名为 `LIBRARY_SEARCH_API_KEY`。重试次数、超时、并发和排队上限沿用原有默认值。全文检索直接使用 SQLite FTS5 内置 `bm25()` 打分，不再需要额外缓存或 `b` 参数配置。
 
@@ -57,7 +69,46 @@ SQLite 和 FAISS 文件只在 `storage/` 里读写；HTTP、检索和写入流�
 uvicorn library_search_service.app:app --host 0.0.0.0 --port 8000
 ```
 
-`LIBRARY_SEARCH_TOKEN` 必须配置。`LIBRARY_SEARCH_WORKER_THREADS` 默认 `4`，`LIBRARY_SEARCH_OMP_THREADS` 默认 `1`；二者是运维配置，必须为正整数。默认值是压测前的临时值，后续负载测试确定正式值。FAISS/OpenMP 和 SQLite 阻塞调用走线程池；外部 HTTP 调用应直接异步等待。
+`LIBRARY_SEARCH_TOKEN` 必须配置。`LIBRARY_SEARCH_WORKER_THREADS` 默认 `4`，`LIBRARY_SEARCH_OMP_THREADS` 默认 `1`；二者是运维配置，必须为正整数。默认值基于下方 4 核受限的合成压测确定：`workers=4, omp=1` 与 `workers=4, omp=2` 表现相近（远好于 `workers=8` 在 4 核下的执行争用），选 `(4, 1)` 以避免 OpenMP 线程超订。FAISS/OpenMP 和 SQLite 阻塞调用走线程池；外部 HTTP 调用应直接异步等待。
+
+## 压测
+
+`benchmark.py` 通过存储层公开接口生成确定性的合成语料（不直接导入 `sqlite3`），并使用可配置延迟的进程内模拟 embed/rerank 传输层测量单路、并发与阶段耗时拆分。FTS5 与 FAISS 列统计的是工作线程内的纯执行时间（不含线程池排队），`total` 列统计完整的端到端耗时（含排队与模型等待）：
+
+```bash
+# 并发与线程扫描（带 1024 维 SQ8 向量，50 ms 模拟模型延迟）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 50000 --passages-per-doc 1000 \
+  --concurrency 8 --thread-sweep 4:1,4:2,8:1 \
+  --model-latency-ms 50 --repeats 2
+
+# 2 倍教材规模纯 FTS5 延迟检查（简洁查询与高频英文停用词长句）
+taskset -c 0-3 python -m library_search_service.benchmark \
+  --passages 660000 --passages-per-doc 2000 \
+  --scale-check --scale-threshold-s 0.5 --repeats 2
+```
+
+### 实测结果（CPython 3.14，`taskset -c 0-3` 四核限制）
+
+50,000 段合成语料（含 1024 维 SQ8 向量，每次 embed/rerank 模拟延迟 50 ms，单组 `n=16`；FTS/FAISS 为工作线程内执行时间）：
+
+| 并发 | `workers` | `omp` | 总 p50 (ms) | 总 p95 (ms) | FTS p50/p95 (ms) | FAISS p50/p95 (ms) | 模型 p50/p95 (ms) | QPS |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 4 | 1 | 151.11 | 162.72 | 28.58 / 36.67 | 8.46 / 10.32 | 100.34 / 100.62 | 6.58 |
+| 8 | 4 | 1 | 190.75 | 266.44 | 33.25 / 45.06 | 21.37 / 36.10 | 102.01 / 104.13 | 34.93 |
+| 1 | 4 | 2 | 147.83 | 153.91 | 26.41 / 32.28 | 7.91 / 9.75 | 100.31 / 101.84 | 6.73 |
+| 8 | 4 | 2 | 195.35 | 256.05 | 33.06 / 44.31 | 23.38 / 34.90 | 102.34 / 105.84 | 35.37 |
+| 1 | 8 | 1 | 146.62 | 154.58 | 26.26 / 34.14 | 7.90 / 8.67 | 100.29 / 100.40 | 6.75 |
+| 8 | 8 | 1 | 170.68 | 264.63 | 37.69 / 86.63 | 16.34 / 56.46 | 102.00 / 105.57 | 37.26 |
+
+660,000 段合成语料（2 倍教材规模，纯 FTS5，单路 `workers=4, omp=1` 无排队，模型延迟 0 ms，`n=16`；按提交到完成计时）：
+
+| 查询类型 | 总 p50 (ms) | 总 p95 (ms) | FTS p50/p95 (ms) | QPS | 0.5 s 阈值 |
+|---|---|---|---|---|---|
+| 简洁关键词 | 296.88 | 376.88 | 295.47 / 375.32 | 3.25 | 通过 |
+| 停用词密集长句 | 869.61 | 1013.90 | 868.11 / 1011.79 | 1.14 | 未通过 |
+
+说明：简洁关键词查询在 660,000 段下满足 0.5 s 单路 FTS5 p95 预算；包含大量高频英文停用词的长句 OR 查询需要扫描大部分倒排表并逐行计算 `bm25()`，p95 达到 1.01 s。后续如需收紧长句尾延迟，可在调用方查询整形或停用词过滤上继续优化。
 
 ## 测试
 

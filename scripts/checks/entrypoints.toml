@@ -87,3 +87,9 @@ caller = "`web/scripts/build-brand-icons.mts` (`npm run build:brand-icons`) read
 path = "web/app/presentation-demo/page.tsx"
 kind = "动态加载"
 caller = "Next.js serves it by its place under `web/app/`; a development page for typesetting that returns notFound() in production."
+
+[[entry]]
+path = "deeptutor/services/rag/book_meta_publish.py"
+symbol = "match_documents"
+kind = "运维时手动执行"
+caller = "`scripts/book_meta_publish.py` (`match_documents`) calls it when publishing book metadata."

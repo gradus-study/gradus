@@ -10,6 +10,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import CurrentUser
@@ -130,6 +131,8 @@ class KnowledgeBaseInitializer:
             "version": "1.0",
             "rag_provider": self.rag_provider,
             "needs_reindex": False,
+            "library_search_label": str(uuid4()),
+            "library_search_documents": {},
         }
 
         atomic_write_json(self.kb_dir / "metadata.json", metadata)
@@ -285,15 +288,20 @@ class KnowledgeBaseInitializer:
     async def display_statistics_generic(self) -> None:
         """Display basic statistics."""
         raw_files = list(self.raw_dir.glob("*")) if self.raw_dir.exists() else []
-        from deeptutor.services.rag.index_probe import inspect_kb_versions
+        from deeptutor.services.rag.library_search_readers import (
+            has_library_identity,
+            read_library_statuses_async,
+        )
 
-        index_versions = inspect_kb_versions(self.kb_dir, self.rag_provider)
+        status = None
+        if has_library_identity(self.kb_dir):
+            status = (await read_library_statuses_async([self.kb_dir]))[self.kb_dir]
 
         logger.info("=" * 50)
         logger.info("Knowledge Base Statistics")
         logger.info("=" * 50)
         logger.info(f"Raw documents: {len(raw_files)}")
-        logger.info(f"Index versions: {len(index_versions)}")
+        logger.info("Indexed documents: %s", status["document_count"] if status else 0)
         logger.info(f"Provider used: {self.rag_provider}")
         logger.info("=" * 50)
 

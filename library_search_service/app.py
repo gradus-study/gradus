@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from functools import partial
 import hmac
 from typing import AsyncIterator
 
@@ -22,6 +23,8 @@ from library_search_service.contracts import (
     MoveDocumentResponse,
     ReadRequest,
     ReadResponse,
+    RebuildRequest,
+    RebuildResponse,
     RemoveDocumentRequest,
     RemoveDocumentResponse,
     RerankRequest,
@@ -57,8 +60,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
     registry = LibraryRegistry(settings.data_directory)
-    app.state.index_manager = VectorIndexManager(registry)
     model_client = ModelClient(ModelSettings.from_environment())
+    app.state.index_manager = VectorIndexManager(
+        registry, expected_model_id=model_client.config.embed_model
+    )
     app.state.model_client = model_client
     app.state.search_executor = SearchExecutor(
         app.state.index_manager, app.state.runner, model_client
@@ -253,6 +258,25 @@ async def move(payload: MoveDocumentRequest, request: Request) -> MoveDocumentRe
 
 
 @app.post(
+    "/internal/lib/rebuild",
+    response_model=RebuildResponse,
+    responses={
+        401: {"model": ErrorEnvelope},
+        404: {"model": ErrorEnvelope},
+    },
+    dependencies=[Depends(require_bearer)],
+)
+async def rebuild(payload: RebuildRequest, request: Request) -> RebuildResponse:
+    """Schedule a full vector index rebuild for one library label."""
+    operation_id, state = await request.app.state.backfill.rebuild(payload.library_id)
+    return RebuildResponse(
+        library_id=payload.library_id,
+        operation_id=operation_id,
+        state=state,
+    )
+
+
+@app.post(
     "/internal/lib/status",
     response_model=StatusResponse,
     responses={401: {"model": ErrorEnvelope}},
@@ -262,7 +286,11 @@ async def status(payload: StatusRequest, request: Request) -> StatusResponse:
     """Return contract versions and per-library preload and vector status."""
     manager: VectorIndexManager = request.app.state.index_manager
     libraries = await request.app.state.runner.run_blocking(
-        manager.statuses, payload.library_ids or None
+        partial(
+            manager.statuses,
+            payload.library_ids or None,
+            active_operations=request.app.state.backfill.active_operations(),
+        )
     )
     return StatusResponse(
         contract_versions={

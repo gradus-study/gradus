@@ -1,14 +1,14 @@
 """Cross-chapter retrieval: soft quota, concept plan retry and the book-language lane.
 
-Offline only: every judge, concept LLM client, expander and FTS document loader is a fake defined here.
-No network, no LLM, no book text, no settings files. Synthetic Chinese and English text only.
+The real search service stores and retrieves synthetic Chinese and English passages.
+Only the model boundaries are faked; no external network or book text is used.
 
 Interface assumptions (the implementation must match these):
   A3  query_expander.decompose_concepts(question, *, intent, llm_client, multi_concept, timeout_seconds,
       complete_kwargs) keeps its signature. A reply that fails parsing is retried exactly once (2 calls in
       total); if still fallback_split the pipeline merges lane queries into the concept queries, visible
       in result["retrieval"]["trace"]["concept_plan"]["queries"].
-  A4  position.load_exercise_rows(db_path, *, document_keys=None) keeps its signature; the book-language
+  A4  position.load_exercise_rows(directory, *, document_keys=None) reads service passages; the book-language
       lane is observed in result["retrieval"]["lanes"] (one lane with language "en" that ran queries).
       The book-language lane runs only when the question has a parsed
       exercise position or an active concept plan, and then emits only the position query; without either,
@@ -21,6 +21,7 @@ Interface assumptions (the implementation must match these):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -34,14 +35,19 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from deeptutor.knowledge.document_registry import document_id_for_path  # noqa: E402
+from deeptutor.services.rag.library_search_readers import read_document_passages  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.query_expander import (  # noqa: E402
     ExpandedQueries,
     decompose_concepts,
 )
+from tests._support.library_seed import seed_library  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 DIGEST = "b" * 64
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "single_chapter_baseline.json"
@@ -171,34 +177,30 @@ def build_pipeline(
     config: LibrarySearchConfig | None = None,
 ) -> tuple[LibrarySearchPipeline, list[str], FakeJudge]:
     """Index ``documents`` as the KB ``books`` under ``root`` and return the pipeline."""
-    raw = root / "knowledge_bases" / "books" / "raw"
-    raw.mkdir(parents=True)
-    paths = []
-    for name in documents:
-        path = raw / name
-        path.write_bytes(b"fake")
-        paths.append(str(path))
-    fts = FulltextIndex(
-        str(root / "knowledge_bases"),
-        document_loader=lambda path, _kb: list(documents.get(path.name, [])),
-    )
+    seed_documents(root, documents)
+    paths = [str(root / "knowledge_bases" / "books" / "raw" / name) for name in documents]
     judge = judge or FakeJudge()
     pipeline = LibrarySearchPipeline(
         str(root / "knowledge_bases"),
         config=config or make_config(),
         expander=FakeExpander(queries),
         judge=judge,
-        fts_pipeline=fts,
         concept_client=concept_client,
     )
-    assert asyncio.run(pipeline.initialize("books", paths))
     return pipeline, paths, judge
 
 
-def storage_db(root: Path) -> Path:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    return storage.database_path(next(root.rglob("fulltext_index.sqlite3")).parent)
+def seed_documents(root: Path, documents: dict[str, list[Any]]) -> None:
+    """Write each synthetic row as a passage, retaining its text and locator metadata."""
+    label = f"cross-chapter-{hashlib.sha256(str(root).encode()).hexdigest()[:16]}"
+    seed_library(
+        root / "knowledge_bases" / "books",
+        label,
+        {
+            name: [{**row.metadata, "text": row.text} for row in rows]
+            for name, rows in documents.items()
+        },
+    )
 
 
 def not_implemented(what: str) -> None:
@@ -400,10 +402,11 @@ def _exercise_corpus() -> dict[str, list[SimpleNamespace]]:
 def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) -> None:
     """A page with no section label whose previous page is the chapter's 习题 section is an
     exercise candidate; the chapter-2 pages and the other book are not."""
-    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
-
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
-    texts = [str(item.get("content") or "") for item in load_exercise_rows(storage_db(tmp_path))]
+    texts = [
+        str(item.get("content") or "")
+        for item in load_exercise_rows(tmp_path / "knowledge_bases" / "books")
+    ]
     joined = "\n".join(texts)
     assert any("PAGE1-EXERCISE-MARK" in text for text in texts), (
         "section-marked page stays a candidate"
@@ -420,10 +423,15 @@ def test_continuation_page_of_exercise_section_is_a_candidate(tmp_path: Path) ->
 
 def test_continuation_rows_respect_document_scope(tmp_path: Path) -> None:
     """Document_keys still restricts exercise rows to the named book."""
-    from deeptutor.services.rag.pipelines.library_search.position import load_exercise_rows
-
     build_pipeline(tmp_path, _exercise_corpus(), queries=["有理数"])
-    rows = load_exercise_rows(storage_db(tmp_path), document_keys=["plainbook.md"])
+    rows = load_exercise_rows(
+        tmp_path / "knowledge_bases" / "books",
+        document_keys=[
+            document_id_for_path(
+                tmp_path / "knowledge_bases" / "books" / "metadata.json", "plainbook.md"
+            )
+        ],
+    )
     assert rows == []
 
 
@@ -502,6 +510,28 @@ def test_book_language_lane_runs_when_book_language_differs(tmp_path: Path) -> N
         )
 
 
+def test_figure_reader_translates_backend_path_before_service_read(tmp_path: Path) -> None:
+    pipeline, _paths, _judge = build_pipeline(
+        tmp_path,
+        {"figure_book.md": [doc("figure_book.md", "Chapter 1", "See Figure 1-1.", page_index=0)]},
+        queries=["Figure 1-1"],
+    )
+    directory = tmp_path / "knowledge_bases" / "books"
+    metadata = directory / "metadata.json"
+    document_id = document_id_for_path(metadata, "figure_book.md")
+    row = read_document_passages(directory, document_id)[0]
+    source = {
+        **row,
+        "document_key": "figure_book.md",
+        "reference_text": "See Figure 1-1.",
+        "text": row["content"],
+    }
+
+    candidates = pipeline._figure_candidate_set(directory, [source])
+
+    assert candidates.universe == ()
+
+
 def test_no_position_no_plan_adds_no_book_language_queries(tmp_path: Path) -> None:
     """The original no-position question on an English
     book, "特征值 的 定义 是 什么", with no concept plan, adds no book-language lane queries.
@@ -519,7 +549,10 @@ def test_no_position_no_plan_adds_no_book_language_queries(tmp_path: Path) -> No
     )
     scoped = asyncio.run(
         pipeline.search(
-            question, "books", intent=INTENT_DEFINITION, document_keys=["english_book.md"]
+            question,
+            "books",
+            intent=INTENT_DEFINITION,
+            document_keys=["english_book.md"],
         )
     )
     unscoped_pipeline, _paths, _judge = build_pipeline(
@@ -542,7 +575,10 @@ def test_book_language_lane_not_needed_when_languages_match(tmp_path: Path) -> N
     pipeline, _paths, _judge = build_pipeline(tmp_path, documents, queries=["特征值 矩阵"])
     result = asyncio.run(
         pipeline.search(
-            BASELINE_QUESTION, "books", intent=INTENT_DEFINITION, document_keys=["base00.md"]
+            BASELINE_QUESTION,
+            "books",
+            intent=INTENT_DEFINITION,
+            document_keys=["base00.md"],
         )
     )
     assert isinstance(result["retrieval"]["lanes"], list)

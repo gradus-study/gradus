@@ -344,11 +344,19 @@ def book_info(kb: str, document_key: str) -> BookInfo | None:
         return None
 
     title = _title_index(resource).title(resource.name, key)
+    from deeptutor.knowledge.document_registry import document_id_for_path
+    from deeptutor.services.rag.kb_paths import resolve_kb_dir
     from deeptutor.services.rag.pipelines.library_search.book_catalog import (
         TreeCatalogBuilder,
     )
 
-    catalog = TreeCatalogBuilder.cached_document_sections(resource, key)
+    metadata_file = resolve_kb_dir(resource.base_dir, resource.name) / "metadata.json"
+    try:
+        doc_key = document_id_for_path(metadata_file, key)
+    except (KeyError, OSError, ValueError):
+        catalog = None
+    else:
+        catalog = TreeCatalogBuilder.cached_document_sections(resource, doc_key)
     return BookInfo(
         knowledge_base=knowledge_base,
         document_key=key,

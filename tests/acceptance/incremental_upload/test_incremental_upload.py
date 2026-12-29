@@ -43,7 +43,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 PKG = "deeptutor.services.ocr_incremental"
-KB_PLAN = "scripts.migrate.kb_plan"
+KB_PLAN = "deeptutor.services.ocr_incremental.translations"
 TRANS_REASON = "中英对照翻译版，保留英文原版"
 COMPARE_REASON = "对照版重复，保留原版"
 EXCLUDED_PREFIX = "excluded: "

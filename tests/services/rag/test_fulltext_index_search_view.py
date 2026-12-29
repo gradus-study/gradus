@@ -2,23 +2,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 import signal
-import sqlite3
 import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-    NeedsReindexError,
-    search_database,
-)
 from deeptutor.services.rag.tm_blocks.search_view import HtmlTextExtractor
 from tests._support.timing import HANG_GUARD_S
+from tests.services.rag._rag_index_support import parsing_pipeline, service_status, stored_rows
 
 
 def _loader(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
@@ -36,63 +30,28 @@ def _loader(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
     ]
 
 
-def _build(tmp_path: Path) -> tuple[FulltextIndex, Path, Path]:
+def test_schema_five_searches_derived_view_and_returns_original_content(
+    tmp_path: Path,
+    library_search,
+) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
     source = raw / "notes.md"
     source.write_text("source", encoding="utf-8")
-    pipeline = FulltextIndex(str(base), document_loader=_loader)
+    pipeline = parsing_pipeline(str(base), document_loader=_loader)
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
-    return pipeline, source, base / "books" / "version-1"
-
-
-def test_schema_five_searches_derived_view_and_returns_original_content(
-    tmp_path: Path,
-) -> None:
-    pipeline, _source, storage_dir = _build(tmp_path)
-    db_path = storage_dir / "fulltext_index.sqlite3"
 
     result = asyncio.run(pipeline.search("L V", "books"))
 
     assert result["sources"]
-    row = search_database(db_path, "L V", top_k=5)[0]
-    assert row["content"] == (
-        r"Formula $\mathcal{L}(V)$ preserves structure."
-    )
-    with sqlite3.connect(db_path) as connection:
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(chunks)")
-        }
-        search_view = connection.execute(
-            "SELECT search_view FROM chunks"
-        ).fetchone()[0]
-    assert version == 9
-    assert "search_view" in columns
-    assert search_view == "Formula L V preserves structure."
-    meta = json.loads((storage_dir / "meta.json").read_text(encoding="utf-8"))
-    assert meta["derivations"] == {
-        "search_view": {"name": "search_view", "version": "1"}
-    }
-
-
-def test_schema_four_search_and_add_require_reindex_without_mutation(
-    tmp_path: Path,
-) -> None:
-    pipeline, source, storage_dir = _build(tmp_path)
-    db_path = storage_dir / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=4")
-    before = db_path.read_bytes()
-
-    result = asyncio.run(pipeline.search("Formula", "books"))
-    assert result["needs_reindex"] is True
-    assert result["error_type"] == "needs_reindex"
-    assert result["sources"] == []
-    with pytest.raises(NeedsReindexError):
-        asyncio.run(pipeline.add_documents("books", [str(source)]))
-    assert db_path.read_bytes() == before
+    row = stored_rows(base / "books")[0]
+    assert row["content"] == (r"Formula $\mathcal{L}(V)$ preserves structure.")
+    status = service_status(base / "books")
+    assert status["fulltext_available"] is True
+    assert status["fulltext_schema_version"] == 9
+    assert r"Formula $\mathcal{L}(V)$ preserves structure." in result["content"]
+    assert not asyncio.run(pipeline.search("mathcal", "books"))["sources"]
 
 
 # ---- The incomplete-tag pattern must not backtrack catastrophically.
@@ -160,7 +119,7 @@ def test_incomplete_tag_many_repeated_heads_is_linear():
         ("a <td class=x", "a "),
         ('a <td class="x', "a "),  # unterminated double quote at the end
         ("a <td class='x", "a "),
-        ('a <td class="x" title=\'y\'', "a "),  # complete quoted values then the end
+        ("a <td class=\"x\" title='y'", "a "),  # complete quoted values then the end
         ("a <td class=x < b", "a <td class=x < b"),  # a later "<" blocks the match
         ("a <td title='x < y", "a <td title='x < y"),  # "<" inside an open quote
         ("a <td>b", "a  b"),  # a complete tag is handled by the complete pattern

@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
@@ -20,6 +22,7 @@ from deeptutor.services.rag.pipelines.library_search.query_expander import (
 
 DIGEST = "b" * 64
 INTENT = {"intent_id": "definition_probe", "intent_text": "define", "required_types": ["定义"]}
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 class _Judge:
@@ -77,6 +80,12 @@ def _pipeline(
 ) -> LibrarySearchPipeline:
     raw = tmp_path / "knowledge_bases" / "books" / "raw"
     raw.mkdir(parents=True)
+    from tests.services.rag._rag_index_support import path_label
+
+    (tmp_path / "knowledge_bases" / "books" / "metadata.json").write_text(
+        json.dumps({"library_search_label": path_label(tmp_path / "knowledge_bases" / "books")}),
+        encoding="utf-8",
+    )
     if disciplines is not None:
         # A usable catalog is what turns the flow into discipline rounds; without one the
         # single-chapter path keeps its pool_full stop.
@@ -139,7 +148,7 @@ def test_document_language_is_loaded_once_per_document(tmp_path: Path) -> None:
     asyncio.run(
         pipeline.search("特征值 条目", "books", intent=INTENT, document_keys=list(documents))
     )
-    storage_dir = next(tmp_path.rglob("fulltext_index.sqlite3")).parent
+    storage_dir = tmp_path / "knowledge_bases" / "books"
     assert pipeline._document_languages[str(storage_dir)].loads == 3
 
 
@@ -155,11 +164,13 @@ from deeptutor.services.rag.pipelines.library_search.position import (  # noqa: 
     parse_position,
     position_matches,
 )
+from tests._support.library_seed import seed_library
 
 
 def _ex(row_id: int, document: str, section: str | None, content: str) -> dict[str, Any]:
     return {
         "chunk_id": row_id,
+        "ordinal": row_id,
         "document_key": document,
         "section": section,
         "content": content,
@@ -207,10 +218,31 @@ def test_run_order_is_not_used_when_the_document_numbers_its_chapters() -> None:
     assert position_matches(rows, PositionRef(1, 1, None)) == []
 
 
-def test_position_trace_records_the_mapping_method(tmp_path: Path) -> None:
+def test_position_trace_records_the_mapping_method(tmp_path: Path, library_search) -> None:
     documents = _filler_docs(3)
     documents["ex.md"] = [_doc("ex.md", "第一章 习题", "2. 证明 结论。")]
-    pipeline = _pipeline(tmp_path, documents, config=_config(), judge=_Judge(), queries=["特征值"])
+    passages = {
+        name: {
+            "text": "\n".join(row.text for row in rows),
+            "passages": [
+                {
+                    "text": row.text,
+                    "section": row.metadata["section"],
+                    "page_index": index,
+                }
+                for index, row in enumerate(rows)
+            ],
+        }
+        for name, rows in documents.items()
+    }
+    base = tmp_path / "knowledge_bases"
+    seed_library(base / "books", library_search.fresh_label(), passages)
+    pipeline = LibrarySearchPipeline(
+        str(base),
+        config=_config(),
+        expander=_Expander(["特征值"]),
+        judge=_Judge(),
+    )
     result = asyncio.run(pipeline.search("第一章习题第 2 题 特征值", "books", intent=INTENT))
     position = result["retrieval"]["trace"]["position"]
     assert position["method"] == {position["chunk_ids"][0]: "heading"}

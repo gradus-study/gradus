@@ -17,7 +17,7 @@ from deeptutor.adapters.tm_service import own_materials
         ("OOOOTTT", 4, "OOTT"),
         ("OOOOT", 4, "OOOT"),
         ("OOOOTt", 4, "OOOT"),  # A weak textbook passage takes no place from a strong own one.
-        ("OOOOtt", 4, "OOOO"),
+        ("OOOOtt", 4, "OOOt"),  # One textbook passage is still reserved when own passages dominate.
         ("TTTTo", 4, "TTTT"),
         ("TTTTO", 4, "TTTO"),
         ("TOOOT", 4, "TOOT"),
@@ -72,6 +72,8 @@ def test_places_of_both_sides_hold_in_every_order(mark):
             if top_k > 1 and "T" in ranked and "O" in ranked:
                 least = min(2, top_k - 1, ranked.count("T"))
                 assert chosen.count("T") >= least and "O" in chosen, (ranked, top_k, chosen)
+            elif top_k > 1 and "O" in ranked:
+                assert "O" in chosen and any(ch in "TtB" for ch in chosen), (ranked, top_k, chosen)
             else:
                 assert chosen == ranked[:top_k]
 

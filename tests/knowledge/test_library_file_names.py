@@ -23,7 +23,6 @@ from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.github_source import sync
 from deeptutor.services.rag import factory
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.knowledge.test_textless_files import (
@@ -232,35 +231,6 @@ def test_a_github_file_keeps_its_library_name_after_a_deletion(library):  # noqa
     head = "d"
     run()
     assert names(library) == {}
-
-
-def test_a_full_disk_does_not_mark_files_that_can_be_read(library, monkeypatch):  # noqa: F811
-    library.upload(note_md=NOTE)
-
-    def full(*_args, **_kwargs):
-        raise OSError("No space left on device")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(storage, "replace_document", full)
-        entry = library.upload(a_pdf=BROKEN, other_md=OTHER, z_md=OTHER + b"\nZ.")
-        assert (entry["status"], marked(library)) == ("error", {"a.pdf"})
-        # What an earlier task could not read is still marked after the next one.
-        assert library.upload(later_md=OTHER + b"\nLater.")["status"] == "error"
-        assert marked(library) == {"a.pdf"}
-
-
-def test_without_an_index_only_files_that_cannot_be_read_are_marked(
-    library,  # noqa: F811
-    monkeypatch,
-):
-    def full(*_args, **_kwargs):
-        raise OSError("No space left on device")
-
-    monkeypatch.setattr(storage.LocatorSchema, "create", full)
-    assert library.upload(note_md=NOTE)["status"] == "error"
-    assert marked(library) == set()
-    assert library.upload(broken_pdf=BROKEN, other_md=OTHER)["status"] == "error"
-    assert marked(library) == {"broken.pdf"}
 
 
 def test_several_first_files_that_cannot_be_read_are_all_marked(library):  # noqa: F811

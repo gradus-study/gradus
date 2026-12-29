@@ -21,13 +21,15 @@ from library_search_service.storage.vectors import (
 class VectorIndexManager:
     """Load all known label indexes while keeping corrupt labels isolated."""
 
-    def __init__(self, registry: LibraryRegistry) -> None:
+    def __init__(self, registry: LibraryRegistry, *, expected_model_id: str | None = None) -> None:
         self.registry = registry
+        self.expected_model_id = expected_model_id
         self._lock = RLock()
         self._library_locks: dict[str, RLock] = {}
         self._update_locks: dict[str, RLock] = {}
         self._loading = True
         self._indexes: dict[str, tuple[Any, dict[int, str]]] = {}
+        self._index_params: dict[str, tuple[str, bytes, bytes, bytes]] = {}
         self._failures: dict[str, str] = {}
 
     def _get_lock(self, locks: dict[str, RLock], label: str) -> RLock:
@@ -73,17 +75,26 @@ class VectorIndexManager:
                     with self._library_lock(label):
                         with self._lock:
                             self._indexes.pop(label, None)
+                            self._index_params.pop(label, None)
                             self._failures.pop(label, None)
                     return
                 parameters = store.connection.execute(
-                    "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+                    "SELECT model_id, centroid, minima, ranges "
+                    "FROM library_vector_parameters WHERE singleton=1"
                 ).fetchone()
                 if parameters is None:
                     with self._library_lock(label):
                         with self._lock:
                             self._indexes.pop(label, None)
+                            self._index_params.pop(label, None)
                             self._failures[label] = "vector_index_missing"
                     return
+                params_key = (
+                    str(parameters[0]),
+                    bytes(parameters[1]),
+                    bytes(parameters[2]),
+                    bytes(parameters[3]),
+                )
                 index = load_faiss_index(store.connection)
             finally:
                 store.close()
@@ -96,6 +107,7 @@ class VectorIndexManager:
             with self._library_lock(label):
                 with self._lock:
                     self._indexes.pop(label, None)
+                    self._index_params.pop(label, None)
                     self._failures[label] = reason
         except (
             FileNotFoundError,
@@ -107,11 +119,13 @@ class VectorIndexManager:
             with self._library_lock(label):
                 with self._lock:
                     self._indexes.pop(label, None)
+                    self._index_params.pop(label, None)
                     self._failures[label] = "vector_index_corrupt"
         else:
             with self._library_lock(label):
                 with self._lock:
                     self._indexes[label] = index
+                    self._index_params[label] = params_key
                     self._failures.pop(label, None)
 
     def get(self, label: str) -> tuple[Any, dict[int, str]] | None:
@@ -140,15 +154,25 @@ class VectorIndexManager:
                 store = self.registry.open(label, create=False)
                 try:
                     parameters = store.connection.execute(
-                        "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+                        "SELECT model_id, centroid, minima, ranges "
+                        "FROM library_vector_parameters WHERE singleton=1"
                     ).fetchone()
                     if parameters is None:
                         with self._library_lock(label):
                             with self._lock:
                                 self._indexes.pop(label, None)
+                                self._index_params.pop(label, None)
+                                self._failures.pop(label, None)
                         return
+                    params_key = (
+                        str(parameters[0]),
+                        bytes(parameters[1]),
+                        bytes(parameters[2]),
+                        bytes(parameters[3]),
+                    )
                     with self._lock:
                         current = self._indexes.get(label)
+                        current_params = self._index_params.get(label)
                     valid = {
                         int(row[0])
                         for row in store.connection.execute(
@@ -159,11 +183,12 @@ class VectorIndexManager:
                                  AND v.content_fingerprint=p.content_fingerprint"""
                         )
                     }
-                    if current is None:
+                    if current is None or current_params != params_key:
                         new_index = load_faiss_index(store.connection)
                         with self._library_lock(label):
                             with self._lock:
                                 self._indexes[label] = new_index
+                                self._index_params[label] = params_key
                                 self._failures.pop(label, None)
                         return
                     index, identities = current
@@ -181,6 +206,7 @@ class VectorIndexManager:
                         with self._library_lock(label):
                             with self._lock:
                                 self._indexes[label] = new_index
+                                self._index_params[label] = params_key
                                 self._failures.pop(label, None)
                         return
                     new_entries = (
@@ -206,27 +232,51 @@ class VectorIndexManager:
                 with self._library_lock(label):
                     with self._lock:
                         self._indexes.pop(label, None)
+                        self._index_params.pop(label, None)
                         self._failures[label] = "vector_index_corrupt"
 
-    def statuses(self, labels: list[str] | None = None) -> list[LibraryStatus]:
+    def statuses(
+        self,
+        labels: list[str] | None = None,
+        *,
+        expected_model_id: str | None = None,
+        active_operations: dict[str, str] | None = None,
+    ) -> list[LibraryStatus]:
         """Build contract status rows from current database contents."""
         selected = self.registry.labels() if not labels else labels
+        model_id = self.expected_model_id if expected_model_id is None else expected_model_id
+        operations = active_operations or {}
         results: list[LibraryStatus] = []
         with self._lock:
             loading = self._loading
             loaded = set(self._indexes)
             failures = dict(self._failures)
         for label in selected:
-            results.append(self._status(label, loading, label in loaded, failures.get(label)))
+            results.append(
+                self._status(
+                    label,
+                    loading,
+                    label in loaded,
+                    failures.get(label),
+                    model_id,
+                    operations.get(label),
+                )
+            )
         return results
 
     def _status(
-        self, label: str, loading: bool, loaded: bool, failure: str | None
+        self,
+        label: str,
+        loading: bool,
+        loaded: bool,
+        failure: str | None,
+        expected_model_id: str | None = None,
+        operation_id: str | None = None,
     ) -> LibraryStatus:
         try:
             store = self.registry.open(label, create=False, read_only=True)
         except FileNotFoundError:
-            return _status_row(label, "missing", "vector_index_missing")
+            return _status_row(label, "missing", "vector_index_missing", operation_id=operation_id)
         try:
             connection = store.connection
             document_count = int(
@@ -263,6 +313,28 @@ class VectorIndexManager:
                 if vector_pending or stored_fingerprint != current or vector_fingerprint != current:
                     incomplete.add(str(document_key))
             complete = len(enabled_documents - incomplete)
+            stored_model_id: str | None = None
+            clipped_ratio: float | None = None
+            param_columns = {
+                str(row[1])
+                for row in connection.execute("PRAGMA table_info(library_vector_parameters)")
+            }
+            if param_columns:
+                if "clipped_ratio" in param_columns:
+                    param_row = connection.execute(
+                        "SELECT model_id, clipped_ratio FROM library_vector_parameters "
+                        "WHERE singleton=1"
+                    ).fetchone()
+                    if param_row is not None:
+                        stored_model_id = str(param_row[0])
+                        if param_row[1] is not None:
+                            clipped_ratio = float(param_row[1])
+                else:
+                    param_row = connection.execute(
+                        "SELECT model_id FROM library_vector_parameters WHERE singleton=1"
+                    ).fetchone()
+                    if param_row is not None:
+                        stored_model_id = str(param_row[0])
             if loading:
                 vector_state, reason = "loading", "service_loading"
             elif failure:
@@ -270,6 +342,12 @@ class VectorIndexManager:
                 reason = failure
             elif not enabled:
                 vector_state, reason = "disabled", "none"
+            elif (
+                expected_model_id is not None
+                and stored_model_id is not None
+                and stored_model_id != expected_model_id
+            ):
+                vector_state, reason = "model_mismatch", "vector_model_mismatch"
             elif loaded:
                 vector_state = "ready" if complete == enabled else "backfilling"
                 reason = "none" if vector_state == "ready" else "vector_index_missing"
@@ -284,8 +362,8 @@ class VectorIndexManager:
                 vector_state=vector_state,
                 reason_code=reason,
                 last_updated_at=None,
-                clipped_ratio=None,
-                operation_id=None,
+                clipped_ratio=clipped_ratio,
+                operation_id=operation_id,
                 fulltext_available=has_chunks is not None,
                 fulltext_version=None,
                 fulltext_schema_version=schema if has_chunks else None,
@@ -295,19 +373,21 @@ class VectorIndexManager:
                 vector_documents_backfilling=max(0, enabled - complete),
             )
         except (sqlite3.Error, ValueError, TypeError):
-            return _status_row(label, "corrupt", "vector_index_corrupt")
+            return _status_row(label, "corrupt", "vector_index_corrupt", operation_id=operation_id)
         finally:
             store.close()
 
 
-def _status_row(label: str, state: str, reason: str) -> LibraryStatus:
+def _status_row(
+    label: str, state: str, reason: str, *, operation_id: str | None = None
+) -> LibraryStatus:
     return LibraryStatus(
         library_id=label,
         vector_state=state,
         reason_code=reason,
         last_updated_at=None,
         clipped_ratio=None,
-        operation_id=None,
+        operation_id=operation_id,
         fulltext_available=False,
         fulltext_version=None,
         fulltext_schema_version=None,

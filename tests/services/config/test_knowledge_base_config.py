@@ -124,15 +124,18 @@ class TestPayloadNormalizationOnLoad:
         assert kb["rag_provider"] == "library_search"
         assert kb.get("needs_reindex", False) is False
 
-    def test_modern_storage_dir_does_not_trigger_reindex(self, tmp_path: Path) -> None:
+    def test_modern_storage_dir_does_not_trigger_reindex(
+        self, tmp_path: Path, library_search
+    ) -> None:
+        from tests._support.library_seed import seed_library
+
         config_path = tmp_path / "kb_config.json"
         kb_dir = tmp_path / "modern-kb"
-        (kb_dir / "version-1").mkdir(parents=True)
-        (kb_dir / "version-1" / "docstore.json").write_text("{}", encoding="utf-8")
-        (kb_dir / "version-1" / "index_store.json").write_text("{}", encoding="utf-8")
-        from tests.rag_fixtures import seed_ready_fts
-
-        seed_ready_fts(kb_dir / "version-1")
+        seed_library(
+            kb_dir,
+            library_search.fresh_label(),
+            {"notes.txt": "Synthetic ready library content."},
+        )
         _write_kb_config(
             config_path,
             {

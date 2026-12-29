@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from deeptutor.access.account import account_context
@@ -45,7 +46,9 @@ WEB_RESULTS = [
 
 
 @pytest.fixture(autouse=True)
-def servers(explicit_account, casdoor_models, monkeypatch) -> Iterator[OutsideServers]:
+def servers(
+    library_search, explicit_account, casdoor_models, monkeypatch
+) -> Iterator[OutsideServers]:
     """The site's model and web search are set up, and its connected libraries answer."""
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     catalog = model_catalog()
@@ -58,7 +61,26 @@ def servers(explicit_account, casdoor_models, monkeypatch) -> Iterator[OutsideSe
     mark_intro_shown()
     servers = OutsideServers()
     servers.web_results = WEB_RESULTS
+    transport_async = httpx.AsyncHTTPTransport.handle_async_request
+    transport_sync = httpx.HTTPTransport.handle_request
     servers.install(monkeypatch)
+    outside_async = httpx.AsyncHTTPTransport.handle_async_request
+    outside_sync = httpx.HTTPTransport.handle_request
+    service_url = httpx.URL(library_search.url)
+
+    # The fake outside servers must leave the real search service reachable.
+    async def route_async(transport, request):
+        if (request.url.host, request.url.port) == (service_url.host, service_url.port):
+            return await transport_async(transport, request)
+        return await outside_async(transport, request)
+
+    def route_sync(transport, request):
+        if (request.url.host, request.url.port) == (service_url.host, service_url.port):
+            return transport_sync(transport, request)
+        return outside_sync(transport, request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", route_async)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", route_sync)
     yield servers
     assert servers.unserved == []
 

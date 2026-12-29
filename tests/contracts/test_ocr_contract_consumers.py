@@ -2,7 +2,7 @@
 
 Synthetic data only (the examples are all ``SYNTH``).  Readers under test: ``ocr_incremental`` (``read_ocr_book``,
 ``complete_status``), the ocr_pages importer behind the cache-only OCR engines (``scripts/import_ocr_cache.py`` with
-``parsing/engines/ocr_cache.py``), ``rag/book_meta.extract_candidates`` and ``scripts/migrate/build_import_manifest.py``.
+``parsing/engines/ocr_cache.py``) and ``rag/book_meta.extract_candidates``.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
@@ -23,7 +23,6 @@ from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.engines.ocr_cache import OvisOcrCacheParser
 from deeptutor.services.rag.book_meta import extract_candidates
 from scripts import import_ocr_cache as importer
-from scripts.migrate import build_import_manifest as manifest_reader
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.contracts.helpers import VENDOR_OCR, load_schema, sha256_listing
 
@@ -204,83 +203,3 @@ def test_book_meta_reads_element_content_of_the_example_pages() -> None:
     assert isinstance(out["candidates"], dict)
     # a page record that is not a list of element objects must not crash the reader either
     extract_candidates(kind="book", raw_name="synth-book.pdf", ocr_pages=[[{"category": "text"}, "junk"]])
-
-
-# ---- scripts/migrate/build_import_manifest.py --------------------------------------------------------------------
-
-
-def _manifest_setup(tmp_path: Path, name: str) -> tuple[Path, Path, Path, dict[str, Any]]:
-    manifest = _example("rescan_manifest.v1", name)
-    pdf = _pdf(tmp_path / "src" / "books" / "synth-book-a.pdf", 2)
-    digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
-    manifest["entries"][0]["sha256"] = digest  # entry 0 is pdf_full_ocr: point it at the real synthetic PDF
-    work = tmp_path / "work"
-    _write(work / digest[:16] / "ocr_pages.json", _example("ocr_pages.v2", "document.ok.json"))
-    path = _write(tmp_path / "rescan_manifest.json", manifest)
-    return work, path, tmp_path / "src", manifest
-
-
-@pytest.mark.parametrize("name", ["manifest.ok.json", "manifest.legacy_owui_refs.json"])
-def test_build_import_manifest_reads_the_rescan_manifest_examples(tmp_path: Path, name: str) -> None:
-    work, path, source_root, manifest = _manifest_setup(tmp_path, name)
-    entries, skipped = manifest_reader.build_report(work, path, source_root)
-    assert [e["name"].split()[0] for e in entries] == [manifest["entries"][0]["sha256"][:16]]
-    reasons = {s["name"].split()[0]: s["reason"] for s in skipped}
-    for entry in manifest["entries"][1:]:
-        kind = entry["kind"]
-        expected = kind if kind in {"markdown", "text", "skip"} else "missing_pdf"
-        if kind in {"pdf_full_ocr", "pdf_text_layer_first"}:
-            expected = "no_ocr_pages"  # a PDF entry whose work directory has no ocr_pages.json
-        assert reasons[entry["sha256"][:16]] == expected
-
-
-def test_build_import_manifest_reports_skips_by_kind(tmp_path: Path) -> None:
-    work, path, source_root, manifest = _manifest_setup(tmp_path, "manifest.ok.json")
-    manifest["entries"] = manifest["entries"][:1] + [
-        {**manifest["entries"][0], "sha256": c * 64, "source_path": f"x/{kind}.pdf", "kind": kind}
-        for c, kind in (("1", "markdown"), ("2", "text"), ("3", "skip"))
-    ]
-    _write(path, manifest)
-    _entries, skipped = manifest_reader.build_report(work, path, source_root)
-    # the file name says pdf but the kind decides: no guess from the extension
-    assert {s["name"].split()[0]: s["reason"] for s in skipped} == {
-        "1" * 16: "markdown",
-        "2" * 16: "text",
-        "3" * 16: "skip",
-    }
-
-
-def test_build_import_manifest_reports_a_pdf_kind_with_a_non_pdf_path(tmp_path: Path) -> None:
-    work, path, source_root, manifest = _manifest_setup(tmp_path, "manifest.ok.json")
-    manifest["entries"][0]["source_path"] = "books/synth-book-a.txt"
-    _write(path, manifest)
-    _entries, skipped = manifest_reader.build_report(work, path, source_root)
-    assert skipped[0]["reason"] == "not_pdf"
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda m: m.pop("schema"),
-        lambda m: m.update(schema="ocr_pages"),
-        lambda m: m.pop("version"),
-        lambda m: m.update(version=2),
-        lambda m: m.update(version=True),
-        lambda m: m["entries"][0].pop("kind"),
-        lambda m: m["entries"][0].update(kind="pdf_vision_magic"),
-        lambda m: m.update(entries="nope"),
-    ],
-)
-def test_build_import_manifest_rejects_a_document_that_is_not_the_contract(tmp_path: Path, change: Any) -> None:
-    work, path, source_root, manifest = _manifest_setup(tmp_path, "manifest.ok.json")
-    change(manifest)
-    _write(path, manifest)
-    with pytest.raises(ValueError):
-        manifest_reader.build_report(work, path, source_root)
-
-
-def test_build_import_manifest_rejects_a_bare_entry_list(tmp_path: Path) -> None:
-    work, path, source_root, manifest = _manifest_setup(tmp_path, "manifest.ok.json")
-    _write(path, manifest["entries"])
-    with pytest.raises(ValueError):
-        manifest_reader.build_report(work, path, source_root)

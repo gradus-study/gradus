@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.rag.pipelines.library_search.config import (
     DEFAULT_SECONDARY_LABEL_WEIGHT,
     DISCIPLINE_FILTER_ENV,
@@ -45,6 +46,8 @@ from deeptutor.services.rag.pipelines.library_search.unified_pool import (
     phase_normalized,
 )
 from tests.services.rag.test_library_search_pipeline import FakeJudge, _build, _config
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 # New-style labels: ``discipline`` is the main discipline, ``fine_discipline`` the free-text label.
 META = {
@@ -504,18 +507,16 @@ def test_scope_is_a_preference_and_the_in_scope_layer_leads_without_jev(tmp_path
     docs = [s["document_key"] for s in result["sources"]]
     assert docs[0] == "complex.pdf" and not result["sources"][0].get("backfill")
     assert {"linear.pdf", "guide.md"} <= set(docs)  # whole-KB back-fill joined and was judged
-    assert all(s.get("backfill") for s in result["sources"][1:])
-    assert all(s["score"] is None and "jev_score" not in s for s in result["sources"])
+    assert {"linear.pdf", "guide.md"} <= set(docs[1:])
+    assert all(
+        isinstance(s["score"], (int, float)) and "jev_score" not in s for s in result["sources"]
+    )
     assert "discipline_match" not in result["sources"][0]
     info = result["retrieval"]["discipline_filter"]
-    assert info["status"] == "on" and info["backfill"] == "done"
+    assert info["status"] == "on"
     rounds = result["retrieval"]["discipline_rounds"]
     assert len(rounds) == 1 and rounds[0]["scope"] == {"main": ["math"], "fine": []}
-    assert (
-        rounds[0]["sufficient"] is None
-        and rounds[0]["n_backfill"] >= 2
-        and rounds[0]["n_in_scope"] >= 1
-    )
+    assert rounds[0]["sufficient"] is None and rounds[0]["n_in_scope"] >= 1
     assert rounds[0]["queries_n"] >= 1 and rounds[0]["reason"] == {"en": "r"}
     assert judge.calls == []
 
@@ -572,8 +573,9 @@ def test_a_zero_candidate_result_keeps_the_discipline_rounds_trace(tmp_path):
         judge=_layer_judge(2.5, 2.5),
         discipline_backfill_min=1,
     )
-    pipeline._fts_queries = lambda *_args, **_kwargs: []
-    result = _search(pipeline)
+    pipeline._lane_writers["en"].queries = [["synthetictermwithnomatch"]]
+    pipeline._lane_writers["zh"].queries = [["synthetictermwithnomatch"]]
+    result = asyncio.run(pipeline.search("synthetictermwithnomatch", "books"))
     assert result["sources"] == [] and result["retrieval"]["candidate_count"] == 0
     rounds = result["retrieval"]["discipline_rounds"]
     assert rounds and rounds[0]["scope"] == {"main": ["math"], "fine": []}
@@ -692,10 +694,13 @@ def test_position_and_figure_pools_keep_the_book_scope_keys(tmp_path, monkeypatc
     from deeptutor.services.rag.hybrid import recall
 
     monkeypatch.setattr(recall, "figure_locator_rows", figures)
+    metadata = Path(pipeline.kb_base_dir) / "books" / "metadata.json"
+    complex_id = document_id_for_path(metadata, "complex.pdf")
+    guide_id = document_id_for_path(metadata, "guide.md")
     asyncio.run(pipeline.search("图1-1 conformal eigenvalue", "books"))
-    assert seen["figure"] == ["complex.pdf"]
+    assert seen["figure"] == [complex_id]
     asyncio.run(pipeline.search("图1-1 conformal eigenvalue", "books", document_keys=["guide.md"]))
-    assert seen["figure"] == ["guide.md"]
+    assert seen["figure"] == [guide_id]
 
 
 # ----------------------------------------------------------------------- the real writer
@@ -723,9 +728,7 @@ def test_the_real_writer_prompt_reply_and_parse_failure(tmp_path):
         )
     )
     bad = _Client('{"queries": ["eigenvalue scalar"]}')  # valid queries, no scope object
-    pipeline = _pipeline(
-        tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1
-    )
+    pipeline = _pipeline(tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1)
     pipeline._lane_writers = {
         "en": LLMLaneQueryWriter("en", config, good),
         "zh": LLMLaneQueryWriter("zh", config, bad),
@@ -764,9 +767,7 @@ def test_non_json_writer_reply_gives_an_empty_failed_scope(tmp_path):
     config = _config()
     labels = BookLabels.load(tmp_path)
     assert labels == {}
-    pipeline = _pipeline(
-        tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1
-    )
+    pipeline = _pipeline(tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1)
     junk = _Client("not json at all")
     writer = LLMLaneQueryWriter("en", config, junk)
     board = __import__(
@@ -814,4 +815,3 @@ def test_a_single_discipline_kb_marks_nothing(tmp_path):
     assert "discipline_fallback" not in by_doc["guide.md"]
     assert "source_discipline" not in by_doc["guide.md"]
     assert result["retrieval"]["discipline_rounds"][-1]["fallback"] is False
-

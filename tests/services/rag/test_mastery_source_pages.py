@@ -124,7 +124,7 @@ def material(tmp_path, monkeypatch):
         parser_signature="test-v1",
     )
     documents = build_pdf_documents(path, parsed, raw.parent)
-    storage = raw.parent / "version-1"
+    storage = raw.parent / "parse_artifacts"
     storage.mkdir()
     persist_page_catalog(documents, storage)
 
@@ -156,8 +156,11 @@ def material(tmp_path, monkeypatch):
         "deeptutor.services.rag.embedding_signature.signature_from_embedding_config", lambda: None
     )
     monkeypatch.setattr(
-        "deeptutor.services.rag.index_probe.latest_ready_provider_version",
-        lambda *args: {"storage_path": str(storage)},
+        "deeptutor.services.rag.library_search_readers.read_library_statuses",
+        lambda directories: {
+            Path(directory): {"usable": True, "fulltext_version": "synthetic-service-version"}
+            for directory in directories
+        },
     )
     store = LearningStore(tmp_path / "learning")
     progress = LearningProgress(

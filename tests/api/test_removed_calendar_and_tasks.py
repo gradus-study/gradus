@@ -29,9 +29,14 @@ def signed_in(mu_isolated_root, make_user):
         ("POST", "/api/calendar/calendars"),
         ("GET", "/api/task-board"),
         ("GET", "/api/task-board/events"),
+        ("GET", "/api/visualizers/list"),
+        ("GET", "/api/visualizers/anything"),
+        ("POST", "/api/visualizers/anything/enable"),
+        ("POST", "/api/visualizers/import"),
+        ("DELETE", "/api/visualizers/anything"),
     ],
 )
-def test_old_calendar_and_board_addresses_are_not_found(signed_in, method, path):
+def test_removed_feature_addresses_are_not_found(signed_in, method, path):
     assert signed_in.request(method, path, json={}).status_code == 404
 
 

@@ -1901,3 +1901,145 @@ def test_allocate_row_ids_handles_missing_sqlite_sequence_entry(tmp_path: Path) 
 
     assert allocate_row_ids(tmp_path, 3) == [6, 7, 8]
     assert allocate_row_ids(tmp_path, 2) == [9, 10]
+
+
+def test_read_owned_store_skips_corrupted_sibling_libraries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage.read import ReadFailure, _owned_store
+
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "target-lib", "doc-a", "synthetic target")
+    add_passage(tmp_path, "broken-open", "doc-b", "synthetic open failure")
+    add_passage(tmp_path, "broken-query", "doc-c", "synthetic query failure")
+    foreign_chunk = add_passage(tmp_path, "other-valid", "doc-d", "synthetic foreign passage")
+
+    # Drop the table ahead of time so the read-only query fails with sqlite3.Error.
+    broken_store = registry.open("broken-query", create=False)
+    broken_store.connection.execute("DROP TABLE library_passages")
+    broken_store.connection.commit()
+    broken_store.close()
+
+    missing_passage_id = "missing-chunk-id"
+    original_open = registry.open
+
+    def patched_open(label: str, *, create: bool = True, read_only: bool = False):
+        if label == "broken-open" and read_only:
+            raise OSError("sibling unreadable")
+        return original_open(label, create=create, read_only=read_only)
+
+    monkeypatch.setattr(registry, "open", patched_open)
+    store = _owned_store(registry, "target-lib", None, [missing_passage_id])
+    try:
+        assert store is not None
+        assert store.label == "target-lib"
+        docs = [
+            row[0] for row in store.connection.execute("SELECT document_key FROM library_documents")
+        ]
+        assert docs == ["doc-a"]
+    finally:
+        store.close()
+
+    with pytest.raises(ReadFailure) as exc_info:
+        _owned_store(registry, "target-lib", None, [foreign_chunk])
+    assert exc_info.value.code == "document_not_found"
+
+
+def test_legacy_database_without_clipped_ratio_column_migrates_safely(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy-clip.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE library_documents (
+                document_key TEXT PRIMARY KEY,
+                vector_enabled INTEGER NOT NULL CHECK(vector_enabled IN (0, 1))
+            );
+            CREATE TABLE library_vector_parameters (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                dimensions INTEGER NOT NULL,
+                model_id TEXT NOT NULL,
+                centroid BLOB NOT NULL,
+                minima BLOB NOT NULL,
+                ranges BLOB NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO library_documents(document_key, vector_enabled) VALUES ('d1', 1);
+            INSERT INTO library_vector_parameters(
+                singleton, dimensions, model_id, centroid, minima, ranges
+            ) VALUES (1, 4, 'model-a', zeroblob(16), zeroblob(16), zeroblob(16));
+            CREATE TABLE chunks (
+                id INTEGER PRIMARY KEY,
+                document_key TEXT NOT NULL,
+                source_digest TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                page_index INTEGER,
+                page INTEGER,
+                page_label TEXT,
+                section TEXT,
+                locator_kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                search_view TEXT NOT NULL DEFAULT '',
+                block_ids TEXT NOT NULL DEFAULT '[]',
+                page_source TEXT,
+                alignment_score REAL,
+                alignment_method TEXT,
+                reference_text TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE library_passages (
+                chunk_id TEXT PRIMARY KEY,
+                internal_chunk_id INTEGER NOT NULL UNIQUE,
+                document_key TEXT NOT NULL,
+                row_id INTEGER NOT NULL UNIQUE,
+                content_fingerprint TEXT NOT NULL,
+                vector_pending INTEGER NOT NULL DEFAULT 0 CHECK(vector_pending IN (0, 1))
+            );
+            CREATE TABLE library_vectors (
+                row_id INTEGER PRIMARY KEY,
+                chunk_id TEXT NOT NULL UNIQUE,
+                content_fingerprint TEXT NOT NULL,
+                code BLOB NOT NULL
+            );
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Read-only status works even before writable migration runs.
+    registry = LibraryRegistry(tmp_path)
+    manager = VectorIndexManager(registry, expected_model_id="model-b")
+    manager._loading = False
+    legacy_status = manager.statuses(["legacy-clip"])[0]
+    assert legacy_status.vector_state == "model_mismatch"
+    assert legacy_status.reason_code == "vector_model_mismatch"
+    assert legacy_status.clipped_ratio is None
+
+    # Opening writable adds clipped_ratio column cleanly.
+    store = registry.open("legacy-clip")
+    try:
+        columns = {
+            str(row[1])
+            for row in store.connection.execute("PRAGMA table_info(library_vector_parameters)")
+        }
+        assert "clipped_ratio" in columns
+    finally:
+        store.close()
+
+
+def test_status_without_vector_parameters_row_reports_missing_and_none_clipped_ratio(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("no-params")
+    try:
+        store.register_document("d1", True)
+    finally:
+        store.close()
+
+    manager = VectorIndexManager(registry, expected_model_id="model-a")
+    manager.load_all()
+    status = manager.statuses(["no-params"])[0]
+    assert status.vector_state == "missing"
+    assert status.reason_code == "vector_index_missing"
+    assert status.clipped_ratio is None

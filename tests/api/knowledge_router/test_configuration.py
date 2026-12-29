@@ -8,8 +8,8 @@ import httpx
 import pytest
 
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.library_seed import seed_library
 from tests.account_fixtures import auth_headers
-from tests.rag_fixtures import seed_ready_fts
 
 try:
     from fastapi import FastAPI
@@ -36,7 +36,6 @@ from tests.api.knowledge_router.support import (
     _install_http_transport,
     _store_entry,
     _upload_payload,
-    _write_ready_library_search_version,
 )
 
 
@@ -56,9 +55,15 @@ def test_update_config_normalizes_retired_provider(monkeypatch, tmp_path: Path, 
     assert entry["description"] == "changed"
 
 
-def test_update_config_rejects_provider_change_for_ready_index(monkeypatch, tmp_path: Path) -> None:
+def test_update_config_rejects_provider_change_for_ready_index(
+    monkeypatch, tmp_path: Path, library_search
+) -> None:
     catalog = _config_library(monkeypatch, tmp_path)
-    _write_ready_library_search_version(catalog.parent / "demo")
+    seed_library(
+        catalog.parent / "demo",
+        library_search.fresh_label(),
+        {"book.txt": "Synthetic ready library content."},
+    )
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.put(
             "/api/knowledge-bases/demo/config",
@@ -81,16 +86,12 @@ def test_rag_providers_marks_linkable() -> None:
     assert by_id["lightrag-server"]["linkable"] is False
 
 
-def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path) -> None:
-    version = tmp_path / "version-1"
-    version.mkdir()
-    (version / "docstore.json").write_text("{}", encoding="utf-8")
-    (version / "index_store.json").write_text("{}", encoding="utf-8")
-    (version / "meta.json").write_text(
-        json.dumps({"version": "version-1", "signature": "x", "layout": "flat"}),
-        encoding="utf-8",
+def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path, library_search) -> None:
+    seed_library(
+        tmp_path,
+        library_search.fresh_label(),
+        {"notes.txt": "Synthetic linked-library content."},
     )
-    seed_ready_fts(version)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -101,12 +102,16 @@ def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["ok"] is True
-    assert payload["version"] == "version-1"
+    assert payload["doc_count"] == 1
 
 
-def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path) -> None:
+def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path, library_search) -> None:
     folder = tmp_path / "built-index"
-    _write_ready_library_search_version(folder)
+    seed_library(
+        folder,
+        library_search.fresh_label(),
+        {"book.txt": "Synthetic connected library content."},
+    )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(

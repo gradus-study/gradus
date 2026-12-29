@@ -58,7 +58,7 @@ HIDDEN_METADATA = {
     "server_url",
 }
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("library_search")]
 
 
 class FakeParseService:
@@ -145,9 +145,7 @@ class TestKbRecordVisibility:
                         "server_url": "http://127.0.0.1:9099",
                     }
                 )
-            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = (
-                "/srv/secret/vault"
-            )
+            admin_manager.config["knowledge_bases"][LINKED]["vault_path"] = "/srv/secret/vault"
             admin_manager.config["knowledge_bases"][SHARED]["visible_to_students"] = True
             admin_manager._save_config()
             shared_tracker = ProgressTracker(SHARED, admin_manager.base_dir)
@@ -349,7 +347,20 @@ class TestKbRecordVisibility:
 
     # --- one library record -----------------------------------------------------------
 
-    async def test_admin_reads_every_library_field(self, client):
+    async def test_admin_reads_every_library_field(self, client, users, library_search):
+        from tests._support.library_seed import seed_library
+
+        token = set_current_user(users["admin"])
+        try:
+            shared_dir = knowledge_access.admin_kb_manager().base_dir / SHARED
+        finally:
+            reset_current_user(token)
+        await asyncio.to_thread(
+            seed_library,
+            shared_dir,
+            library_search.fresh_label(),
+            {"book.pdf": "Synthetic shared library text."},
+        )
         shared = await self.get(client, "admin", f"/api/knowledge-bases/{SHARED}")
         assert shared.status_code == 200, shared.text
         body = shared.json()

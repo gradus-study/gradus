@@ -192,36 +192,6 @@ def test_pipeline_cache_miss_then_hit(tmp_path):
     assert record["engine"] == "ovisocr" and record["parser_signature"] == signature
 
 
-def test_initialize_records_signature_sidecar_and_add_merges(tmp_path):
-    import asyncio
-
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    base = tmp_path / "knowledge_bases"
-    kb = base / "books"
-    first = _pdf(kb / "raw" / "a.pdf")
-    second = _pdf(kb / "raw" / "b.pdf", 3)
-    root = tmp_path / "cache"
-    for pdf in (first, second):
-        src = _write(tmp_path / f"{pdf.stem}.json", _payload())
-        assert importer.import_ocr_cache(pdf, src, root)["status"] == "imported"
-
-    class Stub:
-        def active_engine(self):
-            return ""
-
-    pipeline = FulltextIndex(str(base), cache_root=root, parse_service=Stub())
-    assert asyncio.run(pipeline.initialize("books", [str(first)]))
-    storage_dir = kb / "version-1"
-    records = storage.read_parse_signatures(storage_dir)
-    signature = get_parser("ovisocr").signature(get_parser("ovisocr").resolve_config()).hash()
-    assert set(records) == {"a.pdf"}
-    assert records["a.pdf"]["parser_signature"] == signature
-    assert records["a.pdf"]["engine"] == "ovisocr"
-    assert asyncio.run(pipeline.add_documents("books", [str(second)]))
-    assert set(storage.read_parse_signatures(storage_dir)) == {"a.pdf", "b.pdf"}
-
-
 def test_imported_entry_survives_explicit_parse_service_call(tmp_path):
     from deeptutor.services.parsing.service import ParseService
     from deeptutor.services.parsing.types import ParserError
@@ -330,41 +300,10 @@ def test_idempotency_is_canonical_json(tmp_path):
     assert importer.import_ocr_cache(pdf, src, root)["status"] == "already_exists"
 
 
-def test_failed_documents_get_no_signature_record_and_remove_drops_it(tmp_path):
-    import asyncio
-
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    base = tmp_path / "knowledge_bases"
-    kb = base / "books"
-    good = _pdf(kb / "raw" / "a.pdf")
-    root = tmp_path / "cache"
-    assert importer.import_ocr_cache(good, _write(tmp_path / "a.json", _text_payload("SYNTH G")), root)["status"] == "imported"
-    blank = kb / "raw" / "blank.pdf"
-    # ReportLab's blank PDFs share bytes; use corrupt input with no reusable cache signature.
-    blank.write_bytes(b"%PDF-1.7\ntruncated document\n")
-
-    class Stub:
-        def active_engine(self):
-            return ""
-
-        def parse(self, *a, **k):
-            from deeptutor.services.parsing.types import ParserError
-            raise ParserError("boom")
-
-    pipeline = FulltextIndex(str(base), cache_root=root, parse_service=Stub())
-    with pytest.raises(ParserError, match="boom"):
-        asyncio.run(pipeline.initialize("books", [str(blank)]))
-    assert asyncio.run(pipeline.initialize("books", [str(good)]))
-    storage_dir = kb / "version-1"
-    assert set(storage.read_parse_signatures(storage_dir)) == {"a.pdf"}
-    assert asyncio.run(pipeline.remove_document("books", "a.pdf"))
-    assert storage.read_parse_signatures(storage_dir) == {}
-
-
 def test_tree_catalog_cache_identity_includes_parser_signature(tmp_path, monkeypatch):
     from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+    from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
     calls = []
     monkeypatch.setattr(TreeCatalogBuilder, "_paths", classmethod(lambda cls, r: (tmp_path, tmp_path, tmp_path)))
@@ -379,12 +318,14 @@ def test_tree_catalog_cache_identity_includes_parser_signature(tmp_path, monkeyp
         return [{"title": "T", "start_page": 0, "end_page": 1, "locator_kind": "page"}]
 
     monkeypatch.setattr(TreeCatalogBuilder, "_pdf_sections", classmethod(sections))
+    artifacts = parse_artifacts_dir(tmp_path)
+    artifacts.mkdir(parents=True, exist_ok=True)
     record = {"source_digest": "dg", "engine": "ovisocr", "parser_signature": "s1"}
-    storage.write_parse_signatures(tmp_path, {"b": record})
+    storage.write_parse_signatures(artifacts, {"b": record})
     TreeCatalogBuilder.build(object())
     TreeCatalogBuilder.build(object())
     assert calls == ["s1"]
-    storage.write_parse_signatures(tmp_path, {"b": {**record, "parser_signature": "s2"}})
+    storage.write_parse_signatures(artifacts, {"b": {**record, "parser_signature": "s2"}})
     TreeCatalogBuilder.build(object())
     assert calls == ["s1", "s2"]
 

@@ -28,7 +28,7 @@ from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
 STREAM = CONTRACTS / "tm.stream_event.v7.json"
-TURN = CONTRACTS / "tm.turn_request.v8.json"
+TURN = CONTRACTS / "tm.turn_request.v9.json"
 PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
@@ -173,7 +173,7 @@ class StreamAndTurnTests(unittest.TestCase):
 
     def test_only_v5_is_accepted_and_v4_is_rejected(self) -> None:
         body = self.h._request()
-        self.assertEqual(body["schema_version"], "tm.turn_request.v8")
+        self.assertEqual(body["schema_version"], "tm.turn_request.v9")
         self.assertEqual(self._post(body).status_code, 200)
         self.assertEqual(self._post({k: v for k, v in body.items() if k != "schema_version"}).status_code, 422)
         self.assertEqual(self._post({**body, "schema_version": "tm.turn_request.v5"}).status_code, 422)

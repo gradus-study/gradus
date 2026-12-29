@@ -325,7 +325,7 @@ def test_cursor_advances(tmp_path: Path) -> None:
 def test_account_reference_keeps_its_store_inside_a_workspace(tmp_path, monkeypatch) -> None:
     """The device endpoints know no workspace, so the chat must not follow one."""
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     try:
         account = PathService.get_instance()
         monkeypatch.setattr(
@@ -340,17 +340,17 @@ def test_account_reference_keeps_its_store_inside_a_workspace(tmp_path, monkeypa
         )
         assert resolve_db_path("workspace:w:kb:Lib").is_relative_to(tmp_path / "workspace")
     finally:
-        PathService.reset_instance()
+        monkeypatch.setattr(PathService, "_instance", None)
 
 
 def test_resolve_db_path_derives_when_no_kb_is_resolvable(tmp_path, monkeypatch) -> None:
     """No request context and no such KB must not raise — just derive."""
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     try:
         assert resolve_db_path("Nonexistent") == default_db_path("Nonexistent")
     finally:
-        PathService.reset_instance()
+        monkeypatch.setattr(PathService, "_instance", None)
 
 
 # ---- connection lifecycle --------------------------------------------------

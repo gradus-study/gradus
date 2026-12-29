@@ -63,9 +63,9 @@ def test_normal_runtime_dir_has_every_required_prompt() -> None:
 def test_inventory_covers_every_prompt_asset() -> None:
     prompts = RequiredPrompts(PLUGIN / "runtime")
     names = set(prompts.inventory_names())
-    assert len(names) == 58
+    assert len(names) == 60
     prompt_assets = PromptLayout.logical_names(PLUGIN / "runtime" / "prompts")
-    assert len(prompt_assets) == 58
+    assert len(prompt_assets) == 60
     assert names == prompt_assets
 
 
@@ -78,6 +78,8 @@ def test_inventory_covers_every_prompt_asset() -> None:
         "prompts/dialogue/writer/core.md",
         "prompts/dialogue/writer/voice/default.md",
         "prompts/dialogue/planner/runtime/json_mode.md",
+        "prompts/dialogue/planner/handoff.md",
+        "prompts/dialogue/planner/runtime/json_handoff.md",
     ],
 )
 def test_missing_standalone_asset_reports_its_own_path(

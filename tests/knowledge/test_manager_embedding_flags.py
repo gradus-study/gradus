@@ -1,13 +1,13 @@
 # Modified by the Gradus project, 2026.
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from tests.rag_fixtures import seed_ready_fts
+from deeptutor.services.rag.factory import LIGHTRAG_SERVER_PROVIDER
+from tests._support.library_seed import seed_library
 
 
 class _Signature:
@@ -37,10 +37,16 @@ def _patch_active_embedding(
 def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    library_search,
 ) -> None:
     _patch_active_embedding(monkeypatch)
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    kb_dir = tmp_path / "new-kb"
+    kb_dir.mkdir()
+    (kb_dir / "metadata.json").write_text(
+        f'{{"library_search_label": "{library_search.fresh_label()}"}}', encoding="utf-8"
+    )
     manager.update_kb_status(
         name="new-kb",
         status="processing",
@@ -50,9 +56,6 @@ def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
             "percent": 20,
         },
     )
-
-    # The LibrarySearch writer allocates version-N before it has persisted docstore.json.
-    (tmp_path / "new-kb" / "version-1").mkdir(parents=True)
 
     reloaded = KnowledgeBaseManager(base_dir=str(tmp_path))
     entry = reloaded.config["knowledge_bases"]["new-kb"]
@@ -64,78 +67,50 @@ def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
     assert info["statistics"]["needs_reindex"] is False
 
 
-def test_ready_fts_version_ignores_active_embedding_signature(
+def test_ready_service_library_ignores_active_embedding_signature(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    library_search,
 ) -> None:
     _patch_active_embedding(monkeypatch, sig_hash="active-signature")
 
     kb_dir = tmp_path / "old-kb"
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir(parents=True)
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps({"signature": "old-signature", "version": "version-1"}),
-        encoding="utf-8",
-    )
-    seed_ready_fts(version_dir)
+    seed_library(kb_dir, library_search.fresh_label(), {"book.txt": "Synthetic service passage."})
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
     manager.config.setdefault("knowledge_bases", {})["old-kb"] = {
         "path": "old-kb",
         "rag_provider": "library_search",
+        "needs_reindex": True,
+        "embedding_mismatch": True,
     }
     manager._save_config()
 
     reloaded = KnowledgeBaseManager(base_dir=str(tmp_path))
+    reloaded.list_knowledge_bases()
     entry = reloaded.config["knowledge_bases"]["old-kb"]
     assert entry.get("needs_reindex", False) is False
     assert entry.get("embedding_mismatch", False) is False
 
 
-def test_ready_non_embedding_provider_version_does_not_mark_reindex(
+def test_remote_provider_does_not_probe_local_index_directories(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_active_embedding(monkeypatch, sig_hash="active-signature")
 
-    kb_dir = tmp_path / "fts-kb"
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir(parents=True)
-    seed_ready_fts(version_dir)
-    (version_dir / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "library_search",
-                "signature": "library_search",
-                "version": "version-1",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (tmp_path / "kb_config.json").write_text(
-        json.dumps(
-            {
-                "knowledge_bases": {
-                    "fts-kb": {
-                        "path": "fts-kb",
-                        "rag_provider": "library_search",
-                        "needs_reindex": True,
-                        "embedding_mismatch": True,
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    entry = manager.config["knowledge_bases"]["fts-kb"]
-    assert entry["rag_provider"] == "library_search"
-    assert entry.get("needs_reindex", False) is False
-    assert entry.get("embedding_mismatch", False) is False
-    assert entry["index_versions"][0]["signature"] == "library_search"
+    manager.config["knowledge_bases"]["remote-kb"] = {
+        "path": "remote-kb",
+        "rag_provider": LIGHTRAG_SERVER_PROVIDER,
+        "needs_reindex": True,
+        "embedding_mismatch": True,
+    }
+    manager._save_config()
+    entry = KnowledgeBaseManager(base_dir=str(tmp_path)).config["knowledge_bases"]["remote-kb"]
+    assert entry["rag_provider"] == LIGHTRAG_SERVER_PROVIDER
+    assert entry["needs_reindex"] is True
+    assert entry["embedding_mismatch"] is True
 
 
 def test_ready_status_records_last_indexed_only_when_index_changes(

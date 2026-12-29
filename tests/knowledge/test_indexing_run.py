@@ -16,11 +16,6 @@ from deeptutor.knowledge.indexing_run import (
     request_cancel,
     visible_run,
 )
-from deeptutor.services.rag.index_versioning import (
-    EmbeddingSignature,
-    list_kb_versions,
-    resolve_storage_dir_for_rebuild,
-)
 
 
 def test_retry_retains_source_identity_and_verified_parse_receipt(tmp_path):
@@ -91,119 +86,11 @@ def test_restart_projection_is_read_only_and_retains_completed_sources(tmp_path)
     assert path.read_bytes() == original
 
 
-def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_path):
-    signature = EmbeddingSignature("custom", "model", 3, "https://example.test", "")
-    old = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
-    from tests.rag_fixtures import seed_ready_fts
-
-    seed_ready_fts(old)
-    (old / ".building.json").unlink()
-    (old / "meta.json").write_text(
-        json.dumps({"signature": signature.hash(), "version": old.name}),
-        encoding="utf-8",
-    )
-    candidate = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-    storage.LocatorSchema.create(storage.database_path(candidate)).close()
-    from deeptutor.services.rag.index_probe import inspect_provider_index
-
-    assert not inspect_provider_index("library_search", candidate).ready
-    versions = list_kb_versions(tmp_path)
-    assert next(row for row in versions if row["version"] == old.name)["ready"]
-    assert not next(row for row in versions if row["version"] == candidate.name)["ready"]
-
-
 def test_failure_details_redact_quoted_credentials(tmp_path):
     with IndexingRun(tmp_path, []) as run:
         run.finish("failed", error=RuntimeError('error {"api_key": "secret"} Bearer abc123'))
     detail = load_run(tmp_path)["error"]
     assert "secret" not in detail and "abc123" not in detail
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("cancelled", [False, True])
-async def test_fulltext_index_partial_cancel_and_parse_reuse_through_service(
-    tmp_path, monkeypatch, cancelled
-):
-    from deeptutor.services.parsing import service as parse_module
-    from deeptutor.services.parsing.base import ReadinessReport
-    from deeptutor.services.parsing.engines.text_only.engine import TextOnlyParser
-    from deeptutor.services.parsing.types import ParserError
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-        FulltextIndexNeedsMineruParse,
-    )
-    from deeptutor.services.rag.service import RAGService
-
-    kb_dir = tmp_path / "kb"
-    raw = kb_dir / "raw"
-    raw.mkdir(parents=True)
-    bad, good = raw / "failed.docx", raw / "next.docx"
-    bad.write_bytes(b"failed source")
-    good.write_bytes(b"good source")
-    parser = TextOnlyParser()
-    monkeypatch.setattr(parser, "resolve_config", lambda: {})
-    monkeypatch.setattr(parser, "is_ready", lambda config: ReadinessReport(True))
-    monkeypatch.setattr(parse_module, "get_parser", lambda name: parser)
-    parse_service = parse_module.ParseService(cache_root=tmp_path / "parse_cache")
-    monkeypatch.setattr(parse_service, "active_engine", lambda: "text_only")
-    attempts = []
-
-    def parse(source, workdir, **kwargs):
-        attempts.append(source.name)
-        if source == bad:
-            if cancelled:
-                assert request_cancel(kb_dir, current_run().task_id)
-                raise ParserError("Parsing cancelled")
-            raise ParserError("Timed out waiting for result")
-        (workdir / "full.md").write_text("Fourier transforms explain frequency.")
-
-    monkeypatch.setattr(parser, "parse", parse)
-
-    def load(path, directory):
-        current_run().check()
-        try:
-            parsed = parse_service.parse(path)
-        except ParserError as exc:
-            current_run().check()
-            raise FulltextIndexNeedsMineruParse(str(exc)) from exc
-        return [
-            SimpleNamespace(
-                text=parsed.markdown,
-                metadata={
-                    "document_key": path.name,
-                    "source_digest": "a" * 64,
-                    "page_index": 0,
-                    "page": 1,
-                    "page_status": "searchable",
-                    "file_name": path.name,
-                },
-            )
-        ]
-
-    pipeline = FulltextIndex(str(tmp_path), document_loader=load, cache_root=tmp_path / "cache")
-    rag = RAGService(str(tmp_path), provider="library_search")
-    rag._pipelines["library_search"] = pipeline
-    paths = [str(bad), str(good)]
-    if cancelled:
-        with pytest.raises(IndexingCancelled):
-            await rag._index("kb", paths, "initialize", {})
-        assert attempts == [bad.name]
-        assert load_run(kb_dir)["state"] == "cancelled"
-        assert not load_run(kb_dir).get("usable_version")
-        return
-    assert await rag._index("kb", paths, "initialize", {})
-    journal = load_run(kb_dir)
-    assert journal["state"] == "partial"
-    assert journal["documents"][bad.name]["status"] == "failed"
-    assert "Timed out waiting" in journal["documents"][bad.name]["detail"]
-    assert journal["documents"][good.name]["status"] == "completed"
-    result = await rag.search("Fourier", "kb")
-    assert "Fourier" in result["content"]
-    assert await rag._index("kb", paths, "initialize", {})
-    assert attempts == [bad.name, good.name, bad.name]
-    assert load_run(kb_dir)["documents"][good.name]["parse_reused"] is True
 
 
 @pytest.mark.asyncio

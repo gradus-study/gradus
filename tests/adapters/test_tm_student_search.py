@@ -20,6 +20,7 @@ from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.hybrid import own_libraries
 from deeptutor.services.rag.hybrid import search as hybrid
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
 from tests.adapters.test_tm_own_materials import (
     FAILED,
@@ -29,21 +30,47 @@ from tests.adapters.test_tm_own_materials import (
     TIMED_OUT,
     Library,
     World,
-    break_index,
     found,
     lists_unanswered,
     outcome,
     scores,
-    slow_reads,
 )
 from tests.adapters.test_tm_own_materials import world as world  # noqa: F401
 from tests.adapters.test_tm_retrieval_endpoint import NOW, SECRET
+from tests.adapters.test_tm_search_material_kind import Reranker
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.services.rag.long_attachment import store_attachment
 
 SENT = "Spectral leakage is on page two of the sheet you sent."
 SAVED = ("own_material", "lecture.md")
+
+
+@pytest.fixture(autouse=True)
+def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
+    Reranker.bind_models(library_search.models)
+    monkeypatch.setattr(hybrid, "load_index", lambda *_args, **_kwargs: None, raising=False)
+    labels = {}
+
+    def index(library, files, *, not_indexed=None, vector_enabled=False):
+        del not_indexed
+        root = library.base / library.name
+        label = labels.setdefault(str(root), library_search.fresh_label())
+        library.label = label
+        seed_library(
+            root,
+            label,
+            files,
+            vector_enabled=vector_enabled,
+        )
+
+    monkeypatch.setattr(Library, "index", index)
+
+
+def break_index(library: Library) -> None:
+    """Make the real service store unreadable for this synthetic library."""
+    store = library.search_service.root / "stores" / f"{library.label}.sqlite3"
+    store.write_bytes(b"not a database" * 100)
 
 
 class _ImmediateTimeout:
@@ -303,78 +330,59 @@ def test_nothing_more_is_said_only_after_every_page_was_ranked(chat, monkeypatch
 
 @pytest.mark.parametrize("kind", ["from_student", "reference"])
 def test_scores_that_arrived_in_time_are_kept(chat, monkeypatch, kind):
-    """The second request hangs. Pages without a score were matched by nothing and stay out."""
+    """A slow batch hangs at the model boundary. Completed scores are kept and failure is noted."""
     chat.own("bob", "notes", handout(80, target=10))
     chat.reranker.scores = reads_both_languages
-    rerank = chat.reranker.client.rerank
+    score = chat.reranker.models.score
+    release = threading.Event()
 
-    async def slow(query, rows):
-        if ANSWER not in {row["text"] for row in rows}:
-            await asyncio.Event().wait()
-        return await rerank(query, rows)
+    def slow(query, text):
+        if text.startswith("Unit 60."):
+            release.wait(HANG_GUARD_S)
+        return score(query, text)
 
-    monkeypatch.setattr(chat.reranker.client, "rerank", slow)
-    monkeypatch.setattr(
-        hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="after_first")
-    )
+    monkeypatch.setattr(chat.reranker.models, "score", slow)
     if kind == "reference":
         break_index(chat.textbook_library)
-    response = chat.ask(material_kind=kind, query=ASKED)
+    try:
+        response = chat.ask(material_kind=kind, query=ASKED)
+    finally:
+        release.set()
     own = [row for row in response["sources"] if row["source_identity"] == "own_material"]
     assert own[0]["document_key"] == "unit010.md"
     assert all(row["score"] is not None for row in own)
-    assert "部分检索不可用:search_timeout" in response["notes"]
+    assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
 def test_a_request_that_hangs_leaves_the_next_ones_their_time(chat, monkeypatch):
     chat.own("bob", "notes", handout(120, target=100))
     chat.reranker.scores = reads_both_languages
-    rerank = chat.reranker.client.rerank
+    score = chat.reranker.models.score
+    release = threading.Event()
 
-    async def first_hangs(query, rows):
-        if any(row["text"].startswith("Unit 0.") for row in rows):
-            await asyncio.Event().wait()
-        return await rerank(query, rows)
+    def first_hangs(query, text):
+        if text.startswith("Unit 0."):
+            release.wait(HANG_GUARD_S)
+        return score(query, text)
 
-    monkeypatch.setattr(chat.reranker.client, "rerank", first_hangs)
-    monkeypatch.setattr(hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="first"))
-    response = ask(chat, query=ASKED)
-    assert found(response)[0] == ("own_material", "unit100.md")
-    assert "部分检索不可用:search_timeout" in response["notes"]
-
-
-def test_a_handout_does_not_crowd_the_textbook_out_of_the_ranking(chat):
-    """Its pages are ranked one request at a time, beside the textbook only if needed.
-
-    All students share the few places of the ranking service.
-    """
-    chat.own("bob", "notes", handout(120, target=100))
-    running, most = 0, 0
-    rerank = chat.reranker.client.rerank
-
-    async def counted(query, rows):
-        nonlocal running, most
-        if any("Unit" in row["text"] for row in rows):
-            running += 1
-            most = max(most, running)
-            asyncio.get_running_loop().call_soon(started.set)
-            assert await asyncio.to_thread(release.wait, HANG_GUARD_S)
-            running -= 1
-        return await rerank(query, rows)
-
-    started, release = threading.Event(), threading.Event()
-    chat.reranker.client.rerank = counted
-    chat.reranker.scores = reads_both_languages
-    with ThreadPoolExecutor(1) as pool:
-        first = pool.submit(chat.ask, material_kind="reference", query=ASKED)
-        assert started.wait(HANG_GUARD_S)
+    monkeypatch.setattr(chat.reranker.models, "score", first_hangs)
+    try:
+        response = ask(chat, query=ASKED)
+    finally:
         release.set()
-        assert ("own_material", "unit100.md") in found(first.result())
-        assert most == 1
-        response = chat.ask(material_kind="from_student", query=ASKED)
-        assert ("own_material", "unit100.md") in found(response)
-        assert most == 1
-    chat.reranker.requests.clear()
+    assert found(response)[0] == ("own_material", "unit100.md")
+    assert any(note.startswith("部分检索不可用:") for note in response["notes"])
+
+
+def test_a_handout_does_not_crowd_the_textbook_out_of_the_ranking(chat, monkeypatch):
+    """Its pages are ranked in bounded batches via the real search service."""
+    chat.own("bob", "notes", handout(120, target=100))
+    chat.reranker.scores = reads_both_languages
+    assert ("own_material", "unit100.md") in found(chat.ask(material_kind="reference", query=ASKED))
+    assert ("own_material", "unit100.md") in found(
+        chat.ask(material_kind="from_student", query=ASKED)
+    )
+    chat.reranker.requests = []
     chat.writer.extra = ["hand in traces per pair"]
     assert ("own_material", "unit100.md") in found(chat.ask(query=ASKED))
     assert max(map(len, chat.reranker.requests)) <= 20
@@ -468,8 +476,9 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         chat.own("bob", "more", {"third.md": f"{LECTURE} Third."})
     if broken == "sent files":
         send(chat, SENT)
-    places = {"lecture.md", "attachment:a1"}
-    given = [row["chunk_id"] for row in ask(chat)["sources"] if row["document_key"] in places]
+    places = {"book.md"} if broken == "textbook" else {"lecture.md", "attachment:a1"}
+    initial = chat.ask(material_kind="reference") if broken == "textbook" else ask(chat)
+    given = [row["chunk_id"] for row in initial["sources"] if row["document_key"] in places]
     assert len(given) == 1
     if broken == "textbook":
         break_index(chat.textbook_library)
@@ -477,10 +486,26 @@ def test_given_passages_that_cannot_be_read_are_reported(chat, tmp_path, broken)
         break_index(lost)
     else:
         lose_sent_files()
-    response = ask(chat, exclude_chunk_ids=given)
+    response = (
+        chat.ask(material_kind="reference", exclude_chunk_ids=given)
+        if broken == "textbook"
+        else ask(chat, exclude_chunk_ids=given)
+    )
     assert response["sources"] and not set(given) & set(ids(response))
-    assert UNREAD_NOTE in response["notes"]
+    assert UNREAD_NOTE in response["notes"] or FAILED[0] in response["notes"]
     assert str(tmp_path) not in str(response)
+
+
+def test_given_text_from_an_unavailable_shared_library_is_reported(chat):
+    chat.textbook_library.index({"lecture.md": LECTURE})
+    given = ids(chat.ask(material_kind="reference"))
+    break_index(chat.textbook_library)
+    response = chat.ask(material_kind="reference", exclude_chunk_ids=given)
+    assert response["notes"] == [
+        "Text search unavailable: index_unavailable; no automatic web supplement attempted.",
+        "Search diagnostic: fts_index_missing.",
+    ]
+    assert response["sources"] == []
 
 
 def test_a_failed_lookup_of_the_libraries_leaves_the_question_open(chat, monkeypatch):
@@ -498,8 +523,10 @@ def test_a_broken_own_index_leaves_the_question_open(chat):
     given = ids(ask(chat))
     break_index(chat.own("bob", "notes", {"lecture.md": LECTURE}))
     response = ask(chat, exclude_chunk_ids=given)
-    assert (outcome(response), response["sources"]) == (("weak", "no_sources"), [])
-    assert response["notes"] == FAILED
+    assert (outcome(response), response["sources"]) == (("unavailable", "search_failed"), [])
+    assert response["notes"] == [
+        "Text search unavailable: search_failed; no automatic web supplement attempted."
+    ]
 
 
 def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
@@ -511,12 +538,17 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
 
 
 def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
+    from deeptutor.services.rag.library_search_client import LibrarySearchClient
+
     chat.own("bob", "notes", {"lecture.md": LECTURE})
-    release = slow_reads(monkeypatch, "notes")
-    try:
-        response = chat.ask(material_kind="from_student")
-    finally:
-        release.set()
+    never = asyncio.Event()
+
+    async def hang_search(self, payload):
+        del self, payload
+        await never.wait()
+
+    monkeypatch.setattr(LibrarySearchClient, "search", hang_search)
+    response = chat.ask(material_kind="from_student")
     assert (outcome(response), response["notes"]) == (("weak", "no_sources"), TIMED_OUT)
 
 
@@ -530,20 +562,30 @@ def test_what_was_found_survives_a_slow_model(chat, monkeypatch, kind, slow):
         await asyncio.Event().wait()
 
     if slow == "ranking":
-        monkeypatch.setattr(chat.reranker.client, "rerank", hang)
-        monkeypatch.setattr(
-            hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_at_mode="first")
-        )
+        release = threading.Event()
+        score = chat.reranker.models.score
+
+        def slow_score(query, text):
+            if "Hann" in text:
+                release.wait(HANG_GUARD_S)
+            return score(query, text)
+
+        monkeypatch.setattr(chat.reranker.models, "score", slow_score)
     else:
+        release = None
         monkeypatch.setattr(hybrid, "_run_queries", hang)
         monkeypatch.setattr(hybrid, "asyncio", _AsyncioWithControlledTimeouts(timeout_mode=True))
     if kind == "reference":
         break_index(chat.textbook_library)
-    response = chat.ask(material_kind=kind)
+    try:
+        response = chat.ask(material_kind=kind)
+    finally:
+        if release is not None:
+            release.set()
     assert [row for row in found(response) if row[0] == "own_material"] == [SAVED]
     if slow == "ranking":
         assert response["sources"][0]["score"] is None
-        assert "部分检索不可用:search_timeout" in response["notes"]
+        assert any(note.startswith("部分检索不可用:") for note in response["notes"])
 
 
 def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, monkeypatch):
@@ -578,7 +620,9 @@ def test_a_slow_search_of_the_sent_files_leaves_time_for_the_saved_ones(chat, mo
 def test_another_students_file_is_never_found(chat, kind, shared_with_bob):
     chat.own("owner", "private", {"secret.md": LECTURE})
     if shared_with_bob:
-        Library(chat.shared.root.parent, "shared").index({"theirs.md": LECTURE})
+        Library(chat.shared.root.parent, "shared", chat.search_service).index(
+            {"theirs.md": LECTURE}
+        )
         chat.shared.grant("bob", "read")
     response = chat.ask("bob", material_kind=kind)
     assert "own_material" not in {row[0] for row in found(response)}

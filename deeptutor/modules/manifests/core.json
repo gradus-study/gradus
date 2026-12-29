@@ -8,8 +8,6 @@
   "paths": [
     "deeptutor/knowledge/manifest.py",
     "deeptutor/knowledge/kb_types.py",
-    "deeptutor/visualizers",
-    "deeptutor/api/routers/visualizers.py",
     "deeptutor/api/routers/voice.py"
   ],
   "capabilities": {
@@ -123,24 +121,9 @@
     "propose_creation": {
       "class_path": "deeptutor.capabilities.creator.tools:ProposeCreationTool",
       "order": 102
-    },
-    "submit_visualization": {
-      "class_path": "deeptutor.visualizers.tool:SubmitVisualizationTool",
-      "order": 37
     }
   },
   "routes": [
-    {
-      "reference": "deeptutor.api.routers.visualizers:router",
-      "options": {
-        "prefix": "/api/visualizers",
-        "tags": [
-          "visualizers"
-        ]
-      },
-      "auth": "learning",
-      "order": 784
-    },
     {
       "reference": "deeptutor.api.routers.voice:router",
       "options": {

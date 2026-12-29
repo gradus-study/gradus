@@ -20,7 +20,7 @@ another field. ``dry_run`` computes the whole report and writes nothing.
 The same pass records whether each PDF carries a text layer as
 ``bib.has_text_layer``. Non-PDF documents keep that key absent. Every written
 measurement also carries the source digest it describes, so a later
-``build_kbs`` can replace both facts when the file content changes. The
+document replacement can replace both facts when the file content changes. The
 lifecycle rules (dry run, one write per KB, read-only index access, digest
 handling) are the invariants in :mod:`deeptutor.services.rag.doc_meta_page_count`.
 """
@@ -33,6 +33,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.services.rag.doc_meta_page_count import (
     DocMetaPageCount,
@@ -245,7 +246,7 @@ class PageCountBackfill:
         report = PageCountBackfillReport(kb_name=kb_dir.name, kb_dir=kb_dir, dry_run=dry_run)
         meta = DocMetaPageCount.read(kb_dir)
         storage_dir, signatures = cls._index_signatures(kb_dir, immutable=True)
-        index_counts = IndexPageCounts.of(storage_dir)
+        index_counts = IndexPageCounts.of(kb_dir)
         recorded_hashes = cls._recorded_hashes(kb_dir)
         cache = Path(cache_root) if cache_root is not None else cls.default_cache_root(kb_dir)
         resource = SimpleNamespace(name=kb_dir.name, base_dir=kb_dir)
@@ -413,13 +414,17 @@ class PageCountBackfill:
         count = index_counts.for_document(document_key, source_digest)
         if count is not None:
             return count
+        from deeptutor.knowledge.document_registry import document_id_for_path
         from deeptutor.services.rag.pipelines.library_search.book_catalog import (
             TreeCatalogBuilder,
         )
 
         try:
+            stored_document_id = document_id_for_path(
+                Path(resource.base_dir) / "metadata.json", document_key
+            )
             count = TreeCatalogBuilder.document_page_count(
-                resource, document_key, source_digest, immutable=True
+                resource, stored_document_id, source_digest, immutable=True
             )
         except Exception:  # noqa: BLE001 - the next source still applies
             count = None
@@ -435,8 +440,11 @@ class PageCountBackfill:
             # version of the book, so the last-page fallback is not evidence.
             return None
         try:
+            stored_document_id = document_id_for_path(
+                Path(resource.base_dir) / "metadata.json", document_key
+            )
             return TreeCatalogBuilder.indexed_page_count(
-                resource, document_key, source_digest, immutable=True
+                resource, stored_document_id, source_digest, immutable=True
             )
         except Exception:  # noqa: BLE001 - an unreadable index has no fallback
             return None
@@ -469,34 +477,29 @@ class PageCountBackfill:
     def _index_signatures(
         cls, kb_dir: Path, *, immutable: bool = False
     ) -> tuple[Path | None, dict[str, dict[str, str]]]:
-        """The ready index's storage directory and its ``document_key -> signature`` map."""
+        """The fixed parse-artifact directory and its document signatures."""
         try:
-            from deeptutor.services.rag.index_probe import (
-                latest_published_fulltext_index_version,
-                latest_ready_provider_version,
-            )
             from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
                 read_parse_signatures,
             )
+            from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-            ready = (
-                latest_ready_provider_version(kb_dir, "library_search", immutable=True)
-                if immutable
-                else latest_ready_provider_version(kb_dir, "library_search")
-            )
-            version = ready or (
-                latest_published_fulltext_index_version(kb_dir, immutable=True)
-                if immutable
-                else latest_published_fulltext_index_version(kb_dir)
-            )
-            if version is None:
-                return None, {}
-            storage_dir = Path(str(version.get("storage_path") or ""))
-            if not storage_dir.is_dir():
-                return None, {}
-            return storage_dir, read_parse_signatures(storage_dir)
+            del immutable
+            storage_dir = parse_artifacts_dir(kb_dir)
+            records = read_parse_signatures(storage_dir)
         except Exception:  # noqa: BLE001 - sources b and c still work
             return None, {}
+        if not records:
+            return storage_dir, {}
+        paths = {
+            document_id: str(entry.get("path"))
+            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
+        unknown_ids = records.keys() - paths.keys()
+        if unknown_ids:
+            raise KeyError(f"Parse artefacts reference unknown documents: {sorted(unknown_ids)}")
+        return storage_dir, {paths[document_id]: value for document_id, value in records.items()}
 
     @classmethod
     def _recorded_hashes(cls, kb_dir: Path) -> dict[str, str]:

@@ -7,16 +7,15 @@ and ``has_text_layer`` (``true``/``false``, absent when
 unknown and always absent for non-PDF formats). They come from one cheap,
 OCR-free inspection (:meth:`DocMetaPageCount.pdf_facts`), from the index's
 ``source_pages.json``, or from a parse cache. Every writer — ingest
-(``write_doc_meta``), the stock add path (``DocumentAdder``), ``build_kbs``,
+(``write_doc_meta``), the upload path (``DocumentAdder``),
 the bib step, ``publish`` and the page-count backfill — goes through
-:meth:`DocMetaPageCount.apply` (directly or via ``seed``/``write_missing``) or
+:meth:`DocMetaPageCount.apply` (directly or via ``write_missing``) or
 keeps the facts with :meth:`DocMetaPageCount.carry_measurements`.
 
 Invariants. I1-I6 each have an end-to-end test in
 ``tests/services/kb_catalog/test_doc_meta_invariants.py``; I7 and I8 are
 covered in ``test_page_count_backfill.py`` (one write per KB, no sidecars,
-the lock), ``tests/scripts/migrate/test_build_kbs.py`` (measuring before the
-lock) and ``tests/services/ocr_incremental/test_replacement_doc_meta.py`` (transient
+the lock) and ``tests/services/ocr_incremental/test_replacement_doc_meta.py`` (transient
 replacement copies):
 
 I1  Facts carry their digest. The entry's top-level ``sha256`` names the file
@@ -74,10 +73,11 @@ import tempfile
 from typing import Any
 
 from .book_meta_publish import doc_meta_lock
+from .source_pages import CATALOG_FILENAME, parse_artifacts_dir
 
 DOC_META_NAME = "doc_meta.json"
 BACKUP_PREFIX = "doc_meta.json.bak-page-count-"
-SOURCE_PAGES_NAME = "source_pages.json"
+SOURCE_PAGES_NAME = CATALOG_FILENAME
 TEXT_LAYER_SAMPLE_PAGES = 5
 TEXT_LAYER_SCAN_BYTES_PER_PAGE = 16 * 1024
 #: A scanned page is one page-sized image; a figure inset covers much less.
@@ -124,7 +124,7 @@ class FactsUpdate:
 
 
 class IndexPageCounts:
-    """Per-document page counts recorded by a ready index's ``source_pages.json``.
+    """Per-document page counts recorded in a library's ``source_pages.json``.
 
     The same rule as :meth:`TreeCatalogBuilder.document_page_count`: one entry
     per physical page, each carrying the owning document's ``page_count``, so
@@ -141,18 +141,26 @@ class IndexPageCounts:
         self._by_key = dict(by_key or {})
 
     @classmethod
-    def of(cls, storage_dir: str | Path | None) -> "IndexPageCounts":
-        if storage_dir is None:
+    def of(cls, library_dir: str | Path | None) -> "IndexPageCounts":
+        if library_dir is None:
             return cls()
+        library_path = Path(library_dir)
         try:
             payload = json.loads(
-                (Path(storage_dir) / SOURCE_PAGES_NAME).read_text(encoding="utf-8")
+                (parse_artifacts_dir(library_path) / SOURCE_PAGES_NAME).read_text(encoding="utf-8")
             )
         except (OSError, ValueError):
             return cls()
         pages = payload.get("pages") if isinstance(payload, dict) else None
         if not isinstance(pages, list):
             return cls()
+        from deeptutor.knowledge.document_registry import document_registry
+
+        paths = {
+            document_id: str(entry["path"])
+            for document_id, entry in document_registry(library_path / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
         by_key_digest: dict[tuple[str, str], int] = {}
         by_key: dict[str, int] = {}
         for page in pages:
@@ -162,6 +170,7 @@ class IndexPageCounts:
             count = page.get("page_count")
             if not isinstance(key, str) or not key:
                 continue
+            key = paths.get(key, key)
             if type(count) is not int or count <= 0:
                 continue
             by_key[key] = max(by_key.get(key, 0), count)
@@ -187,7 +196,7 @@ class IndexPageCounts:
 
     @property
     def has_source_pages(self) -> bool:
-        """Whether the index published any ``source_pages.json`` lengths at all."""
+        """Whether the parse artefact catalog contains any recorded lengths."""
         return bool(self._by_key_digest or self._by_key)
 
     def as_dict(self) -> dict[str, int]:
@@ -519,49 +528,6 @@ class DocMetaPageCount:
             bib_reset=bib_reset,
             replaced=replaced,
         )
-
-    @classmethod
-    def seed_entry(
-        cls,
-        entry: dict[str, Any],
-        count: Any,
-        *,
-        text_layer: bool | None = None,
-        source_digest: str | None = None,
-    ) -> bool:
-        """:meth:`apply` for an in-memory entry; returns whether it changed."""
-        return cls.apply(entry, count, text_layer=text_layer, source_digest=source_digest).changed
-
-    @classmethod
-    def seed(
-        cls,
-        meta: Mapping[str, Any],
-        counts: Mapping[str, int],
-        *,
-        text_layers: Mapping[str, bool | None] | None = None,
-        digests: Mapping[str, str] | None = None,
-    ) -> int:
-        """Apply measurements to entries that already exist in *meta*; returns the number changed.
-
-        *digests* names each document's current source digest, so the facts
-        (and bibliographic fields) left by another version of the same path
-        are replaced rather than kept.
-        """
-        changed = 0
-        layers = text_layers or {}
-        sources = digests or {}
-        for key in dict.fromkeys([*counts, *layers, *sources]):
-            entry = meta.get(key)
-            if not isinstance(entry, dict):
-                continue
-            if cls.seed_entry(
-                entry,
-                counts.get(key),
-                text_layer=layers.get(key),
-                source_digest=sources.get(key),
-            ):
-                changed += 1
-        return changed
 
     @classmethod
     def record(

@@ -11,8 +11,6 @@ from contextlib import nullcontext
 import contextvars
 import json
 import os
-import shutil
-import sqlite3
 import threading
 
 import pytest
@@ -25,7 +23,6 @@ from deeptutor.knowledge.library_work import working_on
 from deeptutor.knowledge.staging import content_hash
 from deeptutor.services.ocr_incremental import service
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline, storage
 from deeptutor.services.rag.service import RAGService
 from deeptutor.tools.builtin import RAGTool
 from tests.adapters.test_tm_source_attachment import scan
@@ -134,73 +131,6 @@ def test_a_file_deleted_from_disk_only_is_not_found_and_hides_nothing(library):
     assert library.found("Hann window") == set()
 
 
-def database(library):
-    return next(library.folder.glob(f"version-*/{storage.DB_FILENAME}"))
-
-
-def test_a_broken_missing_or_foreign_index_still_asks_for_a_rebuild(library):
-    library.upload(note_md=NOTE)
-    good = database(library).read_bytes()
-
-    def refusal() -> str:
-        with account_context("bob"):
-            result = asyncio.run(
-                get_pipeline("library_search", kb_base_dir=str(library.base)).search("Nyquist", NAME)
-            )
-        assert result["needs_reindex"]
-        return result["error_type"]
-
-    database(library).write_bytes(b"not a database" * 100)
-    assert refusal() == "fts_unsupported_layout"
-    database(library).write_bytes(good)
-    connection = sqlite3.connect(database(library), isolation_level=None)
-    (current,) = connection.execute("PRAGMA user_version").fetchone()
-    connection.execute("PRAGMA user_version=1")
-    assert refusal() == "fts_schema_mismatch"
-    connection.execute(f"PRAGMA user_version={current}")
-    connection.close()
-    # Not one present file is in it: this is the index of something else.
-    (library.folder / "raw" / "note.md").rename(library.folder / "raw" / "other.md")
-    assert refusal() == "fts_coverage_incomplete"
-    database(library).unlink()
-    assert refusal() == "fts_index_missing"
-
-
-def test_a_rebuild_keeps_the_text_of_a_file_it_cannot_read_any_more(library, monkeypatch):
-    """The text may come from paid recognition."""
-    library.upload(note_md=NOTE, text_pdf=PDF, gone_md=b"# Gone\n\nOverlap and add.")
-    hashes = json.loads((library.folder / "metadata.json").read_text())["file_hashes"]
-    (library.folder / "raw" / "gone.md").unlink()
-
-    def unreadable(self, path, *_args, **_kwargs):
-        raise RuntimeError("Failed to load page.")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(pipeline.FulltextIndex, "_load_pdf_pages", unreadable)
-        library.rebuild()
-    assert library.entry()["status"] == "ready"
-    assert library.found("Hann window") == {"text.pdf"}
-    assert library.found("Nyquist frequency") == {"note.md"}
-    assert library.found("Overlap and add") == set()
-    assert marked(library) == set()
-    now = json.loads((library.folder / "metadata.json").read_text())["file_hashes"]
-    assert now == {name: hashes[name] for name in ("note.md", "text.pdf")}
-
-    # Other content under the same name: the old text is not that of this file.
-    (library.folder / "raw" / "text.pdf").write_bytes(b"%PDF-1.4 broken")
-    os.utime(library.folder / "raw" / "text.pdf", (1, 1))
-    library.rebuild()
-    assert library.found("Hann window") == set()
-    assert marked(library) == {"text.pdf"}
-
-
-def test_a_rebuild_that_reads_nothing_fails_and_keeps_the_old_index(library, monkeypatch):
-    library.upload(broken_pdf=b"%PDF-1.4 broken")
-    library.rebuild()
-    assert library.entry()["status"] == "error"
-    assert not list(library.folder.glob("version-*"))
-
-
 def chat_says(library, query: str) -> str:
     with account_context("bob"):
         return asyncio.run(RAGTool().execute(query=query, kb_name=f"account:kb:{NAME}")).content
@@ -224,32 +154,6 @@ def test_only_a_few_unread_files_are_named(library):
         stored(library, f"bad{number}.md", b"# Not read")
     said = chat_says(library, "zebra")
     assert "8 files" in said and "bad0.md" in said and "bad7.md" not in said
-
-
-def lose_index(library) -> None:
-    for version in library.folder.glob("version-*"):
-        shutil.rmtree(version)
-
-
-def test_an_upload_after_the_index_was_lost_brings_back_every_file(library):
-    library.upload(note_md=NOTE, text_pdf=PDF)
-    library.upload(bad_pdf=b"%PDF-1.4 broken")
-    lose_index(library)
-    assert library.upload(later_md=b"# Quantization\n\nRounding noise.")["status"] == "ready"
-    assert library.found("Rounding noise") == {"later.md"}
-    assert library.found("Nyquist frequency") == {"note.md"}
-    assert library.found("Hann window") == {"text.pdf"}
-
-
-def test_a_scan_sent_after_the_index_was_lost_is_not_taken_for_indexed(library):
-    library.upload(note_md=NOTE)
-    lose_index(library)
-    assert library.upload(scan_pdf=scan(1))["status"] == "ready"
-    assert library.found("Nyquist frequency") == {"note.md"}
-    metadata = json.loads((library.folder / "metadata.json").read_text())
-    assert set(metadata["file_hashes"]) == {"note.md"}
-    assert metadata["textless_files"] == ["scan.pdf"]
-    assert "scan.pdf" in [row.name for row in service.get_queue().list_files()]
 
 
 def rebuild_while_waiting(library, change, monkeypatch) -> None:

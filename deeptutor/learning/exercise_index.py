@@ -2635,31 +2635,26 @@ class FulltextIndexBookText:
         kb_dir = Path(admin_kb_manager().get_knowledge_base_path(kb_name))
         return SimpleNamespace(name=kb_dir.name, base_dir=kb_dir.parent)
 
-    def _database(self, resource: Any) -> tuple[Any, Any]:
-        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+    def _kb_dir(self, kb_name: str) -> Path:
+        from deeptutor.access.knowledge import admin_kb_manager
 
-        _root, storage_dir, _cache = TreeCatalogBuilder._paths(resource)
-        return storage_dir, storage.database_path(storage_dir)
+        return Path(admin_kb_manager().get_knowledge_base_path(kb_name))
 
     def fingerprint(self, kb_name: str, document_key: str) -> str | None:
+        from deeptutor.services.rag.library_search_readers import read_document_inventory
         from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-        storage_dir, database = self._database(self._resource(kb_name))
-        connection = storage.connect_database(database, read_only=True)
-        try:
-            digests = [
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT DISTINCT source_digest FROM chunks WHERE document_key = ?",
-                    (document_key,),
-                )
-            ]
-        finally:
-            connection.close()
+        kb_dir = self._kb_dir(kb_name)
+        digests = [
+            str(version["source_digest"])
+            for item in read_document_inventory(kb_dir)
+            if str(item.get("document_key") or "") == document_key
+            for version in item.get("versions") or ()
+        ]
         if not digests:
             return None
-        record = storage.read_parse_signatures(storage_dir).get(document_key) or {}
+        record = storage.read_parse_signatures(parse_artifacts_dir(kb_dir)).get(document_key) or {}
         digest = digests[0] if len(digests) == 1 else str(record.get("source_digest") or "")
         if digest not in digests:
             digest = sorted(digests)[0]
@@ -2671,27 +2666,28 @@ class FulltextIndexBookText:
         return f"{digest}:{signature}"
 
     def read(self, kb_name: str, document_key: str) -> BookText | None:
+        from deeptutor.services.rag.library_search_readers import read_document_passages
         from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
-        from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
         fingerprint = self.fingerprint(kb_name, document_key)
         if fingerprint is None:
             return None
         digest = fingerprint.split(":", 1)[0]
         resource = self._resource(kb_name)
-        _storage_dir, database = self._database(resource)
-        connection = storage.connect_database(database, read_only=True)
-        try:
-            rows = connection.execute(
-                "SELECT id, page_index, content FROM chunks "
-                "WHERE document_key = ? AND source_digest = ? AND page_index IS NOT NULL ORDER BY page_index, id",
-                (document_key, digest),
-            ).fetchall()
-        finally:
-            connection.close()
+        kb_dir = self._kb_dir(kb_name)
+        rows = sorted(
+            (
+                row
+                for row in read_document_passages(kb_dir, document_key, source_digest=digest)
+                if row.get("page_index") is not None
+            ),
+            key=lambda row: (int(row["page_index"]), str(row["chunk_id"])),
+        )
         grouped: dict[int, list[tuple[str, str]]] = {}
-        for chunk_id, page_index, content in rows:
-            grouped.setdefault(int(page_index), []).append((str(chunk_id), str(content or "")))
+        for row in rows:
+            grouped.setdefault(int(row["page_index"]), []).append(
+                (str(row["chunk_id"]), str(row.get("content") or ""))
+            )
         pages = {index: PageTextAssembler.lines(index, chunks) for index, chunks in grouped.items()}
         sections: list[BookSection] = []
         try:

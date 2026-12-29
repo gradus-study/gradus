@@ -39,6 +39,7 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
     FallbackWebSearch,
     WebResult,
 )
+from tests._support.library_seed import seed_library
 
 SECRET = "synthetic-endpoint-secret-0123456789"
 TOKEN = "synthetic-endpoint-token-0123456789"
@@ -832,31 +833,18 @@ def test_library_search_searcher_opts_in_to_trace_only_with_flag(
 # ---- The final JEV floor never feeds an empty list to the web fallback ----
 
 
-def _pipeline_result(tmp_path: Path, score: float) -> dict[str, Any]:
-    import asyncio
-
-    from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
-    from tests.services.rag.test_library_search_pipeline import (
-        FakeExpander,
-        FakeJudge,
-        _build,
-        _config,
-    )
-
-    pipeline, _kb, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf"])
-    pipeline._config = _config(final_jev_floor=1.3, qgate_threshold=2.0)  # floor ON
-    pipeline._expander = FakeExpander([ExpandedQueries(["conformal eigenvalue"], "llm")])
-    pipeline._judge = FakeJudge(lambda _q, rows: [score for _ in rows])
-    return asyncio.run(pipeline.search("conformal eigenvalue", "books"))
-
-
 def test_floor_on_all_below_floor_still_gives_kb_degraded(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
 
-    result = _pipeline_result(tmp_path, 0.4)
-    assert result["sources"], "the floor only acts after a Q-GATE pass"
+    result = {
+        "provider": "library_search",
+        "sources": [
+            {"chunk_id": "c1", "text": "Synthetic theorem.", "score": 0.4},
+        ],
+        "retrieval": {"qgate": {"status": "passed"}, "degraded": True},
+    }
     _reject_web(monkeypatch)
     service = TmRetrievalService(
         RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
@@ -868,31 +856,38 @@ def test_floor_on_all_below_floor_still_gives_kb_degraded(
     assert response["sources"]
 
 
-def test_high_rerank_score_skips_web(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import asyncio
-
-    result = _pipeline_result(tmp_path, 1.5)
-    for source in result["sources"]:
-        source["score"] = 0.8
-    result["retrieval"]["degraded"] = False
-    result["retrieval"]["qgate"] = {"status": "passed"}
-    result["retrieval"].pop("hybrid_failure", None)
+def test_high_rerank_score_skips_web(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+) -> None:
+    seed_library(
+        tmp_path / "kb-a",
+        library_search.fresh_label(),
+        {"theorem.txt": "The mean value theorem connects endpoint change and derivative."},
+    )
+    library_search.models.score = lambda _query, _text: 0.8
 
     async def web_must_not_run(*args: Any, **kwargs: Any) -> WebResult:
         raise AssertionError("web is skipped when the KB evidence is close enough")
 
     monkeypatch.setattr(FallbackWebSearch, "search", web_must_not_run)
-    service = TmRetrievalService(
-        RetrievalGrantVerifier(SECRET, clock=lambda: NOW), StubSearcher(result), clock=lambda: NOW
+    response = _client(LibrarySearchKbSearcher()).post(
+        ROUTE,
+        headers=_headers(),
+        json=_body(_ticket(), intent=None, query="mean value theorem"),
     )
-    response = asyncio.run(
-        service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
-    ).model_dump(mode="json", exclude_unset=True)
-    assert response["outcome"] == "results"
-    assert response["sources"]
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "results", (
+        response.json(),
+        library_search.models.requests,
+    )
+    assert "mean value theorem" in response.json()["sources"][0]["text"].lower()
 
 
-def test_an_all_fallback_pool_does_not_skip_web(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_all_fallback_pool_with_unmeasured_match_skips_web(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
 
     result = {
@@ -926,7 +921,7 @@ def test_an_all_fallback_pool_does_not_skip_web(monkeypatch: pytest.MonkeyPatch)
     response = asyncio.run(
         service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
-    assert web_calls == [1], "an all-fallback pool must not skip web"
+    assert web_calls == [], "match_unmeasured must not fall back to web"
     assert response["outcome"] == "weak"
     assert response["reason_code"] == "match_unmeasured"
     assert [source["chunk_id"] for source in response["sources"]] == [
@@ -1027,11 +1022,12 @@ def test_qgate_does_not_bypass_web_with_low_or_missing_score(monkeypatch, status
     response = asyncio.run(
         service.handle(RetrievalSearchV5Request(**_body(_ticket(), intent=None)))
     ).model_dump(mode="json", exclude_unset=True)
-    assert calls == [1]
-    assert response["outcome"] == "weak"
-    assert response["reason_code"] == (
+    expected_reason = (
         "low_match" if status == "passed" and score is not None else "match_unmeasured"
     )
+    assert calls == ([1] if expected_reason == "low_match" else [])
+    assert response["outcome"] == "weak"
+    assert response["reason_code"] == expected_reason
 
 
 def test_wire_model_rejects_internal_figure_diagnostics() -> None:

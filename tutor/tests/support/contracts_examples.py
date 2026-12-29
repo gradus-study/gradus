@@ -106,11 +106,11 @@ def _attachment_requests(minimal: dict[str, Any]) -> dict[str, Any]:
                 "messages": [{"role": role, "content": text} for role, text in zip(roles, contents)]}
 
     return {
-        "tm.turn_request.v8/request.photo.json": request(photo, ask),
-        "tm.turn_request.v8/request.photo_only.json": request(photo, ""),
-        "tm.turn_request.v8/request.photo_follow_up.json": request(
+        "tm.turn_request.v9/request.photo.json": request(photo, ask),
+        "tm.turn_request.v9/request.photo_only.json": request(photo, ""),
+        "tm.turn_request.v9/request.photo_follow_up.json": request(
             {**photo, "turns_ago": 1}, ask, "合成的上一轮讲解。", "那如果把左边的电阻去掉呢？"),
-        "tm.turn_request.v8/request.short_pdf.json": request(pdf, "讲一下这份讲义的第 2 页"),
+        "tm.turn_request.v9/request.short_pdf.json": request(pdf, "讲一下这份讲义的第 2 页"),
     }
 
 
@@ -153,9 +153,10 @@ def build_examples() -> dict[str, Any]:
     out: dict[str, Any] = {}
     try:
         request = harness._request(deeptutor=harness._bound_course_block())
-        out["tm.turn_request.v8/request.bound_course.json"] = request
+        out["tm.turn_request.v9/request.bound_course.json"] = request
         minimal_request = {
-            "schema_version": "tm.turn_request.v8",
+            "schema_version": "tm.turn_request.v9",
+            "handoff_allowed": False,
             "session_id": "session-1",
             "turn_id": "turn-1",
             "user": {"id": "u1"},
@@ -165,13 +166,17 @@ def build_examples() -> dict[str, Any]:
             "attachments": [],
             "earlier_turns": [],
         }
-        out["tm.turn_request.v8/request.minimal.json"] = minimal_request
+        out["tm.turn_request.v9/request.minimal.json"] = minimal_request
+        out["tm.turn_request.v9/request.handoff_allowed.json"] = {
+            **minimal_request,
+            "handoff_allowed": True,
+        }
         out.update(_attachment_requests(minimal_request))
-        out["tm.turn_request.v8/request.earlier_turns.json"] = _earlier_turns_request(minimal_request)
+        out["tm.turn_request.v9/request.earlier_turns.json"] = _earlier_turns_request(minimal_request)
         relay = TurnPointsRelay()
         assert relay.add({"type": "turn_points", "data": TURN_POINTS})
         out["tm.stream_event.v7/event.turn_points.json"] = relay.flush()[0].model_dump()
-        out["tm.turn_request.v8/request.style_card.json"] = {
+        out["tm.turn_request.v9/request.style_card.json"] = {
             **request,
             "style_card": dict(FILLED_STYLE_CARD),
         }
@@ -221,7 +226,7 @@ def build_examples() -> dict[str, Any]:
         out["tm.learning_event.v3/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
             declared_request, relation="teach", action="off_syllabus", current="kp-synthetic")
         # The citation rows of an answer, built by the real row builder from a synthetic bundle.
-        out["tm.turn_request.v8/request.citation_sources.json"] = {
+        out["tm.turn_request.v9/request.citation_sources.json"] = {
             **request,
             "metadata": {**request["metadata"],
                          "deeptutor": {**request["metadata"]["deeptutor"], "citation_sources": True}},

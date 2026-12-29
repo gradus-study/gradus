@@ -217,7 +217,7 @@ def test_inner_hybrid_fallback_versus_failed_empty_search(harness, failure, reas
     if candidates:
         assert (response.outcome, response.reason_code) == ("weak", "match_unmeasured")
         assert response.sources[0].score is None
-        harness.web.assert_awaited_once()
+        harness.web.assert_not_awaited()
     elif failure:
         assert (response.outcome, response.reason_code) == ("unavailable", reason)
         harness.web.assert_not_awaited()
@@ -248,10 +248,68 @@ def test_final_measured_threshold_and_gate(harness, gate, score, reason):
     }
     response = asyncio.run(harness.service.handle(harness.request))
     assert response.reason_code == reason
-    assert harness.web.await_count == (reason != "retrieved")
+    assert harness.web.await_count == (reason == "low_match")
 
 
-@pytest.mark.parametrize("reason", ["low_match", "no_sources", "match_unmeasured"])
+@pytest.mark.parametrize(
+    "outcome,reason,sources,note,scope,allowed",
+    [
+        ("weak", "low_match", [{"chunk_id": "c", "text": "t", "score": 0.2}], None, None, True),
+        ("weak", "no_sources", [], None, None, True),
+        ("weak", "no_more_sources", [], None, None, True),
+        (
+            "weak",
+            "match_unmeasured",
+            [{"chunk_id": "c", "text": "t", "score": None}],
+            "Unmeasured.",
+            None,
+            False,
+        ),
+        (
+            "results",
+            "retrieved",
+            [{"chunk_id": "c", "text": "t", "score": 0.8}],
+            None,
+            None,
+            False,
+        ),
+        ("unavailable", "index_unavailable", [], "Unavailable.", None, False),
+        ("weak", "low_match", [{"chunk_id": "c", "text": "t", "score": 0.2}], None, {}, False),
+        ("weak", "no_sources", [], None, {}, False),
+        ("weak", "no_more_sources", [], None, {}, False),
+    ],
+)
+def test_web_supplement_allowed_policy(outcome, reason, sources, note, scope, allowed):
+    kb = RetrievalSearchV5Response.model_validate(
+        {
+            "schema_version": "dt.retrieval_search.v5",
+            "outcome": outcome,
+            "reason_code": reason,
+            "sources": [
+                {
+                    "chunk_id": row["chunk_id"],
+                    "text": row["text"],
+                    "score": row["score"],
+                    "source_identity": "public_reference",
+                    "material_role": "none",
+                }
+                for row in sources
+            ],
+            "notes": [note] if note else [],
+        }
+    )
+    parsed_scope = (
+        service_module.RetrievalScope.model_validate(scope) if scope is not None else None
+    )
+    assert runtime.web_supplement_allowed(kb_response=kb, scope=parsed_scope) is allowed
+
+
+def test_web_supplement_disallows_unknown_weak_reason():
+    kb = SimpleNamespace(outcome="weak", reason_code="judge_unavailable")
+    assert runtime.web_supplement_allowed(kb_response=kb, scope=None) is False
+
+
+@pytest.mark.parametrize("reason", ["low_match", "no_sources"])
 @pytest.mark.parametrize(
     "failure",
     [
@@ -335,6 +393,18 @@ def test_hard_scope_forbids_web_even_when_empty(harness, scope):
     response = asyncio.run(harness.service.handle(request))
     assert response.reason_code == "no_sources"
     assert "Web supplement skipped: scope." in response.notes
+    harness.web.assert_not_awaited()
+
+
+def test_match_unmeasured_with_scope_does_not_report_scope_skip(harness):
+    request = RetrievalSearchV5Request.model_validate({**harness.request.model_dump(), "scope": {}})
+    harness.search.return_value = {
+        "sources": [{**SOURCE, "score": None}],
+        "retrieval": {"qgate": {"status": "unavailable"}},
+    }
+    response = asyncio.run(harness.service.handle(request))
+    assert (response.outcome, response.reason_code) == ("weak", "match_unmeasured")
+    assert "Web supplement skipped: scope." not in response.notes
     harness.web.assert_not_awaited()
 
 
@@ -481,7 +551,7 @@ def test_asgi_reindex_precedes_sources_and_unknown_error(harness, diagnostic, wi
     harness.web.assert_not_awaited()
 
 
-@pytest.mark.parametrize("reason", ["low_match", "no_sources", "match_unmeasured"])
+@pytest.mark.parametrize("reason", ["low_match", "no_sources"])
 @pytest.mark.parametrize("web_accepted", [False, True])
 def test_asgi_weak_outcomes_and_web_upgrade_keep_kb_figures(harness, reason, web_accepted):
     from tests.contracts.helpers import CONTRACTS, errors

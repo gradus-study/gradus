@@ -48,9 +48,11 @@ flowchart TB
     backend["后端 deeptutor/<br/>FastAPI：账号、对话、课程、找材料、普通模式"]
   end
   tutor["讲解 tutor/<br/>FastAPI：学习模式里规划并写出回答"]
+  lss["资料库检索服务 library_search_service/<br/>FastAPI（Python 3.14 + FAISS）：索引与检索"]
   casdoor["登录 Casdoor<br/>账号、分组，判定权限"]
   gomodel["模型网关 GoModel<br/>把模型请求转给各家供应商"]
   data[("data/ 目录<br/>SQLite 和文件")]
+  lss_data[("library-search 数据目录<br/>全文索引和向量索引")]
   ocr["文字识别<br/>云端引擎或 gradus-ocr"]
   search["网页搜索<br/>外部服务"]
   providers["模型供应商"]
@@ -59,10 +61,12 @@ flowchart TB
   web -->|转发 /api、/ws、/files| backend
   backend -->|POST /v1/turns，收 NDJSON 事件| tutor
   tutor -->|/internal/tm/ 下要材料、学生情况| backend
+  backend -->|/internal/lib/ 检索、读写索引、查状态| lss
   backend -->|登录，问能不能做| casdoor
   backend -->|读写| data
+  lss -->|读写| lss_data
   tutor -->|规划、写作| gomodel
-  backend -->|向量化、重排| gomodel
+  lss -->|向量化、重排| gomodel
   backend -->|普通模式等，按自己的模型设置| providers
   gomodel -->|转发| providers
   backend -->|识别扫描页| ocr
@@ -74,12 +78,13 @@ flowchart TB
 | 界面 | `web/`（Next.js、React） | 学生看到和点的页面 | 浏览器访问。`web/proxy.ts` 把 `/api/*`、`/ws/*`、`/files/*` 转给后端，浏览器不直接连后端。上传文件和建资料库走 `web/app/` 里的专门接口（`files/uploads/`、`api/knowledge-bases/`），由它们转给后端 |
 | 后端 | `deeptutor/`（FastAPI） | 账号、对话、课程与学习记录、找材料、普通模式的回答 | 界面经 HTTP 和 WebSocket；讲解经 `/internal/tm/` |
 | 讲解 | `tutor/`（FastAPI） | 学习模式里规划并写出回答。没有数据库，只写运行日志 | 只有后端调用，`POST /v1/turns`，回答按 NDJSON 逐行返回 |
+| 资料库检索服务 | `library_search_service/`（FastAPI、Python 3.14、FAISS） | 维护全文与向量索引，执行检索、精排和文档读写 | 只有后端调用，`/internal/lib/*`，只在内部网络可达，不开端口 |
 | 登录 | Casdoor，现成程序 | 登录、账号、分组，判定权限 | 后端经 OIDC 登录、经它的接口问权限；管理员用它自己的管理页 |
-| 模型网关 | GoModel，现成程序 | 把模型请求转给各家供应商，用 OpenAI 的接口格式 | 讲解的模型调用、后端的向量化和重排。本机开发可以不装，直接连模型 |
+| 模型网关 | GoModel，现成程序 | 把模型请求转给各家供应商，用 OpenAI 的接口格式 | 讲解的模型调用、资料库检索服务的向量化和重排。本机开发可以不装，直接连模型 |
 | 文字识别 | 云端引擎，或 gradus-ocr 仓库的服务 | 把扫描页转成文字 | 后端调用，见 [ocr](../deeptutor/services/ocr/README.md) |
 | 网页搜索 | 外部服务 | 搜网页、读网页 | 后端调用，见 [search](../deeptutor/services/search/README.md) |
 
-- **界面和后端在同一个容器，讲解另一个容器，两个容器用同一个镜像。** 部署时还有 Casdoor、GoModel，和旧版网页搜索的 `searxng`、`bridge`，共六个容器，见 [deployment.md](deployment.md)。
+- **Gradus 自己有三个程序：`app`（界面和后端同一个容器）、`tm-service`（讲解，与 `app` 共用镜像）和 `library-search`（资料库检索服务，独立镜像）。** 部署时还有 Casdoor、GoModel，和旧版网页搜索的 `searxng`、`bridge`，共七个容器，见 [deployment.md](deployment.md)。
 - **后端和讲解的代码不能互相导入，只经 [`contracts/`](../contracts/CONTRACTS.md) 里的接口来往。** `scripts/checks/tutor_boundary.py` 检查。
 - **网页和后端之间的协议另有版本**，见 [browser-turn-protocol.md](../contracts/browser-turn-protocol.md)。版本不同的网页会被拒绝，所以界面和后端一起发布。
 - 后端自己的模型调用（普通模式、起标题等）按 `data/user/settings/` 里的供应商设置去连，**还没有统一走网关**。
@@ -209,7 +214,7 @@ sequenceDiagram
 - **新的入口都走 `TurnApplicationService`，不直接调用 `ChatOrchestrator`。** 去重、保存、回放、取消和恢复只在那里做。
 - **讲解要的东西都经后端的 `/internal/tm/` 接口拿。** 每个请求带两样凭据：请求头里的 `TM_RETRIEVAL_TOKEN`，证明是讲解；请求里的授权，由后端每轮用 `TM_RETRIEVAL_SECRET` 签名，写明账号、工作区、这一轮、能读哪些资料库和过期时间（`retrieval_grant.py`）。这个密钥只留在后端。后端调讲解用 `TM_SERVICE_TOKEN`。
 - **讲解只报告这一轮讲了什么（`learning_event`），怎么记由学务决定。** 讲解不写学生的记录。
-- **转交学务的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，默认关。** 关着时讲解发来 `handoff`，这一轮以“讲解服务不可用”结束。
+- **转交学务的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，默认关。** 后端每轮在请求里写明能不能转交（`handoff_allowed`）；关着时讲解不转交，这一轮自己答。
 - 接口每个字段的意思、出错时返回什么，见 [CONTRACTS.md](../contracts/CONTRACTS.md)。
 
 **普通模式不经过讲解。** 后端的 `chat` 能力（`deeptutor/agents/chat/`）按后端自己的模型设置请模型回答，可以调用工具；保存、回放和断线重连和学习模式一样，都经 `TurnApplicationService`。
@@ -243,12 +248,11 @@ sequenceDiagram
 
 **还没做到：**
 
-- 规则里，全文索引和向量只由资料库检索服务读写。它是证据里的一个服务，单独一个容器，后端发布时不跟着重启；解析、文字识别和目录结构留在后端。现在后端直接读写这些文件。见 [证据](rules/evidence.md#资料库检索服务)。
 - 规则里，附件放在证据的对话附件库里，原文件和读出的文字都归证据，消息只存引用；传了没发的文件放在账号的“未发送”库。现在原文件和没发的文件还在对话记录的上传目录里。见 [证据](rules/evidence.md#学生的文件)。
 
 ### 备份和升级
 
-- **备份前先停掉后端和讲解。** SQLite 有还没合并的日志文件，只复制 `.db` 会丢最近的数据。
+- **备份前先停掉后端、讲解和资料库检索服务。** SQLite 有还没合并的日志文件，索引也可能正在写入，只复制文件会丢最近的数据。
 - **有的版本启动时会改数据库结构，旧程序读不了改过的库。** 升级前备份整个 `data/`；回退到旧版本时，要恢复升级前的备份。
 - Casdoor 有自己的在线备份脚本。命令见 [deployment.md](deployment.md)。
 
@@ -293,12 +297,12 @@ sequenceDiagram
 - **放弃：** 并进后端的程序。讲解会失去唯一的硬边界。
 - **代价：** 讲解要的每样东西都要有接口；改接口要导出 schema、换版本、两边一起改测试，见 [怎么改接口](../contracts/CONTRACTS.md#怎么改接口)。
 
-### 两个容器用同一个镜像，接口换版本不留旧版
+### 三个程序、两个镜像，后端核对检索服务接口版本
 
-- **问题：** 两个程序分开换，接口可能对不上。
-- **选了：** 同一个镜像，同时发布、同时回退。接口换版本时删掉旧的，不留过渡。
-- **放弃：** 两个镜像分开换。接口一变本来就要一起换，用处不大。
-- **代价：** 不能只升级一个容器。升级时先停后端，免得旧的后端调用新的讲解。
+- **问题：** 讲解要和后端保持完全同一版接口，同时资料库检索服务依赖 CPython 3.14 和 FAISS，把 FAISS 塞进主镜像会让后端镜像臃肿，而且每次发布后端都会重建检索容器、重新载入内存里的索引。
+- **选了：** `app`（界面和后端）与 `tm-service`（讲解）共用一个镜像，同时发布、同时回退；接口换版本时删掉旧的，不留过渡。`library-search`（资料库检索服务）使用单独的镜像和生命周期，发布后端而服务镜像未变时不重建该容器；后端启动时调用 `/internal/lib/status` 核对接口版本，对不上就报错。
+- **放弃：** 三个程序都塞进一个镜像（每次发后端都要重新载入 FAISS 索引，运行时也被绑在同一个 Python 版本上）；或者后端和讲解拆成两个镜像（接口一变本来就要一起换）。
+- **代价：** 部署多维护一个镜像、一个数据目录和一套版本核对逻辑。升级 `app`/`tm-service` 时先停后端，免得旧的后端调用新的讲解；备份时要连同 `library-search` 一起停。
 
 ### 学生的记录只由学务写，学务只给讲解事实
 

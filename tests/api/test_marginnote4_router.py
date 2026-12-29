@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Auth boundary of the MarginNote 4 device bridge.
 
 ``/sync`` and ``/heartbeat`` are the only endpoints in the app reachable
@@ -27,9 +28,8 @@ from deeptutor.services.path_service import PathService
 @pytest.fixture
 def home(monkeypatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     yield tmp_path
-    PathService.reset_instance()
 
 
 @pytest.fixture

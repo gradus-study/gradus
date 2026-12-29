@@ -25,9 +25,7 @@ from deeptutor.knowledge.add_documents import DocumentAdder
 from deeptutor.knowledge.progress_tracker import ProgressTracker
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.services import office_preview
-from deeptutor.services.kb_catalog.books import IndexPageLengths
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from deeptutor.services.rag.pipelines.library_search.coverage import audit_kb_coverage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline
 from deeptutor.services.rag.source_pages import page_catalog
@@ -138,21 +136,6 @@ def test_slides_are_found_and_cited_by_their_number(library):  # noqa: F811
     pages = page_catalog(Path(coverage["storage_dir"]))
     assert [page["page"] for page in pages] == [1, 2, 3, 4, 5]
     assert {page["page_count"] for page in pages} == {5}
-
-
-def test_slides_open_as_a_document_of_that_many_pages(library):  # noqa: F811
-    library.upload(lecture_pptx=deck(SAMPLING, WINDOW, ""))
-    assert list(IndexPageLengths.of(library.folder).values()) == [3]
-    resource = type("Resource", (), {"name": NAME, "base_dir": library.base})
-    with account_context("bob"):
-        documents, storage_dir, _ = TreeCatalogBuilder.build(resource)
-        [document] = documents
-        count = TreeCatalogBuilder.document_page_count(
-            resource, "lecture.pptx", document.source_digest
-        )
-    assert count == 3
-    # Slides have no chapters that a rebuild could add.
-    assert not json.loads((storage_dir / "meta.json").read_text()).get("catalog_missing")
 
 
 def test_slides_are_read_where_live_parsing_is_off(library):  # noqa: F811

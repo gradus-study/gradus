@@ -129,9 +129,7 @@ class PositionParser:
     def _parse_existing(cls, value: str) -> PositionRef | None:
         found = cls._EN_SECTIONED.search(value)
         if found is not None:
-            return PositionRef(
-                int(found.group(1)), int(found.group(3)), found.group(2).upper()
-            )
+            return PositionRef(int(found.group(1)), int(found.group(3)), found.group(2).upper())
         found = cls._EN_CHAPTER_FIRST.search(value)
         if found is not None:
             return PositionRef(int(found.group(1)), int(found.group(2)), None)
@@ -148,7 +146,7 @@ class PositionParser:
         chapter = _to_int(chapter_match.group(1))
         if chapter is None:
             return None
-        rest = value[chapter_match.end():]
+        rest = value[chapter_match.end() :]
         if cls._ZH_CONTEXT.search(rest) is None:
             return None
         for pattern in cls._ZH_NUMBER:
@@ -170,16 +168,12 @@ class PositionMatcher:
     def __init__(self, ref: PositionRef) -> None:
         self.ref = ref
         number = int(ref.number)
-        self._number = re.compile(
-            rf"(?<![0-9.]){number}\s*[.、．](?![0-9])|第\s*{number}\s*题"
-        )
+        self._number = re.compile(rf"(?<![0-9.]){number}\s*[.、．](?![0-9])|第\s*{number}\s*题")
         self._section_token = None
         self._chapter_section = None
         if ref.section:
             label = re.escape(str(ref.section))
-            self._section_token = re.compile(
-                rf"(?<![A-Za-z0-9]){label}(?![A-Za-z0-9])"
-            )
+            self._section_token = re.compile(rf"(?<![A-Za-z0-9]){label}(?![A-Za-z0-9])")
             self._chapter_section = re.compile(
                 rf"(?<![0-9]){int(ref.chapter)}\s*\.\s*{label}(?![A-Za-z0-9])"
             )
@@ -199,10 +193,7 @@ class PositionMatcher:
             if int(found.group(1)) == self.ref.chapter:
                 return True
         # "Exercises 1.A" names chapter 1 through its subsection label.
-        return bool(
-            self._chapter_section is not None
-            and self._chapter_section.search(heading)
-        )
+        return bool(self._chapter_section is not None and self._chapter_section.search(heading))
 
     def names_any_chapter(self, heading: str) -> bool:
         """Whether a heading carries any chapter number at all."""
@@ -279,12 +270,12 @@ class ChapterMapper:
         return True
 
     def _run_chapters(self, rows: Sequence[dict[str, Any]]) -> dict[int, int]:
-        """Row position -> chapter by run order, for exercise-section rows with int ids."""
+        """Row position -> chapter by service ordinal runs."""
         marked = [
-            (int(row["chunk_id"]), position)
+            (int(row["ordinal"]), position)
             for position, row in enumerate(rows)
-            if isinstance(row.get("chunk_id"), int)
-            and not isinstance(row.get("chunk_id"), bool)
+            if isinstance(row.get("ordinal"), int)
+            and not isinstance(row.get("ordinal"), bool)
             and self._EXERCISE_SECTION.search(str(row.get("section") or ""))
         ]
         marked.sort()
@@ -363,8 +354,7 @@ def position_candidates(
 ) -> list[dict[str, Any]]:
     """Exercise rows of each document mapped to ``ref``'s chapter (copies, fields unchanged)."""
     return [
-        row
-        for row, _method in position_matches(rows, ref, per_document_limit=per_document_limit)
+        row for row, _method in position_matches(rows, ref, per_document_limit=per_document_limit)
     ]
 
 
@@ -435,7 +425,9 @@ class ExerciseSectionScanner:
         re.MULTILINE,
     )
     _CJK_BEFORE = re.compile(r"[㐀-鿿（(，,、。；;：:]")
-    _ITEM_ONE = re.compile(r"(?:^|\n)[ \t]*(?:\*\*1\*\*|[(（]1[)）]|1[ \t]*[.．、)）]|1[ \t]+[A-Z])")
+    _ITEM_ONE = re.compile(
+        r"(?:^|\n)[ \t]*(?:\*\*1\*\*|[(（]1[)）]|1[ \t]*[.．、)）]|1[ \t]+[A-Z])"
+    )
     # Any numbered or lettered exercise item after a line start or a space.
     _ITEM_ANY = re.compile(
         r"(?:^|\s)(?:\*\*[0-9]{1,2}\*\*|[(（][0-9a-z]{1,2}[)）]|[0-9]{1,2}[.．、)）]\s|[0-9]{1,2}[ \t]+[A-Z][a-z])"
@@ -481,7 +473,9 @@ class ExerciseSectionScanner:
         lines = self._content(row).split("\n")
         return sum(1 for line in lines if self._TOC_LINE.match(line)) >= self.TOC_LINES
 
-    def _build(self, found: re.Match[str], line: bool, groups: tuple[int, ...]) -> ExerciseHeading | None:
+    def _build(
+        self, found: re.Match[str], line: bool, groups: tuple[int, ...]
+    ) -> ExerciseHeading | None:
         number = next((found.group(i) for i in groups[0::2] if found.group(i)), None)
         letter = next((found.group(i) for i in groups[1::2] if found.group(i)), None)
         chapter = int(number) if number else None
@@ -510,11 +504,15 @@ class ExerciseSectionScanner:
                 return built
         lead = content[: self.LEAD_CHARS]
         for found in self._LEAD_MARK.finditer(lead):
-            if found.group(0).startswith(("习题", "练习", "思考题")) and not self._lead_allowed(lead, found):
+            if found.group(0).startswith(("习题", "练习", "思考题")) and not self._lead_allowed(
+                lead, found
+            ):
                 continue
             line_start = lead.rfind("\n", 0, found.start()) + 1
             line_end = content.find("\n", found.start())
-            if self.ANSWER_KEY.match(content[line_start : line_end if line_end >= 0 else len(content)]):
+            if self.ANSWER_KEY.match(
+                content[line_start : line_end if line_end >= 0 else len(content)]
+            ):
                 continue
             built = self._build(found, False, (1, 2, 3, 4, 5, 6))
             if built is not None:
@@ -601,7 +599,11 @@ class ExerciseSectionScanner:
                 break
             if self._new_page_without_items(row, rows[-1]):
                 break
-            if isinstance(first_page, int) and isinstance(page, int) and page > first_page + self.MAX_PAGES:
+            if (
+                isinstance(first_page, int)
+                and isinstance(page, int)
+                and page > first_page + self.MAX_PAGES
+            ):
                 break
             rows.append(row)
         return rows
@@ -620,7 +622,9 @@ class ExerciseSectionScanner:
                 ordinal += 1
                 mapped = None if numbered else ordinal
             for row in rows:
-                annotated.append({**row, "exercise_chapter": mapped, "exercise_label": heading.label})
+                annotated.append(
+                    {**row, "exercise_chapter": mapped, "exercise_label": heading.label}
+                )
         return annotated
 
     def sections(self, candidates: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -736,7 +740,9 @@ class ExerciseHeaderLocator:
         line = content[begin : end if end >= 0 else len(content)].strip()
         return line[: self.HEADER_CHARS].rstrip()
 
-    def _start(self, row: dict[str, Any], lenient: bool = False) -> tuple[str, int | None, int, bool] | None:
+    def _start(
+        self, row: dict[str, Any], lenient: bool = False
+    ) -> tuple[str, int | None, int, bool] | None:
         """``(header line, chapter, end offset in the row text, strong)`` of a section start heading in ``row`` (anchored; ``lenient`` adds the scanner's)."""
         scanner = self.scanner
         content = scanner._content(row)
@@ -753,8 +759,12 @@ class ExerciseHeaderLocator:
                 number = re.search(r"[0-9]+", line)
                 chapter = int(number.group(0)) if number else None
             # Strong: the line begins with a chapter-qualified form (第N章, Chapter N, §N); no shape check.
-            qualified = re.match(r"(?:第|chapter|§)", (found.group("prefix") or "").strip(), re.IGNORECASE)
-            dotted = bool(re.search(r"[.．]", found.group("label") or "")) and self._heading_like(found)
+            qualified = re.match(
+                r"(?:第|chapter|§)", (found.group("prefix") or "").strip(), re.IGNORECASE
+            )
+            dotted = bool(re.search(r"[.．]", found.group("label") or "")) and self._heading_like(
+                found
+            )
             strong = bool(qualified or dotted)
             return line, chapter, found.end(), strong
         if not lenient:
@@ -775,7 +785,9 @@ class ExerciseHeaderLocator:
         finally:
             cursor.close()
 
-    def _continues(self, start: dict[str, Any], chapter: int | None, rows: list[dict[str, Any]]) -> bool:
+    def _continues(
+        self, start: dict[str, Any], chapter: int | None, rows: list[dict[str, Any]]
+    ) -> bool:
         """True when ``rows`` (after ``start``, in order) all continue the start's section."""
         scanner = self.scanner
         first_page = start.get("page_index")
@@ -788,7 +800,11 @@ class ExerciseHeaderLocator:
                 return False
             if scanner._new_page_without_items(item, previous):
                 return False
-            if isinstance(first_page, int) and isinstance(page, int) and page > first_page + scanner.MAX_PAGES:
+            if (
+                isinstance(first_page, int)
+                and isinstance(page, int)
+                and page > first_page + scanner.MAX_PAGES
+            ):
                 return False
             previous = item
         return True
@@ -810,7 +826,7 @@ class ExerciseHeaderLocator:
         for match in self._CHAPTER_HEAD.finditer(content[:end]):
             line = match.group(0).strip()
             if match.group("num") is None:
-                tail = (match.group("en_rest") or match.group("zh_rest") or "")
+                tail = match.group("en_rest") or match.group("zh_rest") or ""
                 rest = tail.strip(" \t:：.-—")
                 if re.search(r"[.\s…·][0-9]{1,4}$", line):
                     continue  # a table-of-contents line ends with its page number
@@ -852,7 +868,9 @@ class ExerciseHeaderLocator:
                 text = scanner._content(row)
                 near = int(start["chunk_id"]) - int(row["chunk_id"]) <= self.OVERLAP_ROWS
                 if not near and self._header_match(text) is not None:
-                    return None  # the previous exercise section: this section's chapter is not marked
+                    return (
+                        None  # the previous exercise section: this section's chapter is not marked
+                    )
                 chapter = self._chapter_in(text, len(text))
                 if chapter is not None:
                     return chapter
@@ -889,7 +907,9 @@ class ExerciseHeaderLocator:
                 continue
             text = scanner._content(row)
             near = int(start["chunk_id"]) - int(row["chunk_id"]) <= self.OVERLAP_ROWS
-            if self._chapter_in(text, len(text)) is not None or (not near and self._header_match(text)):
+            if self._chapter_in(text, len(text)) is not None or (
+                not near and self._header_match(text)
+            ):
                 return None
         tail = content[(at + len(header_line)) if at >= 0 else len(content) :]
         rows = [{"content": tail}, *self._chapter_rows(start, after=True)]
@@ -930,10 +950,16 @@ class ExerciseHeaderLocator:
     def header(self, row: dict[str, Any], from_position: bool = False) -> str:
         scanner = self.scanner
         chunk_id = row.get("chunk_id")
-        if isinstance(chunk_id, bool) or not isinstance(chunk_id, int) or not row.get("document_key"):
+        if (
+            isinstance(chunk_id, bool)
+            or not isinstance(chunk_id, int)
+            or not row.get("document_key")
+        ):
             return ""
         content = scanner._content(row)
-        has_item = scanner._ITEM_ANY.search(content) if from_position else self._LINE_ITEM.search(content)
+        has_item = (
+            scanner._ITEM_ANY.search(content) if from_position else self._LINE_ITEM.search(content)
+        )
         if self._start(row, lenient=True) is not None or not has_item:
             return ""
         nearest_first = self._before(row)
@@ -946,7 +972,9 @@ class ExerciseHeaderLocator:
             if found is None:
                 continue
             line, chapter, end, strong = found
-            shaped = strong or scanner._exercise_shaped(candidate, ExerciseHeading(True, chapter, None, end))
+            shaped = strong or scanner._exercise_shaped(
+                candidate, ExerciseHeading(True, chapter, None, end)
+            )
             if not from_position and not shaped:
                 # Not an exercise-shaped start: an ordinary mention, keep looking further back.
                 continue
@@ -964,67 +992,6 @@ class ExerciseHeaderLocator:
         return ""
 
 
-class ExerciseRowsCache:
-    """``load_exercise_rows`` results per (database, change stamp, scope).
-
-    The stamp is the size and modification time of the database file and its
-    ``-wal`` file, so a rebuilt or written index is read again. At most
-    ``MAX_ENTRIES`` scopes are kept (oldest first out); callers get fresh row
-    copies. One process-wide instance, like the document-language caches.
-    """
-
-    MAX_ENTRIES = 8
-
-    def __init__(self) -> None:
-        self._entries: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
-
-    @staticmethod
-    def stamp(db_path: Path) -> tuple[Any, ...]:
-        parts: list[Any] = []
-        for path in (Path(db_path), Path(f"{db_path}-wal")):
-            try:
-                info = path.stat()
-            except OSError:
-                parts.append(None)
-                continue
-            parts.append((info.st_size, info.st_mtime_ns))
-        return tuple(parts)
-
-    def key(self, db_path: Path, document_keys: Sequence[str] | None) -> tuple[Any, ...]:
-        scope = None if document_keys is None else tuple(str(key) for key in document_keys)
-        return (str(Path(db_path).resolve()), self.stamp(db_path), scope)
-
-    def get(self, key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
-        rows = self._entries.get(key)
-        return None if rows is None else [dict(row) for row in rows]
-
-    def put(self, key: tuple[Any, ...], rows: list[dict[str, Any]]) -> None:
-        stale = [old for old in self._entries if old[0] == key[0] and old[1] != key[1]]
-        for old in stale:
-            del self._entries[old]
-        self._entries[key] = [dict(row) for row in rows]
-        while len(self._entries) > self.MAX_ENTRIES:
-            del self._entries[next(iter(self._entries))]
-
-
-EXERCISE_ROWS_CACHE = ExerciseRowsCache()
-
-_MARKER_SQL = (
-    "(instr(coalesce(section,''),'习题') > 0 OR instr(coalesce(section,''),'练习') > 0 "
-    "OR instr(lower(coalesce(section,'')),'exercise') > 0 "
-    "OR instr(substr(content,1,160),'习题') > 0 OR instr(substr(content,1,160),'练习') > 0 "
-    "OR instr(lower(substr(content,1,160)),'exercise') > 0)"
-)
-# Section starts beyond the opening text are heading lines, so they
-# follow a line break; opening-text starts are already in ``_MARKER_SQL``.
-_START_SQL = (
-    "(coalesce(section,'') = '' AND (instr(content, char(10) || '习题') > 0 "
-    "OR instr(content, char(10) || '练习') > 0 OR instr(content, char(10) || 'EXERCISE') > 0 "
-    "OR instr(content, char(10) || 'Exercise') > 0 OR instr(content, char(10) || '#') > 0 "
-    "AND (instr(content, '习题') > 0 OR instr(content, 'xercise') > 0)))"
-)
-
-
 def load_exercise_rows(
     db_path: Path,
     *,
@@ -1032,42 +999,167 @@ def load_exercise_rows(
 ) -> list[dict[str, Any]]:
     """Read rows whose section or opening text carries an exercise marker.
 
-    Rows have the same shape as ``fulltext_index.storage.search_database`` rows with a
-    zero score, so they become ordinary candidates. Rows of an
+    Returned passages keep their public service identifiers and carry a zero score.
+    Rows of an
     exercise section in a book without section labels (``ExerciseSectionScanner``)
     are added, and every row of such a section carries ``exercise_chapter`` and
-    ``exercise_label``. Results are cached per database state and scope
-    (``EXERCISE_ROWS_CACHE``).
+    ``exercise_label``.
     """
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
     if document_keys is not None and not document_keys:
         return []
-    cache_key = EXERCISE_ROWS_CACHE.key(db_path, document_keys)
-    cached = EXERCISE_ROWS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    sql = f"SELECT {_ROW_COLUMNS}, {_MARKER_SQL} FROM chunks WHERE ({_MARKER_SQL} OR {_START_SQL})"
-    params: list[Any] = []
-    if document_keys is not None:
-        sql += f" AND document_key IN ({','.join('?' for _ in document_keys)})"
-        params.extend(str(value) for value in document_keys)
-    sql += " ORDER BY id"
-    connection = storage.connect_database(db_path, read_only=True)
+    from deeptutor.services.rag.library_search_readers import (
+        read_document_passages,
+        read_documents,
+    )
+
+    def read_rows() -> list[dict[str, Any]]:
+        keys = list(document_keys) if document_keys is not None else read_documents(db_path)
+        rows: list[dict[str, Any]] = []
+        for document_key in keys:
+            rows.extend(read_document_passages(db_path, str(document_key)))
+        return rows
+
+    all_rows = read_rows()
+    # ``chunk_id`` and ``row_id`` are public service identities and may be opaque.
+    # The scanner needs a numeric cursor only for its in-memory SQLite adapter;
+    # ``ordinal`` is the service's document-local ordering field.
+    cursor_rows = [
+        {
+            **row,
+            "chunk_id": int(row["ordinal"]),
+            "row_id": int(row["ordinal"]),
+        }
+        for row in all_rows
+    ]
+    candidates = [
+        row
+        for row in cursor_rows
+        if any(
+            marker in str(row.get("section") or "").casefold()
+            for marker in ("习题", "练习", "exercise")
+        )
+        or any(
+            marker in str(row.get("content") or "")[:160].casefold()
+            for marker in ("习题", "练习", "exercise")
+        )
+    ]
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+    for row in cursor_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"],
+                row["file_name"],
+                row["document_key"],
+                row["source_digest"],
+                row["page"],
+                row["page_label"],
+                row["page_index"],
+                row["section"],
+                row["locator_kind"],
+                row["content"],
+                json.dumps(row["block_ids"]),
+                row["page_source"],
+                row["alignment_score"],
+                row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    sections = ExerciseSectionScanner(connection).sections(candidates)
+    connection.close()
+    by_ordinal = {(str(row["document_key"]), int(row["ordinal"])): row for row in all_rows}
+    selected = {
+        str(row["chunk_id"]): by_ordinal[(str(row["document_key"]), int(row["ordinal"]))]
+        for row in candidates
+    }
+    for section in sections:
+        original = by_ordinal[(str(section["document_key"]), int(section["chunk_id"]))]
+        selected[str(original["chunk_id"])] = {
+            **original,
+            "exercise_chapter": section.get("exercise_chapter"),
+            "exercise_label": section.get("exercise_label"),
+        }
+    return sorted(
+        selected.values(),
+        key=lambda row: (str(row["document_key"]), int(row["ordinal"])),
+    )
+
+
+def attach_exercise_headers(
+    all_rows: Sequence[dict[str, Any]], selected: Sequence[dict[str, Any]]
+) -> None:
+    """Attach section headers using rows already read through the service."""
+    if not all_rows or not selected:
+        return
+    connection = sqlite3.connect(":memory:")
+    connection.execute(
+        "CREATE TABLE chunks (id INTEGER, file_name TEXT, document_key TEXT, source_digest TEXT, "
+        "page INTEGER, page_label TEXT, page_index INTEGER, section TEXT, locator_kind TEXT, "
+        "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
+        "alignment_method TEXT, reference_text TEXT)"
+    )
+
+    def cursor_row(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **row,
+            "chunk_id": int(row["ordinal"]),
+            "row_id": int(row["ordinal"]),
+        }
+
+    cursor_rows = [cursor_row(row) for row in all_rows]
+    for row in cursor_rows:
+        connection.execute(
+            "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["row_id"],
+                row["file_name"],
+                row["document_key"],
+                row["source_digest"],
+                row["page"],
+                row["page_label"],
+                row["page_index"],
+                row["section"],
+                row["locator_kind"],
+                row["content"],
+                json.dumps(row["block_ids"]),
+                row["page_source"],
+                row["alignment_score"],
+                row["alignment_method"],
+                row["reference_text"],
+            ),
+        )
+    locator = ExerciseHeaderLocator(connection)
     try:
-        storage.assert_current_schema(connection)
-        fetched = connection.execute(sql, params).fetchall()
-        candidates = [chunk_row_from_db(row) for row in fetched]
-        sections = ExerciseSectionScanner(connection).sections(candidates)
-    except sqlite3.Error:
-        raise
+        for candidate in selected:
+            if candidate.get("window_of"):
+                members = [
+                    {
+                        **member,
+                        "chunk_id": int(member["ordinal"]),
+                        "row_id": int(member["ordinal"]),
+                        "document_key": member.get("document_key") or candidate.get("document_key"),
+                    }
+                    for member in candidate.get("_window_members") or []
+                ]
+                header = next(
+                    (found for found in (locator.header(member) for member in members) if found),
+                    "",
+                )
+            else:
+                header = locator.header(
+                    cursor_row(candidate),
+                    from_position=candidate.get("_position_method") is not None,
+                )
+            if header:
+                candidate["exercise_section_header"] = header
     finally:
         connection.close()
-    by_id = {row["chunk_id"]: row for row, found in zip(candidates, fetched, strict=True) if found[-1]}
-    by_id.update({row["chunk_id"]: row for row in sections})
-    rows = [by_id[chunk_id] for chunk_id in sorted(by_id)]
-    EXERCISE_ROWS_CACHE.put(cache_key, rows)
-    return [dict(row) for row in rows]
 
 
 def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
@@ -1101,11 +1193,10 @@ def chunk_row_from_db(row: Sequence[Any]) -> dict[str, Any]:
 
 __all__ = [
     "ChapterMapper",
-    "EXERCISE_ROWS_CACHE",
     "ExerciseHeading",
-    "ExerciseRowsCache",
     "ExerciseHeaderLocator",
     "ExerciseSectionScanner",
+    "attach_exercise_headers",
     "chunk_row_from_db",
     "PositionMatcher",
     "PositionParser",

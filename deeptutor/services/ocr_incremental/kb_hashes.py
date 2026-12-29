@@ -5,8 +5,7 @@ incremental add path), so the translation decision and the duplicate check need 
 :func:`kb_content_hashes` reads, per raw name, the first valid value of:
 
 1. ``metadata.json`` ``file_hashes``;
-2. the active index version's ``parse_signatures.json`` ``source_digest`` (the newest ready
-   flat ``version-N``.
+2. ``parse_artifacts/parse_signatures.json`` ``source_digest``.
 3. ``.indexing-run.json`` ``documents[raw].source_hash`` of entries with status ``completed``;
 4. a streamed sha256 of the raw file, memoised in-process by ``(path, size, mtime_ns)`` -- only
    in a KB without any index record (sources 1-3 all empty), or for a file a record names with
@@ -35,6 +34,7 @@ import re
 import stat
 import threading
 
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.textless import textless_files
 
 logger = logging.getLogger(__name__)
@@ -81,17 +81,41 @@ def _regular_file(path: Path) -> os.stat_result | None:
 def _active_signatures(kb_dir: Path) -> dict[str, str]:
     """``raw name -> source_digest`` of the active (newest ready flat) index version."""
     try:
-        from deeptutor.services.rag.index_versioning import list_kb_versions
         from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
             read_parse_signatures,
         )
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-        for entry in list_kb_versions(kb_dir):
-            if entry.get("layout") == "flat" and entry.get("ready"):
-                records = read_parse_signatures(Path(str(entry["storage_path"])))
-                return {k: str(v.get("source_digest") or "") for k, v in records.items()}
+        records = read_parse_signatures(parse_artifacts_dir(kb_dir))
+        if not records:
+            legacy_versions = sorted(
+                (
+                    p
+                    for p in kb_dir.glob("version-*")
+                    if p.name.removeprefix("version-").isdigit()
+                    and (p / "parse_signatures.json").is_file()
+                ),
+                key=lambda p: int(p.name.removeprefix("version-")),
+                reverse=True,
+            )
+            if legacy_versions:
+                records = read_parse_signatures(legacy_versions[0])
+        try:
+            paths = {
+                document_id: str(entry.get("path"))
+                for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+                if isinstance(entry.get("path"), str)
+            }
+        except Exception:  # noqa: BLE001 - fall back to document_id keys when metadata is damaged
+            paths = {}
+        return {
+            paths.get(document_id, document_id): str(value.get("source_digest") or "")
+            for document_id, value in records.items()
+        }
     except Exception:  # noqa: BLE001 - a broken version store only removes this source
-        logger.warning("ocr_incremental: could not read the active parse signatures of %s", kb_dir.name)
+        logger.warning(
+            "ocr_incremental: could not read the active parse signatures of %s", kb_dir.name
+        )
     return {}
 
 
