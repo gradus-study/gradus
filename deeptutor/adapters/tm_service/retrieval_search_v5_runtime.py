@@ -357,6 +357,8 @@ _INTERNAL_FIELDS = {"origin", "source_type", "kb_name", "rank_weight"}
 
 def _wire_row(row: Mapping[str, Any]) -> dict[str, Any]:
     kept = {key: value for key, value in row.items() if key not in _INTERNAL_FIELDS}
+    if kept.get("library_ref") is None:
+        kept.pop("library_ref", None)
     if "members" in kept:
         kept["members"] = [_wire_row(member) for member in kept["members"]]
     return kept
@@ -958,19 +960,9 @@ async def handle_search_v5(
             response = finalize_search_response(
                 kb_response=kb,
                 web_result=web_result,
-                web_note=web_note if own_was_measured else None,
+                web_note=web_note,
                 threshold=threshold,
             )
-            if not own_was_measured:
-                response = response.model_copy(
-                    update={
-                        "notes": [
-                            note
-                            for note in response.notes
-                            if not note.startswith("Web supplement failed:")
-                        ]
-                    }
-                )
             # What failed may answer another search; what was left out stays left out all turn.
             if own.failure and response.reason_code == "no_more_sources":
                 response = response.model_copy(update={"reason_code": "no_sources"})

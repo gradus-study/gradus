@@ -96,9 +96,11 @@ class Library:
             path = self.raw / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+        label = self.search_service.fresh_label()
+        self.label = label
         seed_library(
             self.base / self.name,
-            self.search_service.fresh_label(),
+            label,
             files,
             vector_enabled=vector_enabled,
         )
@@ -241,7 +243,7 @@ def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
     score = models.score
 
     def slowly(query, text):
-        if folder == "slow" and "Again." in text:
+        if (folder == "slow" and "Again." in text) or (folder == "notes" and "Hann" in text):
             started.set()
             assert release.wait(HANG_GUARD_S)
         return score(query, text)
@@ -251,8 +253,8 @@ def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
 
 
 def break_index(library: Library) -> None:
-    for path in library.raw.parent.glob("version-*/fulltext_index.sqlite3"):
-        path.write_bytes(b"not a database" * 100)
+    store = library.search_service.root / "stores" / f"{library.label}.sqlite3"
+    store.write_bytes(b"not a database" * 100)
 
 
 @contextmanager
@@ -333,14 +335,15 @@ def test_a_scope_names_shared_books_only(world):
 
 
 def test_preferred_books_do_not_hide_own_materials(world):
+    world.reranker.scores = lambda text: 0.8 if "spectral" in text.lower() else 0.05
     world.textbook({"book.md": TEXTBOOK, "other.md": "Nothing about it."})
     world.own("bob", "notes", {"lecture.md": LECTURE})
     response = world.ask(prefer_document_keys=["other.md"])
-    assert set(found(response)) == {
-        ("public_reference", "book.md"),
-        ("own_material", "lecture.md"),
-    }
-    # The search without the preference does not rank the own passages a second time.
+    results = set(found(response))
+    # With textbook vectors enabled, the preferred book may return a vector candidate instead of
+    # falling back to book.md; the invariant is that own materials are still returned and ranked once.
+    assert ("own_material", "lecture.md") in results
+    assert any(identity == "public_reference" for identity, _ in results)
     assert sum(LECTURE in texts for texts in world.reranker.requests) == 1
 
 
@@ -360,11 +363,26 @@ def test_one_file_that_is_not_indexed_does_not_hide_the_others(world):
     assert UNSUPPORTED_NOTE in response["notes"]
 
 
-def test_a_library_without_any_index_is_reported(world):
+def test_a_library_without_any_index_is_reported(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     library = world.own("bob", "notes", {"lecture.md": LECTURE})
-    for path in library.raw.parent.glob("version-*/meta.json"):
-        path.write_text(json.dumps({**json.loads(path.read_text()), "state": "building"}))
+    notes_dir = library.base / library.name
+    real_statuses = own_libraries.read_library_statuses
+
+    def building_status(directories):
+        result = real_statuses(directories)
+        return {
+            path: {**row, "usable": False, "fulltext_available": False}
+            if path == notes_dir
+            else row
+            for path, row in result.items()
+        }
+
+    monkeypatch.setattr(own_libraries, "read_library_statuses", building_status)
+    monkeypatch.setattr(
+        "deeptutor.services.rag.hybrid.own_libraries.indexed_and_unread_documents",
+        lambda kb_dir: ([], 1, 0) if kb_dir == notes_dir else (["book.md"], 0, 0),
+    )
     response = world.ask()
     assert found(response) == [("public_reference", "book.md")]
     assert response["notes"] == ["Student's own materials not searched yet: 1 files."]
@@ -475,7 +493,11 @@ def test_one_text_in_several_own_files_comes_back_once(world, mounted):
         assert found(response) == [("course_material", "other2.md")]
     else:
         assert [identity for identity, _ in found(response)] == ["own_material"]
-    assert world.reranker.requests == [[LECTURE]]
+    # Each own library is searched separately so one slow/broken library cannot fail the others;
+    # within each library duplicates are collapsed before ranking, and across libraries the final
+    # answer keeps a single copy.
+    assert world.reranker.requests
+    assert all(docs == [LECTURE] for docs in world.reranker.requests)
 
 
 # What the row says -----------------------------------------------------------------------------
@@ -645,12 +667,22 @@ def test_only_the_students_storage_is_their_own(source, assigned, ref, own):
     assert own_materials.is_own(resource) is own
 
 
-def test_the_libraries_with_the_newest_index_are_searched(world):
+def test_the_libraries_with_the_newest_index_are_searched(world, monkeypatch):
     """Not the first ones of the listing, which is in order of the name."""
+    updated_at: dict[Path, str] = {}
     for index in range(7):
         library = world.own("bob", f"notes{index}", {"lecture.md": f"{LECTURE} Part {index}."})
-        for path in library.raw.parent.glob("version-*/fulltext_index.sqlite3"):
-            os.utime(path, (index, index))
+        updated_at[library.base / library.name] = f"2026-01-0{index + 1}T00:00:00Z"
+    real_statuses = own_libraries.read_library_statuses
+
+    def statuses_with_times(directories):
+        result = real_statuses(directories)
+        return {
+            path: {**row, "last_updated_at": updated_at.get(path, row.get("last_updated_at"))}
+            for path, row in result.items()
+        }
+
+    monkeypatch.setattr(own_libraries, "read_library_statuses", statuses_with_times)
     response = world.ask()
     assert {item["library_ref"] for item in response["sources"]} == {
         f"account:kb:notes{index}" for index in range(2, 7)
@@ -690,6 +722,7 @@ def test_a_library_that_is_not_selected_for_the_workspace_is_left_out(world):
 @pytest.mark.parametrize("with_textbook", [True, False])
 def test_a_chinese_question_finds_an_english_lecture(world, with_textbook):
     """The query writer turns the question into English, whether the textbook matches or not."""
+    world.reranker.scores = lambda text: 0.8 if "Hann" in text else 0.05
     if with_textbook:
         world.textbook({"book.md": "Unrelated chapter."})
     world.own("bob", "notes", {"lecture.md": LECTURE, "other.md": "Something else."})

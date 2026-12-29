@@ -12,7 +12,6 @@ from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
 
-from .contracts import RetrievalSourceItem
 from .given_passages import UNREAD_NOTE, read_given_texts
 from .own_materials import OwnMaterials, drop_copies, measure_own_rows
 from .retrieval_search_v5_runtime import (
@@ -240,9 +239,7 @@ async def search_student_content(
         logger.warning("Student content search failed: %s", type(exc).__name__)
         return classify_search_failure(phase="search", error=exc)
     sources = [
-        RetrievalSourceItem.model_validate(
-            {**row, "source_identity": "from_student", "material_role": "none"}
-        )
+        source_item({**row, "source_identity": "from_student", "material_role": "none"})
         for row in rows[:top_k]
     ]
     threshold = match_threshold()
