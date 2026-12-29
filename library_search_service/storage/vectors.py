@@ -17,6 +17,26 @@ from library_search_service.storage.library import (
 )
 
 
+def _train_ivf_sq8(
+    embeddings: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Train an IVF1/SQ8 inner-product index with FAISS and extract its parameters."""
+    dimensions = int(embeddings.shape[1])
+    quantizer = faiss.IndexFlatIP(dimensions)
+    index = faiss.IndexIVFScalarQuantizer(
+        quantizer,
+        dimensions,
+        1,
+        faiss.ScalarQuantizer.QT_8bit,
+        faiss.METRIC_INNER_PRODUCT,
+        True,
+    )
+    index.train(embeddings)
+    centroid = np.ascontiguousarray(quantizer.reconstruct(0), dtype=np.float32)
+    trained = np.ascontiguousarray(faiss.vector_to_array(index.sq.trained), dtype=np.float32)
+    return centroid, trained[:dimensions].copy(), trained[dimensions:].copy()
+
+
 def persist_backfill(
     registry: LibraryRegistry,
     label: str,
@@ -24,36 +44,40 @@ def persist_backfill(
     embeddings: np.ndarray,
     model_id: str,
 ) -> None:
-    """Encode new passages against existing parameters and ignore superseded snapshots."""
+    """Encode new passages with FAISS SQ8 and ignore superseded snapshots."""
+    if not pending:
+        return
     store = registry.open(label, create=False)
     try:
-        params = store.connection.execute(
-            "SELECT dimensions, centroid, minima, ranges FROM library_vector_parameters "
-            "WHERE singleton=1"
-        ).fetchone()
-        if params is None:
-            minima = embeddings.min(axis=0).astype(np.float32)
-            ranges = (embeddings.max(axis=0) - minima).astype(np.float32)
-            ranges[ranges == 0] = 1.0
-            centroid = np.zeros(embeddings.shape[1], dtype=np.float32)
+        embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
+        has_params = (
+            store.connection.execute(
+                "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+            ).fetchone()
+            is not None
+        )
+        if not has_params:
+            if (
+                embeddings.ndim != 2
+                or embeddings.shape[0] != len(pending)
+                or embeddings.shape[1] <= 0
+            ):
+                raise ValueError("Embedding dimensions do not match the library index.")
+            centroid, minima, ranges = _train_ivf_sq8(embeddings)
             with store.transaction() as transaction:
                 store_vector_parameters(
                     transaction,
-                    embeddings.shape[1],
+                    int(embeddings.shape[1]),
                     model_id,
                     centroid,
                     np.vstack((minima, ranges)),
                 )
-            params = (embeddings.shape[1], centroid.tobytes(), minima.tobytes(), ranges.tobytes())
-        dimensions = int(params[0])
-        centroid = np.frombuffer(params[1], dtype=np.float32)
-        minima = np.frombuffer(params[2], dtype=np.float32)
-        ranges = np.frombuffer(params[3], dtype=np.float32)
-        if embeddings.shape != (len(pending), dimensions):
+                index, _ = load_faiss_index(transaction, empty=True)
+        else:
+            index, _ = load_faiss_index(store.connection, empty=True)
+        if embeddings.shape != (len(pending), index.d):
             raise ValueError("Embedding dimensions do not match the library index.")
-        codes = np.clip(np.rint((embeddings - centroid - minima) / ranges * 255), 0, 255).astype(
-            np.uint8
-        )
+        codes = index.sa_encode(embeddings)
         for row, code in zip(pending, codes):
             try:
                 store.write_passage_code(row.chunk_id, row.content_fingerprint, code.tobytes())
@@ -157,11 +181,10 @@ def read_faiss_codes(
            JOIN library_passages AS m ON m.row_id=v.row_id AND m.chunk_id=v.chunk_id
            JOIN chunks AS p ON p.id=m.internal_chunk_id
            JOIN library_documents AS d ON d.document_key=m.document_key
-           LEFT JOIN library_vector_order AS o ON o.row_id=v.row_id
            WHERE d.vector_enabled=1 AND m.vector_pending=0
              AND v.content_fingerprint=m.content_fingerprint
              {restriction}
-           ORDER BY coalesce(o.position, v.row_id), v.row_id""",
+           ORDER BY m.row_id""",
         () if row_ids is None else (json.dumps(row_ids),),
     ).fetchall()
     selected_ids: list[int] = []
@@ -213,7 +236,7 @@ def append_faiss_codes(
     chunk_by_id: dict[int, str],
     row_ids: list[int] | None = None,
 ) -> None:
-    """Append only selected durable codes, preserving their stored scan order."""
+    """Append only selected durable codes, ordered by row id."""
     ids, packed, pairs = read_faiss_codes(connection, index.d, row_ids)
     apply_faiss_codes(index, chunk_by_id, ids, packed, pairs)
 

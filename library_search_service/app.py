@@ -34,7 +34,6 @@ from library_search_service.contracts import (
 from library_search_service.model_client import ModelClient, ModelSettings
 from library_search_service.runner import BlockingWorkRunner
 from library_search_service.search import SearchExecutor
-from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
 from library_search_service.storage.library import (
     LibraryRegistry,
@@ -56,9 +55,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     faiss.omp_set_num_threads(settings.omp_threads)
     app.state.settings = settings
-    VOCABULARY_CACHE.max_indexes = settings.bm25_cache_indexes
-    VOCABULARY_CACHE.max_terms = settings.bm25_cache_terms
-    VOCABULARY_CACHE.max_bytes = settings.bm25_cache_bytes
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
     registry = LibraryRegistry(settings.data_directory)
     app.state.index_manager = VectorIndexManager(registry)

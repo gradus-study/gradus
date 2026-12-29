@@ -64,7 +64,6 @@ const ADMIN_ONLY = new Set([
   "task-models",
   "embedding",
   "search",
-  "document-parsing",
   "tts",
   "stt",
   "voice",
@@ -100,13 +99,6 @@ export function resolveSettingsRoute(
   if (isSettingsTabKey(key)) return { tab: key };
   // The profile is its own page now, shared by every role.
   if (key === "profile") return { tab: "general", externalRedirectTo: "/profile" };
-  // The upstream alias folds "document-parsing" into "knowledge" (Library),
-  // so branch on the raw key: the engine page is an admin panel entry.
-  if (rawKey === "document-parsing") {
-    return admin
-      ? { tab: "general", externalRedirectTo: "/admin/document-parsing" }
-      : { tab: "general", adminOnly: true };
-  }
   const moved = MOVED_TO_TAB[key];
   if (moved) return { tab: moved, redirectTo: moved };
   if (isAdminOnlySettingsKey(key)) {

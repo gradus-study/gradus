@@ -107,23 +107,6 @@
   margin-left: 2px;
   font-size: 13px;
 }
-.dt-note-crumb {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 220px;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--dt-radius-sm, 6px);
-  font-size: 14px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-a.dt-note-crumb:hover {
-  background: var(--accent, var(--secondary));
-  color: var(--foreground);
-}
 .dt-note-feature {
   display: flex;
   flex-shrink: 0;
@@ -134,13 +117,6 @@ a.dt-note-crumb:hover {
   max-width: 380px;
   align-items: center;
   gap: 4px;
-}
-.dt-note-crumb.is-gap {
-  padding: 0 2px;
-}
-.dt-note-crumb-sep {
-  flex-shrink: 0;
-  opacity: 0.45;
 }
 .dt-note-status {
   flex-shrink: 0;

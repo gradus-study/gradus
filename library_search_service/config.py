@@ -15,9 +15,6 @@ class Settings:
     worker_threads: int
     omp_threads: int
     data_directory: Path
-    bm25_cache_indexes: int
-    bm25_cache_terms: int
-    bm25_cache_bytes: int
 
     @classmethod
     def from_environment(cls) -> Settings:
@@ -33,11 +30,6 @@ class Settings:
             # Operator configuration; defaults remain provisional until the first load test.
             worker_threads=_positive_int("LIBRARY_SEARCH_WORKER_THREADS", "4"),
             omp_threads=_positive_int("LIBRARY_SEARCH_OMP_THREADS", "1"),
-            bm25_cache_indexes=_positive_int("LIBRARY_SEARCH_BM25_CACHE_INDEXES", "16"),
-            bm25_cache_terms=_positive_int("LIBRARY_SEARCH_BM25_CACHE_TERMS", "512"),
-            bm25_cache_bytes=_positive_int(
-                "LIBRARY_SEARCH_BM25_CACHE_BYTES", str(64 * 1024 * 1024)
-            ),
         )
 
 

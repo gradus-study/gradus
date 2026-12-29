@@ -157,13 +157,23 @@
       "type": "object"
     },
     "TurnMetadata": {
-      "additionalProperties": true,
-      "description": "``TurnRequest.metadata``: an open object. Academic sends facts, never teaching tiers: the tutor\ndrops ``mastery_tier``, ``explanation_prefs`` and ``about_me`` if they are passed.",
-      "properties": {},
+      "additionalProperties": false,
+      "description": "Declared turn context; unknown keys are rejected at the request boundary.",
+      "properties": {
+        "deeptutor": {
+          "default": null,
+          "title": "Deeptutor"
+        },
+        "tm_params": {
+          "default": null,
+          "title": "Tm Params"
+        }
+      },
       "title": "TurnMetadata",
       "type": "object"
     },
     "TurnRequest": {
+      "additionalProperties": false,
       "properties": {
         "attachments": {
           "description": "Required, may be empty. This turn's attachments and earlier ones on the current branch, newest first, each attachment_id once; the backend collects them and drops the oldest beyond 20. Quoted text is not an attachment.",
@@ -214,7 +224,7 @@
           "title": "Retrieval Grant"
         },
         "schema_version": {
-          "const": "tm.turn_request.v7",
+          "const": "tm.turn_request.v8",
           "title": "Schema Version",
           "type": "string"
         },
@@ -255,12 +265,8 @@
       "type": "object"
     },
     "UserIdentity": {
+      "additionalProperties": false,
       "properties": {
-        "email": {
-          "default": "",
-          "title": "Email",
-          "type": "string"
-        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -278,7 +284,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.turn_request.v7",
+  "$id": "urn:gradus:contract:tm.turn_request.v8",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Turn request",
   "x-roles": {

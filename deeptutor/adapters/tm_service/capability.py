@@ -257,7 +257,7 @@ def build_turn_request(
     fields: dict[str, Any] = {
         "session_id": session_id,
         "turn_id": turn_id,
-        "user": TmTurnUser(id=user_id, role=user_role, email=""),
+        "user": TmTurnUser(id=user_id, role=user_role),
         "messages": _message_copies(context),
         # The role-card setting comes after launch, so every turn sends an empty style card.
         "style_card": TmStyleCard(description="", example=""),
@@ -288,10 +288,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v7 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v8 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v7") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v8") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):
@@ -632,7 +632,7 @@ class TmMasteryCapability(TurnCapability):
         A ``replan_required`` path sends no snapshot, and neither does a path that cannot be read or whose
         snapshot fails the v3 shape: all three answer with the notice rather than teaching without a view.
         Any other answer of ``build_strict`` is attached as it is: a ready view, or the v3 ``unavailable``
-        envelope (a path with no nodes, or a learner whose point records are not migrated yet), which the
+        envelope (a path with no nodes), which the
         tutor reads as "no academic facts this turn" instead of teaching as if nothing were known.
         """
         path_id = MasterySnapshotBuilder.path_id_for(metadata)

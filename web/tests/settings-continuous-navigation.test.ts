@@ -22,10 +22,6 @@ test("legacy settings bookmarks resolve to independent pages, preserving profile
   assert.equal(legacySettingsDestination("", ""), "/settings/general");
   assert.equal(legacySettingsDestination("#overview", ""), "/settings/general");
   assert.equal(
-    legacySettingsDestination("#document-parsing", ""),
-    "/settings/knowledge",
-  );
-  assert.equal(
     legacySettingsDestination("#llm?profile=old%20id", ""),
     "/settings/llm?profile=old+id",
   );
@@ -76,7 +72,7 @@ test("the admin panel groups keep their order and members", () => {
     ADMIN_PAGE_GROUPS.map(group => group.entries.map(entry => entry.key)),
     [
       ["users", "question-sources"],
-      ["connections", "llm", "task-models", "embedding", "search", "voice", "document-parsing"],
+      ["connections", "llm", "task-models", "embedding", "search", "voice"],
       ["attachments"],
       ["tools", "capabilities", "agent-claude-code"],
       ["workspace", "data-migration", "usage", "network", "status"],
@@ -101,7 +97,6 @@ test("settings routes expose their configuration storage destinations", () => {
     llm: "model_catalog.json",
     "task-models": "model_catalog.json",
     embedding: "model_catalog.json",
-    knowledge: "document_parsing.json",
     general: "interface.json",
     "agent-codex": "subagent.json",
   }))

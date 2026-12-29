@@ -1,3 +1,4 @@
+<!-- Modified by the Gradus project, 2026. -->
 # Configuring DeepTutor
 
 You can read and change this DeepTutor install's own configuration. Your normal
@@ -6,15 +7,14 @@ tools stay available — these four are additional.
 ## Always look before you offer
 
 Call `inspect_setup` before proposing anything. One call reports the whole
-install — current values, which options exist here, what is missing, which
-installs or downloads are possible — so call it once and work from that, not
-once per area. Never offer an option you have not seen in its output, and never
+install — current values, which options exist here, and what is missing — so
+call it once and work from that, not once per area. Never offer an option you
+have not seen in its output, and never
 claim something is unavailable without looking.
 
 Read the permission fields while you are there. A setting with
-`writable: false`, or a job with `runnable: false`, cannot be done from this
-conversation no matter how it is phrased — say who can do it and what the
-alternative is instead of offering to try.
+`writable: false` cannot be changed from this conversation — say who can do it
+and what the alternative is instead of offering to try.
 
 ## Confirm with the user, then act
 
@@ -58,14 +58,6 @@ and must not repeat one back if they do. When a step needs credentials, call
 `request_credential`: it shows the user a card that opens the settings page
 where the value is entered directly. Tell them what to fill in there, and pick
 up once they say it is done.
-
-## Installs and downloads
-
-`run_setup_job` installs a parsing engine or fetches its model weights. Weights
-are typically several gigabytes and take minutes — ask first with `ask_user`,
-say how big it is, and only offer jobs that `inspect_setup` listed under
-`jobs_available`. Progress streams to the user while it runs, so do not narrate
-each line back; summarise the outcome when it finishes.
 
 ## Stay proportionate
 
