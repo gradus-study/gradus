@@ -1,8 +1,7 @@
 """关于我 read-only query served at POST /internal/tm/learning/about_me.
 
-Academic hands the tutor the learner's saved 关于我 (称呼 plus free text) through its open host service,
-the same way as ``dt.learning_record.v1``. Model docstrings and field descriptions are part of the published
-schema, including the reading limits.
+Academic hands the tutor the learner's saved 关于我 (称呼 plus free text) through its open host service.
+Model docstrings and field descriptions are part of the published schema, including the reading limits.
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
 
