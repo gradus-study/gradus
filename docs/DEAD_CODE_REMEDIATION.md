@@ -82,7 +82,7 @@
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
 | `SCR-01` | 跨上下文 / 运维脚本 | 上游遗留与未引用辅助脚本：`scripts/start_backend.bat`（24L）、`scripts/start_frontend.bat`（12L）、`scripts/_cli_kit.py`（31L） | 上游 | 0 CI、0 文档、0 生产脚本引用 | DeepTutor 早期 Windows 批处理与 CLI 辅助壳，现行启动已转用其他方式 | 确认团队无人依赖 `.bat` 后删除 3 文件及 `test_cli_kit` 相关单测 | P1 | 已完成 |
-| `SCR-02` | 证据 / 学务 / 账号与会话 | 一次性历史数据迁移脚本（剩 8 文件）：`scripts/migrate/` 下 7 文件、`scripts/migrate_legacy_material_adders.py`（173L） | 新增 | 一次性迁移脚本，0 CI/构建引用 | `scripts/course_upgrade.py`、`scripts/migrate/academic_tables.py`、`double_backslash.py`、`presentation_history.py` 已删除；其余迁移脚本仍待逐项处理，部分脚本还拉着只为它们服务的后端函数（见附录 F.3）；`migrate_legacy_material_adders.py` 已删除：生产试运行只有 1 个个人库，缺添加者 0 条。`casdoor_configure_model.py` 不是一次性迁移，新部署和 `scripts/dev_setup.py` 都靠它写权限模型，保留。 | 核对生产环境所有存量数据已完成迁移后，按迁移项逐批归档或删除脚本及 `PY-10` 对应模块（涉及存量数据须由负责人确认） | P2 | 待确认 |
+| `SCR-02` | 证据 / 学务 / 账号与会话 | 一次性历史数据迁移脚本（剩 8 文件）：`scripts/migrate/` 下 7 文件、`scripts/migrate_legacy_material_adders.py`（173L） | 新增 | 一次性迁移脚本，0 CI/构建引用 | `scripts/course_upgrade.py`、`scripts/migrate/academic_tables.py`、`double_backslash.py`、`presentation_history.py` 已删除；其余迁移脚本仍待逐项处理，部分脚本还拉着只为它们服务的后端函数（见附录 F.3）；`migrate_legacy_material_adders.py` 已删除：生产试运行只有 1 个个人库，缺添加者 0 条。`casdoor_configure_model.py` 不是一次性迁移，新部署和 `scripts/dev_setup.py` 都靠它写权限模型，保留。`point_learning_record.py` 已删除，因为旧知识点记录不迁移。 | 核对生产环境所有存量数据已完成迁移后，按迁移项逐批归档或删除脚本及 `PY-10` 对应模块（涉及存量数据须由负责人确认） | P2 | 待确认 |
 | `SCR-03` | 证据 / 运维工具 | 离线基准、探针与书目批处理脚本：`scripts/catalog_outline_eval.py`（500L）、`scripts/measure_kb_vs_tree.py`（858L）、`scripts/measure_dense_retrieval.py`（904L）、`scripts/measure_figure_index_peak.py`（181L）、`scripts/visual_asset_counts_probe.py`（210L）、`scripts/audit/bib_sources_count.py`（113L）、`scripts/add_book_labels.py`、`scripts/set_book_primary_labels.py`、`scripts/book_meta_*.py`（5 文件）、`scripts/rescan/`（7 文件）等 | 新增 | 非 CI、非构建脚本，多为阶段性实验或数据灌库工具 | 少数在局部 README 中有记录（如 `measure_dense_retrieval.py`、`measure_figure_index_peak.py`、`ocr_incremental_*.py`），其余无文档也无 CI 引用；`scripts/book_meta_*.py` 等还拉着只为它们服务的后端函数（见附录 F.3、`FN-22`） | 区分“持续运维工具”（保留并补入 [docs/development.md](development.md) 或脚本 README）与“一次性实验探针”（直接删除并清理对应脚本测试） | P2 | 待确认 |
 | `SCR-04` | 用户界面 / 讲解 | 离线分析小脚本：`web/scripts/bench-presentation.mjs`（50L）、`web/scripts/contrast_report.mjs`（92L）、`tutor/scripts/survey/quote_check.py`（194L） | 新增 | 未接入 `package.json` 或 CI | 阶段性性能、对比度或引用调研脚本 | 确认不再复用则移除，若保留为开发工具则在对应目录 README 登记 | P2 | 已完成 |
 
@@ -313,8 +313,7 @@
 
 - **上游遗留批处理与辅助（`SCR-01`，3 文件）**：`scripts/start_backend.bat`（24L）、`scripts/start_frontend.bat`（12L）、`scripts/_cli_kit.py`（31L）
 - **历史数据迁移脚本（`SCR-02`，剩 8 文件）**：
-  - `build_import_manifest.py`（140L）、`build_kbs.py`（728L）、`fit_name.py`（34L）、`kb_plan.py`（650L）、`library_search_names.py`、`point_learning_record.py`（152L）
-  - `scripts/migrate_legacy_material_adders.py`（173L）
+  - `build_import_manifest.py`（140L）、`build_kbs.py`（728L）、`fit_name.py`（34L）、`kb_plan.py`（650L）、`library_search_names.py`
 - **离线评估、实验探针与书目批处理（`SCR-03`，28 文件）**：
   - 检索评估与指标探针：`scripts/catalog_outline_eval.py`（500L）、`scripts/measure_dense_retrieval.py`（904L）、`scripts/measure_figure_index_peak.py`（181L）、`scripts/measure_kb_vs_tree.py`（858L）、`scripts/visual_asset_counts_probe.py`（210L）、`scripts/audit/bib_sources_count.py`（113L）、`scripts/build_kb_dense_index.py`（76L）、`scripts/build_type_index.py`（354L）
   - 书目元数据批处理：`scripts/add_book_labels.py`（140L）、`scripts/set_book_primary_labels.py`（112L）、`scripts/book_meta_extract.py`（307L）、`scripts/book_meta_lookup.py`（116L）、`scripts/book_meta_merge.py`（143L）、`scripts/book_meta_publish.py`（92L）、`scripts/book_meta_review_page.py`（263L）

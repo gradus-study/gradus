@@ -384,35 +384,6 @@ class LearningDatabase:
         )
 
     @staticmethod
-    def point_legacy_migration_applied(conn: sqlite3.Connection, *, user_id: str) -> bool:
-        table = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' "
-            "AND name='point_learning_legacy_migrations'"
-        ).fetchone()
-        return (
-            table is not None
-            and conn.execute(
-                "SELECT 1 FROM point_learning_legacy_migrations WHERE user_id=?",
-                (user_id,),
-            ).fetchone()
-            is not None
-        )
-
-    @staticmethod
-    def record_point_legacy_migration(conn: sqlite3.Connection, *, user_id: str) -> None:
-        conn.execute(
-            "INSERT OR IGNORE INTO point_learning_legacy_migrations(user_id,applied_at) VALUES (?,?)",
-            (user_id, time.time()),
-        )
-
-    @staticmethod
-    def record_point_migration(conn: sqlite3.Connection) -> None:
-        conn.execute(
-            "INSERT OR IGNORE INTO mastery_schema_migrations(name,applied_at) VALUES (?,?)",
-            ("point_learning_records_v1", time.time()),
-        )
-
-    @staticmethod
     def _converge_single_membership(conn: sqlite3.Connection) -> None:
         """Bring an existing database onto the one-path-per-conversation rule.
 
