@@ -87,6 +87,8 @@ def keyword(
     query: KeywordQuery,
     request: SearchRequest,
     recall_count: int | None = None,
+    *,
+    strip_stopwords: bool = True,
 ) -> list[dict[str, Any]]:
     """Apply document scope, exclusions, and weights in SQL before FTS5's LIMIT cut."""
     allowed = request.document_keys or None
@@ -169,6 +171,7 @@ def keyword(
             page_index_start=request.page_index_start,
             page_index_end=request.page_index_end,
             doc_weights=fts_weights,
+            strip_stopwords=strip_stopwords,
         )
         if not hits:
             return []

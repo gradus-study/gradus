@@ -125,6 +125,7 @@ def test_cli_sweep_and_scale_check(tmp_path: Path, capsys: pytest.CaptureFixture
             "--repeats",
             "1",
             "--scale-check",
+            "--compare-unfiltered",
             "--scale-threshold-s",
             "5.0",
             "--data-dir",
@@ -135,4 +136,48 @@ def test_cli_sweep_and_scale_check(tmp_path: Path, capsys: pytest.CaptureFixture
     scale_out = capsys.readouterr().out
     assert "[scale-concise]" in scale_out
     assert "[scale-stopword-long]" in scale_out
+    assert "[scale-stopword-long-unfiltered]" in scale_out
+    assert "workers=4 omp=1" in scale_out
+    # Both filtered and unfiltered runs go through the shared TimingRunner path.
+    unfiltered_line = next(
+        line for line in scale_out.splitlines() if "[scale-stopword-long-unfiltered]" in line
+    )
+    assert "workers=4 omp=1" in unfiltered_line
+    assert "fts p50=" in unfiltered_line
     assert "scale-check PASS:" in scale_out
+
+
+def test_timing_runner_applies_strip_stopwords_during_warmup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = benchmark.generate_corpus(
+        tmp_path / "warmup", passage_count=8, with_vectors=False, passages_per_doc=8
+    )
+    manager = VectorIndexManager(registry, expected_model_id=benchmark.BENCH_MODEL_ID)
+    manager.load_all()
+    seen: list[bool] = []
+    original = benchmark.recall.keyword
+
+    def spy(*args: object, strip_stopwords: bool = True, **kwargs: object):
+        seen.append(strip_stopwords)
+        return original(*args, strip_stopwords=strip_stopwords, **kwargs)
+
+    monkeypatch.setattr(benchmark.recall, "keyword", spy)
+    asyncio.run(
+        benchmark.run_workload(
+            registry,
+            manager,
+            label="warmup-check",
+            queries=benchmark.STOPWORD_LONG_QUERIES[:1],
+            concurrency=1,
+            worker_threads=2,
+            omp_threads=1,
+            model_latency_ms=0.0,
+            vector_enabled=False,
+            strip_stopwords=False,
+            warmup=1,
+            repeats=1,
+        )
+    )
+    # Both warmup (timings is None) and timed call must pass strip_stopwords=False.
+    assert seen == [False, False]
