@@ -775,15 +775,23 @@ class LibrarySearchPipeline:
             key = str(candidate.get("document_key") or "")
             if key:
                 by_document.setdefault(key, [])
-        try:
-            all_rows = [
-                row
-                for document_key in by_document
-                for row in read_document_passages(storage_dir, document_key)
-            ]
-            attach_exercise_headers(all_rows, selected)
-        except Exception:
-            return
+        id_by_path = {
+            path: document_id_for_path(storage_dir / "metadata.json", path)
+            for path in by_document
+        }
+        all_rows = [
+            row
+            for document_id in id_by_path.values()
+            for row in read_document_passages(storage_dir, document_id)
+        ]
+        lookup_rows = [
+            {**candidate, "document_key": id_by_path[str(candidate["document_key"])]}
+            for candidate in selected
+        ]
+        attach_exercise_headers(all_rows, lookup_rows)
+        for candidate, lookup in zip(selected, lookup_rows, strict=True):
+            if lookup.get("exercise_section_header"):
+                candidate["exercise_section_header"] = lookup["exercise_section_header"]
 
     @classmethod
     def _public_concept_coverage(

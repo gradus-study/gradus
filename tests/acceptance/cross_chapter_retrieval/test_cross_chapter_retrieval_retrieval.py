@@ -36,6 +36,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deeptutor.knowledge.document_registry import document_id_for_path  # noqa: E402
+from deeptutor.services.rag.library_search_readers import read_document_passages  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline  # noqa: E402
@@ -507,6 +508,28 @@ def test_book_language_lane_runs_when_book_language_differs(tmp_path: Path) -> N
         assert not any(word in query.lower() for word in GENERIC_EN_TYPE_WORDS), (
             f"no generic type-word query in the English lane: {query!r}"
         )
+
+
+def test_figure_reader_translates_backend_path_before_service_read(tmp_path: Path) -> None:
+    pipeline, _paths, _judge = build_pipeline(
+        tmp_path,
+        {"figure_book.md": [doc("figure_book.md", "Chapter 1", "See Figure 1-1.", page_index=0)]},
+        queries=["Figure 1-1"],
+    )
+    directory = tmp_path / "knowledge_bases" / "books"
+    metadata = directory / "metadata.json"
+    document_id = document_id_for_path(metadata, "figure_book.md")
+    row = read_document_passages(directory, document_id)[0]
+    source = {
+        **row,
+        "document_key": "figure_book.md",
+        "reference_text": "See Figure 1-1.",
+        "text": row["content"],
+    }
+
+    candidates = pipeline._figure_candidate_set(directory, [source])
+
+    assert candidates.universe == ()
 
 
 def test_no_position_no_plan_adds_no_book_language_queries(tmp_path: Path) -> None:

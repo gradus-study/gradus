@@ -389,6 +389,10 @@ async def _search_kb_service(
             intent=intent,
         )
     directory = kb_dir
+    metadata_file = kb_dir / "metadata.json"
+    entries = document_registry(metadata_file)
+    id_by_path = {str(entry["path"]): document_id for document_id, entry in entries.items()}
+    to_id = id_by_path.__getitem__
     coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir, storage_dir=kb_dir)
     if not can_search(coverage):
         return _error_result(
@@ -457,9 +461,12 @@ async def _search_kb_service(
     else:
         executor = FtsQueryExecutor(runner, **executor_kwargs)
     languages = _query_languages(question, config, warnings)
+    service_document_keys = (
+        [to_id(key) for key in document_keys] if document_keys is not None else None
+    )
     planned, book_langs = await asyncio.gather(
         concept_plan(pipeline, query, intent, config, writers),
-        book_languages(pipeline, directory, document_keys),
+        book_languages(pipeline, directory, service_document_keys),
     )
     if parse_position(query) is not None or planned.status in pipeline.CONCEPT_ACTIVE_STATUSES:
         for language in book_langs:
@@ -479,9 +486,15 @@ async def _search_kb_service(
             planned = planned.with_lane_queries(executor.executed_queries)
             await plan_hits(planned, executor)
         scope_keys = executor.scope_keys if isinstance(executor, DisciplineFtsExecutor) else None
+        locator_keys = scope_keys if scope_keys is not None else searched_keys
         located, figure_locator, position_trace = await locator_hits(
-            pipeline, directory, query, scope_keys or searched_keys
+            pipeline,
+            directory,
+            query,
+            [to_id(key) for key in locator_keys] if locator_keys is not None else None,
         )
+        for row in located:
+            row["document_key"] = str(entries[row["document_key"]]["path"])
     except BaseException:
         raise
     lane_queries = [
@@ -491,10 +504,6 @@ async def _search_kb_service(
         if entry.get("status") == "executed"
     ]
     query_order = list(dict.fromkeys([*lane_queries, *executor.executed_queries]))
-    metadata_file = kb_dir / "metadata.json"
-    entries = document_registry(metadata_file)
-    id_by_path = {str(entry["path"]): document_id for document_id, entry in entries.items()}
-    to_id = id_by_path.__getitem__
     library_id = ensure_library_label(metadata_file)
     keyword_queries = [
         {
@@ -590,9 +599,11 @@ async def _search_kb_service(
         ]
         if row_scope and row_scope.documents
         else None,
-        "page_document_key": to_id(row_scope.page_bounds.document_key)
-        if row_scope and row_scope.page_bounds
-        else None,
+        "page_document_key": (
+            to_id(row_scope.page_bounds.document_key)
+            if row_scope and row_scope.page_bounds and row_scope.page_bounds.document_key != "any"
+            else None
+        ),
         "page_index_start": row_scope.page_bounds.start
         if row_scope and row_scope.page_bounds
         else None,
@@ -651,7 +662,12 @@ async def _search_kb_service(
     concept_coverage = pipeline._public_concept_coverage(planned, {}, ranked, selected)
     try:
         await asyncio.to_thread(pipeline._attach_section_headers, directory, selected)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "optional_section_headers_unavailable paths=%s type=%s",
+            sorted({str(row.get("document_key") or "") for row in selected}),
+            type(exc).__name__,
+        )
         warnings.append("optional_metadata_unavailable")
     sources = [pipeline._source(row) for row in selected]
     scores = [row["score"] for row in selected if row.get("score") is not None]
