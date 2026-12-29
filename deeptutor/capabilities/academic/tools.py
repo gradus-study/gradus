@@ -31,6 +31,7 @@ ACADEMIC_TOOLS: frozenset[str] = frozenset(
         "book_toc",
         "edit_file",
         "export_document",
+        "find_practice_material",
         "list_courses",
         "read_sent_file",
         "web_fetch",
