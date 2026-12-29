@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "service_loading",
+    "message": "The service has not finished loading its indexes."
+  }
+}

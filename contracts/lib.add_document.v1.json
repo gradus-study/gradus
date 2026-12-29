@@ -1,0 +1,571 @@
+{
+  "$defs": {
+    "AddDocumentRequest": {
+      "additionalProperties": false,
+      "description": "Atomically add or replace one document and its full-text passages.",
+      "properties": {
+        "document_key": {
+          "description": "Globally unique stable document identifier supplied by the backend; unchanged by library moves.",
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "figures": {
+          "description": "Figure/table references for these passages.",
+          "items": {
+            "$ref": "#/$defs/FigureInput"
+          },
+          "title": "Figures",
+          "type": "array"
+        },
+        "library_id": {
+          "description": "Opaque library identifier; never a filesystem path.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "passages": {
+          "description": "Backend-parsed and chunked passages to store.",
+          "items": {
+            "$ref": "#/$defs/PassageInput"
+          },
+          "maxItems": 10000,
+          "title": "Passages",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.add_document.v1",
+          "description": "Identifies the exact add-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "vector_enabled": {
+          "description": "Vector policy for this document only. False means keyword recall plus rerank and no vector backfill; this setting follows the document when moved.",
+          "title": "Vector Enabled",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "library_id",
+        "vector_enabled",
+        "document_key",
+        "passages"
+      ],
+      "title": "AddDocumentRequest",
+      "type": "object"
+    },
+    "AddDocumentResponse": {
+      "additionalProperties": false,
+      "description": "Result of a committed document write; vector backfill may continue asynchronously.",
+      "properties": {
+        "document_key": {
+          "description": "Document that was added or replaced.",
+          "title": "Document Key",
+          "type": "string"
+        },
+        "library_id": {
+          "description": "Library that was updated.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "passage_count": {
+          "description": "Number of stored passages.",
+          "minimum": 0,
+          "title": "Passage Count",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "lib.add_document.v1",
+          "default": "lib.add_document.v1",
+          "description": "Identifies the exact add-document contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "vector_backfill": {
+          "description": "Whether newly added passages were queued for asynchronous vector calculation.",
+          "enum": [
+            "queued",
+            "not_applicable"
+          ],
+          "title": "Vector Backfill",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "document_key",
+        "passage_count",
+        "vector_backfill"
+      ],
+      "title": "AddDocumentResponse",
+      "type": "object"
+    },
+    "FigureInput": {
+      "additionalProperties": false,
+      "description": "A stored figure/table located by document version and layout block.",
+      "properties": {
+        "asset_id": {
+          "description": "Stable visual asset identifier.",
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original bounding box coordinates; null when absent.",
+          "title": "Bbox"
+        },
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Identifier of the source layout block, when known.",
+          "title": "Block Id"
+        },
+        "block_order": {
+          "description": "Source layout order within the document.",
+          "minimum": 0,
+          "title": "Block Order",
+          "type": "integer"
+        },
+        "caption": {
+          "description": "Extracted figure or table caption.",
+          "title": "Caption",
+          "type": "string"
+        },
+        "extras": {
+          "$ref": "#/$defs/VisualExtras",
+          "description": "Typed caption binding and front-matter flags."
+        },
+        "figure_label_display": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original displayed figure label.",
+          "title": "Figure Label Display"
+        },
+        "file_name": {
+          "description": "Original display filename; not a service filesystem path.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "image_sha256": {
+          "description": "Digest of the visual image bytes.",
+          "title": "Image Sha256",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Visual block type.",
+          "enum": [
+            "image",
+            "chart",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "labels": {
+          "description": "All indexed figure/table labels for this block.",
+          "items": {
+            "$ref": "#/$defs/VisualLabel"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "mime_type": {
+          "description": "Visual image media type.",
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printed page number, when known.",
+          "title": "Page"
+        },
+        "page_context": {
+          "description": "Surrounding page text, preserved verbatim.",
+          "title": "Page Context",
+          "type": "string"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index, when known.",
+          "title": "Page Index"
+        },
+        "parser_signature": {
+          "description": "Parser configuration fingerprint.",
+          "title": "Parser Signature",
+          "type": "string"
+        },
+        "size": {
+          "description": "Image size in bytes.",
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "title": "Source Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset_id",
+        "caption",
+        "page_index",
+        "page",
+        "block_id",
+        "source_digest",
+        "file_name",
+        "parser_signature",
+        "block_order",
+        "kind",
+        "page_context",
+        "bbox",
+        "image_sha256",
+        "mime_type",
+        "size",
+        "figure_label_display",
+        "labels",
+        "extras"
+      ],
+      "title": "FigureInput",
+      "type": "object"
+    },
+    "PassageInput": {
+      "additionalProperties": false,
+      "description": "A parsed passage and its stable location, supplied by the backend.",
+      "properties": {
+        "alignment_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment method.",
+          "title": "Alignment Method"
+        },
+        "alignment_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment confidence, not a match score.",
+          "title": "Alignment Score"
+        },
+        "block_ids": {
+          "description": "Ordered source layout block identifiers.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Block Ids",
+          "type": "array"
+        },
+        "chunk_id": {
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "file_name": {
+          "description": "Original display filename; never opened as a path by the service.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "locator_kind": {
+          "description": "Whether the source is located by page or section.",
+          "enum": [
+            "page",
+            "section"
+          ],
+          "title": "Locator Kind",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printed page number, independent of physical page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "page_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original display page label, including Roman numerals.",
+          "title": "Page Label"
+        },
+        "page_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Provenance of the page mapping, preserved verbatim.",
+          "title": "Page Source"
+        },
+        "reference_text": {
+          "description": "Text used to resolve figure/table references.",
+          "title": "Reference Text",
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "minLength": 1,
+          "title": "Source Digest",
+          "type": "string"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "source_digest",
+        "file_name",
+        "page",
+        "page_label",
+        "locator_kind",
+        "block_ids",
+        "page_source",
+        "alignment_score",
+        "alignment_method",
+        "reference_text",
+        "section",
+        "ordinal",
+        "metadata"
+      ],
+      "title": "PassageInput",
+      "type": "object"
+    },
+    "VisualExtras": {
+      "additionalProperties": false,
+      "description": "Caption binding fields needed by the backend visual reader.",
+      "properties": {
+        "bind_caption_block_id": {
+          "description": "Source block of the bound caption.",
+          "title": "Bind Caption Block Id",
+          "type": "string"
+        },
+        "bind_gap": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original gap between image and caption.",
+          "title": "Bind Gap"
+        },
+        "bind_panel": {
+          "description": "Whether this is a bound panel.",
+          "title": "Bind Panel",
+          "type": "boolean"
+        },
+        "bind_side": {
+          "description": "Caption position relative to the image.",
+          "title": "Bind Side",
+          "type": "string"
+        },
+        "bound_caption": {
+          "description": "Caption selected by layout binding.",
+          "title": "Bound Caption",
+          "type": "string"
+        },
+        "caption_source": {
+          "description": "Provenance of the bound caption.",
+          "title": "Caption Source",
+          "type": "string"
+        },
+        "front_matter": {
+          "description": "Whether the visual belongs to front matter.",
+          "title": "Front Matter",
+          "type": "boolean"
+        },
+        "weak_candidate": {
+          "description": "Original weak visual candidate flag.",
+          "title": "Weak Candidate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bound_caption",
+        "caption_source",
+        "bind_side",
+        "bind_gap",
+        "bind_panel",
+        "bind_caption_block_id",
+        "front_matter",
+        "weak_candidate"
+      ],
+      "title": "VisualExtras",
+      "type": "object"
+    },
+    "VisualLabel": {
+      "additionalProperties": false,
+      "description": "An indexed visual label, including repeated occurrences.",
+      "properties": {
+        "kind": {
+          "description": "Label category, distinct from visual block kind.",
+          "enum": [
+            "figure",
+            "table"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label_display": {
+          "description": "Original label text.",
+          "title": "Label Display",
+          "type": "string"
+        },
+        "label_key": {
+          "description": "Normalized figure/table number used for exact lookup.",
+          "title": "Label Key",
+          "type": "string"
+        },
+        "occurrence": {
+          "description": "Occurrence number of the label.",
+          "minimum": 0,
+          "title": "Occurrence",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "label_key",
+        "label_display",
+        "occurrence"
+      ],
+      "title": "VisualLabel",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.add_document.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.add_document.v1",
+  "x-roles": {
+    "request": "AddDocumentRequest",
+    "response": "AddDocumentResponse"
+  }
+}
