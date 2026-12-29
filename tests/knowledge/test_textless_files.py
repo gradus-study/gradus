@@ -157,6 +157,9 @@ def test_the_file_list_says_which_files_are_still_being_read(library):
     library.upload(scan_pdf=SCAN, note_md=NOTE)
     assert processing() == set()
     (library.folder / "raw" / "next.md").write_bytes(b"# Aliasing\n\nWaits for its task.")
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(library.folder / "metadata.json", "next.md")
     start_files(library.folder, ["next.md"])
     with working_on(library.folder):
         # Neither the file already read nor the one without text.
@@ -301,6 +304,9 @@ def test_a_file_left_by_an_earlier_task_does_not_fail_the_upload(library, monkey
     library.upload(note_md=NOTE)
     old = library.folder / "raw" / "old.pdf"
     old.write_bytes(BROKEN)
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(library.folder / "metadata.json", "old.pdf")
     start_files(library.folder, ["old.pdf"])
     stopped(library, NAME, "old.pdf")
     index = DocumentAdder.process_new_documents
@@ -606,6 +612,9 @@ def test_a_file_that_was_just_stored_is_not_marked_yet(library):
     library.upload(note_md=NOTE)
     path = library.folder / "raw" / "new.md"
     path.write_bytes(NOTE)
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(library.folder / "metadata.json", "new.md")
     assert marked(library) == set()
     os.utime(path, (0, 0))
     assert marked(library) == {"new.md"}
@@ -643,6 +652,7 @@ def test_the_text_indexes_take_in_a_second_copy(tmp_path, provider):
     for name in ("a.md", "b.md"):
         (raw / name).write_bytes(NOTE)
     metadata = {"file_hashes": {"a.md": content_hash(raw / "a.md")}}
+    metadata["library_search_label"] = "synthetic-library"
     (tmp_path / NAME / "metadata.json").write_text(json.dumps(metadata))
     adder = DocumentAdder.__new__(DocumentAdder)
     adder.kb_name, adder.rag_provider, adder.raw_dir = NAME, provider, raw

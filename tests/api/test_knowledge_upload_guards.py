@@ -90,6 +90,9 @@ def _seed_kb(
     if file_hashes is not None:
         metadata["file_hashes"] = dict(file_hashes)
     (kb_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    from tests._support.document_registry import register_documents
+
+    register_documents(kb_dir / "metadata.json", list(files or {}))
     return kb_dir
 
 

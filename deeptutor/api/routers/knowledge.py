@@ -73,7 +73,7 @@ from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.library_work import LibraryDeletedError, is_worked_on, working_on
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
+from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import (
@@ -632,6 +632,10 @@ def _record_material_adders(kb_dir: Path, paths: list[str], account_id: str) -> 
     """Record the account that accepted each material into the library."""
     metadata_file = kb_dir / "metadata.json"
     with shared_path_lock(metadata_file):
+        for path in paths:
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(metadata_file, path)
         metadata = (
             json.loads(metadata_file.read_text(encoding="utf-8")) if metadata_file.exists() else {}
         )
@@ -3294,8 +3298,28 @@ async def list_kb_raw_files(kb_name: str):
     if not raw_dir.exists() or not raw_dir.is_dir():
         return {"files": []}
 
-    files = []
+    def read_files():
+        with shared_path_lock(raw_dir.parent / "metadata.json"):
+            return _list_registered_raw_files(raw_dir)
+
+    try:
+        files = await asyncio.to_thread(read_files)
+    except MetadataReadError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     textless = await asyncio.to_thread(_unreadable_files, kb_name, raw_dir.parent)
+    in_progress = await asyncio.to_thread(_files_being_read, raw_dir.parent)
+    for file in files:
+        if file["type"] == "file":
+            file["textless"] = file["name"] in textless
+            if file["name"] in in_progress and not file["textless"]:
+                file["processing"] = True
+    return {"files": files}
+
+
+def _list_registered_raw_files(raw_dir: Path) -> list[dict]:
+    from deeptutor.knowledge.document_registry import registered_document_ids
+
+    files = []
     for entry in sorted(raw_dir.rglob("*"), key=lambda p: str(p).lower()):
         rel = entry.relative_to(raw_dir).as_posix()
         if entry.is_dir():
@@ -3315,35 +3339,14 @@ async def list_kb_raw_files(kb_name: str):
                 "size": stat.st_size,
                 "modified": stat.st_mtime,
                 "mime_type": media_type,
-                "textless": rel in textless,
             }
         )
-    in_progress = await asyncio.to_thread(_files_being_read, raw_dir.parent)
     file_paths = [file["name"] for file in files if file["type"] == "file"]
-    if file_paths:
-        from deeptutor.knowledge.document_registry import ensure_document_ids
-
-        document_ids = await asyncio.to_thread(
-            ensure_document_ids,
-            raw_dir.parent / "metadata.json",
-            file_paths,
-            raw_dir=raw_dir,
-        )
-    else:
-        document_ids = {}
-    visible_files = []
+    document_ids = registered_document_ids(raw_dir.parent / "metadata.json", file_paths)
     for file in files:
-        if file["type"] != "file":
-            visible_files.append(file)
-            continue
-        doc_id = document_ids.get(file["name"])
-        if doc_id is None:
-            continue
-        file["document_id"] = doc_id
-        if file["name"] in in_progress and not file["textless"]:
-            file["processing"] = True
-        visible_files.append(file)
-    return {"files": visible_files}
+        if file["type"] == "file":
+            file["document_id"] = document_ids[file["name"]]
+    return files
 
 
 class CreateFolderPayload(BaseModel):
@@ -3373,10 +3376,7 @@ async def create_kb_folder(kb_name: str, payload: CreateFolderPayload):
 @router.post("/knowledge-bases/{kb_name}/files/move")
 async def move_kb_file(kb_name: str, payload: MoveFilePayload):
     """Move or rename a document by document id without changing its document id."""
-    from deeptutor.knowledge.document_registry import (
-        document_operation_lock,
-        move_library_document,
-    )
+    from deeptutor.knowledge.document_registry import move_library_document
 
     manager, kb_name, _, owner_id = await asyncio.to_thread(_writable_kb_and_owner, kb_name)
     entry = _load_kb_entry_or_404(manager, kb_name)
@@ -3386,7 +3386,7 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
     metadata_file = kb_dir / "metadata.json"
 
     def _move_with_rollback() -> tuple[str, str, list[str], Path]:
-        with document_operation_lock(metadata_file):
+        with shared_path_lock(metadata_file):
             source_rel = _resolve_document_path_or_404(kb_dir, payload.document_id)
             src = _resolve_raw_file_or_404(raw_dir, source_rel)
 
@@ -3894,56 +3894,6 @@ async def kb_book_catalog(
     }
 
 
-async def _run_on_daemon_thread(
-    fn: Callable[..., Any],
-    *args: Any,
-    defer_release: Callable[[Any], None] | None = None,
-) -> Any:
-    """Run blocking work on a dedicated daemon thread outside the default executor.
-
-    When ``defer_release`` is provided, a ``threading.Event`` is registered so
-    the surrounding lock stays held until ``fn`` exits its ``finally`` block,
-    even if the awaiting coroutine is cancelled.
-    """
-    import threading
-
-    done = threading.Event()
-    loop = asyncio.get_running_loop()
-    future: asyncio.Future[Any] = loop.create_future()
-
-    def _notify(result: Any = None, exc: BaseException | None = None) -> None:
-        if future.done():
-            return
-        if exc is not None:
-            future.set_exception(exc)
-        else:
-            future.set_result(result)
-
-    def _run() -> None:
-        try:
-            result = fn(*args)
-        except BaseException as exc:  # noqa: BLE001
-            if not loop.is_closed():
-                try:
-                    loop.call_soon_threadsafe(_notify, None, exc)
-                except RuntimeError:
-                    pass
-        else:
-            if not loop.is_closed():
-                try:
-                    loop.call_soon_threadsafe(_notify, result, None)
-                except RuntimeError:
-                    pass
-        finally:
-            done.set()
-
-    worker = threading.Thread(target=_run, daemon=True)
-    worker.start()
-    if defer_release is not None:
-        defer_release(done)
-    return await future
-
-
 @router.delete("/knowledge-bases/{kb_name}/documents/{document_id}")
 async def delete_kb_file(kb_name: str, document_id: str):
     """Remove a single document from a knowledge base resolved by document id.
@@ -3955,11 +3905,6 @@ async def delete_kb_file(kb_name: str, document_id: str):
     rejected. Vectors are not pruned here; ``was_indexed`` tells the caller
     whether a re-index is needed to purge the file from retrieval.
     """
-    from deeptutor.knowledge.document_registry import (
-        async_document_operation_lock,
-        remove_library_document,
-    )
-
     manager, resolved_name, _, owner_id = await asyncio.to_thread(_writable_kb_and_owner, kb_name)
     kb_entry = _load_kb_entry_or_404(manager, resolved_name)
     _assert_kb_writable_or_409(resolved_name, kb_entry)
@@ -3970,57 +3915,42 @@ async def delete_kb_file(kb_name: str, document_id: str):
     metadata_path = Path(kb_dir) / "metadata.json"
     provider = _validate_registered_provider(kb_entry.get("rag_provider") or DEFAULT_PROVIDER)
 
-    async with async_document_operation_lock(metadata_path) as defer_release:
-        rel_path = await _run_on_daemon_thread(_resolve_document_path_or_404, kb_dir, document_id)
-        target = _resolve_raw_file_or_404(raw_dir, rel_path)
-        _assert_material_mutation_allowed(
-            kb_dir,
-            target.relative_to(raw_dir).as_posix(),
-            get_current_user().id,
-            get_current_user().is_admin,
-            owner_id,
+    def resolve_target() -> Path:
+        with shared_path_lock(metadata_path):
+            rel_path = _resolve_document_path_or_404(kb_dir, document_id)
+            target = _resolve_raw_file_or_404(raw_dir, rel_path)
+            _assert_material_mutation_allowed(
+                kb_dir, rel_path, get_current_user().id, get_current_user().is_admin, owner_id
+            )
+            return target
+
+    target = await asyncio.to_thread(resolve_target)
+    document_key = target.relative_to(raw_dir).as_posix()
+    if provider == LIBRARY_SEARCH_PROVIDER:
+        from deeptutor.services.rag.factory import get_pipeline
+
+        try:
+            await get_pipeline(provider, kb_base_dir=str(manager.base_dir)).remove_document(
+                resolved_name, document_key
+            )
+        except NeedsReindexError as error:
+            raise HTTPException(status_code=409, detail=error.to_detail()) from error
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
+            TreeCatalogBuilder,
         )
 
-        def validate_metadata() -> None:
-            with shared_path_lock(metadata_path):
-                read_library_metadata(metadata_path)
+        TreeCatalogBuilder.forget_document_catalog(
+            SimpleNamespace(name=resolved_name, base_dir=Path(manager.base_dir)), document_key
+        )
 
-        await _run_on_daemon_thread(validate_metadata)
-        if provider == LIBRARY_SEARCH_PROVIDER:
-            from deeptutor.services.rag.factory import get_pipeline
-
-            document_key = target.relative_to(raw_dir).as_posix()
-            try:
-                await get_pipeline(provider, kb_base_dir=str(manager.base_dir)).remove_document(
-                    resolved_name,
-                    document_key,
-                )
-            except NeedsReindexError as error:
-                raise HTTPException(
-                    status_code=409,
-                    detail=error.to_detail(),
-                ) from error
-            # The persisted reader TOC is per document; a deleted book must
-            # not keep serving its chapter list from disk. Deleting the whole KB
-            # removes the storage directory, but a single-file delete does not.
-            from deeptutor.services.rag.pipelines.library_search.book_catalog import (
-                TreeCatalogBuilder,
-            )
-
-            TreeCatalogBuilder.forget_document_catalog(
-                SimpleNamespace(name=resolved_name, base_dir=Path(manager.base_dir)),
-                document_key,
-            )
-        VisualAssetStore(kb_dir).remove_source(target.relative_to(raw_dir).as_posix())
-
-        def _remove_file_and_registry():
+    def _remove_file_and_registry():
+        with shared_path_lock(metadata_path):
+            target = resolve_target()
             removed = remove_raw_document(Path(kb_dir), target)
-            remove_library_document(metadata_path, document_id)
+            VisualAssetStore(kb_dir).remove_source(removed.rel_path)
             return removed
 
-        removal = await _run_on_daemon_thread(
-            _remove_file_and_registry, defer_release=defer_release
-        )
+    removal = await asyncio.to_thread(_remove_file_and_registry)
     if (queue_key := await asyncio.to_thread(_ocr_review_key, kb_name)) is not None:
         await asyncio.to_thread(_drop_ocr_records_of_deleted_files, queue_key)
     return {
@@ -4347,9 +4277,6 @@ async def upload_files(
             rel_paths=rel_paths,
             dest_subdir=_sanitize_rel_subdir(dest_subdir),
         )
-        await asyncio.to_thread(
-            _record_material_adders, kb_path, uploaded_files, get_current_user().id
-        )
         if zip_others or pdf_items:
             placed: list[Path] = []
             try:
@@ -4365,15 +4292,19 @@ async def upload_files(
                     if path not in preexisting:
                         path.unlink(missing_ok=True)
                 raise
-            # Archive members are materials too; record their paths only after
-            # extraction succeeds so failed archives cannot leave stale owners.
-            if placed:
-                await asyncio.to_thread(
-                    _record_material_adders,
-                    kb_path,
-                    [p.relative_to(raw_dir).as_posix() for p in placed],
-                    get_current_user().id,
-                )
+        # Register only files that survived placement and PDF queue commit. A
+        # failed request removes newly written files, so its ids must not persist.
+        await asyncio.to_thread(
+            _record_material_adders,
+            kb_path,
+            uploaded_files
+            + (
+                [p.relative_to(raw_dir).as_posix() for p in placed]
+                if zip_others or pdf_items
+                else []
+            ),
+            get_current_user().id,
+        )
         # Named before the page can ask, so that it shows them as being read from the start.
         await asyncio.to_thread(start_files, kb_path, uploaded_files)
         task_id = submission.submit(manager, kb_name, uploaded_file_paths, kb_provider)

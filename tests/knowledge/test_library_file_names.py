@@ -18,12 +18,12 @@ import pytest
 
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.api.routers import knowledge
-from deeptutor.knowledge.document_registry import ensure_document_ids
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.github_source import sync
 from deeptutor.services.rag import factory
 from deeptutor.services.rag.factory import get_pipeline
+from tests._support.document_registry import register_documents
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
 from tests.api.test_library_sharing import shared as shared
 from tests.knowledge.test_textless_files import (
@@ -58,7 +58,7 @@ def put(**files: bytes) -> None:
 def _doc_id(kb_name: str, rel_path: str) -> str:
     manager, resolved, _ = knowledge._writable_kb(kb_name)
     kb_dir = manager.get_knowledge_base_path(resolved)
-    ids = ensure_document_ids(kb_dir / "metadata.json", [rel_path], raw_dir=kb_dir / "raw")
+    ids = register_documents(kb_dir / "metadata.json", [rel_path], raw_dir=kb_dir / "raw")
     return ids[rel_path]
 
 

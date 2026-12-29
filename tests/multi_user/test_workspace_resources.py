@@ -302,12 +302,12 @@ async def test_delete_kb_file_in_workspace(as_user, monkeypatch):
             raw_dir.mkdir(parents=True, exist_ok=True)
             doc_file = raw_dir / "chapter1.pdf"
             doc_file.write_text("chemical equations")
-            _record_material_adders(kb_dir, ["chapter1.pdf"], "alice")
-            from deeptutor.knowledge.document_registry import ensure_document_ids
+            from tests._support.document_registry import register_documents
 
-            doc_id = ensure_document_ids(
+            doc_id = register_documents(
                 kb_dir / "metadata.json", ["chapter1.pdf"], raw_dir=raw_dir
             )["chapter1.pdf"]
+            _record_material_adders(kb_dir, ["chapter1.pdf"], "alice")
 
         assert doc_file.exists()
         qualified_ref = f"workspace:{ws_id}:kb:{kb_name}"

@@ -94,9 +94,7 @@ def test_same_name_replacement_leaves_no_doc_meta_entry_for_its_temp_path(
     monkeypatch.setattr(add_module, "RAGService", _FakedIndexService)
     # This sandbox cannot start the default executor's worker thread; production
     # keeps the off-loop hops, the test runs them inline (as other suites do).
-    monkeypatch.setattr(
-        add_module.asyncio, "to_thread", _inline_to_thread
-    )
+    monkeypatch.setattr(add_module.asyncio, "to_thread", _inline_to_thread)
 
     class _RecordingOps(steps_module.KbOps):
         """Index through the production path; removal only touches this run's records."""
@@ -125,7 +123,13 @@ def test_same_name_replacement_leaves_no_doc_meta_entry_for_its_temp_path(
     base = kb(tmp_path)
     old = make_pdf(base / "kb1" / "raw" / "a.pdf", 2, "old")
     (base / "kb1" / "metadata.json").write_text(
-        json.dumps({"file_hashes": {"a.pdf": sha(old)}}), encoding="utf-8"
+        json.dumps(
+            {
+                "library_search_label": "synthetic-kb1",
+                "file_hashes": {"a.pdf": sha(old)},
+            }
+        ),
+        encoding="utf-8",
     )
     new = make_pdf(tmp_path / "new.pdf", 5, "new")
     steps = steps_module.ProductionSteps(

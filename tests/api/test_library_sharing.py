@@ -51,6 +51,9 @@ def shared(library_api, monkeypatch):  # noqa: F811
             path = self.root / "raw" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("legacy")
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(self.root / "metadata.json", name)
 
         def upload(self, user, name):
             files = {"files": (name, b"new", "text/plain")}
@@ -74,6 +77,9 @@ def shared(library_api, monkeypatch):  # noqa: F811
             (base / "kb_config.json").write_text(json.dumps(config))
             (base / name / "raw").mkdir(parents=True, exist_ok=True)
             (base / name / "raw" / "public.txt").write_text("public")
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(base / name / "metadata.json", "public.txt")
 
         def catalogue(self, user):
             """Library ids and (library, document) pairs of the book catalogue."""
@@ -104,9 +110,9 @@ def shared(library_api, monkeypatch):  # noqa: F811
 
 
 def _doc_id(root: Path, rel_path: str) -> str:
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
-    return ensure_document_ids(root / "metadata.json", [rel_path], raw_dir=root / "raw")[rel_path]
+    return register_documents(root / "metadata.json", [rel_path], raw_dir=root / "raw")[rel_path]
 
 
 def test_the_owner_changes_a_material_without_an_adder(shared):
@@ -392,6 +398,9 @@ def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch)
     mine = shared.users["bob"].scope.root / "knowledge_bases" / "mine" / "raw"
     mine.mkdir(parents=True, exist_ok=True)
     (mine / "own.txt").write_text("own")
+    from deeptutor.knowledge.document_registry import register_library_document
+
+    register_library_document(mine.parent / "metadata.json", "own.txt")
 
     def seen():
         """What each reader of the list shows: page, catalogue, tutor and access layer."""

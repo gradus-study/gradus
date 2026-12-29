@@ -22,6 +22,7 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, OcrPageCounts
 from deeptutor.services.ocr_incremental import service as ocr_service
+from tests._support.document_registry import register_documents
 from tests._support.libraries import create_library
 from tests._support.library_seed import seed_library
 
@@ -185,6 +186,7 @@ def catalog(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_servi
     (shared_x / "raw" / "algebra.pdf").write_bytes(b"%PDF-1.4 algebra")
     (shared_x / "raw" / "calculus.compare.pdf").write_bytes(b"%PDF-1.4 compare")
     (shared_y / "raw" / "failed.pdf").write_bytes(b"%PDF-1.4 failed")
+    register_documents(shared_y / "metadata.json", ["failed.pdf"])
     write_json(
         shared_x / "metadata.json",
         {
@@ -527,6 +529,7 @@ async def test_book_catalog_does_not_list_a_file_symlinked_from_outside(
 async def test_book_catalog_lists_a_file_symlinked_from_inside(catalog) -> None:
     raw = catalog.root / "shared-x" / "raw"
     (raw / "calculus-link.pdf").symlink_to("calculus.pdf")
+    register_documents(raw.parent / "metadata.json", ["calculus-link.pdf"])
 
     response = await get(catalog, catalog.admin, kb="admin:kb:shared-x")
 
@@ -603,6 +606,7 @@ async def assert_same_rows(catalog, user) -> dict[str, dict]:
 @pytest.mark.asyncio
 async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
     (catalog.root / "shared-x" / "raw" / "Plain Notes.pdf").write_bytes(b"%PDF-1.4 plain")
+    register_documents(catalog.root / "shared-x" / "metadata.json", ["Plain Notes.pdf"])
     for user in (catalog.admin, catalog.alice, catalog.bob):
         rows = await assert_same_rows(catalog, user)
         assert set(rows["calculus.pdf"]) == BOOK_KEYS
@@ -630,6 +634,7 @@ async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(
     for name in copies:
         (raw / name).parent.mkdir(parents=True, exist_ok=True)
         (raw / name).write_bytes(b"%PDF-1.4 copy")
+    register_documents(raw.parent / "metadata.json", copies)
     write_json(
         raw.parent / "metadata.json",
         {
@@ -749,6 +754,10 @@ async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
             }
         },
     )
+    register_documents(
+        kb / "metadata.json",
+        ["calculus.pdf", "algebra.pdf", "calculus.compare.pdf"],
+    )
     metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
     metadata["file_hashes"] = {"algebra.pdf": SHA_ALGEBRA}
     write_json(kb / "metadata.json", metadata)
@@ -778,6 +787,10 @@ async def test_catalogue_uses_indexed_pages_when_book_metadata_has_no_length(
                 ],
             }
         },
+    )
+    register_documents(
+        kb / "metadata.json",
+        ["calculus.pdf", "algebra.pdf", "calculus.compare.pdf"],
     )
     metadata = json.loads((kb / "metadata.json").read_text(encoding="utf-8"))
     metadata["file_hashes"] = {"algebra.pdf": SHA_ALGEBRA}
@@ -864,6 +877,7 @@ async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(
     finally:
         reset_current_user(token)
     (mine / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 alice")
+    register_documents(mine / "metadata.json", ["bob.pdf"])
     asked = {"document_key": "bob.pdf"}
     own = await presence(catalog, catalog.alice, kb="user:kb:bob-private", **asked)
     assert own.json()["present"] is True
@@ -1080,6 +1094,21 @@ async def test_a_library_with_an_unreadable_entry_is_listed_as_unavailable(
     assert library(payload, "shared-y")["available"] is True
 
 
+@pytest.mark.asyncio
+async def test_a_library_with_unregistered_documents_does_not_hide_other_books(
+    catalog, caplog
+) -> None:
+    broken = make_kb(catalog.root, "unregistered", catalog.service)
+    (broken / "raw" / "legacy.pdf").write_bytes(b"%PDF-1.4 synthetic legacy")
+
+    payload = (await get(catalog, catalog.admin)).json()
+
+    assert library(payload, "unregistered")["available"] is False
+    assert library(payload, "unregistered")["book_count"] == 0
+    assert "Calculus" in titles(payload)
+    assert "document id migration" in caplog.text
+
+
 @pytest.mark.parametrize("problem", ["folder gone", "documents unreadable"])
 @pytest.mark.asyncio
 async def test_a_library_whose_files_cannot_be_read_is_not_shown_as_empty(
@@ -1238,6 +1267,7 @@ async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkey
         sha = hashlib.sha256(name.encode()).hexdigest()
         hashes[name] = sha
         entries[name] = {"bib": {"title": f"Bulk Book {index:03d}", "discipline": "cs"}}
+    register_documents(shared / "metadata.json", list(hashes))
     write_json(shared / "metadata.json", {"file_hashes": hashes})
     write_json(shared / "doc_meta.json", entries)
 

@@ -58,7 +58,7 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     from uuid import UUID
 
     from deeptutor.api.routers.knowledge import delete_kb_file
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     manager, kb_dir = library
     source = tmp_path / "notes.txt"
@@ -70,7 +70,7 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     UUID(found[0]["document_key"])
     UUID(found[0]["passage"]["chunk_id"])
 
-    doc_id = ensure_document_ids(kb_dir / "metadata.json", ["notes.txt"], raw_dir=kb_dir / "raw")[
+    doc_id = register_documents(kb_dir / "metadata.json", ["notes.txt"], raw_dir=kb_dir / "raw")[
         "notes.txt"
     ]
     outcome = await delete_kb_file("personal", doc_id)
@@ -438,6 +438,7 @@ async def test_content_exists_records_identity_without_copy_or_adder_transfer(li
     (kb_dir / "metadata.json").write_text(
         json.dumps(
             {
+                "library_search_label": ensure_library_label(kb_dir / "metadata.json"),
                 "file_hashes": {"existing.txt": content_hash(existing)},
                 "adders": {"existing.txt": "other"},
             }
@@ -541,7 +542,7 @@ def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library, monkeypa
 @pytest.mark.asyncio
 async def test_rename_moves_save_identity_with_adder(library):
     from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     _, kb_dir = library
     path = kb_dir / "metadata.json"
@@ -553,7 +554,7 @@ async def test_rename_moves_save_identity_with_adder(library):
     source = kb_dir / "raw" / "folder" / "notes.txt"
     source.parent.mkdir()
     source.write_text("Synthetic notes")
-    doc_id = ensure_document_ids(path, ["folder/notes.txt"], raw_dir=kb_dir / "raw")[
+    doc_id = register_documents(path, ["folder/notes.txt"], raw_dir=kb_dir / "raw")[
         "folder/notes.txt"
     ]
     result = await move_kb_file(
@@ -778,10 +779,10 @@ async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypat
 
     first = await save("a", b"first")
     if gone == "moved":
-        from deeptutor.knowledge.document_registry import ensure_document_ids
+        from tests._support.document_registry import register_documents
 
         manager.update_kb_status("personal", "ready")
-        doc_id = ensure_document_ids(kb_dir / "metadata.json", [first], raw_dir=kb_dir / "raw")[
+        doc_id = register_documents(kb_dir / "metadata.json", [first], raw_dir=kb_dir / "raw")[
             first
         ]
         result = await move_kb_file(PERSONAL, MoveFilePayload(document_id=doc_id, dest_folder=""))

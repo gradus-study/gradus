@@ -231,10 +231,10 @@ def test_existing_png_asset_is_still_served(tmp_path: Path, monkeypatch: pytest.
 def test_source_page_is_rendered_and_served_as_webp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     kb, _source, _assets = _fixture(tmp_path)
-    doc_id = ensure_document_ids(kb / "metadata.json", ["book.pdf"], raw_dir=kb / "raw")["book.pdf"]
+    doc_id = register_documents(kb / "metadata.json", ["book.pdf"], raw_dir=kb / "raw")["book.pdf"]
     module, _ = _knowledge_router(tmp_path, monkeypatch)
     response = asyncio.run(module.kb_source_page("kb", document_id=doc_id, page=1))
     assert response.media_type == "image/webp"

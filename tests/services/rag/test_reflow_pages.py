@@ -229,12 +229,12 @@ def test_reflow_route_hides_internal_paths_and_preserves_access_guard(
 
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api")
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "book.pdf").write_bytes(b"synthetic")
-    book_id = ensure_document_ids(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
+    book_id = register_documents(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
 
     def deny(_name: str):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -270,14 +270,14 @@ def test_reflow_route_reads_several_pages_and_leaves_out_an_unreadable_one(
     tmp_path: Path, monkeypatch
 ) -> None:
     from deeptutor.api.routers import knowledge
-    from deeptutor.knowledge.document_registry import ensure_document_ids
     from deeptutor.services.rag import reflow_pages
     from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from tests._support.document_registry import register_documents
 
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "book.pdf").write_bytes(b"synthetic")
-    book_id = ensure_document_ids(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
+    book_id = register_documents(tmp_path / "metadata.json", ["book.pdf"])["book.pdf"]
     checks = []
     monkeypatch.setattr(
         knowledge, "_resolve_kb_raw_dir", lambda name: (checks.append(name), raw)[1]

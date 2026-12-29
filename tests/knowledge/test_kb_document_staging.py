@@ -17,7 +17,7 @@ from deeptutor.knowledge.staging import stage_source
 
 def _initializer(tmp_path: Path) -> KnowledgeBaseInitializer:
     initializer = KnowledgeBaseInitializer(kb_name="kb", base_dir=str(tmp_path))
-    initializer.raw_dir.mkdir(parents=True, exist_ok=True)
+    initializer.create_directory_structure()
     return initializer
 
 

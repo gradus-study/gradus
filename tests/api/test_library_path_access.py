@@ -413,14 +413,14 @@ def test_students_still_read_an_admin_library_linked_outside_the_roots(lab):
 
 @pytest.mark.parametrize("name", ["page.html", "image.svg", "data.xml"])
 def test_active_documents_are_served_without_the_app_origin(lab, name):
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     kb_dir = lab.store("mallory") / "mine"
     raw = kb_dir / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (raw / name).write_text("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>")
     (raw / "paper.pdf").write_bytes(b"%PDF-1.4")
-    ids = ensure_document_ids(kb_dir / "metadata.json", [name, "paper.pdf"])
+    ids = register_documents(kb_dir / "metadata.json", [name, "paper.pdf"])
     active_id = ids[name]
     pdf_id = ids["paper.pdf"]
     active = lab.call("mallory", "GET", f"/mine/documents/{active_id}/file")
@@ -509,13 +509,13 @@ def test_roots_that_cover_the_data_folder_open_nothing_in_it(lab, monkeypatch, r
         linked = lab.call("mallory", "POST", "/mine/link-folder", json={"folder_path": str(course)})
         assert linked.status_code == 200, linked.text
     # The account's own library keeps working whatever the roots are.
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     kb_dir = lab.store("mallory") / "mine"
     raw = kb_dir / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "own.txt").write_text("mine")
-    own_id = ensure_document_ids(kb_dir / "metadata.json", ["own.txt"])["own.txt"]
+    own_id = register_documents(kb_dir / "metadata.json", ["own.txt"])["own.txt"]
     assert lab.call("mallory", "GET", f"/mine/documents/{own_id}/file").text == "mine"
     from deeptutor.services.rag.linked_kb import stored_path_allowed
 
@@ -567,7 +567,7 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
 
 
 def test_admin_raw_folder_on_another_disk_still_reads_and_deletes(lab):
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     kb_dir = lab.store("operator") / "shared"
     raw = kb_dir / "raw"
@@ -576,7 +576,7 @@ def test_admin_raw_folder_on_another_disk_still_reads_and_deletes(lab):
     disk.mkdir()
     (disk / "a.txt").write_text("big")
     raw.symlink_to(disk, target_is_directory=True)
-    doc_id = ensure_document_ids(kb_dir / "metadata.json", ["a.txt"])["a.txt"]
+    doc_id = register_documents(kb_dir / "metadata.json", ["a.txt"])["a.txt"]
     assert lab.call("operator", "GET", f"/shared/documents/{doc_id}/file").text == "big"
     deleted = lab.call("operator", "DELETE", f"/shared/documents/{doc_id}")
     assert deleted.status_code == 200, deleted.text

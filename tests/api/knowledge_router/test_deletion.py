@@ -319,7 +319,7 @@ def test_delete_reports_a_missing_knowledge_base_as_404(monkeypatch, tmp_path: P
 
 
 def test_delete_kb_file_success_and_missing(monkeypatch, tmp_path: Path) -> None:
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     manager = knowledge_router_module.current_kb_manager()
     kb_dir = manager.base_dir / "chem"
@@ -328,7 +328,7 @@ def test_delete_kb_file_success_and_missing(monkeypatch, tmp_path: Path) -> None
     raw_dir.mkdir(parents=True, exist_ok=True)
     test_file = raw_dir / "notes.txt"
     test_file.write_text("chemical reaction formulas")
-    doc_id = ensure_document_ids(kb_dir / "metadata.json", ["notes.txt"])["notes.txt"]
+    doc_id = register_documents(kb_dir / "metadata.json", ["notes.txt"])["notes.txt"]
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
         "rag_provider": "library_search",
         "status": "ready",

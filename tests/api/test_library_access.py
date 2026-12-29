@@ -99,9 +99,9 @@ def test_library_access_and_material_adders(library_api):
     assert (path / "raw" / "notes.txt").read_bytes() == b"hello"
 
     def doc_id(rel_path: str) -> str:
-        from deeptutor.knowledge.document_registry import ensure_document_ids
+        from tests._support.document_registry import register_documents
 
-        return ensure_document_ids(path / "metadata.json", [rel_path], raw_dir=path / "raw")[
+        return register_documents(path / "metadata.json", [rel_path], raw_dir=path / "raw")[
             rel_path
         ]
 
@@ -331,9 +331,9 @@ def test_library_move_requires_adder_and_preserves_metadata(library_api):
     KnowledgeBaseConfigService.get_instance(path.parent / "kb_config.json").set_kb_config(
         "shared", {"status": "ready"}
     )
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
-    notes_id = ensure_document_ids(
+    notes_id = register_documents(
         path / "metadata.json", ["source/notes.txt"], raw_dir=path / "raw"
     )["source/notes.txt"]
     payload = {"document_id": notes_id, "dest_folder": "target"}
@@ -351,7 +351,7 @@ def test_library_move_requires_adder_and_preserves_metadata(library_api):
     # Legacy materials remain admin-only.
     (path / "raw" / "legacy").mkdir()
     (path / "raw" / "legacy" / "old.txt").write_text("old")
-    legacy_id = ensure_document_ids(
+    legacy_id = register_documents(
         path / "metadata.json", ["legacy/old.txt"], raw_dir=path / "raw"
     )["legacy/old.txt"]
     payload = {"document_id": legacy_id, "dest_folder": "archive"}

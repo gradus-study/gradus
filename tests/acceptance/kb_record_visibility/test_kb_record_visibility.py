@@ -116,6 +116,7 @@ class TestKbRecordVisibility:
     @pytest.fixture
     def libraries(self, users, tmp_path):
         """One local shared library, one granted pointer library, one private one."""
+        from tests._support.document_registry import register_documents
         from tests._support.libraries import create_library
 
         external = tmp_path / "external-index"
@@ -127,6 +128,7 @@ class TestKbRecordVisibility:
             admin_manager.config = admin_manager._load_config()
             shared_dir = admin_manager.base_dir / SHARED
             (shared_dir / "raw" / "book.pdf").write_bytes(b"%PDF-1.4\n")
+            shared_id = register_documents(shared_dir / "metadata.json", ["book.pdf"])["book.pdf"]
             (shared_dir / "version-1").mkdir()
             (shared_dir / "version-1" / "meta.json").write_text(
                 json.dumps({"signature": "sig", "embedding_model": "embed-secret"}),
@@ -184,7 +186,7 @@ class TestKbRecordVisibility:
             {"knowledge_bases": [{"resource_id": f"admin:kb:{LINKED}"}]},
         )
         knowledge_access.invalidate_default_shared_libraries()
-        return SimpleNamespace(external=external)
+        return SimpleNamespace(external=external, shared_id=shared_id)
 
     @pytest_asyncio.fixture
     async def client(self, users, libraries, kb_router, monkeypatch):
@@ -659,7 +661,7 @@ class TestKbRecordVisibility:
         for leaked in LEAKS:
             assert leaked not in student.text
 
-    async def test_source_page_errors_do_not_echo_paths(self, client, monkeypatch):
+    async def test_source_page_errors_do_not_echo_paths(self, client, monkeypatch, libraries):
         from deeptutor.services.rag import source_visuals
 
         def explode(*_args, **_kwargs):
@@ -671,7 +673,7 @@ class TestKbRecordVisibility:
                 client,
                 who,
                 f"/api/knowledge-bases/{SHARED}/source-page",
-                params={"source_path": "book.pdf", "page": 1},
+                params={"document_id": libraries.shared_id, "page": 1},
             )
             assert failed.status_code == 422, failed.text
             assert "/srv/secret" not in failed.text
@@ -692,7 +694,7 @@ class TestKbRecordVisibility:
                 client,
                 who,
                 f"/api/knowledge-bases/{library}/source-page",
-                params={"source_path": "book.pdf", "page": 1},
+                params={"document_id": "unreadable-document", "page": 1},
             )
             assert catalog.status_code == expected == source.status_code, catalog.text
             assert "/srv/secret" not in catalog.text
@@ -791,7 +793,7 @@ class TestKbRecordVisibility:
             assert "/srv/secret" not in failed.text
 
     async def test_text_preview_error_is_generic_for_shared_readers(
-        self, client, kb_router, monkeypatch
+        self, client, kb_router, monkeypatch, libraries
     ):
         from deeptutor.utils.document_extractor import DocumentExtractionError
 
@@ -800,13 +802,17 @@ class TestKbRecordVisibility:
 
         monkeypatch.setattr(kb_router, "extract_text_from_path_isolated", explode)
         student = await self.get(
-            client, "plain", f"/api/knowledge-bases/{SHARED}/file-preview-text/book.pdf"
+            client,
+            "plain",
+            f"/api/knowledge-bases/{SHARED}/documents/{libraries.shared_id}/preview-text",
         )
         assert student.status_code == 422, student.text
         assert student.json()["detail"] == KbRecordView.GENERIC_PREVIEW_ERROR
         assert "/srv/secret" not in student.text
         admin = await self.get(
-            client, "admin", f"/api/knowledge-bases/{SHARED}/file-preview-text/book.pdf"
+            client,
+            "admin",
+            f"/api/knowledge-bases/{SHARED}/documents/{libraries.shared_id}/preview-text",
         )
         assert admin.status_code == 422
         assert "/srv/secret/secret.pdf" in admin.json()["detail"]

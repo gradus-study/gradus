@@ -155,6 +155,12 @@ class KnowledgeBaseInitializer:
                 logger.warning(f"Source file not found: {source}")
                 continue
             staged_path, copied = stage_source(source_path, self.raw_dir / source_path.name)
+            from deeptutor.knowledge.document_registry import register_library_document
+
+            register_library_document(
+                self.kb_dir / "metadata.json",
+                staged_path.resolve().relative_to(self.raw_dir.resolve()).as_posix(),
+            )
             if staged_path in staged:
                 continue
             staged.add(staged_path)

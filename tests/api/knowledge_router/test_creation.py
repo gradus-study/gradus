@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -244,7 +245,7 @@ def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path, library_se
 
 
 def test_upload_queues_real_processing_task_and_persists_start_state(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, library_search
 ) -> None:
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
@@ -256,6 +257,10 @@ def test_upload_queues_real_processing_task_and_persists_start_state(
             "needs_reindex": False,
             "status": "ready",
         },
+    )
+    (manager.base_dir / "ready-kb" / "metadata.json").write_text(
+        json.dumps({"library_search_label": library_search.fresh_label()}),
+        encoding="utf-8",
     )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:

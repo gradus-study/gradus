@@ -440,10 +440,10 @@ def test_coverage_and_page_http_routes_retain_source_guard_and_hash(textbook, mo
     from fastapi.testclient import TestClient
 
     from deeptutor.api.routers import knowledge
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     kb, source, _, candidates = textbook
-    doc_id = ensure_document_ids(source.parent.parent / "metadata.json", [source.name])[source.name]
+    doc_id = register_documents(source.parent.parent / "metadata.json", [source.name])[source.name]
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", lambda _: source.parent)
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api")

@@ -391,13 +391,13 @@ def test_sending_a_deleted_file_again_saves_it_again(chat):
 
 def opened(chat, name: str) -> bytes | None:
     """What a citation of this file shows; None if it says that the file was deleted."""
-    from deeptutor.knowledge.document_registry import ensure_document_ids
+    from tests._support.document_registry import register_documents
 
     with account_context("bob"):
         try:
             manager, resolved, _ = knowledge._writable_kb(MINE)
             kb_dir = manager.get_knowledge_base_path(resolved)
-            doc_id = ensure_document_ids(
+            doc_id = register_documents(
                 kb_dir / "metadata.json", [name], raw_dir=kb_dir / "raw"
             ).get(name)
             if not doc_id:
