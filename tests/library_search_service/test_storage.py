@@ -1720,3 +1720,137 @@ def test_document_setting_upsert_and_missing_move_behaviour(tmp_path: Path) -> N
     assert "target" not in registry.labels()
     with pytest.raises(ValueError, match="must differ"):
         move_document(registry, "source", "source", "existing")
+
+
+def _add_indexed_passage(registry: LibraryRegistry, label: str, document: str, text: str) -> str:
+    chunk_id = add_passage(registry.root, label, document, text, registry=registry)
+    store = registry.open(label)
+    try:
+        passage = store.connection.execute(
+            "SELECT row_id, content_fingerprint FROM library_passages WHERE chunk_id=?",
+            (chunk_id,),
+        ).fetchone()
+        with store.transaction() as connection:
+            store_vector_parameters(
+                connection,
+                3,
+                "synthetic-model",
+                np.zeros(3, dtype=np.float32),
+                np.asarray([[0, 0, 0], [1, 1, 1]], dtype=np.float32),
+            )
+            connection.execute(
+                "INSERT INTO library_vectors VALUES (?, ?, ?, ?)",
+                (passage[0], chunk_id, passage[1], bytes((7, 8, 9))),
+            )
+            connection.execute(
+                "UPDATE library_passages SET vector_pending=0 WHERE chunk_id=?",
+                (chunk_id,),
+            )
+    finally:
+        store.close()
+    return chunk_id
+
+
+def test_different_libraries_search_concurrently_without_global_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    import library_search_service.storage.index_manager as index_manager
+
+    registry = LibraryRegistry(tmp_path)
+    alpha_id = _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    beta_id = _add_indexed_passage(registry, "beta", "doc-b", "beta passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    barrier = threading.Barrier(2)
+    original_search = index_manager.search
+
+    def synchronized_search(index, identities, queries, limit):
+        barrier.wait(timeout=2)
+        return original_search(index, identities, queries, limit)
+
+    monkeypatch.setattr(index_manager, "search", synchronized_search)
+    results: dict[str, list[list[tuple[str, float]]]] = {}
+    errors: list[BaseException] = []
+    query = np.ones((1, 3), dtype=np.float32)
+
+    def run(label: str) -> None:
+        try:
+            results[label] = manager.search(label, query, 1)
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=run, args=("alpha",)),
+        threading.Thread(target=run, args=("beta",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    assert errors == []
+    assert results["alpha"][0][0][0] == alpha_id
+    assert results["beta"][0][0][0] == beta_id
+
+
+def test_write_operation_does_not_block_search_on_same_library(tmp_path: Path) -> None:
+    import threading
+
+    registry = LibraryRegistry(tmp_path)
+    alpha_id = _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+
+    write_entered = threading.Event()
+    release_write = threading.Event()
+    writer_errors: list[BaseException] = []
+
+    def blocking_op() -> str:
+        write_entered.set()
+        assert release_write.wait(timeout=5)
+        return "done"
+
+    def run_write() -> None:
+        try:
+            assert manager.write(["alpha"], blocking_op) == "done"
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            writer_errors.append(exc)
+
+    writer = threading.Thread(target=run_write)
+    writer.start()
+    try:
+        assert write_entered.wait(timeout=2)
+        hits = manager.search("alpha", np.ones((1, 3), dtype=np.float32), 1)
+        assert hits[0][0][0] == alpha_id
+    finally:
+        release_write.set()
+        writer.join(timeout=5)
+        assert not writer.is_alive()
+    assert writer_errors == []
+
+
+def test_load_all_clears_stale_index_and_failure_when_all_documents_disabled(
+    tmp_path: Path,
+) -> None:
+    registry = LibraryRegistry(tmp_path)
+    _add_indexed_passage(registry, "alpha", "doc-a", "alpha passage")
+    manager = VectorIndexManager(registry)
+    manager.load_all()
+    assert manager.get("alpha") is not None
+
+    with manager._lock:
+        manager._failures["alpha"] = "vector_index_corrupt"
+    store = registry.open("alpha")
+    try:
+        store.register_document("doc-a", False)
+    finally:
+        store.close()
+
+    manager.load_all()
+    assert manager.get("alpha") is None
+    status = manager.statuses(["alpha"])[0]
+    assert (status.vector_state, status.reason_code) == ("disabled", "none")

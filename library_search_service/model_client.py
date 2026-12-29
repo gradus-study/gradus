@@ -105,6 +105,34 @@ class ModelClient:
         self.clock = clock
         self.semaphore = asyncio.Semaphore(config.concurrency)
         self.admitted = 0
+        self._client: httpx.AsyncClient | None = None
+        self._client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Return a reusable HTTP client bound to the running event loop."""
+        loop = asyncio.get_running_loop()
+        old_client, old_loop = self._client, self._client_loop
+        if (
+            old_client is None
+            or old_client.is_closed
+            or old_loop is not loop
+            or old_loop.is_closed()
+        ):
+            if old_client is not None and not old_client.is_closed and old_loop is not loop:
+                if old_loop is not None and not old_loop.is_closed() and old_loop.is_running():
+                    asyncio.run_coroutine_threadsafe(old_client.aclose(), old_loop)
+            self._client = httpx.AsyncClient(transport=self.transport, trust_env=False)
+            self._client_loop = loop
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the reusable HTTP client if one is open on a live event loop."""
+        client, client_loop = self._client, self._client_loop
+        self._client = None
+        self._client_loop = None
+        if client is not None and not client.is_closed:
+            if client_loop is None or not client_loop.is_closed():
+                await client.aclose()
 
     def endpoint(self, kind: str) -> str:
         value = getattr(self.config, kind + "_url")
@@ -146,47 +174,47 @@ class ModelClient:
             except TimeoutError:
                 raise ModelUnavailable("hybrid_queue_full") from None
             try:
-                async with httpx.AsyncClient(transport=self.transport, trust_env=False) as client:
-                    for attempt in range(self.config.attempts):
+                client = self._get_client()
+                for attempt in range(self.config.attempts):
+                    try:
+                        remaining = deadline - self.clock()
+                        if remaining <= 0:
+                            raise httpx.TimeoutException("request deadline exceeded")
+                        # httpx limits each read, not the whole call: a trickling reply must not outlive the budget.
                         try:
-                            remaining = deadline - self.clock()
-                            if remaining <= 0:
-                                raise httpx.TimeoutException("request deadline exceeded")
-                            # httpx limits each read, not the whole call: a trickling reply must not outlive the budget.
-                            try:
-                                response = await asyncio.wait_for(
-                                    client.post(
-                                        url,
-                                        json=payload,
-                                        headers={"Authorization": f"Bearer {key}"} if key else {},
-                                        timeout=remaining,
-                                    ),
+                            response = await asyncio.wait_for(
+                                client.post(
+                                    url,
+                                    json=payload,
+                                    headers={"Authorization": f"Bearer {key}"} if key else {},
                                     timeout=remaining,
-                                )
-                            except TimeoutError:
-                                raise httpx.TimeoutException("request deadline exceeded") from None
-                            response.raise_for_status()
-                        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-                            retryable = isinstance(exc, httpx.TransportError) or (
-                                exc.response.status_code == 429 or exc.response.status_code >= 500
+                                ),
+                                timeout=remaining,
                             )
-                            if not retryable or attempt + 1 == self.config.attempts:
-                                raise
-                            minimum = (
-                                retry_after(exc.response)
-                                if isinstance(exc, httpx.HTTPStatusError)
-                                else 0
-                            )
-                            remaining = deadline - self.clock()
-                            if remaining <= 0:
-                                raise httpx.TimeoutException("request deadline exceeded")
-                            delay = minimum + random.uniform(0, min(8, 0.5 * 2**attempt))
-                            await self.sleep(min(delay, remaining))
-                        else:
-                            result = response.json()
-                            if not isinstance(result, dict):
-                                raise ValueError
-                            return result
+                        except TimeoutError:
+                            raise httpx.TimeoutException("request deadline exceeded") from None
+                        response.raise_for_status()
+                    except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                        retryable = isinstance(exc, httpx.TransportError) or (
+                            exc.response.status_code == 429 or exc.response.status_code >= 500
+                        )
+                        if not retryable or attempt + 1 == self.config.attempts:
+                            raise
+                        minimum = (
+                            retry_after(exc.response)
+                            if isinstance(exc, httpx.HTTPStatusError)
+                            else 0
+                        )
+                        remaining = deadline - self.clock()
+                        if remaining <= 0:
+                            raise httpx.TimeoutException("request deadline exceeded")
+                        delay = minimum + random.uniform(0, min(8, 0.5 * 2**attempt))
+                        await self.sleep(min(delay, remaining))
+                    else:
+                        result = response.json()
+                        if not isinstance(result, dict):
+                            raise ValueError
+                        return result
             finally:
                 self.semaphore.release()
         except (httpx.HTTPError, ValueError, KeyError, TypeError):

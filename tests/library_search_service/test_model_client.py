@@ -275,3 +275,38 @@ async def test_invalid_rerank_scores_and_non_json_replies_are_degraded() -> None
         await client.rerank("question", [{"content": "passage"}])
     with pytest.raises(ModelUnavailable, match="hybrid_request_failed"):
         await client.post(client.endpoint("rerank"), {})
+
+
+@pytest.mark.asyncio
+async def test_multiple_requests_reuse_async_client_and_aclose_closes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[httpx.AsyncClient] = []
+    real_async_client = httpx.AsyncClient
+
+    def tracking_client(*args, **kwargs):
+        instance = real_async_client(*args, **kwargs)
+        created.append(instance)
+        return instance
+
+    monkeypatch.setattr(httpx, "AsyncClient", tracking_client)
+    client = ModelClient(
+        settings(),
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json={"ok": True})),
+    )
+    assert await client.post(client.endpoint("rerank"), {}) == {"ok": True}
+    assert await client.post(client.endpoint("rerank"), {}) == {"ok": True}
+    assert len(created) == 1
+    first = created[0]
+    assert not first.is_closed
+
+    await client.aclose()
+    assert first.is_closed
+    await client.aclose()
+    assert first.is_closed
+
+    assert await client.post(client.endpoint("rerank"), {}) == {"ok": True}
+    assert len(created) == 2
+    assert created[1] is not first
+    await client.aclose()
+    assert created[1].is_closed

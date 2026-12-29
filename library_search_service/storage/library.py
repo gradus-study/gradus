@@ -183,8 +183,20 @@ def _delete_document_rows(
                 (document_key,),
             )
         ]
+    legacy_document_keys = {
+        str(row[0])
+        for row in connection.execute(
+            """SELECT DISTINCT c.document_key
+               FROM library_passages AS p
+               JOIN chunks AS c ON c.id=p.internal_chunk_id
+               WHERE p.document_key=?""",
+            (document_key,),
+        )
+    }
+    legacy_document_keys.add(document_key)
     for table in ("visual_labels", "visual_extras", "visual_blocks"):
-        connection.execute(f"DELETE FROM {table} WHERE document_key=?", (document_key,))
+        for legacy_key in sorted(legacy_document_keys):
+            connection.execute(f"DELETE FROM {table} WHERE document_key=?", (legacy_key,))
     connection.execute(
         "DELETE FROM library_vector_order WHERE row_id IN "
         "(SELECT row_id FROM library_passages WHERE document_key=?)",
@@ -505,6 +517,8 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
             alignment_method TEXT,
             reference_text TEXT NOT NULL DEFAULT ''
         );
+        CREATE INDEX IF NOT EXISTS chunks_document_key
+            ON chunks(document_key);
         CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
             search_text, document_key UNINDEXED, tokenize='unicode61'
         );
@@ -516,17 +530,25 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
             figure_label_display TEXT, image_sha256 TEXT NOT NULL, mime_type TEXT NOT NULL,
             size INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS visual_blocks_page
+            ON visual_blocks(document_key, source_digest, page_index, block_order);
+        CREATE INDEX IF NOT EXISTS visual_blocks_block
+            ON visual_blocks(document_key, source_digest, block_id);
         CREATE TABLE IF NOT EXISTS visual_extras (
             asset_id TEXT PRIMARY KEY, document_key TEXT NOT NULL, bound_caption TEXT NOT NULL DEFAULT '',
             caption_source TEXT NOT NULL DEFAULT '', bind_side TEXT NOT NULL DEFAULT '', bind_gap REAL,
             bind_panel INTEGER NOT NULL DEFAULT 0, bind_caption_block_id TEXT NOT NULL DEFAULT '',
             front_matter INTEGER NOT NULL DEFAULT 0, weak_candidate INTEGER NOT NULL DEFAULT 0
         );
+        CREATE INDEX IF NOT EXISTS visual_extras_document
+            ON visual_extras(document_key);
         CREATE TABLE IF NOT EXISTS visual_labels (
             document_key TEXT NOT NULL, source_digest TEXT NOT NULL, asset_id TEXT NOT NULL,
             block_id TEXT NOT NULL, kind TEXT NOT NULL, label_key TEXT NOT NULL,
             label_display TEXT NOT NULL, occurrence INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS visual_labels_lookup
+            ON visual_labels(document_key, source_digest, kind, label_key);
         """
     )
     if new_fulltext:
