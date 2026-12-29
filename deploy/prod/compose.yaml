@@ -11,7 +11,9 @@
 #   published. tm-service, searxng and the bridge are reachable only on the
 #   internal network (searxng/bridge also bind host loopback, per deploy/tm-searxng).
 #   app and tm-service are two containers of one image (GRADUS_APP_IMAGE), so they
-#   are always the same version; they still talk over HTTP only.
+#   are always the same version; they still talk over HTTP only. library-search
+#   runs its own image (LIBRARY_SEARCH_IMAGE) on the internal network only, with
+#   no published host ports; changing only GRADUS_APP_IMAGE does not recreate it.
 #
 # Not included on purpose: redis (turn coordination defaults to "memory"),
 # sandbox-runner (the app falls back to bwrap or a
@@ -22,9 +24,9 @@
 # network "gradus-net" (see Caddyfile.snippet) or reverse_proxy to the loopback
 # web port.
 #
-# Memory limits: app 2.5g, tm-service 1g, searxng 512m, bridge 128m, gomodel
-# 384m and Casdoor 256m, about 4.75g together. The host needs a few GB more for
-# the OS and page cache.
+# Memory limits: app 2.5g, tm-service 1g, library-search 2g, searxng 512m, bridge
+# 128m, gomodel 384m and Casdoor 256m, about 6.75g together. The host needs a few
+# GB more for the OS and page cache.
 
 x-logging: &logging
   driver: json-file
@@ -52,6 +54,9 @@ services:
       # tm-service adapter (backend -> tm-service) and retrieval bridge (reverse).
       TM_SERVICE_URL: http://tm-service:8000
       TM_SERVICE_TOKEN: ${TM_SERVICE_TOKEN:?}
+      # library-search service (backend -> library-search) over the internal network.
+      LIBRARY_SEARCH_SERVICE_URL: http://library-search:8000
+      LIBRARY_SEARCH_TOKEN: ${LIBRARY_SEARCH_TOKEN:?}
       # Whether teaching may pass a turn on to academic affairs. Empty is off.
       TM_SERVICE_ACCEPT_HANDOFF: ${TM_SERVICE_ACCEPT_HANDOFF:-}
       TM_RETRIEVAL_SECRET: ${TM_RETRIEVAL_SECRET:?}
@@ -117,6 +122,8 @@ services:
     depends_on:
       tm-service:
         condition: service_healthy
+      library-search:
+        condition: service_healthy
       bridge:
         condition: service_healthy
     networks: [gradus]
@@ -166,6 +173,36 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    networks: [gradus]
+    logging: *logging
+
+  library-search:
+    image: ${LIBRARY_SEARCH_IMAGE:?set to ghcr.io/<owner>/gradus-library-search@sha256:...}
+    container_name: gradus-library-search
+    restart: unless-stopped
+    environment:
+      LIBRARY_SEARCH_TOKEN: ${LIBRARY_SEARCH_TOKEN:?}
+      LIBRARY_SEARCH_DATA_DIR: /var/lib/library-search
+      LIBRARY_SEARCH_EMBED_URL: ${LIBRARY_SEARCH_EMBED_URL:-http://gomodel:8080/v1/embeddings}
+      LIBRARY_SEARCH_RERANK_URL: ${LIBRARY_SEARCH_RERANK_URL:-http://gomodel:8080/p/siliconflow/v1/rerank}
+      LIBRARY_SEARCH_EMBED_MODEL: ${LIBRARY_SEARCH_EMBED_MODEL:-}
+      LIBRARY_SEARCH_RERANK_MODEL: ${LIBRARY_SEARCH_RERANK_MODEL:-}
+      LIBRARY_SEARCH_API_KEY_ENV: LIBRARY_SEARCH_API_KEY
+      LIBRARY_SEARCH_API_KEY: ${LIBRARY_SEARCH_API_KEY:-}
+      LIBRARY_SEARCH_WORKER_THREADS: ${LIBRARY_SEARCH_WORKER_THREADS:-4}
+      LIBRARY_SEARCH_OMP_THREADS: ${LIBRARY_SEARCH_OMP_THREADS:-1}
+    volumes:
+      - ${LIBRARY_SEARCH_DATA_DIR:?set LIBRARY_SEARCH_DATA_DIR in .env}:/var/lib/library-search
+    mem_limit: 2g
+    depends_on:
+      gomodel:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     networks: [gradus]
     logging: *logging
 

@@ -23,5 +23,55 @@ services:
       - ../../.local/dev/casdoor/init_data.json:/conf/init_data.json:ro
       - casdoor-data:/data
 
+  # Opt-in local library-search service and backend wiring:
+  #   docker compose --env-file .env.local -f deploy/local/compose.yaml --profile library-search up -d
+  # Profiles keep scripts/dev_setup.py starting only Casdoor by default.
+  library-search:
+    profiles: ["library-search"]
+    build:
+      context: ../..
+      dockerfile: library_search_service/Dockerfile
+    restart: unless-stopped
+    environment:
+      LIBRARY_SEARCH_TOKEN: ${LIBRARY_SEARCH_TOKEN:-dev-local-token}
+      LIBRARY_SEARCH_DATA_DIR: /var/lib/library-search
+      LIBRARY_SEARCH_EMBED_URL: ${LIBRARY_SEARCH_EMBED_URL:-}
+      LIBRARY_SEARCH_RERANK_URL: ${LIBRARY_SEARCH_RERANK_URL:-}
+      LIBRARY_SEARCH_EMBED_MODEL: ${LIBRARY_SEARCH_EMBED_MODEL:-}
+      LIBRARY_SEARCH_RERANK_MODEL: ${LIBRARY_SEARCH_RERANK_MODEL:-}
+      LIBRARY_SEARCH_API_KEY_ENV: LIBRARY_SEARCH_API_KEY
+      LIBRARY_SEARCH_API_KEY: ${LIBRARY_SEARCH_API_KEY:-}
+      LIBRARY_SEARCH_WORKER_THREADS: ${LIBRARY_SEARCH_WORKER_THREADS:-4}
+      LIBRARY_SEARCH_OMP_THREADS: ${LIBRARY_SEARCH_OMP_THREADS:-1}
+    volumes:
+      - library-search-data:/var/lib/library-search
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks: [gradus-local]
+
+  backend:
+    profiles: ["library-search"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: production
+    environment:
+      LIBRARY_SEARCH_SERVICE_URL: http://library-search:8000
+      LIBRARY_SEARCH_TOKEN: ${LIBRARY_SEARCH_TOKEN:-dev-local-token}
+    depends_on:
+      library-search:
+        condition: service_healthy
+    networks: [gradus-local]
+
+networks:
+  gradus-local:
+    driver: bridge
+
 volumes:
   casdoor-data:
+  library-search-data:
