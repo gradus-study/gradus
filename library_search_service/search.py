@@ -276,6 +276,14 @@ class SearchExecutor:
                 )
             )
             fts = ranked
+        # A lost vector stage still reranks keyword candidates unless reranking failed too.
+        reranked = not any(item.stage == "rerank" for item in degradations)
+        degradations = [
+            item.model_copy(update={"behavior": "keyword_and_rerank"})
+            if item.stage == "vector" and reranked
+            else item
+            for item in degradations
+        ]
         rerank_libraries = sorted({row["library_id"] for row in candidates}) or request.library_ids
         for item in degradations:
             _log_degradation(item, rerank_libraries if item.stage == "rerank" else None)
