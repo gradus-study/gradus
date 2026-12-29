@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -32,7 +31,7 @@ def test_project_passage_preserves_visual_asset_ids() -> None:
 
 def test_registry_keeps_document_id_when_its_path_moves(tmp_path: Path) -> None:
     metadata = tmp_path / "metadata.json"
-    metadata.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    metadata.write_text(json.dumps({"library_search_label": "registry-library"}), encoding="utf-8")
     label, document_id = register_library_document(metadata, "old.md")
     move_library_document(metadata, document_id, "nested/new.md")
     assert ensure_library_label(metadata) == label
@@ -49,9 +48,7 @@ def test_searching_library_without_stored_label_fails_with_migration_error(
         async def read(self, _payload: dict) -> dict:
             raise AssertionError("the label must be validated before a request is sent")
 
-    monkeypatch.setattr(
-        "deeptutor.services.rag.library_search_readers.from_env", lambda: Client()
-    )
+    monkeypatch.setattr("deeptutor.services.rag.library_search_readers.from_env", lambda: Client())
     from deeptutor.services.rag.library_search_readers import read_documents
 
     with pytest.raises(ValueError, match="run the library migration"):
@@ -62,8 +59,8 @@ def test_same_display_name_libraries_get_independent_labels(tmp_path: Path) -> N
     first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
     first.parent.mkdir()
     second.parent.mkdir()
-    first.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
-    second.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    first.write_text(json.dumps({"library_search_label": "first-library"}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": "second-library"}), encoding="utf-8")
     first_label, _ = register_library_document(first, "book.pdf")
     second_label, _ = register_library_document(second, "book.pdf")
     assert first_label != second_label
@@ -75,8 +72,8 @@ def test_same_filename_in_different_libraries_gets_distinct_document_ids(
     first, second = tmp_path / "first" / "metadata.json", tmp_path / "second" / "metadata.json"
     first.parent.mkdir()
     second.parent.mkdir()
-    first.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
-    second.write_text(json.dumps({"library_search_label": str(uuid4())}), encoding="utf-8")
+    first.write_text(json.dumps({"library_search_label": "first-library"}), encoding="utf-8")
+    second.write_text(json.dumps({"library_search_label": "second-library"}), encoding="utf-8")
     _, first_id = register_library_document(first, "book.pdf")
     _, second_id = register_library_document(second, "book.pdf")
     assert first_id != second_id

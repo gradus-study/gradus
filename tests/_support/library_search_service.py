@@ -13,7 +13,6 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Any
@@ -244,7 +243,7 @@ def pytest_addhooks(pluginmanager) -> None:
 
 
 @pytest.fixture(scope="session")
-def library_search_service(request) -> Iterator[SearchService]:
+def library_search_service(request, tmp_path_factory) -> Iterator[SearchService]:
     """Start CPython 3.14 once per pytest worker; never silently skip missing setup."""
     python = os.environ.get("LIBRARY_SEARCH_TEST_PYTHON", "")
     if not python:
@@ -266,10 +265,8 @@ def library_search_service(request) -> Iterator[SearchService]:
         pytest.fail(
             f"LIBRARY_SEARCH_TEST_PYTHON must run CPython 3.14:\n{probe.stdout}{probe.stderr}"
         )
-    cache = Path.home() / ".cache" / ROOT.name
-    cache.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="service-", dir=cache)))
+        root = tmp_path_factory.mktemp("library-search")
         models = ModelServer()
         models.start()
         stack.callback(models.close)

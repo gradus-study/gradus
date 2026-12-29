@@ -9,7 +9,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import threading
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -34,10 +33,8 @@ from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     ScopeBoard,
     ScopeCatalog,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.judge import (
     JevJudge,
-    JudgeResult,
     JudgeUnavailable,
 )
 from deeptutor.services.rag.pipelines.library_search.lanes import (
@@ -52,6 +49,15 @@ from deeptutor.services.rag.pipelines.library_search.query_expander import (
     deterministic_variants,
 )
 from deeptutor.services.rag.service import RAGService
+from tests._support.library_pipeline import (
+    FakeExpander,
+    FakeJudge,
+    build_pipeline,
+    pipeline_config,
+)
+
+_config = pipeline_config
+_build = build_pipeline
 
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
@@ -150,153 +156,6 @@ class _LoopbackJev:
 
     def __exit__(self, *_args: object) -> None:
         self.close()
-
-
-def _page_document(*, key: str, digest: str, page_index: int, text: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        text=text,
-        metadata={
-            "file_name": Path(key).name,
-            "document_key": key,
-            "source_digest": digest,
-            "source_schema_version": 1,
-            "page_index": page_index,
-            "page": page_index + 1,
-            "page_label": str(page_index + 1),
-            "page_status": "searchable",
-        },
-    )
-
-
-def _section_document(*, key: str, digest: str, section: str, text: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        text=text,
-        metadata={
-            "file_name": Path(key).name,
-            "document_key": key,
-            "source_digest": digest,
-            "section": section,
-            "locator_kind": "section",
-        },
-    )
-
-
-def _documents(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
-    if path.name == "complex.pdf":
-        return [
-            _page_document(
-                key=path.name,
-                digest=DIGEST_A,
-                page_index=6,
-                text="共形映射保持角度不变。conformal mapping preserves angles.",
-            )
-        ]
-    if path.name == "linear.pdf":
-        return [
-            _page_document(
-                key=path.name,
-                digest=DIGEST_B,
-                page_index=23,
-                text="The eigenvalue is a scalar associated with a linear operator.",
-            )
-        ]
-    if path.name == "guide.md":
-        return [
-            _section_document(
-                key=path.name,
-                digest=DIGEST_C,
-                section="Detail",
-                text="Gamma values and eigenvalue examples live in this section.",
-            )
-        ]
-    return []
-
-
-def _config(**overrides: object) -> LibrarySearchConfig:
-    values = {
-        "jev_url": "http://127.0.0.1:1/decisions",
-        "jev_api_key_env": "TEST_JEV_KEY",
-        "top_k": 5,
-        "candidate_pool": 24,
-        "max_queries": 4,
-        "max_rounds": 2,
-        "qgate_threshold": 1.0,
-        "qgate_max_calls": 48,
-        "judge_max_items": 24,
-        "judge_timeout_seconds": 1.0,
-        "query_timeout_seconds": 1.0,
-        "search_timeout_seconds": 10.0,
-        # These tests predate the final-source floor; it is tested separately.
-        "final_jev_floor": 0.0,
-    }
-    values.update(overrides)
-    return LibrarySearchConfig(**values)  # type: ignore[arg-type]
-
-
-class FakeExpander:
-    def __init__(self, responses: list[ExpandedQueries]) -> None:
-        self.responses = list(responses)
-        self.calls: list[tuple[str, int]] = []
-
-    async def expand(self, original: str, *, max_queries: int) -> ExpandedQueries:
-        self.calls.append((original, max_queries))
-        if self.responses:
-            return self.responses.pop(0)
-        return ExpandedQueries([original], "fallback")
-
-
-class FakeJudge:
-    configured = True
-
-    def __init__(self, scores_fn) -> None:  # noqa: ANN001
-        self.scores_fn = scores_fn
-        self.calls: list[tuple[str, list[str]]] = []
-
-    def is_configured(self) -> bool:
-        return self.configured
-
-    async def score(
-        self,
-        query: str,
-        candidates: list[str],
-        *,
-        max_requests: int | None = None,
-    ) -> JudgeResult:
-        del max_requests
-        self.calls.append((query, list(candidates)))
-        values = self.scores_fn(query, candidates)
-        if isinstance(values, Exception):
-            raise values
-        return JudgeResult(list(values), requests_used=1)
-
-
-def _build(
-    tmp_path: Path,
-    files: list[str],
-    *,
-    kb_name: str = "books",
-) -> tuple[LibrarySearchPipeline, Path, Path]:
-    base = tmp_path / "knowledge_bases"
-    raw = base / kb_name / "raw"
-    raw.mkdir(parents=True)
-    paths: list[Path] = []
-    for name in files:
-        path = raw / name
-        if name.endswith(".pdf"):
-            path.write_bytes(b"%PDF-1.4 fake test document")
-        else:
-            path.write_text(f"# Heading\n\n{name} alpha gamma eigenvalue.\n", encoding="utf-8")
-        paths.append(path)
-    fts = FulltextIndex(str(base), document_loader=_documents)
-    pipeline = LibrarySearchPipeline(
-        str(base),
-        config=_config(),
-        expander=FakeExpander([ExpandedQueries(["eigenvalue"], "llm")]),
-        judge=FakeJudge(lambda _q, rows: [2.0 for _ in rows]),
-        fts_pipeline=fts,
-    )
-    assert asyncio.run(fts.initialize(kb_name, [str(path) for path in paths]))
-    return pipeline, base / kb_name, raw
 
 
 def _scores_by_text(mapping: dict[str, float]):
@@ -403,7 +262,9 @@ def _install_24_long_candidates(pipeline: LibrarySearchPipeline) -> None:
 def test_factory_registers_library_search_without_changing_default() -> None:
     assert LIBRARY_SEARCH_PROVIDER == "library_search"
     assert DEFAULT_PROVIDER == "library_search"
-    assert version_matches_provider({"provider": "library_search", "signature": "library_search"}, "library_search")
+    assert version_matches_provider(
+        {"provider": "library_search", "signature": "library_search"}, "library_search"
+    )
     assert get_pipeline("library_search").__class__.__name__ == "LibrarySearchPipeline"
 
 
@@ -432,6 +293,22 @@ def test_the_engine_name_and_description_are_translated(language: str, name: str
     assert english[entry["description"]] == entry["description"]
     assert translated[entry["name"]] == name
     assert translated[entry["description"]] not in ("", entry["description"])
+
+
+def test_built_pipeline_searches_a_seeded_passage_from_the_real_service(
+    tmp_path: Path, library_search
+) -> None:
+    pipeline, _kb_dir, _raw = build_pipeline(
+        tmp_path,
+        ["guide.md"],
+        expander=FakeExpander([ExpandedQueries(["eigenvalue"], "llm")]),
+    )
+
+    result = asyncio.run(pipeline.search("eigenvalue", "books"))
+
+    assert result["sources"]
+    assert "guide.md" in result["content"]
+    assert "eigenvalue" in result["content"]
 
 
 def test_search_uses_the_same_published_ready_version_as_coverage(tmp_path: Path) -> None:
@@ -585,7 +462,9 @@ def test_a_bad_setting_is_refused_by_its_variable_name(name: str, value: str) ->
         ("figure_selection_mode", "video", "DEEPTUTOR_LIBRARY_SEARCH_FIGURE_SELECTION_MODE"),
     ],
 )
-def test_a_bad_setting_given_in_code_names_its_variable(field: str, value: object, name: str) -> None:
+def test_a_bad_setting_given_in_code_names_its_variable(
+    field: str, value: object, name: str
+) -> None:
     with pytest.raises(ValueError, match=f"^{name} must be"):
         LibrarySearchConfig(**{field: value})
 
@@ -700,7 +579,9 @@ def test_partial_coverage_and_old_schema_are_explicit(tmp_path: Path) -> None:
         expander=FakeExpander([ExpandedQueries(["eigenvalue"], "fallback")]),
         judge=FakeJudge(lambda _q, rows: [2.0 for _ in rows]),
     )
-    schema_db = tmp_path / "other" / "knowledge_bases" / "books" / "version-1" / "fulltext_index.sqlite3"
+    schema_db = (
+        tmp_path / "other" / "knowledge_bases" / "books" / "version-1" / "fulltext_index.sqlite3"
+    )
     with sqlite3.connect(schema_db) as connection:
         connection.execute("PRAGMA user_version=1")
         connection.commit()
@@ -804,9 +685,7 @@ def test_rag_service_initializes_library_search_without_embedding(
                 "library_ids": [label],
                 "plan": {
                     "question": "Gamma",
-                    "keyword_queries": [
-                        {"query": "Gamma", "lane": "test", "recall_count": 10}
-                    ],
+                    "keyword_queries": [{"query": "Gamma", "lane": "test", "recall_count": 10}],
                     "candidate_cap": 10,
                 },
                 "limit": 10,
@@ -840,7 +719,9 @@ def test_rag_service_searches_real_fts_without_resolving_embedding(
     assert result["sources"][0]["document_key"] == "complex.pdf"
 
 
-def test_rag_service_disables_global_rewrite_for_library_search(tmp_path: Path, monkeypatch) -> None:
+def test_rag_service_disables_global_rewrite_for_library_search(
+    tmp_path: Path, monkeypatch
+) -> None:
     class FakePipeline:
         async def search(self, query: str, kb_name: str, **kwargs: object) -> dict[str, object]:
             del kwargs
