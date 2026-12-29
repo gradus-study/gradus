@@ -495,74 +495,6 @@ async def test_wrong_answer_does_not_master(path_id):
     assert result["mastered"] is False
 
 
-@pytest.mark.asyncio
-async def test_grade_syncs_mastery_attempt_to_question_bank(path_id, session_store):
-    session = await session_store.create_session(title="Mastery Session")
-    await _build_basic(path_id)
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = status["next"]["knowledge_point_id"]
-    quiz = tool_payload(
-        (
-            await register_quiz(
-                _mastery_path_id=path_id,
-                knowledge_point_id=kp_id,
-                question="2+2?",
-                expected_answer="4",
-                question_type="short",
-            )
-        )
-    )
-
-    result = json.loads(
-        (
-            await MasteryGradeTool().execute(
-                _mastery_path_id=path_id,
-                _session_id=session["id"],
-                _turn_id="turn_mastery_1",
-                answer="5",
-            )
-        ).content
-    )
-
-    assert result["is_correct"] is False
-    wrong_entries = await session_store.list_notebook_entries(is_correct=False)
-    assert wrong_entries["total"] == 1
-    entry = wrong_entries["items"][0]
-    assert entry["session_title"] == "Mastery Session"
-    assert entry["turn_id"] == "turn_mastery_1"
-    assert entry["question"] == "2+2?"
-    assert entry["question_type"] == "short_answer"
-    assert entry["user_answer"] == "5"
-    assert entry["correct_answer"] == "4"
-    assert entry["is_correct"] is False
-    assert entry["source"] == "mastery_path"
-    assert entry["material_id"] == path_id
-    assert entry["section_id"] == kp_id
-    assert entry["section_title"] == "Truth tables"
-    assert entry["assessment_type"] == "quiz"
-    assert entry["result"] == "incorrect"
-    assert entry["mastery_path_id"] == path_id
-    assert entry["knowledge_point_id"] == kp_id
-
-    # An idempotent retry with a changed model argument must not overwrite the
-    # committed learner answer in the auxiliary question bank.
-    replay = json.loads(
-        (
-            await MasteryGradeTool().execute(
-                _mastery_path_id=path_id,
-                _session_id=session["id"],
-                _turn_id="turn_mastery_2",
-                question_id=quiz["question_id"],
-                answer="4",
-            )
-        ).content
-    )
-    assert replay["replayed"] is True
-    entries_after_replay = await session_store.list_notebook_entries()
-    assert entries_after_replay["total"] == 1
-    assert entries_after_replay["items"][0]["user_answer"] == "5"
-    assert entries_after_replay["items"][0]["is_correct"] is False
-
 
 @pytest.mark.asyncio
 async def test_choice_quiz_rejects_bare_option_labels(path_id):
@@ -880,7 +812,6 @@ async def test_choice_quiz_preserves_bodies_and_normalizes_answer(path_id, sessi
     # Registration shuffles, so the submission targets the correct body's
     # post-shuffle label and the notebook assertions follow the stored map.
     pending_after_quiz = LearningStore().load(path_id).pending_question
-    choice_map = pending_after_quiz.choice_map
     expected_label = pending_after_quiz.expected_answer
     grade = json.loads(
         (
@@ -894,12 +825,6 @@ async def test_choice_quiz_preserves_bodies_and_normalizes_answer(path_id, sessi
     )
     assert grade["is_correct"] is True
 
-    entries = await session_store.list_notebook_entries()
-    entry = entries["items"][0]
-    assert entry["options"] == choice_map
-    assert entry["correct_answer"] == expected_label
-    assert entry["user_answer"] == expected_label
-    assert entry["is_correct"] is True
 
 
 @pytest.mark.asyncio
@@ -1407,84 +1332,6 @@ async def test_leave_makes_the_conversation_own_its_scratch_path(path_id, sessio
     assert store.exists("session-1") is False
     assert store.exists("calculus") is True
 
-
-@pytest.mark.asyncio
-async def test_quiz_explanation_reaches_the_question_bank(path_id, session_store):
-    """A mastery mistake must be reviewable, not just scored.
-
-    The sync used to hard-code ``explanation`` and ``difficulty`` to empty, so
-    every question the mastery path contributed to the bank showed a bare
-    right/wrong with nothing saying why.
-    """
-    await _build_basic(path_id)
-    session = await session_store.create_session(title="Mastery Session")
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = status["next"]["knowledge_point_id"]
-
-    posed = await register_quiz(
-        _mastery_path_id=path_id,
-        knowledge_point_id=kp_id,
-        question="What does NAND return for (1, 1)?",
-        expected_answer="0",
-        question_type="short",
-        explanation="NAND is NOT AND, so two true inputs give false.",
-        difficulty="medium",
-    )
-    quiz = tool_payload(posed)
-
-    # The reference explanation is answer-adjacent: it must never ride along
-    # on the card the learner is about to answer.
-    rendered = json.dumps(posed_card(posed), ensure_ascii=False)
-    assert "NOT AND" not in rendered
-    assert "NOT AND" not in json.dumps(quiz["pending_question"], ensure_ascii=False)
-    # Difficulty is shown, so it has to reach the card.
-    assert posed_card(posed)["difficulty"] == "medium"
-
-    await MasteryGradeTool().execute(
-        _mastery_path_id=path_id,
-        _session_id=session["id"],
-        _turn_id="turn_mastery_1",
-        question_id=quiz["question_id"],
-        answer="1",
-    )
-
-    entry = (await session_store.list_notebook_entries())["items"][0]
-    assert entry["is_correct"] is False
-    assert entry["explanation"] == "NAND is NOT AND, so two true inputs give false."
-    assert entry["difficulty"] == "medium"
-
-
-@pytest.mark.asyncio
-async def test_unusable_difficulty_is_dropped_not_rejected(path_id, session_store):
-    """A mislabelled difficulty must never cost the learner the question."""
-    await _build_basic(path_id)
-    session = await session_store.create_session(title="Mastery Session")
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = status["next"]["knowledge_point_id"]
-
-    quiz = tool_payload(
-        (
-            await register_quiz(
-                _mastery_path_id=path_id,
-                knowledge_point_id=kp_id,
-                question="2+2?",
-                expected_answer="4",
-                question_type="short",
-                difficulty="extremely tricky",
-            )
-        )
-    )
-    assert quiz["status"] == "registered"
-
-    await MasteryGradeTool().execute(
-        _mastery_path_id=path_id,
-        _session_id=session["id"],
-        _turn_id="turn_mastery_1",
-        question_id=quiz["question_id"],
-        answer="5",
-    )
-    entry = (await session_store.list_notebook_entries())["items"][0]
-    assert entry["difficulty"] == ""
 
 
 @pytest.mark.asyncio

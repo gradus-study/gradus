@@ -13,31 +13,10 @@ pytestmark = pytest.mark.no_account
 BASELINE = ROOT / "tests/checks/session_storage_baseline.json"
 # The reviewed operations. The editable baseline may only shrink below this set.
 APPROVED = {
-    "deeptutor/api/routers/practice.py:_entry:69996d9eb4fbf599",
-    "deeptutor/api/routers/practice.py:import_commit:e831a2071620ad85",
-    "deeptutor/api/routers/practice.py:import_preview:bbce9a56f5756f66",
-    "deeptutor/api/routers/practice.py:practice_analytics:940b6cf8aad39c96",
-    "deeptutor/api/routers/practice.py:practice_question:7bc08830efd74a06",
-    "deeptutor/api/routers/practice.py:queue:b006d65c31fa0e17",
-    "deeptutor/api/routers/practice.py:review:1d9258cd3c0b16d9",
-    "deeptutor/api/routers/practice.py:summary:225dab599bd93487",
     "deeptutor/learning/assessment.py:reconcile_linked_assessments:f3aefd6f9568a090",
     "deeptutor/learning/assessment.py:record_assessment:8fc9e229cf3cbdbf",
-    "deeptutor/learning/notebook_library.py:NotebookLibrary.notebook_entries:07bf5b1da018afab",
-    "deeptutor/learning/notebook_library.py:NotebookLibrary.notebook_navigation:1926ccdd42f91170",
     "deeptutor/learning/topic_materials.py:_load_question_bank_material:19be3f01940e7acb",
     "deeptutor/learning/topic_materials.py:_session_store:9663cfb8dc36cd49",
-    "deeptutor/services/practice/analytics.py:analytics:eeaba42c0f3eb802",
-    "deeptutor/services/practice/analytics.py:calendar_timestamps:3247754332f37941",
-    "deeptutor/services/practice/storage.py:PracticeStore.commit_import:c7ea184f4da7e793",
-    "deeptutor/services/practice/storage.py:PracticeStore.connect:aef808e2066b5ea3",
-    "deeptutor/services/practice/storage.py:PracticeStore.is_visible:3b73b1ea2cdb1a55",
-    "deeptutor/services/practice/storage.py:PracticeStore.overview:4164bb8ed988879f",
-    "deeptutor/services/practice/storage.py:PracticeStore.queue:2075e820d8f82d99",
-    "deeptutor/services/practice/storage.py:PracticeStore.review:59ad40fa393ab630",
-    "deeptutor/services/practice/storage.py:PracticeStore.stage_import:d31084c35d9fc776",
-    "deeptutor/services/practice/storage.py:PracticeStore.state:8950bbd50bb1f38f",
-    "deeptutor/services/practice/storage.py:initialize_practice:e339d3716278eef4",
     "deeptutor/services/workspace/dependencies.py:_question_sessions:cea686ef457b7a4a",
     "deeptutor/services/workspace/dependencies.py:_with_historical_references:331cef646360a966",
 }
@@ -61,7 +40,7 @@ def test_session_storage_baseline():
     baseline = json.loads(BASELINE.read_text())
     approved = set(baseline["sites"])
     assert baseline["reason"]
-    assert len(approved) == len(baseline["sites"]) == 27
+    assert len(approved) == len(baseline["sites"]) == 6
     assert approved <= APPROVED
     assert not sites - approved, f"New or changed storage operations: {sorted(sites - approved)}"
     assert not approved - sites, f"Remove stale storage exceptions: {sorted(approved - sites)}"
@@ -130,9 +109,6 @@ def test_sql_literals_outside_execute_fail(sql):
         "turn_submissions",
         "notebook_entry_categories",
         "session_deletion_outbox",
-        "practice_review_state",
-        "practice_review_events",
-        "practice_imports",
     ],
 )
 def test_schema_tables_fail(table):

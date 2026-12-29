@@ -53,10 +53,15 @@ function followupContext(): QuizFollowupTabContext {
     answerImages: [],
     aiJudgment: "",
     parentQuizSessionId: null,
-    notebookEntryId: null,
     followupSessionId: null,
     language: "en",
-    tabLabel: "Q1 follow-up",
+    tabLabel: "Dito",
+    sideChat: {
+      parentSessionId: "session-a",
+      leafMessageId: null,
+      sourceMessageId: null,
+      responder: { kind: "dito" },
+    },
   };
 }
 
@@ -216,7 +221,7 @@ describe("follow-up composer Compose tab", () => {
       </QuizFollowupProvider>,
     );
 
-    act(() => ref.current?.openQuizFollowupTab(followupContext()));
+    act(() => ref.current?.openSideChatTab());
     await waitForPanelOpen();
     const panel = screen.getByRole("dialog", { name: "Viewer panel" });
     const inline = await editorIn(panel);
@@ -257,7 +262,7 @@ describe("follow-up composer Compose tab", () => {
       </QuizFollowupProvider>,
     );
 
-    act(() => ref.current?.openQuizFollowupTab(followupContext()));
+    act(() => ref.current?.openSideChatTab());
     await waitForPanelOpen();
     const panel = screen.getByRole("dialog", { name: "Viewer panel" });
     await editorIn(panel);
@@ -270,7 +275,7 @@ describe("follow-up composer Compose tab", () => {
     // The thread goes away, taking its composer with it. The empty Compose
     // tab must not be left behind.
     const followupTab = screen.getByRole("button", {
-      name: "Q1 follow-up",
+      name: "Dito",
     }).parentElement;
     expect(followupTab).not.toBeNull();
     fireEvent.click(

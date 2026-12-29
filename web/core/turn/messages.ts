@@ -27,7 +27,6 @@ import { isSyntheticUserMessage } from "./message-content";
 import { extractMessageSegments, type MessageSegment } from "./message-segments";
 import { extractSetupCredential, type NeededCredential } from "./needed-credential";
 import type { StreamEvent } from "./protocol";
-import { quizOf, type QuizQuestion } from "./quiz-questions";
 import {
   authoritativeResearchReport, researchOutlineOf, researchReports, researchFollowupStatus,
   type ResearchOutline,
@@ -102,8 +101,6 @@ export type Part = { key: string; isWork: boolean } & (
    *  `editing` it waits to be confirmed, and `config` goes back with it as it is. */
   | { kind: "research"; topic: string; outline: ResearchOutline["sub_topics"];
       state: "editing" | "researching" | "done" | "failed"; config: ResearchOutline["research_config"] }
-  /** Only in old conversations. The text is there as well. */
-  | { kind: "quiz"; turnId: string | null; questions: QuizQuestion[] }
   | { kind: "visual"; visual: SavedVisual }
   | { kind: "credential"; credential: NeededCredential }
   | { kind: "creationDraft"; draft: CreationDraft }
@@ -247,11 +244,9 @@ function piecesOf(
 function cardsOf(item: MessageItem, pages: PresentedPage[]): Part[] {
   const base = { isWork: false } as const;
   const cards: Part[] = [];
-  const quiz = quizOf(item);
   const visual = visualOf(item);
   const credential = extractSetupCredential(item.events);
   const draft = extractCreationDraft(item.events);
-  if (quiz) cards.push({ ...base, key: "quiz", kind: "quiz", ...quiz });
   if (visual) cards.push({ ...base, key: "visual", kind: "visual", visual });
   if (pages.length) cards.push({ ...base, key: "pages:left", kind: "pages", pages });
   if (credential) cards.push({ ...base, key: "credential", kind: "credential", credential });
@@ -292,7 +287,7 @@ function readAnswer(
   // Text alone is taken as the message has it, which is where it has been put right. So is that of
   // the kinds whose events hold more than what they say to the student.
   const isWhole = !others.length || isReport || outline !== null ||
-    cards.some(({ kind }) => kind === "quiz" || kind === "visual");
+    cards.some(({ kind }) => kind === "visual");
   // An outline says all of its text itself.
   const text = outline?.sub_topics.length ? ""
     : isReport ? authoritativeResearchReport(events, content) : content;

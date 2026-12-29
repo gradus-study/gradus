@@ -117,9 +117,7 @@ export function snapshotName(route: string, palette: string, layout: string, vie
  * empty states instead of the error boundary. No book text, no real data.
  */
 export const FIXTURE_BODY = JSON.stringify({
-  // One empty array per learning kind: learningTodos and learningSurfaceStats
-  // read these directly, and a missing array races the error boundary.
-  sources: { mastery: [], practice: [] },
+  sources: { mastery: [] },
   failed: [],
   items: [],
   data: [],

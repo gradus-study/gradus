@@ -76,7 +76,6 @@ import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
   SPEECH_TIMEOUT_MESSAGE,
 } from "@/lib/voice-settings";
-import { quizOf } from "@/core/turn/quiz-questions";
 import { visualOf } from "@/core/turn/saved-visual";
 import type { AnsweredBy } from "@/core/turn/answered-by";
 import type { StreamEvent } from "@/core/turn/protocol";
@@ -167,7 +166,6 @@ function prepareUserMarkdown(content: string): string {
  *
  * Excluded (unsafe or incomplete without `replay_snapshot`):
  * - `mastery_path`: mutates mastery progress without `superseded_turn_id` supersession.
- * - `deep_question`: retired; historical quizzes remain viewable and answerable only.
  * - `deep_research`, `visualize`: multi-stage pipelines / render jobs that
  *   depend on per-turn `config` (not restored by plain `regenerate_last_turn`)
  *   or interactive outline confirmation.
@@ -200,9 +198,6 @@ const CourseBindingNotices = dynamic(
   () => import("@/components/chat/home/CourseBindingNotice").then(module => module.CourseBindingNotices),
   { ssr: false },
 );
-const QuizViewer = dynamic(() => import("@/components/quiz/QuizViewer"), {
-  ssr: false,
-});
 
 const ResearchOutlineEditor = dynamic(
   () => import("@/components/research/ResearchOutlineEditor"),
@@ -236,7 +231,6 @@ interface ChatMessageItem {
 
 const MODE_BADGE_LABELS: Record<string, string> = {
   chat: "Chat",
-  deep_question: "Quiz Generation",
   deep_research: "Deep Research",
   visualize: "Visualization",
   tm_mastery: "Mastery Path",
@@ -758,9 +752,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   const outlinePreview = useMemo(() => researchOutlineOf(
     { capability: msg.capability, events: msg.events },
   ), [msg.capability, msg.events]);
-  const quiz = useMemo(() => quizOf(
-    { capability: msg.capability, events: msg.events },
-  ), [msg.capability, msg.events]);
   const visualizeResult = useMemo(() => visualOf(
     { capability: msg.capability, events: msg.events },
   ), [msg.capability, msg.events]);
@@ -865,12 +856,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   // out in the order it was written — what DeepTutor said it was about to do,
   // the work it then did, what it found, and so on down to the closing answer.
   // Only walked when this message will actually render through the default
-  // branch (the research / quiz / visualize branches have their own
+  // branch (the research / visualize branches have their own
   // layout and pin their cards elsewhere).
   const useInlineSegments =
     !outlinePreview &&
-    !visualizeResult &&
-    !quiz;
+    !visualizeResult;
   const messageSegments = useMemo(
     () =>
       useInlineSegments
@@ -1088,32 +1078,6 @@ export const AssistantMessage = memo(function AssistantMessage({
         </>
       ) : visualizeResult ? (
         <VisualizationViewer result={visualizeResult} />
-      ) : quiz ? (
-        <>
-          {/* The quiz preface (the "I researched X, now let me quiz you on Y"
-              sentence the user watched stream in) rides along ABOVE the quiz
-              card. Without this, the streamed text
-              vanishes from the bubble the moment the first card appears
-              because the branch above is mutually exclusive with
-              <AssistantResponse>. The body is already free of the
-              per-question markdown — the pipeline trims that out of
-              ``msg.content`` since the QuizViewer renders the cards
-              themselves. */}
-          {msg.content ? (
-            <AssistantResponse
-              content={msg.content}
-              language={language}
-              isStreaming={isStreaming}
-              events={events}
-            />
-          ) : null}
-          <QuizViewer
-            questions={quiz.questions}
-            sessionId={sessionId}
-            turnId={quiz.turnId}
-            language={language}
-          />
-        </>
       ) : useSegmentLayout ? (
         // Default chat surface. The working-out (prose interleaved with the
         // steps it introduced) is one layer, folded once the turn settles; the
@@ -1859,16 +1823,6 @@ export const UserMessage = memo(function UserMessage({
         kind: t("My Agents"),
         label: "",
       })),
-    ...(snap?.questionNotebookReferences?.length
-      ? [
-          {
-            key: "qb",
-            icon: ClipboardList,
-            kind: t("Question Bank"),
-            label: `${snap.questionNotebookReferences.length} ${t("items")}`,
-          } satisfies ContextTreeItem,
-        ]
-      : []),
     ...(snap?.persona
       ? [
           {

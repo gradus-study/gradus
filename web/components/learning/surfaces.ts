@@ -1,10 +1,10 @@
 // Modified by the Gradus project, 2026.
-import { ClipboardCheck, Route, type LucideIcon } from 'lucide-react';
+import { Route, type LucideIcon } from 'lucide-react';
 import type { LearningKind } from '@/lib/learning-dashboard'
-import { MASTERY_HOME, PRACTICE_HOME } from '@/lib/learning-routes'
+import { MASTERY_HOME } from '@/lib/learning-routes'
 
 export interface LearningSurface {
-  kind: LearningKind | "practice"
+  kind: LearningKind
   href: string
   /** Product copy — every field here is a translation key, never rendered raw. */
   title: string
@@ -40,21 +40,6 @@ const LEARNING_SURFACE_BY_KIND = {
     unit: '{{count}} paths',
     icon: Route,
     accent: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-  },
-  practice: {
-    kind: 'practice',
-    href: PRACTICE_HOME,
-    title: 'Practice',
-    description: 'Your question bank, mistakes and daily reviews.',
-    intro: 'Bring questions from every learning activity together, import your own, and build lasting recall through daily practice.',
-    highlights: [
-      'Questions from chat and mastery paths collect automatically',
-      'Import your own questions from spreadsheets',
-      'Mistakes return when they are due for review',
-    ],
-    unit: '{{count}} questions',
-    icon: ClipboardCheck,
-    accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
   },
 } satisfies Record<LearningKind, LearningSurface>
 

@@ -7,7 +7,6 @@
 import {
   BookOpen,
   Bot,
-  ClipboardList,
   History,
   Plug,
   UserRound,
@@ -17,7 +16,6 @@ import {
 
 import { SPACE_MCP_SURFACE, loadMcpSurface } from "@/components/mcp/surface";
 import { listSessions } from "@/lib/session-api";
-import { listNotebookEntries } from "@/lib/notebook-api";
 import { listPersonas } from "@/lib/personas-api";
 import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { listSkills } from "@/lib/skills-api";
@@ -29,7 +27,6 @@ export type DashKey =
   | "agents"
   | "knowledge"
   | "chat_history"
-  | "question_bank"
   | "personas"
   | "skills"
   | "mcp";
@@ -85,19 +82,6 @@ export const DASHBOARD_GROUPS: DashboardGroup[] = [
         unit: { zh: "段对话", en: "conversations" },
         tile: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
         load: async () => (await listSessions(200, 0, { force: true })).length,
-      },
-      {
-        key: "question_bank",
-        href: "/space/questions",
-        icon: ClipboardList,
-        title: { zh: "题库", en: "Question Bank" },
-        blurb: {
-          zh: "跨会话回顾和整理测验题目。",
-          en: "Review and organize quiz questions across sessions.",
-        },
-        unit: { zh: "道题", en: "questions" },
-        tile: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-        load: async () => (await listNotebookEntries({ limit: 1 })).total,
       },
       {
         key: "knowledge",

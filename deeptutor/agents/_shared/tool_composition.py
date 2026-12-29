@@ -53,7 +53,6 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "kb_files": "has_kb",
     "knowledge_frontier": "has_kb",
     "read_source": "has_sources",
-    "question_bank": "has_question_bank",
     "read_skill": "has_skills",
     "load_tools": "has_deferred_tools",
     # The single execution surface for source code and shell scripts.
@@ -135,7 +134,6 @@ class ToolMountFlags:
 
     has_kb: bool = False
     has_sources: bool = False
-    has_question_bank: bool = False
     has_skills: bool = False
     has_deferred_tools: bool = False
     has_scientific_research: bool = False
@@ -292,20 +290,6 @@ def user_has_mastery_topics() -> bool:
         return False
 
 
-def user_has_question_bank() -> bool:
-    """Whether the learner has any saved quiz questions.
-
-    Auto-mount gate for ``question_bank``.
-    Same fail-closed posture as its siblings.
-    """
-    try:
-        from deeptutor.services.session import get_sqlite_session_store
-
-        return get_sqlite_session_store().has_question_bank_entries()
-    except Exception:
-        return False
-
-
 __all__ = [
     "AUTO_MOUNTED_TOOLS",
     "ToolMountFlags",
@@ -314,5 +298,4 @@ __all__ = [
     "compose_enabled_tools",
     "default_optional_tools",
     "user_has_mastery_topics",
-    "user_has_question_bank",
 ]

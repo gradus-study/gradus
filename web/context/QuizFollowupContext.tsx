@@ -2,19 +2,10 @@
 // Modified by the Gradus project, 2026.
 
 /**
- * QuizFollowupContext — owns the per-question follow-up chat state
+ * QuizFollowupContext — owns shared side-chat state
  * (messages, sessionId, streaming flags) and the WS runners that drive it.
  *
- * Lifted out of QuizViewer so the same thread can be read from:
- *   • the quiz card itself (for the "follow-up has N messages" badge), and
- *   • the SessionViewerPanel's quiz-followup tab body, where the actual
- *     chat now happens.
- *
- * The provider also exposes ``openFollowupTab`` which forwards to whichever
- * SessionViewerPanel has registered itself via ``setOpenTabHandler`` — i.e.
- * the chat page wires the viewer panel's imperative ``openQuizFollowupTab``
- * method through this context so QuizViewer (a descendant of ChatMessages)
- * doesn't need to drill the ref through several layers of props.
+ * It owns per-thread state and turn runners used by side-chat tabs.
  */
 
 import {
@@ -28,7 +19,6 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { updateNotebookEntry } from "@/lib/notebook-api";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { shouldAppendEventContent } from "@/core/turn/stream";
 import { replyCommand } from "@/core/turn/tutor-reply";
@@ -137,8 +127,6 @@ export interface QuizFollowupTabContext {
   aiJudgment: string;
   /** Parent quiz session id — passed through to the followup_question_context. */
   parentQuizSessionId: string | null;
-  /** Notebook entry id for ``followup_session_id`` persistence. */
-  notebookEntryId: number | null;
   /**
    * Persisted follow-up session id from the notebook entry, if any. When
    * non-null the tab body restores prior chat history from the backend on
@@ -170,7 +158,6 @@ export interface SendMessageInput {
   /** Notebook/books/history/question references — same shape the
    *  main ChatPage builds for ``sendMessage``. */
   historyReferences?: string[];
-  questionNotebookReferences?: number[];
   /** Behavior persona name to apply for this turn (single, optional). */
   persona?: string;
   /** Pinned LLM selection — when null/undefined the server default applies. */
@@ -228,15 +215,6 @@ export interface QuizFollowupController {
    *  socket so nothing more streams into the thread. */
   cancelTurn(questionKey: string): void;
   /** Tab open helper — forwards to whoever registered an open handler. */
-  openFollowupTab(context: QuizFollowupTabContext): void;
-  /**
-   * Wire up the SessionViewerPanel's imperative ``openQuizFollowupTab``.
-   * Called once by the chat page after it acquires its viewer-panel ref.
-   * Returns an unregister fn so the chat page can clean up on unmount.
-   */
-  setOpenTabHandler(
-    handler: ((ctx: QuizFollowupTabContext) => void) | null,
-  ): void;
   /**
    * Subscribe to follow-up state changes — used by descendants that aren't
    * part of the React subtree this provider wraps (i.e. components inside
@@ -270,16 +248,9 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
   const runnersRef = useRef<
     Map<string, { questionKey: string; client: UnifiedTurnClient }>
   >(new Map());
-  // Notebook entry ids per question — captured from sendMessage so the
-  // ``session`` event handler can persist ``followup_session_id`` on the
-  // matching entry once the backend assigns one.
-  const entryIdsRef = useRef<Map<string, number | null>>(new Map());
   // Questions asked as a side chat. Only those sessions show up as Little
   // Tutor threads, so only they need to wake the session lists on a turn.
   const sideChatKeysRef = useRef<Set<string>>(new Set());
-  const openTabHandlerRef = useRef<
-    ((ctx: QuizFollowupTabContext) => void) | null
-  >(null);
 
   useEffect(() => {
     threadsRef.current = threads;
@@ -304,30 +275,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
       }));
     },
     [],
-  );
-
-  const persistFollowupSessionId = useCallback(
-    (key: string, entryId: number, sessionId: string) => {
-      const write = () =>
-        updateNotebookEntry(entryId, { followup_session_id: sessionId });
-      void (async () => {
-        try {
-          await write();
-        } catch {
-          try {
-            await write();
-          } catch {
-            updateThread(key, (prev) => ({
-              ...prev,
-              error:
-                prev.error ||
-                t("Failed to link this follow-up chat to its notebook entry."),
-            }));
-          }
-        }
-      })();
-    },
-    [t, updateThread],
   );
 
   /** The message in flight per thread, and the files each thread already has. */
@@ -381,10 +328,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         }));
         const runner = runnersRef.current.get(key);
         if (runner) runner.questionKey = nextSessionId;
-        const entryId = entryIdsRef.current.get(key);
-        if (entryId) {
-          persistFollowupSessionId(key, entryId, nextSessionId);
-        }
         // A side chat is its own session; the conversation's message-level
         // Little Tutor entry and the sidebar both list sessions, so they must
         // hear about the new thread now rather than after a reload.
@@ -473,7 +416,7 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         return next;
       });
     },
-    [persistFollowupSessionId, returnMessage, t, updateThread],
+    [returnMessage, t, updateThread],
   );
 
   const ensureRunner = useCallback(
@@ -640,7 +583,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
           : {}),
         ...(typeof autoRoute === "boolean" ? { auto_route: autoRoute } : {}),
         history_references: input.historyReferences,
-        question_notebook_references: input.questionNotebookReferences,
         // Always send the key (possibly ""): an absent key makes the backend
         // fall back to the session's stored persona preference, which would
         // turn this surface's deliberately per-turn persona into a sticky
@@ -717,12 +659,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
     [returnMessage, updateThread],
   );
 
-  const openFollowupTab = useCallback((context: QuizFollowupTabContext) => {
-    entryIdsRef.current.set(context.questionKey, context.notebookEntryId);
-    const handler = openTabHandlerRef.current;
-    if (handler) handler(context);
-  }, []);
-
   const hydrateThread = useCallback(
     (key: string, sessionId: string, messages: HydratedFollowupMessage[]) => {
       // Skip when the thread already holds local state — we never
@@ -747,13 +683,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
     [updateThread],
   );
 
-  const setOpenTabHandler = useCallback(
-    (handler: ((ctx: QuizFollowupTabContext) => void) | null) => {
-      openTabHandlerRef.current = handler;
-    },
-    [],
-  );
-
   const getThread = useCallback((key: string): FollowupThreadState => {
     return threadsRef.current[key] ?? createEmptyThreadState();
   }, []);
@@ -768,8 +697,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
       sendMessage,
       submitAskUserReply,
       cancelTurn,
-      openFollowupTab,
-      setOpenTabHandler,
       getAllThreads,
     }),
     [
@@ -779,8 +706,6 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
       sendMessage,
       submitAskUserReply,
       cancelTurn,
-      openFollowupTab,
-      setOpenTabHandler,
       getAllThreads,
     ],
   );
@@ -815,10 +740,4 @@ export function useOptionalQuizFollowupController(): QuizFollowupController | nu
 export function useFollowupThread(questionKey: string): FollowupThreadState {
   const threads = useContext(QuizFollowupStateCtx);
   return threads[questionKey] ?? createEmptyThreadState();
-}
-
-/** Returns the full threads record — used by QuizViewer for "any thread
- *  with messages?" lookups across all questions in a quiz. */
-export function useAllFollowupThreads(): Record<string, FollowupThreadState> {
-  return useContext(QuizFollowupStateCtx);
 }

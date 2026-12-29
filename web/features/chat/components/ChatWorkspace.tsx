@@ -75,7 +75,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
-import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import {
   noComposeTab,
@@ -104,7 +103,6 @@ import SessionViewerPanel, {
 } from "@/components/chat/home/LazySessionViewerPanel";
 import {
   QuizFollowupProvider,
-  useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
 import {
   GeogebraTabProvider,
@@ -224,10 +222,6 @@ const HistoryReferencePanel = dynamic(
   () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.HistoryReferencePanel),
   { ssr: false },
 );
-const QuestionBankReferencePanel = dynamic(
-  () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.QuestionBankReferencePanel),
-  { ssr: false },
-);
 const HistorySessionPicker = dynamic(
   () => import("@/components/chat/HistorySessionPicker"),
   {
@@ -236,12 +230,6 @@ const HistorySessionPicker = dynamic(
 );
 const MyAgentsPicker = dynamic(
   () => import("@/components/chat/MyAgentsPicker"),
-  {
-    ssr: false,
-  },
-);
-const QuestionBankPicker = dynamic(
-  () => import("@/components/chat/QuestionBankPicker"),
   {
     ssr: false,
   },
@@ -691,7 +679,6 @@ export default function ChatWorkspace() {
   ]);
   const [showHistoryPicker, setShowHistoryPicker] = useState(false);
   const [showAgentsPicker, setShowAgentsPicker] = useState(false);
-  const [showQuestionBankPicker, setShowQuestionBankPicker] = useState(false);
   // Session persona selector (toolbar chip / `/persona` / @space entry all
   // open the same dropdown). The selection itself lives in the unified chat
   // context (state.personaSelection) so it follows the session.
@@ -706,9 +693,6 @@ export default function ChatWorkspace() {
   // composer's "My Agents" group distinct from "Chat History".
   const [selectedAgentSessions, setSelectedAgentSessions] = useState<
     SelectedHistorySession[]
-  >([]);
-  const [selectedQuestionEntries, setSelectedQuestionEntries] = useState<
-    SelectedQuestionEntry[]
   >([]);
   const dragCounter = useRef(0);
   const capMenuRef = useRef<HTMLDivElement>(null);
@@ -1423,10 +1407,6 @@ export default function ChatWorkspace() {
       ),
     [selectedHistorySessions, selectedAgentSessions],
   );
-  const questionNotebookReferencesPayload = useMemo(
-    () => selectedQuestionEntries.map((entry) => entry.id),
-    [selectedQuestionEntries],
-  );
   const lastMessage = state.messages[state.messages.length - 1];
   // What is sent, and what is asked, belongs to the version on screen; another one can be the last
   // that was written, and still run.
@@ -1470,7 +1450,6 @@ export default function ChatWorkspace() {
       selectedPassage !== null ||
       selectedHistorySessions.length > 0 ||
       selectedAgentSessions.length > 0 ||
-      selectedQuestionEntries.length > 0 ||
       previewSource !== null ||
       // The address brings back the reader; the panel marks its other tabs.
       (viewerPanelOpen && readSidebarReaderState() === null),
@@ -1749,12 +1728,10 @@ export default function ChatWorkspace() {
     setCapMenuOpen(false);
     setShowHistoryPicker(false);
     setShowAgentsPicker(false);
-    setShowQuestionBankPicker(false);
     setPersonaSelectorOpen(false);
     setSpaceMenuOpen(false);
     setSelectedHistorySessions([]);
     setSelectedAgentSessions([]);
-    setSelectedQuestionEntries([]);
     viewerPanelRef.current?.closeComposeTab();
     setComposeTab(noComposeTab);
     const preferredViewerOpen =
@@ -2505,7 +2482,8 @@ export default function ChatWorkspace() {
         (!content &&
           !attachments.length &&
           !selectedHistorySessions.length &&
-          !selectedQuestionEntries.length)
+          !selectedHistorySessions.length &&
+          !selectedAgentSessions.length)
       )
         return;
 
@@ -2533,7 +2511,7 @@ export default function ChatWorkspace() {
         content ||
         (selectedHistorySessions.length ||
           selectedAgentSessions.length ||
-          selectedQuestionEntries.length
+          selectedAgentSessions.length
           ? t("Please use the selected context to help with this request.")
           : "") ||
         (extraAttachments.some((a) => a.type === "image")
@@ -2555,7 +2533,6 @@ export default function ChatWorkspace() {
               }
             : {}),
         },
-        questionNotebookReferencesPayload,
         undefined,
       ];
       if (isAnswering) {
@@ -2567,7 +2544,6 @@ export default function ChatWorkspace() {
           extraAttachments.length === 0 &&
           !selectedHistorySessions.length &&
           !selectedAgentSessions.length &&
-          !selectedQuestionEntries.length &&
           !isResearchMode;
         queueMessage(messageContent, send, plainWords);
       } else {
@@ -2586,7 +2562,6 @@ export default function ChatWorkspace() {
       );
       if (!resourceReuse.policy.chat_history) setSelectedHistorySessions([]);
       if (!resourceReuse.policy.my_agents) setSelectedAgentSessions([]);
-      if (!resourceReuse.policy.question_bank) setSelectedQuestionEntries([]);
     },
     [
       draftTaskIds, state.sessionId, resourceReuse, state.knowledgeBases, state.resourceSelection, agentNameSet, setKBs, setPersonaSelection, setResourceSelection,
@@ -2594,13 +2569,11 @@ export default function ChatWorkspace() {
       attachments,
       historyReferencesPayload,
       isResearchMode,
-      questionNotebookReferencesPayload,
       researchConfig,
       researchValidation,
       selectedAgent,
       selectedHistorySessions.length,
       selectedAgentSessions.length,
-      selectedQuestionEntries.length,
       sendMessage,
       messageSent,
       queueMessage,
@@ -2780,9 +2753,6 @@ export default function ChatWorkspace() {
   const handleSelectAgentsPicker = useCallback(() => {
     setShowAgentsPicker(true);
   }, []);
-  const handleSelectQuestionBankPicker = useCallback(() => {
-    setShowQuestionBankPicker(true);
-  }, []);
   const handleSelectPersonaPicker = useCallback(() => {
     // The @space "Persona" entry now opens the session persona selector.
     setPersonaSelectorOpen(true);
@@ -2795,11 +2765,6 @@ export default function ChatWorkspace() {
   const handleRemoveAgent = useCallback((sessionId: string) => {
     setSelectedAgentSessions((prev) =>
       prev.filter((item) => item.sessionId !== sessionId),
-    );
-  }, []);
-  const handleRemoveQuestion = useCallback((entryId: number) => {
-    setSelectedQuestionEntries((prev) =>
-      prev.filter((entry) => entry.id !== entryId),
     );
   }, []);
   const handleClearPersona = useCallback(() => {
@@ -2823,16 +2788,6 @@ export default function ChatWorkspace() {
   const handleApplyAgentSessions = useCallback(
     (sessions: SelectedHistorySession[]) => {
       setSelectedAgentSessions(sessions);
-    },
-    [],
-  );
-  const handleCloseQuestionBankPicker = useCallback(() => {
-    setShowQuestionBankPicker(false);
-    setSpaceMenuOpen(true);
-  }, []);
-  const handleApplyQuestionEntries = useCallback(
-    (entries: SelectedQuestionEntry[]) => {
-      setSelectedQuestionEntries(entries);
     },
     [],
   );
@@ -2928,7 +2883,6 @@ export default function ChatWorkspace() {
     <QuizFollowupProvider>
       <GeogebraTabProvider>
         <ReaderTabProvider>
-        <QuizFollowupBridge viewerPanelRef={viewerPanelRef} />
         <GeogebraTabBridge viewerPanelRef={viewerPanelRef} />
         <ReaderTabBridge
           viewerPanelRef={viewerPanelRef}
@@ -3413,7 +3367,6 @@ export default function ChatWorkspace() {
                 contextBudget={contextBudget}
                 selectedHistorySessions={selectedHistorySessions}
                 selectedAgentSessions={selectedAgentSessions}
-                selectedQuestionEntries={selectedQuestionEntries}
                 selectedPersona={null}
                 selectedKnowledgeBases={isLearning ? [] : selectedKbOnly}
                 isStreaming={isAnswering}
@@ -3432,7 +3385,6 @@ export default function ChatWorkspace() {
                 onTasksLinked={ensureActivityPanelOpen}
                 onSelectHistoryPicker={handleSelectHistoryPicker}
                 onSelectAgentsPicker={handleSelectAgentsPicker}
-                onSelectQuestionBankPicker={handleSelectQuestionBankPicker}
                 onSelectPersonaPicker={handleSelectPersonaPicker}
                 onClearPersona={handleClearPersona}
                 personaSelection={state.personaSelection}
@@ -3450,7 +3402,6 @@ export default function ChatWorkspace() {
                 onPreviewAttachment={handlePreviewPendingAttachment}
                 onRemoveHistory={handleRemoveHistory}
                 onRemoveAgent={handleRemoveAgent}
-                onRemoveQuestion={handleRemoveQuestion}
                 onDragEnter={handleDragEnter}
                 onDragLeave={handleDragLeave}
                 onDragOver={handleDragOver}
@@ -3489,13 +3440,6 @@ export default function ChatWorkspace() {
                   anchorRef={composerRef}
                   currentSessionId={state.sessionId}
                 />
-                <QuestionBankReferencePanel
-                  open={showQuestionBankPicker}
-                  initialSelected={selectedQuestionEntries}
-                  onClose={handleCloseQuestionBankPicker}
-                  onApply={handleApplyQuestionEntries}
-                  anchorRef={composerRef}
-                />
               </>
             ) : null}
             {gradusLayout ? null : (
@@ -3510,14 +3454,6 @@ export default function ChatWorkspace() {
               onClose={handleCloseAgentsPicker}
               onApply={handleApplyAgentSessions}
             />
-            {gradusLayout ? null : (
-              <QuestionBankPicker
-                open={showQuestionBankPicker}
-                initialSelected={selectedQuestionEntries}
-                onClose={handleCloseQuestionBankPicker}
-                onApply={handleApplyQuestionEntries}
-              />
-            )}
             <FilePreviewDrawer
               open={previewSource !== null}
               source={shownPreview}
@@ -3585,27 +3521,6 @@ function ChatSearchParamsSync({
   useEffect(() => {
     onSearchChange(search ? `?${search}` : "");
   }, [search, onSearchChange]);
-  return null;
-}
-
-/**
- * Bridges the SessionViewerPanel's imperative ``openQuizFollowupTab`` into
- * the QuizFollowupController so descendants (QuizViewer) can call
- * ``controller.openFollowupTab(...)`` without prop-drilling the panel ref
- * through several layers of components.
- */
-function QuizFollowupBridge({
-  viewerPanelRef,
-}: {
-  viewerPanelRef: React.MutableRefObject<SessionViewerPanelHandle | null>;
-}) {
-  const controller = useQuizFollowupController();
-  useEffect(() => {
-    controller.setOpenTabHandler((ctx) => {
-      viewerPanelRef.current?.openQuizFollowupTab(ctx);
-    });
-    return () => controller.setOpenTabHandler(null);
-  }, [controller, viewerPanelRef]);
   return null;
 }
 

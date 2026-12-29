@@ -28,7 +28,6 @@ it("focuses the composer when a new conversation mounts", async () => {
         myAgents: 0,
 
 
-        questionBank: 0,
         persona: 0,
       }}
       knowledgeAvailable={false}
@@ -36,7 +35,6 @@ it("focuses the composer when a new conversation mounts", async () => {
       onSelectAttach={noop}
 
       onSelectHistoryPicker={noop}
-      onSelectQuestionBankPicker={noop}
       onSelectPersonaPicker={noop}
     />,
   );

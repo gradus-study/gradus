@@ -4,16 +4,14 @@ import type { MasteryTopic } from '@/lib/learning-api'
 import type { SessionSummary } from '@/lib/session-api'
 import {
   masteryTopicRoute,
-  practiceRoute,
 } from '@/lib/learning-routes'
 import { masteryPathIdOf } from '@/lib/mastery-session'
 import { sessionWorkspaceId } from '@/lib/session-api'
 
-export type LearningKind = 'mastery' | 'practice'
+export type LearningKind = 'mastery'
 export type Located<T> = T & { content_workspace_id?: string; content_workspace_name?: string }
 export interface LearningSources {
   mastery: Located<MasteryTopic>[]
-  practice?: Located<{ id: number; question: string; created_at: number; updated_at: number }>[]
 }
 export interface LearningActivity {
   key: string
@@ -27,17 +25,6 @@ export interface LearningActivity {
 /** Every activity across the surfaces, newest first. Archived paths are not work in progress. */
 export function allLearningActivity(sources: LearningSources): LearningActivity[] {
   return [
-    ...(sources.practice ?? []).map(entry => ({
-      key: `practice:${entry.content_workspace_id || ''}:${entry.id}`,
-      kind: 'practice' as const,
-      title: entry.question,
-      href: scopedUrl(
-        practiceRoute(new URLSearchParams({ question: String(entry.id) }), ''),
-        entry.content_workspace_id || ''
-      ),
-      updatedAt: entry.updated_at || entry.created_at,
-      createdAt: entry.created_at || entry.updated_at,
-    })),
     ...sources.mastery
       .filter(topic => topic.metadata.status === 'active')
       .map(topic => ({
@@ -95,7 +82,6 @@ export function learningSurfaceStats(
 ): Record<LearningKind, { count: number; latest?: LearningActivity }> {
   const stats: Record<LearningKind, { count: number; latest?: LearningActivity }> = {
     mastery: { count: 0 },
-    practice: { count: 0 },
   }
   // Sorted newest first, so the first activity seen for a kind is its latest.
   for (const activity of allLearningActivity(sources)) {

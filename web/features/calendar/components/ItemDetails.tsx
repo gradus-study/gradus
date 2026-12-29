@@ -261,15 +261,6 @@ export function ReviewDetails({ item, onClose }: { item: ReviewItem; onClose: ()
             </Link>
           </li>
         ))}
-        {day.practice > 0 && (
-          <li>
-            <Link href="/learning/practice" prefetch={false}>
-              <CircleCheck aria-hidden size={14} strokeWidth={1.8} />
-              <span className="min-w-0 flex-1 truncate">{t('Question bank review')}</span>
-              <span className="dt-cal-count">{day.practice}</span>
-            </Link>
-          </li>
-        )}
       </ul>
     </div>
   )

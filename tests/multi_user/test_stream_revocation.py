@@ -369,7 +369,7 @@ def test_every_ws_entry_uses_shared_auth_and_guard():
         for line in (root / "deeptutor/api/router_index.jsonl").read_text().splitlines()
     ]
     websocket_rows = [row for row in rows if row.get("kind") == "websocket"]
-    assert len(websocket_rows) == 4
+    assert len(websocket_rows) == 3
     for row in websocket_rows:
         source = root / (row["router"].split(":")[0].replace(".", "/") + ".py")
         assert "await ws_require_auth(" in source.read_text()
