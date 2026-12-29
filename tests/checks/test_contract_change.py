@@ -8,6 +8,7 @@ from scripts.checks._common import body_from_event, git
 from scripts.checks.contract_change import check_contracts, main, without_moved_files
 
 SCHEMA = "contracts/dt.example.v1.json"
+LIB_SCHEMA = "contracts/lib.search.v1.json"
 NOTE = f"- `{SCHEMA}`: 新增可选字段，旧消费者无需修改，因此保持版本。\n"
 
 
@@ -37,6 +38,14 @@ def test_contract_gate(changes, description, failed):
     if failed:
         assert any(path in message for path in changes for message in failures)
         assert all("请" in message for message in failures)
+
+
+def test_lib_contract_changes_require_a_version_bump() -> None:
+    assert check_contracts({LIB_SCHEMA: "M"}, "")
+    assert not check_contracts(
+        {LIB_SCHEMA: "D", "contracts/lib.search.v2.json": "A"},
+        "",
+    )
 
 
 def write_event(tmp_path, pull_request):

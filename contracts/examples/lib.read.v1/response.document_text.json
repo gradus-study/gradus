@@ -1,0 +1,14 @@
+{
+  "document_keys": [],
+  "documents": [],
+  "full_text": "Synthetic complete parsed document text.",
+  "missing_chunk_ids": [],
+  "next_document_key": null,
+  "next_offset": null,
+  "next_start_ordinal": null,
+  "passages": [],
+  "schema_version": "lib.read.v1",
+  "source_digest": "digest-synthetic-v1",
+  "truncated": false,
+  "visual_blocks": []
+}
