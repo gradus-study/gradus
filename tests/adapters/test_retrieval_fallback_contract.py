@@ -1506,7 +1506,6 @@ def test_real_textbook_search_and_web_supplement(
     service, request = _service_and_request(monkeypatch, tmp_path, LibrarySearchKbSearcher())
     text = "A derivative measures the local rate of change. Synthetic cobalt example."
     label = library_search.fresh_label()
-    seed_library(tmp_path / "book", label, {"notes.txt": text})
     seed_library(current_kb_base_dir() / "book", label, {"notes.txt": text})
     library_search.models.score = lambda _query, passage: score if passage == text else 0.0
     web = _WebRetryHarness(

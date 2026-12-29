@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 from uuid import uuid4
 
 from deeptutor.knowledge.document_registry import (
@@ -20,6 +20,7 @@ from deeptutor.knowledge.document_registry import (
     ensure_library_label,
     register_library_document,
 )
+from deeptutor.knowledge.textless import forget_hashes
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.library_search_client import (
     from_env as library_search_client,
@@ -451,15 +452,16 @@ class LibrarySearchPipeline:
         kb_name: str,
         file_paths: list[str],
         *,
-        skip_unreadable: bool,
+        operation: Literal["initialize", "add_documents"],
         indexed_file_callback: Any | None = None,
+        read_failure_callback: Any | None = None,
     ) -> bool:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
         grouped, visuals, catalog_documents, prepared = await asyncio.to_thread(
             self._prepared_documents,
             kb_name,
             list(file_paths),
-            skip_unreadable=skip_unreadable,
+            skip_unreadable=True,
         )
         self._fts._record_textless(kb_dir)
         expected = {
@@ -471,10 +473,52 @@ class LibrarySearchPipeline:
             expected=expected,
             prepared_document_keys=prepared,
         )
-        if coverage["missing_document_count"]:
+        explained = self._fts.unreadable_keys | self._fts._textless_keys
+        if set(coverage["missing_document_keys"]) - explained:
             raise LibrarySearchCoverageError(coverage)
+        unreadable = list(self._fts._unreadable.values())
+        if read_failure_callback is not None:
+            for path, error in unreadable:
+                read_failure_callback(str(path), error)
+        textless = expected & self._fts._textless_keys
+        # A textless replacement must stop serving the previous text before it can be retried.
+        for document_key in textless:
+            await self.remove_document(kb_name, document_key)
+        forget_hashes(kb_dir, textless)
         if not grouped:
-            return False
+            # Reader failures must retain their original cause when no file was readable.
+            if unreadable and not textless:
+                raise unreadable[0][1]
+            # Empty service documents keep readiness authoritative even for a library of scans.
+            if textless:
+                client = library_search_client()
+                library_id = ensure_library_label(kb_dir / "metadata.json")
+                for path in file_paths:
+                    document_key = self._fts._document_key(Path(path), kb_dir)
+                    if document_key not in textless:
+                        continue
+                    _, service_document_id = register_library_document(
+                        kb_dir / "metadata.json", document_key
+                    )
+                    await client.add_document(
+                        {
+                            "schema_version": "lib.add_document.v1",
+                            "library_id": library_id,
+                            "document_key": service_document_id,
+                            "vector_enabled": False,
+                            "passages": [],
+                            "figures": [],
+                        }
+                    )
+                if operation == "initialize":
+                    return True
+                # Recognition callers need the parser error to distinguish an unsuccessful retry.
+                if self._fts._empty_pdf_error is not None:
+                    raise self._fts._empty_pdf_error
+                # An add receipt must not make a textless file count as successfully indexed.
+                return False
+            raise ValueError("No searchable content was found for the full-text index.")
+        # Readable files remain usable when other files in the same batch could not be read.
         success = await self._write_prepared(kb_name, grouped, visuals, catalog_documents)
         if success and indexed_file_callback is not None:
             indexed_file_callback(
@@ -490,16 +534,18 @@ class LibrarySearchPipeline:
         return await self._prepare_and_write(
             kb_name,
             list(file_paths),
-            skip_unreadable=True,
+            operation="initialize",
             indexed_file_callback=kwargs.get("indexed_file_callback"),
+            read_failure_callback=kwargs.get("read_failure_callback"),
         )
 
     async def add_documents(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
         return await self._prepare_and_write(
             kb_name,
             list(file_paths),
-            skip_unreadable=True,
+            operation="add_documents",
             indexed_file_callback=kwargs.get("indexed_file_callback"),
+            read_failure_callback=kwargs.get("read_failure_callback"),
         )
 
     async def delete(self, kb_name: str, **kwargs: Any) -> bool:
