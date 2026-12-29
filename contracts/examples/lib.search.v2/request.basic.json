@@ -15,7 +15,6 @@
     "additional_chunk_ids": [],
     "backfill": {
       "minimum_candidates": 100,
-      "ordering": "phase_normalized",
       "queries": [
         {
           "document_keys": null,
@@ -85,5 +84,5 @@
     "vector_recall_count": 100
   },
   "required_document_keys": null,
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

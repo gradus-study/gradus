@@ -3,7 +3,7 @@
     {
       "behavior": "keyword_and_rerank",
       "library_id": "library-synthetic",
-      "reason_code": "vector_service_unavailable",
+      "reason_code": "service_loading",
       "stage": "vector"
     }
   ],
@@ -39,5 +39,5 @@
       ]
     }
   ],
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

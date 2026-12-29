@@ -1,12 +1,5 @@
 {
-  "degradations": [
-    {
-      "behavior": "keyword_and_rerank",
-      "library_id": "library-synthetic",
-      "reason_code": "vector_model_mismatch",
-      "stage": "vector"
-    }
-  ],
+  "degradations": [],
   "results": [
     {
       "document_key": "document-synthetic",
@@ -39,5 +32,5 @@
       ]
     }
   ],
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

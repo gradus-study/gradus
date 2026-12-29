@@ -183,7 +183,7 @@ def keyword(
         ]
         by_id = {row["id"]: row for row in _hydrate(store, identities)}
         return [
-            dict(by_id[hit["chunk_id"]], bm25_score=hit["score"], match_stage=hit["match_stage"])
+            dict(by_id[hit["chunk_id"]], bm25_score=hit["score"])
             for hit in hits
             if hit["chunk_id"] in by_id
         ]

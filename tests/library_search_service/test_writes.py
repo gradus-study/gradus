@@ -144,7 +144,7 @@ async def search(client, label="shared"):
     response = await client.post(
         "/internal/lib/search",
         json={
-            "schema_version": "lib.search.v1",
+            "schema_version": "lib.search.v2",
             "library_ids": [label],
             "limit": 100,
             "plan": {
@@ -299,7 +299,7 @@ async def test_search_uses_backend_search_view_and_returns_original_text(writes,
         result = await client.post(
             "/internal/lib/search",
             json={
-                "schema_version": "lib.search.v1",
+                "schema_version": "lib.search.v2",
                 "library_ids": ["shared"],
                 "limit": 10,
                 "plan": {
