@@ -51,6 +51,7 @@ from deeptutor.learning.models import (
     PendingQuestion,
     TopicSourceKind,
 )
+from deeptutor.learning.objective_conditions import student_model_enabled
 from deeptutor.learning.objective_relations import (
     ObjectiveRelationError,
     RelationRefs,
@@ -1093,8 +1094,12 @@ class MasteryBuildTool(BaseTool):
                 "knowledge points against. Each knowledge point is one teachable "
                 "idea that fits a single explanation turn — split a section that "
                 "holds several concepts into several points — and needs a "
-                "'learning_objective' (one checkable sentence) and "
-                "'prerequisite_refs' naming the points it directly builds on "
+                + (
+                    ""
+                    if student_model_enabled()
+                    else "'learning_objective' (one checkable sentence) and "
+                )
+                + "'prerequisite_refs' naming the points it directly builds on "
                 "(give each new point a 'client_ref' to be named by). Each "
                 "knowledge point needs a 'type': "
                 "memory (facts), procedure (step-by-step skills), concept (ideas "
@@ -1115,7 +1120,9 @@ class MasteryBuildTool(BaseTool):
                     type="array",
                     description=(
                         "Ordered modules: each {name, objective, knowledge_points: "
-                        "[{name, learning_objective, client_ref, prerequisite_refs, type, "
+                        "[{name, "
+                        + ("" if student_model_enabled() else "learning_objective, ")
+                        + "client_ref, prerequisite_refs, type, "
                         "kind, weight}]}. objective is one "
                         "sentence naming the ability this module delivers. type is "
                         "one of memory/procedure/concept/design."
@@ -1142,7 +1149,13 @@ class MasteryBuildTool(BaseTool):
                                             "enum": sorted(_ALLOWED_KP_TYPES),
                                         },
                                         **OutlineFields.tool_properties(),
-                                        "learning_objective": _LEARNING_OBJECTIVE_PROPERTY,
+                                        **(
+                                            {}
+                                            if student_model_enabled()
+                                            else {
+                                                "learning_objective": _LEARNING_OBJECTIVE_PROPERTY
+                                            }
+                                        ),
                                         "client_ref": {
                                             "type": "string",
                                             "description": (
@@ -1168,7 +1181,11 @@ class MasteryBuildTool(BaseTool):
                                     },
                                     "required": [
                                         "name",
-                                        "learning_objective",
+                                        *(
+                                            []
+                                            if student_model_enabled()
+                                            else ["learning_objective"]
+                                        ),
                                         "kind",
                                         "weight",
                                     ],
@@ -1660,6 +1677,10 @@ class MasteryReviseTool(BaseTool):
             },
             "required": ["name", "learning_objective", "kind", "weight"],
         }
+        if student_model_enabled():
+            revise_items["properties"].pop("learning_objective")
+            add_items["properties"].pop("learning_objective")
+            add_items["required"].remove("learning_objective")
         return ToolDefinition(
             name="mastery_revise",
             description=(
@@ -2640,7 +2661,11 @@ def _revise_points(
                 # A rewrite keeps the stored value of a field it omits (checked above to exist).
                 kind=rewrite_fields[kp.id].values["kind"] or kp.kind,
                 weight=rewrite_fields[kp.id].values["weight"] or kp.weight,
-                learning_objective=PointObjective.stored(raw) or kp.learning_objective,
+                learning_objective=(
+                    None
+                    if student_model_enabled()
+                    else PointObjective.stored(raw) or kp.learning_objective
+                ),
                 prerequisite_ids=relation_values(raw, "prerequisite_ids", kp.prerequisite_ids),
                 topic_source_ids=relation_values(raw, "topic_source_ids", kp.topic_source_ids),
             )
