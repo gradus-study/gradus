@@ -17,6 +17,7 @@ from library_search_service.app import app
 from library_search_service.config import Settings
 from library_search_service.contracts import ErrorEnvelope, StatusResponse
 from library_search_service.storage.index_manager import VectorIndexManager
+from library_search_service.storage.library import LibraryStore, content_fingerprint
 
 pytestmark = [pytest.mark.no_account, pytest.mark.asyncio]
 
@@ -28,6 +29,8 @@ async def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("LIBRARY_SEARCH_OMP_THREADS", "1")
     monkeypatch.setenv("LIBRARY_SEARCH_DATA_DIR", str(tmp_path))
     async with app.router.lifespan_context(app):
+        # Startup preloads indexes in the background; wait so "ready" does not race machine load.
+        await app.state.preload
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://service.test") as value:
             yield value
@@ -106,6 +109,284 @@ async def test_invalid_status_payload_is_rejected(client: httpx.AsyncClient) -> 
     )
     assert response.status_code == 400
     assert ErrorEnvelope.model_validate(response.json()).error.code == "unsupported_schema_version"
+
+
+async def test_search_and_rerank_require_bearer_and_validate_contract(
+    client: httpx.AsyncClient,
+) -> None:
+    for path, payload in (
+        ("/internal/lib/search", {"schema_version": "lib.search.v0"}),
+        ("/internal/lib/rerank", {"schema_version": "lib.rerank.v0"}),
+    ):
+        unauthorized = await client.post(path, json=payload)
+        assert unauthorized.status_code == 401
+        assert ErrorEnvelope.model_validate(unauthorized.json()).error.code == "unauthorized"
+        invalid = await client.post(
+            path, json=payload, headers={"Authorization": "Bearer synthetic-service-token"}
+        )
+        assert invalid.status_code == 400
+        assert (
+            ErrorEnvelope.model_validate(invalid.json()).error.code == "unsupported_schema_version"
+        )
+
+
+async def test_search_returns_visual_ids_for_matching_passage_blocks(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-book")
+    rows = [
+        ("chunk-with-figure", "figure block evidence", '["figure-block"]'),
+        ("chunk-without-figure", "plain passage evidence", '["text-block"]'),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for index, (chunk_id, text, block_ids) in enumerate(rows, 1):
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           page_label, section, locator_kind, content, search_view, block_ids,
+                           page_source, alignment_score, alignment_method, reference_text
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, NULL, NULL,
+                                 'page', ?, ?, ?, NULL, NULL, NULL, '')""",
+                    (index, index - 1, index, text, text, block_ids),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+            connection.execute(
+                """INSERT INTO visual_blocks(
+                       asset_id, document_key, source_digest, parser_signature, file_name,
+                       block_id, block_order, kind, image_sha256, mime_type, size
+                   ) VALUES
+                       ('asset-for-figure-later', 'book.pdf', 'source-v1', 'parser-v1',
+                        'book.pdf', 'figure-block', 3, 'image', 'digest-a', 'image/png', 1),
+                       ('asset-for-figure-first', 'book.pdf', 'source-v1', 'parser-v1',
+                        'book.pdf', 'figure-block', 1, 'image', 'digest-b', 'image/png', 1),
+                       ('asset-old-version', 'book.pdf', 'source-old', 'parser-v1',
+                        'book.pdf', 'figure-block', 0, 'image', 'digest-c', 'image/png', 1)"""
+            )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-book"],
+            "plan": {
+                "question": "evidence",
+                "keyword_queries": [{"query": "evidence", "lane": "synthetic"}],
+                "vector_mode": "disabled",
+            },
+            "limit": 10,
+        },
+    )
+    assert response.status_code == 200, response.text
+    hits = {row["passage"]["chunk_id"]: row for row in response.json()["results"]}
+    assert hits["chunk-with-figure"]["visual_asset_ids"] == [
+        "asset-for-figure-first",
+        "asset-for-figure-later",
+    ]
+    assert hits["chunk-without-figure"]["visual_asset_ids"] == []
+
+
+async def test_keyword_search_filters_rows_before_recall_limit(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-filtered-book")
+    rows = [
+        ("excluded-hit", "distinctive keyword evidence", 1),
+        ("eligible-hit", "distinctive keyword evidence", 2),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for chunk_id, text, index in rows:
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           locator_kind, content, search_view
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, 'page', ?, ?)""",
+                    (index, index - 1, index, text, text),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-filtered-book"],
+            "plan": {
+                "question": "distinctive keyword",
+                "keyword_queries": [
+                    {"query": "distinctive keyword", "lane": "synthetic", "recall_count": 1}
+                ],
+                "vector_mode": "disabled",
+                "keyword_candidate_cap": 1,
+                "candidate_cap": 1,
+            },
+            "exclude_chunk_ids": ["excluded-hit"],
+            "limit": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert [row["passage"]["chunk_id"] for row in response.json()["results"]] == ["eligible-hit"]
+
+
+async def test_backfill_fills_the_deficit_with_rows_that_pass_exclusions(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-backfill-book")
+    rows = [
+        ("excluded-hit", "distinctive keyword evidence", 1),
+        ("eligible-hit", "distinctive keyword evidence", 2),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for chunk_id, text, index in rows:
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           locator_kind, content, search_view
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, 'page', ?, ?)""",
+                    (index, index - 1, index, text, text),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-backfill-book"],
+            "plan": {
+                "question": "distinctive keyword",
+                "keyword_queries": [{"query": "absent", "lane": "synthetic", "recall_count": 1}],
+                "in_scope_document_keys": ["in-scope.pdf"],
+                "backfill": {
+                    "minimum_candidates": 1,
+                    "queries": [
+                        {"query": "distinctive keyword", "lane": "wide", "recall_count": 5}
+                    ],
+                },
+                "vector_mode": "disabled",
+                "keyword_candidate_cap": 1,
+                "candidate_cap": 1,
+            },
+            "exclude_chunk_ids": ["excluded-hit"],
+            "limit": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert [row["passage"]["chunk_id"] for row in response.json()["results"]] == ["eligible-hit"]
+
+
+async def test_reserved_passages_all_survive_the_keyword_cap(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-reserved-book")
+    rows = [
+        ("hit-a", "distinctive keyword evidence alpha", 1),
+        ("hit-b", "distinctive keyword evidence beta", 2),
+        ("reserved-1", "unrelated located passage one", 3),
+        ("reserved-2", "unrelated located passage two", 4),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for chunk_id, text, index in rows:
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           locator_kind, content, search_view
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, 'page', ?, ?)""",
+                    (index, index - 1, index, text, text),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+    finally:
+        store.close()
+
+    query = {"query": "distinctive keyword", "lane": "synthetic", "recall_count": 2}
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-reserved-book"],
+            "plan": {
+                "question": "distinctive keyword",
+                # Repeated queries rank both hits above the first reserved passage.
+                "keyword_queries": [query, query, query],
+                "reserved_chunk_ids": ["reserved-1", "reserved-2"],
+                "vector_mode": "disabled",
+                "keyword_candidate_cap": 3,
+                "candidate_cap": 3,
+            },
+            "limit": 3,
+        },
+    )
+    assert response.status_code == 200, response.text
+    found = [row["passage"]["chunk_id"] for row in response.json()["results"]]
+    assert len(found) == 3
+    assert {"reserved-1", "reserved-2"} <= set(found)
 
 
 @pytest.mark.parametrize(

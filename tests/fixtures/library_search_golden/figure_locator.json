@@ -81,6 +81,12 @@
  "plan": {
   "rerank_pool": 50,
   "own_group_cap": 20,
+  "query_order": [
+   "图 2-1 星砂回声表示什么",
+   "星砂 回声",
+   "star sand echo",
+   "sand resonance"
+  ],
   "dense_inputs": [
    [
     "图 2-1 星砂回声表示什么"

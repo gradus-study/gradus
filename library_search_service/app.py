@@ -15,12 +15,20 @@ from library_search_service.config import Settings
 from library_search_service.contracts import (
     SCHEMA_MODELS,
     ErrorEnvelope,
+    RerankRequest,
+    RerankResponse,
+    SearchRequest,
+    SearchResponse,
     StatusRequest,
     StatusResponse,
 )
+from library_search_service.model_client import ModelClient, ModelSettings
 from library_search_service.runner import BlockingWorkRunner
+from library_search_service.search import SearchExecutor
+from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.index_manager import VectorIndexManager
 from library_search_service.storage.library import LibraryRegistry
+from library_search_service.storage.recall import StorageUnavailable
 
 
 @asynccontextmanager
@@ -31,17 +39,35 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     faiss.omp_set_num_threads(settings.omp_threads)
     app.state.settings = settings
+    VOCABULARY_CACHE.max_indexes = settings.bm25_cache_indexes
+    VOCABULARY_CACHE.max_terms = settings.bm25_cache_terms
+    VOCABULARY_CACHE.max_bytes = settings.bm25_cache_bytes
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
     app.state.index_manager = VectorIndexManager(LibraryRegistry(settings.data_directory))
-    preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
+    app.state.search_executor = SearchExecutor(
+        app.state.index_manager, app.state.runner, ModelClient(ModelSettings.from_environment())
+    )
+    app.state.preload = asyncio.create_task(
+        app.state.runner.run_blocking(app.state.index_manager.load_all)
+    )
     try:
         yield
     finally:
-        await preload
+        await app.state.preload
         app.state.runner.close()
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(StorageUnavailable)
+async def storage_failure(_request: Request, _exc: StorageUnavailable) -> JSONResponse:
+    return error_response(503, "storage_unavailable", "Library storage is unavailable.")
+
+
+@app.exception_handler(FileNotFoundError)
+async def library_missing(_request: Request, _exc: FileNotFoundError) -> JSONResponse:
+    return error_response(404, "library_not_found", "The requested library does not exist.")
 
 
 @app.exception_handler(RequestValidationError)
@@ -84,6 +110,26 @@ async def require_bearer(
 async def healthz() -> dict[str, str]:
     """Report process liveness without requiring service credentials."""
     return {"status": "ok"}
+
+
+@app.post(
+    "/internal/lib/search",
+    response_model=SearchResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def search(payload: SearchRequest, request: Request) -> SearchResponse:
+    """Execute one validated search plan over the caller's authorized library labels."""
+    return await request.app.state.search_executor.search(payload)
+
+
+@app.post(
+    "/internal/lib/rerank",
+    response_model=RerankResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def rerank(payload: RerankRequest, request: Request) -> RerankResponse:
+    """Rerank supplied passages without reading library storage."""
+    return await request.app.state.search_executor.rerank(payload)
 
 
 @app.post(

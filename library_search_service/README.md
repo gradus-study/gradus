@@ -30,6 +30,14 @@
 
 旧导出没有每段指纹，导入时必须先核对清单中的全文快照指纹，再把当前每段指纹与原编码一起保存；快照不符就拒绝导入。此校验只用于一次性迁移，服务启动和检索不依赖整库指纹。重复导入校验编码与参数均相同后不写入，也不刷新时间戳。
 
+## 检索
+
+`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行全文检索；每次先取 AND 命中，再用 OR 命中补到该条 `recall_count`。资料权重在 BM25 截断前应用，范围和排除条件在召回后过滤。关键词列表和保留的定位段按 RRF 合并；可选学科补搜按各查询的 AND/OR 阶段归一分数后补足候选。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
+
+服务重现当前降级行为：向量阶段失败时返回关键词顺序和空匹配分，并跳过精排；单独精排失败也返回关键词顺序和空分。失败原因在 `degradations` 中说明。SQLite 与 FAISS 工作经有界线程池运行。
+
+检索模型的运维配置均从服务环境读取：`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_CONCURRENCY`、`LIBRARY_SEARCH_QUEUE_SIZE`、`LIBRARY_SEARCH_ATTEMPTS` 和 `LIBRARY_SEARCH_TIMEOUT`。前四项分别给出端点和模型标识；令牌值只在请求时从 `LIBRARY_SEARCH_API_KEY_ENV` 指定的环境变量读取，不写日志。未设置时默认变量名为 `LIBRARY_SEARCH_API_KEY`。重试次数、超时、并发和排队上限沿用原有默认值。BM25 运维配置是 `LIBRARY_SEARCH_BM25_B`、`LIBRARY_SEARCH_BM25_CACHE_INDEXES`、`LIBRARY_SEARCH_BM25_CACHE_TERMS` 和 `LIBRARY_SEARCH_BM25_CACHE_BYTES`；缓存预算的默认值沿用原实现。
+
 跨库移动在一个 rollback-journal 事务中提交。目标还没有向量，或目标与源的 SQ8 参数相同时，原样带走编码；目标没有向量时采用源参数。若目标已有向量且参数不同，移动仍提交，但丢弃移动资料的旧编码，并把启用向量的段标成待补算。单组 IVF1/SQ8 参数无法解释另一组参数；待补算让目标索引保留自己的量化参数，同时新移入的资料仍可被关键词检索，后续补算沿用新资料的正常路径。
 
 一次性导入命令和删除条件见 [`scripts/migrate/README.md`](../scripts/migrate/README.md)。
