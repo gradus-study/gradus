@@ -8,17 +8,4 @@
 
 ## 建向量索引
 
-```bash
-python scripts/build_kb_dense_index.py --kb <库> --kb-base-dir <data>/knowledge_bases
-```
-
-`--version` 选版本，默认最新的可用版本。`--embed-url`、`--embed-model`、`--key-env` 优先于环境变量，本机不要密钥的端点用 `--key-env ''`。
-
-- 只读已发布的关键词索引，不改它，也不解析原书。同一版本同时只能有一个在建。
-- 中断后重跑同一条命令会接着做；`--restart` 从头来，旧的进度改名保留。
-- 进度文件每个片段约占 4 KB，事先留够磁盘。旧索引和进度不会自动清理，确认没有进程在用再删。
-- 重新导入或增删片段后，索引和内容对不上，会退回关键词结果，要重建。
-
-此索引构建命令仍用于迁移期的索引写入；检索时后端不再加载或扫描它。索引在关键词索引的同一个目录，由 `bge_m3.numpy.manifest.json` 指向，它最后写入。被它指向的文件不能再改。向量每维压成 1 字节。
-
-有的索引是从旧的 FAISS 格式转来的，清单的 `source` 不是 `native`。索引格式迁移完成前，写入和转换工具仍会读取旧清单 `bge_m3.manifest.json` 及其编号文件。
+向量索引由 `library_search_service` 维护，通过 `POST /internal/lib/rebuild`（`lib.rebuild.v1`）按库标签触发重建。后端不再提供本地构建脚本；重建期间检索继续使用旧向量。

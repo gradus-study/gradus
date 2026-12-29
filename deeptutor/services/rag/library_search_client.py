@@ -35,8 +35,8 @@ _SCHEMAS = {
         "add_document",
         "remove_document",
         "read",
-        "rebuild",
         "status",
+        "rebuild",
         "error",
     )
 }
