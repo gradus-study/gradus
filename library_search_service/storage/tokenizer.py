@@ -29,7 +29,8 @@ def tokenize(text: str) -> list[str]:
 
     Masking Han characters before matching words keeps mixed text such as
     ``A矩阵B`` from becoming one token. Greek and other non-ASCII Unicode words
-    remain supported; only ASCII words receive plural normalization.
+    remain supported; only ASCII words receive plural normalization. Repeated
+    tokens are kept so full-text indexing preserves term frequency.
     """
     source = str(text or "")
     pieces: list[tuple[int, list[str]]] = []
@@ -52,15 +53,16 @@ def tokenize(text: str) -> list[str]:
     tokens: list[str] = []
     for _, values in sorted(pieces, key=lambda item: item[0]):
         tokens.extend(values)
-    return list(dict.fromkeys(tokens))
+    return tokens
 
 
 def fts_expression(tokens: list[str], *, any_term: bool = False) -> str:
     """Build a safe FTS5 expression from normalized, punctuation-free tokens."""
-    if not tokens:
+    unique = list(dict.fromkeys(tokens))
+    if not unique:
         return ""
     operator = " OR " if any_term else " AND "
-    return operator.join(f'"{token}"' for token in tokens)
+    return operator.join(f'"{token}"' for token in unique)
 
 
 __all__ = ["fts_expression", "tokenize"]
