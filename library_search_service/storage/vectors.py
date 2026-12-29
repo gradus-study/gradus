@@ -128,6 +128,75 @@ def persist_backfill(
         store.close()
 
 
+def persist_rebuild(
+    registry: LibraryRegistry,
+    label: str,
+    passages: list[PendingPassage],
+    embeddings: np.ndarray,
+    model_id: str,
+    expected_instance_id: str | None = None,
+) -> None:
+    """Retrain IVF1/SQ8 parameters from scratch and atomically replace all vector codes."""
+    store = registry.open(label, create=False)
+    try:
+        embeddings = np.ascontiguousarray(embeddings, dtype=np.float32)
+        with store.transaction() as transaction:
+            if expected_instance_id is not None and store.instance_id() != expected_instance_id:
+                return
+            if not passages:
+                transaction.execute("DELETE FROM library_vectors")
+                transaction.execute("DELETE FROM library_vector_parameters")
+                return
+            if (
+                embeddings.ndim != 2
+                or embeddings.shape[0] != len(passages)
+                or embeddings.shape[1] <= 0
+            ):
+                raise ValueError("Embedding dimensions do not match the library passages.")
+            centroid, minima, ranges = _train_ivf_sq8(embeddings)
+            store_vector_parameters(
+                transaction,
+                int(embeddings.shape[1]),
+                model_id,
+                centroid,
+                np.vstack((minima, ranges)),
+                clipped_ratio=None,
+            )
+            transaction.execute("DELETE FROM library_vectors")
+            index, _ = load_faiss_index(transaction, empty=True)
+            codes = index.sa_encode(embeddings)
+            committed_indices: list[int] = []
+            for idx, (row, code) in enumerate(zip(passages, codes)):
+                try:
+                    store.commit_passage_code(
+                        transaction,
+                        row.chunk_id,
+                        row.content_fingerprint,
+                        code.tobytes(),
+                        require_pending=False,
+                    )
+                    committed_indices.append(idx)
+                except OperationConflict:
+                    # A committed replacement or removal supersedes this snapshot.
+                    continue
+            if committed_indices:
+                committed_ratio = _compute_clipped_ratio(
+                    embeddings[committed_indices], centroid, minima, ranges
+                )
+                transaction.execute(
+                    """UPDATE library_vector_parameters
+                       SET clipped_ratio=?, updated_at=?
+                       WHERE singleton=1""",
+                    (committed_ratio, datetime.now(timezone.utc).isoformat()),
+                )
+            else:
+                transaction.execute("DELETE FROM library_vector_parameters")
+    except sqlite3.Error:
+        raise RuntimeError("Vector storage is unavailable.") from None
+    finally:
+        store.close()
+
+
 def store_vector_parameters(
     connection: sqlite3.Connection,
     dimensions: int,

@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Iterable, Iterator
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
 from library_search_service.storage.tokenizer import tokenize
 
@@ -22,6 +22,7 @@ STORAGE_TABLES = (
     "library_passages",
     "library_vectors",
     "library_vector_parameters",
+    "library_identity",
 )
 MIGRATION_ID_MAP = "library_id_map"
 MIGRATION_ID_NAMESPACE = UUID("a7d95ea5-8c12-5ae8-a4bc-8fe4b5b6a79c")
@@ -392,6 +393,20 @@ class LibraryStore:
                 (document_key, int(vector_enabled)),
             )
 
+    def instance_id(self) -> str:
+        """Return the persistent identity of this physical library database."""
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_identity'"
+            ).fetchone()
+            is None
+        ):
+            return ""
+        row = self.connection.execute(
+            "SELECT instance_id FROM library_identity WHERE singleton=1"
+        ).fetchone()
+        return "" if row is None else str(row[0])
+
     def list_pending_passages(self) -> list[PendingPassage]:
         """Return enabled passages queued for vector calculation in source order."""
         if (
@@ -408,6 +423,28 @@ class LibraryStore:
                JOIN library_documents AS d ON d.document_key=p.document_key
                WHERE p.vector_pending=1 AND d.vector_enabled=1
                ORDER BY p.internal_chunk_id"""
+        )
+        return [
+            PendingPassage(str(document), str(chunk), str(content), str(fingerprint))
+            for document, chunk, content, fingerprint in rows
+        ]
+
+    def list_vector_enabled_passages(self) -> list[PendingPassage]:
+        """Return all passages belonging to vector-enabled documents ordered by row_id."""
+        if (
+            self.connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_passages'"
+            ).fetchone()
+            is None
+        ):
+            return []
+        rows = self.connection.execute(
+            """SELECT p.document_key, p.chunk_id, c.content, p.content_fingerprint
+               FROM library_passages AS p
+               JOIN chunks AS c ON c.id=p.internal_chunk_id
+               JOIN library_documents AS d ON d.document_key=p.document_key
+               WHERE d.vector_enabled=1
+               ORDER BY p.row_id"""
         )
         return [
             PendingPassage(str(document), str(chunk), str(content), str(fingerprint))
@@ -481,6 +518,8 @@ class LibraryStore:
         chunk_id: str,
         expected_fingerprint: str,
         code: bytes,
+        *,
+        require_pending: bool = True,
     ) -> None:
         """Write one SQ8 code and clear vector_pending inside an active transaction."""
         row = connection.execute(
@@ -502,7 +541,7 @@ class LibraryStore:
             or str(stored_fingerprint) != expected_fingerprint
         ):
             raise OperationConflict("The passage changed during vector backfill.")
-        if not int(enabled) or not int(pending):
+        if not int(enabled) or (require_pending and not int(pending)):
             raise OperationConflict("The passage is not pending vector backfill.")
         if dimensions is None or len(code) != int(dimensions):
             raise ValueError("SQ8 code does not match the stored vector dimensions.")
@@ -615,7 +654,15 @@ def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
             clipped_ratio REAL,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS library_identity (
+            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+            instance_id TEXT NOT NULL
+        );
         """
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO library_identity(singleton, instance_id) VALUES (1, ?)",
+        (uuid4().hex,),
     )
     parameter_columns = {
         str(row[1]) for row in connection.execute("PRAGMA table_info(library_vector_parameters)")
@@ -910,7 +957,9 @@ def _recover_move_targets(root: Path) -> None:
                     tables = [
                         name
                         for _, name, kind, *_ in destination.execute("PRAGMA table_list")
-                        if kind in {"table", "virtual"} and not name.startswith("sqlite_")
+                        if kind in {"table", "virtual"}
+                        and not name.startswith("sqlite_")
+                        and name != "library_identity"
                     ]
                     empty = all(
                         destination.execute(
