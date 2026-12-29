@@ -1,8 +1,7 @@
 # Modified by the Gradus project, 2026.
 """Convert stored note blocks to Markdown and remove sub-page fields.
 
-Keep this one-time script until the production notes migration and rollback
-window are complete, then delete it and its tests.
+Delete when: production has migrated the notes and the rollback period is over (with its tests).
 
 Dry-run the migration with ``--data-root`` first. ``--apply`` writes backups
 beside every changed manifest before replacing it atomically.
