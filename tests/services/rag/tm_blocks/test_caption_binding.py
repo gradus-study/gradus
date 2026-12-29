@@ -13,6 +13,7 @@ import sqlite3
 from PIL import Image
 import pytest
 
+from deeptutor.services.rag.library_search_readers import ServiceVisualBlockReader
 from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidateBuilder
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.source_visuals import figure_references
@@ -33,21 +34,32 @@ from deeptutor.services.rag.tm_blocks.visuals import (
     TmVisualAssetCandidateFactory,
     TmVisualBlockAssembler,
 )
+from tests.services.rag._rag_index_support import seed_visuals
 
 TARGET = (100.0, 100.0, 400.0, 300.0)
 BELOW = (100.0, 320.0, 400.0, 350.0)
 
 
-def _blk(block_id, kind, bbox, *, text="", caption=(), image=False, heading_level=None, source_kind=None):
+def _blk(
+    block_id, kind, bbox, *, text="", caption=(), image=False, heading_level=None, source_kind=None
+):
     return TmBlock(
-        block_id=block_id, kind=kind, bbox=bbox, text=text, caption=list(caption),
-        image_path=f"{block_id}.png" if image else None, heading_level=heading_level,
-        source_kind=source_kind, origin="ovisocr",
+        block_id=block_id,
+        kind=kind,
+        bbox=bbox,
+        text=text,
+        caption=list(caption),
+        image_path=f"{block_id}.png" if image else None,
+        heading_level=heading_level,
+        source_kind=source_kind,
+        origin="ovisocr",
     )
 
 
 def _page(index, *blocks):
-    return TmPage(page_index=index, page_label=str(index + 1), blocks=list(blocks), visual_status="present")
+    return TmPage(
+        page_index=index, page_label=str(index + 1), blocks=list(blocks), visual_status="present"
+    )
 
 
 def _heading(text, level=1):
@@ -97,23 +109,49 @@ def test_nearest_page_group_tie_prefers_cluster_on_or_after_citing_page():
 # ---------------------------------------------------------------- main-text boundaries
 
 
-@pytest.mark.parametrize("heading", ["绪论", "引言", "导论", "Introduction", "第一部分 基础", "Part I Basics", "Chapter One", "CHAPTER 1", "1. Overview"])
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "绪论",
+        "引言",
+        "导论",
+        "Introduction",
+        "第一部分 基础",
+        "Part I Basics",
+        "Chapter One",
+        "CHAPTER 1",
+        "1. Overview",
+    ],
+)
 def test_main_text_headings_are_boundaries(heading):
     pages = [_page(0, _heading("目录")), _page(1, _heading(heading))]
     assert front_matter_boundary(pages).page_index == 1
 
 
 def test_introduction_chapter_before_chapter_one_is_main_text():
-    pages = [_page(0), _page(1, _heading("Preface")), _page(2, _heading("Introduction")), _page(5, _heading("Chapter 1 Basics"))]
+    pages = [
+        _page(0),
+        _page(1, _heading("Preface")),
+        _page(2, _heading("Introduction")),
+        _page(5, _heading("Chapter 1 Basics")),
+    ]
     assert front_matter_boundary(pages).page_index == 2
 
 
 def test_xulun_before_chapter_one_is_main_text():
-    pages = [_page(0), _page(1, _heading("前言")), _page(2, _heading("绪论")), _page(4, _heading("第一章 基础"))]
+    pages = [
+        _page(0),
+        _page(1, _heading("前言")),
+        _page(2, _heading("绪论")),
+        _page(4, _heading("第一章 基础")),
+    ]
     assert front_matter_boundary(pages).page_index == 2
 
 
-@pytest.mark.parametrize("heading", ["前言", "序", "Preface", "Foreword", "目录", "Contents", "Chapter 10 Later", "1.1 Overview"])
+@pytest.mark.parametrize(
+    "heading",
+    ["前言", "序", "Preface", "Foreword", "目录", "Contents", "Chapter 10 Later", "1.1 Overview"],
+)
 def test_front_matter_headings_are_not_boundaries(heading):
     decision = front_matter_boundary([_page(0), _page(1, _heading(heading))])
     assert decision.page_index is None and decision.reason
@@ -150,7 +188,9 @@ def _png(path: Path) -> None:
 def _document(pages):
     return TmBlocksDocument(
         adapter=AdapterIdentity(name="ovisocr", version="3"),
-        source=SourceIdentity(source_hash="d" * 64, parser_signature="sig", engine="ovisocr", file_name="book.pdf"),
+        source=SourceIdentity(
+            source_hash="d" * 64, parser_signature="sig", engine="ovisocr", file_name="book.pdf"
+        ),
         locator_kind="page",
         page_count=len(pages),
         pages=pages,
@@ -202,7 +242,9 @@ def test_weak_candidate_is_no_caption_not_bound_and_no_label(tmp_path):
         _page(
             1,
             _blk("plain", "image", TARGET, image=True),
-            _blk("capped", "image", (100.0, 400.0, 400.0, 600.0), image=True, caption=["note only"]),
+            _blk(
+                "capped", "image", (100.0, 400.0, 400.0, 600.0), image=True, caption=["note only"]
+            ),
             _blk("bound", "image", (100.0, 700.0, 400.0, 900.0), image=True),
             _blk("cap", "text", (100.0, 920.0, 400.0, 950.0), text="Figure 1-1 Synth"),
         )
@@ -219,7 +261,7 @@ def _record(tmp_path, visual):
     return TmVisualAssetCandidateFactory().candidate(visual, kb_dir=tmp_path / "kb").record
 
 
-def test_visual_extras_round_trip_and_front_matter_is_excluded(tmp_path):
+def test_visual_extras_round_trip_and_front_matter_is_excluded(tmp_path, library_search):
     pages = [
         _page(0, _blk("cover", "image", TARGET, image=True)),
         _page(1, _heading("Chapter 1 Basics")),
@@ -230,44 +272,21 @@ def test_visual_extras_round_trip_and_front_matter_is_excluded(tmp_path):
         ),
     ]
     visuals = _assemble(tmp_path, pages)
-    records = [_record(tmp_path, v) for v in visuals]
-    db = tmp_path / "t.sqlite3"
-    connection = storage.LocatorSchema.create(db)
-    with connection:
-        storage.VisualIndexStore.replace_document(connection, document_key="book.pdf", records=records)
-    connection.close()
-    with storage.VisualBlockReader(db) as reader:
-        rows = reader.page_window("book.pdf", "d" * 64, [0, 1, 2])
-        assert [r["block_id"] for r in rows] == ["img"]  # cover (front matter) excluded
-        assert rows[0]["bound_caption"] == "Figure 2-1 Synth"
-        assert rows[0]["caption_source"] == "bbox_bind"
-        assert rows[0]["weak_candidate"] is False
-        assert [r["block_id"] for r in reader.labels("book.pdf", "d" * 64, [("figure", "2-1")])] == ["img"]
-        assert reader.block_ids("book.pdf", "d" * 64, ["cover"]) == []
+    directory = tmp_path / "kb"
+    ids = seed_visuals(directory, library_search.fresh_label(), visuals)
+    document_id = ids["book.pdf"]
+    reader = ServiceVisualBlockReader(directory)
+    rows = reader.page_window(document_id, "d" * 64, [0, 1, 2])
+    assert [r["block_id"] for r in rows] == ["img"]
+    assert rows[0]["bound_caption"] == "Figure 2-1 Synth"
+    assert rows[0]["caption_source"] == "bbox_bind"
+    assert rows[0]["weak_candidate"] is False
+    assert [r["block_id"] for r in reader.labels(document_id, "d" * 64, [("figure", "2-1")])] == [
+        "img"
+    ]
+    assert reader.block_ids(document_id, "d" * 64, ["cover"]) == []
     candidate_caption = FigureCandidateBuilder._display_caption(rows[0])
     assert candidate_caption == "Figure 2-1 Synth"
-
-
-def test_index_without_visual_extras_still_reads(tmp_path):
-    db = tmp_path / "old.sqlite3"
-    connection = storage.LocatorSchema.create(db)
-    connection.execute("DROP TABLE visual_extras")  # an older index without visual_extras
-    connection.execute(
-        "INSERT INTO visual_blocks(asset_id, document_key, source_digest, parser_signature, file_name,"
-        " block_id, block_order, kind, page_index, page, image_sha256, mime_type, size)"
-        " VALUES ('a','k','s','p','f','b',0,'image',0,1,'h','image/png',10)"
-    )
-    connection.commit()
-    connection.close()
-    with storage.VisualBlockReader(db) as reader:
-        (row,) = reader.page_window("k", "s", [0])
-    assert row["bound_caption"] == "" and row["weak_candidate"] is False
-    # replace_document on an old index recreates the additive table
-    connection = sqlite3.connect(db)
-    storage.VisualIndexStore.delete_document(connection, "k")
-    storage.VisualExtrasSchema.ensure(connection)
-    assert storage.VisualExtrasSchema.exists(connection)
-    connection.close()
 
 
 # ---------------------------------------------------------------- front matter with contents pages
@@ -312,19 +331,31 @@ def test_contents_run_stops_at_a_gap_larger_than_three_pages():
 
 def test_long_figure_title_binds_up_to_1500():
     text = "Figure 3-1 " + "a" * 589
-    page = [_blk("img", "image", TARGET, image=True), _blk("cap", "text", BELOW, text=text, source_kind="figure_title")]
+    page = [
+        _blk("img", "image", TARGET, image=True),
+        _blk("cap", "text", BELOW, text=text, source_kind="figure_title"),
+    ]
     assert len(bind_page(page)) == 1
 
 
 @pytest.mark.parametrize("verb", ["summarizes", "lists", "provides", "represents", "describes"])
 def test_english_body_verbs_do_not_bind(verb):
-    page = [_blk("img", "image", TARGET, image=True), _blk("cap", "text", BELOW, text=f"Figure 16.4 {verb} the data")]
+    page = [
+        _blk("img", "image", TARGET, image=True),
+        _blk("cap", "text", BELOW, text=f"Figure 16.4 {verb} the data"),
+    ]
     assert bind_page(page) == []
 
 
 def test_label_deep_in_own_caption_does_not_label_the_target():
     page = [
-        _blk("img", "image", TARGET, image=True, caption=["(a) min-max-heap of Figure 9.1 after inserting 5"]),
+        _blk(
+            "img",
+            "image",
+            TARGET,
+            image=True,
+            caption=["(a) min-max-heap of Figure 9.1 after inserting 5"],
+        ),
         _blk("cap", "text", BELOW, text="Figure 9.2 Synth"),
     ]
     (binding,) = bind_page(page)
@@ -334,8 +365,13 @@ def test_label_deep_in_own_caption_does_not_label_the_target():
 def test_candidate_scope():
     img = _blk("img", "image", TARGET, image=True)
     # formula_number, long paragraph_title and non-title footnotes are not candidates
-    assert bind_page([img, _blk("c", "text", BELOW, text="Figure 1 x", source_kind="formula_number")]) == []
-    long_title = _blk("c", "heading", BELOW, text="Figure 1 " + "a" * 160, source_kind="paragraph_title")
+    assert (
+        bind_page([img, _blk("c", "text", BELOW, text="Figure 1 x", source_kind="formula_number")])
+        == []
+    )
+    long_title = _blk(
+        "c", "heading", BELOW, text="Figure 1 " + "a" * 160, source_kind="paragraph_title"
+    )
     assert bind_page([img, long_title]) == []
     assert bind_page([img, _blk("c", "page_footnote", BELOW, text="Figure 1 x")]) == []
     ok = _blk("c", "heading", BELOW, text="Figure 1 " + "a" * 100, source_kind="paragraph_title")
@@ -346,7 +382,9 @@ def test_unavailable_visual_is_not_a_target_and_does_not_block_guard_b():
     far = _blk("far", "image", TARGET, image=True)
     ghost = _blk("ghost", "image", (100.0, 320.0, 400.0, 380.0), image=True)
     cap = _blk("cap", "text", (100.0, 400.0, 400.0, 430.0), text="Figure 1 Synth")
-    assert [b.target_block_id for b in bind_page([far, ghost, cap], unavailable={"ghost"})] == ["far"]
+    assert [b.target_block_id for b in bind_page([far, ghost, cap], unavailable={"ghost"})] == [
+        "far"
+    ]
 
 
 def test_stacked_panels_skip_the_caption_width_check():
@@ -361,8 +399,12 @@ def test_stacked_panels_skip_the_caption_width_check():
 
 def test_guard_b_needs_the_other_visual_completely_between():
     far = _blk("far", "image", TARGET, image=True)
-    straddle = _blk("mid", "image", (100.0, 296.0, 400.0, 336.0), image=True)  # starts 4 pt above far.y1: within 5
-    outside = _blk("mid", "image", (100.0, 290.0, 400.0, 336.0), image=True)  # 10 pt above: not "between"
+    straddle = _blk(
+        "mid", "image", (100.0, 296.0, 400.0, 336.0), image=True
+    )  # starts 4 pt above far.y1: within 5
+    outside = _blk(
+        "mid", "image", (100.0, 290.0, 400.0, 336.0), image=True
+    )  # 10 pt above: not "between"
     cap = _blk("cap", "text", (100.0, 350.0, 400.0, 380.0), text="Figure 1 Synth")
     assert {b.target_block_id for b in bind_page([far, straddle, cap])} == {"mid"}
     from deeptutor.services.rag.tm_blocks.caption_binding import _guarded
@@ -385,14 +427,22 @@ def test_duplicate_label_on_one_page_keeps_the_nearer_caption():
 
 @pytest.mark.parametrize(
     "text, expected",
-    [("Figure 3A. 12 patients were", ["figure:3a"]), ("Table 2a. 1990 data", ["table:2a"]), ("Figure 11D.1", ["figure:11d-1"])],
+    [
+        ("Figure 3A. 12 patients were", ["figure:3a"]),
+        ("Table 2a. 1990 data", ["table:2a"]),
+        ("Figure 11D.1", ["figure:11d-1"]),
+    ],
 )
 def test_no_whitespace_between_panel_letter_and_number(text, expected):
     assert figure_references(text) == expected
 
 
 def test_numbered_one_heading_at_level_two_is_not_a_boundary_after_contents():
-    pages = [_page(0, _h("a", "目录", 1)), _page(1, _h("b", "1. 运动对心血管系统的影响", 2)), _page(5, _h("c", "第一章 绪论", 1))]
+    pages = [
+        _page(0, _h("a", "目录", 1)),
+        _page(1, _h("b", "1. 运动对心血管系统的影响", 2)),
+        _page(5, _h("c", "第一章 绪论", 1)),
+    ]
     assert front_matter_boundary(pages).page_index == 5
 
 
@@ -409,28 +459,19 @@ def test_labelled_visual_before_the_boundary_is_not_front_matter(tmp_path):
     assert flags == {"lab": False, "bare": True}
 
 
-def test_locator_and_reader_agree_on_front_matter(tmp_path):
-    from deeptutor.services.rag.pipelines.library_search.figure_locator import figure_locator_rows
-
+def test_locator_and_reader_agree_on_front_matter(tmp_path, library_search):
     pages = [
         _page(0, _blk("lab", "image", TARGET, image=True, caption=["图1-1 合成"])),
         _page(1, _h("h", "第一章 基础", 1)),
     ]
-    records = [_record(tmp_path, v) for v in _assemble(tmp_path, pages)]
-    db = tmp_path / "t.sqlite3"
-    connection = storage.LocatorSchema.create(db)
-    with connection:
-        storage.VisualIndexStore.replace_document(connection, document_key="book.pdf", records=records)
-        connection.execute("UPDATE visual_extras SET front_matter = 1")  # force-flag
-    connection.close()
-    with storage.VisualBlockReader(db) as reader:
-        assert reader.labels("book.pdf", "d" * 64, [("figure", "1-1")]) == []
-    connection = sqlite3.connect(db)
-    connection.execute("UPDATE visual_extras SET front_matter = 0")
-    connection.commit()
-    with storage.VisualBlockReader(db) as reader:  # labelled and unflagged: found
-        assert len(reader.labels("book.pdf", "d" * 64, [("figure", "1-1")])) == 1
-    connection.close()
+    visuals = _assemble(tmp_path, pages)
+    directory = tmp_path / "kb"
+    label = library_search.fresh_label()
+    ids = seed_visuals(directory, label, visuals, front_matter=True)
+    reader = ServiceVisualBlockReader(directory)
+    assert reader.labels(ids["book.pdf"], "d" * 64, [("figure", "1-1")]) == []
+    seed_visuals(directory, label, visuals, front_matter=False)
+    assert len(reader.labels(ids["book.pdf"], "d" * 64, [("figure", "1-1")])) == 1
 
 
 def _row(asset, page, label="图 3-2"):
@@ -457,7 +498,11 @@ def _assemble_with(tmp_path, pages, decision):
     document = _document(pages)
     return list(
         TmVisualBlockAssembler(images).build(
-            document, document.pages[0], source_path=source, document_key="book.pdf", front_matter=decision
+            document,
+            document.pages[0],
+            source_path=source,
+            document_key="book.pdf",
+            front_matter=decision,
         )
     )
 

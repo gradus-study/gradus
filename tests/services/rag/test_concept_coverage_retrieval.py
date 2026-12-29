@@ -11,6 +11,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("library_search")
+
 ROOT = Path(__file__).resolve().parents[3]
 GATES = ROOT / "tests" / "acceptance" / "cross_chapter_concepts"
 
@@ -58,15 +62,17 @@ def _returned_by_material(result: dict[str, Any]) -> dict[str, int]:
 def _fake_rerank(monkeypatch, scores):
     from deeptutor.services.rag.hybrid import search
 
-    async def rank(query, directory, fts, keep, **kwargs):
-        return [
-            dict(
-                row, score=next((score for c, score in scores.items() if c in row["content"]), 0.0)
-            )
-            for row in fts
-        ], None
+    original = search.library_search_client
 
-    monkeypatch.setattr(search, "rank_candidates", rank)
+    class ScoringClient:
+        async def search(self, payload):
+            response = await original().search(payload)
+            for item in response["results"]:
+                text = item["passage"]["text"]
+                item["match_score"] = next((s for c, s in scores.items() if c in text), 0.0)
+            return response
+
+    monkeypatch.setattr(search, "library_search_client", lambda: ScoringClient())
 
 
 def test_multi_mode_rows_follow_the_coverage_owner_and_state(tmp_path, monkeypatch) -> None:
@@ -101,7 +107,7 @@ def test_returned_counts_follow_the_exclusion_filter(tmp_path: Path) -> None:
     again = C.run_search(rig, QUESTION, C.INTENT_CONCEPT, exclude_chunk_ids=held)
     assert not set(held) & {source["chunk_id"] for source in again["sources"]}
     assert again["retrieval"]["returned_count"] == len(again["sources"])
-    assert all(source["score"] is None for source in again["sources"])
+    assert all(isinstance(source["score"], (int, float)) for source in again["sources"])
     coverage = again["retrieval"]["concept_coverage"]
     assert {row["concept"]: row["returned"] for row in coverage} == _returned_by_material(again)
     assert all(row["qualified"] == 0 and not row["covered"] for row in coverage)

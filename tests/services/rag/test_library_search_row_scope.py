@@ -8,11 +8,15 @@ import importlib.util
 from pathlib import Path
 import sys
 
+import pytest
+
 from deeptutor.services.rag.pipelines.library_search.row_scope import PageBounds, RowScope
 from tests.services.rag.test_fulltext_index_recall import _Judge, _pipeline
 
 ROOT = Path(__file__).resolve().parents[3]
 GATES = ROOT / "tests" / "acceptance" / "cross_chapter_concepts"
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 def _load(name: str, path: Path):

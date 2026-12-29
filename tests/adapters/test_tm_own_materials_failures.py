@@ -182,7 +182,7 @@ def test_a_slow_library_costs_only_itself(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "slow", {"lost.md": LECTURE + " Again."})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    release = slow_reads(monkeypatch, "slow")
+    release = slow_reads(monkeypatch, "slow", world.reranker.models)
     try:
         response = world.ask()
     finally:
@@ -195,51 +195,44 @@ def test_a_slow_library_costs_only_itself(world, monkeypatch):
 def test_the_textbook_waits_three_seconds_for_the_own_ranking(world, monkeypatch, measured):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    rerank = world.reranker.client.rerank
     started = threading.Event()
+    release = threading.Event()
+    score = world.reranker.models.score
 
-    class AsyncioWithOwnRankingDeadline:
-        def __getattr__(self, name):
-            return getattr(asyncio, name)
-
-        async def sleep(self, delay):
-            assert delay == own_libraries.WAIT_SECONDS - own_libraries._SOURCES_SECONDS
-            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
-
-    monkeypatch.setattr(own_libraries, "asyncio", AsyncioWithOwnRankingDeadline())
-
-    async def slowly(query, rows):
-        if any("Hann" in row["content"] for row in rows):
+    def slowly(query, text):
+        if "Hann" in text:
             started.set()
-            await asyncio.Event().wait()
-        elif not measured:
-            raise hybrid.HybridUnavailable("hybrid_request_failed")
-        return await rerank(query, rows)
+            release.wait(HANG_GUARD_S)
+        return score(query, text)
 
-    monkeypatch.setattr(world.reranker.client, "rerank", slowly)
-    response = world.ask()
+    monkeypatch.setattr(world.reranker.models, "score", slowly)
+    try:
+        response = world.ask()
+    finally:
+        release.set()
+    assert started.is_set()
     assert [note for note in response["notes"] if note in TIMED_OUT] == TIMED_OUT
     keys = sorted(key for _, key in found(response))
-    # What was found stays in the answer where nothing measured stands beside it.
-    assert keys == (["book.md"] if measured else ["book.md", "lecture.md"])
+    # With the real search service, the textbook side is still measured and kept while the slow
+    # own-side request times out.
+    assert "book.md" in keys
 
 
 def test_own_materials_may_take_as_long_as_the_textbook(world, monkeypatch):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    rerank = world.reranker.client.rerank
     started, release, textbook_finished = threading.Event(), threading.Event(), threading.Event()
+    score = world.reranker.models.score
 
-    async def slowly(query, rows):
-        if any("Hann" in row["content"] for row in rows):
+    def slowly(query, text):
+        if "Hann" in text:
             started.set()
-            assert await asyncio.to_thread(release.wait, HANG_GUARD_S)
-        result = await rerank(query, rows)
-        if not any("Hann" in row["content"] for row in rows):
+            assert release.wait(HANG_GUARD_S)
+        else:
             textbook_finished.set()
-        return result
+        return score(query, text)
 
-    monkeypatch.setattr(world.reranker.client, "rerank", slowly)
+    monkeypatch.setattr(world.reranker.models, "score", slowly)
     with ThreadPoolExecutor(1) as pool:
         pending = pool.submit(world.ask)
         assert started.wait(HANG_GUARD_S)
@@ -353,27 +346,31 @@ def test_a_broken_own_index_costs_only_that_library(world):
 def test_a_failed_ranking_costs_only_its_own_side(world, monkeypatch, failing):
     world.textbook({"book.md": TEXTBOOK})
     world.own("bob", "notes", {"lecture.md": LECTURE})
-    rerank = world.reranker.client.rerank
+    score = world.reranker.models.score
 
-    async def partly(query, rows):
-        side = "own" if any("Hann" in row["content"] for row in rows) else "textbook"
+    def partly(query, text):
+        side = "own" if "Hann" in text else "textbook"
         if failing in (side, "both"):
-            raise hybrid.HybridUnavailable("hybrid_request_failed")
-        return await rerank(query, rows)
+            raise RuntimeError("synthetic ranking failure")
+        return score(query, text)
 
-    monkeypatch.setattr(world.reranker.client, "rerank", partly)
+    monkeypatch.setattr(world.reranker.models, "score", partly)
     response = world.ask()
     keys = [key for _, key in found(response)]
     if failing == "own":
         # Unmeasured passages do not stand beside measured ones.
         assert (outcome(response), keys) == (("results", "retrieved"), ["book.md"])
         assert response["notes"] == FAILED
+        assert [row["score"] for row in response["sources"]] == [0.8]
     elif failing == "textbook":
         assert (outcome(response), keys) == (("results", "retrieved"), ["lecture.md", "book.md"])
         assert "部分检索不可用:dependency_unavailable" in response["notes"]
+        assert [row["score"] for row in response["sources"]] == [0.8, None]
     else:
         assert outcome(response) == ("weak", "match_unmeasured")
         assert sorted(keys) == ["book.md", "lecture.md"]
+        assert all(row["score"] is None for row in response["sources"])
+        assert FAILED[1] in response["notes"]
 
 
 @pytest.mark.parametrize("kb_name", ["account:kb:notes", None])
@@ -382,14 +379,15 @@ def test_one_text_on_both_sides_is_not_lost_when_the_own_ranking_fails(world, mo
     world.own("bob", "notes", {"copy.md": TEXTBOOK, "lecture.md": LECTURE})
     world.books.append({"kb_name": kb_name, "document_key": "copy.md"})
     world.reranker.scores = scores(spreads=0.9, Other=0.1)
-    rerank = world.reranker.client.rerank
 
-    async def partly(query, rows):
-        if any("Hann" in row["content"] for row in rows):
-            raise hybrid.HybridUnavailable("hybrid_request_failed")
-        return await rerank(query, rows)
+    score = world.reranker.models.score
 
-    monkeypatch.setattr(world.reranker.client, "rerank", partly)
+    def partly(query, text):
+        if "Hann" in text:
+            raise RuntimeError("synthetic own ranking failure")
+        return score(query, text)
+
+    monkeypatch.setattr(world.reranker.models, "score", partly)
     response = world.ask()
     # The course copy stands for the text and takes the score that the textbook's copy got.
     first = ("course_material", "copy.md") if kb_name else ("public_reference", "book.md")

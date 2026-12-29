@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import sys
 from typing import Any
 
 import pytest
@@ -21,12 +22,15 @@ from deeptutor.services.rag.pipelines.library_search.figures import (
     FigureCandidateSet,
     bbox_longest_side,
 )
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.judge import FigureJudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import JudgeLedger
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from tests.services.rag._rag_index_support import FigureLibrary, scoped_chunks
 
 KB = "kb"
+DOC_A = "doc-a"
+DOC_B = "doc-b"
+FIGURES: FigureLibrary | None = None
 ANCHOR_TEXT = "As shown in Figure 3-1 the mass moves."
 
 
@@ -66,86 +70,37 @@ def _visual(
     bound: str = "",
     sha: str | None = None,
 ) -> None:
-    connection.execute(
-        """
-        INSERT INTO visual_blocks(
-            asset_id, document_key, source_digest, parser_signature, file_name,
-            block_id, block_order, kind, page_index, page, caption, page_context,
-            bbox_json, figure_label_display, image_sha256, mime_type, size
-        ) VALUES (?, ?, ?, 'sig', ?, ?, 1, 'image', ?, ?, ?, '', ?, ?, ?, 'image/png', 1)
-        """,
-        (
-            asset_id,
-            doc,
-            f"sd-{doc}",
-            f"{doc}.pdf",
-            f"blk-{asset_id}",
-            page_index,
-            page_index + 1,
-            f"{label} caption" if label else "",
-            json.dumps(bbox) if bbox is not None else None,
-            f"图 {label}" if label else None,
-            sha or f"sha-{asset_id}",
-        ),
-    )
-    if label:
-        connection.execute(
-            """
-            INSERT INTO visual_labels(
-                document_key, source_digest, asset_id, block_id, kind,
-                label_key, label_display, occurrence
-            ) VALUES (?, ?, ?, ?, 'figure', ?, ?, 1)
-            """,
-            (doc, f"sd-{doc}", asset_id, f"blk-{asset_id}", label, f"图 {label}"),
-        )
-    connection.execute(
-        "INSERT INTO visual_extras(asset_id, document_key, bound_caption, weak_candidate) "
-        "VALUES (?, ?, ?, ?)",
-        (asset_id, doc, bound, 1 if weak else 0),
+    connection.add_visual(
+        asset_id, doc, page_index, bbox, label=label, weak=weak, bound=bound, sha=sha
     )
 
 
 @pytest.fixture()
-def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, library_search) -> Path:
     base = tmp_path / "knowledge_bases"
-    storage_dir = base / KB / "fulltext_index_v1"
-    storage_dir.mkdir(parents=True)
-    connection = storage.LocatorSchema.create(storage.database_path(storage_dir))
-    for chunk in CHUNKS.values():
-        connection.execute(
-            """
-            INSERT INTO chunks(
-                document_key, source_digest, file_name, page_index, page, page_label,
-                section, locator_kind, content, block_ids, reference_text
-            ) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'page', ?, '[]', '')
-            """,
-            (
-                chunk["document_key"],
-                chunk["source_digest"],
-                chunk["file_name"],
-                chunk["page_index"],
-                chunk["page"],
-                chunk["content"],
-            ),
-        )
-    _visual(connection, "fa1", "doc-a", 3, [0, 0, 200, 150], label="3-1", bound="Bound 3-1")
-    _visual(connection, "icon", "doc-a", 3, [0, 0, 10, 12])
-    _visual(connection, "weak-small", "doc-a", 4, [0, 0, 30, 30], weak=True)
-    _visual(connection, "fa2", "doc-a", 4, [0, 0, 120, 90], label="3-2")
-    _visual(connection, "fb1", "doc-b", 5, [0, 0, 300, 200], label="7-1")
-    connection.commit()
-    connection.close()
-    monkeypatch.setattr(
-        pipeline_module,
-        "latest_ready_provider_version",
-        lambda _kb_dir, _provider: {"storage_path": str(storage_dir)},
-    )
+    label = library_search.fresh_label()
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "CHUNKS", scoped_chunks(CHUNKS, label))
+    monkeypatch.setattr(module, "DOC_A", f"{label}-doc-a")
+    monkeypatch.setattr(module, "DOC_B", f"{label}-doc-b")
+    connection = FigureLibrary(base / KB, label, CHUNKS)
+    monkeypatch.setattr(module, "FIGURES", connection, raising=False)
+    _visual(connection, "fa1", DOC_A, 3, [0, 0, 200, 150], label="3-1", bound="Bound 3-1")
+    _visual(connection, "icon", DOC_A, 3, [0, 0, 10, 12])
+    _visual(connection, "weak-small", DOC_A, 4, [0, 0, 30, 30], weak=True)
+    _visual(connection, "fa2", DOC_A, 4, [0, 0, 120, 90], label="3-2")
+    _visual(connection, "fb1", DOC_B, 5, [0, 0, 300, 200], label="7-1")
+    connection.publish()
     return base
 
 
 class FakeJudge:
     def __init__(
-        self, probs: dict[str, float] | None, *, fail_from_call: int | None = None, reason: str = "unavailable"
+        self,
+        probs: dict[str, float] | None,
+        *,
+        fail_from_call: int | None = None,
+        reason: str = "unavailable",
     ) -> None:
         self.probs = probs
         self.calls: list[list[str]] = []
@@ -172,7 +127,9 @@ class FakeJudge:
         )
 
 
-def _pipeline(base: Path, judge: FakeJudge, classifier=None, **config: Any) -> LibrarySearchPipeline:
+def _pipeline(
+    base: Path, judge: FakeJudge, classifier=None, **config: Any
+) -> LibrarySearchPipeline:
     return LibrarySearchPipeline(
         str(base),
         config=LibrarySearchConfig(figure_selection_mode="text", **config),
@@ -204,18 +161,18 @@ def test_bbox_longest_side_parses_json_and_rejects_unknown() -> None:
 
 def test_chunk_ref_reader_resolves_public_ids_and_flags_unknown(kb: Path) -> None:
     rows = ChunkRefReader.read(kb / KB / "fulltext_index_v1", [_public_id("other"), "f" * 32])
-    assert rows[0]["document_key"] == "doc-b"
+    assert rows[0]["document_key"] == DOC_B
     assert rows[0]["text"] == CHUNKS["other"]["content"]
     assert rows[1] is None
 
 
 def test_a_held_figure_and_copies_of_its_image_are_not_candidates(kb: Path) -> None:
     """A search does not offer or judge a figure that the caller already has."""
-    storage_dir = kb / KB / "fulltext_index_v1"
-    connection = storage.connect_database(storage.database_path(storage_dir))
-    _visual(connection, "fa1-copy", "doc-a", 4, [0, 0, 200, 150], label="3-9", sha="sha-fa1")
-    connection.commit()
-    connection.close()
+    storage_dir = kb / KB
+    connection = FIGURES
+    assert connection is not None
+    _visual(connection, "fa1-copy", DOC_A, 4, [0, 0, 200, 150], label="3-9", sha="sha-fa1")
+    connection.publish()
     sources = ChunkRefReader.read(storage_dir, [_public_id("anchor")])
 
     def candidates(*held: str) -> set[str]:
@@ -308,8 +265,8 @@ def test_step_classifies_question_when_no_route_is_given(kb: Path) -> None:
     (kb / KB / "doc_meta.json").write_text(
         json.dumps(
             {
-                "doc-a": {"discipline": "medicine"},
-                "doc-b": {"discipline": "electronics"},
+                DOC_A: {"discipline": "medicine"},
+                DOC_B: {"discipline": "electronics"},
             }
         ),
         encoding="utf-8",
@@ -327,7 +284,7 @@ def test_step_classifies_question_when_no_route_is_given(kb: Path) -> None:
 def test_undecided_request_calls_the_classifier_exactly_once(kb: Path) -> None:
     """When verdict is missing or source=none, the classifier runs once before the judge."""
     (kb / KB / "doc_meta.json").write_text(
-        json.dumps({"doc-a": {"discipline": "math"}}),
+        json.dumps({DOC_A: {"discipline": "math"}}),
         encoding="utf-8",
     )
     llm_calls: list[Any] = []
@@ -367,7 +324,7 @@ def test_a_given_discipline_uses_only_the_judge_call_and_zero_classifier_calls(
 ) -> None:
     """A verdict maps through FigureRouteTable and needs 1 judge call, 0 classifier calls (1 less than before)."""
     (kb / KB / "doc_meta.json").write_text(
-        json.dumps({"doc-a": {"discipline": "math"}}),
+        json.dumps({DOC_A: {"discipline": "math"}}),
         encoding="utf-8",
     )
     llm_calls: list[Any] = []
@@ -538,9 +495,7 @@ def test_forced_cited_figure_cut_by_truncation_is_restored_from_universe() -> No
 
 # ---- figure reference index (thread-safe prewarm) ------------------------------
 
-import threading
 
-from deeptutor.services.rag.pipelines.library_search import figure_refs as figure_refs_module
 from deeptutor.services.rag.pipelines.library_search.figures import (
     JUDGE_INPUT_LIMIT,
     MAX_FORCED,
@@ -552,7 +507,9 @@ from deeptutor.services.rag.pipelines.library_search.figures import (
 from deeptutor.services.rag.source_visuals import FigureLabelParser
 
 
-def _row(asset_id: str, page_index: int, display: str | None, *, kind: str = "image") -> dict[str, Any]:
+def _row(
+    asset_id: str, page_index: int, display: str | None, *, kind: str = "image"
+) -> dict[str, Any]:
     return {
         "asset_id": asset_id,
         "document_key": "doc-a",
@@ -571,7 +528,9 @@ def _row(asset_id: str, page_index: int, display: str | None, *, kind: str = "im
 class LabelReader:
     """Fake VisualBlockReader: label rows keyed by (kind, label), with label_matches."""
 
-    def __init__(self, by_key: dict[tuple[str, str], list[dict[str, Any]]], *, matches: bool = True) -> None:
+    def __init__(
+        self, by_key: dict[tuple[str, str], list[dict[str, Any]]], *, matches: bool = True
+    ) -> None:
         self.by_key = by_key
         self.wanted: list[list[tuple[str, str]]] = []
         if not matches:
@@ -601,7 +560,13 @@ class LabelReader:
 
 
 def _source(text: str, page_index: int, **extra: Any) -> dict[str, Any]:
-    return {"document_key": "doc-a", "source_digest": "h", "page_index": page_index, "text": text, **extra}
+    return {
+        "document_key": "doc-a",
+        "source_digest": "h",
+        "page_index": page_index,
+        "text": text,
+        **extra,
+    }
 
 
 def _forced(source: dict[str, Any], reader: LabelReader) -> list[FigureCandidate]:
@@ -645,7 +610,9 @@ def test_ambiguous_label_without_near_group_is_not_forced_but_competes() -> None
     assert len(choice.chosen) == 3
 
 
-@pytest.mark.parametrize(("asset_page", "forced"), [(380, True), (379, False), (420, True), (421, False)])
+@pytest.mark.parametrize(
+    ("asset_page", "forced"), [(380, True), (379, False), (420, True), (421, False)]
+)
 def test_unique_label_forced_only_within_20_pages(asset_page: int, forced: bool) -> None:
     """A unique match 20 pages away is forced; 21 pages away it is only judged."""
     reader = LabelReader({("figure", "2-7"): [_row("uniq", asset_page, "图 2-7")]})
@@ -685,7 +652,9 @@ def test_forced_cap_and_judge_batch_limit_include_forced() -> None:
         candidate.explicit_occurrence = index
     others = [_candidate(f"o{i}", label=f"{i + 50}-1") for i in range(12)]
     text = "见" + "、".join(f"图 {label}" for label in labels)
-    assert len(forced_candidates(cited, anchor_text=text, anchor_document_key="doc-a")) == MAX_FORCED
+    assert (
+        len(forced_candidates(cited, anchor_text=text, anchor_document_key="doc-a")) == MAX_FORCED
+    )
     calls: list[list[str]] = []
 
     def judge(batch):
@@ -773,21 +742,27 @@ def test_whole_question_all_filtered_reports_reason(tmp_path: Path) -> None:
     icon = _candidate("icon", label=None)
     icon.bbox_longest_side_pt = 10.0
     result = _whole(tmp_path, [icon], FakeJudge({}))
-    assert result["figure_selection"] == {"status": "skipped", "reason": "filtered", "judge_requests": 0}
+    assert result["figure_selection"] == {
+        "status": "skipped",
+        "reason": "filtered",
+        "judge_requests": 0,
+    }
 
 
-@pytest.mark.parametrize(("raw", "expected"), [("0.45", 0.45), ("-3", 0.0), ("7", 1.0), ("nan", 0.3)])
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("0.45", 0.45), ("-3", 0.0), ("7", 1.0), ("nan", 0.3)]
+)
 def test_threshold_env_override_and_bounds(raw: str, expected: float) -> None:
     config = LibrarySearchConfig.from_env({"DEEPTUTOR_LIBRARY_SEARCH_FIGURE_THRESHOLD": raw})
     assert config.figure_threshold == pytest.approx(expected)
 
 
 def test_step_cap_two_with_more_passing_figures(kb: Path) -> None:
-    connection = storage.connect_database(storage.database_path(kb / KB / "fulltext_index_v1"))
+    connection = FIGURES
+    assert connection is not None
     for index in range(3):
-        _visual(connection, f"extra{index}", "doc-a", 3, [0, 0, 150, 150])
-    connection.commit()
-    connection.close()
+        _visual(connection, f"extra{index}", DOC_A, 3, [0, 0, 150, 150])
+    connection.publish()
     probs = {"fa1": 0.4, "fa2": 0.6, "extra0": 0.95, "extra1": 0.9, "extra2": 0.85}
     result = _select(kb, FakeJudge(probs), [_public_id("anchor")], discipline_route="math")
     assert [c.asset_id for c in result["choice"].chosen] == ["fa1", "extra0"]
@@ -805,175 +780,6 @@ def test_borrow_path_judge_failure_borrows_nothing(kb: Path, reason: str) -> Non
     assert choice.borrowed_asset_ids == frozenset()
     assert choice.status == "degraded"
     assert choice.viz_suggested is False
-
-
-def _fresh_cache(
-    monkeypatch: pytest.MonkeyPatch, scan_release: threading.Event | None = None
-) -> list[int]:
-    monkeypatch.setattr(ChunkRefReader, "_indexes", {})
-    monkeypatch.setattr(ChunkRefReader, "_building", {})
-    scans: list[int] = []
-    original = ChunkRefReader._scan.__func__
-
-    def counting(cls, connection):
-        scans.append(1)
-        if scan_release is not None:
-            scan_release.wait(timeout=2)
-        return original(cls, connection)
-
-    monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(counting))
-    return scans
-
-
-def test_concurrent_cold_calls_scan_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scan_release = threading.Event()
-    scans = _fresh_cache(monkeypatch, scan_release)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    results: list[Any] = []
-    barrier = threading.Barrier(8, action=scan_release.set)
-
-    def call() -> None:
-        barrier.wait()
-        results.append(ChunkRefReader.read(storage_dir, [_public_id("other")])[0]["document_key"])
-
-    threads = [threading.Thread(target=call) for _ in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert results == ["doc-b"] * 8
-    assert len(scans) == 1
-
-
-def test_prewarm_builds_in_background_once(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    assert ChunkRefReader.prewarm(storage_dir) is True
-    assert ChunkRefReader.read(storage_dir, [_public_id("anchor")])[0] is not None
-    assert ChunkRefReader.prewarm(storage_dir) is False
-    assert len(scans) == 1
-    assert ChunkRefReader.prewarm(kb / "missing") is False
-
-
-def test_cache_invalidates_on_changed_size_or_mtime(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scans = _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 1
-    db_path = storage.database_path(storage_dir)
-    stat = db_path.stat()
-    import os
-
-    os.utime(db_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 2
-    connection = storage.connect_database(db_path)
-    connection.execute(
-        "INSERT INTO chunks(document_key, source_digest, file_name, page_index, page, locator_kind, content) "
-        "VALUES ('doc-c', 'sd-doc-c', 'c.pdf', 0, 1, 'page', ?)",
-        ("x" * 50000,),
-    )
-    connection.commit()
-    connection.close()
-    ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-    assert len(scans) == 3
-
-
-def test_duplicate_digest_keeps_first_row(kb: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _fresh_cache(monkeypatch)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    db_path = storage.database_path(storage_dir)
-    connection = storage.connect_database(db_path)
-    first = connection.execute(
-        "SELECT id FROM chunks WHERE content=?", (CHUNKS["other"]["content"],)
-    ).fetchone()[0]
-    connection.execute(
-        "INSERT INTO chunks(document_key, source_digest, file_name, page_index, page, locator_kind, content, reference_text) "
-        "VALUES ('doc-b', 'sd-doc-b', 'doc-b.pdf', 5, 6, 'page', ?, 'second copy')",
-        (CHUNKS["other"]["content"],),
-    )
-    connection.commit()
-    connection.close()
-    row = ChunkRefReader.read(storage_dir, [_public_id("other")])[0]
-    assert row["row_id"] == first
-    assert row["reference_text"] == ""
-
-
-def test_search_path_prewarms_the_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Behavioural spy: the search path calls prewarm with its index dir."""
-    from tests.services.rag.test_library_search_pipeline import _build
-
-    pipeline, _kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf"])
-    calls: list[Path] = []
-    monkeypatch.setattr(
-        ChunkRefReader, "prewarm", classmethod(lambda cls, storage_dir: calls.append(Path(storage_dir)) or True)
-    )
-    result = asyncio.run(pipeline.search("eigenvalue", "books"))
-    assert result["sources"]
-    assert len(calls) == 1
-    assert storage.database_path(calls[0]).exists()
-    assert figure_refs_module.ChunkRefReader is ChunkRefReader
-
-
-# ---- concurrent chunk-reference index reads -------------------------------------
-
-
-def test_scan_failure_reaches_every_waiter_and_next_call_retries(
-    kb: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ChunkRefReader, "_indexes", {})
-    monkeypatch.setattr(ChunkRefReader, "_building", {})
-    original = ChunkRefReader._scan.__func__
-    attempts: list[int] = []
-    started = threading.Event()
-    waiters_ready = threading.Event()
-    waiter_lock = threading.Lock()
-    waiter_seen = 0
-    from concurrent.futures import Future
-
-    class ObservedFuture(Future):
-        def result(self, *args, **kwargs):
-            nonlocal waiter_seen
-            if threading.current_thread() is not owner:
-                with waiter_lock:
-                    waiter_seen += 1
-                    if waiter_seen == 4:
-                        waiters_ready.set()
-            return super().result(*args, **kwargs)
-
-    def flaky(cls, connection):
-        attempts.append(1)
-        if len(attempts) == 1:
-            started.set()
-            waiters_ready.wait(timeout=10)
-            raise RuntimeError("scan failed")
-        return original(cls, connection)
-
-    monkeypatch.setattr(ChunkRefReader, "_scan", classmethod(flaky))
-    monkeypatch.setattr(figure_refs_module, "Future", ObservedFuture)
-    storage_dir = kb / KB / "fulltext_index_v1"
-    errors: list[str] = []
-
-    def call() -> None:
-        try:
-            ChunkRefReader.read(storage_dir, [_public_id("anchor")])
-        except RuntimeError as exc:
-            errors.append(str(exc))
-
-    owner = threading.Thread(target=call)
-    owner.start()
-    started.wait(2)
-    waiters = [threading.Thread(target=call) for _ in range(4)]
-    for thread in waiters:
-        thread.start()
-    for thread in [owner, *waiters]:
-        thread.join()
-    assert errors == ["scan failed"] * 5
-    assert len(attempts) == 1
-    row = ChunkRefReader.read(storage_dir, [_public_id("anchor")])[0]
-    assert row is not None and row["document_key"] == "doc-a"
-    assert len(attempts) == 2
 
 
 def test_medicine_borrow_fills_second_slot_from_other_book(kb: Path) -> None:
@@ -1011,20 +817,20 @@ def test_borrow_pools_built_only_when_borrowing(kb: Path, monkeypatch: pytest.Mo
     refs = [_public_id("anchor"), _public_id("other")]
     full = _select(kb, FakeJudge({"fa1": 0.9, "fa2": 0.8}), refs, discipline_route="medicine")
     assert len(full["choice"].chosen) == 2
-    assert built == [["doc-a"]]
+    assert built == [[DOC_A]]
     built.clear()
     _select(kb, FakeJudge({"fa1": 0.9, "fa2": 0.1, "fb1": 0.7}), refs, discipline_route="medicine")
-    assert built == [["doc-a"], ["doc-b"]]
+    assert built == [[DOC_A], [DOC_B]]
     built.clear()
     _select(kb, FakeJudge({"fa1": 0.1, "fb1": 0.7}), refs, discipline_route="math")
-    assert built == [["doc-a"]]
+    assert built == [[DOC_A]]
 
 
 def test_borrowed_duplicate_of_anchor_image_is_dropped(kb: Path) -> None:
-    connection = storage.connect_database(storage.database_path(kb / KB / "fulltext_index_v1"))
-    _visual(connection, "fb-dup", "doc-b", 5, [0, 0, 300, 200], sha="sha-fa1")
-    connection.commit()
-    connection.close()
+    connection = FIGURES
+    assert connection is not None
+    _visual(connection, "fb-dup", DOC_B, 5, [0, 0, 300, 200], sha="sha-fa1")
+    connection.publish()
     judge = FakeJudge({"fa1": 0.1, "fa2": 0.1, "fb1": 0.7, "fb-dup": 0.99})
     choice = _select(
         kb, judge, [_public_id("anchor"), _public_id("other")], discipline_route="medicine"
@@ -1034,8 +840,8 @@ def test_borrowed_duplicate_of_anchor_image_is_dropped(kb: Path) -> None:
 
 
 def test_builder_carries_image_sha256(kb: Path) -> None:
-    rows = ChunkRefReader.read(kb / KB / "fulltext_index_v1", [_public_id("anchor")])
-    candidate_set = LibrarySearchPipeline._figure_candidate_set(kb / KB / "fulltext_index_v1", rows)
+    rows = ChunkRefReader.read(kb / KB, [_public_id("anchor")])
+    candidate_set = LibrarySearchPipeline._figure_candidate_set(kb / KB, rows)
     shas = {c.asset_id: c.image_sha256 for c in candidate_set.universe}
     assert shas["fa1"] == "sha-fa1"
     assert all(c.image_sha256 == shas[c.asset_id] for c in candidate_set.candidates)
@@ -1129,11 +935,16 @@ def test_medicine_weak_rule_unchanged_and_forced_kept_first_on_dedup() -> None:
     ],
 )
 def test_search_path_passes_the_scope_route(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: dict | None, expected: str | None
+    tmp_path: Path,
+    library_search,
+    monkeypatch: pytest.MonkeyPatch,
+    scope: dict | None,
+    expected: str | None,
 ) -> None:
     """The figure route comes from the labels of the round's in-scope books (route rule unchanged)."""
+    from tests._support.library_pipeline import FakeJudge
+    from tests._support.library_pipeline import build_pipeline as _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
-    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf", "guide.md"])
     (kb_dir / "doc_meta.json").write_text(
@@ -1177,11 +988,16 @@ def test_search_path_passes_the_scope_route(
     ],
 )
 def test_search_path_uses_figure_route_table_for_given_discipline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: dict[str, Any], expected: str | None
+    tmp_path: Path,
+    library_search,
+    monkeypatch: pytest.MonkeyPatch,
+    verdict: dict[str, Any],
+    expected: str | None,
 ) -> None:
     """Sonnet 2a/2d: search uses FigureRouteTable on given.main; source=none behaves as origin/dev."""
+    from tests._support.library_pipeline import FakeJudge
+    from tests._support.library_pipeline import build_pipeline as _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
-    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     pipeline, kb_dir, _raw = _build(tmp_path, ["complex.pdf", "linear.pdf", "guide.md"])
     (kb_dir / "doc_meta.json").write_text(
@@ -1235,6 +1051,7 @@ def test_search_path_uses_figure_route_table_for_given_discipline(
 )
 def test_new_main_discipline_labels_keep_their_route(
     tmp_path: Path,
+    library_search,
     monkeypatch: pytest.MonkeyPatch,
     entry: dict,
     scope: dict,
@@ -1246,8 +1063,9 @@ def test_new_main_discipline_labels_keep_their_route(
     figure route rules need ``medical``/``engineering``/``cs`` as well as the old
     fine labels.
     """
+    from tests._support.library_pipeline import FakeJudge
+    from tests._support.library_pipeline import build_pipeline as _build
     from tests.services.rag.test_discipline_filter import ScopeWriter
-    from tests.services.rag.test_library_search_pipeline import FakeJudge, _build
 
     # A second book keeps the scope meaningful: a scope that names every book states no
     # preference (and gives the figure path no route).
@@ -1428,7 +1246,9 @@ def test_real_sha_reaches_the_projected_payload_and_the_filename_does_not(kb: Pa
     assert [f["image_sha256"] for f in payload["figures"]] == ["sha-fa1", "sha-fa2"]
     # The title comes from the library's bibliography later, never from the file name.
     assert [f["book_title"] for f in payload["figures"]] == ["", ""]
-    assert all("book_title" not in f for f in FigureResultPresenter.present(result["choice"].chosen))
+    assert all(
+        "book_title" not in f for f in FigureResultPresenter.present(result["choice"].chosen)
+    )
 
 
 def test_candidates_carry_mime_and_size_from_visual_blocks_rows(kb: Path) -> None:

@@ -76,11 +76,7 @@ def migrate_binding(entry: dict, kb_dir: Path, catalog: dict | None = None) -> b
     """
     if entry.get("embedding_selection") or not uses_bound_embedding(entry):
         return False
-    from .index_versioning import list_kb_versions
-
     catalog = catalog if catalog is not None else load_catalog()
-    versions = list_kb_versions(kb_dir)
-    signatures = {v.get("embedding_signature") or v.get("signature") for v in versions}
     stored_signature = entry.get("embedding_signature")
     if stored_signature in EMBEDDING_PROVIDERS | {"legacy"}:
         stored_signature = None
@@ -98,17 +94,11 @@ def migrate_binding(entry: dict, kb_dir: Path, catalog: dict | None = None) -> b
             if stored_signature:
                 matches_index = signature == stored_signature
             elif entry.get("embedding_model"):
-                matches_index = (
-                    config.model == entry["embedding_model"]
-                    and (not entry.get("embedding_dim") or config.dim == entry["embedding_dim"])
-                    and (
-                        not signatures
-                        or signature in signatures
-                        or all(s in EMBEDDING_PROVIDERS | {"legacy"} or not s for s in signatures)
-                    )
+                matches_index = config.model == entry["embedding_model"] and (
+                    not entry.get("embedding_dim") or config.dim == entry["embedding_dim"]
                 )
             else:
-                matches_index = signature in signatures
+                matches_index = False
             if matches_index:
                 matches.append((selection, config))
     if not matches:
@@ -167,6 +157,22 @@ def reconcile_bindings(entries: dict, base_dir: Path) -> bool:
         catalog = load_catalog()
     except (ValueError, OSError):
         return False
+    from .library_search_readers import (
+        has_library_identity,
+        read_library_statuses,
+        status_version_entry,
+    )
+
+    status_directories = [
+        base_dir / name
+        for name, entry in entries.items()
+        if isinstance(entry, dict)
+        and uses_bound_embedding(entry)
+        and entry.get("rag_provider", "library_search") == "library_search"
+        and (base_dir / name).is_dir()
+        and has_library_identity(base_dir / name)
+    ]
+    statuses = read_library_statuses(status_directories)
     for name, entry in entries.items():
         if not isinstance(entry, dict) or not uses_bound_embedding(entry):
             continue
@@ -183,11 +189,11 @@ def reconcile_bindings(entries: dict, base_dir: Path) -> bool:
                 entry.pop("embedding_mismatch", None)
                 if had_mismatch:
                     entry["needs_reindex"] = False
-            # Keep the legacy index picker supplied with the same version list.
-            from .index_probe import inspect_kb_versions
-
-            entry["index_versions"] = inspect_kb_versions(
-                base_dir / name, entry.get("rag_provider")
+            status = statuses.get(base_dir / name)
+            entry["index_versions"] = (
+                [status_version_entry(base_dir / name, status, "library_search")]
+                if status is not None
+                else []
             )
         changed = changed or before != entry
     return changed
@@ -227,9 +233,14 @@ def with_kb_embedding(method):
                 )
             selection = entry.get("embedding_selection")
             if not selection and method.__name__ != "initialize":
-                from .index_versioning import list_kb_versions
+                import asyncio
 
-                if list_kb_versions(Path(self.kb_base_dir) / kb_name):
+                from .library_search_readers import read_library_statuses
+
+                status = await asyncio.to_thread(
+                    read_library_statuses, [Path(self.kb_base_dir) / kb_name]
+                )
+                if status[Path(self.kb_base_dir) / kb_name]["usable"]:
                     # An index whose model migration could not identify keeps
                     # its own runtime instead of today's default.
                     return await method(self, *args, **kwargs)

@@ -315,10 +315,12 @@ class BookCatalogBuilds:
         threads behind a slow disk; a worker past its hard deadline is
         abandoned with the build machinery, and its late result is dropped.
         """
-        from deeptutor.services.rag.pipelines.library_search.book_catalog import (
-            TreeCatalogBuilder,
-        )
+        from deeptutor.services.rag.library_search_readers import read_document_page_count
+        from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 
+        directory = TreeCatalogBuilder._kb_dir(resource)
+        if directory is None:
+            return None
         self._expire_stale()
         if self._page_counts >= self.MAX_CONCURRENT_PAGE_COUNTS:
             raise TimeoutError(
@@ -326,8 +328,8 @@ class BookCatalogBuilds:
             )
         task = asyncio.ensure_future(
             self._run_in_thread(
-                TreeCatalogBuilder.document_page_count,
-                resource,
+                read_document_page_count,
+                directory,
                 document_key,
                 source_digest,
             )
@@ -340,9 +342,7 @@ class BookCatalogBuilds:
         task.add_done_callback(lambda _done, key=key, entry=entry: self._forget(key, entry))
         # The wait is also bounded by the hard deadline, so a waiter cannot
         # outlive a worker the registry is about to abandon.
-        hard_remaining = (
-            entry.started_at + self.PAGE_COUNT_HARD_DEADLINE_SECONDS - time.monotonic()
-        )
+        hard_remaining = entry.started_at + self.PAGE_COUNT_HARD_DEADLINE_SECONDS - time.monotonic()
         done, _pending = await asyncio.wait(
             {entry.task},
             timeout=max(0.0, min(timeout, hard_remaining)),

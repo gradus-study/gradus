@@ -15,7 +15,6 @@ from deeptutor.services.rag.tm_blocks import OcrAdapterRegistry, TmBlocksCache
 from deeptutor.services.rag.tm_blocks import ocr_adapters as oa
 from deeptutor.services.rag.tm_blocks.page_text import PageTextBuilder
 from scripts import import_ocr_cache as importer
-from scripts.migrate import build_import_manifest as helper
 
 
 @pytest.fixture(autouse=True)
@@ -251,51 +250,6 @@ def _rescan(tmp_path, books):
         tmp_path / "rescan.json", {"schema": "rescan_manifest", "version": 1, "entries": entries}
     )
     return work, manifest, source_root
-
-
-def test_manifest_helper_reports_skips_and_cli_exit_codes(tmp_path):
-    work, manifest, source_root = _rescan(
-        tmp_path,
-        [
-            ("a.pdf", "ok"),
-            ("b.pdf", "no_ocr_pages"),
-            ("c.pdf", "missing"),
-            ("d.pdf", "sha_mismatch"),
-            ("e.md", "md"),
-        ],
-    )
-    entries, skipped = helper.build_report(work, manifest, source_root)
-    assert len(entries) == 1
-    assert {s["reason"] for s in skipped} == {
-        "no_ocr_pages",
-        "missing_pdf",
-        "sha_mismatch",
-        "markdown",
-    }
-    out = tmp_path / "out.json"
-    args = ["--work", str(work), "--manifest", str(manifest), "--out", str(out)]
-    assert helper.main([*args, "--source-root", str(source_root)]) == 0
-    assert len(json.loads(out.read_text("utf-8"))["skipped"]) == 4
-    empty = _write(
-        tmp_path / "empty.json", {"schema": "rescan_manifest", "version": 1, "entries": []}
-    )
-    code = helper.main(
-        [
-            "--work",
-            str(work),
-            "--manifest",
-            str(empty),
-            "--out",
-            str(out),
-            "--source-root",
-            str(source_root),
-        ]
-    )
-    assert code == 1
-    with pytest.raises(SystemExit):
-        helper.main(args)  # --source-root is required
-    with pytest.raises(ValueError):
-        helper.build_report(work, manifest, None)
 
 
 def _broken_stream_pdf(path: Path) -> Path:

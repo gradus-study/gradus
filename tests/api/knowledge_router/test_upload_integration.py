@@ -80,7 +80,7 @@ def test_created_id_opens_lists_books_and_accepts_upload(make_user, role):
         ).json()["position"] == {"page": 1, "read_at": 1000.0}
 
 
-def test_text_upload_finishes_indexing_and_appears_in_book_catalog():
+def test_text_upload_finishes_indexing_and_appears_in_book_catalog(library_search):
     manager = current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         created = client.post(

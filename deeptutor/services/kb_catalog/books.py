@@ -7,8 +7,8 @@ touching book content: bibliographic fields come from each KB's
 each side already recorded) to the raw documents, and the page count from the
 OCR cache entry of that recorded sha (``<state>/work/<sha16>/meta.json``), or
 from the length the bibliographic step published in the entry's ``bib.page_count``
-when the stock pipeline never wrote an OCR work entry, or from the page catalog
-of the published index for libraries that have neither.
+when the stock pipeline never wrote an OCR work entry, or from the matching
+document version's page-located service passages when neither recorded a length.
 
 Request-path rules:
 
@@ -32,7 +32,6 @@ from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import logging
-import mmap
 import os
 from pathlib import Path
 import re
@@ -41,12 +40,13 @@ from typing import Any, ClassVar
 import unicodedata
 
 from deeptutor.core.errors import AccessError
+from deeptutor.knowledge.document_registry import document_registry
 from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE, is_connected_kb
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.services.rag.book_meta import clean_filename, normalize_isbn
 from deeptutor.services.rag.book_meta_merge import SubtitleEdition
 from deeptutor.services.rag.book_meta_publish import NO_AUTHOR_KINDS, WIRE_MAX_AUTHORS
-from deeptutor.services.rag.doc_meta_page_count import SOURCE_PAGES_NAME
+from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.linked_kb import raw_dir_allowed
 
 logger = logging.getLogger(__name__)
@@ -296,16 +296,6 @@ class DocMetaStore:
         return parsed
 
 
-def active_index_dir(kb_dir: Path) -> Path | None:
-    """The newest ready flat index version of a library."""
-    from deeptutor.services.rag.index_versioning import list_kb_versions
-
-    for entry in list_kb_versions(kb_dir):
-        if entry.get("layout") == "flat" and entry.get("ready"):
-            return Path(str(entry["storage_path"]))
-    return None
-
-
 class RecordedHashes:
     """``{raw name: sha256}`` from records only — never a streamed hash.
 
@@ -343,22 +333,26 @@ class RecordedHashes:
 
     @classmethod
     def _active_signatures(cls, kb_dir: Path) -> dict[str, str]:
-        """``raw name -> source_digest`` of the newest ready flat index version."""
-        try:
-            from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-                read_parse_signatures,
-            )
+        """``raw name -> source_digest`` from the library's parse artefacts."""
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            read_parse_signatures,
+        )
+        from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
-            storage_dir = active_index_dir(kb_dir)
-            if storage_dir is not None:
-                records = read_parse_signatures(storage_dir)
-                return {
-                    str(key): str(value.get("source_digest") or "")
-                    for key, value in records.items()
-                }
-        except Exception:  # noqa: BLE001 - a broken version store only removes this source
-            logger.warning("kb_catalog: could not read the parse signatures of %s", kb_dir.name)
-        return {}
+        records = read_parse_signatures(parse_artifacts_dir(kb_dir))
+        if not records:
+            return {}
+        paths = {
+            document_id: str(entry.get("path"))
+            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+            if isinstance(entry.get("path"), str)
+        }
+        unknown_ids = records.keys() - paths.keys()
+        if unknown_ids:
+            raise KeyError(f"Parse artefacts reference unknown documents: {sorted(unknown_ids)}")
+        return {
+            paths[str(key)]: str(value.get("source_digest") or "") for key, value in records.items()
+        }
 
     @staticmethod
     def _json(path: Path) -> dict[str, Any]:
@@ -512,60 +506,6 @@ class OcrPageCounts:
         from deeptutor.multi_user.paths import get_admin_path_service
 
         return get_admin_path_service().get_runtime_state_dir() / "ocr_incremental" / "work"
-
-
-class IndexPageLengths:
-    """Book lengths recorded by a library's published index, by source digest.
-
-    A library built before ingest published ``bib.page_count`` has its lengths
-    only here. ``source_pages.json`` holds one entry per physical page (tens of
-    megabytes for a few hundred books) and each repeats its book's length, so
-    only the entries of first pages are looked at and nothing is decoded; the
-    result is kept until the index is replaced.
-    """
-
-    # Field order and separators are those of ``persist_page_catalog``.
-    _FIRST_PAGE: ClassVar[re.Pattern[bytes]] = re.compile(
-        rb'"source_digest": "([0-9a-f]{64})", (?:"source_schema_version": \d+, )?'
-        rb'"page_index": 0,[^{}]*?"page_count": (\d{1,9})\b'
-    )
-    _CACHE: ClassVar[OrderedDict[str, tuple[tuple[int, int, int], dict[str, int]]]] = OrderedDict()
-    _LOCK: ClassVar[threading.Lock] = threading.Lock()
-
-    @classmethod
-    def of(cls, kb_dir: Path) -> dict[str, int]:
-        try:
-            storage_dir = active_index_dir(kb_dir)
-            return cls._read(storage_dir / SOURCE_PAGES_NAME) if storage_dir else {}
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError):
-            logger.warning("kb_catalog: could not read the page lengths of %s", kb_dir.name)
-            return {}
-
-    @classmethod
-    def _read(cls, path: Path) -> dict[str, int]:
-        key = str(path)
-        with path.open("rb") as handle:
-            info = os.fstat(handle.fileno())
-            stamp = (info.st_mtime_ns, info.st_ino, info.st_size)
-            with cls._LOCK:
-                cached = cls._CACHE.get(key)
-                if cached is not None and cached[0] == stamp:
-                    cls._CACHE.move_to_end(key)
-                    return cached[1]
-            lengths: dict[str, int] = {}
-            if info.st_size:
-                with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                    for digest, count in cls._FIRST_PAGE.findall(data):
-                        if int(count) > 0:
-                            lengths[digest.decode("ascii")] = int(count)
-        with cls._LOCK:
-            cls._CACHE[key] = (stamp, lengths)
-            cls._CACHE.move_to_end(key)
-            while len(cls._CACHE) > _MAX_CACHED_DOC_META:
-                cls._CACHE.popitem(last=False)
-        return lengths
 
 
 class BookCatalog:
@@ -959,21 +899,37 @@ class BookCatalog:
     def _with_lengths(
         items: Sequence[BookItem], libraries: Mapping[str, LibraryRow]
     ) -> tuple[BookItem, ...]:
-        """Fill the lengths no record holds from the index the books are read from."""
+        """Fill missing lengths from page-located passages in the search service."""
 
         def unknown(item: BookItem) -> bool:
             return item.page_count is None and bool(item.document_key and item.sha256)
 
-        lengths = {
-            kb_id: IndexPageLengths.of(libraries[kb_id].base_dir / libraries[kb_id].name)
-            for kb_id in {item.kb_id for item in items if unknown(item)}
-        }
-        return tuple(
-            replace(item, page_count=lengths[item.kb_id].get(item.sha256))
-            if unknown(item)
-            else item
-            for item in items
-        )
+        from deeptutor.knowledge.document_registry import document_id_for_path
+        from deeptutor.services.rag.library_search_readers import read_document_page_count
+
+        resolved: dict[tuple[str, str], int | None] = {}
+        result: list[BookItem] = []
+        for item in items:
+            if not unknown(item):
+                result.append(item)
+                continue
+            library = libraries[item.kb_id]
+            directory = library.base_dir / library.name
+            identity = (item.kb_id, item.document_key)
+            if identity not in resolved:
+                try:
+                    document_id = document_id_for_path(
+                        directory / "metadata.json", item.document_key
+                    )
+                    page_count = read_document_page_count(
+                        directory, document_id, source_digest=item.sha256
+                    )
+                except (KeyError, OSError, ValueError, LibrarySearchServiceError):
+                    resolved[identity] = None
+                else:
+                    resolved[identity] = page_count
+            result.append(replace(item, page_count=resolved[identity]))
+        return tuple(result)
 
     @staticmethod
     def _with_counts(library: LibraryRow, items: Iterable[BookItem]) -> LibraryRow:
@@ -1430,7 +1386,6 @@ __all__ = [
     "CatalogSearch",
     "CatalogText",
     "DocMetaStore",
-    "IndexPageLengths",
     "LibraryRow",
     "OCR_STATES",
     "OcrPageCounts",

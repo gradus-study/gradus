@@ -25,9 +25,30 @@ import unicodedata
 from .upload_refs import UploadRefs
 
 BIB_KEYS = (
-    "display_label", "kind", "language", "discipline", "title", "subtitle", "authors", "authors_et_al",
-    "translators", "edition", "edition_num", "publisher", "publish_place", "publish_place_display", "year", "isbn", "doi",
-    "container_title", "container_short", "volume", "issue", "pages", "article_number", "type",
+    "display_label",
+    "kind",
+    "language",
+    "discipline",
+    "title",
+    "subtitle",
+    "authors",
+    "authors_et_al",
+    "translators",
+    "edition",
+    "edition_num",
+    "publisher",
+    "publish_place",
+    "publish_place_display",
+    "year",
+    "isbn",
+    "doi",
+    "container_title",
+    "container_short",
+    "volume",
+    "issue",
+    "pages",
+    "article_number",
+    "type",
 )
 _FIELD_KEYS = tuple(k for k in BIB_KEYS if k not in ("display_label", "kind", "discipline"))
 BACKUP_NAME = "doc_meta.json.bak-book-meta"
@@ -39,7 +60,7 @@ WIRE_MAX_AUTHORS = 3
 
 @contextmanager
 def doc_meta_lock(kb_root: str | Path) -> Iterator[None]:
-    """Advisory exclusive lock (``<kb_root>/.doc_meta.lock``) shared by publish and build_kbs."""
+    """Advisory exclusive lock shared by bibliographic record writers."""
     root = Path(kb_root)
     root.mkdir(parents=True, exist_ok=True)
     with open(root / LOCK_NAME, "a+") as fh:
@@ -97,14 +118,61 @@ class _EmbeddedVolumeTitle:
 
     _BRACKETS = {"(": ")", "（": "）", "[": "]", "【": "】", "《": "》"}
     _EDGES = " \t\r\n:：,，、;；·•|—-–。．"
-    _ABBREVIATIONS = frozenset({
-        "al", "cf", "ch", "co", "corp", "dept", "dr", "ed", "etc", "fig", "figs", "inc", "jr",
-        "ltd", "mr", "mrs", "ms", "no", "nos", "p", "pp", "rev", "sec", "st", "suppl", "trans",
-        "univ", "vol", "vs",
-    })
+    _ABBREVIATIONS = frozenset(
+        {
+            "al",
+            "cf",
+            "ch",
+            "co",
+            "corp",
+            "dept",
+            "dr",
+            "ed",
+            "etc",
+            "fig",
+            "figs",
+            "inc",
+            "jr",
+            "ltd",
+            "mr",
+            "mrs",
+            "ms",
+            "no",
+            "nos",
+            "p",
+            "pp",
+            "rev",
+            "sec",
+            "st",
+            "suppl",
+            "trans",
+            "univ",
+            "vol",
+            "vs",
+        }
+    )
     _STANDARD_BODIES = {
-        "api", "as", "asme", "astm", "bs", "csa", "din", "en", "gb", "ieee", "iec", "iso", "itu",
-        "ietf", "jis", "nf", "nfpa", "nzs", "sac", "ul", "ansi",
+        "api",
+        "as",
+        "asme",
+        "astm",
+        "bs",
+        "csa",
+        "din",
+        "en",
+        "gb",
+        "ieee",
+        "iec",
+        "iso",
+        "itu",
+        "ietf",
+        "jis",
+        "nf",
+        "nfpa",
+        "nzs",
+        "sac",
+        "ul",
+        "ansi",
     }
     _VOLUME_RANGE = re.compile(r"\s*(?:&|and|of|与|和|、|,|，|-|–|/)\s*\d", re.IGNORECASE)
     _TAIL_START = ",，;；、·•|:：—–-"
@@ -157,7 +225,9 @@ class _EmbeddedVolumeTitle:
             subtitle_cell = cells.get("subtitle")
             if not self._value(cells, "subtitle"):
                 subtitle_cell = title_cell
-            cells["subtitle"] = self._cell(subtitle_cell if isinstance(subtitle_cell, dict) else {}, subtitle)
+            cells["subtitle"] = self._cell(
+                subtitle_cell if isinstance(subtitle_cell, dict) else {}, subtitle
+            )
         if volume is None or found in _HALF:
             cells["volume"] = self._cell(title_cell, found)
 
@@ -185,7 +255,9 @@ class _EmbeddedVolumeTitle:
             normalized = _HALF[half]
             if normalized not in _record_volumes(text[start:end]):
                 continue
-            if (volume is not None and normalized != volume) or not self._tail_allowed(text, start, end):
+            if (volume is not None and normalized != volume) or not self._tail_allowed(
+                text, start, end
+            ):
                 return None
             return start, end, half
         return None
@@ -195,7 +267,9 @@ class _EmbeddedVolumeTitle:
         from deeptutor.services.rag.book_meta_merge import _HALF, _VOL_RES
 
         found: list[tuple[int, int, Any, str | None]] = [
-            (match.start(), match.end(), match, None) for rx in _VOL_RES for match in rx.finditer(text)
+            (match.start(), match.end(), match, None)
+            for rx in _VOL_RES
+            for match in rx.finditer(text)
         ]
         for index, char in enumerate(text[:-1]):
             if char in _HALF and text[index + 1] in "册卷":
@@ -244,7 +318,14 @@ class _EmbeddedVolumeTitle:
         return char.isspace() or unicodedata.category(char).startswith(("P", "Z"))
 
     def _bracket_title(
-        self, title: str, text: str, offsets: list[int], left_n: int, right_n: int, left: int, right: int
+        self,
+        title: str,
+        text: str,
+        offsets: list[int],
+        left_n: int,
+        right_n: int,
+        left: int,
+        right: int,
     ) -> tuple[str, str] | None:
         """``(title, tail)`` after removing a marker inside brackets, or ``None`` when it is outside."""
         pair = self._enclosing_bracket(text, left_n, right_n)
@@ -487,9 +568,7 @@ class _EmbeddedVolumeTitle:
         return cell
 
 
-def build_bib(
-    merged_doc: dict[str, Any], prior: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def build_bib(merged_doc: dict[str, Any], prior: dict[str, Any] | None = None) -> dict[str, Any]:
     """Compact bibliographic record of one merged document (None values omitted).
 
     For books, manuals and other documents, a volume marker embedded in the main title
@@ -523,7 +602,11 @@ def build_bib(
         if key == "authors":
             if not isinstance(value, list):
                 continue
-            value = [{"name": a} if isinstance(a, str) else a for a in value if isinstance(a, (str, dict))]
+            value = [
+                {"name": a} if isinstance(a, str) else a
+                for a in value
+                if isinstance(a, (str, dict))
+            ]
             if not value:
                 continue
         bib[key] = value
@@ -531,8 +614,11 @@ def build_bib(
             sources[key] = cell["source"]
     if "language" not in bib and merged_doc.get("language"):
         bib["language"] = merged_doc["language"]
-    for key, src in (("display_label", merged_doc.get("display_label")), ("kind", merged_doc.get("kind")),
-                     ("discipline", merged_doc.get("discipline"))):
+    for key, src in (
+        ("display_label", merged_doc.get("display_label")),
+        ("kind", merged_doc.get("kind")),
+        ("discipline", merged_doc.get("discipline")),
+    ):
         if src not in (None, ""):
             bib[key] = src
     out = {k: bib[k] for k in BIB_KEYS if k in bib}
@@ -590,11 +676,21 @@ def match_documents(
     unmatched: list[dict[str, Any]] = []
 
     def unm(doc: dict[str, Any], reason: str) -> None:
-        unmatched.append({"kb": doc.get("kb"), "source_path": doc.get("source_path"),
-                          "sha256": doc.get("sha256"), "reason": reason})
+        unmatched.append(
+            {
+                "kb": doc.get("kb"),
+                "source_path": doc.get("source_path"),
+                "sha256": doc.get("sha256"),
+                "reason": reason,
+            }
+        )
 
     for doc in book_meta_docs:
-        plans = by_sha.get(str(doc.get("sha256") or "")) or by_path.get(str(doc.get("source_path") or "")) or []
+        plans = (
+            by_sha.get(str(doc.get("sha256") or ""))
+            or by_path.get(str(doc.get("source_path") or ""))
+            or []
+        )
         found = False
         for p in plans:
             kb = p.get("kb")
@@ -609,7 +705,12 @@ def match_documents(
         reason = "no_doc_meta_entry" if plans else "no_plan_entry"
         if base:
             kbs = [doc["kb"]] if doc.get("kb") in doc_meta else list(doc_meta)
-            hits = [(kb, key) for kb in kbs for key, entry in doc_meta[kb].items() if base in _filenames(key, entry)]
+            hits = [
+                (kb, key)
+                for kb in kbs
+                for key, entry in doc_meta[kb].items()
+                if base in _filenames(key, entry)
+            ]
             if len(hits) == 1:
                 claims.setdefault(hits[0], []).append((doc, None))
                 continue
@@ -633,7 +734,7 @@ def match_documents(
 
 
 def _dump(data: Any) -> str:
-    # same layout as build_kbs (sorted keys, 2-space indent) so a rebuild does not reformat the file
+    # Stable formatting keeps repeated publications free of unrelated changes.
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
@@ -683,7 +784,9 @@ def _backup_once(path: Path) -> None:
         raise
 
 
-def publish(kb_root: str | Path, matches: dict[tuple[str, str], dict[str, Any]], *, dry_run: bool = False) -> dict[str, Any]:
+def publish(
+    kb_root: str | Path, matches: dict[tuple[str, str], dict[str, Any]], *, dry_run: bool = False
+) -> dict[str, Any]:
     """Write ``bib`` into the matched doc_meta entries; returns the counts.
 
     Other keys and entries are untouched, entries are never created, the original file is backed up
@@ -696,8 +799,13 @@ def publish(kb_root: str | Path, matches: dict[tuple[str, str], dict[str, Any]],
     """
     root = Path(kb_root)
     report: dict[str, Any] = {
-        "matched": len(matches), "written": 0, "unchanged": 0, "would_write": 0,
-        "missing_entries": 0, "missing_files": 0, "multi_match": int(getattr(matches, "multi_match", 0)),
+        "matched": len(matches),
+        "written": 0,
+        "unchanged": 0,
+        "would_write": 0,
+        "missing_entries": 0,
+        "missing_files": 0,
+        "multi_match": int(getattr(matches, "multi_match", 0)),
         "stale_source": 0,
     }
     by_kb: dict[str, dict[str, dict[str, Any]]] = {}

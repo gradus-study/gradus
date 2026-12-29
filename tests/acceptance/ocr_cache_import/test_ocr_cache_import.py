@@ -11,16 +11,10 @@ Assumptions about APIs:
   with ``entries[i].sha256`` and ``entries[i].source_path`` (relative to the source root, as in
   ``parser_bench/rescan/full/rescan_manifest.json``). Work books are named
   ``<work>/<sha256[:16]>/`` (``scripts/rescan/runner.py`` ``sha16``).
-- The helper ``scripts/migrate/build_import_manifest.py`` exposes
-  ``build_manifest(work_dir, manifest_path, source_root=None) -> list[dict]``; each dict has keys
-  ``name``, ``source_pdf``, ``ocr_pages`` (absolute paths). ``source_root`` is needed to resolve
-  ``source_path``.
 """
 
 from __future__ import annotations
 
-import hashlib
-import importlib
 import json
 import os
 from pathlib import Path
@@ -219,52 +213,3 @@ def test_formula_with_crop_bbox_gets_formula_crop(tmp_path):
         ],
     )
     assert "p000_f01.webp" in names
-
-
-# ---------------------------------------------------------------- manifest helper (read-only on work)
-
-
-def _tree_state(root: Path) -> dict[str, tuple[int, str]]:
-    state = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            state[str(path.relative_to(root))] = (path.stat().st_mtime_ns, digest)
-    return state
-
-
-def test_build_import_manifest_is_read_only_on_work_dir(tmp_path):
-    helper = importlib.import_module("scripts.migrate.build_import_manifest")
-    source_root = tmp_path / "source_pdfs"
-    source_rel = "staged/local_pdf/Synth Book.pdf"
-    _pdf(source_root / source_rel)
-    sha256 = hashlib.sha256((source_root / source_rel).read_bytes()).hexdigest()
-    work = tmp_path / "work"
-    book = work / sha256[:16]
-    _write_json(book / "ocr_pages.json", _visual_payload())
-    _write_json(book / "done.json", {"rules_version": "13e4-r1", "ocr_pages_sha256": "x"})
-    rescan = _write_json(
-        tmp_path / "rescan_manifest.json",
-        {
-            "schema": "rescan_manifest",
-            "version": 1,
-            "entries": [
-                {
-                    "sha256": sha256,
-                    "source_path": source_rel,
-                    "page_count": 1,
-                    "kind": "pdf_full_ocr",
-                }
-            ],
-        },
-    )
-
-    before = _tree_state(work)
-    entries = helper.build_manifest(work, rescan, source_root=source_root)
-    after = _tree_state(work)
-
-    assert before == after, "work_dir must not be modified"
-    assert len(entries) == 1
-    entry = entries[0]
-    assert Path(entry["ocr_pages"]) == (book / "ocr_pages.json").resolve()
-    assert Path(entry["source_pdf"]) == (source_root / source_rel).resolve()

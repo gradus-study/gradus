@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import re
 import threading
@@ -43,17 +44,11 @@ from deeptutor.services.rag.pipelines.library_search.web_fallback import (
 )
 from deeptutor.services.search import quota
 from deeptutor.services.search.providers import auto as chain_module
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
-from tests.adapters.retrieval_fallback_support import (
-    catalog_fixture as _catalog_fixture,
-)
-from tests.adapters.retrieval_fallback_support import (
-    seed_library_text,
-)
 from tests.adapters.retrieval_fallback_support import (
     write_headings as _write_headings,
 )
-from tests.rag_fixtures import seed_ready_library_search_version
 
 
 def _resource(root: Path, name: str) -> KnowledgeResource:
@@ -79,7 +74,7 @@ def _write_config(
     base.mkdir(parents=True, exist_ok=True)
     (base / "kb_config.json").write_text(json.dumps({"knowledge_bases": entries}), encoding="utf-8")
     for name in entries:
-        seed_ready_library_search_version(base / name)
+        (base / name).mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture(autouse=True)
@@ -304,44 +299,6 @@ def test_pdf_sections_clamp_pages_and_merge_same_start_page(tmp_path: Path) -> N
         ("第2节函数", 4, 7),
         ("第3节极限", 8, 10),
     ]
-
-
-def test_bad_catalog_cache_is_rebuilt(tmp_path: Path) -> None:
-    resource, cache, payload = _catalog_fixture(tmp_path)
-    payload["documents"][0]["max_page"] = "broken"
-    cache.write_text(json.dumps(payload), encoding="utf-8")
-    documents, storage_dir, database = TreeCatalogBuilder.build(resource)
-    assert documents[0].sections[0].title == "1.1 Rebuilt from synthetic text"
-    assert (storage_dir, database) == (cache.parent, cache.parent / "fulltext_index.sqlite3")
-
-
-@pytest.mark.parametrize(
-    "sections",
-    [
-        [],
-        "broken",
-        [{"title": "valid", "start_page": 0, "end_page": 2, "locator_kind": "page"}, "broken"],
-    ],
-)
-def test_bad_catalog_sections_are_rebuilt(tmp_path: Path, sections: object) -> None:
-    resource, cache, payload = _catalog_fixture(tmp_path)
-    payload["documents"][0]["sections"] = sections
-    cache.write_text(json.dumps(payload), encoding="utf-8")
-    documents, _storage_dir, _database = TreeCatalogBuilder.build(resource)
-    assert documents[0].sections[0].title == "1.1 Rebuilt from synthetic text"
-
-
-def test_tree_catalog_paths_use_linked_kb_resolver(tmp_path: Path) -> None:
-    base = tmp_path / "knowledge_bases"
-    base.mkdir()
-    external = tmp_path / "external"
-    storage_dir = seed_ready_library_search_version(external)
-    _write_config(base, {"linked": {"external_path": str(external), "type": "linked"}})
-    resource = _resource(base, "linked")
-    root, resolved_storage, cache = TreeCatalogBuilder._paths(resource)
-    assert root == base
-    assert resolved_storage == storage_dir
-    assert cache == tmp_path / "parse_cache"
 
 
 def test_web_malformed_url_is_skipped() -> None:
@@ -1104,10 +1061,25 @@ class _WebRetryHarness:
             )
 
         real_client = httpx.AsyncClient
+        search_service_url = os.environ.get("LIBRARY_SEARCH_SERVICE_URL", "").rstrip("/")
+
+        class RoutedTransport(httpx.AsyncBaseTransport):
+            def __init__(self) -> None:
+                self.mock = httpx.MockTransport(judge_response)
+                self.real = httpx.AsyncHTTPTransport()
+
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                if search_service_url and str(request.url).startswith(search_service_url):
+                    return await self.real.handle_async_request(request)
+                return await self.mock.handle_async_request(request)
+
+            async def aclose(self) -> None:
+                await self.mock.aclose()
+                await self.real.aclose()
 
         def client(*args, **kwargs):
             if kwargs.get("transport") is None:
-                kwargs["transport"] = httpx.MockTransport(judge_response)
+                kwargs["transport"] = RoutedTransport()
             return real_client(*args, **kwargs)
 
         monkeypatch.setattr(httpx, "AsyncClient", client)
@@ -1520,7 +1492,7 @@ def test_web_retry_judge_timeout_counts_both_requests(
     ],
 )
 def test_real_textbook_search_and_web_supplement(
-    monkeypatch, tmp_path, score, web_failure, outcome, identity
+    monkeypatch, tmp_path, library_search, score, web_failure, outcome, identity
 ) -> None:
     from deeptutor.access.knowledge import current_kb_base_dir
 
@@ -1532,6 +1504,10 @@ def test_real_textbook_search_and_web_supplement(
     monkeypatch.setenv("DEEPTUTOR_KB_RERANK_URL", "https://synthetic.example/rerank")
     monkeypatch.setenv("DEEPTUTOR_KB_API_KEY_ENV", "CONTRACT_WEB_RETRY_KEY")
     service, request = _service_and_request(monkeypatch, tmp_path, LibrarySearchKbSearcher())
+    text = "A derivative measures the local rate of change. Synthetic cobalt example."
+    label = library_search.fresh_label()
+    seed_library(current_kb_base_dir() / "book", label, {"notes.txt": text})
+    library_search.models.score = lambda _query, passage: score if passage == text else 0.0
     web = _WebRetryHarness(
         monkeypatch,
         [{"search_results": [_WebRetryHarness.row("https://example.edu/a")]}],
@@ -1539,11 +1515,16 @@ def test_real_textbook_search_and_web_supplement(
         kb_score=score,
         search_error_after=1 if web_failure else None,
     )
-    text = seed_library_text(current_kb_base_dir(), "book")
     result = asyncio.run(service.handle(request)).model_dump(mode="json", exclude_unset=True)
     assert result["outcome"] == outcome, result
     assert result["sources"][0]["source_identity"] == identity
-    assert any("Synthetic cobalt example" in state for state in web.kb_states)
+    reranked = [
+        d
+        for r in library_search.models.requests
+        if r["kind"] == "rerank"
+        for d in r["body"]["documents"]
+    ]
+    assert any("Synthetic cobalt example" in d for d in reranked)
     assert bool(web.queries) is (score < 0.5)
     if identity == "public_reference":
         assert text in result["sources"][0]["text"]

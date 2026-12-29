@@ -115,7 +115,9 @@ class ControlServer(ThreadingHTTPServer):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--logs", type=Path, required=True, help="directory for one log per program")
+    parser.add_argument(
+        "--logs", type=Path, required=True, help="directory for one log per program"
+    )
     parser.add_argument("--node", default="node", help="how to run node, split at spaces")
     parser.add_argument("command", nargs="+")
     options = parser.parse_args()
@@ -126,8 +128,12 @@ def main() -> int:
         raise SystemExit("Run scripts/dev_setup.py first.")
     api = f"http://127.0.0.1:{settings['BACKEND_PORT']}"
     web = f"http://localhost:{settings['FRONTEND_PORT']}"
-    model_port, tutor_port = free_port(), free_port()
+    model_port, tutor_port, lss_port = free_port(), free_port(), free_port()
     model = f"http://127.0.0.1:{model_port}"
+    lss_data_dir = Path(settings["DEEPTUTOR_HOME"]) / "data" / "library_search_service"
+    lss_data_dir.mkdir(parents=True, exist_ok=True)
+    lss_token = secrets.token_urlsafe(24)
+    lss_url = f"http://127.0.0.1:{lss_port}"
     write_model_settings(Path(settings["DEEPTUTOR_HOME"]), model + "/v1")
 
     environment = {
@@ -147,6 +153,15 @@ def main() -> int:
         "TM_PORT": str(tutor_port),
         "TM_MODEL_BASE_URL": model + "/v1",
         "TM_JEV_URL": model + "/decisions",
+        "LIBRARY_SEARCH_SERVICE_URL": lss_url,
+        "LIBRARY_SEARCH_TOKEN": lss_token,
+        "LIBRARY_SEARCH_DATA_DIR": str(lss_data_dir),
+        "LIBRARY_SEARCH_EMBED_URL": model + "/v1/embeddings",
+        "LIBRARY_SEARCH_RERANK_URL": model + "/v1/rerank",
+        "LIBRARY_SEARCH_EMBED_MODEL": "scripted",
+        "LIBRARY_SEARCH_RERANK_MODEL": "scripted",
+        "LIBRARY_SEARCH_API_KEY_ENV": "",
+        "PYTHON_GIL": "1",
         "GOMODEL_API_KEY": "not-a-real-key",
         "OPENROUTER_API_KEY": "not-a-real-key",
         "DEEPTUTOR_API_BASE_URL": api,
@@ -154,7 +169,23 @@ def main() -> int:
         "HOSTNAME": "127.0.0.1",
     }
     programs = {
-        "model": ([sys.executable, "tests/e2e/model_endpoint.py", str(model_port)], model + "/calls"),
+        "model": (
+            [sys.executable, "tests/e2e/model_endpoint.py", str(model_port)],
+            model + "/calls",
+        ),
+        "library_search": (
+            [
+                os.environ.get("LIBRARY_SEARCH_TEST_PYTHON", sys.executable),
+                "-m",
+                "uvicorn",
+                "library_search_service.app:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(lss_port),
+            ],
+            lss_url + "/healthz",
+        ),
         "tutor": (["sh", "tutor/service/start.sh"], f"http://127.0.0.1:{tutor_port}/healthz"),
         "backend": ([sys.executable, "-m", "deeptutor.api.run_server"], api + "/health"),
         "web": ([*options.node.split(), "web/.next/standalone/server.js"], web + "/login"),

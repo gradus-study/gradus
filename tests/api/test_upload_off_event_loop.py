@@ -18,7 +18,6 @@ loop keeps serving unrelated work while an upload is being written.
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 import threading
 from typing import Any
@@ -27,8 +26,8 @@ import pytest
 
 from deeptutor.api.routers import knowledge as knowledge_router
 from deeptutor.knowledge.add_documents import DocumentAdder
+from tests._support.library_seed import seed_library
 from tests._support.timing import HANG_GUARD_S
-from tests.rag_fixtures import seed_ready_fts
 
 
 def test_saving_uploads_runs_on_a_worker_thread(monkeypatch, tmp_path: Path) -> None:
@@ -91,34 +90,15 @@ async def test_event_loop_keeps_serving_while_an_upload_is_written(
 
 
 def test_recording_an_indexed_file_hash_runs_on_a_worker_thread(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, library_search
 ) -> None:
     """Re-hashes the whole file, once per indexed document."""
     kb_dir = tmp_path / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir()
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps(
-            {"provider": "library_search", "signature": "library_search", "version": "version-1"}
-        ),
-        encoding="utf-8",
-    )
-    seed_ready_fts(version_dir)
     doc = raw_dir / "ok.txt"
     doc.write_text("hello", encoding="utf-8")
-
-    class _OkRagService:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        async def add_documents(self, *_args: Any, **_kwargs: Any) -> bool:
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _OkRagService)
+    seed_library(kb_dir, library_search.fresh_label(), {"ok.txt": "hello"})
 
     adder = DocumentAdder(kb_name="kb", base_dir=str(tmp_path))
     recorded: dict[str, int] = {}

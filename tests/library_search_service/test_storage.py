@@ -1903,6 +1903,48 @@ def test_allocate_row_ids_handles_missing_sqlite_sequence_entry(tmp_path: Path) 
     assert allocate_row_ids(tmp_path, 2) == [9, 10]
 
 
+def test_read_owned_store_skips_corrupted_sibling_libraries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage.read import ReadFailure, _owned_store
+
+    registry = LibraryRegistry(tmp_path)
+    add_passage(tmp_path, "target-lib", "doc-a", "synthetic target")
+    add_passage(tmp_path, "broken-open", "doc-b", "synthetic open failure")
+    add_passage(tmp_path, "broken-query", "doc-c", "synthetic query failure")
+    foreign_chunk = add_passage(tmp_path, "other-valid", "doc-d", "synthetic foreign passage")
+
+    # Drop the table ahead of time so the read-only query fails with sqlite3.Error.
+    broken_store = registry.open("broken-query", create=False)
+    broken_store.connection.execute("DROP TABLE library_passages")
+    broken_store.connection.commit()
+    broken_store.close()
+
+    missing_passage_id = "missing-chunk-id"
+    original_open = registry.open
+
+    def patched_open(label: str, *, create: bool = True, read_only: bool = False):
+        if label == "broken-open" and read_only:
+            raise OSError("sibling unreadable")
+        return original_open(label, create=create, read_only=read_only)
+
+    monkeypatch.setattr(registry, "open", patched_open)
+    store = _owned_store(registry, "target-lib", None, [missing_passage_id])
+    try:
+        assert store is not None
+        assert store.label == "target-lib"
+        docs = [
+            row[0] for row in store.connection.execute("SELECT document_key FROM library_documents")
+        ]
+        assert docs == ["doc-a"]
+    finally:
+        store.close()
+
+    with pytest.raises(ReadFailure) as exc_info:
+        _owned_store(registry, "target-lib", None, [foreign_chunk])
+    assert exc_info.value.code == "document_not_found"
+
+
 def test_legacy_database_without_clipped_ratio_column_migrates_safely(tmp_path: Path) -> None:
     db_path = tmp_path / "legacy-clip.sqlite3"
     conn = sqlite3.connect(db_path)

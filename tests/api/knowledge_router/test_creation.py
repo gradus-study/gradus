@@ -13,6 +13,7 @@ from deeptutor.access.account import (
     set_current_user,
 )
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.library_seed import seed_library
 from tests.account_fixtures import auth_headers
 
 try:
@@ -43,7 +44,9 @@ from tests.api.knowledge_router.support import (
 )
 
 
-def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) -> None:
+def test_create_kb_does_not_require_llm_precheck(
+    monkeypatch, tmp_path: Path, library_search
+) -> None:
     manager = knowledge_router_module.current_kb_manager()
     # Patch the source module, not the router's namespace: the router does not
     # import this symbol at all, so a `raising=False` patch on it would create
@@ -67,10 +70,17 @@ def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) ->
     assert manager.config["knowledge_bases"]["kb-new"]["rag_provider"] == "library_search"
     assert manager.config["knowledge_bases"]["kb-new"]["needs_reindex"] is False
     assert manager.config["knowledge_bases"]["kb-new"]["status"] == "ready"
-    assert (manager.base_dir / "kb-new" / "version-1").is_dir()
+    from deeptutor.services.rag.library_search_readers import read_library_statuses
+
+    kb_dir = manager.base_dir / "kb-new"
+    status = read_library_statuses([kb_dir])[kb_dir]
+    assert status["usable"] is True
+    assert status["document_count"] == 1
 
 
-def test_create_coerces_legacy_provider_to_library_search(monkeypatch, tmp_path: Path) -> None:
+def test_create_coerces_legacy_provider_to_library_search(
+    monkeypatch, tmp_path: Path, library_search
+) -> None:
     """Unknown/removed provider strings silently normalize to library_search."""
     manager = knowledge_router_module.current_kb_manager()
 
@@ -87,7 +97,9 @@ def test_create_coerces_legacy_provider_to_library_search(monkeypatch, tmp_path:
 
 
 @pytest.mark.parametrize("form", [{}, {"rag_provider": ""}])
-def test_create_defaults_new_kb_to_library_search(monkeypatch, tmp_path: Path, form) -> None:
+def test_create_defaults_new_kb_to_library_search(
+    monkeypatch, tmp_path: Path, form, library_search
+) -> None:
     """A new KB with no provider named gets library_search, not the legacy default."""
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -203,7 +215,7 @@ def test_upload_returns_409_when_kb_needs_reindex(monkeypatch, tmp_path: Path) -
     assert "needs reindex" in response.json()["detail"].lower()
 
 
-def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path) -> None:
+def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path, library_search) -> None:
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
         manager,
@@ -214,6 +226,11 @@ def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path) -> None:
             "needs_reindex": False,
             "status": "ready",
         },
+    )
+    seed_library(
+        manager.base_dir / "ready-kb",
+        library_search.fresh_label(),
+        {"existing.txt": "Synthetic existing library content."},
     )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:

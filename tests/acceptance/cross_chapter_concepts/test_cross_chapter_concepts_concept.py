@@ -1,9 +1,9 @@
 """Concept decomposition, per-concept pools and sub-question scoring, guaranteed seats, trace fields,
 hard request cap and invariants of cross-chapter retrieval.
 
-Offline only: the judge (JEV stub), the concept client, the lane writer client and the FTS document loader are
-fakes defined in this module. No network, no LLM, no book text, no settings files. Synthetic Chinese and
-English text only. Helpers here are shared with the other modules of this directory (loaded by path).
+The real search service stores and retrieves synthetic Chinese and English passages.
+The judge (JEV stub), concept client and lane writer client fake only model boundaries.
+Helpers here are shared with the other modules of this directory (loaded by path).
 
 Stub contract:
   J1  The JEV stub is called as judge.score(query, candidates, **kwargs) and records `query` (the request state
@@ -36,10 +36,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.lanes import LLMLaneQueryWriter  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 _HERE = Path(__file__).resolve().parent
 
@@ -233,16 +234,7 @@ def build_rig(
     """Index ``documents`` as KB ``books``; the pipeline gets the stubs above and no expander (lane writers used)."""
     log: list[tuple[Any, ...]] = []
     kb_base = root / "knowledge_bases"
-    raw = kb_base / "books" / "raw"
-    raw.mkdir(parents=True)
-    paths = []
-    for name in documents:
-        path = raw / name
-        path.write_bytes(b"fake")
-        paths.append(str(path))
-    fts = FulltextIndex(
-        str(kb_base), document_loader=lambda path, _kb: list(documents.get(path.name, []))
-    )
+    c1.seed_documents(root, documents)
     cfg = config or make_config()
     judge = ScriptedJudge(
         log, question=question, sub_scores=sub_scores, whole=whole, on_call=on_call
@@ -258,10 +250,8 @@ def build_rig(
         config=cfg,
         lane_writers=lanes,
         judge=judge,
-        fts_pipeline=fts,
         concept_client=concept,
     )
-    assert asyncio.run(pipeline.initialize("books", paths))
     return Rig(pipeline, judge, concept, writer, log, question)
 
 

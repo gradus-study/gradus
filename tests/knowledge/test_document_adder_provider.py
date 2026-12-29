@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -13,21 +15,8 @@ from deeptutor.knowledge.add_documents import (
     add_documents,
     remove_raw_document,
 )
-from deeptutor.services.rag.index_probe import require_index_for_adding
-from tests.rag_fixtures import seed_ready_fts
-
-
-def _write_provider_version(kb_dir: Path, provider: str) -> None:
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir(parents=True)
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
-    meta = {"provider": provider, "signature": provider, "version": "version-1"}
-    (version_dir / "meta.json").write_text(
-        json.dumps(meta),
-        encoding="utf-8",
-    )
-    seed_ready_fts(version_dir)
+from deeptutor.services.rag.service import RAGService
+from tests._support.library_seed import seed_library
 
 
 def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
@@ -35,9 +24,10 @@ def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
 ) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
     (tmp_path / "kb_config.json").write_text(
-        json.dumps({"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "library_search"}}}),
+        json.dumps(
+            {"knowledge_bases": {"fts-kb": {"path": "fts-kb", "rag_provider": "library_search"}}}
+        ),
         encoding="utf-8",
     )
 
@@ -49,7 +39,6 @@ def test_document_adder_reads_provider_from_kb_config_when_metadata_missing(
 def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> None:
     kb_dir = tmp_path / "fts-kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
 
     adder = DocumentAdder(
         kb_name="fts-kb",
@@ -58,6 +47,27 @@ def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> Non
     )
 
     assert adder.rag_provider == "library_search"
+
+
+def test_add_documents_rejects_a_service_reported_broken_library(
+    tmp_path: Path, library_search
+) -> None:
+    kb_dir = tmp_path / "kb"
+    label = library_search.fresh_label()
+    seed_library(kb_dir, label, {"one.txt": "synthetic passage"})
+    database = Path(library_search.environment["LIBRARY_SEARCH_DATA_DIR"]) / f"{label}.sqlite3"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("DROP TABLE chunks")
+        connection.commit()
+
+    class MustNotAdd:
+        async def add_documents(self, *_args, **_kwargs):
+            raise AssertionError("an unusable library must be rejected before writing")
+
+    service = RAGService(kb_base_dir=str(tmp_path), provider="library_search")
+    service._pipelines["library_search"] = MustNotAdd()
+    with pytest.raises(ValueError, match="reindex required: .*vector_index_corrupt"):
+        asyncio.run(service.add_documents("kb", []))
 
 
 @pytest.mark.asyncio
@@ -94,21 +104,6 @@ async def test_document_adder_captures_and_revalidates_its_owner(tmp_path, make_
     assert seen == [(owner.id, workspace_id)]
 
 
-def test_adding_rejects_unready_existing_version(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "kb"
-    kb_dir.mkdir()
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir()
-    (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
-    (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "library_search", "signature": "sig", "version": "version-1"}),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="reindex required"):
-        require_index_for_adding(kb_dir, "library_search")
-
-
 def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Path) -> None:
     """Create-then-upload (no files at create time) must not look uninitialized."""
     (tmp_path / "Medicine").mkdir()
@@ -121,23 +116,6 @@ def test_document_adder_allows_empty_library_search_kb_to_bootstrap(tmp_path: Pa
 
     assert adder.rag_provider == "library_search"
     assert adder.raw_dir.is_dir()
-
-
-def test_unready_index_reports_probe_summary(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    version = kb_dir / "version-1"
-    version.mkdir()
-    (version / "meta.json").write_text(
-        '{"provider": "library_search", "signature": "sig", "version": "version-1"}',
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="no ready library_search index") as caught:
-        require_index_for_adding(kb_dir, "library_search")
-
-    assert "not initialized" not in str(caught.value)
-    assert "Index version is not published and ready." in str(caught.value)
 
 
 def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
@@ -160,37 +138,6 @@ def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
         DocumentAdder(kb_name="Medicine", base_dir=str(tmp_path), rag_provider="library_search")
 
     assert "not initialized" not in str(caught.value)
-
-
-def test_process_new_documents_returns_failures_without_marking_processed(
-    monkeypatch, tmp_path: Path
-) -> None:
-    kb_dir = tmp_path / "kb"
-    raw_dir = kb_dir / "raw"
-    raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
-    doc = raw_dir / "bad.txt"
-    doc.write_text("hello", encoding="utf-8")
-
-    class _FailingRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            raise RuntimeError("provider exploded")
-
-    monkeypatch.setattr(
-        "deeptutor.knowledge.add_documents.RAGService",
-        _FailingRagService,
-    )
-
-    adder = DocumentAdder(kb_name="kb", base_dir=str(tmp_path))
-    result = asyncio.run(adder.process_new_documents([doc]))
-
-    assert result.processed_files == []
-    assert result.failed_count == 1
-    assert "provider exploded" in result.failure_summary()
-    assert adder.get_ingested_hashes() == {}
 
 
 def test_remove_raw_document_deletes_file_and_hash_without_index(
@@ -251,212 +198,3 @@ def test_remove_raw_document_uses_relative_key_for_nested_file(
     assert removal.rel_path == "papers/2024/a.pdf"
     remaining = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
     assert remaining["file_hashes"] == {"other.pdf": "keep"}
-
-
-@pytest.mark.parametrize("storage", ["version-1"])
-def test_empty_bootstrap_does_not_replace_broken_existing_index(tmp_path, storage):
-    kb_dir = tmp_path / "kb"
-    (kb_dir / storage).mkdir(parents=True)
-    with pytest.raises(ValueError, match="reindex|not initialized"):
-        require_index_for_adding(kb_dir, "library_search")
-
-
-def _library_search_adder(tmp_path: Path, names: list[str]) -> tuple[DocumentAdder, list[Path]]:
-    kb_dir = tmp_path / "kb"
-    raw_dir = kb_dir / "raw"
-    raw_dir.mkdir(parents=True)
-    _write_provider_version(kb_dir, "library_search")
-    files = []
-    for name in names:
-        path = raw_dir / name
-        path.write_text(name, encoding="utf-8")
-        files.append(path)
-    return DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider="library_search"), files
-
-
-def test_library_search_indexes_a_folder_batch_in_one_publish(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
-    calls: list[list[str]] = []
-
-    class _BatchService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, _kb_name, file_paths, **kwargs):
-            calls.append(list(file_paths))
-            kwargs["indexed_file_callback"](file_paths)
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _BatchService)
-
-    result = asyncio.run(adder.process_new_documents(files))
-
-    assert calls == [[str(path) for path in files]]
-    assert result.processed_files == files
-    assert result.failures == []
-    assert set(adder.get_ingested_hashes()) == {"a.txt", "b.txt"}
-
-
-def test_library_search_batch_reports_files_the_provider_skipped(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _library_search_adder(tmp_path, ["kept.txt", "skipped.txt"])
-
-    class _PartialService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, _kb_name, file_paths, **kwargs):
-            kwargs["indexed_file_callback"](file_paths[:1])
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _PartialService)
-
-    result = asyncio.run(adder.process_new_documents(files))
-
-    assert result.processed_files == [files[0]]
-    assert result.failed_count == 1
-    assert "skipped" in result.failure_summary()
-    assert set(adder.get_ingested_hashes()) == {"kept.txt"}
-
-
-def test_library_search_batch_failure_retries_one_file_at_a_time(monkeypatch, tmp_path: Path) -> None:
-    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
-    calls: list[list[str]] = []
-
-    class _FallbackService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, _kb_name, file_paths, **_kwargs):
-            calls.append(list(file_paths))
-            if len(file_paths) > 1:
-                raise RuntimeError("batch exploded")
-            return True
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _FallbackService)
-
-    result = asyncio.run(adder.process_new_documents(files))
-
-    assert calls == [[str(path) for path in files], [str(files[0])], [str(files[1])]]
-    assert result.processed_files == files
-    assert result.failures == []
-
-
-def test_library_search_batch_permission_error_is_not_retried(monkeypatch, tmp_path: Path) -> None:
-    from deeptutor.services.setup.data_volume import DataVolumePermissionError
-
-    adder, files = _library_search_adder(tmp_path, ["a.txt", "b.txt"])
-    calls: list[int] = []
-
-    class _DeniedService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs):
-            calls.append(1)
-            raise PermissionError("denied")
-
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", _DeniedService)
-
-    with pytest.raises(DataVolumePermissionError):
-        asyncio.run(adder.process_new_documents(files))
-    assert calls == [1]
-
-
-@pytest.mark.parametrize("provider", ["library_search"])
-def test_empty_fts_kb_bootstraps_version_1_and_is_searchable(tmp_path: Path, provider: str) -> None:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
-
-    kb_dir = tmp_path / "kb"
-    kb_dir.mkdir(parents=True)
-    (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": provider, "parse_policy": "cache_only"}),
-        encoding="utf-8",
-    )
-
-    doc = tmp_path / "synthetic_chapter.md"
-    doc.write_text(
-        "# Linear Algebra\n\nEigenvalues and eigenvectors characterize linear transformations.\n",
-        encoding="utf-8",
-    )
-
-    adder = DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider=provider)
-    staged = adder.add_documents([str(doc)])
-    assert len(staged) == 1
-
-    result = asyncio.run(adder.process_new_documents(staged))
-    assert result.processed_count == 1
-    assert not result.has_failures
-    adder.update_metadata(result.processed_count)
-
-    assert (kb_dir / "version-1" / "fulltext_index.sqlite3").is_file()
-    assert (kb_dir / "version-1" / "meta.json").is_file()
-
-    search_result = asyncio.run(FulltextIndex(str(tmp_path)).search("Eigenvalues", "kb"))
-    assert search_result["sources"]
-    assert "Eigenvalues" in search_result["content"]
-
-
-@pytest.mark.parametrize("provider", ["library_search"])
-def test_broken_fts_version_still_requires_reindex(tmp_path: Path, provider: str) -> None:
-    kb_dir = tmp_path / "kb"
-    (kb_dir / "raw").mkdir(parents=True)
-    version = kb_dir / "version-1"
-    version.mkdir()
-    (version / "meta.json").write_text(
-        json.dumps({"provider": provider, "signature": provider, "version": "version-1"}),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(ValueError, match="reindex required") as caught:
-        require_index_for_adding(kb_dir, provider)
-
-    assert "not initialized" not in str(caught.value)
-
-
-@pytest.mark.parametrize("provider", ["library_search"])
-def test_empty_fts_kb_bootstraps_multiple_files_and_both_are_searchable(
-    tmp_path: Path, provider: str
-) -> None:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
-        FulltextIndex,
-    )
-
-    kb_dir = tmp_path / "kb"
-    kb_dir.mkdir(parents=True)
-    (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": provider, "parse_policy": "cache_only"}),
-        encoding="utf-8",
-    )
-
-    doc1 = tmp_path / "chapter_one.md"
-    doc1.write_text(
-        "# Linear Algebra\n\nEigenvalues characterize linear transformations.\n",
-        encoding="utf-8",
-    )
-    doc2 = tmp_path / "chapter_two.md"
-    doc2.write_text(
-        "# Classical Mechanics\n\nHamiltonian dynamics describes phase space trajectories.\n",
-        encoding="utf-8",
-    )
-
-    adder = DocumentAdder(kb_name="kb", base_dir=str(tmp_path), rag_provider=provider)
-    staged = adder.add_documents([str(doc1), str(doc2)])
-    assert len(staged) == 2
-
-    result = asyncio.run(adder.process_new_documents(staged))
-    assert result.processed_count == 2
-    assert not result.has_failures
-    adder.update_metadata(result.processed_count)
-
-    assert (kb_dir / "version-1" / "fulltext_index.sqlite3").is_file()
-    assert (kb_dir / "version-1" / "meta.json").is_file()
-
-    pipeline = FulltextIndex(str(tmp_path))
-    first_hit = asyncio.run(pipeline.search("Eigenvalues", "kb"))
-    second_hit = asyncio.run(pipeline.search("Hamiltonian", "kb"))
-    assert first_hit["sources"]
-    assert "Eigenvalues" in first_hit["content"]
-    assert second_hit["sources"]
-    assert "Hamiltonian" in second_hit["content"]

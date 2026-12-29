@@ -1,7 +1,7 @@
 # Modified by the Gradus project, 2026.
 """Stable identity of a parse configuration.
 
-Mirrors :class:`~deeptutor.services.rag.index_versioning.EmbeddingSignature`:
+Mirrors :class:`~deeptutor.services.rag.embedding_signature.EmbeddingSignature`:
 only the fields that change the produced artifact go into the hash, so
 re-parsing the same bytes with the same config hits cache, while a
 backend/version/knob change yields a fresh signature dir and forces a re-parse.

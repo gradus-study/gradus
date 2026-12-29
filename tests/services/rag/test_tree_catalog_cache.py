@@ -30,13 +30,17 @@ from tests._support.parsed_pages import seed_cache as _seed_cache
 from tests._support.parsed_pages import toc_pages as _toc_pages
 from tests._support.recognized_books import (
     add_book,
-    index_again,
-    index_folder,
-    kept_catalogs,
     printed_pdf,
     recognize,
-    rename_kept_section,
     resource,
+)
+from tests.services.rag._catalog_service_support import (
+    catalog_dir,
+    catalogs,
+    document_id,
+    edit_tree,
+    maybe_document_id,
+    tree_file,
 )
 
 pytestmark = pytest.mark.usefixtures("explicit_account")
@@ -59,15 +63,20 @@ def book(library) -> Path:
 
 def _build(library) -> dict[str, TreeDocument]:
     documents, _storage, _database = TreeCatalogBuilder.build(resource(library))
-    return {document.document_key: document for document in documents}
+    return {document.file_name: document for document in documents}
 
 
 def _open(library, key: str = KEY):
-    return TreeCatalogBuilder.document_sections(resource(library), key)
+    return TreeCatalogBuilder.document_sections(resource(library), document_id(library, key))
 
 
 def _kept(library, key: str = KEY):
-    return TreeCatalogBuilder.cached_document_sections(resource(library), key)
+    key_id = maybe_document_id(library, key)
+    return (
+        None
+        if key_id is None
+        else TreeCatalogBuilder.cached_document_sections(resource(library), key_id)
+    )
 
 
 def _titles(catalog) -> list[str]:
@@ -75,15 +84,11 @@ def _titles(catalog) -> list[str]:
 
 
 def _tree_file(library) -> Path:
-    return index_folder(library) / "p1b11d_tree_catalog.json"
+    return tree_file(library)
 
 
 def _edit_tree(library, key: str, **fields: Any) -> None:
-    """Change what the kept tree says of one book, to tell reading it from building it."""
-    payload = json.loads(_tree_file(library).read_text(encoding="utf-8"))
-    [record] = [item for item in payload["documents"] if item["document_key"] == key]
-    record.update(fields)
-    _tree_file(library).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    edit_tree(library, key, **fields)
 
 
 def _one_section(title: str, end_page: int) -> list[dict[str, Any]]:
@@ -117,13 +122,13 @@ def test_document_sections_reads_only_the_requested_book(library, monkeypatch) -
 
     catalog = _open(library, "second.pdf")
 
-    assert catalog.document.document_key == "second.pdf"
+    assert catalog.document.document_key == document_id(library, "second.pdf")
     assert _titles(catalog) == ["Chapter second.pdf"]
     assert parsed["second.pdf"] in opened
     assert parsed["first.pdf"] not in opened
     # A text takes its sections from its own chunks, not from those of its neighbours.
     assert _titles(_open(library, "other.md")) == ["另一份"]
-    assert sorted(kept_catalogs(library)) == ["other.md", "second.pdf"]
+    assert sorted(catalogs(library)) == ["other.md", "second.pdf"]
 
 
 def test_a_rejected_catalog_is_cleared_and_warned_with_counts_only(library, caplog) -> None:
@@ -169,18 +174,20 @@ def test_document_sections_persists_and_reuses_the_complete_catalog(library, boo
         "第二章 另一主题",
         "第一节 | 另一小节",
     ]
-    [path] = index_folder(library).glob("p1b11d_document_catalog_*.json")
+    [path] = catalogs(library).values()
     # The document key itself never becomes part of the file name.
     assert "synthetic" not in path.name
 
     second = _kept(library)
     assert second is not None
     assert second.sections == first.sections
-    assert second.document.document_key == KEY
+    assert second.document.document_key == document_id(library, KEY)
     assert second.truncated is False
 
     # It is the file that answers, not another build.
-    rename_kept_section(path, "只在文件里")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["sections"][0]["title"] = "只在文件里"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     assert _titles(_kept(library))[0] == "只在文件里"
 
 
@@ -207,17 +214,17 @@ def test_a_persisted_catalog_is_never_served_to_another_library(
 
 def test_a_replaced_book_is_not_answered_from_the_catalog_of_the_old_one(library, book) -> None:
     """The new file takes the same key in the same index, beside the kept catalog."""
-    folder = index_folder(library)
+    folder = catalog_dir(library)
     assert "第一章 合成主题" in _titles(_open(library))
-    [path] = kept_catalogs(library).values()
+    [path] = catalogs(library).values()
 
     def swap(edition: str) -> None:
         pages = {"1": _toc_pages(), "2": [_page(0, [_block("heading", "换过的章节")])]}
         add_book(library, KEY, pages[edition], edition=edition)
-        index_again(library, KEY)
+        library.index()
 
     swap("2")
-    assert index_folder(library) == folder
+    assert catalog_dir(library) == folder
     assert path.exists()
     assert _kept(library) is None
 
@@ -228,7 +235,7 @@ def test_a_replaced_book_is_not_answered_from_the_catalog_of_the_old_one(library
     swap("2")
     assert _titles(_open(library)) == ["换过的章节"]
     assert _titles(_kept(library)) == ["换过的章节"]
-    assert kept_catalogs(library) == {KEY: path}
+    assert catalogs(library) == {KEY: path}
 
 
 def test_a_replaced_text_is_not_answered_from_the_catalog_of_the_old_one(library) -> None:
@@ -238,7 +245,7 @@ def test_a_replaced_text_is_not_answered_from_the_catalog_of_the_old_one(library
     assert _titles(_open(library, "guide.md")) == ["旧的小节"]
 
     library.add({"guide.md": "# 换过的小节\n\n合成正文。\n"})
-    index_again(library, "guide.md")
+    library.index()
 
     assert _kept(library, "guide.md") is None
     assert _titles(_open(library, "guide.md")) == ["换过的小节"]
@@ -258,18 +265,19 @@ def test_document_catalog_is_stale_when_any_freshness_input_changes(
     assert _kept(library) is not None
 
     # The parser signature used by the index changed.
-    folder = index_folder(library)
-    records = storage.read_parse_signatures(folder)
-    changed = {KEY: {**records[KEY], "parser_signature": "another-sig"}}
-    storage.write_parse_signatures(folder, changed)
+    parse_dir = book_catalog.TreeCatalogBuilder._parse_storage_dir(library.folder)
+    records = storage.read_parse_signatures(parse_dir)
+    key = document_id(library, KEY)
+    changed = {key: {**records[key], "parser_signature": "another-sig"}}
+    storage.write_parse_signatures(parse_dir, changed)
     assert _kept(library) is None
-    storage.write_parse_signatures(folder, records)
+    storage.write_parse_signatures(parse_dir, records)
     assert _kept(library) is not None
 
     # The index does not say any more which parser it used.
-    (folder / storage.PARSE_SIGNATURES_FILENAME).unlink()
+    (parse_dir / storage.PARSE_SIGNATURES_FILENAME).unlink()
     assert _kept(library) is None
-    storage.write_parse_signatures(folder, records)
+    storage.write_parse_signatures(parse_dir, records)
     assert _kept(library) is not None
 
     # A rewritten parse cache changes ``_parse_state``.
@@ -281,7 +289,7 @@ def test_document_catalog_is_stale_when_any_freshness_input_changes(
 def test_a_corrupt_document_catalog_is_rebuilt(library, book) -> None:
     first = _open(library)
     assert first is not None
-    [path] = kept_catalogs(library).values()
+    [path] = catalogs(library).values()
     path.write_text("{not json", encoding="utf-8")
 
     assert _kept(library) is None
@@ -294,9 +302,9 @@ def test_a_corrupt_document_catalog_is_rebuilt(library, book) -> None:
 
 def test_forgetting_a_document_removes_its_persisted_catalog(library, book) -> None:
     assert _open(library) is not None
-    [path] = kept_catalogs(library).values()
+    [path] = catalogs(library).values()
 
-    TreeCatalogBuilder.forget_document_catalog(resource(library), KEY)
+    TreeCatalogBuilder.forget_document_catalog(resource(library), document_id(library, KEY))
 
     assert not path.exists()
     assert _kept(library) is None
@@ -414,7 +422,9 @@ def test_out_of_range_sections_round_trip_to_a_cache_hit(library, monkeypatch) -
 
     second = _build(library)
 
-    assert sorted(calls) == ["good.pdf", "narrow.pdf"]
+    assert sorted(calls) == sorted(
+        [document_id(library, "good.pdf"), document_id(library, "narrow.pdf")]
+    )
     assert _tree_file(library).stat().st_mtime_ns == written
     assert first == second
     narrow = second["narrow.pdf"]

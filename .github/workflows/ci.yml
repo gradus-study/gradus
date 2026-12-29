@@ -262,6 +262,13 @@ jobs:
           python -m pip install --upgrade pip
           # Retried: large downloads from the mirror intermittently fail with SSL BAD_RECORD_MAC; finished files stay cached.
           for i in 1 2 3; do pip install -r requirements/dev.txt -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt -r requirements/modules/providers.txt -r requirements/modules/research.txt -c deploy/prod/constraints.txt && break; [ "$i" = 3 ] && exit 1; done
+      - name: Set up CPython 3.14 for library search service tests
+        run: |
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TOOL_CACHE/uv-python"
+          uv python install 3.14
+          uv venv --python 3.14 --seed --clear "$RUNNER_TEMP/lss-ci-py314"
+          for i in 1 2 3; do "$RUNNER_TEMP/lss-ci-py314/bin/pip" install -r requirements/library-search-service.txt && break; [ "$i" = 3 ] && exit 1; done
+          echo "LIBRARY_SEARCH_TEST_PYTHON=$RUNNER_TEMP/lss-ci-py314/bin/python" >> "$GITHUB_ENV"
       - name: Contracts (the copy of gradus-ocr's schemas keeps its recorded hashes; own schemas match the models)
         if: startsWith(matrix.shard, '1/')
         run: |
@@ -798,6 +805,13 @@ jobs:
           pip install -e . --no-deps
           [ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0
           npm --prefix web ci
+      - name: Set up CPython 3.14 for library search service tests
+        run: |
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TOOL_CACHE/uv-python"
+          uv python install 3.14
+          uv venv --python 3.14 --seed --clear "$RUNNER_TEMP/lss-ci-py314"
+          for i in 1 2 3; do "$RUNNER_TEMP/lss-ci-py314/bin/pip" install -r requirements/library-search-service.txt && break; [ "$i" = 3 ] && exit 1; done
+          echo "LIBRARY_SEARCH_TEST_PYTHON=$RUNNER_TEMP/lss-ci-py314/bin/python" >> "$GITHUB_ENV"
       - name: Install Chromium and WebKit
         working-directory: web
         run: npx playwright install --with-deps --only-shell chromium webkit

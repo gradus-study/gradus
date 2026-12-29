@@ -123,7 +123,7 @@ def test_deleting_the_kb_removes_its_synced_store(tmp_path: Path, monkeypatch) -
     library of the same name is connected again.
     """
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     try:
         from deeptutor.capabilities.marginnote4.store import MarginNoteStore, resolve_db_path
 
@@ -137,7 +137,7 @@ def test_deleting_the_kb_removes_its_synced_store(tmp_path: Path, monkeypatch) -
         assert not db_path.exists()
         assert "Lib" not in manager.config.get("knowledge_bases", {})
     finally:
-        PathService.reset_instance()
+        monkeypatch.setattr(PathService, "_instance", None)
 
 
 def test_deleting_an_obsidian_kb_leaves_its_vault_alone(tmp_path: Path) -> None:
@@ -171,7 +171,7 @@ def test_register_rejects_a_name_that_derives_an_existing_store(
     collision needs a character the name rule allows — a dot does.
     """
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     try:
         manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
         manager.register_marginnote4_kb("My Lib")
@@ -183,12 +183,12 @@ def test_register_rejects_a_name_that_derives_an_existing_store(
         manager.register_marginnote4_kb("Other Lib")
         assert set(manager.config["knowledge_bases"]) == {"My Lib", "Other Lib"}
     finally:
-        PathService.reset_instance()
+        monkeypatch.setattr(PathService, "_instance", None)
 
 
 def test_recorded_path_neither_claims_nor_deletes_a_store(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
-    PathService.reset_instance()
+    monkeypatch.setattr(PathService, "_instance", None)
     try:
         shared = tmp_path / "shared.db"
         shared.write_bytes(b"not ours")
@@ -199,4 +199,4 @@ def test_recorded_path_neither_claims_nor_deletes_a_store(tmp_path: Path, monkey
         assert manager.delete_knowledge_base("Second", confirm=True) is True
         assert shared.read_bytes() == b"not ours"
     finally:
-        PathService.reset_instance()
+        monkeypatch.setattr(PathService, "_instance", None)

@@ -1,14 +1,5 @@
 # Modified by the Gradus project, 2026.
-"""Probe an external folder before mounting it as a *linked* knowledge base.
-
-Linking reuses a self-contained index a user already built — no copy, no
-re-index (see :data:`deeptutor.knowledge.kb_types.LINKED_KB_TYPE`). Before we
-register a pointer we must answer one question for the user: **does this
-folder actually hold a ready index for the chosen engine?** We reuse the
-standard version discovery (``list_kb_versions``) so the same "is this KB
-ready?" logic that lists ordinary KBs decides linkability.
-
-"""
+"""Check an external library through the library search service before linking it."""
 
 from __future__ import annotations
 
@@ -224,7 +215,7 @@ def _is_within(path: Path, root: Path) -> bool:
 def probe_linked_folder(folder_path: str, provider: str) -> ProbeResult:
     """Inspect ``folder_path`` for a ready ``provider`` index.
 
-    Always returns a :class:`ProbeResult` (never raises): ``error`` set means
+    Returns a :class:`ProbeResult`: ``error`` set means
     the folder cannot be linked; ``warnings`` are non-fatal cautions the user
     confirms. The caller is responsible for any path-jail / access checks.
     """
@@ -245,41 +236,23 @@ def probe_linked_folder(folder_path: str, provider: str) -> ProbeResult:
 
     result.external_path = str(folder.resolve())
 
-    from deeptutor.services.rag.index_probe import inspect_kb_versions
+    from deeptutor.services.rag.library_search_readers import (
+        has_library_identity,
+        read_library_statuses,
+    )
 
-    versions = inspect_kb_versions(folder, provider)
-    ready = [v for v in versions if v.get("ready")]
-    if not ready:
-        failure = next(
-            (str(v.get("failure_summary") or "") for v in versions if v.get("failure_summary")),
-            "",
-        )
-        result.error = (
-            failure
-            or "No ready index found in this folder. Point at a knowledge base folder "
-            "that contains a built index (a 'version-N' directory)."
-        )
+    if not has_library_identity(folder):
+        result.error = "No service library identity is registered for this folder."
+        return result
+    status = read_library_statuses([folder])[folder]
+    if not status["usable"]:
+        result.error = f"No ready index found for this library: {status['reason_code']}."
         return result
 
-    latest = ready[0]  # inspect_kb_versions preserves newest-first ordering.
-    result.version = str(latest.get("version") or "")
-    doc_count = latest.get("doc_count")
-    result.doc_count = (
-        int(doc_count) if isinstance(doc_count, int) else _best_effort_doc_count(folder)
-    )
+    result.version = status["fulltext_version"]
+    result.doc_count = status["document_count"]
     result.ok = result.error is None
     return result
-
-
-def _best_effort_doc_count(folder: Path) -> Optional[int]:
-    """Count source files under ``raw/`` if the linked folder ships them."""
-    raw = folder / "raw"
-    if not raw.is_dir():
-        return None
-    try:
-        return sum(1 for p in raw.rglob("*") if p.is_file())
-    except OSError:
-        return None
 
 
 __all__ = [

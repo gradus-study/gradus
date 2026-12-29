@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.services.rag.pipelines.library_search import writer_llm
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.intent import ChunkType, RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import (
     JudgeResult,
@@ -35,6 +36,7 @@ from deeptutor.services.rag.pipelines.library_search.language import (
 )
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
+from tests._support.library_pipeline import FakeExpander, FakeJudge, build_pipeline
 
 _HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
@@ -60,7 +62,10 @@ def _config(**overrides: object) -> LibrarySearchConfig:
 
 class _RoundWriter(LaneQueryWriter):
     def __init__(
-        self, language: str, rounds: dict[int, list[str]], events: list[tuple[str, str]] | None = None
+        self,
+        language: str,
+        rounds: dict[int, list[str]],
+        events: list[tuple[str, str]] | None = None,
     ) -> None:
         self.language = language
         self.rounds = rounds
@@ -266,27 +271,19 @@ def test_source_render_is_omitted_when_lane_has_no_language_content(tmp_path) ->
 
 
 def test_a_cancelled_round_marks_its_unfinished_queries_cancelled(tmp_path) -> None:
-    from deeptutor.services.rag.pipelines.library_search.lanes import FtsQueryExecutor
-
-    database = tmp_path / "locked.sqlite3"
-    lock = storage.create_database(database)
-    lock.execute("PRAGMA journal_mode=DELETE")
-    lock.execute("BEGIN EXCLUSIVE")
-
-    def search(_directory, *, queries, **kwargs):
-        return storage.search_database(database, queries[0], top_k=5)
-
-    executor = FtsQueryExecutor(search, storage_dir=None, per_query_limit=5, document_keys=None)
+    class BlockedExecutor:
+        async def execute(self, _query: str) -> list[dict[str, Any]]:
+            await asyncio.Event().wait()
+            return []
 
     lane = LanguageLane("zh", SourceLaneQueryWriter("zh"), QueryText("特征值"), per_round_limit=2)
 
     async def run() -> None:
-        try:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(lane.generate_round(1, executor, None), 0.05)
-        finally:
-            lock.rollback()
-            lock.close()
+        task = asyncio.create_task(lane.generate_round(1, BlockedExecutor(), None))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
     asyncio.run(run())
     assert [entry["status"] for entry in lane.state.trace] == ["cancelled"]
@@ -342,23 +339,17 @@ def _build_pipeline(
     writers: dict[str, LaneQueryWriter],
     judge: _Judge,
 ) -> LibrarySearchPipeline:
-    base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
-    source = raw / "source.md"
-    source.write_text(
-        "# Source\n\n特征值 eigenvalue matrix conformal 共形映射.",
-        encoding="utf-8",
-    )
-    fts = FulltextIndex(str(base))
-    assert asyncio.run(fts.initialize("books", [str(source)]))
-    return LibrarySearchPipeline(
-        str(base),
+    pipeline, _kb_dir, _raw = build_pipeline(
+        tmp_path,
+        ["source.md"],
         config=config,
-        lane_writers=writers,
-        judge=judge,
-        fts_pipeline=fts,
+        expander=FakeExpander([]),
+        judge=FakeJudge(lambda _query, rows: [0.2 for _row in rows]),
     )
+    pipeline._expander = None
+    pipeline._lane_writers = dict(writers)
+    pipeline._judge = judge
+    return pipeline
 
 
 def test_real_pipeline_spy_records_language_clean_fts_queries(
@@ -428,26 +419,6 @@ def test_llm_writer_failure_keeps_the_source_render_in_the_pipeline(
     assert "writer_failed:RuntimeError" in lanes["en"]["warnings"]
     assert lanes["zh"]["gate"]["status"] == "no_query"
     assert "zh" in result["retrieval"]["missing_languages"]
-
-
-def test_schema_error_in_one_lane_returns_pipeline_error_and_cancels_sibling(
-    tmp_path: Path,
-) -> None:
-    writers = {
-        "zh": _SlowRoundWriter("zh", {1: ["特征值"]}),
-        "en": _SlowRoundWriter("en", {1: ["eigenvalue"]}),
-    }
-    pipeline = _build_pipeline(
-        tmp_path,
-        config=_config(search_timeout_seconds=5.0),
-        writers=writers,
-        judge=_Judge(lambda rows: [0.2 for _ in rows]),
-    )
-    for database in tmp_path.rglob(storage.DB_FILENAME):
-        with sqlite3.connect(database) as connection:
-            connection.execute("PRAGMA user_version=0")
-    result = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))
-    assert result["error_type"] == "fts_schema_mismatch"
 
 
 def _deadline_timeout_result(
@@ -613,7 +584,10 @@ def test_invalid_writer_configuration_never_uses_an_llm(
         }
     )
     pipeline = _build_pipeline(
-        tmp_path, config=effort_only, writers={}, judge=_Judge(lambda rows: [])
+        tmp_path / "effort",
+        config=effort_only,
+        writers={},
+        judge=_Judge(lambda rows: []),
     )
     retrieval = asyncio.run(pipeline.search("特征值 eigenvalue", "books"))["retrieval"]
     assert retrieval["query_generation"] == "fallback"

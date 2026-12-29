@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from deeptutor.knowledge.document_registry import document_id_for_path
 from deeptutor.services.rag.pipelines.library_search.config import (
     DEGRADED_BEFORE_WEB_ENV,
     LEGACY_BM25_NEIGHBOURS_ENV,
@@ -23,14 +23,17 @@ from deeptutor.services.rag.pipelines.library_search.config import (
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import (
-    fts_expression,
-    tokenize,
-)
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.position import PositionRef, parse_position
+from tests.services.rag._rag_index_support import (
+    FigureLibrary,
+    parsing_pipeline,
+    replace_figures,
+    service_status,
+    stored_rows,
+)
 
 DIGEST = "c" * 64
 
@@ -80,7 +83,7 @@ def _write_headings(cache_root: Path) -> None:
     )
 
 
-def _index(tmp_path: Path, cache_root: Path) -> Path:
+def _index(tmp_path: Path, cache_root: Path):
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
@@ -90,135 +93,44 @@ def _index(tmp_path: Path, cache_root: Path) -> Path:
     def loader(_path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
         return [_page("book.pdf", index, text) for index, text in enumerate(PAGES)]
 
-    fts = FulltextIndex(str(base), cache_root=cache_root, document_loader=loader)
+    fts = parsing_pipeline(str(base), cache_root=cache_root, document_loader=loader)
     assert asyncio.run(fts.initialize("books", [str(path)]))
-    return base / "books" / "version-1"
+    return fts, base / "books"
 
 
-def test_catalog_missing_recorded_and_no_title_without_parse_cache(tmp_path: Path) -> None:
-    storage_dir = _index(tmp_path, tmp_path / "empty_cache")
-    meta = json.loads((storage_dir / "meta.json").read_text(encoding="utf-8"))
-    assert meta["schema_version"] == 9
-    assert meta["catalog_missing"] == ["book.pdf"]
-    with sqlite3.connect(storage_dir / "fulltext_index.sqlite3") as connection:
-        views = [row[0] for row in connection.execute("SELECT search_view FROM chunks")]
-    assert not any("星辰" in view or "海洋" in view for view in views)
+def test_catalog_missing_recorded_and_no_title_without_parse_cache(
+    tmp_path: Path, library_search
+) -> None:
+    pipeline, directory = _index(tmp_path, tmp_path / "empty_cache")
+    assert service_status(directory)["fulltext_schema_version"] == 9
+    rows = [{**row, "document_key": "book.pdf"} for row in stored_rows(directory)]
+    _, missing = pipeline._fts._with_section_titles(rows)
+    assert missing == ["book.pdf"]
+    for title in ("星辰", "海洋"):
+        assert asyncio.run(pipeline.search(title, "books"))["sources"] == []
 
 
-def test_catalog_titles_enter_search_view_only(tmp_path: Path) -> None:
+def test_catalog_titles_enter_search_view_only(tmp_path: Path, library_search) -> None:
     cache_root = tmp_path / "cache"
     _write_headings(cache_root)
-    storage_dir = _index(tmp_path, cache_root)
-    meta = json.loads((storage_dir / "meta.json").read_text(encoding="utf-8"))
-    assert meta["catalog_missing"] == []
-    with sqlite3.connect(storage_dir / "fulltext_index.sqlite3") as connection:
-        rows = connection.execute(
-            "SELECT page_index, content, search_view FROM chunks ORDER BY page_index"
-        ).fetchall()
+    pipeline, directory = _index(tmp_path, cache_root)
+    rows = stored_rows(directory)
+    _, missing = pipeline._fts._with_section_titles(
+        [{**row, "document_key": "book.pdf"} for row in rows]
+    )
+    assert missing == []
     titles = {0: "星辰", 1: "星辰", 2: "海洋", 3: "海洋", 4: "山岳"}
-    for page_index, content, view in rows:
-        assert titles[page_index] in view
-        assert titles[page_index] not in content
-    found = storage.search_database(storage_dir / "fulltext_index.sqlite3", "海洋", top_k=5)
+    for row in rows:
+        page_index = row["page_index"]
+        found = asyncio.run(pipeline.search(titles[page_index], "books"))["sources"]
+        assert page_index in {source["page_index"] for source in found}
+        assert titles[page_index] not in row["content"]
+    found = asyncio.run(pipeline.search("海洋", "books"))["sources"]
     assert {row["page_index"] for row in found} == {2, 3}
-    assert all("海洋" not in row["content"] for row in found)
+    assert all("海洋" not in row["content"] for row in rows if row["page_index"] in {2, 3})
 
 
 # ---------------------------------------------------------------- BM25
-
-
-def _bm25_db(tmp_path: Path, texts: dict[str, str]) -> Path:
-    path = tmp_path / "bm25.sqlite3"
-    connection = storage.create_database(path)
-    try:
-        for key, text in texts.items():
-            storage.replace_document(
-                connection,
-                document_key=key,
-                chunks=[
-                    {
-                        "document_key": key,
-                        "source_digest": DIGEST,
-                        "file_name": key,
-                        "page_index": None,
-                        "page": None,
-                        "section": "s",
-                        "locator_kind": "section",
-                        "content": text,
-                    }
-                ],
-            )
-        connection.commit()
-    finally:
-        connection.close()
-    return path
-
-
-def _builtin(path: Path, query: str, top_k: int) -> list[tuple[int, float]]:
-    tokens = tokenize(query)
-    with sqlite3.connect(path) as connection:
-        found: list[tuple[int, float]] = []
-        for expression in (fts_expression(tokens), fts_expression(tokens, any_term=True)):
-            excluded = {rowid for rowid, _ in found}
-            for rowid, score in connection.execute(
-                "SELECT rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY 2",
-                (expression,),
-            ):
-                if len(found) < top_k and rowid not in excluded:
-                    found.append((int(rowid), round(-float(score), 6)))
-            if len(found) >= top_k:
-                break
-    return found
-
-
-TEXTS = {
-    f"d{index}.md": text
-    for index, text in enumerate(
-        [
-            "see 2.41 and x-2 then 41 apart",
-            "item 2.41 alone",
-            "2 41 split tokens",
-            "unrelated words only here",
-            "more 41 numbers 2.5 and 3.41",
-            "filler filler words",
-            "x-2 and 2.41 and 41.2",
-        ]
-    )
-}
-
-
-@pytest.mark.parametrize("query", ["2.41", "x-2 41", "2.41 numbers", "words 2"])
-def test_multi_token_phrases_match_builtin_at_b_075(tmp_path: Path, query: str) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    got = [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, query, top_k=5, bm25_b=0.75)
-    ]
-    assert got == _builtin(path, query, 5)
-
-
-def test_row_text_fallback_equals_vocab_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    expected = storage.search_database(path, "2.41 numbers", top_k=5, bm25_b=0.3)
-    monkeypatch.setattr(storage.Bm25Scorer, "_vocab_frequencies", lambda self: None)
-    assert storage.search_database(path, "2.41 numbers", top_k=5, bm25_b=0.3) == expected
-    assert [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, "2.41", top_k=5, bm25_b=0.75)
-    ] == _builtin(path, "2.41", 5)
-
-
-def test_bm25_b_env_is_read_when_argument_is_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _bm25_db(tmp_path, TEXTS)
-    monkeypatch.setenv(storage.BM25_B_ENV, "0.75")
-    assert [
-        (row["chunk_id"], row["score"])
-        for row in storage.search_database(path, "2.41 numbers", top_k=5)
-    ] == _builtin(path, "2.41 numbers", 5)
 
 
 # ---------------------------------------------------------------- position parsing
@@ -304,6 +216,13 @@ def _pipeline(
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
     (raw / "a.md").write_bytes(b"synthetic")
+    import json
+
+    from tests.services.rag._rag_index_support import path_label
+
+    (base / "books" / "metadata.json").write_text(
+        json.dumps({"library_search_label": path_label(base / "books")}), encoding="utf-8"
+    )
     fts = FulltextIndex(str(base), document_loader=lambda _p, _k: list(docs))
     values: dict[str, Any] = {
         "jev_url": "http://127.0.0.1:1/decisions",
@@ -329,41 +248,16 @@ def _pipeline(
 # ---------------------------------------------------------------- pipeline
 
 
-def _add_figure(db_path: Path, *, document_key: str, page_index: int, label: str) -> None:
-    with sqlite3.connect(db_path) as connection:
-        connection.execute(
-            "INSERT INTO visual_blocks(asset_id, document_key, source_digest, parser_signature, "
-            "file_name, block_id, block_order, kind, page_index, page, caption, page_context, "
-            "bbox_json, figure_label_display, image_sha256, mime_type, size) "
-            "VALUES (?, ?, ?, 't', ?, ?, 1, 'image', ?, ?, '', '', NULL, NULL, ?, 'image/png', 1)",
-            (
-                f"asset{page_index}",
-                document_key,
-                DIGEST,
-                document_key,
-                f"b{page_index}",
-                page_index,
-                page_index + 1,
-                "f" * 64,
-            ),
-        )
-        connection.execute(
-            "INSERT INTO visual_labels(document_key, source_digest, asset_id, block_id, kind, "
-            "label_key, label_display, occurrence) VALUES (?, ?, ?, ?, 'figure', ?, ?, 0)",
-            (document_key, DIGEST, f"asset{page_index}", f"b{page_index}", label, f"图 {label}"),
-        )
-
-
-def test_pipeline_reserves_figure_page_and_traces_it(tmp_path: Path) -> None:
+def test_pipeline_reserves_figure_page_and_traces_it(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
     (raw / "book.pdf").write_bytes(b"synthetic")
     pages = [_page("book.pdf", index, text) for index, text in enumerate(PAGES)]
-    fts = FulltextIndex(
+    judge = _Judge(lambda text: 2.4 if "戊己" in text else 0.4)
+    prepared = parsing_pipeline(
         str(base), cache_root=tmp_path / "cache", document_loader=lambda _p, _k: pages
     )
-    judge = _Judge(lambda text: 2.4 if "戊己" in text else 0.4)
     pipeline = LibrarySearchPipeline(
         str(base),
         config=LibrarySearchConfig(
@@ -375,22 +269,23 @@ def test_pipeline_reserves_figure_page_and_traces_it(tmp_path: Path) -> None:
         ),
         expander=_Expander(),
         judge=judge,
-        fts_pipeline=fts,
+        fts_pipeline=prepared._fts,
     )
     assert asyncio.run(pipeline.initialize("books", [str(raw / "book.pdf")]))
-    _add_figure(
-        base / "books" / "version-1" / "fulltext_index.sqlite3",
-        document_key="book.pdf",
-        page_index=2,
-        label="2-1",
-    )
+    directory = base / "books"
+    document_id = document_id_for_path(directory / "metadata.json", "book.pdf")
+    figure_inputs = FigureLibrary(tmp_path / "figure-inputs", library_search.fresh_label(), {})
+    figure_inputs.add_visual("asset2", document_id, 2, None, label="2-1", sha="f" * 64)
+    figures = figure_inputs.figures[document_id]
+    figures[0]["source_digest"] = DIGEST
+    replace_figures(directory, document_id, figures)
     result = asyncio.run(pipeline.search("图 2-1 表示什么", "books"))
     trace = result["retrieval"]["trace"]
     assert trace["figure_locator"]["labels"] == ["2-1"]
     assert len(trace["figure_locator"]["chunk_ids"]) == 1
     assert trace["position"] is None
     assert result["sources"][0]["page_index"] == 2
-    assert result["sources"][0]["score"] is None
+    assert isinstance(result["sources"][0]["score"], (int, float))
     assert judge.batches == []
 
 

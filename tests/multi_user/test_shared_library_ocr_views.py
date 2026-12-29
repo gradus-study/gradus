@@ -26,8 +26,8 @@ from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.ocr_incremental import service as ocr_service
 from deeptutor.services.ocr_incremental.visibility import OcrRecordView
+from tests._support.library_seed import seed_library
 from tests.casdoor_fake import load_grant
-from tests.rag_fixtures import seed_ready_library_search_version
 
 SHA_FAILED = "a" * 64
 SHA_EXCLUDED = "b" * 64
@@ -73,7 +73,13 @@ def write_queue(state_dir: Path, rows: list[dict]) -> None:
         )
     (state_dir / "queue.json").write_text(
         json.dumps(
-            {"schema": "ocr_queue", "version": 2, "next_batch_seq": 0, "batches": [], "files": files},
+            {
+                "schema": "ocr_queue",
+                "version": 2,
+                "next_batch_seq": 0,
+                "batches": [],
+                "files": files,
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
@@ -81,7 +87,7 @@ def write_queue(state_dir: Path, rows: list[dict]) -> None:
 
 
 @pytest.fixture
-def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
+def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service, library_search):
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.multi_user.knowledge_access import admin_kb_manager
 
@@ -99,8 +105,7 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
     from tests._support.libraries import create_library
 
     create_library(manager, "shared-x")
-    (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4 book")
-    seed_ready_library_search_version(kb)
+    seed_library(kb, library_search.fresh_label(), {"book.pdf": "%PDF-1.4 book"})
     manager.config["knowledge_bases"]["shared-x"]["visible_to_students"] = True
     manager._save_config()
 
@@ -117,9 +122,16 @@ def env(mu_isolated_root, make_user, seed_user, monkeypatch, reset_ocr_service):
                 "upload_refs": [
                     {"kb": "shared-x", "file_id": "leak-file", "filename": "someone-else.pdf"}
                 ],
-                "previous_errors": [{"error": "earlier failure at /srv/secret", "attempts": 1, "at": 1.0}],
+                "previous_errors": [
+                    {"error": "earlier failure at /srv/secret", "attempts": 1, "at": 1.0}
+                ],
             },
-            {"file_id": "row-excluded", "sha256": SHA_EXCLUDED, "name": "book.compare.pdf", "state": "excluded"},
+            {
+                "file_id": "row-excluded",
+                "sha256": SHA_EXCLUDED,
+                "name": "book.compare.pdf",
+                "state": "excluded",
+            },
             {"file_id": "row-done", "sha256": SHA_DONE, "name": "done.pdf", "state": "ingested"},
         ],
     )
@@ -181,13 +193,17 @@ async def test_empty_grant_regular_user_gets_trimmed_queue(env) -> None:
 
 @pytest.mark.asyncio
 async def test_queue_file_detail_trimmed_and_excluded_is_404(env) -> None:
-    detail = await request(env, env.alice, "GET", "/api/knowledge-bases/shared-x/ocr-queue/row-failed")
+    detail = await request(
+        env, env.alice, "GET", "/api/knowledge-bases/shared-x/ocr-queue/row-failed"
+    )
     assert detail.status_code == 200
     row = detail.json()
     assert set(row) <= set(OcrRecordView.SHARED_QUEUE_FIELDS)
     assert "error" not in row and "upload_refs" not in row
 
-    excluded = await request(env, env.alice, "GET", "/api/knowledge-bases/shared-x/ocr-queue/row-excluded")
+    excluded = await request(
+        env, env.alice, "GET", "/api/knowledge-bases/shared-x/ocr-queue/row-excluded"
+    )
     assert excluded.status_code == 404
 
 
@@ -235,7 +251,10 @@ async def test_write_routes_stay_admin_only(env) -> None:
     retry = await request(env, env.alice, "POST", "/api/knowledge-bases/shared-x/retry")
     delete = await request(env, env.alice, "DELETE", "/api/knowledge-bases/shared-x/files/book.pdf")
     review_act = await request(
-        env, env.alice, "POST", "/api/knowledge-bases/shared-x/ocr-review/rev-1/pages/3",
+        env,
+        env.alice,
+        "POST",
+        "/api/knowledge-bases/shared-x/ocr-review/rev-1/pages/3",
         json={"action": "retry"},
     )
     for response in (upload, retry, delete, review_act):

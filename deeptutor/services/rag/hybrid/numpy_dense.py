@@ -1,15 +1,8 @@
-"""Read-only SQ8 codes with a bounded-memory, exhaustive inner-product scan."""
-
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
-import heapq
-import os
-from typing import Iterator
+"""SQ8 quantizer training and encoding for derived dense artifacts."""
 
 import numpy as np
 
 MANIFEST = "bge_m3.numpy.manifest.json"
-BLOCK_ROWS = 2048
 
 
 def train_sq8(sample: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -48,100 +41,3 @@ def encode_sq8(vectors: np.ndarray, centroid: np.ndarray, parameters: np.ndarray
     np.clip(unit, 0, 1, out=unit)
     unit *= np.float32(255)
     return unit.astype(np.uint8)
-
-
-def thread_count() -> int:
-    try:
-        value = int(os.environ.get("HYBRID_DENSE_THREADS", "4"))
-        return value if 1 <= value <= 32 else 4
-    except ValueError:
-        return 4
-
-
-@lru_cache(maxsize=32)
-def _pool(threads: int) -> ThreadPoolExecutor:
-    return ThreadPoolExecutor(max_workers=threads, thread_name_prefix="dense-numpy")
-
-
-class NumpySQ8:
-    def __init__(
-        self,
-        codes: np.ndarray,
-        parameters: np.ndarray,
-        centroid: np.ndarray | None,
-        list_order: np.ndarray | None = None,
-    ) -> None:
-        self.codes = codes
-        self.vmin, self.vdiff = parameters
-        self.centroid = centroid
-        self.ntotal = len(codes)
-        self.list_order = list_order if list_order is not None else np.arange(self.ntotal)
-
-    def scores(self, query: np.ndarray) -> np.ndarray:
-        # FAISS Codec8bit::decode_component returns (code + 0.5) / 255;
-        # QuantizerTemplate NON_UNIFORM uses trained[:d] and trained[d:2*d].
-        # See faiss/impl/ScalarQuantizer.cpp (Codec8bit, QuantizerTemplate);
-        # newer FAISS splits these into impl/scalar_quantizer/{codecs,quantizers}.h.
-        # IVF's IP scanner adds q.centroid only when by_residual is enabled.
-        q = query[0]
-        weights = (q * self.vdiff) / np.float32(255)
-        bias = np.dot(q, self.vmin) + np.float32(0.5) * weights.sum()
-        if self.centroid is not None:
-            bias += np.dot(q, self.centroid)
-        scores = np.empty(self.ntotal, dtype=np.float32)
-
-        def scan(worker: int) -> None:
-            # Each worker owns disjoint blocks. einsum casts in its bounded iterator,
-            # avoiding a BLAS thread pool and a full float32 copy of the code matrix.
-            for start in range(worker * BLOCK_ROWS, self.ntotal, threads * BLOCK_ROWS):
-                stop = min(start + BLOCK_ROWS, self.ntotal)
-                np.einsum(
-                    "ij,j->i",
-                    self.codes[start:stop],
-                    weights,
-                    dtype=np.float32,
-                    out=scores[start:stop],
-                    optimize=False,
-                )
-                scores[start:stop] += bias
-
-        threads = thread_count()
-        if threads == 1:
-            scan(0)
-        else:
-            # At most `threads` tasks per query; queued work never owns block buffers.
-            list(_pool(threads).map(scan, range(threads)))
-        return scores
-
-    def candidates(self, query: np.ndarray, first: int) -> Iterator[np.ndarray]:
-        scores = self.scores(query)
-        count = min(self.ntotal, first)
-        while count:
-            if count == self.ntotal:
-                positions = np.arange(self.ntotal)
-            else:
-                positions = np.argpartition(scores, self.ntotal - count)[-count:]
-                threshold = scores[positions].min()
-                above = np.flatnonzero(scores > threshold)
-                tied = self.list_order[scores[self.list_order] == threshold]
-                if len(tied) > count - len(above):
-                    # Higher scores can evict earlier threshold ties. Replaying only
-                    # eligible codes reproduces FAISS's strict score comparison and
-                    # (score, id) min-heap without rescanning the code matrix.
-                    heap: list[tuple[float, int]] = []
-                    eligible = self.list_order[scores[self.list_order] >= threshold]
-                    for position in eligible:
-                        item = (float(scores[position]), int(position))
-                        if len(heap) < count:
-                            heapq.heappush(heap, item)
-                        elif item[0] > heap[0][0]:
-                            heapq.heapreplace(heap, item)
-                    positions = np.array([item[1] for item in heap], dtype=np.int64)
-                else:
-                    positions = np.concatenate((above, tied))
-            # heap_reorder returns equal scores in descending internal-id order.
-            positions = positions[np.lexsort((-positions, -scores[positions]))]
-            yield positions
-            if count == self.ntotal:
-                return
-            count = min(self.ntotal, count * 2)

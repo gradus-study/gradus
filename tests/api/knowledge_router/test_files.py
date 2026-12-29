@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests._knowledge_router_import import import_knowledge_router
+from tests._support.library_seed import seed_library
 from tests.account_fixtures import auth_headers
 
 try:
@@ -462,7 +463,7 @@ def test_move_refuses_to_put_folder_inside_itself(tmp_path: Path) -> None:
     assert (source / "nested" / "note.txt").read_text(encoding="utf-8") == "keep"
 
 
-@pytest.mark.parametrize("artifact", ["bib", "fts", "vector", "catalog", "corrupt"])
+@pytest.mark.parametrize("artifact", ["bib", "corrupt"])
 @pytest.mark.parametrize("source", ["Folder/book.txt", "Folder"])
 def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, artifact, source):
     manager = _ready_kb_manager(tmp_path)
@@ -477,37 +478,6 @@ def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, art
             else "{",
             encoding="utf-8",
         )
-    else:
-        version = kb / "version-1"
-        version.mkdir()
-        if artifact == "fts":
-            from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
-
-            conn = storage.create_database(version / storage.DB_FILENAME)
-            storage.replace_document(
-                conn,
-                document_key="Folder/book.txt",
-                chunks=[
-                    {
-                        "document_key": "Folder/book.txt",
-                        "source_digest": "a" * 64,
-                        "file_name": "book.txt",
-                        "locator_kind": "page",
-                        "page_index": 0,
-                        "page": 1,
-                        "content": "synthetic indexed text",
-                    }
-                ],
-            )
-            conn.commit()
-            conn.close()
-        elif artifact == "vector":
-            (version / "default__vector_store.json").write_text("{}", encoding="utf-8")
-        else:
-            (version / "p1b11d_document_catalog_test.json").write_text(
-                json.dumps({"document_key": "Folder/book.txt"}),
-                encoding="utf-8",
-            )
     before = {str(p.relative_to(kb)): p.read_bytes() for p in kb.rglob("*") if p.is_file()}
     with TestClient(_build_app()) as client:
         response = client.post(
@@ -517,6 +487,26 @@ def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, art
     assert response.status_code == 409
     assert "move" in response.json()["detail"].lower()
     assert not (raw / "New").exists()
+    assert before == {str(p.relative_to(kb)): p.read_bytes() for p in kb.rglob("*") if p.is_file()}
+
+
+def test_move_indexed_library_search_source_refused_without_mutation(
+    monkeypatch, tmp_path, library_search
+):
+    manager = _ready_kb_manager(tmp_path)
+    kb = manager.base_dir / "kb"
+    seed_library(kb, library_search.fresh_label(), {"Folder/book.txt": "synthetic"})
+    before = {str(p.relative_to(kb)): p.read_bytes() for p in kb.rglob("*") if p.is_file()}
+
+    with TestClient(_build_app()) as client:
+        response = client.post(
+            "/api/knowledge-bases/kb/files/move",
+            json={"source": "Folder", "dest_folder": "New"},
+        )
+
+    assert response.status_code == 409
+    assert "move" in response.json()["detail"].lower()
+    assert not (kb / "raw" / "New").exists()
     assert before == {str(p.relative_to(kb)): p.read_bytes() for p in kb.rglob("*") if p.is_file()}
 
 

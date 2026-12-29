@@ -154,7 +154,7 @@ def test_a_long_file_starts_within_the_budget_and_the_tool_reads_on_to_its_end(w
 
 def test_one_endless_page_is_read_in_pieces_without_a_gap(world, monkeypatch):
     monkeypatch.setattr(sent_files, "MAX_TEXT_TOKENS", 600)
-    words = " ".join(f"w{index}" for index in range(900))
+    words = " ".join(f"w{index}" for index in range(1500))
     world.turn("s", "t", [("a", "long.md", "text/markdown", words.encode())])
     text, _ = _files(_ask(world))
     assert "only the first part of page 1 below" in text

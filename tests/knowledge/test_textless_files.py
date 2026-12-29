@@ -11,7 +11,6 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
-import shutil
 from types import SimpleNamespace
 
 from docx import Document
@@ -123,7 +122,7 @@ class Library:
 
 
 @pytest.fixture
-def library(shared, monkeypatch) -> Library:  # noqa: F811
+def library(shared, library_search, monkeypatch) -> Library:  # noqa: F811
     # Scans are queued for recognition, which never runs here.
     monkeypatch.setattr(service, "_queue", None)
     monkeypatch.setattr(service, "ensure_ticker", lambda: None)
@@ -425,6 +424,64 @@ def test_a_library_of_scans_is_searched_rebuilt_and_added_to(library):
     assert library.found("Nyquist frequency") == {"note.md"}
 
 
+@pytest.mark.parametrize("operation", ["initialize", "add_documents"])
+@pytest.mark.parametrize(
+    "composition",
+    [
+        "readable",
+        "readable_and_unreadable",
+        "unreadable",
+        "new_scan",
+        "replacement_scan",
+        "recognized_scan",
+        "blank_markdown",
+    ],
+)
+def test_batch_outcomes_keep_readable_text_and_reject_false_index_receipts(
+    library, operation, composition
+):
+    library.upload(note_md=NOTE)
+    if composition == "replacement_scan":
+        library.upload(scan_pdf=PDF)
+    elif composition == "recognized_scan":
+        library.upload(scan_pdf=SCAN)
+    readable = b"# Interpolation\n\nSynthetic interpolation reconstructs intermediate values.\n"
+    batches = {
+        "readable": {"next.md": readable},
+        "readable_and_unreadable": {"next.md": readable, "broken.pdf": b"%PDF-1.4 broken"},
+        "unreadable": {"broken.pdf": b"%PDF-1.4 broken"},
+        "new_scan": {"scan.pdf": SCAN},
+        "replacement_scan": {"scan.pdf": SCAN},
+        "recognized_scan": {"scan.pdf": SCAN},
+        "blank_markdown": {"blank.md": b" \n"},
+    }
+    paths = []
+    for name, data in batches[composition].items():
+        path = library.folder / "raw" / name
+        path.write_bytes(data)
+        paths.append(str(path))
+    with account_context("bob"):
+        provider = get_pipeline("library_search", kb_base_dir=str(library.base))
+        call = getattr(provider, operation)
+        if composition == "unreadable":
+            with pytest.raises(RuntimeError, match="failed to read PDF"):
+                asyncio.run(call(NAME, paths))
+        elif operation == "add_documents" and composition.endswith("scan"):
+            with pytest.raises(pipeline.FulltextIndexNeedsMineruParse, match="No searchable text"):
+                asyncio.run(call(NAME, paths))
+        else:
+            result = asyncio.run(call(NAME, paths))
+            assert result is (operation == "initialize" or composition != "blank_markdown")
+    expected = {"next.md"} if composition.startswith("readable") else set()
+    assert library.found("interpolation reconstructs") == expected
+    assert library.found("Nyquist frequency") == {"note.md"}
+    assert library.found("Hann window") == set()
+    if composition.endswith("scan"):
+        assert textless_files(library.folder) == {"scan.pdf"}
+        metadata = json.loads((library.folder / "metadata.json").read_text())
+        assert "scan.pdf" not in metadata.get("file_hashes", {})
+
+
 def test_a_rebuild_with_only_scans_left_leaves_no_old_text(library):
     library.upload(scan_pdf=PDF)
     (library.folder / "raw" / "scan.pdf").write_bytes(SCAN)
@@ -459,23 +516,6 @@ def test_a_replacement_cut_short_can_be_undone_by_sending_the_old_file(library, 
     assert pipeline.record_textless_files is record
     assert library.upload(scan_pdf=PDF)["status"] == "ready"
     assert library.found("Hann window") == {"scan.pdf"}
-
-
-def test_a_rebuild_that_cannot_read_an_indexed_file_keeps_its_text(library, monkeypatch):
-    library.upload(scan_pdf=PDF, note_md=NOTE)
-    load = pipeline.FulltextIndex._load_source_documents
-
-    def no_text(self, path, *args, **kwargs):
-        if path.suffix == ".pdf":
-            raise pipeline.FulltextIndexNeedsMineruParse("No searchable text")
-        return load(self, path, *args, **kwargs)
-
-    monkeypatch.setattr(pipeline.FulltextIndex, "_load_source_documents", no_text)
-    library.rebuild()
-    assert library.entry()["status"] == "ready"
-    assert textless_files(library.folder) == set()
-    assert library.found("Hann window") == {"scan.pdf"}
-    assert library.found("Nyquist frequency") == {"note.md"}
 
 
 def word_file(words: str = "", pictures: int = 1) -> bytes:
@@ -522,13 +562,6 @@ def test_a_file_that_could_not_be_read_is_marked_in_the_list(library, before):
     # Not while a task may still read it.
     with account_context("bob"):
         account_kb_manager().update_kb_status(NAME, "processing")
-    assert marked(library) == set()
-
-
-def test_a_library_that_must_be_rebuilt_marks_no_readable_file(library):
-    library.upload(note_md=NOTE)
-    for version in library.folder.glob("version-*"):
-        shutil.rmtree(version)
     assert marked(library) == set()
 
 

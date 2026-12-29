@@ -15,15 +15,18 @@ from typing import Any
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.access.account import account_context
 from deeptutor.services.kb_visibility import KbRecordView
 from deeptutor.services.rag import book_catalog_builds
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block, page
-from tests._support.recognized_books import CatalogRoute, add_book, kept_catalogs, resource
+from tests._support.recognized_books import CatalogRoute, add_book, resource
 from tests._support.slow_disk import only_one_catalog_worker
 from tests._support.timing import HANG_GUARD_S, ManualClock, eventually
+from tests.services.rag._catalog_service_support import catalogs, document_id
 
 pytestmark = pytest.mark.usefixtures("explicit_account")
 
@@ -56,7 +59,11 @@ def route() -> CatalogRoute:
 
 
 def _build(builds: BookCatalogBuilds, library, *, timeout: float = HANG_GUARD_S):
-    return builds.build(resource(library), PDF_KEY, timeout=timeout)
+    return builds.build(resource(library), document_id(library, PDF_KEY), timeout=timeout)
+
+
+async def _ask(route: CatalogRoute, client, library, key: str = PDF_KEY):
+    return await route.ask(client, library.name, document_id(library, key))
 
 
 def _titles(answer) -> list[str]:
@@ -73,12 +80,12 @@ def _titles(answer) -> list[str]:
 def test_a_slow_catalog_build_is_a_retryable_503(
     shelf, disk, route, explicit_account, monkeypatch
 ) -> None:
-    shelf(KB, "第一章")
+    library = shelf(KB, "第一章")
     monkeypatch.setattr(TreeCatalogBuilder, "BUILD_TIMEOUT_SECONDS", 0.01)
 
     async def run() -> None:
         async with route.client(explicit_account) as client:
-            response = await route.ask(client, KB, PDF_KEY)
+            response = await _ask(route, client, library)
 
             assert response.status_code == 503
             assert response.headers["retry-after"] == "10"
@@ -88,7 +95,7 @@ def test_a_slow_catalog_build_is_a_retryable_503(
             disk.answer_all()
             await eventually(lambda: route.app.state.book_catalog_builds._running == {})
             monkeypatch.setattr(TreeCatalogBuilder, "BUILD_TIMEOUT_SECONDS", HANG_GUARD_S)
-            assert _titles(await route.ask(client, KB, PDF_KEY)) == ["第一章"]
+            assert _titles(await _ask(route, client, library)) == ["第一章"]
 
     asyncio.run(run())
 
@@ -98,7 +105,7 @@ def test_a_slow_catalog_build_is_a_retryable_503(
 def test_concurrent_requests_share_one_catalog_build(
     shelf, disk, route, explicit_account, monkeypatch
 ) -> None:
-    shelf(KB, "第一章")
+    library = shelf(KB, "第一章")
     second_build_started = asyncio.Event()
     original_build = BookCatalogBuilds.build
     calls = 0
@@ -114,7 +121,7 @@ def test_concurrent_requests_share_one_catalog_build(
 
     async def get_twice() -> list[httpx.Response]:
         async with route.client(explicit_account) as client:
-            both = asyncio.gather(route.ask(client, KB, PDF_KEY), route.ask(client, KB, PDF_KEY))
+            both = asyncio.gather(_ask(route, client, library), _ask(route, client, library))
             await eventually(lambda: bool(disk.begun))
             await asyncio.wait_for(second_build_started.wait(), timeout=HANG_GUARD_S)
             disk.answer_all()
@@ -132,18 +139,18 @@ def test_concurrent_requests_share_one_catalog_build(
 def test_a_retry_after_a_timeout_joins_the_running_build(
     shelf, disk, route, explicit_account, monkeypatch
 ) -> None:
-    shelf(KB, "第一章")
+    library = shelf(KB, "第一章")
     monkeypatch.setattr(TreeCatalogBuilder, "BUILD_TIMEOUT_SECONDS", 0.05)
 
     async def run() -> None:
         async with route.client(explicit_account) as client:
             # Each gives up, but the build of the first does not stop, and the others wait on it.
             for _ in range(3):
-                response = await route.ask(client, KB, PDF_KEY)
+                response = await _ask(route, client, library)
                 assert response.status_code == 503
                 assert response.headers["retry-after"] == "10"
             monkeypatch.setattr(TreeCatalogBuilder, "BUILD_TIMEOUT_SECONDS", HANG_GUARD_S)
-            last = asyncio.ensure_future(route.ask(client, KB, PDF_KEY))
+            last = asyncio.ensure_future(_ask(route, client, library))
             disk.answer_all()
             answer = await last
             assert _titles(answer) == ["第一章"]
@@ -165,16 +172,16 @@ def test_the_route_answers_503_with_retry_after_when_slots_are_full(
 
     async def run() -> None:
         async with route.client(explicit_account) as client:
-            first = asyncio.ensure_future(route.ask(client, KB, "first.pdf"))
+            first = asyncio.ensure_future(_ask(route, client, library, "first.pdf"))
             await eventually(lambda: disk.begun == parsed[:1])
-            second = await route.ask(client, KB, "second.pdf")
+            second = await _ask(route, client, library, "second.pdf")
             assert second.status_code == 503
             assert second.headers["retry-after"] == "10"
             assert second.json()["detail"] == KbRecordView.GENERIC_CATALOG_ERROR
             disk.answer_all()
             assert _titles(await first) == ["first"]
             # Its slot was released.
-            assert _titles(await route.ask(client, KB, "second.pdf")) == ["second"]
+            assert _titles(await _ask(route, client, library, "second.pdf")) == ["second"]
 
     asyncio.run(run())
 
@@ -212,22 +219,22 @@ def test_a_timed_out_build_keeps_its_slot_and_a_retry_joins_it(shelf, disk, monk
     asyncio.run(run())
 
 
-def test_a_raising_shared_build_is_evicted_and_not_reused(libraries) -> None:
-    library = libraries.site(KB)
+def test_a_missing_shared_build_is_evicted_and_not_reused(libraries) -> None:
+    library = libraries.site(KB, {"unrelated.md": "# 合成小节\n\n合成正文。\n"})
+    library.index()
     add_book(library, PDF_KEY, _pages("第一章"))
     builds = BookCatalogBuilds()
 
-    async def ask() -> Any:
-        return await _build(builds, library)
-
     # Not indexed yet, so there is nothing to build from.
     for _ in range(2):
-        with pytest.raises(FileNotFoundError):
-            asyncio.run(ask())
+        assert (
+            asyncio.run(builds.build(resource(library), "not-yet-indexed", timeout=HANG_GUARD_S))
+            is None
+        )
     library.index()
 
     # The failed answer is not cached as a shared result.
-    assert _titles(asyncio.run(ask())) == ["第一章"]
+    assert _titles(asyncio.run(_build(builds, library))) == ["第一章"]
 
 
 def test_concurrent_builds_are_capped(shelf, disk, monkeypatch) -> None:
@@ -333,7 +340,7 @@ def test_a_wedged_build_is_abandoned_and_its_slot_is_reclaimed(
 
     [abandoned] = [record for record in caplog.records if "Abandoning" in record.message]
     assert "stuck-library" in abandoned.message
-    assert PDF_KEY in abandoned.message
+    assert document_id(stuck, PDF_KEY) in abandoned.message
 
 
 def test_a_late_result_from_an_abandoned_build_does_not_corrupt_the_registry(
@@ -358,10 +365,10 @@ def test_a_late_result_from_an_abandoned_build_does_not_corrupt_the_registry(
         # replacement's slot or drop its registry entry.
         disk.answer(0)
         await only_one_catalog_worker()
-        assert list(kept_catalogs(library)) == [PDF_KEY]
+        assert list(catalogs(library)) == [PDF_KEY]
         assert not replacement.done()
         assert builds._active == 1
-        assert list(builds._running) == [(str(library.base), KB, PDF_KEY)]
+        assert list(builds._running) == [(str(library.base), KB, document_id(library, PDF_KEY))]
         with pytest.raises(TimeoutError):
             await _build(builds, other)
 
