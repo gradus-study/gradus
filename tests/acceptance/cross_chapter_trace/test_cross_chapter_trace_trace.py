@@ -1,7 +1,7 @@
 """Trace serialization, reservation depth and invariants of cross-chapter retrieval.
 
-Offline only: judge, concept LLM client, expander and FTS document loader are fakes
-defined here. No network, no LLM, no book text, no settings files. Synthetic Chinese and English text only.
+The real search service stores and retrieves synthetic Chinese and English passages.
+Only model boundaries are faked; no external network or book text is used.
 
 Binding names: trace blocks `fragment_merge` {candidates, merged, reverted_budget} and
 `concept_seats` {queries, depth, reserved, cap, cap_hit}; source field `merged_neighbour`; source field
@@ -42,6 +42,8 @@ if str(ROOT) not in sys.path:
 
 from deeptutor.services.rag.pipelines.library_search import config as cfg_module  # noqa: E402
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 # Helpers are shared with the section gates and the hidden holdout (loaded by path).
 _CROSSCH1 = (
