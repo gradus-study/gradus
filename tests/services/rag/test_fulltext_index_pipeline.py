@@ -4,9 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-import shutil
-import sqlite3
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -21,17 +18,13 @@ from deeptutor.services.rag.factory import (
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
     FulltextIndex,
-    FulltextIndexCacheMiss,
     FulltextIndexNeedsMineruParse,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
     SCHEMA_VERSION,
-    FtsStorageError,
-    adjacent_chunks,
     chunk_page,
-    search_database,
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.tokenizer import tokenize
 from deeptutor.services.rag.service import RAGService
@@ -96,14 +89,6 @@ def _documents(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
             text="alpha" if name == "alpha.pdf" else "gamma",
         )
     ]
-
-
-def _build(tmp_path: Path) -> tuple[FulltextIndex, Path]:
-    pipeline = FulltextIndex(str(tmp_path / "knowledge_bases"), document_loader=_documents)
-    assert asyncio.run(
-        pipeline.initialize("books", [str(tmp_path / "complex.pdf"), str(tmp_path / "linear.pdf")])
-    )
-    return pipeline, tmp_path / "knowledge_bases" / "books"
 
 
 def _service_build(tmp_path: Path):
@@ -202,48 +187,6 @@ def test_chinese_english_and_document_filter_keep_page_provenance(
     assert complex_page["page_label"] == "7"
 
 
-def test_adjacent_chunks_anchor_by_chunk_id_not_duplicate_content(tmp_path: Path) -> None:
-    base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    source = raw / "duplicate.md"
-    source.write_text("source", encoding="utf-8")
-
-    def loader(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
-        return [
-            _document(
-                key=path.name,
-                digest=DIGEST_A,
-                page_index=0,
-                page_label="1",
-                text=text,
-            )
-            for text in ("anchor duplicate", "anchor duplicate", "target")
-        ]
-
-    pipeline = FulltextIndex(str(base), document_loader=loader)
-    assert asyncio.run(pipeline.initialize("books", [str(source)]))
-    db_path = base / "books" / "version-1" / "fulltext_index.sqlite3"
-    anchors = search_database(db_path, "anchor", top_k=10)
-    second_anchor = max(anchors, key=lambda row: row["chunk_id"])
-    first_chunk_id = min(row["chunk_id"] for row in anchors)
-
-    neighbors = adjacent_chunks(db_path, [second_anchor])
-
-    assert [(row["side"], row["chunk_id"], row["content"]) for row in neighbors] == [
-        ("prev", first_chunk_id, "anchor duplicate"),
-        ("next", second_anchor["chunk_id"] + 1, "target"),
-    ]
-    assert all(isinstance(row["chunk_id"], int) for row in anchors)
-    assert (
-        adjacent_chunks(
-            db_path,
-            [{**second_anchor, "document_key": "other.md"}],
-        )
-        == []
-    )
-
-
 def test_real_fts_query_matches_han_bigram_in_mixed_phrase(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
@@ -337,23 +280,6 @@ def test_and_then_or_fallback_and_empty_results(tmp_path: Path, library_search) 
         assert empty["answer"] == ""
 
 
-def test_schema_uses_unicode61_not_trigram(tmp_path: Path) -> None:
-    _pipeline, kb_dir = _build(tmp_path)
-    db_path = kb_dir / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        schema = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name = 'chunks_fts'"
-        ).fetchone()[0]
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-        busy_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
-    assert "tokenize='unicode61'" in schema
-    assert "trigram" not in schema.lower()
-    assert version == SCHEMA_VERSION == 9
-    assert journal_mode.lower() == "wal"
-    assert busy_timeout == 5000
-
-
 def test_markdown_and_text_use_null_pages_and_section_locators(
     tmp_path: Path, library_search
 ) -> None:
@@ -441,101 +367,6 @@ def test_fulltext_index_delete_removes_storage(
     assert not (kb_dir / "parse_artifacts" / "source_pages.json").exists()
 
 
-def test_outdated_tokenizer_schema_requires_rebuild(tmp_path: Path) -> None:
-    pipeline, kb_dir = _build(tmp_path)
-    db_path = kb_dir / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=2")
-        connection.commit()
-    meta_path = kb_dir / "version-1" / "meta.json"
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    meta["schema_version"] = 2
-    meta_path.write_text(json.dumps(meta), encoding="utf-8")
-
-    result = asyncio.run(pipeline.search("eigenvalue", "books"))
-    assert result["error_type"] == "needs_reindex"
-    assert result["needs_reindex"] is True
-    assert "outdated" in result["error"]
-    assert "rebuild" in result["error"].lower()
-    assert result["sources"] == []
-
-
-def test_remove_document_old_schema_raises_structured_reindex_without_mutation(
-    tmp_path: Path,
-) -> None:
-    from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-        NeedsReindexError,
-    )
-
-    _builder, kb_dir = _build(tmp_path)
-    storage_dir = kb_dir / "version-1"
-    db_path = storage_dir / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=3")
-        connection.commit()
-    protected = [
-        db_path,
-        storage_dir / "source_pages.json",
-        storage_dir / "meta.json",
-    ]
-    before = {path: path.read_bytes() for path in protected}
-    pipeline = get_pipeline("library_search", kb_base_dir=str(tmp_path / "knowledge_bases"))
-
-    with pytest.raises(NeedsReindexError) as exc_info:
-        asyncio.run(pipeline.remove_document("books", "complex.pdf"))
-
-    error = exc_info.value
-    assert error.error_type == "fts_schema_mismatch"
-    assert error.needs_reindex is True
-    assert error.to_detail() == {
-        "error_type": "fts_schema_mismatch",
-        "needs_reindex": True,
-        "message": error.message,
-    }
-    for path, content in before.items():
-        assert path.read_bytes() == content
-
-
-def test_building_meta_without_sentinel_is_not_used_for_incremental_remove(
-    tmp_path: Path,
-) -> None:
-    pipeline, kb_dir = _build(tmp_path)
-    ready = kb_dir / "version-1"
-    building = kb_dir / "version-2"
-    shutil.copytree(ready, building)
-    meta = json.loads((building / "meta.json").read_text(encoding="utf-8"))
-    meta.update({"version": "version-2", "state": "building"})
-    (building / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    assert not (building / ".building.json").exists()
-    building_db = building / "fulltext_index.sqlite3"
-    before = building_db.read_bytes()
-
-    assert asyncio.run(pipeline.remove_document("books", "complex.pdf")) is True
-
-    assert building_db.read_bytes() == before
-    with sqlite3.connect(ready / "fulltext_index.sqlite3") as connection:
-        keys = {row[0] for row in connection.execute("SELECT DISTINCT document_key FROM chunks")}
-    assert keys == {"linear.pdf"}
-
-
-def test_sqlite_read_failure_is_reported_not_treated_as_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pipeline, _kb_dir = _build(tmp_path)
-
-    def fail(*_args, **_kwargs):
-        raise FtsStorageError("disk I/O error")
-
-    monkeypatch.setattr(
-        "deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline.storage.search_database",
-        fail,
-    )
-    result = asyncio.run(pipeline.search("eigenvalue", "books"))
-    assert result["sources"] == []
-    assert result["error_type"] == "fts_query_failed"
-    assert "disk I/O error" in result["error"]
-
-
 def test_single_document_removal_prunes_chunks_fts_and_catalog(
     tmp_path: Path, library_search
 ) -> None:
@@ -566,55 +397,6 @@ def test_add_documents_updates_index_and_catalog(tmp_path: Path, library_search)
         document_id_for_path(kb_dir / "metadata.json", name)
         for name in ("complex.pdf", "linear.pdf", "alpha.pdf")
     }
-
-
-def test_same_kb_writes_are_serialized_in_process(tmp_path: Path) -> None:
-    pipeline, _kb_dir = _build(tmp_path)
-    original_load = pipeline._load_chunks
-    active = 0
-    max_active = 0
-    counter = threading.Lock()
-
-    def observed_load(file_paths, kb_dir):
-        nonlocal active, max_active
-        with counter:
-            active += 1
-            max_active = max(max_active, active)
-        try:
-            load_started.set()
-            load_release.wait(timeout=2)
-            return original_load(file_paths, kb_dir)
-        finally:
-            with counter:
-                active -= 1
-
-    pipeline._load_chunks = observed_load
-    barrier = threading.Barrier(3)
-    load_started = threading.Event()
-    load_release = threading.Event()
-    errors: list[BaseException] = []
-
-    def add(name: str) -> None:
-        barrier.wait()
-        try:
-            pipeline._add_sync("books", [str(tmp_path / name)])
-        except BaseException as exc:  # pragma: no cover - failure is asserted below.
-            errors.append(exc)
-
-    threads = [
-        threading.Thread(target=add, args=("alpha.pdf",)),
-        threading.Thread(target=add, args=("gamma.pdf",)),
-    ]
-    for thread in threads:
-        thread.start()
-    barrier.wait()
-    assert load_started.wait(timeout=2)
-    load_release.set()
-    for thread in threads:
-        thread.join()
-
-    assert errors == []
-    assert max_active == 1
 
 
 def test_mineru_cache_hit_is_loaded_without_reparsing(

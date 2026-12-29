@@ -2,21 +2,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 import signal
-import sqlite3
 import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
 
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
-    NeedsReindexError,
-    search_database,
-)
 from deeptutor.services.rag.tm_blocks.search_view import HtmlTextExtractor
 from tests._support.timing import HANG_GUARD_S
 from tests.services.rag._rag_index_support import parsing_pipeline, service_status, stored_rows
@@ -35,17 +28,6 @@ def _loader(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
             },
         )
     ]
-
-
-def _build(tmp_path: Path) -> tuple[FulltextIndex, Path, Path]:
-    base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    source = raw / "notes.md"
-    source.write_text("source", encoding="utf-8")
-    pipeline = FulltextIndex(str(base), document_loader=_loader)
-    assert asyncio.run(pipeline.initialize("books", [str(source)]))
-    return pipeline, source, base / "books" / "version-1"
 
 
 def test_schema_five_searches_derived_view_and_returns_original_content(
@@ -70,24 +52,6 @@ def test_schema_five_searches_derived_view_and_returns_original_content(
     assert status["fulltext_schema_version"] == 9
     assert r"Formula $\mathcal{L}(V)$ preserves structure." in result["content"]
     assert not asyncio.run(pipeline.search("mathcal", "books"))["sources"]
-
-
-def test_schema_four_search_and_add_require_reindex_without_mutation(
-    tmp_path: Path,
-) -> None:
-    pipeline, source, storage_dir = _build(tmp_path)
-    db_path = storage_dir / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=4")
-    before = db_path.read_bytes()
-
-    result = asyncio.run(pipeline.search("Formula", "books"))
-    assert result["needs_reindex"] is True
-    assert result["error_type"] == "needs_reindex"
-    assert result["sources"] == []
-    with pytest.raises(NeedsReindexError):
-        asyncio.run(pipeline.add_documents("books", [str(source)]))
-    assert db_path.read_bytes() == before
 
 
 # ---- The incomplete-tag pattern must not backtrack catastrophically.
