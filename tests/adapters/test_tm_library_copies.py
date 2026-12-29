@@ -391,9 +391,18 @@ def test_sending_a_deleted_file_again_saves_it_again(chat):
 
 def opened(chat, name: str) -> bytes | None:
     """What a citation of this file shows; None if it says that the file was deleted."""
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
     with account_context("bob"):
         try:
-            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, name, None))
+            manager, resolved, _ = knowledge._writable_kb(MINE)
+            kb_dir = manager.get_knowledge_base_path(resolved)
+            doc_id = ensure_document_ids(
+                kb_dir / "metadata.json", [name], raw_dir=kb_dir / "raw"
+            ).get(name)
+            if not doc_id:
+                return None
+            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, doc_id, None))
         except HTTPException as error:
             assert error.status_code == 404
             return None

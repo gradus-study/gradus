@@ -18,6 +18,7 @@ import pytest
 
 from deeptutor.access.account import account_context, get_current_user
 from deeptutor.api.routers import knowledge
+from deeptutor.knowledge.document_registry import ensure_document_ids
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.github_source import sync
@@ -54,9 +55,16 @@ def put(**files: bytes) -> None:
         asyncio.run(act())
 
 
+def _doc_id(kb_name: str, rel_path: str) -> str:
+    manager, resolved, _ = knowledge._writable_kb(kb_name)
+    kb_dir = manager.get_knowledge_base_path(resolved)
+    ids = ensure_document_ids(kb_dir / "metadata.json", [rel_path], raw_dir=kb_dir / "raw")
+    return ids[rel_path]
+
+
 def delete(name: str) -> None:
     with account_context("bob"):
-        asyncio.run(knowledge.delete_kb_file(NAME, name))
+        asyncio.run(knowledge.delete_kb_file(NAME, _doc_id(NAME, name)))
 
 
 def names(library) -> dict[str, bytes]:  # noqa: F811
@@ -267,7 +275,9 @@ def test_moving_a_file_waits_for_the_library_off_the_event_loop(library, locks):
     raw = library.folder / "raw"
     raw.mkdir(exist_ok=True)
     (raw / "deck.md").write_bytes(NOTE)
-    payload = knowledge.MoveFilePayload(source="deck.md", dest_folder="week1")
+    with account_context("bob"):
+        doc_id = _doc_id(NAME, "deck.md")
+    payload = knowledge.MoveFilePayload(document_id=doc_id, dest_folder="week1")
     with account_context("bob"):
         asyncio.run(knowledge.move_kb_file(NAME, payload))
     assert locks and not any(locks)

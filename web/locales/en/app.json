@@ -4684,5 +4684,7 @@
   "Rebuilding…": "Rebuilding…",
   "Vector rebuild queued.": "Vector rebuild queued.",
   "Vector rebuild running.": "Vector rebuild running.",
-  "Refresh status": "Refresh status"
+  "Refresh status": "Refresh status",
+  "Missing document id": "Missing document id",
+  "This file is missing a document id. Refresh the file list.": "This file is missing a document id. Refresh the file list."
 }

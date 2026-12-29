@@ -11,6 +11,7 @@ import {
 const RECORD: CatalogBookRecord = {
   kbName: '合成资料库',
   documentKey: 'unit/book.pdf',
+  documentId: 'doc-book-1',
   title: '合成课本',
   authors: [],
   language: 'zh',

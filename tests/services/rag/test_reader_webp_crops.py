@@ -231,9 +231,12 @@ def test_existing_png_asset_is_still_served(tmp_path: Path, monkeypatch: pytest.
 def test_source_page_is_rendered_and_served_as_webp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    from deeptutor.knowledge.document_registry import ensure_document_ids
+
     kb, _source, _assets = _fixture(tmp_path)
+    doc_id = ensure_document_ids(kb / "metadata.json", ["book.pdf"], raw_dir=kb / "raw")["book.pdf"]
     module, _ = _knowledge_router(tmp_path, monkeypatch)
-    response = asyncio.run(module.kb_source_page("kb", source_path="book.pdf", page=1))
+    response = asyncio.run(module.kb_source_page("kb", document_id=doc_id, page=1))
     assert response.media_type == "image/webp"
     assert _chunk(response.body) in {b"VP8L", b"VP8 "}
 
@@ -274,18 +277,9 @@ def test_asset_id_uses_source_bytes_not_encoder_output(
 
     assert first_candidate.record["asset_id"] == second_candidate.record["asset_id"]
     assert first_candidate.input_sha256 == second_candidate.input_sha256
-    assert (
-        first_candidate.record["image_sha256"]
-        == hashlib.sha256(first_bytes).hexdigest()
-    )
-    assert (
-        second_candidate.record["image_sha256"]
-        == hashlib.sha256(second_bytes).hexdigest()
-    )
-    assert (
-        first_candidate.record["image_sha256"]
-        != second_candidate.record["image_sha256"]
-    )
+    assert first_candidate.record["image_sha256"] == hashlib.sha256(first_bytes).hexdigest()
+    assert second_candidate.record["image_sha256"] == hashlib.sha256(second_bytes).hexdigest()
+    assert first_candidate.record["image_sha256"] != second_candidate.record["image_sha256"]
 
 
 def test_tm_asset_id_is_preserved_after_reindex(tmp_path: Path):
@@ -315,9 +309,7 @@ def test_tm_blocks_over_limit_falls_back_to_source_bytes(
         staticmethod(lambda image, kind="image": (oversized, True)),
     )
 
-    stored, mime, lossless = TmVisualAssetCandidateFactory._as_webp(
-        png, "image/png", "image"
-    )
+    stored, mime, lossless = TmVisualAssetCandidateFactory._as_webp(png, "image/png", "image")
 
     assert (stored, mime, lossless) == (png, "image/png", None)
 
@@ -365,9 +357,7 @@ def test_normalize_falls_back_to_png_without_libwebp(
         raise KeyError("WEBP")
 
     monkeypatch.setattr(WebpEncoder, "encode", staticmethod(missing))
-    with caplog.at_level(
-        logging.WARNING, logger="deeptutor.services.rag.visual_assets"
-    ):
+    with caplog.at_level(logging.WARNING, logger="deeptutor.services.rag.visual_assets"):
         first = visual_assets.StoredImage.normalize(jpeg, "image/jpeg", "image")
         second = visual_assets.StoredImage.normalize(jpeg, "image/jpeg", "image")
 
@@ -422,7 +412,11 @@ def test_republishing_an_id_in_a_new_format_removes_the_old_file(tmp_path: Path)
         "webp_lossless": lossless,
     }
     VisualAssetStore(kb).publish(
-        [VisualAssetCandidate(path=figure, record=record, data=webp, input_sha256=old["input_sha256"])]
+        [
+            VisualAssetCandidate(
+                path=figure, record=record, data=webp, input_sha256=old["input_sha256"]
+            )
+        ]
     )
 
     assert not (root / f"{old['asset_id']}.png").exists()
@@ -482,9 +476,7 @@ def test_normalize_applies_the_exif_orientation():
     buffer = io.BytesIO()
     picture.save(buffer, "JPEG", exif=exif)
 
-    data, mime, _ = visual_assets.StoredImage.normalize(
-        buffer.getvalue(), "image/jpeg", "image"
-    )
+    data, mime, _ = visual_assets.StoredImage.normalize(buffer.getvalue(), "image/jpeg", "image")
 
     assert mime == "image/webp"
     with Image.open(io.BytesIO(data)) as stored:
@@ -494,13 +486,9 @@ def test_normalize_applies_the_exif_orientation():
 def test_normalize_stores_only_the_first_animated_frame():
     frames = [Image.new("RGB", (12, 10), color) for color in ("red", "blue")]
     buffer = io.BytesIO()
-    frames[0].save(
-        buffer, "GIF", save_all=True, append_images=frames[1:], duration=100, loop=0
-    )
+    frames[0].save(buffer, "GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
 
-    data, mime, _ = visual_assets.StoredImage.normalize(
-        buffer.getvalue(), "image/gif", "image"
-    )
+    data, mime, _ = visual_assets.StoredImage.normalize(buffer.getvalue(), "image/gif", "image")
 
     assert mime == "image/webp"
     with Image.open(io.BytesIO(data)) as stored:

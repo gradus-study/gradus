@@ -4684,5 +4684,7 @@
   "Rebuilding…": "重建中…",
   "Vector rebuild queued.": "向量索引重建已排队。",
   "Vector rebuild running.": "向量索引重建进行中。",
-  "Refresh status": "刷新状态"
+  "Refresh status": "刷新状态",
+  "Missing document id": "缺少资料编号",
+  "This file is missing a document id. Refresh the file list.": "此文件缺少资料编号，请刷新文件列表。"
 }

@@ -69,9 +69,7 @@ async def test_legacy_and_selected_skills_and_local_shadow(as_user):
 def test_default_word_never_replaces_an_unselected_library(as_user):
     with as_user("alice"):
         for name in ("Algebra", "默认"):
-            current_kb_manager().register_obsidian_vault(
-                name, str(current_kb_manager().base_dir)
-            )
+            current_kb_manager().register_obsidian_vault(name, str(current_kb_manager().base_dir))
         service = ContentWorkspaceService()
         row = service.create_workspace(
             "A", resources={"knowledge_bases": [qualified_kb_id("Algebra")]}
@@ -97,9 +95,7 @@ def test_name_catalog_skips_an_unavailable_workspace(as_user):
 
 def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault(
-            "Algebra", str(current_kb_manager().base_dir)
-        )
+        current_kb_manager().register_obsidian_vault("Algebra", str(current_kb_manager().base_dir))
         references = ("account:kb:默认", "user:kb:默认")
         for reference in references:
             with pytest.raises(AccessError):
@@ -117,16 +113,12 @@ def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
 
 def test_knowledge_origins_selection_and_grants(as_user):
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault(
-            "same", str(current_kb_manager().base_dir)
-        )
+        current_kb_manager().register_obsidian_vault("same", str(current_kb_manager().base_dir))
         service = ContentWorkspaceService()
         a = service.create_workspace("A")
         b = service.create_workspace("B")
         with workspace_context(a["workspace_id"]):
-            current_kb_manager().register_obsidian_vault(
-                "same", str(current_kb_manager().base_dir)
-            )
+            current_kb_manager().register_obsidian_vault("same", str(current_kb_manager().base_dir))
             legacy_root = resolve_kb("same").base_dir
         global_id = qualified_kb_id("same")
         local_id = qualified_kb_id("same", a["workspace_id"])
@@ -194,9 +186,7 @@ def test_explicit_learning_sources_allow_reads_without_changing_workspace_or_wri
     from deeptutor.services.workspace.knowledge import learning_source_access
 
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault(
-            "notes", str(current_kb_manager().base_dir)
-        )
+        current_kb_manager().register_obsidian_vault("notes", str(current_kb_manager().base_dir))
         source = qualified_kb_id("notes")
         service = ContentWorkspaceService()
         target = service.create_workspace("New books", resources={"knowledge_bases": []})[
@@ -267,9 +257,7 @@ def test_migration_reports_workspaces_that_reference_the_source(as_user):
     from deeptutor.services.workspace.resources import knowledge_migration_blockers, resource_usage
 
     with as_user("alice"):
-        current_kb_manager().register_obsidian_vault(
-            "math", str(current_kb_manager().base_dir)
-        )
+        current_kb_manager().register_obsidian_vault("math", str(current_kb_manager().base_dir))
         service = ContentWorkspaceService()
         row = service.create_workspace(
             "Consumer", resources={"knowledge_bases": ["account:kb:math"]}
@@ -283,10 +271,17 @@ def test_migration_reports_workspaces_that_reference_the_source(as_user):
 
 
 @pytest.mark.asyncio
-async def test_delete_kb_file_in_workspace(as_user):
+async def test_delete_kb_file_in_workspace(as_user, monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
     from deeptutor.api.routers.knowledge import _record_material_adders, delete_kb_file
+    from deeptutor.services.rag import factory
     from deeptutor.services.workspace import ContentWorkspaceService
     from deeptutor.services.workspace.context import workspace_context
+
+    pipeline = MagicMock()
+    pipeline.remove_document = AsyncMock(return_value=True)
+    monkeypatch.setattr(factory, "get_pipeline", lambda *_args, **_kwargs: pipeline)
 
     with as_user("alice"):
         service = ContentWorkspaceService()
@@ -308,9 +303,14 @@ async def test_delete_kb_file_in_workspace(as_user):
             doc_file = raw_dir / "chapter1.pdf"
             doc_file.write_text("chemical equations")
             _record_material_adders(kb_dir, ["chapter1.pdf"], "alice")
+            from deeptutor.knowledge.document_registry import ensure_document_ids
+
+            doc_id = ensure_document_ids(
+                kb_dir / "metadata.json", ["chapter1.pdf"], raw_dir=raw_dir
+            )["chapter1.pdf"]
 
         assert doc_file.exists()
         qualified_ref = f"workspace:{ws_id}:kb:{kb_name}"
-        result = await delete_kb_file(qualified_ref, "chapter1.pdf")
+        result = await delete_kb_file(qualified_ref, doc_id)
         assert result["status"] == "ok"
         assert not doc_file.exists()

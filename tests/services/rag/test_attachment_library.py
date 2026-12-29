@@ -42,9 +42,7 @@ async def _service_search(service, query: str, metadata_file: Path) -> list[dict
             "library_ids": [ensure_library_label(metadata_file)],
             "plan": {
                 "question": query,
-                "keyword_queries": [
-                    {"query": query, "lane": "test", "recall_count": 20}
-                ],
+                "keyword_queries": [{"query": query, "lane": "test", "recall_count": 20}],
                 "candidate_cap": 20,
             },
             "limit": 20,
@@ -60,6 +58,7 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     from uuid import UUID
 
     from deeptutor.api.routers.knowledge import delete_kb_file
+    from deeptutor.knowledge.document_registry import ensure_document_ids
 
     manager, kb_dir = library
     source = tmp_path / "notes.txt"
@@ -71,7 +70,10 @@ async def test_uploaded_document_is_searchable_and_router_delete_removes_it(
     UUID(found[0]["document_key"])
     UUID(found[0]["passage"]["chunk_id"])
 
-    outcome = await delete_kb_file("personal", "notes.txt")
+    doc_id = ensure_document_ids(kb_dir / "metadata.json", ["notes.txt"], raw_dir=kb_dir / "raw")[
+        "notes.txt"
+    ]
+    outcome = await delete_kb_file("personal", doc_id)
     assert outcome["status"] == "ok"
     assert not (kb_dir / "raw" / "notes.txt").exists()
     assert await _service_search(library_search, "violet-orbit", kb_dir / "metadata.json") == []
@@ -170,11 +172,10 @@ async def test_mid_batch_service_failure_compensates_the_first_document(
         )
 
     assert await _service_search(library_search, "cobalt-planet", kb_dir / "metadata.json") == []
-    assert [row["passage"]["text"] for row in await _service_search(
-        library_search, "reserved", kb_dir / "metadata.json"
-    )] == [
-        "reserved synthetic chunk"
-    ]
+    assert [
+        row["passage"]["text"]
+        for row in await _service_search(library_search, "reserved", kb_dir / "metadata.json")
+    ] == ["reserved synthetic chunk"]
 
 
 @pytest_asyncio.fixture
@@ -540,6 +541,7 @@ def test_stale_index_metadata_cannot_overwrite_saves_or_adders(library, monkeypa
 @pytest.mark.asyncio
 async def test_rename_moves_save_identity_with_adder(library):
     from deeptutor.api.routers.knowledge import MoveFilePayload, move_kb_file
+    from deeptutor.knowledge.document_registry import ensure_document_ids
 
     _, kb_dir = library
     path = kb_dir / "metadata.json"
@@ -551,10 +553,13 @@ async def test_rename_moves_save_identity_with_adder(library):
     source = kb_dir / "raw" / "folder" / "notes.txt"
     source.parent.mkdir()
     source.write_text("Synthetic notes")
+    doc_id = ensure_document_ids(path, ["folder/notes.txt"], raw_dir=kb_dir / "raw")[
+        "folder/notes.txt"
+    ]
     result = await move_kb_file(
-        PERSONAL, MoveFilePayload(source="folder/notes.txt", dest_folder="renamed")
+        PERSONAL, MoveFilePayload(document_id=doc_id, dest_folder="renamed")
     )
-    assert result == {"status": "ok", "path": "renamed/notes.txt"}
+    assert result == {"status": "ok", "document_id": doc_id, "path": "renamed/notes.txt"}
     assert not source.exists()
     assert (kb_dir / "raw" / "renamed" / "notes.txt").read_text() == "Synthetic notes"
     metadata = json.loads(path.read_text())
@@ -773,9 +778,14 @@ async def test_a_used_name_is_not_given_to_another_file(library, gone, monkeypat
 
     first = await save("a", b"first")
     if gone == "moved":
+        from deeptutor.knowledge.document_registry import ensure_document_ids
+
         manager.update_kb_status("personal", "ready")
-        result = await move_kb_file(PERSONAL, MoveFilePayload(source=first, dest_folder=""))
-        assert result == {"status": "ok", "path": "guide.txt"}
+        doc_id = ensure_document_ids(kb_dir / "metadata.json", [first], raw_dir=kb_dir / "raw")[
+            first
+        ]
+        result = await move_kb_file(PERSONAL, MoveFilePayload(document_id=doc_id, dest_folder=""))
+        assert result == {"status": "ok", "document_id": doc_id, "path": "guide.txt"}
     else:
         adder = DocumentAdder("personal", str(manager.base_dir), rag_provider="library_search")
 

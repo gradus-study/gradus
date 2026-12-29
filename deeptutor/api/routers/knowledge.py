@@ -3227,11 +3227,14 @@ def _resolve_raw_file_or_404(raw_dir: Path, filename: str) -> Path:
 def _resolve_document_path_or_404(kb_dir: Path, document_id: str) -> str:
     """Resolve a document id to its current relative POSIX path inside ``kb_dir/raw/``."""
     from deeptutor.knowledge.document_registry import document_path_for_id
+    from deeptutor.knowledge.metadata import MetadataReadError
 
     try:
         return document_path_for_id(kb_dir / "metadata.json", document_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Document not found") from exc
+    except MetadataReadError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=403, detail="Access denied") from exc
 
