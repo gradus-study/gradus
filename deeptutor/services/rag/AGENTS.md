@@ -45,7 +45,7 @@
 - **判断模型连续出错会暂停一分钟，** 见 `deeptutor/services/jev/cooldown.py`。这期间按它不可用处理，不要另加重试。给它看图要带请求头 `TypeSafe-Danger-Zone-Images`。
 - **换判断模型或改写检索词的模型，** 要先重新核对门槛和查找效果。
 
-- **服务的契约模型不导入 FAISS。** 后端会在另一个 Python 版本里导入这些模型。服务里只有 `storage/` 能用 SQLite，阻塞的计算和存储调用经 `runner.py` 交给有界线程池。
+- **服务的契约模型不导入 FAISS。** 后端会在另一个 Python 版本里导入这些模型。SQLite 和 FAISS 文件只在服务的 `storage/` 里读写；HTTP、检索和写入流程只调用 `storage/` 公开的函数，不直接导入 `sqlite3`。阻塞的计算和存储调用经 `runner.py` 交给有界线程池。
 
 还没清理的，不要照着写，也不要在上面加东西：
 
