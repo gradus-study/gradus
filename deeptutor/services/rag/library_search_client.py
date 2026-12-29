@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """HTTP boundary for the independent library search service."""
 
 from __future__ import annotations

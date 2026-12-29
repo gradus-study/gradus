@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Persistent service identities for one knowledge library."""
 
 from __future__ import annotations

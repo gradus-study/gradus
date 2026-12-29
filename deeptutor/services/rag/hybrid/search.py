@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """KB retrieval orchestration; only figure selection asks JEV."""
 
 import asyncio

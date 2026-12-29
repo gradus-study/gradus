@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Search in what the student has: first what they sent in this conversation, then the rest."""
 

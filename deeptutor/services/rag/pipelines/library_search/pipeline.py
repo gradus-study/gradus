@@ -1,4 +1,3 @@
-# Modified by the Gradus project, 2026.
 """Hybrid KB recall with independent JEV figure retrieval and fulltext_index lifecycle."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
