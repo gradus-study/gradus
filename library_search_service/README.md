@@ -34,6 +34,8 @@
 
 一次性导入命令和删除条件见 [`scripts/migrate/README.md`](../scripts/migrate/README.md)。
 
+`storage/` 里，`library.py` 管库标签、持久编号、附加表、待补算段和跨库事务；`vectors.py` 原样装载 SQ8；`index_manager.py` 管启动装载和逐库状态。修改公开入口时补行为测试，尤其保留指纹核对和跨文件崩溃恢复的验证。
+
 ## 运行
 
 使用 Python 3.14（带 GIL）和本目录固定运行依赖。开发与测试环境另外安装 `requirements/library-search-service-dev.txt`。设置 `LIBRARY_SEARCH_TOKEN` 后运行：
