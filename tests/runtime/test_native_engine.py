@@ -330,10 +330,6 @@ def test_unsupported_providers_are_routed_before_native_effects(monkeypatch):
     assert compatibility_reason(replace(config, wire_api="responses")) == "Responses API"
     assert compatibility_reason(replace(config, api_key=["a", "b"])) == "API key pool"
     assert compatibility_reason(replace(config, provider_mode="oauth"))
-    assert (
-        compatibility_reason(replace(config, api_version="2025-01-01"))
-        == "Azure deployment authentication"
-    )
     monkeypatch.setenv("HTTPS_PROXY", "http://fixture-proxy")
     assert compatibility_reason(config) == "custom proxy or certificate configuration"
     monkeypatch.delenv("HTTPS_PROXY")

@@ -115,7 +115,7 @@ class LLMConfig:
     base_url: str | None = None
     effective_url: str | None = None
     binding: str = "custom"
-    provider_name: str = "routing"
+    provider_name: str = "custom"
     provider_mode: str = "standard"
     api_version: str | None = None
     extra_headers: dict[str, str] | None = None
