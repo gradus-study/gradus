@@ -56,6 +56,8 @@ from tests._support.library_pipeline import (
     pipeline_config,
 )
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 _config = pipeline_config
 _build = build_pipeline
 

@@ -46,6 +46,8 @@ from deeptutor.services.rag.pipelines.library_search.unified_pool import (
 )
 from tests.services.rag.test_library_search_pipeline import FakeJudge, _build, _config
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 # New-style labels: ``discipline`` is the main discipline, ``fine_discipline`` the free-text label.
 META = {
     "complex.pdf": {"discipline": "math", "fine_discipline": "complex_analysis"},
@@ -723,9 +725,7 @@ def test_the_real_writer_prompt_reply_and_parse_failure(tmp_path):
         )
     )
     bad = _Client('{"queries": ["eigenvalue scalar"]}')  # valid queries, no scope object
-    pipeline = _pipeline(
-        tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1
-    )
+    pipeline = _pipeline(tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1)
     pipeline._lane_writers = {
         "en": LLMLaneQueryWriter("en", config, good),
         "zh": LLMLaneQueryWriter("zh", config, bad),
@@ -764,9 +764,7 @@ def test_non_json_writer_reply_gives_an_empty_failed_scope(tmp_path):
     config = _config()
     labels = BookLabels.load(tmp_path)
     assert labels == {}
-    pipeline = _pipeline(
-        tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1
-    )
+    pipeline = _pipeline(tmp_path, [None], judge=_layer_judge(2.5, 2.5), discipline_backfill_min=1)
     junk = _Client("not json at all")
     writer = LLMLaneQueryWriter("en", config, junk)
     board = __import__(
@@ -814,4 +812,3 @@ def test_a_single_discipline_kb_marks_nothing(tmp_path):
     assert "discipline_fallback" not in by_doc["guide.md"]
     assert "source_discipline" not in by_doc["guide.md"]
     assert result["retrieval"]["discipline_rounds"][-1]["fallback"] is False
-

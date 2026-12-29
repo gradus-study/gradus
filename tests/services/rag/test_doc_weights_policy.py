@@ -20,7 +20,9 @@ from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline imp
 
 def _config(base: Path, entry: dict) -> None:
     base.mkdir(parents=True, exist_ok=True)
-    (base / "kb_config.json").write_text(json.dumps({"knowledge_bases": {"kb": entry}}), encoding="utf-8")
+    (base / "kb_config.json").write_text(
+        json.dumps({"knowledge_bases": {"kb": entry}}), encoding="utf-8"
+    )
 
 
 def _meta(kb_dir: Path, meta: dict) -> None:
@@ -29,13 +31,18 @@ def _meta(kb_dir: Path, meta: dict) -> None:
 
 
 def test_multiplier_is_product_of_tag_weights(tmp_path):
-    _config(tmp_path, {"tag_weights": {"笔记": 0.5, "手册": 0.8, "bad": "x", "neg": -1, "flag": True}})
-    _meta(tmp_path / "kb", {
-        "a.md": {"tags": ["笔记", "手册"]},
-        "b.md": {"tags": ["unknown", "bad", "neg", "flag"]},
-        "c.md": {"tags": "not-a-list"},
-        "d.md": {"tags": []},
-    })
+    _config(
+        tmp_path, {"tag_weights": {"笔记": 0.5, "手册": 0.8, "bad": "x", "neg": -1, "flag": True}}
+    )
+    _meta(
+        tmp_path / "kb",
+        {
+            "a.md": {"tags": ["笔记", "手册"]},
+            "b.md": {"tags": ["unknown", "bad", "neg", "flag"]},
+            "c.md": {"tags": "not-a-list"},
+            "d.md": {"tags": []},
+        },
+    )
     assert doc_multipliers(tmp_path / "kb") == pytest.approx({"a.md": 0.4})
 
 
@@ -126,7 +133,9 @@ def test_cache_only_reports_every_missing_document_with_its_reason(tmp_path):
     docx = raw / "lesson.docx"
     docx.write_bytes(b"x")
     _config(base, {"parse_policy": "cache_only"})
-    pipe = FulltextIndex(kb_base_dir=str(base), cache_root=tmp_path / "cache", parse_service=_Parser())
+    pipe = FulltextIndex(
+        kb_base_dir=str(base), cache_root=tmp_path / "cache", parse_service=_Parser()
+    )
     with pytest.raises(FulltextIndexCacheMiss) as info:
         asyncio.run(pipe.initialize("kb", [str(p) for p in (*paths, docx)]))
     message = str(info.value)

@@ -15,6 +15,8 @@ from typing import Any
 import httpx
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.access.account import account_context
 from deeptutor.services.kb_visibility import KbRecordView
 from deeptutor.services.rag import book_catalog_builds

@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.services.rag.pipelines.library_search import writer_llm
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
@@ -60,7 +62,10 @@ def _config(**overrides: object) -> LibrarySearchConfig:
 
 class _RoundWriter(LaneQueryWriter):
     def __init__(
-        self, language: str, rounds: dict[int, list[str]], events: list[tuple[str, str]] | None = None
+        self,
+        language: str,
+        rounds: dict[int, list[str]],
+        events: list[tuple[str, str]] | None = None,
     ) -> None:
         self.language = language
         self.rounds = rounds
