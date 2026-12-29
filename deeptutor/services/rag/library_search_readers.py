@@ -8,7 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from deeptutor.knowledge.document_registry import ensure_library_label
+from deeptutor.knowledge.document_registry import (
+    document_id_for_path,
+    document_registry,
+    ensure_library_label,
+)
 from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.services.file_io import shared_path_lock
 from deeptutor.services.rag.library_search_client import LibrarySearchServiceError, from_env
@@ -132,6 +136,7 @@ def passage_row(item: dict[str, Any]) -> dict[str, Any]:
         "reference_text": passage["reference_text"],
         "score": 0.0,
         "snippet": "",
+        "ordinal": int(passage["ordinal"]),
     }
 
 
@@ -215,6 +220,11 @@ class ServiceVisualBlockReader:
         block_ids: Sequence[str] = (),
     ) -> list[dict[str, Any]]:
         queries = [{"kind": kind, "label_key": label} for kind, label in labels]
+        entries = document_registry(self.directory / "metadata.json")
+        service_document_keys = [
+            key if key in entries else document_id_for_path(self.directory / "metadata.json", key)
+            for key in document_keys
+        ]
 
         async def read() -> list[dict[str, Any]]:
             client = from_env()
@@ -225,7 +235,7 @@ class ServiceVisualBlockReader:
                     "schema_version": "lib.read.v1",
                     "kind": "visual_blocks",
                     "library_id": _library_id(self.directory),
-                    "document_keys": list(document_keys),
+                    "document_keys": service_document_keys,
                     "labels": queries,
                     "exclude_front_matter": True,
                     "offset": offset,

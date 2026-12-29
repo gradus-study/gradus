@@ -279,12 +279,12 @@ class ChapterMapper:
         return True
 
     def _run_chapters(self, rows: Sequence[dict[str, Any]]) -> dict[int, int]:
-        """Row position -> chapter by run order, for exercise-section rows with int ids."""
+        """Row position -> chapter by service ordinal runs."""
         marked = [
-            (int(row.get("row_id", row["chunk_id"])), position)
+            (int(row["ordinal"]), position)
             for position, row in enumerate(rows)
-            if isinstance(row.get("row_id", row.get("chunk_id")), int)
-            and not isinstance(row.get("row_id", row.get("chunk_id")), bool)
+            if isinstance(row.get("ordinal"), int)
+            and not isinstance(row.get("ordinal"), bool)
             and self._EXERCISE_SECTION.search(str(row.get("section") or ""))
         ]
         marked.sort()
@@ -992,9 +992,20 @@ def load_exercise_rows(
         return rows
 
     all_rows = read_rows()
+    # ``chunk_id`` and ``row_id`` are public service identities and may be opaque.
+    # The scanner needs a numeric cursor only for its in-memory SQLite adapter;
+    # ``ordinal`` is the service's document-local ordering field.
+    cursor_rows = [
+        {
+            **row,
+            "chunk_id": int(row["ordinal"]),
+            "row_id": int(row["ordinal"]),
+        }
+        for row in all_rows
+    ]
     candidates = [
         row
-        for row in all_rows
+        for row in cursor_rows
         if any(marker in str(row.get("section") or "").casefold() for marker in ("习题", "练习", "exercise"))
         or any(marker in str(row.get("content") or "")[:160].casefold() for marker in ("习题", "练习", "exercise"))
     ]
@@ -1005,7 +1016,7 @@ def load_exercise_rows(
         "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
         "alignment_method TEXT, reference_text TEXT)"
     )
-    for row in all_rows:
+    for row in cursor_rows:
         connection.execute(
             "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -1018,16 +1029,25 @@ def load_exercise_rows(
         )
     sections = ExerciseSectionScanner(connection).sections(candidates)
     connection.close()
-    by_row_id = {int(row["row_id"]): row for row in all_rows}
-    selected = {str(row["chunk_id"]): row for row in candidates}
+    by_ordinal = {
+        (str(row["document_key"]), int(row["ordinal"])): row
+        for row in all_rows
+    }
+    selected = {
+        str(row["chunk_id"]): by_ordinal[(str(row["document_key"]), int(row["ordinal"]))]
+        for row in candidates
+    }
     for section in sections:
-        original = by_row_id[int(section["chunk_id"])]
+        original = by_ordinal[(str(section["document_key"]), int(section["chunk_id"]))]
         selected[str(original["chunk_id"])] = {
             **original,
             "exercise_chapter": section.get("exercise_chapter"),
             "exercise_label": section.get("exercise_label"),
         }
-    return sorted(selected.values(), key=lambda row: int(row["row_id"]))
+    return sorted(
+        selected.values(),
+        key=lambda row: (str(row["document_key"]), int(row["ordinal"])),
+    )
 
 
 def attach_exercise_headers(
@@ -1043,7 +1063,15 @@ def attach_exercise_headers(
         "content TEXT, block_ids TEXT, page_source TEXT, alignment_score REAL, "
         "alignment_method TEXT, reference_text TEXT)"
     )
-    for row in all_rows:
+    def cursor_row(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **row,
+            "chunk_id": int(row["ordinal"]),
+            "row_id": int(row["ordinal"]),
+        }
+
+    cursor_rows = [cursor_row(row) for row in all_rows]
+    for row in cursor_rows:
         connection.execute(
             "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -1061,7 +1089,8 @@ def attach_exercise_headers(
                 members = [
                     {
                         **member,
-                        "chunk_id": member.get("row_id") or member.get("chunk_id"),
+                        "chunk_id": int(member["ordinal"]),
+                        "row_id": int(member["ordinal"]),
                         "document_key": member.get("document_key")
                         or candidate.get("document_key"),
                     }
@@ -1073,10 +1102,7 @@ def attach_exercise_headers(
                 )
             else:
                 header = locator.header(
-                    {
-                        **candidate,
-                        "chunk_id": candidate.get("row_id") or candidate.get("chunk_id"),
-                    },
+                    cursor_row(candidate),
                     from_position=candidate.get("_position_method") is not None,
                 )
             if header:

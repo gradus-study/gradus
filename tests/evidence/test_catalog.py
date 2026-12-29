@@ -22,6 +22,8 @@ from deeptutor.tools.rag_tool import rag_search
 from tests._support.pdf_fixtures import PDFBuilder
 from tests.casdoor_fake import lose_connection
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 PDF_GONE = "The selected PDF is unavailable or access was revoked."
 VISUAL_GONE = "The visual source is unavailable or has changed"
 DOCUMENT_GONE = "Document is not available"
@@ -110,9 +112,7 @@ def test_book_info_returns_none_for_unknown_document(libraries, student):
 
 
 def test_library_documents_returns_keys_for_a_visible_library(libraries, student):
-    visible = libraries.site(
-        "visible", {"algebra.pdf": _pdf("a"), "notes.md": "# Notes\n"}
-    )
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a"), "notes.md": "# Notes\n"})
     hidden = libraries.site("hidden", {"secret.pdf": _pdf("s")})
     libraries.grant(student, visible.ref)
 
@@ -121,9 +121,7 @@ def test_library_documents_returns_keys_for_a_visible_library(libraries, student
 
 
 def test_library_documents_omits_a_deleted_book(libraries, student):
-    visible = libraries.site(
-        "visible", {"algebra.pdf": _pdf("a"), "geometry.pdf": _pdf("g")}
-    )
+    visible = libraries.site("visible", {"algebra.pdf": _pdf("a"), "geometry.pdf": _pdf("g")})
     libraries.grant(student, visible.ref)
     (visible.raw / "geometry.pdf").unlink()
 
@@ -139,9 +137,7 @@ def test_library_documents_returns_none_after_access_is_revoked(libraries, stude
     assert catalog.library_documents(visible.ref) is None
 
 
-def test_library_documents_propagates_permission_service_outage(
-    libraries, student, monkeypatch
-):
+def test_library_documents_propagates_permission_service_outage(libraries, student, monkeypatch):
     visible = libraries.site("visible", {"algebra.pdf": _pdf("a")})
     libraries.grant(student, visible.ref)
     assert catalog.library_documents(visible.ref) == ("algebra.pdf",)

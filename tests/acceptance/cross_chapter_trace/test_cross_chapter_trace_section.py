@@ -1,7 +1,7 @@
 """Exercise section headers attached to retrieved exercise rows.
 
-Offline only: the judge, concept client and FTS loader are fakes (the cross-chapter retrieval tests and the trace
-module of this directory, loaded by path). No network, no LLM, no book text.
+The real search service stores and retrieves synthetic passages. The judge and concept
+client fake only model boundaries (shared helpers are loaded by path).
 
 Rule: a source that is an exercise row (position lane or ExerciseSectionScanner) whose own
 text carries no chapter or exercise-section heading gets `section_header`: the nearest exercise-section
@@ -65,6 +65,8 @@ BARE_CONT = "2. Prove that the sum of two rational numbers is rational. rank"
 BARE_HEADER = "Chapter 1 EXERCISES"
 _HEADER_FORM = re.compile(r"习题|练习|exercises?|第[^\s]{1,8}章|chapter\s*\d+", re.IGNORECASE)
 _CHAPTER_LABEL = re.compile(r"^(Chapter \d+ |第\d+章 )(.+)$", re.DOTALL)
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 def _fail(what: str) -> None:

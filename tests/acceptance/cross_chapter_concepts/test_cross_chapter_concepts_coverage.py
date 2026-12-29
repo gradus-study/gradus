@@ -29,6 +29,8 @@ if str(ROOT) not in sys.path:
 
 _HERE = Path(__file__).resolve().parent
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 
 def _load(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
