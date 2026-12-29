@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import shutil
 import threading
@@ -70,7 +71,9 @@ def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
 def break_index(library: Library) -> None:
     """Make the real service store unreadable for this synthetic library."""
     store = library.search_service.root / "stores" / f"{library.label}.sqlite3"
-    store.write_bytes(b"not a database" * 100)
+    corrupt = store.with_suffix(".sqlite3.corrupt")
+    corrupt.write_bytes(b"not a database" * 100)
+    os.replace(corrupt, store)
 
 
 class _ImmediateTimeout:

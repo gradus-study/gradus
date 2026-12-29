@@ -254,7 +254,9 @@ def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
 
 def break_index(library: Library) -> None:
     store = library.search_service.root / "stores" / f"{library.label}.sqlite3"
-    store.write_bytes(b"not a database" * 100)
+    corrupt = store.with_suffix(".sqlite3.corrupt")
+    corrupt.write_bytes(b"not a database" * 100)
+    os.replace(corrupt, store)
 
 
 @contextmanager
