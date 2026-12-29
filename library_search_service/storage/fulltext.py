@@ -182,9 +182,9 @@ def search_database(
 ) -> list[dict[str, Any]]:
     """Search candidates in SQLite FTS5 first, then hydrate only the selected rows.
 
-    Matching is AND first, then OR to fill ``top_k``. Scoring uses SQLite FTS5's
-    native ``bm25(chunks_fts)`` (negated so higher is better). Document scope,
-    row exclusions, and ``doc_weights`` are applied in SQL before ``LIMIT``.
+    Matching uses a single OR FTS5 query scored with SQLite FTS5's native
+    ``bm25(chunks_fts)`` (negated so higher is better). Document scope, row
+    exclusions, and ``doc_weights`` are applied in SQL before ``LIMIT``.
     """
     if not tokenize(query) or top_k <= 0:
         return []
@@ -229,7 +229,7 @@ def search_connection(
     base_excluded = set(excluded_chunk_ids) if excluded_chunk_ids else set()
     candidates = _ranked_candidates(
         connection,
-        fts_expression(tokens),
+        fts_expression(tokens, any_term=True),
         limit=top_k,
         document_keys=document_keys,
         excluded_chunk_ids=base_excluded or None,
@@ -240,24 +240,6 @@ def search_connection(
         page_index_end=page_index_end,
         doc_weights=doc_weights,
     )
-    and_count = len(candidates)
-    if len(candidates) < top_k:
-        existing = base_excluded | {rowid for rowid, _, _ in candidates}
-        candidates.extend(
-            _ranked_candidates(
-                connection,
-                fts_expression(tokens, any_term=True),
-                limit=top_k - len(candidates),
-                document_keys=document_keys,
-                excluded_chunk_ids=existing or None,
-                excluded_documents=excluded_documents,
-                excluded_pages=excluded_pages,
-                page_document_key=page_document_key,
-                page_index_start=page_index_start,
-                page_index_end=page_index_end,
-                doc_weights=doc_weights,
-            )
-        )
     if not candidates:
         return []
     ids = [rowid for rowid, _, _ in candidates]
@@ -275,7 +257,7 @@ def search_connection(
     }
 
     results: list[dict[str, Any]] = []
-    for position, (rowid, score, raw_score) in enumerate(candidates):
+    for rowid, score, raw_score in candidates:
         row = rows.get(rowid)
         if row is None:
             continue
@@ -285,8 +267,6 @@ def search_connection(
                 **_passage(row),
                 "snippet": _snippet(row[9], tokens),
                 "score": round(score, 6),
-                # AND rows (every term matched) rank before OR-fill rows.
-                "match_stage": "AND" if position < and_count else "OR",
                 **(
                     {
                         # The unweighted BM25 beside the weighted score.

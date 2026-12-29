@@ -254,7 +254,7 @@ def _search_request(
         **plan_kwargs,
     )
     return SearchRequest(
-        schema_version="lib.search.v1",
+        schema_version="lib.search.v2",
         library_ids=[library_id],
         plan=plan,
         **request_kwargs,

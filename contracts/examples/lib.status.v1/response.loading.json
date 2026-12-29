@@ -7,7 +7,7 @@
     "rebuild": "lib.rebuild.v1",
     "remove_document": "lib.remove_document.v1",
     "rerank": "lib.rerank.v1",
-    "search": "lib.search.v1",
+    "search": "lib.search.v2",
     "status": "lib.status.v1"
   },
   "libraries": [

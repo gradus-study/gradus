@@ -4,31 +4,11 @@ import {
   SETTINGS_CATEGORIES,
   isSettingsCategoryVisible,
   isSettingsLeafVisible,
-  resolveSettingsKey,
   type Lang,
   type SettingsLeaf,
 } from './settings-nav'
 import type { LucideIcon } from 'lucide-react'
 import type { SettingsAccess } from './settings-access'
-
-/**
- * Pages laid out as master–detail (a list rail beside an editor). They need the
- * width for both columns: at the shared 960px cap the editor column came out
- * around 590px, so its fields sat in one cramped stack with hundreds of unused
- * pixels beside them. Text-only preference pages stay narrow on purpose.
- */
-const WIDE_SETTINGS_PAGES = new Set([
-  'connections',
-  'llm',
-  'embedding',
-  'search',
-  'voice',
-  'multimodal',
-])
-
-export function isWideSettingsPage(key: string): boolean {
-  return WIDE_SETTINGS_PAGES.has(resolveSettingsKey(key))
-}
 
 /** Related service pages share a compact navigation row, with explicit tabs. */
 export const SETTINGS_PAGE_FAMILIES: string[][] = [
@@ -96,9 +76,7 @@ export function visibleSettingsPages(access: SettingsAccess): SettingsLeaf[] {
     ...extraPages,
     ...SETTINGS_CATEGORIES.filter(category => isSettingsCategoryVisible(category, access))
       .flatMap(category => category.children ?? [{ ...category, tile: '' }])
-      .filter(
-        leaf => isSettingsLeafVisible(leaf, access) && resolveSettingsKey(leaf.key) === leaf.key
-      ),
+      .filter(leaf => isSettingsLeafVisible(leaf, access)),
   ]
 }
 
@@ -130,7 +108,7 @@ export function legacySettingsDestination(hash: string, search: string): string 
   const [rawKey, hashQuery = ''] = hash.replace(/^#/, '').split('?')
   let key = 'general'
   try {
-    key = resolveSettingsKey(decodeURIComponent(rawKey || 'general'))
+    key = decodeURIComponent(rawKey || 'general')
   } catch {
     /* malformed old URL */
   }

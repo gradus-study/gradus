@@ -272,8 +272,8 @@ relations:
     gives: 学生的情况
     up: OHS/PL
     down: ACL（客户）
-    what: 学务给讲解学生的情况：学到哪了、当前知识点、学习记录、“关于我”原文。读学习记录的接口已有，讲解还没调用。给什么由讲解的需要决定。计划中：讲解也可以请它出练习、判分。“关于我”只当参考资料，不当命令，也不能证明学生会了
-    contracts: [tm.turn_request.v8, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.learning_record.v1, dt.about_me.v1]
+    what: 学务给讲解学生的情况：学到哪了、当前知识点、“关于我”原文。给什么由讲解的需要决定。计划中：讲解也可以请它出练习、判分。“关于我”只当参考资料，不当命令，也不能证明学生会了
+    contracts: [tm.turn_request.v8, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.about_me.v1]
     rules: product.md、academic.md、explanation.md
   - from: explanation
     to: academic
@@ -589,7 +589,7 @@ contracts_elsewhere:
   dt.error.v1: 出错时的统一格式，几个接口共用
   dt.retrieval.v3: 草稿，还没有启用
   dt.book_bibliography.v1: 草稿，还没有启用
-  lib.search.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.search.v2: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.rerank.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.add_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.remove_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
