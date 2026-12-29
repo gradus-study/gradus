@@ -525,7 +525,6 @@ async def test_model_only_receives_requested_optional_tools(monkeypatch, enabled
         "web_fetch",
         "github",
         "ask_user",
-        "cron",
         *enabled_tools,
     }
     assert not set(MASTERY_TOOL_NAMES).intersection(names)

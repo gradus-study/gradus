@@ -63,7 +63,6 @@ async def test_ask_user_available_every_round(monkeypatch: pytest.MonkeyPatch) -
         "web_fetch",
         "github",
         "ask_user",
-        "cron",
     }
 
 

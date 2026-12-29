@@ -3,7 +3,7 @@
 They are read from the source, so a new message is listed as soon as it is written: the
 first argument of every ``VoiceSetupError`` and ``VoiceSettingsError``, and every
 ``public_message`` and ``configuration_note`` (the settings page shows it under a voice model),
-spelled out or named by a module constant. ``tests/api/test_voice_routes.py``
+spelled out or named by a module constant, and the fixed failure texts in ``failures.py``. ``tests/api/test_voice_routes.py``
 checks each has a translation, and ``web/scripts/i18n_audit.mjs`` runs this file to count them as
 used, because no web code spells them.
 
@@ -42,7 +42,15 @@ def translated_hints() -> list[str]:
         for target in node.targets
         if isinstance(target, ast.Name)
     }
-    hints: list[str] = []
+    # failures.py answers with a few fixed texts, kept as its module constants.
+    failures = ast.parse((_FOLDER / "failures.py").read_text(encoding="utf-8"))
+    hints: list[str] = [
+        node.value.value
+        for node in failures.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    ]
     for tree in trees:
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):

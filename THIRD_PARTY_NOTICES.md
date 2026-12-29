@@ -21,7 +21,6 @@ GitHub copies the file into every pull request.
 
 JSON has no comments.
 
-- `deeptutor/modules/manifests/calendar.json`
 - `deeptutor/modules/manifests/co-writer.json`
 - `deeptutor/modules/manifests/core.json`
 - `deeptutor/modules/manifests/knowledge.json`

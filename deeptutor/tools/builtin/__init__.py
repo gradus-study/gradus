@@ -1547,101 +1547,6 @@ class LoadToolsTool(_PromptHintsMixin, BaseTool):
         )
 
 
-class CronTool(_PromptHintsMixin, BaseTool):
-    """Schedule, list, and cancel timed tasks for the current conversation.
-
-    Mirrors nanobot's cron tool. Jobs belong to the conversation that
-    created them: a chat job re-runs as a turn appended to that session. The owner routing context arrives via
-    the pipeline-injected ``_cron_owner`` kwarg — never from the model.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="cron",
-            description=(
-                "Schedule a task to run later, list scheduled tasks, or "
-                "cancel one. When a task is due, its message is executed "
-                "as a new instruction in this same conversation and the "
-                "result is delivered here. Use action='schedule' with "
-                "`message` plus EXACTLY ONE of: `at` (ISO 8601 time, one-"
-                "shot), `every_seconds` (repeating interval, min 30), or "
-                "`cron_expr` (cron expression like '0 9 * * *', optional "
-                "`tz` IANA timezone). Use action='list' to see this "
-                "conversation's tasks and action='cancel' with `job_id` "
-                "to remove one. Times without a timezone are server-local."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="action",
-                    type="string",
-                    description="What to do.",
-                    required=True,
-                    enum=["schedule", "list", "cancel"],
-                ),
-                ToolParameter(
-                    name="message",
-                    type="string",
-                    description=(
-                        "schedule: the instruction to execute when due — "
-                        "write it as a complete, self-contained request."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="name",
-                    type="string",
-                    description="schedule: short human-readable task name.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="at",
-                    type="string",
-                    description=(
-                        "schedule (one-shot): ISO 8601 time, e.g. "
-                        "'2026-06-12T09:00' or with offset '…+08:00'."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="every_seconds",
-                    type="integer",
-                    description="schedule (repeating): interval in seconds, minimum 30.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="cron_expr",
-                    type="string",
-                    description="schedule (cron): 5-field cron expression, e.g. '0 9 * * 1-5'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="tz",
-                    type="string",
-                    description="schedule (cron): IANA timezone for cron_expr, e.g. 'Asia/Hong_Kong'.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="delete_after_run",
-                    type="boolean",
-                    description="schedule: remove the task after one run (default true for 'at').",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="job_id",
-                    type="string",
-                    description="cancel: id of the task to remove (from action='list').",
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.cron_tool import run_cron_action
-
-        outcome = run_cron_action(kwargs)
-        return ToolResult(content=outcome.text, success=outcome.ok, metadata=outcome.meta)
-
-
 # Compatibility surface for callers that enumerate implementation classes
 # (notably the Settings API).  The sequence itself is import-cheap; classes are
 # resolved one at a time while it is iterated.  Runtime registration uses the
@@ -1695,7 +1600,6 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "github",
     "exec",
     "load_tools",
-    "cron",
     "ask_user",
     "mastery_topics",
     "mastery_sessions",
@@ -1705,7 +1609,6 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
 
 _LAZY_CLASS_EXPORTS = {
     "ExecTool": "deeptutor.tools.exec_tool:ExecTool",
-    "SubmitVisualizationTool": "deeptutor.visualizers.tool:SubmitVisualizationTool",
 }
 
 

@@ -43,7 +43,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Database,
   Loader2,
   MessageSquare,
@@ -80,9 +79,6 @@ import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import type { ResourceSelection } from "@/features/chat/ChatStateAdapter";
 import { CREATE_KINDS, isCreationKind } from "@/lib/creations";
 
-import TaskLinkSelector from "@/components/tasks/TaskLinkSelector";
-import { useTaskBoard } from "@/lib/task-board-store";
-import { sessionTaskLinks } from "@/lib/task-board-api";
 
 type SpaceSelectionCounts = {
   attachments: number;
@@ -237,10 +233,6 @@ const withoutSent = <T extends WorkspaceDraft | undefined>(draft: T, { sent }: D
     : draft;
 
 const AccountComposer = memo(function AccountComposer({
-  taskSessionId,
-  draftTaskIds = [],
-  onDraftTaskIdsChange,
-  onTasksLinked,
   composerRef,
   capMenuRef,
   capBtnRef,
@@ -249,7 +241,6 @@ const AccountComposer = memo(function AccountComposer({
   dragCounter,
   dragging,
   capMenuOpen,
-  workspaceId = "",
   spaceMenuOpen,
   hasMessages,
   attachments,
@@ -340,10 +331,6 @@ const AccountComposer = memo(function AccountComposer({
   onCloseComposePanel,
   gradus,
 }: {
-  taskSessionId?: string | null;
-  draftTaskIds?: string[];
-  onDraftTaskIdsChange?: (ids: string[]) => void;
-  onTasksLinked?: () => void;
   composerRef: RefObject<HTMLDivElement | null>;
   capMenuRef: RefObject<HTMLDivElement | null>;
   capBtnRef: RefObject<HTMLButtonElement | null>;
@@ -352,9 +339,6 @@ const AccountComposer = memo(function AccountComposer({
   dragCounter: RefObject<number>;
   dragging: boolean;
   capMenuOpen: boolean;
-  /* The conversation's workspace, for task links. Choosing it is the
-     shell's job (the sidebar and the location chip), not the composer's. */
-  workspaceId?: string;
   /**
    * Conversation whose local draft the editor owns. The page passes the
    * route/session id; surfaces without a conversation omit it.
@@ -1071,21 +1055,7 @@ const AccountComposer = memo(function AccountComposer({
   const cancelStreamingRef = useRef(onCancelStreaming);
   const manualSendQueuedRef = useRef(false);
 
-  const { board: taskBoard } = useTaskBoard();
-  const linkedTaskIds = taskSessionId
-    ? sessionTaskLinks(taskBoard, taskSessionId, workspaceId ?? "")?.task_ids ?? []
-    : draftTaskIds;
-  const taskPanelPending = useRef(false);
-  useEffect(() => {
-    // Let users finish selecting tasks before the viewer changes the layout.
-    if (taskPanelPending.current && !spaceMenuOpen && !personaSelectorOpen) {
-      taskPanelPending.current = false;
-      onTasksLinked?.();
-    }
-  }, [spaceMenuOpen, personaSelectorOpen, onTasksLinked]);
-
   const hasReferences =
-    !!linkedTaskIds.length ||
     !!attachments.length ||
     preparingAttachments ||
     !!selectedHistorySessions.length ||
@@ -1426,27 +1396,6 @@ const AccountComposer = memo(function AccountComposer({
   // The panel holds materials only; skills, connectors and how to answer live
   // in the tray under the box. Omitted catalogs stay hidden.
   const resourceItems: ComposerResourceItem[] = [];
-  if (taskSessionId || onDraftTaskIdsChange) {
-    resourceItems.push({
-      key: "tasks",
-      group: "Reference materials",
-      label: t("tasks.linked"),
-      icon: ClipboardList,
-      count: linkedTaskIds.length,
-      summary: linkedTaskIds.length ? `${linkedTaskIds.length} ${t("selected")}` : undefined,
-      node: (
-        <TaskLinkSelector
-          sessionId={taskSessionId}
-          workspaceId={workspaceId ?? ""}
-          draftTaskIds={draftTaskIds}
-          onDraftChange={onDraftTaskIdsChange}
-          onLinked={() => {
-            taskPanelPending.current = true;
-          }}
-        />
-      ),
-    });
-  }
   if (onToggleKB) {
     resourceItems.push({
       key: "knowledge",

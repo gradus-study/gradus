@@ -64,9 +64,8 @@ class _Consumer:
 class SessionDeletionRegistry:
     """Thread-safe registrations for one explicit account and workspace.
 
-    Operations route purge-only task-board effects without changing the
-    five-field event payload. Empty operations
-    subscribes to every permanent deletion, including future entry points.
+    Operations can restrict a consumer to selected deletion entry points
+    without changing the five-field event payload.
     """
 
     def __init__(self, scope: SessionScope) -> None:

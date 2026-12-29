@@ -76,7 +76,6 @@ import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
   SPEECH_TIMEOUT_MESSAGE,
 } from "@/lib/voice-settings";
-import { visualOf } from "@/core/turn/saved-visual";
 import type { AnsweredBy } from "@/core/turn/answered-by";
 import type { StreamEvent } from "@/core/turn/protocol";
 import { hasVisibleMarkdownContent } from "@/core/answer/markdown-display";
@@ -166,7 +165,7 @@ function prepareUserMarkdown(content: string): string {
  *
  * Excluded (unsafe or incomplete without `replay_snapshot`):
  * - `mastery_path`: mutates mastery progress without `superseded_turn_id` supersession.
- * - `deep_research`, `visualize`: multi-stage pipelines / render jobs that
+ * - `deep_research`: multi-stage pipelines that
  *   depend on per-turn `config` (not restored by plain `regenerate_last_turn`)
  *   or interactive outline confirmation.
  */
@@ -203,10 +202,6 @@ const ResearchOutlineEditor = dynamic(
   () => import("@/components/research/ResearchOutlineEditor"),
   { ssr: false },
 );
-const VisualizationViewer = dynamic(
-  () => import("@/components/visualize/VisualizationViewer"),
-  { ssr: false },
-);
 
 
 interface ChatMessageItem {
@@ -232,7 +227,6 @@ interface ChatMessageItem {
 const MODE_BADGE_LABELS: Record<string, string> = {
   chat: "Chat",
   deep_research: "Deep Research",
-  visualize: "Visualization",
   tm_mastery: "Mastery Path",
   mastery_path: "Mastery Path",
 };
@@ -752,9 +746,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   const outlinePreview = useMemo(() => researchOutlineOf(
     { capability: msg.capability, events: msg.events },
   ), [msg.capability, msg.events]);
-  const visualizeResult = useMemo(() => visualOf(
-    { capability: msg.capability, events: msg.events },
-  ), [msg.capability, msg.events]);
 
 
   // Detect the ``ask_user`` terminator payload: when the assistant turn
@@ -856,11 +847,9 @@ export const AssistantMessage = memo(function AssistantMessage({
   // out in the order it was written — what DeepTutor said it was about to do,
   // the work it then did, what it found, and so on down to the closing answer.
   // Only walked when this message will actually render through the default
-  // branch (the research / visualize branches have their own
-  // layout and pin their cards elsewhere).
+  // branch; the research branch has its own layout.
   const useInlineSegments =
-    !outlinePreview &&
-    !visualizeResult;
+    !outlinePreview;
   const messageSegments = useMemo(
     () =>
       useInlineSegments
@@ -1076,8 +1065,6 @@ export const AssistantMessage = memo(function AssistantMessage({
             />
           ) : null}
         </>
-      ) : visualizeResult ? (
-        <VisualizationViewer result={visualizeResult} />
       ) : useSegmentLayout ? (
         // Default chat surface. The working-out (prose interleaved with the
         // steps it introduced) is one layer, folded once the turn settles; the
@@ -1131,7 +1118,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           source && typeof source === "object" &&
           (source.presentation === "teaching" || source.presentation === "reveal"))) &&
         <MasterySourcePresentation events={events} placed={placedSourcePages} />}
-      {/* Non-default branches (quiz, visualize) keep the
+      {/* Non-default branches (quiz) keep the
           card below the body. The default branch inlines it via
           ``messageSegments``; the research branch renders its own card
           above the outline editor — both skip this fallback. */}

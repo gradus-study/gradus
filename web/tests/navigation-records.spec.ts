@@ -4,7 +4,7 @@ import { allLearningActivity, type LearningSources } from '@/lib/learning-dashbo
 import { categoryForPath, isNavigationTargetActive } from '@/lib/navigation'
 
 it('keeps old feature URLs in their new categories', () => {
-  for (const path of ['/chat/old-session', '/co-writer/old-document', '/kanban', '/notebooks/old-notebook'])
+  for (const path of ['/chat/old-session', '/co-writer/old-document', '/notebooks/old-notebook'])
     expect(categoryForPath(path)).toBe('home')
   expect(categoryForPath('/learning/books/old-book')).toBe('learning')
   for (const path of ['/space', '/space/chat-history', '/knowledge-bases/old-kb'])

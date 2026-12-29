@@ -172,8 +172,8 @@ def compose_enabled_tools(
        KB is attached, ``read_source`` if a source index exists, …).
     3. Active loop capabilities' *owned* tools (``capability_owned``) — the
        capability's own tools, added on top.
-    4. Always-on auto-mounts (``web_fetch`` / ``github`` / ``ask_user`` /
-       ``cron``). ``github`` runs with the server's own login, so only an
+    4. Always-on auto-mounts (``web_fetch`` / ``github`` / ``ask_user``).
+       ``github`` runs with the server's own login, so only an
        administrator's turn has it.
 
     A loop capability (solve, mastery) reuses the *full* chat surface and only
@@ -244,7 +244,6 @@ def compose_enabled_tools(
         "web_fetch",
         "github",
         "ask_user",
-        "cron",
     ):
         if always_on == "github" and not is_admin:
             continue

@@ -14,7 +14,6 @@ from deeptutor.services.config.readiness import (
     coordination_rows,
     readiness_snapshot,
     tool_rows,
-    visualizer_rows,
 )
 
 

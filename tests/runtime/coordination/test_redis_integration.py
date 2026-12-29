@@ -60,7 +60,7 @@ async def test_redis_lease_event_command_and_leader_contract(coordinator) -> Non
     assert (await coordinator.read_commands("turn-a"))[0][1] == command
 
     background = await coordinator.submit_background_command(
-        "cron_reload", command_id="background-a"
+        "partner_start", command_id="background-a"
     )
     assert background is not None
     background_rows = await coordinator.read_background_commands()
