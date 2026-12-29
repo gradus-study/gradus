@@ -3,30 +3,24 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-import sqlite3
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from deeptutor.adapters.tm_service.retrieval_service import TmRetrievalService
-from deeptutor.services.rag.pipelines.library_search.chunk_types import (
-    ChunkIdentity,
-)
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
-from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.intent import ChunkType, RetrievalIntent
-from deeptutor.services.rag.pipelines.library_search.judge import (
-    JevJudge,
-    JudgeResult,
-    JudgeUnavailable,
-)
+from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.lanes import (
     LLMLaneQueryWriter,
 )
 from deeptutor.services.rag.pipelines.library_search.language import QueryText
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.query_expander import ExpandedQueries
+from tests._support.library_pipeline import FakeExpander, pipeline_config
+from tests._support.library_search_service import SearchService
+from tests._support.library_seed import seed_library
+
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 def _config(**overrides: Any) -> LibrarySearchConfig:
@@ -46,12 +40,6 @@ def _config(**overrides: Any) -> LibrarySearchConfig:
     }
     values.update(overrides)
     return LibrarySearchConfig(**values)  # type: ignore[arg-type]
-
-
-class _Expander:
-    async def expand(self, original: str, *, max_queries: int):
-        del max_queries
-        return ExpandedQueries([original], "llm")
 
 
 class _RecordingJudge:
@@ -102,108 +90,45 @@ class _RecordingJudge:
         )
 
 
-def _document(*, key: str, digest: str, text: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        text=text,
-        metadata={
-            "file_name": Path(key).name,
-            "document_key": key,
-            "source_digest": digest,
-            "section": "Synthetic",
-            "locator_kind": "section",
-        },
-    )
-
-
-def _documents(path: Path, _kb_dir: Path) -> list[SimpleNamespace]:
-    return [_document(key=path.name, digest="a" * 64, text="seed evidence")]
-
-
 def _build(
     tmp_path: Path,
+    library_search: SearchService,
     *,
-    config: LibrarySearchConfig | None = None,
+    documents: dict[str, str | dict[str, Any]] | None = None,
     judge: Any | None = None,
 ) -> LibrarySearchPipeline:
     base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    source = raw / "seed.md"
-    source.write_text("# Synthetic\n\nseed evidence", encoding="utf-8")
-    fts = FulltextIndex(str(base), document_loader=_documents)
-    pipeline = LibrarySearchPipeline(
+    label = library_search.fresh_label()
+    passages = documents or {"seed.md": "seed evidence"}
+    seed_library(base / "books", label, passages)
+    return LibrarySearchPipeline(
         str(base),
-        config=config or _config(),
-        expander=_Expander(),
+        config=pipeline_config(),
+        expander=FakeExpander([ExpandedQueries(["candidate"], "synthetic")]),
         judge=judge
         or _RecordingJudge(
             {"seed evidence": 2.5},
             {"seed evidence": ChunkType.DEFINITION},
         ),
-        fts_pipeline=fts,
-    )
-    assert asyncio.run(pipeline.initialize("books", [str(source)]))
-    return pipeline
-
-
-def _row(text: str, *, bm25: float = 1.0, block_ids: list[str] | None = None) -> dict[str, Any]:
-    return LibrarySearchPipeline._as_candidate(
-        {
-            "file_name": f"{text}.md",
-            "document_key": f"{text}.md",
-            "source_digest": "b" * 64,
-            "page": None,
-            "page_index": None,
-            "page_label": None,
-            "section": text,
-            "locator_kind": "section",
-            "content": text,
-            "snippet": text,
-            "score": bm25,
-            "block_ids": list(block_ids or []),
-        },
-        "query",
     )
 
 
-def _install_rows(pipeline: LibrarySearchPipeline, rows: list[dict[str, Any]]) -> None:
-    def fake_fts(
-        _storage_dir: Path,
-        *,
-        queries: list[str],
-        per_query_limit: int,
-        document_keys: list[str] | None,
-    ) -> list[dict[str, Any]]:
-        del queries, per_query_limit, document_keys
-        return [dict(row) for row in rows]
-
-    pipeline._fts_queries = fake_fts  # type: ignore[method-assign]
-
-
-def _theorem_intent() -> RetrievalIntent:
-    return RetrievalIntent(
-        intent_id="work_proof",
-        intent_text="写出定理及其证明",
-        required_types=(ChunkType.THEOREM_STATEMENT, ChunkType.PROOF),
-    )
-
-
-def test_top_k_and_block_ids_are_exported(tmp_path: Path) -> None:
+def test_top_k_and_block_ids_are_exported(tmp_path: Path, library_search: SearchService) -> None:
     judge = _RecordingJudge(
         {f"candidate-{index:02d}": 2.0 for index in range(12)},
         {f"candidate-{index:02d}": ChunkType.OTHER for index in range(12)},
     )
-    pipeline = _build(tmp_path, judge=judge)
-    _install_rows(
-        pipeline,
-        [
-            _row(
-                f"candidate-{index:02d}",
-                bm25=float(12 - index),
-                block_ids=[f"block-{index}"],
-            )
+    pipeline = _build(
+        tmp_path,
+        library_search,
+        documents={
+            f"candidate-{index:02d}.md": {
+                "text": f"candidate-{index:02d}",
+                "passages": [{"text": f"candidate-{index:02d}", "block_ids": [f"block-{index}"]}],
+            }
             for index in range(12)
-        ],
+        },
+        judge=judge,
     )
 
     result = asyncio.run(pipeline.search("candidate", "books", top_k=10))
@@ -220,9 +145,10 @@ def test_top_k_and_block_ids_are_exported(tmp_path: Path) -> None:
     assert result["sources"][0]["block_ids"] == ["block-0"]
 
 
-def test_bad_intent_and_top_k_clamp_are_explicit(tmp_path: Path) -> None:
-    pipeline = _build(tmp_path)
-    _install_rows(pipeline, [_row("definition")])
+def test_bad_intent_and_top_k_clamp_are_explicit(
+    tmp_path: Path, library_search: SearchService
+) -> None:
+    pipeline = _build(tmp_path, library_search)
 
     bad = asyncio.run(
         pipeline.search(
@@ -240,8 +166,10 @@ def test_bad_intent_and_top_k_clamp_are_explicit(tmp_path: Path) -> None:
     assert empty_query["retrieval"]["requested_top_k"] == 20
 
 
-def test_a_blank_question_with_a_bad_intent_reports_the_intent(tmp_path: Path) -> None:
-    pipeline = _build(tmp_path)
+def test_a_blank_question_with_a_bad_intent_reports_the_intent(
+    tmp_path: Path, library_search: SearchService
+) -> None:
+    pipeline = _build(tmp_path, library_search)
 
     result = asyncio.run(pipeline.search("  ", "books", top_k=3, intent={"intent_id": "NOT VALID"}))
 

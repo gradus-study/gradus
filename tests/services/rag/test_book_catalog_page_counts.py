@@ -18,7 +18,7 @@ from tests._support.recognized_books import add_book, index_folder, resource
 from tests._support.slow_disk import only_one_catalog_worker
 from tests._support.timing import HANG_GUARD_S, ManualClock, eventually
 
-pytestmark = pytest.mark.usefixtures("explicit_account")
+pytestmark = pytest.mark.usefixtures("explicit_account", "library_search")
 
 #: The books, and how many pages each has.
 PAGES = {"first.pdf": 2, "second.pdf": 3, "third.pdf": 4}

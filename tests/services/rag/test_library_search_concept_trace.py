@@ -33,6 +33,7 @@ def _load(name: str, path: Path):
 
 C = _load("concept_gate_trace", GATES / "test_cross_chapter_concepts_concept.py")
 c1 = C.c1
+pytestmark = pytest.mark.usefixtures("library_search")
 
 
 # ---- decomposition scope -------------------------------------------------------------------------------

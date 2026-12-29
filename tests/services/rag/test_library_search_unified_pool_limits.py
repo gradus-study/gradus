@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.position import PositionRef, parse_position
+from tests._support.library_seed import seed_library
 
-from .test_library_search_unified_pool import INTENT, _config, _doc, _pipeline
+from .test_library_search_unified_pool import INTENT, _config, _Expander
 
 
 class _Judge:
@@ -42,15 +44,20 @@ class _Judge:
         )
 
 
-def test_concept_wait_is_none_without_a_concept_call(tmp_path) -> None:
-    pipeline = _pipeline(
-        tmp_path,
-        {"d.md": [_doc("d.md", "S", "特征值 段落")]},
-        config=_config(),
-        judge=_Judge(),
-        queries=["特征值"],
+def test_concept_wait_is_none_without_a_concept_call(tmp_path, library_search) -> None:
+    base = tmp_path / "knowledge_bases"
+    seed_library(
+        base / "books",
+        library_search.fresh_label(),
+        {"d.md": "eigenvalue passage"},
     )
-    result = asyncio.run(pipeline.search("特征值", "books", intent=INTENT))
+    pipeline = LibrarySearchPipeline(
+        str(base),
+        config=_config(),
+        expander=_Expander(["eigenvalue"]),
+        judge=_Judge(),
+    )
+    result = asyncio.run(pipeline.search("eigenvalue", "books", intent=INTENT))
     assert result["retrieval"]["concept_plan"]["status"] == "skipped"
     assert result["retrieval"]["concept_usage"]["llm_calls"] == 0
 
@@ -88,4 +95,3 @@ def test_position_parser_positive(text: str, expected: PositionRef) -> None:
 )
 def test_position_parser_negative(text: str) -> None:
     assert parse_position(text) is None
-

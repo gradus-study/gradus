@@ -3,16 +3,16 @@
 import asyncio
 import socket
 
+from tests._support.library_pipeline import build_pipeline
 from tests.adapters.test_tm_retrieval_search_v5_runtime import harness as harness
 from tests.adapters.test_tm_retrieval_search_v5_runtime import post_asgi
 from tests.contracts.helpers import CONTRACTS, errors
-from tests.services.rag.test_library_search_pipeline import _build
 
 
 def test_closed_service_port_is_unavailable_without_web_fallback(
     harness, tmp_path, monkeypatch, library_search
 ):
-    pipeline, _, _ = _build(tmp_path, ["complex.pdf"], kb_name="kb-a")
+    pipeline, _, _ = build_pipeline(tmp_path, ["complex.pdf"], kb_name="kb-a")
     harness.service._searcher = pipeline
     with socket.socket() as closed_port:
         closed_port.bind(("127.0.0.1", 0))
@@ -28,6 +28,6 @@ def test_closed_service_port_is_unavailable_without_web_fallback(
         "search_failed",
         [],
     )
-    assert "library_search_service_failed" in " ".join(payload["notes"])
+    assert "Text search unavailable: search_failed" in " ".join(payload["notes"])
     assert errors(CONTRACTS / "dt.retrieval_search.v5.json", "response", payload) == []
     harness.web.assert_not_awaited()
