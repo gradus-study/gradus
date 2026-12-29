@@ -243,7 +243,7 @@ def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
     score = models.score
 
     def slowly(query, text):
-        if folder == "slow" and "Again." in text:
+        if (folder == "slow" and "Again." in text) or (folder == "notes" and "Hann" in text):
             started.set()
             assert release.wait(HANG_GUARD_S)
         return score(query, text)
