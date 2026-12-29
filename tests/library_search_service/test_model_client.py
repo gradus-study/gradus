@@ -117,6 +117,40 @@ def test_endpoint_and_retry_after_validation() -> None:
     assert retry_after(httpx.Response(200, headers={"Retry-After": "invalid"})) == 0
 
 
+def test_availability_checks_only_the_requested_operation() -> None:
+    rerank_only = ModelClient(settings(embed_url=""))
+    rerank_only.check_available("rerank")
+    with pytest.raises(ModelUnavailable, match="embed_url_invalid"):
+        rerank_only.check_available("embed")
+
+
+@pytest.mark.asyncio
+async def test_retry_after_wait_is_limited_by_the_total_call_budget() -> None:
+    now = 0.0
+    waits = []
+
+    def clock() -> float:
+        return now
+
+    async def advance(seconds: float) -> None:
+        nonlocal now
+        waits.append(seconds)
+        now += seconds
+
+    client = ModelClient(
+        settings(attempts=3, timeout=2.0),
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(503, headers={"Retry-After": "999"})
+        ),
+        sleep=advance,
+        clock=clock,
+    )
+    with pytest.raises(ModelUnavailable, match="hybrid_request_failed"):
+        await client.post(client.endpoint("rerank"), {})
+    assert waits == [2.0]
+    assert client.admitted == 0
+
+
 def test_environment_values_use_documented_names_and_safe_defaults(monkeypatch) -> None:
     monkeypatch.setenv("LIBRARY_SEARCH_API_KEY_ENV", "SYNTHETIC_KEY")
     monkeypatch.setenv("LIBRARY_SEARCH_CONCURRENCY", "not-an-integer")

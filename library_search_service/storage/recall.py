@@ -79,7 +79,11 @@ def read_passages(
 
 
 def keyword(
-    registry: LibraryRegistry, label: str, query: KeywordQuery, request: SearchRequest
+    registry: LibraryRegistry,
+    label: str,
+    query: KeywordQuery,
+    request: SearchRequest,
+    recall_count: int | None = None,
 ) -> list[dict[str, Any]]:
     """Apply document scope before BM25's cut; row exclusions follow that cut."""
     allowed = request.document_keys or None
@@ -92,7 +96,7 @@ def keyword(
         hits = fulltext.search_database(
             store.path,
             query.query,
-            top_k=query.recall_count,
+            top_k=query.recall_count if recall_count is None else recall_count,
             document_keys=allowed,
             doc_weights=query.document_weights,
         )

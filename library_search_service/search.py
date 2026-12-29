@@ -104,8 +104,20 @@ class SearchExecutor:
     async def _keywords(
         self, request: SearchRequest, query: Any, label: str
     ) -> list[dict[str, Any]]:
-        rows = await self.runner.run_blocking(recall.keyword, self.registry, label, query, request)
-        return [row for row in rows if keep(row, request)]
+        depth = query.recall_count
+        while True:
+            rows = await self.runner.run_blocking(
+                recall.keyword,
+                self.registry,
+                label,
+                query,
+                request,
+                depth,
+            )
+            eligible = [row for row in rows if keep(row, request)]
+            if len(eligible) >= query.recall_count or len(rows) < depth:
+                return eligible[: query.recall_count]
+            depth *= 2
 
     async def _read(self, request: SearchRequest, ids: list[str]) -> list[dict[str, Any]]:
         rows = await self.runner.run_blocking(
@@ -144,7 +156,7 @@ class SearchExecutor:
         if not eligible:
             return [], []
         try:
-            self.client.check_available()
+            self.client.check_available("embed")
             embedding = await self.client.embed([plan.question])
             # The original index normalizes again at its search boundary.
             from library_search_service.model_client import normalized
@@ -226,7 +238,7 @@ class SearchExecutor:
             fused.sort(key=lambda row: bool(row.get("backfill")))
             candidates = deduplicate(fused)[: plan.candidate_cap]
             try:
-                self.client.check_available()
+                self.client.check_available("rerank")
                 ranked = await self.client.rerank(plan.question, candidates)
             except ModelUnavailable:
                 degradations = [degradation("rerank", "rerank_service_unavailable")]
@@ -296,7 +308,7 @@ class SearchExecutor:
         for start in range(0, len(rows), 50):
             batch = [dict(row, score=None) for row in rows[start : start + 50]]
             try:
-                self.client.check_available()
+                self.client.check_available("rerank")
                 # Earlier batches must leave time for the rest, as in passage ranking today.
                 async with asyncio.timeout(3.0 if start + 50 < len(rows) else None):
                     ranked.extend(await self.client.rerank(query, batch))

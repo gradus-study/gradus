@@ -47,11 +47,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.search_executor = SearchExecutor(
         app.state.index_manager, app.state.runner, ModelClient(ModelSettings.from_environment())
     )
-    preload = asyncio.create_task(app.state.runner.run_blocking(app.state.index_manager.load_all))
+    app.state.preload = asyncio.create_task(
+        app.state.runner.run_blocking(app.state.index_manager.load_all)
+    )
     try:
         yield
     finally:
-        await preload
+        await app.state.preload
         app.state.runner.close()
 
 
