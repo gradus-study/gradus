@@ -202,6 +202,33 @@ async def test_invalid_embedding_shape_and_missing_or_duplicate_indices() -> Non
 
 
 @pytest.mark.asyncio
+async def test_non_object_transport_reply_and_overflowed_embedding_are_rejected() -> None:
+    client = ModelClient(
+        settings(),
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=[])),
+    )
+    with pytest.raises(ModelUnavailable, match="hybrid_request_failed"):
+        await client.post(client.endpoint("rerank"), {})
+    with pytest.raises(ModelUnavailable, match="embedding_invalid"):
+        normalized([[3.0e38, 3.0e38]], dimensions=2)
+
+
+@pytest.mark.asyncio
+async def test_rerank_requires_a_complete_index_permutation() -> None:
+    client = ModelClient(
+        settings(),
+        transport=httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={"results": [{"index": 0, "relevance_score": 0.5}]},
+            )
+        ),
+    )
+    with pytest.raises(ModelUnavailable, match="rerank_invalid"):
+        await client.rerank("question", [{"content": "first"}, {"content": "second"}])
+
+
+@pytest.mark.asyncio
 async def test_cancelled_retry_wait_releases_queue_admission() -> None:
     entered = asyncio.Event()
     release = asyncio.Event()

@@ -186,7 +186,6 @@ class ModelClient:
             raise ModelUnavailable("hybrid_request_failed") from None
         finally:
             self.admitted -= 1
-        raise ModelUnavailable("hybrid_request_failed")
 
     async def embed(self, texts: list[str]) -> np.ndarray:
         result = await self.post(
