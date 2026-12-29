@@ -2,7 +2,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import {
@@ -31,16 +31,12 @@ import "@/features/notes/components/note-library.css";
 
 function PageCard({
   page,
-  parent,
-  hasChildren,
   locale,
   busy,
   onPin,
   onDelete,
 }: {
   page: NoteSummary;
-  parent?: NoteSummary;
-  hasChildren: boolean;
   locale: string;
   busy: boolean;
   onPin: () => void;
@@ -67,8 +63,6 @@ function PageCard({
           <p className={page.preview ? "" : "is-empty"}>{page.preview || t("Empty page")}</p>
           <footer>
             {page.pinned && <Pin size={11} aria-label={t("Pinned note")} />}
-            {parent && <span className="truncate">{parent.title || t("Untitled")}</span>}
-            {parent && <span aria-hidden>·</span>}
             <span>{formatRelativeTime(page.updated_at, locale)}</span>
           </footer>
         </div>
@@ -101,7 +95,7 @@ function PageCard({
             {confirming ? (
               <>
                 <p className="dt-notes-confirm">
-                  {t(hasChildren ? "Delete this note? Its child notes will move up one level. This cannot be undone." : "Delete this note? This cannot be undone.")}
+                  {t("Delete this note? This cannot be undone.")}
                 </p>
                 <button
                   role="menuitem"
@@ -212,7 +206,6 @@ export default function CoWriterHomePage() {
     }
   };
 
-  const byId = useMemo(() => new Map(pages.map((page) => [page.id, page])), [pages]);
   const needle = query.trim().toLocaleLowerCase();
   // Every document remains reachable after removing the page tree.
   const visible = needle
@@ -227,8 +220,6 @@ export default function CoWriterHomePage() {
     <PageCard
       key={page.id}
       page={page}
-      parent={page.parent_id ? byId.get(page.parent_id) : undefined}
-      hasChildren={pages.some(item => item.parent_id === page.id)}
       locale={i18n.language}
       busy={busyId === page.id}
       onPin={() => void handlePin(page)}
