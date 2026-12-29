@@ -186,16 +186,6 @@ def import_vectors(
     )
     dimensions = int(manifest["dimensions"])
     count = int(manifest["count"])
-    order_name = manifest.get("list_order")
-    if order_name is not None and (
-        not isinstance(order_name, str) or Path(order_name).name != order_name
-    ):
-        raise ValueError("Invalid array filename in manifest.")
-    order = (
-        np.load(version_dir / order_name, allow_pickle=False)
-        if order_name is not None
-        else np.arange(count, dtype=np.int64)
-    )
     if (
         codes.shape != (count, dimensions)
         or codes.dtype != np.uint8
@@ -210,9 +200,6 @@ def import_vectors(
         or np.any(parameters[1] < 0)
         or (len(ids) > 1 and np.any(ids[1:] <= ids[:-1]))
         or not isinstance(manifest.get("model"), str)
-        or order.dtype != np.int64
-        or order.shape != (count,)
-        or not np.array_equal(np.sort(order), np.arange(count))
     ):
         raise ValueError("Dense export arrays do not match their manifest.")
     registry._load_locations(recover=False)
@@ -289,8 +276,6 @@ def import_vectors(
             ]
         by_internal_id = {int(row[0]): row for row in rows}
         matched: list[tuple[object, bytes]] = []
-        rank = np.argsort(order)
-        positions: dict[str, int] = {}
         for offset, internal_id in enumerate(ids):
             row = by_internal_id.get(int(internal_id))
             if row is None:
@@ -300,7 +285,6 @@ def import_vectors(
             fingerprint = hashlib.sha256(str(row[4]).encode("utf-8")).hexdigest()
             if fingerprint == str(row[3]):
                 matched.append((row, bytes(codes[offset])))
-                positions[str(row[1])] = int(rank[offset])
         if dry_run:
             return {
                 "matched": len(matched),
@@ -320,15 +304,6 @@ def import_vectors(
             proposed = {(str(row[1]), str(row[3]), code) for row, code in matched}
             if stored != proposed:
                 raise ValueError("The library already has different vector rows.")
-            stored_order = {
-                str(row[0]): int(row[1])
-                for row in store.connection.execute(
-                    "SELECT v.chunk_id, o.position FROM library_vectors AS v "
-                    "JOIN library_vector_order AS o ON o.row_id=v.row_id"
-                )
-            }
-            if stored_order != positions:
-                raise ValueError("The library already has a different vector scan order.")
             metadata = store.connection.execute(
                 "SELECT dimensions, model_id, centroid, minima, ranges "
                 "FROM library_vector_parameters WHERE singleton=1"
@@ -363,10 +338,6 @@ def import_vectors(
                     connection.execute(
                         "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
                         (int(row[2]),),
-                    )
-                    connection.execute(
-                        "INSERT INTO library_vector_order VALUES (?, ?)",
-                        (int(row[2]), positions[str(row[1])]),
                     )
         return {
             "matched": len(matched),

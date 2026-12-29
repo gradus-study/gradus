@@ -157,34 +157,10 @@ class TeachingRepository:
     def project_points(self, progress: Any, *, user_id: str, workspace_id: str) -> None:
         if not user_id or workspace_id is None:
             raise ValueError("Point projection requires an explicit user_id and workspace_id")
-        progress._point_migration_pending = self.point_migration_pending(user_id)
-        # Internal grading still needs assistance evidence while public reads are gated.
         progress._point_records = self.point_records(progress.book_id, user_id, workspace_id)
         from deeptutor.learning.turn_focus import TurnFocusProjection
 
         TurnFocusProjection.project_cursor(progress)
-
-    def point_migration_pending(self, user_id: str) -> bool:
-        marker = self._connection.execute(
-            "SELECT 1 FROM point_learning_legacy_migrations WHERE user_id=?", (user_id,)
-        ).fetchone()
-        if marker is not None:
-            return False
-        return self.has_legacy_point_sources(user_id)
-
-    def clean_point_user_needs_stamp(self, user_id: str) -> bool:
-        marker = self._connection.execute(
-            "SELECT 1 FROM point_learning_legacy_migrations WHERE user_id=?", (user_id,)
-        ).fetchone()
-        return marker is None and not self.has_legacy_point_sources(user_id)
-
-    def stamp_clean_point_user(self, user_id: str) -> None:
-        if not self.clean_point_user_needs_stamp(user_id):
-            return
-        self._connection.execute(
-            "INSERT OR IGNORE INTO point_learning_legacy_migrations VALUES (?,?)",
-            (user_id, time.time()),
-        )
 
     def point_turn_context(self, session_id: str, turn_id: str) -> sqlite3.Row | None:
         return self._connection.execute(
@@ -218,101 +194,6 @@ class TeachingRepository:
             "WHERE t.session_id=? AND COALESCE(c.user_id,'') IN ('',?)",
             (user, workspace, session, user, workspace, session, session, user),
         ).fetchall()
-
-    _LEGACY_POINT_SOURCES = """
-        SELECT p.path_id, 'state_json' AS source, p.state_json AS payload_json,
-               NULL AS kp_id, NULL AS session_id, NULL AS turn_id,
-               NULL AS voided, NULL AS event_id, NULL AS created_at
-        FROM mastery_paths p JOIN tm_courses c ON c.path_id=p.path_id
-        WHERE c.user_id=? AND (
-            EXISTS (SELECT 1 FROM json_each(p.state_json, '$.taught_points')) OR
-            EXISTS (SELECT 1 FROM json_each(p.state_json, '$.explained_objectives'))
-        )
-        UNION ALL
-        SELECT e.path_id, 'tm_events', e.payload_json, e.kp_id, e.session_id,
-               e.turn_id, e.voided, e.event_id, e.created_at
-        FROM tm_events e JOIN mastery_paths p ON p.path_id=e.path_id
-        JOIN tm_courses c ON c.path_id=p.path_id
-        WHERE c.user_id=? AND e.user_id IN ('',?) AND e.event_type='turn_focus'
-        UNION ALL
-        SELECT e.path_id, 'mastery_events', e.payload_json, NULL, e.session_id,
-               e.turn_id, NULL, NULL, NULL
-        FROM mastery_events e JOIN mastery_paths p ON p.path_id=e.path_id
-        JOIN tm_courses c ON c.path_id=p.path_id
-        WHERE c.user_id=? AND e.event_type IN ('objective.explained','progress.turn_focus')
-    """
-
-    def has_legacy_point_sources(self, user_id: str) -> bool:
-        return (
-            self._connection.execute(
-                f"SELECT 1 FROM ({self._LEGACY_POINT_SOURCES}) LIMIT 1", (user_id,) * 4
-            ).fetchone()
-            is not None
-        )
-
-    def legacy_point_sources(self, user_id: str) -> list[dict[str, Any]]:
-        sources = []
-        for row in self._connection.execute(self._LEGACY_POINT_SOURCES, (user_id,) * 4):
-            payload = json.loads(row["payload_json"])
-            if row["source"] == "state_json":
-                for field in ("taught_points", "explained_objectives"):
-                    for kp_id, value in payload.get(field, {}).items():
-                        sources.append(
-                            {
-                                "path_id": row["path_id"],
-                                "kp_id": kp_id,
-                                "field": field,
-                                "value": value,
-                            }
-                        )
-                continue
-            if row["source"] == "tm_events":
-                points = payload.get("points")
-                if not isinstance(points, list):
-                    points = [{"kp_id": row["kp_id"], **payload}]
-                for point in points:
-                    sources.append(
-                        {
-                            "path_id": row["path_id"],
-                            "kp_id": point.get("kp_id"),
-                            "field": "tm_events",
-                            "value": {
-                                **point,
-                                "session_id": row["session_id"],
-                                "turn_id": row["turn_id"],
-                                "voided": row["voided"],
-                                "source_event_id": row["event_id"],
-                                "reported_at": row["created_at"],
-                            },
-                        }
-                    )
-            else:
-                sources.append(
-                    {
-                        "path_id": row["path_id"],
-                        "kp_id": payload.get("knowledge_point_id") or payload.get("kp_id"),
-                        "field": "mastery_events",
-                        "value": {
-                            **payload,
-                            "session_id": row["session_id"],
-                            "turn_id": row["turn_id"],
-                        },
-                    }
-                )
-        return sources
-
-    def migration_point_turns(self, user_id: str) -> dict[tuple[str, str], dict[str, Any]]:
-        result = {}
-        for row in self._connection.execute(
-            "SELECT t.* FROM tm_turn_records t JOIN tm_courses c ON c.course_id=t.course_id "
-            "WHERE c.user_id=?",
-            (user_id,),
-        ):
-            result[(row["session_id"], row["turn_id"])] = {
-                **dict(row),
-                "deleted": self.point_session_deleted(row["session_id"]),
-            }
-        return result
 
     def point_session_deleted(self, session: str) -> bool:
         return (
