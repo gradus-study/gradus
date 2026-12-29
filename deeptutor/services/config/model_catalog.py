@@ -269,6 +269,9 @@ class ModelCatalogService:
         catalog = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(catalog, dict) or not isinstance(catalog.get("services"), dict):
             raise ValueError("Invalid model catalog")
+        unknown = set(catalog["services"]) - set(SERVICE_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown model catalog services: {', '.join(sorted(unknown))}")
         for service_name, service in catalog["services"].items():
             if not isinstance(service, dict) or not isinstance(service.get("profiles", []), list):
                 raise ValueError("Invalid model service")

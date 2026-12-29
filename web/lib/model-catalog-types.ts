@@ -261,5 +261,5 @@ export type ProviderOption = {
   // which connection fields the provider consumes and whether it is offered.
   requires_api_key?: boolean;
   requires_base_url?: boolean;
-  status?: "supported" | "deprecated" | "legacy";
+  status?: "supported" | "legacy";
 };

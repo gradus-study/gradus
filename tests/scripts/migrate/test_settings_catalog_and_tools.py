@@ -85,6 +85,39 @@ def test_made_up_services_are_preserved_for_operator_review(tmp_path):
         ModelCatalogService(path=path).load()
 
 
+def test_apply_migrates_admin_and_each_personal_catalog(tmp_path, capsys):
+    roots = (tmp_path, tmp_path / "users/alice", tmp_path / "users/bob")
+    catalogs = [
+        _write(
+            root,
+            "model_catalog",
+            {
+                "version": 1,
+                "services": {
+                    "imagegen": {},
+                    "videogen": {},
+                    "llm": {"profiles": []},
+                },
+            },
+        )
+        for root in roots
+    ]
+    originals = {path: path.read_bytes() for path in catalogs}
+    args = ["--data-root", str(tmp_path)]
+
+    assert main(args) == 0
+    assert "3 files would change" in capsys.readouterr().out
+    assert all(path.read_bytes() == original for path, original in originals.items())
+
+    assert main([*args, "--apply"]) == 0
+    assert "3 files changed" in capsys.readouterr().out
+    for path, original in originals.items():
+        backup = path.with_name(f"{path.name}.before-settings-migration.bak")
+        assert backup.read_bytes() == original
+        catalog = ModelCatalogService(path=path).read_metadata()
+        assert set(catalog["services"]) == {"llm"}
+
+
 @pytest.mark.parametrize("value", [None, "reason", {"reason": True}])
 def test_non_list_tool_selections_abort_before_any_writes(tmp_path, capsys, value):
     catalog = _write(tmp_path, "model_catalog", {"services": {"imagegen": {}}})

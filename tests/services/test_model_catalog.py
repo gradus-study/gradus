@@ -49,6 +49,28 @@ def test_metadata_rejects_unreadable_catalog_structure(tmp_path, content):
         ModelCatalogService(path=path).read_metadata()
 
 
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["imagegen"],
+        ["videogen"],
+        ["made_up_service"],
+        ["videogen", "made_up_service", "imagegen"],
+    ],
+)
+def test_metadata_rejects_unknown_services_without_changing_saved_catalog(tmp_path, names):
+    path = tmp_path / "catalog.json"
+    services = {"llm": {"profiles": []}, **{name: {"profiles": []} for name in names}}
+    content = json.dumps({"services": services})
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        ModelCatalogService(path=path).read_metadata()
+
+    assert str(error.value) == f"Unknown model catalog services: {', '.join(sorted(names))}"
+    assert path.read_text(encoding="utf-8") == content
+
+
 def test_load_creates_empty_catalog_without_dotenv_hydration(tmp_path: Path):
     env_path = tmp_path / ".env"
     env_path.write_text(

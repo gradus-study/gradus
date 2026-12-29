@@ -40,6 +40,8 @@ export interface TurnConnectionsOptions {
   receiveRest(key: string, event: StreamEvent): void;
   /** A turn that the page has already ended says under which ids it was saved. In a step. */
   settleSavedRows(key: string, event: StreamEvent): void;
+  /** A retired turn may still report a stopped answer after its page state ended. */
+  readStoppedAnswer(key: string, event: StreamEvent): void;
   /** Changes when the account does, or when the page is gone: what was asked before is void. */
   generation(): number;
   /** False when the page is gone, so that nothing opens a connection that nobody would close. */
@@ -165,6 +167,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
             // The page already shows the turn as ended.
             conversations.step(() => {
               options.settleSavedRows(connection.key, event);
+              options.readStoppedAnswer(connection.key, event);
               if (ending.get(connection.key)?.client === client) ending.delete(connection.key);
             });
             retired.delete(client);

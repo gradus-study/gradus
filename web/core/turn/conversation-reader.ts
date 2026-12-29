@@ -72,6 +72,8 @@ export interface ConversationReader {
   showCached(sessionId: string): boolean;
   /** Read a conversation and show it. Undefined when the answer came too late to be used. */
   read(sessionId: string, options?: ReadOptions): Promise<MessageItem[] | undefined>;
+  /** Refresh one saved message without changing the rest of the conversation. */
+  readMessage(sessionId: string, messageId: number): Promise<void>;
   /** The server has turns of another page here. `questionId` is this page's latest saved question,
    *  when there is one to keep on screen. */
   noteMissedTurns(key: string, questionId?: number): void;
@@ -293,6 +295,19 @@ export function createConversationReader({
     return messages;
   }
 
+  async function readMessage(sessionId: string, messageId: number): Promise<void> {
+    const started = generation();
+    const session = await askInTime((signal) => server.getSession(sessionId, signal));
+    if (started !== generation()) return;
+    const message = hydrateMessages(session.messages ?? [])
+      .find((candidate) => candidate.id === messageId && candidate.role === "assistant");
+    if (!message) return;
+    const key = session.session_id || session.id;
+    conversations.step(() => {
+      conversations.dispatch({ type: "REPLACE_SAVED_MESSAGE", key, message });
+    });
+  }
+
   // A queued message can start before the read returns and void it; the entry is put
   // back then, and the end of that turn tries again.
   function readMissedTurns(): void {
@@ -369,6 +384,7 @@ export function createConversationReader({
       return true;
     },
     read,
+    readMessage,
     noteMissedTurns: (key, questionId) => void missed.set(key, questionId),
     hasMissedTurns: (key) => missed.has(key),
     readMissedTurns,

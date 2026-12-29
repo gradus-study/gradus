@@ -1,0 +1,16 @@
+{
+  "document_keys": [
+    "document-synthetic"
+  ],
+  "exclude_front_matter": true,
+  "kind": "visual_blocks",
+  "labels": [
+    {
+      "kind": "figure",
+      "label_key": "1"
+    }
+  ],
+  "library_id": "library-synthetic",
+  "limit": 100,
+  "schema_version": "lib.read.v1"
+}
