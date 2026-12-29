@@ -1,6 +1,6 @@
 # 资料库检索服务
 
-这个独立程序属于证据上下文。当前提供健康检查和受令牌保护的状态接口；HTTP 接口以仓库根目录的 `contracts/CONTRACTS.md` 中 `lib.*` 约定为准。
+这个独立程序属于证据上下文，提供健康检查、状态、检索、精排和资料写入接口；HTTP 请求和响应以仓库根目录的 `contracts/CONTRACTS.md` 中 `lib.*` 约定为准。
 
 ## 目录
 
@@ -9,6 +9,7 @@
 | `app.py` | FastAPI 应用与 HTTP 入口 |
 | `config.py` | 运维环境配置及启动校验 |
 | `runner.py` | FAISS、SQLite 等阻塞调用的线程池入口 |
+| `backfill.py` | 写入和启动触发的逐库向量补算 |
 | `contracts.py` | 由服务导出的 Pydantic 契约模型 |
 | `storage/` | 唯一允许访问 SQLite 的层 |
 
@@ -26,9 +27,21 @@
 
 服务写入连接使用 SQLite rollback journal 与 `synchronous=FULL`。跨库移动通过单个连接 `ATTACH` 目标文件并在同一事务提交资料、段、FTS、visual 定位、向量和资料设置。SQLite 对多个已附加数据库的崩溃原子提交依赖 rollback journal；WAL 不能提供这个保证。迁移脚本只新增向量表内容，dry-run 不写数据库，可重复执行，原 `.npy` 保留到回退期结束。
 
+`add_document` 在一个事务内替换资料的全文、图表和段记录，同时删除被替换段的旧向量；`remove_document` 原子删除全文和向量，资料编号为 null 时清空该标签下的资料并保留空库。提交后只从内存索引移除已失效的段，补算完成后只读取并追加新编码，未改动的段始终保留向量召回。FAISS 扫描和内存索引修改通过同一把锁隔开。
+
+加书成功后立即返回，不等待外部向量接口。补算按库标签合并：等待已进入接口的写入完成后读取待补算段；任务运行中再有写入，就记录该标签需要再跑一轮，同一轮里的多次写入只触发一轮后续补算。没有定时等待或轮询。失败只记警告并保留待补算标记，下次加书或服务启动时接着算；旧快照中的段已被替换、删除或移走时跳过它，不写回旧编码。重启从已提交的全文、编码和待补算标记恢复。
+
 移动创建目标文件前，服务级目录表文件中的 `move_targets` 持久记录源、目标位置。失败后先恢复 SQLite 日志，再删除本次创建且仍无资料、全文、图表、向量或参数的目标文件；重启时首次读取目录也执行同样恢复。既有空库和已提交的非空目标保留。移动和恢复持有同一个进程间文件锁，避免恢复误删尚在移动的空目标。目录表中的恢复记录和锁文件属于服务元数据，不是库标签。只读导入 dry-run 不执行恢复，也不创建目录或锁文件。
 
 旧导出没有每段指纹，导入时必须先核对清单中的全文快照指纹，再把当前每段指纹与原编码一起保存；快照不符就拒绝导入。此校验只用于一次性迁移，服务启动和检索不依赖整库指纹。重复导入校验编码与参数均相同后不写入，也不刷新时间戳。
+
+## 检索
+
+`/internal/lib/search` 接收后端写好的一个 `SearchPlan`。每条 `keyword_queries` 按计划顺序独立执行全文检索；每次先取 AND 命中，再用 OR 命中补到该条 `recall_count`。资料权重在 BM25 截断前应用，范围和排除条件在召回后过滤。关键词列表和保留的定位段按 RRF 合并；可选学科补搜按各查询的 AND/OR 阶段归一分数后补足候选。服务对原问题执行一次向量召回，再以 RRF 合并、按资料范围稳定分层、按同一资料和页内正文去重、截断，并只精排一次。`keyword_groups` 计划跳过向量召回，按正文分组精排后展开副本。`/internal/lib/rerank` 只给后端已选出的段落排序，最多 200 条并按 50 条一批传给模型服务。查询改写、权限和来源选择仍由后端负责。
+
+服务重现当前降级行为：向量阶段失败时返回关键词顺序和空匹配分，并跳过精排；单独精排失败也返回关键词顺序和空分。失败原因在 `degradations` 中说明。SQLite 与 FAISS 工作经有界线程池运行。
+
+检索模型的运维配置均从服务环境读取：`LIBRARY_SEARCH_EMBED_URL`、`LIBRARY_SEARCH_RERANK_URL`、`LIBRARY_SEARCH_EMBED_MODEL`、`LIBRARY_SEARCH_RERANK_MODEL`、`LIBRARY_SEARCH_API_KEY_ENV`、`LIBRARY_SEARCH_CONCURRENCY`、`LIBRARY_SEARCH_QUEUE_SIZE`、`LIBRARY_SEARCH_ATTEMPTS` 和 `LIBRARY_SEARCH_TIMEOUT`。前四项分别给出端点和模型标识；令牌值只在请求时从 `LIBRARY_SEARCH_API_KEY_ENV` 指定的环境变量读取，不写日志。未设置时默认变量名为 `LIBRARY_SEARCH_API_KEY`。重试次数、超时、并发和排队上限沿用原有默认值。BM25 运维配置是 `LIBRARY_SEARCH_BM25_B`、`LIBRARY_SEARCH_BM25_CACHE_INDEXES`、`LIBRARY_SEARCH_BM25_CACHE_TERMS` 和 `LIBRARY_SEARCH_BM25_CACHE_BYTES`；缓存预算的默认值沿用原实现。
 
 跨库移动在一个 rollback-journal 事务中提交。目标还没有向量，或目标与源的 SQ8 参数相同时，原样带走编码；目标没有向量时采用源参数。若目标已有向量且参数不同，移动仍提交，但丢弃移动资料的旧编码，并把启用向量的段标成待补算。单组 IVF1/SQ8 参数无法解释另一组参数；待补算让目标索引保留自己的量化参数，同时新移入的资料仍可被关键词检索，后续补算沿用新资料的正常路径。
 
