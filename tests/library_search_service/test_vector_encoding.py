@@ -215,7 +215,7 @@ def test_incremental_backfill_preserves_existing_parameters_and_uses_sa_encode(
         ],
         dtype=np.float32,
     )
-    persist_backfill(registry, "existing", pending, new_vectors, "other-model")
+    persist_backfill(registry, "existing", pending, new_vectors, "existing-model")
 
     dims, centroid, minima, ranges = _read_params(registry, "existing")
     assert dims == dimensions

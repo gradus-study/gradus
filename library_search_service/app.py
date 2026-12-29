@@ -57,8 +57,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.runner = BlockingWorkRunner(settings.worker_threads, settings.omp_threads)
     registry = LibraryRegistry(settings.data_directory)
-    app.state.index_manager = VectorIndexManager(registry)
     model_client = ModelClient(ModelSettings.from_environment())
+    app.state.index_manager = VectorIndexManager(
+        registry, expected_model_id=model_client.config.embed_model
+    )
     app.state.model_client = model_client
     app.state.search_executor = SearchExecutor(
         app.state.index_manager, app.state.runner, model_client

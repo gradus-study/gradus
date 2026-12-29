@@ -21,8 +21,9 @@ from library_search_service.storage.vectors import (
 class VectorIndexManager:
     """Load all known label indexes while keeping corrupt labels isolated."""
 
-    def __init__(self, registry: LibraryRegistry) -> None:
+    def __init__(self, registry: LibraryRegistry, *, expected_model_id: str | None = None) -> None:
         self.registry = registry
+        self.expected_model_id = expected_model_id
         self._lock = RLock()
         self._library_locks: dict[str, RLock] = {}
         self._update_locks: dict[str, RLock] = {}
@@ -208,20 +209,30 @@ class VectorIndexManager:
                         self._indexes.pop(label, None)
                         self._failures[label] = "vector_index_corrupt"
 
-    def statuses(self, labels: list[str] | None = None) -> list[LibraryStatus]:
+    def statuses(
+        self, labels: list[str] | None = None, *, expected_model_id: str | None = None
+    ) -> list[LibraryStatus]:
         """Build contract status rows from current database contents."""
         selected = self.registry.labels() if not labels else labels
+        model_id = self.expected_model_id if expected_model_id is None else expected_model_id
         results: list[LibraryStatus] = []
         with self._lock:
             loading = self._loading
             loaded = set(self._indexes)
             failures = dict(self._failures)
         for label in selected:
-            results.append(self._status(label, loading, label in loaded, failures.get(label)))
+            results.append(
+                self._status(label, loading, label in loaded, failures.get(label), model_id)
+            )
         return results
 
     def _status(
-        self, label: str, loading: bool, loaded: bool, failure: str | None
+        self,
+        label: str,
+        loading: bool,
+        loaded: bool,
+        failure: str | None,
+        expected_model_id: str | None = None,
     ) -> LibraryStatus:
         try:
             store = self.registry.open(label, create=False, read_only=True)
@@ -263,6 +274,28 @@ class VectorIndexManager:
                 if vector_pending or stored_fingerprint != current or vector_fingerprint != current:
                     incomplete.add(str(document_key))
             complete = len(enabled_documents - incomplete)
+            stored_model_id: str | None = None
+            clipped_ratio: float | None = None
+            param_columns = {
+                str(row[1])
+                for row in connection.execute("PRAGMA table_info(library_vector_parameters)")
+            }
+            if param_columns:
+                if "clipped_ratio" in param_columns:
+                    param_row = connection.execute(
+                        "SELECT model_id, clipped_ratio FROM library_vector_parameters "
+                        "WHERE singleton=1"
+                    ).fetchone()
+                    if param_row is not None:
+                        stored_model_id = str(param_row[0])
+                        if param_row[1] is not None:
+                            clipped_ratio = float(param_row[1])
+                else:
+                    param_row = connection.execute(
+                        "SELECT model_id FROM library_vector_parameters WHERE singleton=1"
+                    ).fetchone()
+                    if param_row is not None:
+                        stored_model_id = str(param_row[0])
             if loading:
                 vector_state, reason = "loading", "service_loading"
             elif failure:
@@ -270,6 +303,12 @@ class VectorIndexManager:
                 reason = failure
             elif not enabled:
                 vector_state, reason = "disabled", "none"
+            elif (
+                expected_model_id is not None
+                and stored_model_id is not None
+                and stored_model_id != expected_model_id
+            ):
+                vector_state, reason = "model_mismatch", "vector_model_mismatch"
             elif loaded:
                 vector_state = "ready" if complete == enabled else "backfilling"
                 reason = "none" if vector_state == "ready" else "vector_index_missing"
@@ -284,7 +323,7 @@ class VectorIndexManager:
                 vector_state=vector_state,
                 reason_code=reason,
                 last_updated_at=None,
-                clipped_ratio=None,
+                clipped_ratio=clipped_ratio,
                 operation_id=None,
                 fulltext_available=has_chunks is not None,
                 fulltext_version=None,
