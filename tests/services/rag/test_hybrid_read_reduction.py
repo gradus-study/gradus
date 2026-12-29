@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
 
+import httpx
 import numpy as np
 
 from deeptutor.services.rag.hybrid import index as dense_index
@@ -14,6 +15,7 @@ from deeptutor.services.rag.pipelines.library_search.document_language import (
 )
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
+from tests._support.library_seed import seed_library
 
 
 def _database(directory: Path, books: dict[str, list[str]]) -> None:
@@ -40,30 +42,30 @@ def _database(directory: Path, books: dict[str, list[str]]) -> None:
     connection.close()
 
 
-def test_book_languages_reads_content_only_on_cache_miss(tmp_path, monkeypatch):
+def test_book_languages_reads_content_only_on_cache_miss(tmp_path, monkeypatch, library_search):
     directory = tmp_path / "synthetic-kb"
     books = {
         "zh.md": ["矩阵的秩", "线性空间", "特征值"],
         "en.md": ["eigenvalue", "linear algebra", "vector space"],
         "mixed.md": ["矩阵", "linear algebra"],
     }
-    _database(directory, books)
+    ids = seed_library(
+        directory,
+        library_search.fresh_label(),
+        {name: [{"text": text} for text in texts] for name, texts in books.items()},
+    )
     pipeline = SimpleNamespace(_document_languages={})
-    real_connect = storage.connect_database
-    statements = []
+    post = httpx.AsyncClient.post
+    requests = []
 
-    def traced_connect(*args, **kwargs):
-        connection = real_connect(*args, **kwargs)
-        connection.set_trace_callback(statements.append)
-        return connection
+    async def observed_post(self, url, **kwargs):
+        payload = kwargs.get("json", {})
+        if payload.get("kind") == "document_passages":
+            requests.append(payload)
+        return await post(self, url, **kwargs)
 
-    monkeypatch.setattr(storage, "connect_database", traced_connect)
-
-    async def inline_to_thread(function, *args, **kwargs):
-        return function(*args, **kwargs)
-
-    monkeypatch.setattr(recall.asyncio, "to_thread", inline_to_thread)
-    keys = list(books)
+    monkeypatch.setattr(httpx.AsyncClient, "post", observed_post)
+    keys = list(ids.values())
     expected = tuple(
         dict.fromkeys(
             language
@@ -73,17 +75,11 @@ def test_book_languages_reads_content_only_on_cache_miss(tmp_path, monkeypatch):
     )
 
     assert asyncio.run(recall.book_languages(pipeline, directory, keys)) == expected
-    content_selects_after_miss = [
-        statement for statement in statements if "SELECT content FROM chunks" in statement
-    ]
-    assert len(content_selects_after_miss) == len(books)
+    assert len(requests) == len(books)
 
-    statements.clear()
+    requests.clear()
     assert asyncio.run(recall.book_languages(pipeline, directory, keys)) == expected
-    assert not any("SELECT content FROM chunks" in statement for statement in statements)
-    assert sum("SELECT source_digest FROM chunks" in statement for statement in statements) == len(
-        books
-    )
+    assert requests == []
 
 
 class _OrderedDense:

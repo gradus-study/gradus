@@ -16,6 +16,7 @@ from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage impo
 )
 from deeptutor.services.rag.tm_blocks import MinerUBlockAdapter
 from tests._support.pdf_fixtures import PDFBuilder
+from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
 
 
 def test_schema_three_requires_reindex_without_returning_old_rows(
@@ -44,31 +45,27 @@ def test_schema_three_requires_reindex_without_returning_old_rows(
     assert result["sources"] == []
 
 
-def test_chunks_and_search_results_expose_block_ids(tmp_path: Path) -> None:
+def test_chunks_and_search_results_expose_block_ids(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
     raw.mkdir(parents=True)
     source = raw / "blocks.md"
     source.write_text(
-        "# Introduction\n\nfirst searchable block\n\n"
-        "## Detail\n\nsecond searchable block",
+        "# Introduction\n\nfirst searchable block\n\n## Detail\n\nsecond searchable block",
         encoding="utf-8",
     )
-    pipeline = FulltextIndex(str(base))
+    pipeline = parsing_pipeline(str(base))
     assert asyncio.run(pipeline.initialize("books", [str(source)]))
 
-    db_path = base / "books" / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        rows = connection.execute(
-            "SELECT section, block_ids FROM chunks ORDER BY id"
-        ).fetchall()
+    stored = stored_rows(base / "books")
+    rows = [(row["section"], row["block_ids"]) for row in stored]
     assert rows == [
-        ("Introduction", '["p0-b0"]'),
-        ("Detail", '["p1-b0"]'),
+        ("Introduction", ["p0-b0"]),
+        ("Detail", ["p1-b0"]),
     ]
 
-    result = search_database(db_path, "second", top_k=5)
-    assert result[0]["block_ids"] == ["p1-b0"]
+    result = asyncio.run(pipeline.search("second", "books"))
+    assert result["sources"][0]["block_ids"] == ["p1-b0"]
     pipeline_result = asyncio.run(pipeline.search("second", "books"))
     assert pipeline_result["sources"][0]["block_ids"] == ["p1-b0"]
 

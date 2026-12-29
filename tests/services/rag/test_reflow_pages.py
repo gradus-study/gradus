@@ -331,12 +331,15 @@ def _artifact(path: Path, text: str, digest: str, signature: str = "sig") -> Non
     )
 
 
-def test_lru_is_scoped_to_library_and_invalidates_changed_artifacts(tmp_path, monkeypatch):
+def test_lru_is_scoped_to_library_and_invalidates_changed_artifacts(
+    tmp_path, monkeypatch, library_search
+):
     from hashlib import sha256
 
     from deeptutor.services.rag.reflow_pages import ReflowPageReader
     from deeptutor.services.rag.tm_blocks.ocr_adapters import OcrAdapterRegistry
     from deeptutor.utils import pdf_backend
+    from tests._support.library_seed import seed_library
 
     raw = tmp_path / "book.pdf"
     raw.write_bytes(b"synthetic-source")
@@ -346,15 +349,23 @@ def test_lru_is_scoped_to_library_and_invalidates_changed_artifacts(tmp_path, mo
     monkeypatch.setattr(OcrAdapterRegistry, "find_cached", lambda *args: artifact)
     monkeypatch.setattr(pdf_backend, "page_info", lambda *args: (1, (200, 400)))
     reader = ReflowPageReader(max_entries=1)
+    libraries = {}
+    for library in ("one", "two"):
+        directory = tmp_path / library
+        ids = seed_library(
+            directory, library_search.fresh_label(), {"book.pdf": "synthetic-source"}
+        )
+        libraries[library] = ids["book.pdf"]
 
     def read(library):
-        storage = tmp_path / library
+        directory = tmp_path / library
+        storage = directory / "parse_artifacts"
         storage.mkdir(exist_ok=True)
         (storage / "parse_signatures.json").write_text(
             json.dumps(
                 {
                     "documents": {
-                        "book.pdf": {
+                        libraries[library]: {
                             "source_digest": digest,
                             "engine": "mineru",
                             "parser_signature": "sig",
@@ -369,7 +380,7 @@ def test_lru_is_scoped_to_library_and_invalidates_changed_artifacts(tmp_path, mo
             page=1,
             storage_dir=storage,
             cache_root=tmp_path,
-            source_file_path=raw,
+            source_file_path=directory / "raw" / "book.pdf",
         )
 
     first = read("one")
@@ -378,12 +389,12 @@ def test_lru_is_scoped_to_library_and_invalidates_changed_artifacts(tmp_path, mo
     # Both libraries deliberately use the same name, source hash and page.
     assert "first" in read("two")["blocks"][0]["html"]
     assert len(reader._pages) == 1
-    assert next(iter(reader._pages))[0] == str((tmp_path / "two").resolve())
+    assert next(iter(reader._pages))[0] == str((tmp_path / "two" / "parse_artifacts").resolve())
     _artifact(artifact, "updated content", digest)
     assert "updated content" in read("two")["blocks"][0]["html"]
     _artifact(artifact, "wrong parse", digest, signature="other")
     assert read("two")["quality"] == "missing"
-    raw.write_bytes(b"replaced-source")
+    (tmp_path / "one" / "raw" / "book.pdf").write_bytes(b"replaced-source")
     assert read("one")["quality"] == "missing"
 
 
