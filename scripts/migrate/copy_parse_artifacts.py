@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -158,10 +159,10 @@ def _atomic_bytes(path: Path, value: bytes) -> None:
             os.unlink(temporary)
 
 
-def _plan(version_dir: Path) -> dict[str, Any]:
+def _plan(version_dir: Path, path_to_id: Mapping[str, str] | None = None) -> dict[str, Any]:
     library_dir = _validate_version_dir(version_dir)
-    metadata_file = library_dir / "metadata.json"
-    path_to_id = _registry_paths(metadata_file)
+    if path_to_id is None:
+        path_to_id = _registry_paths(library_dir / "metadata.json")
     signatures, pages = _load_sources(version_dir)
     mapped_signatures, mapped_pages, missing = _map_records(signatures, pages, path_to_id)
     if missing:
@@ -196,58 +197,84 @@ def _file_action(path: Path, expected: bytes) -> str:
     return "conflict"
 
 
-def migrate(version_dir: Path, *, dry_run: bool = False, verify: bool = False) -> int:
-    plan = _plan(version_dir)
+@dataclass
+class Outcome:
+    """One run's exit code, its printed report, and a summary without document paths."""
+
+    code: int = 0
+    out: list[str] = field(default_factory=list)
+    err: list[str] = field(default_factory=list)
+    summary: dict[str, Any] = field(default_factory=dict)
+
+    def fail(self, reason: str) -> Outcome:
+        self.code = 1
+        self.summary["reason"] = reason
+        return self
+
+
+def run(
+    version_dir: Path,
+    *,
+    dry_run: bool = False,
+    verify: bool = False,
+    path_to_id: Mapping[str, str] | None = None,
+) -> Outcome:
+    """Copy, preview or verify one library's parse artefacts without printing.
+
+    ``path_to_id`` previews against a registry that is not written yet; only a dry run takes it.
+    """
+    if path_to_id is not None and not dry_run:
+        raise ValueError("Only a dry run may use a registry that is not written.")
+    outcome = Outcome()
+    plan = _plan(version_dir, path_to_id)
     target_dir: Path = plan["target_dir"]
     before = _version_checksums(version_dir.resolve())
+    outcome.summary["source_entries"] = plan["source_counts"]
     if plan["missing"]:
-        print(f"unregistered paths: {', '.join(plan['missing'])}", file=sys.stderr)
-        print(f"version checksums before/after: {before} / {before}")
-        return 1
+        outcome.err.append(f"unregistered paths: {', '.join(plan['missing'])}")
+        outcome.out.append(f"version checksums before/after: {before} / {before}")
+        return outcome.fail(f"{len(plan['missing'])} document paths are not in the registry")
     rendered_counts = _entry_counts(plan["files"])
     if plan["dropped_pages"] or rendered_counts != plan["source_counts"]:
         for name in FILES:
-            print(
+            outcome.out.append(
                 f"{name}: source entries={plan['source_counts'][name]} "
                 f"target entries={rendered_counts[name]}"
             )
         if plan["dropped_pages"]:
-            print(
-                "dropped page records: " + ", ".join(plan["dropped_pages"]),
-                file=sys.stderr,
-            )
+            outcome.err.append("dropped page records: " + ", ".join(plan["dropped_pages"]))
+            reason = f"{len(plan['dropped_pages'])} page records would be dropped"
         else:
-            print("rendered entry counts do not match source counts.", file=sys.stderr)
-        print(f"version checksums before/after: {before} / {before}")
-        return 1
+            outcome.err.append("rendered entry counts do not match source counts.")
+            reason = "rendered entry counts do not match source counts"
+        outcome.out.append(f"version checksums before/after: {before} / {before}")
+        return outcome.fail(reason)
     actions = {
         name: _file_action(target_dir / name, value) for name, value in plan["files"].items()
     }
-    print(f"library: {plan['library_dir']}")
+    outcome.out.append(f"library: {plan['library_dir']}")
     target_counts = _target_counts(target_dir) if verify else rendered_counts
     for name, action in actions.items():
-        print(
+        outcome.out.append(
             f"{name}: source entries={plan['source_counts'][name]} "
             f"target entries={target_counts[name]} "
             f"target={target_dir / name} action={action}"
         )
+    outcome.summary.update(target_entries=target_counts, actions=actions)
     if verify:
         if any(action != "skip" for action in actions.values()) or (
             target_counts != plan["source_counts"]
         ):
-            print(
-                "verification failed: target does not match the migrated artefacts.",
-                file=sys.stderr,
-            )
-            print(f"version checksums before/after: {before} / {before}")
-            return 1
-        print("verification passed")
-        print(f"version checksums before/after: {before} / {before}")
-        return 0
+            outcome.err.append("verification failed: target does not match the migrated artefacts.")
+            outcome.out.append(f"version checksums before/after: {before} / {before}")
+            return outcome.fail("target does not match the migrated artefacts")
+        outcome.out.append("verification passed")
+        outcome.out.append(f"version checksums before/after: {before} / {before}")
+        return outcome
     if any(action == "conflict" for action in actions.values()):
-        print("refusing to overwrite a differing parse artefact.", file=sys.stderr)
-        print(f"version checksums before/after: {before} / {before}")
-        return 1
+        outcome.err.append("refusing to overwrite a differing parse artefact.")
+        outcome.out.append(f"version checksums before/after: {before} / {before}")
+        return outcome.fail("a differing parse artefact is already in place")
     if not dry_run and any(action == "write" for action in actions.values()):
         with source_pages.parse_artifacts_lock(target_dir):
             actions = {
@@ -255,17 +282,32 @@ def migrate(version_dir: Path, *, dry_run: bool = False, verify: bool = False) -
                 for name, value in plan["files"].items()
             }
             if any(action == "conflict" for action in actions.values()):
-                print("refusing to overwrite a differing parse artefact.", file=sys.stderr)
-                return 1
+                outcome.err.append("refusing to overwrite a differing parse artefact.")
+                return outcome.fail("a differing parse artefact is already in place")
             for name, value in plan["files"].items():
                 if actions[name] == "write":
                     _atomic_bytes(target_dir / name, value)
     after = _version_checksums(version_dir.resolve())
     if before != after:
-        print("version directory changed during migration.", file=sys.stderr)
-        return 1
-    print(f"version checksums before/after: {before} / {after}")
-    return 0
+        outcome.err.append("version directory changed during migration.")
+        return outcome.fail("version directory changed during migration")
+    outcome.out.append(f"version checksums before/after: {before} / {after}")
+    return outcome
+
+
+def targets_exist(library_dir: Path) -> bool:
+    """Whether both migrated files are already in the library's parse-artefact directory."""
+    target_dir = source_pages.parse_artifacts_dir(library_dir)
+    return all((target_dir / name).is_file() for name in FILES)
+
+
+def migrate(version_dir: Path, *, dry_run: bool = False, verify: bool = False) -> int:
+    outcome = run(version_dir, dry_run=dry_run, verify=verify)
+    for line in outcome.out:
+        print(line)
+    for line in outcome.err:
+        print(line, file=sys.stderr)
+    return outcome.code
 
 
 def main(argv: Sequence[str] | None = None) -> int:

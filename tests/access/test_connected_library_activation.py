@@ -51,7 +51,6 @@ async def mounted(casdoor, client, owner_files, monkeypatch):
         async def run(self):
             return {}
 
-    monkeypatch.delenv("DEEPTUTOR_CHAT_ENGINE", raising=False)
     monkeypatch.setattr(
         pipeline,
         "get_llm_config",

@@ -8,19 +8,17 @@ import yaml
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
 
 
-@pytest.mark.parametrize("job_name", ["web", "chat-engine"])
 @pytest.mark.parametrize("changed", [True, False])
-def test_comment_scan_collects_package_changes_with_checkout_history(tmp_path, job_name, changed):
-    _scan(tmp_path, job_name, changed)
+def test_comment_scan_collects_package_changes_with_checkout_history(tmp_path, changed):
+    _scan(tmp_path, changed)
 
 
-@pytest.mark.parametrize("job_name", ["web", "chat-engine"])
-def test_comment_scan_fails_before_node_when_parent_is_missing(tmp_path, job_name):
-    _scan(tmp_path, job_name, True, depth=1)
+def test_comment_scan_fails_before_node_when_parent_is_missing(tmp_path):
+    _scan(tmp_path, True, depth=1)
 
 
-def _scan(tmp_path, job_name, changed, depth=None):
-    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][job_name]
+def _scan(tmp_path, changed, depth=None):
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["web"]
     checkout = next(
         step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")
     )
@@ -29,7 +27,7 @@ def _scan(tmp_path, job_name, changed, depth=None):
         step["run"] for step in job["steps"] if step.get("name", "").startswith("Scan changed")
     )
     package = job["defaults"]["run"]["working-directory"]
-    relative_source = "new file.ts" if job_name == "web" else "src/new file.ts"
+    relative_source = "new file.ts"
     origin = tmp_path / "origin"
     origin.mkdir()
     git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
@@ -39,7 +37,6 @@ def _scan(tmp_path, job_name, changed, depth=None):
     subprocess.run([*git, "add", "."], cwd=origin, check=True)
     subprocess.run([*git, "commit", "-qm", "base"], cwd=origin, check=True)
     source = origin / package / relative_source if changed else origin / "unrelated.ts"
-    source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("export const value = 1;\n", encoding="utf-8")
     subprocess.run([*git, "add", "."], cwd=origin, check=True)
     subprocess.run([*git, "commit", "-qm", "change"], cwd=origin, check=True)
@@ -76,4 +73,4 @@ def _scan(tmp_path, job_name, changed, depth=None):
         assert result.returncode == 0, result.stderr
         assert (tmp_path / "node-called").exists()
         expected = relative_source.encode() + b"\0" if changed else b""
-        assert (tmp_path / f"changed-{job_name}").read_bytes() == expected
+        assert (tmp_path / "changed-web").read_bytes() == expected

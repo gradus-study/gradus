@@ -360,13 +360,15 @@ class LibraryStore:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA busy_timeout=30000")
             if not read_only:
+                if not create:
+                    _require_existing_schema(connection)
                 mode = str(connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]).lower()
                 if mode != "delete":
                     raise sqlite3.DatabaseError(  # pragma: no cover -- SQLite refused its requested journal mode.
                         "Rollback journal mode is required."
                     )
                 connection.execute("PRAGMA synchronous=FULL")
-                _ensure_schema(connection, root)
+                _ensure_schema(connection, root, require_existing=not create)
         except BaseException:
             connection.close()
             raise
@@ -558,117 +560,166 @@ class LibraryStore:
         )
 
 
-def _ensure_schema(connection: sqlite3.Connection, root: Path) -> None:
+_STORAGE_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS library_documents (
+        document_key TEXT PRIMARY KEY,
+        vector_enabled INTEGER NOT NULL CHECK(vector_enabled IN (0, 1))
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS library_passages (
+        chunk_id TEXT PRIMARY KEY,
+        internal_chunk_id INTEGER NOT NULL UNIQUE,
+        document_key TEXT NOT NULL,
+        row_id INTEGER NOT NULL UNIQUE,
+        content_fingerprint TEXT NOT NULL,
+        vector_pending INTEGER NOT NULL DEFAULT 0 CHECK(vector_pending IN (0, 1)),
+        FOREIGN KEY(document_key) REFERENCES library_documents(document_key)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS library_passages_document
+        ON library_passages(document_key)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS library_vectors (
+        row_id INTEGER PRIMARY KEY,
+        chunk_id TEXT NOT NULL UNIQUE,
+        content_fingerprint TEXT NOT NULL,
+        code BLOB NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS library_vector_parameters (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        dimensions INTEGER NOT NULL,
+        model_id TEXT NOT NULL,
+        centroid BLOB NOT NULL,
+        minima BLOB NOT NULL,
+        ranges BLOB NOT NULL,
+        clipped_ratio REAL,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS library_identity (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        instance_id TEXT NOT NULL
+    )
+    """,
+)
+
+
+def _require_existing_schema(connection: sqlite3.Connection) -> None:
+    if (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks'"
+        ).fetchone()
+        is None
+    ):
+        raise sqlite3.DatabaseError("Library store is empty.")
+
+
+def _ensure_storage_tables(connection: sqlite3.Connection, *, require_existing: bool) -> None:
+    with _immediate_transaction(connection):
+        if require_existing:
+            _require_existing_schema(connection)
+        existing_tables = {
+            str(row[0])
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not set(STORAGE_TABLES).issubset(existing_tables):
+            for statement in _STORAGE_DDL:
+                connection.execute(statement)
+        if (
+            connection.execute("SELECT 1 FROM library_identity WHERE singleton=1").fetchone()
+            is None
+        ):
+            connection.execute(
+                "INSERT OR IGNORE INTO library_identity(singleton, instance_id) VALUES (1, ?)",
+                (uuid4().hex,),
+            )
+        parameter_columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(library_vector_parameters)")
+        }
+        if "clipped_ratio" not in parameter_columns:
+            connection.execute(
+                "ALTER TABLE library_vector_parameters ADD COLUMN clipped_ratio REAL"
+            )
+
+
+def _ensure_schema(
+    connection: sqlite3.Connection, root: Path, *, require_existing: bool = False
+) -> None:
     new_fulltext = (
         connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks'"
         ).fetchone()
         is None
     )
-    connection.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS chunks (
-            id INTEGER PRIMARY KEY,
-            document_key TEXT NOT NULL,
-            source_digest TEXT NOT NULL,
-            file_name TEXT NOT NULL,
-            page_index INTEGER,
-            page INTEGER,
-            page_label TEXT,
-            section TEXT,
-            locator_kind TEXT NOT NULL,
-            content TEXT NOT NULL,
-            search_view TEXT NOT NULL DEFAULT '',
-            block_ids TEXT NOT NULL DEFAULT '[]',
-            page_source TEXT,
-            alignment_score REAL,
-            alignment_method TEXT,
-            reference_text TEXT NOT NULL DEFAULT ''
-        );
-        CREATE INDEX IF NOT EXISTS chunks_document_key
-            ON chunks(document_key);
-        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-            search_text, document_key UNINDEXED, tokenize='unicode61'
-        );
-        CREATE TABLE IF NOT EXISTS visual_blocks (
-            asset_id TEXT PRIMARY KEY, document_key TEXT NOT NULL, source_digest TEXT NOT NULL,
-            parser_signature TEXT NOT NULL, file_name TEXT NOT NULL, block_id TEXT NOT NULL,
-            block_order INTEGER NOT NULL, kind TEXT NOT NULL, page_index INTEGER, page INTEGER,
-            caption TEXT NOT NULL DEFAULT '', page_context TEXT NOT NULL DEFAULT '', bbox_json TEXT,
-            figure_label_display TEXT, image_sha256 TEXT NOT NULL, mime_type TEXT NOT NULL,
-            size INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS visual_blocks_page
-            ON visual_blocks(document_key, source_digest, page_index, block_order);
-        CREATE INDEX IF NOT EXISTS visual_blocks_block
-            ON visual_blocks(document_key, source_digest, block_id);
-        CREATE TABLE IF NOT EXISTS visual_extras (
-            asset_id TEXT PRIMARY KEY, document_key TEXT NOT NULL, bound_caption TEXT NOT NULL DEFAULT '',
-            caption_source TEXT NOT NULL DEFAULT '', bind_side TEXT NOT NULL DEFAULT '', bind_gap REAL,
-            bind_panel INTEGER NOT NULL DEFAULT 0, bind_caption_block_id TEXT NOT NULL DEFAULT '',
-            front_matter INTEGER NOT NULL DEFAULT 0, weak_candidate INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS visual_extras_document
-            ON visual_extras(document_key);
-        CREATE TABLE IF NOT EXISTS visual_labels (
-            document_key TEXT NOT NULL, source_digest TEXT NOT NULL, asset_id TEXT NOT NULL,
-            block_id TEXT NOT NULL, kind TEXT NOT NULL, label_key TEXT NOT NULL,
-            label_display TEXT NOT NULL, occurrence INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS visual_labels_lookup
-            ON visual_labels(document_key, source_digest, kind, label_key);
-        """
-    )
-    if new_fulltext:
-        connection.execute(f"PRAGMA user_version={FULLTEXT_SCHEMA_VERSION}")
-    connection.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS library_documents (
-            document_key TEXT PRIMARY KEY,
-            vector_enabled INTEGER NOT NULL CHECK(vector_enabled IN (0, 1))
-        );
-        CREATE TABLE IF NOT EXISTS library_passages (
-            chunk_id TEXT PRIMARY KEY,
-            internal_chunk_id INTEGER NOT NULL UNIQUE,
-            document_key TEXT NOT NULL,
-            row_id INTEGER NOT NULL UNIQUE,
-            content_fingerprint TEXT NOT NULL,
-            vector_pending INTEGER NOT NULL DEFAULT 0 CHECK(vector_pending IN (0, 1)),
-            FOREIGN KEY(document_key) REFERENCES library_documents(document_key)
-        );
-        CREATE INDEX IF NOT EXISTS library_passages_document
-            ON library_passages(document_key);
-        CREATE TABLE IF NOT EXISTS library_vectors (
-            row_id INTEGER PRIMARY KEY,
-            chunk_id TEXT NOT NULL UNIQUE,
-            content_fingerprint TEXT NOT NULL,
-            code BLOB NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS library_vector_parameters (
-            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-            dimensions INTEGER NOT NULL,
-            model_id TEXT NOT NULL,
-            centroid BLOB NOT NULL,
-            minima BLOB NOT NULL,
-            ranges BLOB NOT NULL,
-            clipped_ratio REAL,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS library_identity (
-            singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-            instance_id TEXT NOT NULL
-        );
-        """
-    )
-    connection.execute(
-        "INSERT OR IGNORE INTO library_identity(singleton, instance_id) VALUES (1, ?)",
-        (uuid4().hex,),
-    )
-    parameter_columns = {
-        str(row[1]) for row in connection.execute("PRAGMA table_info(library_vector_parameters)")
-    }
-    if "clipped_ratio" not in parameter_columns:
-        connection.execute("ALTER TABLE library_vector_parameters ADD COLUMN clipped_ratio REAL")
+    if require_existing:
+        if new_fulltext:
+            raise sqlite3.DatabaseError("Library store is empty.")
+    else:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS chunks (
+                id INTEGER PRIMARY KEY,
+                document_key TEXT NOT NULL,
+                source_digest TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                page_index INTEGER,
+                page INTEGER,
+                page_label TEXT,
+                section TEXT,
+                locator_kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                search_view TEXT NOT NULL DEFAULT '',
+                block_ids TEXT NOT NULL DEFAULT '[]',
+                page_source TEXT,
+                alignment_score REAL,
+                alignment_method TEXT,
+                reference_text TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS chunks_document_key
+                ON chunks(document_key);
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+                search_text, document_key UNINDEXED, tokenize='unicode61'
+            );
+            CREATE TABLE IF NOT EXISTS visual_blocks (
+                asset_id TEXT PRIMARY KEY, document_key TEXT NOT NULL, source_digest TEXT NOT NULL,
+                parser_signature TEXT NOT NULL, file_name TEXT NOT NULL, block_id TEXT NOT NULL,
+                block_order INTEGER NOT NULL, kind TEXT NOT NULL, page_index INTEGER, page INTEGER,
+                caption TEXT NOT NULL DEFAULT '', page_context TEXT NOT NULL DEFAULT '', bbox_json TEXT,
+                figure_label_display TEXT, image_sha256 TEXT NOT NULL, mime_type TEXT NOT NULL,
+                size INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS visual_blocks_page
+                ON visual_blocks(document_key, source_digest, page_index, block_order);
+            CREATE INDEX IF NOT EXISTS visual_blocks_block
+                ON visual_blocks(document_key, source_digest, block_id);
+            CREATE TABLE IF NOT EXISTS visual_extras (
+                asset_id TEXT PRIMARY KEY, document_key TEXT NOT NULL, bound_caption TEXT NOT NULL DEFAULT '',
+                caption_source TEXT NOT NULL DEFAULT '', bind_side TEXT NOT NULL DEFAULT '', bind_gap REAL,
+                bind_panel INTEGER NOT NULL DEFAULT 0, bind_caption_block_id TEXT NOT NULL DEFAULT '',
+                front_matter INTEGER NOT NULL DEFAULT 0, weak_candidate INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS visual_extras_document
+                ON visual_extras(document_key);
+            CREATE TABLE IF NOT EXISTS visual_labels (
+                document_key TEXT NOT NULL, source_digest TEXT NOT NULL, asset_id TEXT NOT NULL,
+                block_id TEXT NOT NULL, kind TEXT NOT NULL, label_key TEXT NOT NULL,
+                label_display TEXT NOT NULL, occurrence INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS visual_labels_lookup
+                ON visual_labels(document_key, source_digest, kind, label_key);
+            """
+        )
+        if new_fulltext:
+            connection.execute(f"PRAGMA user_version={FULLTEXT_SCHEMA_VERSION}")
+    _ensure_storage_tables(connection, require_existing=require_existing)
     rows = connection.execute(
         """SELECT id, document_key, locator_kind, page_index, section, content
            FROM chunks WHERE id NOT IN

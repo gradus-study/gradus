@@ -23,10 +23,6 @@ structured results, tools outside the marker allow-list, and
 capabilities that keep their own numbering — stays byte-identical and
 unnumbered.
 
-The ``typescript-native`` chat engine is also outside this ledger: that
-runtime owns the model transcript and runs legacy tool calls concurrently, so
-Python cannot write a prefix in transcript order. Source rows emitted on that
-path carry no ``n``; the client numbers them itself.
 """
 
 from __future__ import annotations

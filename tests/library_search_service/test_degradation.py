@@ -60,7 +60,7 @@ class FakeModels:
     def handle(self, request: httpx.Request) -> httpx.Response:
         kind = request.url.path.rsplit("/", 1)[-1]
         self.requests.append(kind)
-        if kind == self.failure:
+        if kind in self.failure.split(","):
             return httpx.Response(503, json={"error": "synthetic failure"})
         body = json.loads(request.content)
         if kind == "embeddings":
@@ -306,8 +306,9 @@ async def test_unbuilt_vector_index_degrades_with_log(
     result = await _post_search(client, _search_payload("lib-unbuilt"))
     assert result.results
     assert all(row.match_score is not None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("vector", "vector_index_missing", "lib-unbuilt")
+    assert all(row.vector_rank is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "vector_index_missing", "lib-unbuilt", "keyword_and_rerank")
     ]
     assert "lib-unbuilt" in caplog.text
     assert "vector_index_missing" in caplog.text
@@ -342,8 +343,9 @@ async def test_corrupt_vector_index_degrades_with_log(
     result = await _post_search(client, _search_payload("lib-corrupt"))
     assert result.results
     assert all(row.match_score is not None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("vector", "vector_index_corrupt", "lib-corrupt")
+    assert all(row.vector_rank is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "vector_index_corrupt", "lib-corrupt", "keyword_and_rerank")
     ]
     assert "lib-corrupt" in caplog.text
     assert "vector_index_corrupt" in caplog.text
@@ -373,8 +375,9 @@ async def test_model_mismatch_degrades_with_log(
         executor.client.config = current
     assert result.results
     assert all(row.match_score is not None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("vector", "vector_model_mismatch", "lib-ready")
+    assert all(row.vector_rank is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "vector_model_mismatch", "lib-ready", "keyword_and_rerank")
     ]
     assert "lib-ready" in caplog.text
     assert "vector_model_mismatch" in caplog.text
@@ -392,12 +395,29 @@ async def test_embed_service_unavailable_degrades_with_log(
     result = await _post_search(client, _search_payload("lib-ready"))
     assert result.results
     assert all(row.match_score is not None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("vector", "vector_service_unavailable", "lib-ready")
+    assert all(row.vector_rank is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "vector_service_unavailable", "lib-ready", "keyword_and_rerank")
     ]
     assert "lib-ready" in caplog.text
     assert "vector_service_unavailable" in caplog.text
     _assert_no_query_leaked(caplog)
+
+
+@pytest.mark.no_account
+@pytest.mark.asyncio
+async def test_vector_and_rerank_unavailable_reports_keyword_only_for_both(
+    degradation_client,
+) -> None:
+    client, models = degradation_client
+    models.failure = "embeddings,rerank"
+    result = await _post_search(client, _search_payload("lib-ready"))
+    assert result.results
+    assert all(row.match_score is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "vector_service_unavailable", "lib-ready", "keyword_only"),
+        ("rerank", "rerank_service_unavailable", None, "keyword_only"),
+    ]
 
 
 @pytest.mark.no_account
@@ -415,8 +435,9 @@ async def test_loading_state_degrades_with_log(
         manager._loading = False
     assert result.results
     assert all(row.match_score is not None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("vector", "service_loading", "lib-ready")
+    assert all(row.vector_rank is None for row in result.results)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("vector", "service_loading", "lib-ready", "keyword_and_rerank")
     ]
     assert "lib-ready" in caplog.text
     assert "service_loading" in caplog.text
@@ -434,8 +455,8 @@ async def test_rerank_unavailable_falls_back_to_keyword_order_and_logs(
     result = await _post_search(client, _search_payload("lib-ready"))
     assert result.results
     assert all(row.match_score is None for row in result.results)
-    assert [(d.stage, d.reason_code, d.library_id) for d in result.degradations] == [
-        ("rerank", "rerank_service_unavailable", None)
+    assert [(d.stage, d.reason_code, d.library_id, d.behavior) for d in result.degradations] == [
+        ("rerank", "rerank_service_unavailable", None, "keyword_only")
     ]
     assert "lib-ready" in caplog.text
     assert "rerank_service_unavailable" in caplog.text

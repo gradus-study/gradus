@@ -23,8 +23,6 @@ from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
-from deeptutor.services.config.provider_runtime import ResolvedLLMConfig
-from deeptutor.services.llm import config as llm_config_module
 from deeptutor.tools.builtin import RAGTool
 from tests._support.answering_sources import (
     ROW_NUMBER,
@@ -434,58 +432,3 @@ async def test_non_chat_capability_keeps_tool_text_and_sources_unnumbered(
         "**[1] Web one**\nFirst snippet line\nSecond snippet line\n\n🔗 https://one.example\n\n\n\n"
         "**[2] Web two**\nW2 snippet\n\n🔗 https://two.example\n\n\n\n\n"
     )
-
-
-class Engine:
-    """The TypeScript engine's process: answers, and keeps the turn that it got."""
-
-    def __init__(self) -> None:
-        self.seeds: list[Any] = []
-
-    async def run_native(self, _adapter: Any, seed: Any) -> dict[str, Any]:
-        self.seeds.append(seed)
-        return {
-            "response": "ok",
-            "completed": True,
-            "state": {"rounds": 1, "settlement_rounds": 0, "tool_steps": 0},
-            "sources": [{"type": "web", "title": "Web one"}],
-            "usage": [],
-            "nativeToolCalls": 0,
-            "legacyToolCalls": 0,
-            "contextBudget": None,
-        }
-
-
-@pytest.mark.asyncio
-async def test_typescript_native_engine_skips_the_python_citation_ledger(
-    servers: OutsideServers, monkeypatch
-) -> None:
-    """That engine writes the transcript, so its rows reach the page without a number."""
-    engine, model = Engine(), ScriptedModel()
-    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "typescript-native")
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"):
-        monkeypatch.delenv(name, raising=False)
-        monkeypatch.delenv(name.lower(), raising=False)
-    monkeypatch.setattr("deeptutor.agents.loop.native_adapter.get_engine_client", lambda: engine)
-    # The engine takes only a standard connection. This test locks what the engine does with
-    # citations, not which providers reach it, so it builds such a connection itself instead of
-    # relying on the shared test config.
-    standard = ResolvedLLMConfig(
-        model="gpt-4o-mini",
-        provider_name="custom",
-        provider_mode="standard",
-        binding="custom",
-        api_key="sk-test",
-        base_url="https://api.openai.com/v1",
-        effective_url="https://api.openai.com/v1",
-        context_window=128000,
-    )
-    monkeypatch.setattr(llm_config_module, "resolve_llm_runtime_config", lambda *_a, **_k: standard)
-    monkeypatch.setattr(llm_config_module, "_LLM_CONFIG_CACHE", None)
-
-    rows = await ask(model, monkeypatch)
-
-    [seed] = engine.seeds
-    assert QUESTION in str(seed)
-    assert rows == [{"type": "web", "title": "Web one"}]
-    assert model.requests == [], "the Python loop must not run as well"

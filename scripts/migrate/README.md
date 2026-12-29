@@ -10,7 +10,15 @@ python scripts/migrate/import_library_vectors.py \
   --dry-run
 ```
 
-Remove `--dry-run` only after reviewing the matched-row count. The export manifest must match the current full-text snapshot: legacy exports do not carry individual passage fingerprints. The importer preserves the full-text tables, keeps the export files, and can be rerun safely. It records the label's database location in the service catalog so startup can discover the imported library. Use the same service data directory when starting the service.
+Remove `--dry-run` only after reviewing the matched-row count. The export manifest must match the current full-text snapshot: legacy exports do not carry individual passage fingerprints. The importer first copies the version's `fulltext_index.sqlite3` into the service data directory as `LABEL.sqlite3` and imports into that copy; the backend's version directory, its full-text database and the export files are never written. The service container mounts only its own data directory, so it could not open a path inside the backend's library tree. The whole import runs on a staged copy, `LABEL.sqlite3.partial`, which the service never loads; only the finished copy is renamed to `LABEL.sqlite3`, so a run killed half way leaves nothing for the service to serve, and the next run discards the staged copy, reports `interrupted_copy`, and starts the copy again. The record that an import of a label finished is written only after the rename, so documents the version gained after an interrupted run are converted like the others. The importer compares the database and its `-wal`/`-journal` before and after reading them and refuses a library that changed meanwhile; the backend must stay stopped for the whole migration. A location an earlier in-place import recorded for the label is removed after the rename. If the import is rejected, the staged copy is deleted, so a fixed version is copied afresh.
+
+The copy takes the database and any non-empty `-wal` or `-journal` beside it byte for byte, checks that none of them changed meanwhile, and lets SQLite apply the log to the copy, which ends in rollback-journal mode. The backend's files are only read, so a read-only mount is enough, and a log that was never merged is not lost. A dry run reads a rollback-journal database without logs in place; any other is snapshotted the same way into a temporary directory outside both data directories, which needs room for it.
+
+The import can be rerun safely. Once a label was imported, a document or passage id that is not in its old-to-new map is one the service gave a later upload; it keeps its id. Use the same service data directory when starting the service.
+
+A version without `bge_m3.numpy.manifest.json` imports keyword-only, as an empty export does.
+
+`--refresh-search-terms` also re-tokenizes every passage's full-text terms in the copy. Earlier releases stored each term once per passage, so BM25 ranked them without term frequency; only the rows whose terms change are rewritten, and repeating is a no-op. A dry run counts the rows it would change.
 
 For each legacy document and passage id, the importer derives a UUIDv5 from a fixed namespace and the library label, id kind, and old id. The service catalog stores the old-to-new mapping per library for migration scripts that update references; this mapping is not part of the HTTP API. Re-running the import produces the same ids. A dry run reports planned renumbering and writes neither the service tables nor the mapping.
 
@@ -51,5 +59,45 @@ directory checksums. Repeat without `--dry-run` to copy the legacy files into
 `BACKEND_LIBRARY_DIRECTORY/parse_artifacts/`; the script never edits the
 published version. Run `--verify` afterwards to compare both target files
 without writing.
+
+## Every library at once
+
+`migrate_all_libraries.py` runs the three steps above for every library under a backend data
+directory: the public libraries in `knowledge_bases/` and each account's own in
+`users/*/knowledge_bases/`. A library takes part when it has a `version-*` directory; its newest
+published version is used. A library without a stored label gets one derived from its place
+under the data directory, so every pass agrees on it.
+
+```bash
+python scripts/migrate/migrate_all_libraries.py \
+  --data-dir BACKEND_DATA_DIRECTORY \
+  --store-root SERVICE_DATA_DIRECTORY \
+  --steps vectors [--refresh-search-terms] [--dry-run]
+python scripts/migrate/migrate_all_libraries.py \
+  --data-dir BACKEND_DATA_DIRECTORY \
+  --store-root SERVICE_DATA_DIRECTORY \
+  --steps registry,parse [--dry-run]
+```
+
+The `vectors` step needs the search service's Python environment and the other two the
+backend's, so on a deployment the run is two passes, one in each image; where one environment
+has both, `--steps` can be left out. A dry run writes nothing. In a dry run the registry and
+parse steps of a library whose copy does not exist yet report `waits_for_vectors`; preview them
+after the vectors pass.
+
+Only a version whose `meta.json` reads `"state": "published"`, with no `.building.json`, is
+used; a missing or unreadable publish record is refused, since it may be an interrupted build.
+
+A library whose `metadata.json` already has its label and document registry is not imported
+again, so a repeated run changes nothing and never renumbers documents added after the
+migration. If its store is still where an earlier in-place import left it, the vectors step
+copies that store into the service data directory as it is and drops the catalog location;
+when the service has neither a copy nor a location for it, the library fails. A library or
+account directory that cannot be read is reported as its own failed entry. A
+library that fails is reported and the others go on. Each library prints one JSON line with its
+opaque label, `public` or `user`, the counts of each step and, on failure, the step and the
+error kind; file names, passage text and paths are never printed. The last line is a summary.
+The exit code is 1 when any library failed. Operating steps, backup and rollback are in
+[docs/deployment.md](../../docs/deployment.md#迁入资料库检索服务).
 
 Delete the vector importer after the vector rollback period has ended and the legacy exports are no longer needed.

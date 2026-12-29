@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from deeptutor.services.rag import source_pages
 from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from scripts.migrate import copy_parse_artifacts as migration
@@ -170,3 +172,19 @@ def test_version_dir_must_be_a_direct_version_directory(tmp_path: Path) -> None:
 
     assert migration.main(["--version-dir", str(library / "raw")]) == 1
     assert migration.main(["--version-dir", str(outside)]) == 1
+
+
+def test_an_unwritten_registry_is_only_accepted_for_a_preview(tmp_path: Path) -> None:
+    library, version, ids = _library(tmp_path)
+    (library / "metadata.json").write_text("{}", encoding="utf-8")
+
+    preview = migration.run(version, dry_run=True, path_to_id=ids)
+
+    assert preview.code == 0
+    assert preview.summary["actions"] == {
+        storage.PARSE_SIGNATURES_FILENAME: "write",
+        source_pages.CATALOG_FILENAME: "write",
+    }
+    assert not source_pages.parse_artifacts_dir(library).exists()
+    with pytest.raises(ValueError, match="Only a dry run"):
+        migration.run(version, path_to_id=ids)

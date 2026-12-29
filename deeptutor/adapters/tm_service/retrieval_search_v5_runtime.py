@@ -144,6 +144,17 @@ _DEPENDENCY_ERRORS = {
     "rerank_invalid",
 }
 
+# Library search service reasons that only lose semantic recall; reranking still measures matches.
+_VECTOR_DEGRADATIONS = frozenset(
+    {
+        "vector_index_missing",
+        "vector_index_corrupt",
+        "vector_model_mismatch",
+        "vector_service_unavailable",
+        "service_loading",
+    }
+)
+
 
 def _safe_code(value: Any) -> str | None:
     return (
@@ -792,6 +803,15 @@ async def handle_search_v5(
                 ):
                     if flag:
                         notes.append(note)
+                vector_codes = [
+                    code for code in facts.get("warnings") or [] if code in _VECTOR_DEGRADATIONS
+                ]
+                # After a failed rerank the unmeasured-match notes already say what happened.
+                if vector_codes and not _safe_code(facts.get("hybrid_failure")):
+                    notes.append(
+                        f"Semantic recall unavailable ({', '.join(vector_codes)}); "
+                        "keyword candidates were still reranked."
+                    )
             if failure is not None:
                 if not sources:
                     return failure.model_copy(

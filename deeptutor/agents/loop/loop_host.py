@@ -1,7 +1,7 @@
 # Modified by the Gradus project, 2026.
-"""Provider/tool/capability effects shared by both scheduler implementations.
+"""Provider/tool/capability effects that the round scheduler asks for.
 
-This migration adapter owns conversation data, never loop scheduling decisions.
+This adapter owns conversation data, never loop scheduling decisions.
 It runs inside the originating Python task to preserve account/workspace scopes.
 """
 
@@ -425,7 +425,7 @@ class AgentLoopHost:
     async def forced_finish(self, *, reason: str, error: str) -> dict[str, int]:
         before = self.state.rounds
         if reason == "error" and self.round_error is not None:
-            # The schedulers carry only the exception's text, which may be a
+            # The scheduler carries only the exception's text, which may be a
             # provider's reply; the reader gets the kind of failure.
             error = error_text(self.round_error, language=self.pipeline.language)
             logger.warning(
@@ -450,18 +450,12 @@ async def run_loop_with_host(
     messages: list[dict[str, Any]],
     state: values.AgentLoopState,
     checkpoint_boundary: int,
-    scheduler: str,
     config: dict[str, int],
 ) -> values.LoopOutcome:
     host = AgentLoopHost(loop, messages, state, checkpoint_boundary)
-    if scheduler == "typescript":
-        from deeptutor.runtime.ts_engine import get_engine_client
+    from deeptutor.agents.loop.python_scheduler import run_loop
 
-        final_state = await get_engine_client().run(host, config)
-    else:
-        from deeptutor.agents.loop.python_scheduler import run_loop
-
-        final_state = await run_loop(host, config)
+    final_state = await run_loop(host, config)
     host.sync_state(final_state)
     if host.outcome is None:
         raise RuntimeError("Chat scheduler completed without an outcome")

@@ -151,8 +151,7 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
     ) -> list[dict[str, Any]]:
         """Put the pictures beside the list that names them, not into the student's message.
 
-        The native engine sends the list by itself and asks only for the student's message, so
-        there they go with that.
+        When no message carries the list, they go with the last message instead.
         """
         if not self._files.pictures:
             return messages

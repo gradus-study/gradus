@@ -1,18 +1,26 @@
 """Delete when: the vector rollback period has ended and the legacy exports are no longer needed.
 
-Imported document and passage ids use UUIDv5 over the library label, id kind, and old id.
-The service catalog keeps each label-scoped old-to-new mapping for later reference migrations.
+The published full-text database is copied into the service data directory as the label's own
+store, so the service container opens it without a mount of the backend's library tree, and the
+backend's version directory is never written. Imported document and passage ids use UUIDv5 over
+the library label, id kind, and old id. The service catalog keeps each label-scoped old-to-new
+mapping for later reference migrations.
 """
 
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
+import tempfile
+from typing import Any
 
 import numpy as np
 
@@ -22,6 +30,7 @@ if str(ROOT) not in sys.path:
 
 from library_search_service.storage.library import (  # noqa: E402
     FULLTEXT_DATABASE,
+    LABEL,
     LibraryRegistry,
     LibraryStore,
     deterministic_import_id,
@@ -29,9 +38,12 @@ from library_search_service.storage.library import (  # noqa: E402
     read_migration_id_map,
     record_migration_id_map,
 )
+from library_search_service.storage.tokenizer import tokenize  # noqa: E402
 from library_search_service.storage.vectors import store_vector_parameters  # noqa: E402
 
 ARRAY_KEYS = ("codes", "ids", "parameters", "centroid")
+DENSE_MANIFEST = "bge_m3.numpy.manifest.json"
+SERVICE_CATALOG = "service-row-ids.sqlite3"
 
 
 def _import_id_plan(
@@ -47,6 +59,7 @@ def _import_id_plan(
     list[tuple[str, str, str]],
 ]:
     stored_map = read_migration_id_map(registry.root, label)
+    imported = was_imported(registry.root, label)
     reverse = {
         kind: {new_id: old_id for old_id, new_id in values.items()}
         for kind, values in stored_map.items()
@@ -69,6 +82,10 @@ def _import_id_plan(
         current_id = str(current_id)
         if not had_document_settings:
             vector_enabled = int(current_id in legacy_vector_documents)
+        if _added_after_import(imported, current_id, stored_map["document"], reverse["document"]):
+            # The service numbered it; it has no legacy id to map.
+            document_updates.append((current_id, current_id, int(vector_enabled)))
+            continue
         old_id = reverse["document"].get(current_id, current_id)
         new_id = stored_map["document"].get(old_id) or deterministic_import_id(
             label, "document", old_id
@@ -101,11 +118,24 @@ def _import_id_plan(
     )
     for internal_id, current_chunk_id, current_document_id in passage_rows:
         current_chunk_id = str(current_chunk_id)
+        current_document_id = str(current_document_id)
+        if _added_after_import(
+            imported, current_chunk_id, stored_map["passage"], reverse["passage"]
+        ):
+            passage_updates.append(
+                (
+                    int(internal_id),
+                    current_chunk_id,
+                    current_chunk_id,
+                    current_document_id,
+                    document_map[current_document_id],
+                )
+            )
+            continue
         old_chunk_id = reverse["passage"].get(current_chunk_id, current_chunk_id)
         new_chunk_id = stored_map["passage"].get(old_chunk_id) or deterministic_import_id(
             label, "passage", old_chunk_id
         )
-        current_document_id = str(current_document_id)
         new_document_id = document_map[current_document_id]
         passage_updates.append(
             (
@@ -118,6 +148,63 @@ def _import_id_plan(
         )
         mappings.append(("passage", old_chunk_id, new_chunk_id))
     return document_updates, passage_updates, mappings
+
+
+def _added_after_import(
+    imported: bool, current_id: str, forward: dict[str, str], reverse: dict[str, str]
+) -> bool:
+    """Whether an id is the service's own: the label was imported and the id is unmapped.
+
+    The first import records the whole map before it renumbers anything, so once a label was
+    imported every legacy id is in its map, and an unmapped id came from a later write.
+    """
+    return (imported or bool(forward)) and current_id not in forward and current_id not in reverse
+
+
+IMPORTED_TABLE = "library_import_done"
+
+
+def was_imported(store_root: Path, label: str) -> bool:
+    """Whether an import of ``label`` finished, even one that had no documents to map."""
+    catalog = Path(store_root) / SERVICE_CATALOG
+    if not catalog.is_file():
+        return False
+    with closing(sqlite3.connect(f"{catalog.resolve().as_uri()}?mode=ro", uri=True)) as connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (IMPORTED_TABLE,)
+        ).fetchone():
+            return False
+        return (
+            connection.execute(
+                f"SELECT 1 FROM {IMPORTED_TABLE} WHERE library_label=?", (label,)
+            ).fetchone()
+            is not None
+        )
+
+
+def _mark_imported(store_root: Path, label: str) -> None:
+    """Record a finished import of ``label``; only call it once the store is served."""
+    with closing(sqlite3.connect(Path(store_root) / SERVICE_CATALOG, timeout=30)) as connection:
+        connection.execute(
+            f"CREATE TABLE IF NOT EXISTS {IMPORTED_TABLE} (library_label TEXT PRIMARY KEY)"
+        )
+        connection.execute(
+            f"INSERT INTO {IMPORTED_TABLE} VALUES (?) ON CONFLICT DO NOTHING", (label,)
+        )
+        connection.commit()
+
+
+def _unmark_imported(store_root: Path, label: str) -> None:
+    """Drop the record of a finished import whose store was never published."""
+    catalog = Path(store_root) / SERVICE_CATALOG
+    if not catalog.is_file():
+        return
+    with closing(sqlite3.connect(catalog, timeout=30)) as connection:
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (IMPORTED_TABLE,)
+        ).fetchone():
+            connection.execute(f"DELETE FROM {IMPORTED_TABLE} WHERE library_label=?", (label,))
+            connection.commit()
 
 
 def _apply_import_id_plan(
@@ -169,8 +256,24 @@ def _apply_import_id_plan(
 def import_vectors(
     version_dir: Path, registry: LibraryRegistry, label: str, *, dry_run: bool
 ) -> dict[str, int | bool]:
-    """Validate a format-2 export and add its existing codes to one library store."""
-    manifest_path = version_dir / "bge_m3.numpy.manifest.json"
+    """Validate a format-2 export and add its existing codes to one library store.
+
+    A version without a dense export imports keyword-only, as an empty export does.
+    """
+    result, _document_ids, _counts = _import_vectors(version_dir, registry, label, dry_run=dry_run)
+    if not dry_run:
+        _mark_imported(registry.root, label)
+    return result
+
+
+def _empty_export() -> tuple[None, np.ndarray, np.ndarray, None, None, int]:
+    return None, np.zeros((0, 0), dtype=np.uint8), np.zeros(0, dtype=np.int64), None, None, 0
+
+
+def _load_export(version_dir: Path) -> tuple[dict | None, np.ndarray, np.ndarray, Any, Any, int]:
+    manifest_path = version_dir / DENSE_MANIFEST
+    if not manifest_path.is_file():
+        return _empty_export()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if (
         manifest.get("format") != 2
@@ -202,6 +305,13 @@ def import_vectors(
         or not isinstance(manifest.get("model"), str)
     ):
         raise ValueError("Dense export arrays do not match their manifest.")
+    return manifest, codes, ids, parameters, centroid, dimensions
+
+
+def _import_vectors(
+    version_dir: Path, registry: LibraryRegistry, label: str, *, dry_run: bool
+) -> tuple[dict[str, int | bool], dict[str, str], dict[str, int]]:
+    manifest, codes, ids, parameters, centroid, dimensions = _load_export(version_dir)
     registry._load_locations(recover=False)
     database_path = registry._locations.get(label, registry.root / f"{label}.sqlite3")
     with closing(sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)) as connection:
@@ -213,16 +323,17 @@ def import_vectors(
         )
     store = registry.open(label, create=False, read_only=dry_run)
     try:
-        # Legacy exports bind codes to a whole snapshot, not to individual texts.
-        digest = hashlib.sha256()
-        for record in store.connection.execute(
-            "SELECT id, document_key, source_digest, page_index, section, locator_kind, content "
-            "FROM chunks ORDER BY id"
-        ):
-            digest.update(json.dumps(list(record)).encode())
-            digest.update(b"\n")
-        if manifest.get("fingerprint") != digest.hexdigest():
-            raise ValueError("Dense export fingerprint does not match the full-text snapshot.")
+        if manifest is not None:
+            # Legacy exports bind codes to a whole snapshot, not to individual texts.
+            digest = hashlib.sha256()
+            for record in store.connection.execute(
+                "SELECT id, document_key, source_digest, page_index, section, locator_kind, "
+                "content FROM chunks ORDER BY id"
+            ):
+                digest.update(json.dumps(list(record)).encode())
+                digest.update(b"\n")
+            if manifest.get("fingerprint") != digest.hexdigest():
+                raise ValueError("Dense export fingerprint does not match the full-text snapshot.")
         legacy_vector_documents: set[str] = set()
         if not had_document_settings and len(ids):
             exported_ids = {int(internal_id) for internal_id in ids}
@@ -242,6 +353,8 @@ def import_vectors(
         )
         documents_renumbered = sum(old != new for old, new, _enabled in document_updates)
         passages_renumbered = sum(old != new for _, old, new, _, _ in passage_updates)
+        document_ids = {old: new for kind, old, new in id_mappings if kind == "document"}
+        counts = {"documents": len(document_updates), "passages": len(passage_updates)}
         if not dry_run:
             record_migration_id_map(registry.root, label, id_mappings)
             _apply_import_id_plan(store, document_updates, passage_updates)
@@ -286,13 +399,17 @@ def import_vectors(
             if fingerprint == str(row[3]):
                 matched.append((row, bytes(codes[offset])))
         if dry_run:
-            return {
-                "matched": len(matched),
-                "written": 0,
-                "documents_renumbered": documents_renumbered,
-                "passages_renumbered": passages_renumbered,
-                "dry_run": True,
-            }
+            return (
+                {
+                    "matched": len(matched),
+                    "written": 0,
+                    "documents_renumbered": documents_renumbered,
+                    "passages_renumbered": passages_renumbered,
+                    "dry_run": True,
+                },
+                document_ids,
+                counts,
+            )
         existing = store.connection.execute("SELECT count(*) FROM library_vectors").fetchone()[0]
         if existing:
             stored = {
@@ -317,13 +434,17 @@ def import_vectors(
             )
             if metadata is None or tuple(metadata) != expected:
                 raise ValueError("The library already has different vector parameters.")
-            return {
-                "matched": len(matched),
-                "written": 0,
-                "documents_renumbered": documents_renumbered,
-                "passages_renumbered": passages_renumbered,
-                "dry_run": False,
-            }
+            return (
+                {
+                    "matched": len(matched),
+                    "written": 0,
+                    "documents_renumbered": documents_renumbered,
+                    "passages_renumbered": passages_renumbered,
+                    "dry_run": False,
+                },
+                document_ids,
+                counts,
+            )
         if matched:
             with store.transaction() as connection:
                 store_vector_parameters(
@@ -339,15 +460,332 @@ def import_vectors(
                         "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
                         (int(row[2]),),
                     )
-        return {
-            "matched": len(matched),
-            "written": len(matched),
-            "documents_renumbered": documents_renumbered,
-            "passages_renumbered": passages_renumbered,
-            "dry_run": False,
-        }
+        return (
+            {
+                "matched": len(matched),
+                "written": len(matched),
+                "documents_renumbered": documents_renumbered,
+                "passages_renumbered": passages_renumbered,
+                "dry_run": False,
+            },
+            document_ids,
+            counts,
+        )
     finally:
         store.close()
+
+
+def _fsync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+LOG_SUFFIXES = ("-wal", "-journal")
+
+
+def _logs(database: Path) -> list[str]:
+    """Suffixes of non-empty write-ahead or rollback logs beside ``database``."""
+    return [
+        suffix
+        for suffix in LOG_SUFFIXES
+        if (log := Path(f"{database}{suffix}")).is_file() and log.stat().st_size
+    ]
+
+
+def _wal_mode(database: Path) -> bool:
+    with database.open("rb") as stream:
+        header = stream.read(20)
+    return len(header) == 20 and header[18] == 2
+
+
+WRITTEN_DURING_COPY = (
+    "The full-text database or its logs changed while it was read; "
+    "stop the backend and run the migration again."
+)
+
+
+def _stamp(files: list[Path]) -> list[tuple[int, int] | None]:
+    """Size and modification time of each file, ``None`` for one that is gone."""
+    stamps: list[tuple[int, int] | None] = []
+    for path in files:
+        try:
+            status = path.stat()
+        except FileNotFoundError:
+            stamps.append(None)
+        else:
+            stamps.append((status.st_size, status.st_mtime_ns))
+    return stamps
+
+
+def _needs_snapshot(database: Path) -> bool:
+    """Whether reading ``database`` in place could miss a log, or write ``-wal``/``-shm``."""
+    return bool(_logs(database)) or _wal_mode(database)
+
+
+def _snapshot(source: Path, staged: Path) -> None:
+    """Copy ``source`` with its logs byte for byte, then let SQLite apply them to the copy.
+
+    The source is only read, so a read-only mount is enough. A WAL is checkpointed into the
+    copy and a hot rollback journal is rolled back there; the copy ends in rollback-journal
+    mode with no logs beside it.
+    """
+    _discard(staged)
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    logs = _logs(source)
+    files = [Path(f"{source}{suffix}") for suffix in ("", *logs)]
+    before = _stamp(files)
+    for path in files:
+        shutil.copyfile(path, f"{staged}{path.name.removeprefix(source.name)}")
+    if _logs(source) != logs or _stamp(files) != before:
+        _discard(staged)
+        raise ValueError(WRITTEN_DURING_COPY)
+    with closing(sqlite3.connect(staged, timeout=30)) as connection:
+        connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        mode = connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+        if str(mode).lower() != "delete":
+            raise sqlite3.DatabaseError(  # pragma: no cover -- SQLite refused rollback mode.
+                "The copied full-text database cannot leave WAL mode."
+            )
+    for suffix in ("-wal", "-shm"):
+        Path(f"{staged}{suffix}").unlink(missing_ok=True)
+
+
+def _discard(database: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(f"{database}{suffix}").unlink(missing_ok=True)
+
+
+def _publish(staged: Path, target: Path) -> None:
+    """Make a finished copy visible to the service under its label, atomically."""
+    with staged.open("rb") as stream:
+        os.fsync(stream.fileno())
+    os.replace(staged, target)
+    _fsync_directory(target.parent)
+
+
+class _OneStoreRegistry(LibraryRegistry):
+    """Open one label at a chosen file without recording that file in the service catalog.
+
+    The service only loads ``LABEL.sqlite3`` files and catalog locations, so a staged copy
+    opened through this registry stays invisible to it until it is published.
+    """
+
+    def __init__(self, root: Path, label: str, path: Path) -> None:
+        super().__init__(root)
+        self._label, self._path = label, Path(path).resolve()
+        self._locations[label] = self._path
+
+    def open(self, label: str, *, create: bool = True, read_only: bool = False) -> LibraryStore:
+        if label != self._label:
+            raise ValueError("This registry opens one library only.")
+        return LibraryStore._open_path(
+            self.root, label, self._path, create=create, read_only=read_only
+        )
+
+
+def _forget_location(store_root: Path, label: str) -> None:
+    """Drop a catalog location recorded by an earlier in-place import of ``label``."""
+    catalog = store_root / SERVICE_CATALOG
+    if not catalog.is_file():
+        return
+    with closing(sqlite3.connect(catalog, timeout=30)) as connection:
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
+        ).fetchone():
+            connection.execute("DELETE FROM library_locations WHERE label=?", (label,))
+            connection.commit()
+
+
+def refresh_search_terms(registry: LibraryRegistry, label: str, *, dry_run: bool) -> dict[str, int]:
+    """Re-tokenize every passage's full-text terms with the service tokenizer.
+
+    Earlier releases kept each term once per passage, so BM25 saw no term frequency.
+    Only rows whose terms change are rewritten, in one transaction; repeating is a no-op.
+    """
+    store = registry.open(label, create=False, read_only=dry_run)
+    try:
+        changes = [
+            (terms, int(internal_id))
+            for internal_id, search_view, content, current in store.connection.execute(
+                """SELECT c.id, c.search_view, c.content, f.search_text
+                   FROM chunks AS c JOIN chunks_fts AS f ON f.rowid=c.id ORDER BY c.id"""
+            )
+            if (terms := " ".join(tokenize(str(search_view or "") or str(content)))) != current
+        ]
+        rows = store.connection.execute("SELECT count(*) FROM chunks").fetchone()[0]
+        if changes and not dry_run:
+            with store.transaction() as connection:
+                connection.executemany("UPDATE chunks_fts SET search_text=? WHERE rowid=?", changes)
+            store.connection.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('optimize')")
+        return {"rows": int(rows), "changed": len(changes)}
+    finally:
+        store.close()
+
+
+def _recorded_location(store_root: Path, label: str) -> Path | None:
+    catalog = store_root / SERVICE_CATALOG
+    if not catalog.is_file():
+        return None
+    with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as connection:
+        if not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_locations'"
+        ).fetchone():
+            return None
+        row = connection.execute(
+            "SELECT path FROM library_locations WHERE label=?", (label,)
+        ).fetchone()
+    return None if row is None else Path(row[0])
+
+
+@contextmanager
+def _readable(database: Path) -> Iterator[Path]:
+    """A path a dry run can read without writing beside ``database`` or missing a log.
+
+    A database in rollback-journal mode with no log is read in place; any other is
+    snapshotted into a temporary directory outside both data directories first.
+    """
+    if not _needs_snapshot(database):
+        before = _stamp([database])
+        yield database
+        # A writer that started meanwhile leaves a log or a new stamp; the counts may be off.
+        if _logs(database) or _stamp([database]) != before:
+            raise ValueError(WRITTEN_DURING_COPY)
+        return
+    with tempfile.TemporaryDirectory(prefix="library-import-") as directory:
+        snapshot = Path(directory) / database.name
+        _snapshot(database, snapshot)
+        yield snapshot
+
+
+def import_library(
+    version_dir: Path,
+    store_root: Path,
+    label: str,
+    *,
+    dry_run: bool,
+    search_terms: bool = False,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Copy one published version into the service data directory and import it.
+
+    The import runs on a staged copy the service does not load; only a finished copy is
+    renamed to ``LABEL.sqlite3``. An existing copy is imported in place, which only repeats
+    a finished import. Returns the counts and the old-to-new document ids. The ids are legacy
+    paths, so callers must not print them. A dry run writes nothing in either data directory.
+    """
+    if not LABEL.fullmatch(label):
+        raise ValueError("Invalid library label.")
+    version_dir = Path(version_dir).resolve()
+    source = version_dir / FULLTEXT_DATABASE
+    if not source.is_file():
+        raise FileNotFoundError("The published version has no full-text database.")
+    store_root = Path(store_root).resolve()
+    target = store_root / f"{label}.sqlite3"
+    copied_bytes = 0 if target.is_file() else source.stat().st_size
+    # Not ``*.sqlite3``: the service never takes a staged copy for a label.
+    staged = target.with_name(target.name + ".partial")
+    interrupted = not target.is_file() and staged.exists()
+
+    def run(registry: LibraryRegistry) -> tuple[dict[str, Any], dict[str, str]]:
+        result, document_ids, counts = _import_vectors(
+            version_dir, registry, label, dry_run=dry_run
+        )
+        summary: dict[str, Any] = {
+            **result,
+            **counts,
+            "copied_bytes": copied_bytes,
+            # Non-empty logs mean the backend stopped uncleanly or is still writing.
+            "source_logs": _logs(source),
+            "interrupted_copy": interrupted,
+        }
+        if search_terms:
+            summary["search_terms"] = refresh_search_terms(registry, label, dry_run=dry_run)
+        return summary, document_ids
+
+    if dry_run:
+        with _readable(target if target.is_file() else source) as readable:
+            return run(_OneStoreRegistry(store_root, label, readable))
+    if target.is_file():
+        _forget_location(store_root, label)
+        outcome = run(_OneStoreRegistry(store_root, label, target))
+        _mark_imported(store_root, label)
+        return outcome
+    # A copy left by an interrupted run is never resumed: it is discarded and made again
+    # from the version as it is now, with no record that an import of it finished.
+    _unmark_imported(store_root, label)
+    try:
+        _snapshot(source, staged)
+        outcome = run(_OneStoreRegistry(store_root, label, staged))
+    except BaseException:
+        # A rejected copy must not be served, nor be reused once the version is fixed.
+        _discard(staged)
+        _unmark_imported(store_root, label)
+        raise
+    _publish(staged, target)
+    _mark_imported(store_root, label)
+    _forget_location(store_root, label)
+    return outcome
+
+
+def relocate_library(
+    store_root: Path, label: str, *, dry_run: bool, search_terms: bool = False
+) -> dict[str, Any]:
+    """Bring a library an earlier run finished into the service data directory.
+
+    An earlier in-place import left the store at a catalog location; it is copied as it is,
+    without importing its ids again. A library with neither a copy nor a location fails.
+    """
+    if not LABEL.fullmatch(label):
+        raise ValueError("Invalid library label.")
+    store_root = Path(store_root).resolve()
+    target = store_root / f"{label}.sqlite3"
+    location = _recorded_location(store_root, label)
+    if target.is_file():
+        result: dict[str, Any] = {
+            "action": "done_before" if location is None else "forget_location"
+        }
+        readable_path = target
+    elif location is None:
+        raise ValueError(
+            "metadata.json registers the library, but the service has no store for it."
+        )
+    elif not location.is_file():
+        raise FileNotFoundError(
+            "The store an earlier in-place import recorded is not reachable here; "
+            "mount it at the recorded path."
+        )
+    else:
+        result = {"action": "relocate", "copied_bytes": location.stat().st_size}
+        readable_path = location
+    if dry_run:
+        if search_terms:
+            with _readable(readable_path) as readable:
+                result["search_terms"] = refresh_search_terms(
+                    _OneStoreRegistry(store_root, label, readable), label, dry_run=True
+                )
+        return result
+    if result["action"] == "relocate":
+        staged = target.with_name(target.name + ".partial")
+        try:
+            _snapshot(location, staged)
+            with closing(sqlite3.connect(f"{staged.as_uri()}?mode=ro", uri=True)) as connection:
+                imported = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_passages'"
+                ).fetchone()
+            if not imported:
+                raise ValueError("The recorded store was never imported; it is not moved.")
+        except BaseException:
+            _discard(staged)
+            raise
+        _publish(staged, target)
+    _forget_location(store_root, label)
+    if search_terms:
+        result["search_terms"] = refresh_search_terms(
+            _OneStoreRegistry(store_root, label, target), label, dry_run=False
+        )
+    return result
 
 
 def main() -> int:
@@ -357,17 +795,20 @@ def main() -> int:
     parser.add_argument("--store-root", required=True, type=Path)
     parser.add_argument("--library-id", required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--refresh-search-terms",
+        action="store_true",
+        help="also re-tokenize the full-text terms so BM25 counts repeated terms",
+    )
     args = parser.parse_args()
-    version_dir = args.version_dir.resolve()
-    database_path = version_dir / FULLTEXT_DATABASE
-    if not database_path.is_file():
+    if not (args.version_dir / FULLTEXT_DATABASE).is_file():
         parser.error("The published version has no full-text database.")
-    registry = LibraryRegistry(args.store_root, {args.library_id: database_path})
-    result = import_vectors(
-        version_dir,
-        registry,
+    result, _document_ids = import_library(
+        args.version_dir,
+        args.store_root,
         args.library_id,
         dry_run=args.dry_run,
+        search_terms=args.refresh_search_terms,
     )
     print(json.dumps(result, sort_keys=True))
     return 0

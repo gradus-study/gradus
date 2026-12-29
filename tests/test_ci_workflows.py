@@ -81,8 +81,6 @@ def test_ci_result_waits_for_every_job_and_fails_unless_each_passed_or_was_skipp
         (
             "runtime-integration",
             [
-                "tests/runtime/test_native_engine.py",
-                "tests/runtime/test_ts_engine.py",
                 "tests/runtime/coordination",
                 "deploy/tm-searxng/bridge/tests/test_bridge.py",
             ],

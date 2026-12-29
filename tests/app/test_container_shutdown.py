@@ -53,7 +53,6 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
     container.runtime_registry = registry
     container.coordinator = SimpleNamespace(close=AsyncMock())
     monkeypatch.setattr("deeptutor.runtime.memory_reclaim.cancel_idle_reclaim", lambda: None)
-    monkeypatch.setattr("deeptutor.runtime.ts_engine.close_engine_clients", AsyncMock())
 
     await ready.wait()
     closing = asyncio.create_task(container.close())

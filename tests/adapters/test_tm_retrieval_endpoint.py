@@ -885,6 +885,129 @@ def test_high_rerank_score_skips_web(
     assert "mean value theorem" in response.json()["sources"][0]["text"].lower()
 
 
+SEMANTIC_NOTE = (
+    "Semantic recall unavailable (vector_index_missing); keyword candidates were still reranked."
+)
+
+
+def _search_real_library(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+    *,
+    score: float,
+    vector_enabled: bool,
+    failure: str = "",
+) -> tuple[dict[str, Any], list[str]]:
+    """Ask the bridge about a real service library while one model operation fails."""
+    library_search.models.failure = failure
+    seed_library(
+        tmp_path / "kb-a",
+        library_search.fresh_label(),
+        {"theorem.txt": "The mean value theorem connects endpoint change and derivative."},
+        vector_enabled=vector_enabled,
+    )
+    library_search.models.score = lambda _query, _text: score
+    web_queries: list[str] = []
+
+    async def web_rejected(_self: Any, query: str, *args: Any, **kwargs: Any) -> WebResult:
+        del args, kwargs
+        web_queries.append(query)
+        return WebResult(status="rejected", reason="no_result")
+
+    monkeypatch.setattr(FallbackWebSearch, "search", web_rejected)
+    response = _client(LibrarySearchKbSearcher()).post(
+        ROUTE,
+        headers=_headers(),
+        json=_body(_ticket(), intent=None, query="mean value theorem"),
+    )
+    assert response.status_code == 200, response.text
+    return response.json(), web_queries
+
+
+@pytest.mark.parametrize(
+    "score,outcome,reason,web_called",
+    [(0.8, "results", "retrieved", False), (0.2, "weak", "low_match", True)],
+)
+def test_lost_vector_recall_with_reranking_still_measures_the_match(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+    score: float,
+    outcome: str,
+    reason: str,
+    web_called: bool,
+) -> None:
+    """A library whose vectors could not be computed is still reranked and judged by score."""
+    body, web_queries = _search_real_library(
+        monkeypatch,
+        library_search,
+        tmp_path,
+        score=score,
+        vector_enabled=True,
+        failure="embeddings",
+    )
+    assert (body["outcome"], body["reason_code"]) == (outcome, reason), body
+    assert body["sources"][0]["score"] == score
+    assert SEMANTIC_NOTE in body["notes"]
+    assert web_queries == (["mean value theorem"] if web_called else [])
+    assert any(row["kind"] == "rerank" for row in library_search.models.requests)
+
+
+def test_failed_reranking_is_unmeasured_and_skips_web(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+) -> None:
+    body, web_queries = _search_real_library(
+        monkeypatch,
+        library_search,
+        tmp_path,
+        score=0.2,
+        vector_enabled=False,
+        failure="rerank",
+    )
+    assert (body["outcome"], body["reason_code"]) == ("weak", "match_unmeasured"), body
+    assert [source["score"] for source in body["sources"]] == [None]
+    assert "Search diagnostic: dependency_unavailable." in body["notes"]
+    assert SEMANTIC_NOTE not in body["notes"]
+    assert web_queries == []
+
+
+def test_lost_vector_recall_and_failed_reranking_is_unmeasured_without_a_rerank_note(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+) -> None:
+    body, web_queries = _search_real_library(
+        monkeypatch,
+        library_search,
+        tmp_path,
+        score=0.8,
+        vector_enabled=True,
+        failure="embeddings,rerank",
+    )
+    assert (body["outcome"], body["reason_code"]) == ("weak", "match_unmeasured"), body
+    assert [source["score"] for source in body["sources"]] == [None]
+    assert "Search diagnostic: dependency_unavailable." in body["notes"]
+    assert not any("still reranked" in note for note in body["notes"]), body["notes"]
+    assert web_queries == []
+
+
+def test_an_undegraded_low_match_still_goes_to_web(
+    monkeypatch: pytest.MonkeyPatch,
+    library_search,
+    tmp_path: Path,
+) -> None:
+    body, web_queries = _search_real_library(
+        monkeypatch, library_search, tmp_path, score=0.2, vector_enabled=False
+    )
+    assert (body["outcome"], body["reason_code"]) == ("weak", "low_match"), body
+    assert body["sources"][0]["score"] == 0.2
+    assert not any("unavailable" in note for note in body["notes"]), body["notes"]
+    assert web_queries == ["mean value theorem"]
+
+
 def test_an_all_fallback_pool_with_unmeasured_match_skips_web(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

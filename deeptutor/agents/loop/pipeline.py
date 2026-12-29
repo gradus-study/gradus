@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
@@ -430,18 +429,6 @@ class AgenticLoopPipeline:
             prior = (context.runtime.previous_model_turn or {}).get("tools") or []
             order = {item["function"]["name"]: i for i, item in enumerate(prior)}
             tool_schemas.sort(key=lambda item: order.get(item["function"]["name"], len(order)))
-
-        from deeptutor.runtime.ts_engine.config import compatibility_reason
-
-        if os.getenv("DEEPTUTOR_CHAT_ENGINE") == "typescript-native" and not compatibility_reason(
-            self.llm_config
-        ):
-            from deeptutor.agents.loop.native_adapter import run_native_turn
-
-            self.last_result = await run_native_turn(
-                self, context, stream, enabled_tools if use_native_tools else [], tool_schemas or []
-            )
-            return self.last_result
 
         from deeptutor.agents.loop.agent_loop import AgentLoop
 

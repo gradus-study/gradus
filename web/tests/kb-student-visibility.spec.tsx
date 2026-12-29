@@ -22,6 +22,18 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: fixtures.t }) }));
 vi.mock("@/features/knowledge/api/client", () => ({
   getKbStudentVisibility: fixtures.getVisibility,
   setKbStudentVisibility: fixtures.setVisibility,
+  getKnowledgeBaseVectorStatus: vi.fn().mockResolvedValue({
+    vector_state: "ready",
+    reason_code: "none",
+    document_count: 0,
+    vector_documents_complete: 0,
+    vector_documents_backfilling: 0,
+    vector_documents_disabled: 0,
+    clipped_ratio: null,
+    last_updated_at: null,
+    operation_id: null,
+  }),
+  triggerKnowledgeBaseVectorRebuild: vi.fn(),
 }));
 vi.mock("@/lib/workspaces-api", () => ({
   listWorkspaces: fixtures.listWorkspaces,
