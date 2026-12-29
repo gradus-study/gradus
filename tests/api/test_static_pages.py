@@ -13,6 +13,7 @@ from jose import jwt
 import pytest
 
 from deeptutor.api import static_pages
+from deeptutor.api.main import _reject_retired_chat_engine_setting
 from deeptutor.api.routers import auth as auth_router
 from deeptutor.api.static_pages import STATIC_DIR_ENV, is_backend_path, mount_static_pages
 from deeptutor.multi_user.application_sessions import revoke_session
@@ -23,6 +24,12 @@ from tests.api.route_introspection import iter_effective_route_paths
 ORIGIN = "https://app.example"
 PAGE = "<!doctype html><title>page</title>"
 FASTAPI_PAGES = {"/", "/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"}
+
+
+def test_rejects_retired_chat_engine_environment_variable(monkeypatch):
+    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "typescript-native")
+    with pytest.raises(RuntimeError, match="DEEPTUTOR_CHAT_ENGINE is retired"):
+        _reject_retired_chat_engine_setting()
 
 
 def build_app() -> FastAPI:
@@ -298,31 +305,3 @@ def test_build_id_is_for_signed_in_pages(client, token, site):
     assert client.get("/build-id").status_code == 404
 
 
-@pytest.mark.parametrize("engine", ["", "typescript-native"])
-def test_the_real_application_with_the_switch_on(site, tmp_path, engine):
-    """In a fresh process: the switch is read once, while the application is assembled."""
-    code = (
-        "from fastapi.testclient import TestClient\n"
-        "from deeptutor.api.main import app\n"
-        "c = TestClient(app, base_url='https://app.example', follow_redirects=False)\n"
-        "for p in ('/', '/chat', '/openapi.json', '/api/none', '/api/sessions', '/health/live'):\n"
-        "    print('GOT', p, c.get(p).status_code)\n"
-    )
-    env = {
-        **os.environ,
-        STATIC_DIR_ENV: str(site),
-        "DEEPTUTOR_HOME": str(tmp_path / "home"),
-        "DEEPTUTOR_CHAT_ENGINE": engine,
-    }
-    done = subprocess.run(
-        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
-    )
-    got = [line.split()[1:] for line in done.stdout.splitlines() if line.startswith("GOT")]
-    assert got == [
-        ["/", "307"],
-        ["/chat", "302"],
-        ["/openapi.json", "404"],
-        ["/api/none", "404"],
-        ["/api/sessions", "401"],
-        ["/health/live", "200"],
-    ], done.stderr[-2000:]

@@ -53,7 +53,6 @@ class ScriptedModel:
 
 @pytest.fixture(autouse=True)
 def model_configuration(monkeypatch):
-    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "python")
     monkeypatch.setattr(
         "deeptutor.agents.loop.pipeline.get_llm_config",
         lambda: SimpleNamespace(binding="openai", model="gpt-test", api_key="synthetic"),

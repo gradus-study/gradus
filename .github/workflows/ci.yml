@@ -208,7 +208,6 @@ jobs:
         # tutor: tutor/, the shared contracts and the package versions it shares with the backend, minus
         #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
         #   inventory at startup, so both count as code here.
-        # chat_engine: packages/chat-engine/, minus documentation.
         # browser: what the running app is made of, minus documentation. Prompts count, as for tutor.
         # A change to a workflow, a shared action or a CI script runs everything.
         run: >
@@ -218,8 +217,7 @@ jobs:
           'web=^(web/|contracts/|scripts/checks/(entrypoints\.toml|web_test_determinism\.py)$|tests/checks/test_web_test_determinism\.py$)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'library_service=^(library_search_service/|requirements/library-search-service(-dev)?\.txt$|tests/library_search_service/|tests/checks/test_library_service_boundaries\.py$|scripts/checks/library_(service_boundary|sqlite_boundary)\.py$)@@(\.md$)'
-          'chat_engine=^packages/chat-engine/@@\.md$'
-          'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(_support/|(.*/)?conftest\.py$|casdoor_fake\.py$|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
+          'runtime_integration=^(deeptutor/|tests/(_support/|(.*/)?conftest\.py$|casdoor_fake\.py$|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
           'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   # backend covers scripts/; tutor covers the tutor service, which the backend filter leaves out.
@@ -613,64 +611,6 @@ jobs:
           overwrite: true
           retention-days: 3
 
-  chat-engine:
-    needs: changes
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.chat_engine == 'true'
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: packages/chat-engine
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-      - run: npm ci
-      - name: Tests and coverage
-        env:
-          COVERAGE_DIR: ${{ runner.temp }}
-          JUNIT_OUTPUT: ${{ runner.temp }}/chat-engine.xml
-        run: |
-          if [ "$DIFF_COVERAGE" = true ]; then
-            npm run test:coverage
-          else
-            npm run test:junit
-          fi
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: test-results-chat-engine-0-1-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/chat-engine.xml
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Save chat-engine coverage
-        if: success() && env.DIFF_COVERAGE == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: diff-coverage-chat-engine
-          path: ${{ runner.temp }}/chat-engine.lcov
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-      - name: Scan changed chat-engine comment-only lines
-        if: success() && env.DIFF_COVERAGE == 'true'
-        run: |
-          git diff --relative --name-only -z --diff-filter=ACMR HEAD^1 -- src > "$RUNNER_TEMP/changed-chat-engine"
-          node ../../scripts/checks/comment_only_lines.mjs "$RUNNER_TEMP/comment-only-lines-chat-engine.json" --files-from "$RUNNER_TEMP/changed-chat-engine"
-      - name: Save chat-engine comment-only lines
-        if: success() && env.DIFF_COVERAGE == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: diff-coverage-comment-only-lines-chat-engine
-          path: ${{ runner.temp }}/comment-only-lines-chat-engine.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-
   runtime-integration:
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
@@ -694,11 +634,6 @@ jobs:
       - uses: ./.github/actions/setup-py315t
         with:
           pip-cache: runtime-integration
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22.23.4"
-          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
-          cache-dependency-path: packages/chat-engine/package-lock.json
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
@@ -714,19 +649,6 @@ jobs:
           done
           pip install flask==3.1.3 requests==2.34.2
           pip install -e . --no-deps
-      - name: Build chat-engine
-        working-directory: packages/chat-engine
-        run: npm ci && npm run build
-      # No proxy settings here: behind a proxy the app leaves the TypeScript engine for the Python one.
-      - name: Engine tests
-        env:
-          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
-        run: |
-          echo "Pytest random seed: $PYTEST_RANDOM_SEED (engine workers: $PYTEST_WORKERS; Redis and bridge: 0)" >> "$GITHUB_STEP_SUMMARY"
-          python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS" \
-            -p randomly --randomly-seed="$PYTEST_RANDOM_SEED" --randomly-dont-reset-seed \
-            -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml" \
-            tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
       - name: Redis tests
         if: ${{ !cancelled() }}
         env:
@@ -752,8 +674,8 @@ jobs:
       - name: Skipped tests
         if: always()
         run: >-
-          python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-engine.xml"
-          "$RUNNER_TEMP/runtime-redis.xml" "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
+          python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-redis.xml"
+          "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -840,7 +762,7 @@ jobs:
           retention-days: 7
 
   diff-coverage:
-    needs: [changes, backend, tutor-tests, library-search-service, web, web-unit, chat-engine, runtime-integration]
+    needs: [changes, backend, tutor-tests, library-search-service, web, web-unit, runtime-integration]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
@@ -857,8 +779,6 @@ jobs:
       needs.web.result != 'cancelled' &&
       needs.web-unit.result != 'failure' &&
       needs.web-unit.result != 'cancelled' &&
-      needs.chat-engine.result != 'failure' &&
-      needs.chat-engine.result != 'cancelled' &&
       needs.runtime-integration.result != 'failure' &&
       needs.runtime-integration.result != 'cancelled'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
@@ -902,7 +822,6 @@ jobs:
       - library-search-service
       - web
       - web-unit
-      - chat-engine
       - runtime-integration
       - browser
       - diff-coverage

@@ -45,6 +45,14 @@ CONFIG_DRIFT_ERROR_TEMPLATE = (
     "registered in the runtime tool registry. Register the missing tools or "
     "remove the stale tool names from the capability manifests."
 )
+RETIRED_CHAT_ENGINE_VARIABLE = "DEEPTUTOR_CHAT_ENGINE"
+
+
+def _reject_retired_chat_engine_setting() -> None:
+    if RETIRED_CHAT_ENGINE_VARIABLE in os.environ:
+        raise RuntimeError(
+            f"{RETIRED_CHAT_ENGINE_VARIABLE} is retired; remove it from the environment."
+        )
 
 
 def validate_tool_consistency():
@@ -131,6 +139,7 @@ async def _application_lifespan(app: FastAPI):
     Application lifecycle management
     Gracefully handle startup and shutdown events, avoid CancelledError
     """
+    _reject_retired_chat_engine_setting()
     # Execute on startup
     logger.info("Application startup")
     app.state.ready = False
@@ -696,9 +705,7 @@ import os  # noqa: E402
 
 from deeptutor.api.router_loader import RouterLoader  # noqa: E402
 
-_router_loader = RouterLoader(
-    app, lazy=os.environ.get("DEEPTUTOR_CHAT_ENGINE") == "typescript-native"
-)
+_router_loader = RouterLoader(app, lazy=False)
 
 from deeptutor.api.module_routes import mount_module_routes  # noqa: E402
 

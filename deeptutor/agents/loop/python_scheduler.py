@@ -1,7 +1,6 @@
 # Modified by the Gradus project, 2026.
 """Reference scheduler for installs without Node; effects live in loop_host.
 
-Keep this small control flow aligned with packages/chat-engine/src/core/run-loop.ts.
 The existing behavior suite exercises both backends against the same adapters.
 """
 

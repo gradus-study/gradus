@@ -22,7 +22,6 @@
 | 讲解服务 `tutor/` | 84 文件 / 26,200 LOC | **1 文件 / 365 LOC**（`typesetter.py`） | 0 | 仅 `typesetter.py` 可直接评估清理，其余核心链路均有单测或契约入口 |
 | 前端 `web/` | 1,131 文件 / 230,204 LOC（含 `web/probe/`，不含 `public/` 与配置） | **52 文件 / 3,494 LOC**（28 实体死模块 3,447 LOC + 24 零生产引用垫片 47 LOC） | **59 文件 / 177 LOC**（非路由转发 shim，仍在使用） | 约 **57 文件 / 11,130 LOC**（跨子系统旧页面与组件，见表 5） |
 | 工具脚本 `scripts/`、`tutor/scripts/`、`web/scripts/` | 90 文件 / 18,074 LOC | — | — | **11 迁移脚本（3,829L）+ 30+ 离线探针/批处理** 未接入 CI 或构建 |
-| 引擎包 `packages/chat-engine/src/` | 23 文件 / 3,281 LOC | **0 文件** | 0 | 全部可由 `index.ts` 与 `transport/stdio.ts` 入口可达 |
 
 ---
 
@@ -114,7 +113,7 @@
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
 | `FN-01` | 共享服务 / 旧 agent 基类与深度研究 | `deeptutor/agents/base_agent.py`；`deeptutor/agents/research/data_structures.py`、`mode_strategy.py`、`utils/citation_manager.py`、`utils/token_tracker.py`（23 个方法） | 上游 | vulture 报未用，`git grep` 核对 | 已删除 23 个目标方法及失去调用方的队列反序列化、引用编号辅助；语言约束和错误追踪改从 `stream_llm` 验证 | 通用验收；深度研究能力（`research.json` 清单）照常可用 | P1 | 已完成 |
-| `FN-02` | 共享服务 / 对话循环与运行时 | `deeptutor/agents/loop/pipeline.py`；`deeptutor/runtime/orchestrator.py`、`stream_bus.py`、`worker_tasks.py`、`agentic/client.py`、`agentic/tool_arg_guard.py`、`ts_engine/client.py`；`deeptutor/tools/ask_user.py`（15 项） | 上游 | 同上 | 已清理 14 项，内存任务搬到 `tests/_support/worker_tasks.py`；`ts_engine/client.py` 的 `_terminate_children` 是假阳性，不删：它由 `atexit.register` 注册，进程退出时清理引擎子进程 | 通用验收；`test_allocate_bytes` 搬到测试目录里，由测试自己提供给子进程 | P1 | 已完成 |
+| `FN-02` | 共享服务 / 对话循环与运行时 | `deeptutor/agents/loop/pipeline.py`；`deeptutor/runtime/orchestrator.py`、`stream_bus.py`、`worker_tasks.py`、`agentic/client.py`、`agentic/tool_arg_guard.py`；`deeptutor/tools/ask_user.py`（14 项） | 上游 | 同上 | 已清理 14 项，内存任务搬到 `tests/_support/worker_tasks.py` | 通用验收；`test_allocate_bytes` 搬到测试目录里，由测试自己提供给子进程 | P1 | 已完成 |
 | `FN-03` | 共享服务 / 回合协调 | `deeptutor/runtime/coordination/protocol.py`、`memory.py`、`redis.py` 的 `renew_turn`、`renew_leader`；`journal.py` 的 `flush_terminal` 和整个模块 | 上游 | 同上 | 回合租约由 `turns/lifecycle.py` 启动 `LeaseHeartbeat` 续期，主节点租约由 `background_leader.py` 启动它续期；`TurnEventJournal` 没有产品调用，事件由回合流程发布和持久化，恢复由 `recovery.py` 负责 | 已移除异步续租接口和未使用的事件日志模块；保留同步续租辅助与其 Lua 脚本，并用协调入口和恢复逻辑覆盖产品行为；通用验收；本机带 `DEEPTUTOR_TEST_REDIS_URL` 跑 Redis 集成测试 | P1 | 已完成 |
 | `FN-04` | 共享服务 / 配置与设置 | `deeptutor/services/config/knowledge_base_config.py`、`loader.py`、`readiness.py`、`runtime_settings.py`、`settings_presets.py`、`settings_spec.py`；`deeptutor/config/settings.py`；`deeptutor/utils/config_manager.py`；`deeptutor/services/settings/interface_settings.py`；`deeptutor/api/routers/settings.py` 的 `UISettings`；`deeptutor/services/path_service.py`（28 项） | 上游 | 同上 | 17 个没有调用（含已标弃用的 `Settings.llm_retry`、旧路径辅助 `get_notebook_file` 等）；11 个只有测试调用，其中 `ConfigManager.reset_for_tests`、`replace_ui_settings` 是测试夹具在用；`PathService.reset_instance` 另被 `scripts/migrate/build_kbs.py` 调用 | 通用验收；测试夹具改用 `monkeypatch` 重置单例或走设置接口；`reset_instance` 等 `SCR-02` 删掉 `build_kbs.py` 后再删；`auth.private_login_hosts`（`AUTH_PRIVATE_LOGIN_HOSTS`）从未生效，一并删除；其余已删，只剩 `PathService.reset_instance` 等 `SCR-02` | P2 | 待清理 |
 | `FN-05` | 共享服务 / 模型调用与提示词 | `deeptutor/services/llm/client.py`、`config.py`、`image_description.py`、`provider_core/base.py`、`provider_core/openai_compat_provider.py`；`deeptutor/services/embedding/client.py`、`config.py`；`deeptutor/services/prompt/manager.py`（15 项） | 上游 | 同上 | 已按决定删除文档图片描述模型、`image_caption` 设置、校验和孤立测试；旧设置文件中的 `image_caption` 会在加载时归一化并丢弃；其余目标已清理，仅 `ToolCallRequest.to_openai_tool_call` 等待 RET-08；`to_openai_tool_call` 现已删除，原生网页搜索测试改用产品的 `assistant_message_with_tool_calls` 构造工具调用消息 | 通用验收；`ToolCallRequest.to_openai_tool_call` 只被第三方 CLI 代理的测试用，若 RET-08 先做，随它删 | P1 | 已完成 |
@@ -345,7 +344,6 @@
   - `deeptutor/runtime/agentic/tool_arg_guard.py`：`missing_required_args`†；测试：`tests/core/agentic/test_tool_arg_guard.py`
   - `deeptutor/runtime/orchestrator.py`：`get_capability_manifests`、`get_tool_schemas`†；测试：`tests/runtime/test_orchestrator.py`
   - `deeptutor/runtime/stream_bus.py`：`latest_seq`、`wait_for_input`†、`submit_input`†、`event_to_json`†、`get_bus`†；测试：`tests/core/test_stream_bus.py`、`tests/core/test_stream_bus_cross_loop_input.py`、`tests/runtime/test_orchestrator.py`
-  - `deeptutor/runtime/ts_engine/client.py`：`_terminate_children`
   - `deeptutor/runtime/worker_tasks.py`：`test_allocate_bytes`†；测试：`tests/runtime/test_isolated_worker.py`
   - `deeptutor/tools/ask_user.py`：`question_ids`†；测试：`tests/tools/test_ask_user.py`
 - **`FN-03`**（7 项：3 项没有任何调用，4 项只有测试调用）

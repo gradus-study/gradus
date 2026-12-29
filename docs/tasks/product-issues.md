@@ -169,7 +169,6 @@
 - 讲解拿到的课程快照里没有后面的知识点（原 `PI-67`）：学生记录那张任务单会用新版本取代 `deeptutor.mastery_snapshot.v3`，“后面的知识点从哪来”在那张单的接口 PR 里一起定。
 - 共用工作区根目录下经软链接读到别人的文件（原 `PI-59`）、迁移工作区后学习记录读成“未讲”（原 `PI-68`）：都属于选文件夹工作区，随[死代码清单](../DEAD_CODE_REMEDIATION.md)的 `RET-02` 定去留；定了保留再加回本清单。
 - 旧的课程话题草稿接口（原 `PI-53`）：`POST /api/mastery-paths/topics/draft` 只有前端的 `generateMasteryTopicDraft` 在调，而它只剩测试在用，按死代码处理，见下一段。
-- `typescript-native` 引擎把工具结果原样交回（原 `PI-54`）：测试环境和生产都没打开这个引擎，先定引擎留不留，留下再修。
 
 **死代码，还没列进[死代码清单](../DEAD_CODE_REMEDIATION.md)：** 按[死代码规范](../rules/dead-code.md)处理，补进那张清单前先问项目负责人。
 

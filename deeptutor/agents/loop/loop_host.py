@@ -450,18 +450,12 @@ async def run_loop_with_host(
     messages: list[dict[str, Any]],
     state: values.AgentLoopState,
     checkpoint_boundary: int,
-    scheduler: str,
     config: dict[str, int],
 ) -> values.LoopOutcome:
     host = AgentLoopHost(loop, messages, state, checkpoint_boundary)
-    if scheduler == "typescript":
-        from deeptutor.runtime.ts_engine import get_engine_client
+    from deeptutor.agents.loop.python_scheduler import run_loop
 
-        final_state = await get_engine_client().run(host, config)
-    else:
-        from deeptutor.agents.loop.python_scheduler import run_loop
-
-        final_state = await run_loop(host, config)
+    final_state = await run_loop(host, config)
     host.sync_state(final_state)
     if host.outcome is None:
         raise RuntimeError("Chat scheduler completed without an outcome")

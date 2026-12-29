@@ -432,21 +432,3 @@ class Engine:
         }
 
 
-@pytest.mark.asyncio
-async def test_typescript_native_engine_skips_the_python_citation_ledger(
-    servers: OutsideServers, monkeypatch
-) -> None:
-    """That engine writes the transcript, so its rows reach the page without a number."""
-    engine, model = Engine(), ScriptedModel()
-    monkeypatch.setenv("DEEPTUTOR_CHAT_ENGINE", "typescript-native")
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"):
-        monkeypatch.delenv(name, raising=False)
-        monkeypatch.delenv(name.lower(), raising=False)
-    monkeypatch.setattr("deeptutor.agents.loop.native_adapter.get_engine_client", lambda: engine)
-
-    rows = await ask(model, monkeypatch)
-
-    [seed] = engine.seeds
-    assert QUESTION in str(seed)
-    assert rows == [{"type": "web", "title": "Web one"}]
-    assert model.requests == [], "the Python loop must not run as well"

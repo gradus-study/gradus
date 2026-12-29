@@ -16,7 +16,7 @@
 - **一行一个 PR，一个 PR 只改一个上下文**（`scripts/checks/context_scope.py`）。接口改动按契约的规矩，提供方和使用方在同一个 PR 里改。做完一项，在同一个 PR 里把这一行的 `状态` 改为 `已完成`，并改掉 `docs/rules/academic.md`“还没做到”、`deeptutor/learning/AGENTS.md` 和关系表 `docs/domain/map/contexts.yml` 里对应的话。
 - **按表的顺序做，看“依赖”一栏；编号不代表顺序。** 依赖别的任务单的行，等那一行合入再开工。
 - **接口改动先单独开 PR，项目负责人看过再写实现。** 涉及的行写明了（`AA-11` 的回合请求、`AA-13` 的课程资料清单）。契约直接升版本、删旧版，不留兼容字段。
-- **写学生数据的工具都走确认卡或可撤回：** 规则里要点确认卡的四件事（建课、写第一份大纲、整份重做大纲、保存“关于我”）用 `capabilities/academic/confirm.py`，工具只出卡片，学生点了才由代码写一次。新的写工具登记到 `reading.py` 的 `READ_FIRST`，要弹卡的登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。`typescript-native` 引擎用不了的写工具，在工具说明里写明。
+- **写学生数据的工具都走确认卡或可撤回：** 规则里要点确认卡的四件事（建课、写第一份大纲、整份重做大纲、保存“关于我”）用 `capabilities/academic/confirm.py`，工具只出卡片，学生点了才由代码写一次。新的写工具登记到 `reading.py` 的 `READ_FIRST`，要弹卡的登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。
 - **新工具调用领域层已有的入口**（`learning/service.py` 的 `LearningService`、`learning/course_draft.py` 的 `CourseDraft`），不在 `capabilities/academic/` 里重写规则。领域层的规则和[学务规则](../rules/academic.md)对不上时，停下列出来问项目负责人，不自己选一边。
 - **改学务 agent 的提示词（`capabilities/academic/prompts/en/`）只写学生是谁、要做成什么、为什么，** 代码能检定的规则（能不能写、写几次、要不要确认）放在工具代码里，不写进提示词。每个改了提示词的 PR，用真实模型在测试环境把这一行的例句各跑一遍，结果写在 PR 里；付费调用在批准的预算内。
 - **每项都要弄坏确认：** 在临时分支上撤掉这一行的关键改动，确认对应的测试失败、报错看得出原因；撤掉后恢复。PR 里写明撤了什么、哪个测试失败。
