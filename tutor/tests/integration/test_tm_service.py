@@ -934,13 +934,25 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                     with self._stream_request(client, owner) as response:
                         first = json.loads(next(response.iter_lines()))
                         self.assertEqual(first["data"]["content"], "started")
-                        await asyncio.to_thread(server.first_seen.wait)
+                        self.assertTrue(
+                            await asyncio.to_thread(server.first_seen.wait, 30),
+                            f"Timed out waiting for server.first_seen; "
+                            f"loopback request count: {server.request_count}",
+                        )
                         self.assertEqual(server.request_count, 1)
                     self.assertTrue(instances[0].cancel_event.is_set())
                 finally:
                     server.release_first.set()
-                await asyncio.to_thread(judge_done.wait)
-                await asyncio.to_thread(instances[0].done.wait)
+                self.assertTrue(
+                    await asyncio.to_thread(judge_done.wait, 30),
+                    f"Timed out waiting for judge_done; "
+                    f"loopback request count: {server.request_count}",
+                )
+                self.assertTrue(
+                    await asyncio.to_thread(instances[0].done.wait, 30),
+                    f"Timed out waiting for instances[0].done; "
+                    f"loopback request count: {server.request_count}",
+                )
                 self.assertEqual(server.request_count, 1)
         finally:
             server.release_first.set()
