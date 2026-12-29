@@ -77,7 +77,8 @@ it('links a folder without automatically starting its first sync', async () => {
   )
 
   await waitFor(() => expect(fixture.list).toHaveBeenCalled())
-  fireEvent.click(screen.getAllByRole('button', { name: 'Link folder' })[0])
+  // The section shows a loading state, without this button, until the folder list arrives.
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Link folder' }))[0])
   const dialog = await screen.findByRole('dialog')
   fireEvent.change(within(dialog).getByLabelText('Folder path'), {
     target: { value: '/notes' },

@@ -29,7 +29,7 @@
         "passages": {
           "description": "Backend-parsed and chunked passages to store.",
           "items": {
-            "$ref": "#/$defs/PassageInput"
+            "$ref": "#/$defs/DocumentPassage"
           },
           "maxItems": 10000,
           "title": "Passages",
@@ -104,6 +104,196 @@
         "vector_backfill"
       ],
       "title": "AddDocumentResponse",
+      "type": "object"
+    },
+    "DocumentPassage": {
+      "additionalProperties": false,
+      "description": "A passage to store, with the text the keyword index is built from.",
+      "properties": {
+        "alignment_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment method.",
+          "title": "Alignment Method"
+        },
+        "alignment_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original page alignment confidence, not a match score.",
+          "title": "Alignment Score"
+        },
+        "block_ids": {
+          "description": "Ordered source layout block identifiers.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Block Ids",
+          "type": "array"
+        },
+        "chunk_id": {
+          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "file_name": {
+          "description": "Original display filename; never opened as a path by the service.",
+          "title": "File Name",
+          "type": "string"
+        },
+        "locator_kind": {
+          "description": "Whether the source is located by page or section.",
+          "enum": [
+            "page",
+            "section"
+          ],
+          "title": "Locator Kind",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Opaque searchable metadata; it contains no file path.",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "ordinal": {
+          "description": "Passage order within its document, used for adjacent-passage reads.",
+          "minimum": 0,
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printed page number, independent of physical page_index.",
+          "title": "Page"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Zero-based physical page index; null when the source has no page mapping.",
+          "title": "Page Index"
+        },
+        "page_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Original display page label, including Roman numerals.",
+          "title": "Page Label"
+        },
+        "page_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Provenance of the page mapping, preserved verbatim.",
+          "title": "Page Source"
+        },
+        "reference_text": {
+          "description": "Text used to resolve figure/table references.",
+          "title": "Reference Text",
+          "type": "string"
+        },
+        "search_view": {
+          "description": "Backend-built keyword text: titles added, non-searchable markup removed. The service tokenizes it for full-text search; `text` is what reads and results return.",
+          "title": "Search View",
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Section heading or path associated with the passage.",
+          "title": "Section"
+        },
+        "source_digest": {
+          "description": "Source document version fingerprint.",
+          "minLength": 1,
+          "title": "Source Digest",
+          "type": "string"
+        },
+        "text": {
+          "description": "Complete parsed passage text; parsing remains in the backend.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "page_index",
+        "source_digest",
+        "file_name",
+        "page",
+        "page_label",
+        "locator_kind",
+        "block_ids",
+        "page_source",
+        "alignment_score",
+        "alignment_method",
+        "reference_text",
+        "section",
+        "ordinal",
+        "metadata",
+        "search_view"
+      ],
+      "title": "DocumentPassage",
       "type": "object"
     },
     "FigureInput": {
@@ -270,190 +460,6 @@
         "extras"
       ],
       "title": "FigureInput",
-      "type": "object"
-    },
-    "PassageInput": {
-      "additionalProperties": false,
-      "description": "A parsed passage and its stable location, supplied by the backend.",
-      "properties": {
-        "alignment_method": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Original page alignment method.",
-          "title": "Alignment Method"
-        },
-        "alignment_score": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Original page alignment confidence, not a match score.",
-          "title": "Alignment Score"
-        },
-        "block_ids": {
-          "description": "Ordered source layout block identifiers.",
-          "items": {
-            "type": "string"
-          },
-          "title": "Block Ids",
-          "type": "array"
-        },
-        "chunk_id": {
-          "description": "Globally unique stable passage identifier, supplied by the backend and unchanged by library moves.",
-          "minLength": 1,
-          "title": "Chunk Id",
-          "type": "string"
-        },
-        "file_name": {
-          "description": "Original display filename; never opened as a path by the service.",
-          "title": "File Name",
-          "type": "string"
-        },
-        "locator_kind": {
-          "description": "Whether the source is located by page or section.",
-          "enum": [
-            "page",
-            "section"
-          ],
-          "title": "Locator Kind",
-          "type": "string"
-        },
-        "metadata": {
-          "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "integer"
-              },
-              {
-                "type": "number"
-              },
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "description": "Opaque searchable metadata; it contains no file path.",
-          "title": "Metadata",
-          "type": "object"
-        },
-        "ordinal": {
-          "description": "Passage order within its document, used for adjacent-passage reads.",
-          "minimum": 0,
-          "title": "Ordinal",
-          "type": "integer"
-        },
-        "page": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Printed page number, independent of physical page_index.",
-          "title": "Page"
-        },
-        "page_index": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Zero-based physical page index; null when the source has no page mapping.",
-          "title": "Page Index"
-        },
-        "page_label": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Original display page label, including Roman numerals.",
-          "title": "Page Label"
-        },
-        "page_source": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Provenance of the page mapping, preserved verbatim.",
-          "title": "Page Source"
-        },
-        "reference_text": {
-          "description": "Text used to resolve figure/table references.",
-          "title": "Reference Text",
-          "type": "string"
-        },
-        "section": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Section heading or path associated with the passage.",
-          "title": "Section"
-        },
-        "source_digest": {
-          "description": "Source document version fingerprint.",
-          "minLength": 1,
-          "title": "Source Digest",
-          "type": "string"
-        },
-        "text": {
-          "description": "Complete parsed passage text; parsing remains in the backend.",
-          "title": "Text",
-          "type": "string"
-        }
-      },
-      "required": [
-        "chunk_id",
-        "text",
-        "page_index",
-        "source_digest",
-        "file_name",
-        "page",
-        "page_label",
-        "locator_kind",
-        "block_ids",
-        "page_source",
-        "alignment_score",
-        "alignment_method",
-        "reference_text",
-        "section",
-        "ordinal",
-        "metadata"
-      ],
-      "title": "PassageInput",
       "type": "object"
     },
     "VisualExtras": {

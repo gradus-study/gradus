@@ -66,6 +66,10 @@ def submit(model):
     return chat_call(GOOD) if model == "chat" else responses_call(GOOD)
 
 
+def search_first(model="resp"):
+    return reply(model, (dp.SEARCH_TOOL_NAME, REQUEST))
+
+
 def plan_with(replies, attachments, model="resp", **context):
     async def search(_request):
         return {"sources": "[1] FOUND PASSAGE"}
@@ -127,41 +131,45 @@ def test_other_calls_in_the_turning_reply_keep_their_results(model):
 
 
 def test_a_plan_sent_together_with_a_turn_is_not_used():
-    replies = [reply("resp", turn_call(), (OUTLINE, plan("misread")), (SUBMIT, {})), submit("resp")]
+    replies = [search_first(), reply("resp", turn_call(), (OUTLINE, plan("misread")), (SUBMIT, {})),
+               submit("resp")]
     result, gateway = plan_with(replies, loaded())
-    assert result.plan.said() == GOOD["points"][0]["notes"][0]["note"] and len(gateway.calls) == 2
+    assert result.plan.said() == GOOD["points"][0]["notes"][0]["note"] and len(gateway.calls) == 3
 
 
 @pytest.mark.parametrize("arguments", ["{", "[]", {"picture": "picture 7", "top_is_at": "left"},
                                        {"picture": "picture 1", "top_is_at": "top"}, {"picture": "picture 1"},
                                        {"picture": ["picture 1"], "top_is_at": ["left"]}])
 def test_bad_arguments_are_answered_and_the_model_can_try_again(arguments):
-    replies = [reply("resp", (dp.PICTURE_TOOL_NAME, arguments)), reply("resp", turn_call()), submit("resp")]
+    replies = [search_first(), reply("resp", (dp.PICTURE_TOOL_NAME, arguments)),
+               reply("resp", turn_call()), submit("resp")]
     result, gateway = plan_with(replies, loaded())
     assert isinstance(result, dp.PlannerResult)
-    assert "Nothing was turned" in json.dumps(sent(gateway, 1))
+    assert "Nothing was turned" in json.dumps(sent(gateway, 2))
     # The refused call was made about the picture as it lay, so it goes with it.
-    assert len(sent(gateway, 2)) == 1 and images(sent(gateway, 2)) == ["data:image/jpeg;base64,a@90"]
+    assert images(sent(gateway, 3)) == ["data:image/jpeg;base64,a@90"]
+    assert dp.PICTURE_TOOL_NAME not in json.dumps(sent(gateway, 3))
 
 
 def test_a_picture_that_cannot_be_fetched_again_stays_and_planning_goes_on():
     port = Port()
     attachments = loaded(photo(), port=port)
     port.answers["a"] = {"reason_code": "dependency_unavailable"}
-    result, gateway = plan_with([reply("resp", turn_call()), submit("resp")], attachments)
+    result, gateway = plan_with([search_first(), reply("resp", turn_call()), submit("resp")], attachments)
     assert isinstance(result, dp.PlannerResult)
-    assert "shown as before" in json.dumps(sent(gateway, 1))
-    assert images(sent(gateway, 1)) == ["data:image/jpeg;base64,a@0"]
+    assert "shown as before" in json.dumps(sent(gateway, 2))
+    assert images(sent(gateway, 2)) == ["data:image/jpeg;base64,a@0"]
 
 
 def test_turning_is_bounded_and_the_plan_still_comes():
     count = dp.MAX_PICTURE_TURNS
-    result, gateway = plan_with([reply("resp", turn_call()) for _ in range(count + 1)] + [submit("resp")],
+    result, gateway = plan_with([search_first()] + [reply("resp", turn_call()) for _ in range(count + 1)]
+                                + [submit("resp")],
                                 loaded())
     assert isinstance(result, dp.PlannerResult)
-    assert dp.PICTURE_TOOL_NAME in tool_names(gateway, count - 1)
-    assert dp.PICTURE_TOOL_NAME not in tool_names(gateway, count)
-    assert OUTLINE in tool_names(gateway, count + 1)
+    assert dp.PICTURE_TOOL_NAME in tool_names(gateway, count)
+    assert dp.PICTURE_TOOL_NAME not in tool_names(gateway, count + 1)
+    assert OUTLINE in tool_names(gateway, count + 2)
 
 
 @pytest.mark.parametrize("error", ["JSONDecodeError: Expecting value", "tool_response_incomplete"])
@@ -175,9 +183,9 @@ def test_an_unparseable_response_is_asked_for_again(error, monkeypatch):
 def test_refused_pictures_are_left_out_for_both_models(error):
     attachments = loaded()
     result, gateway = plan_with([({}, error), submit("resp")], attachments)
-    assert isinstance(result, dp.PlannerResult) and len(gateway.calls) == 2
-    assert not images(sent(gateway, 1)) and isinstance(sent(gateway, 1)[0]["content"], str)
-    assert dp.PICTURE_TOOL_NAME not in tool_names(gateway, 1)
+    assert isinstance(result, dp.PlannerResult) and len(gateway.calls) == 3
+    assert not images(sent(gateway, 2)) and isinstance(sent(gateway, 2)[0]["content"], str)
+    assert dp.PICTURE_TOOL_NAME not in tool_names(gateway, 2)
     assert not images(build_writer(attachments).messages)
     assert "没能看" in attachments.student_notes(english=False)[0]
 
@@ -273,8 +281,8 @@ def test_the_planner_tries_without_pictures_when_calls_with_them_keep_failing(mo
     monkeypatch.setattr(dp, "TRANSIENT_RETRY_DELAY_SECONDS", 0)
     attachments = loaded()
     result, gateway = plan_with([({}, error)] * tries + [submit(model)], attachments, model)
-    assert isinstance(result, dp.PlannerResult) and len(gateway.calls) == tries + 1
-    assert not images(sent(gateway, tries))
+    assert isinstance(result, dp.PlannerResult) and len(gateway.calls) == tries + 2
+    assert not images(sent(gateway, tries + 1))
     if model == "chat":  # the Responses fake records the live list, so only its last state is seen
         assert images(sent(gateway, tries - 1))
     assert "没能看" in attachments.student_notes(english=False)[0]

@@ -102,5 +102,7 @@ async def test_stalled_upstream_times_out_and_disconnects() -> None:
                 pass
 
         assert exc_info.value.error_code == "tm_service_timeout"
-        await eventually(lambda: stub.snapshot()[0].client_disconnected)
+        # The client may give up before the stub thread has taken the request; the stub then
+        # takes it from the socket and finds the client gone.
+        await eventually(lambda: bool(stub.snapshot()) and stub.snapshot()[0].client_disconnected)
         assert stub.snapshot()[0].client_disconnected is True
