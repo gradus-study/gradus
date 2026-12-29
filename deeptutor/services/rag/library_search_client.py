@@ -105,8 +105,7 @@ class LibrarySearchClient:
                 trust_env=False,
             ) as client:
                 response = await client.post(
-                    f"{self.url}/internal/lib/"
-                    + ("libraries/delete" if operation == "delete_library" else operation),
+                    f"{self.url}/internal/lib/{operation}",
                     json=payload,
                     headers={"Authorization": f"Bearer {self.token}"},
                 )
@@ -143,9 +142,6 @@ class LibrarySearchClient:
 
     async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("remove_document", payload)
-
-    async def delete_library(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return await self._post("delete_library", payload)
 
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)

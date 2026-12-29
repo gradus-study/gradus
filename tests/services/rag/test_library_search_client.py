@@ -142,24 +142,6 @@ async def test_document_writes_validate_requests_and_responses(
 
 
 @pytest.mark.asyncio
-async def test_delete_library_client_calls_live_service(library_search) -> None:
-    client = from_env()
-    payload = example("add_document", "request.basic")
-    payload["library_id"] = "client-delete-library"
-    payload["document_key"] = "client-delete-document"
-    payload["passages"][0]["chunk_id"] = "client-delete-chunk"
-    await client.add_document(payload)
-    response = await client.delete_library(
-        {"schema_version": "lib.delete_library.v1", "library_id": "client-delete-library"}
-    )
-    assert response == {
-        "schema_version": "lib.delete_library.v1",
-        "removed": True,
-        "passage_count": 1,
-    }
-
-
-@pytest.mark.asyncio
 async def test_add_document_503_is_a_write_failure() -> None:
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
