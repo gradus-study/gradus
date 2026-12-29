@@ -17,10 +17,10 @@ import {
   type KnowledgeBase,
 } from "../lib/knowledge-helpers";
 
-test("knowledge upload extension matching supports compound Docling suffixes", () => {
-  const allowed = [".gz", ".tar.gz", ".xml", ".dclg.xml"];
+test("knowledge upload extension matching supports compound invented suffixes", () => {
+  const allowed = [".gz", ".tar.gz", ".xml", ".sample.xml"];
   assert.equal(getFileExtension("BOOK.TAR.GZ", allowed), ".tar.gz");
-  assert.equal(getFileExtension("document.DCLG.XML", allowed), ".dclg.xml");
+  assert.equal(getFileExtension("document.SAMPLE.XML", allowed), ".sample.xml");
   assert.equal(getFileExtension("plain.XML", allowed), ".xml");
 });
 

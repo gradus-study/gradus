@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "vector_unavailable",
+    "message": "The requested vector operation is unavailable."
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "$defs": {
+    "LibraryStatus": {
+      "additionalProperties": false,
+      "description": "Vector-index availability and document-level vector policy counts for one label.",
+      "properties": {
+        "clipped_ratio": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Fraction of vectors in the latest incremental batch clipped by trained quantization bounds.",
+          "title": "Clipped Ratio"
+        },
+        "document_count": {
+          "description": "Number of distinct indexed documents.",
+          "minimum": 0,
+          "title": "Document Count",
+          "type": "integer"
+        },
+        "fulltext_available": {
+          "description": "Whether the published full-text index can be queried.",
+          "title": "Fulltext Available",
+          "type": "boolean"
+        },
+        "fulltext_schema_version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stored full-text table schema version; null if absent.",
+          "title": "Fulltext Schema Version"
+        },
+        "fulltext_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Published full-text generation identifier; null if absent.",
+          "title": "Fulltext Version"
+        },
+        "last_updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "UTC RFC 3339 time of the last completed vector-index update; null if never updated.",
+          "title": "Last Updated At"
+        },
+        "library_id": {
+          "description": "Opaque library identifier.",
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+          "title": "Library Id",
+          "type": "string"
+        },
+        "operation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Active rebuild/backfill operation, if any.",
+          "title": "Operation Id"
+        },
+        "reason_code": {
+          "description": "Reason for a non-ready vector state, or none when ready.",
+          "enum": [
+            "none",
+            "vector_index_missing",
+            "vector_index_corrupt",
+            "vector_model_mismatch",
+            "vector_backfill_failed",
+            "service_loading"
+          ],
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "vector_documents_backfilling": {
+          "description": "Number of vector-enabled documents with one or more passages queued or being calculated.",
+          "minimum": 0,
+          "title": "Vector Documents Backfilling",
+          "type": "integer"
+        },
+        "vector_documents_complete": {
+          "description": "Number of vector-enabled documents whose current passages all have usable vectors.",
+          "minimum": 0,
+          "title": "Vector Documents Complete",
+          "type": "integer"
+        },
+        "vector_documents_disabled": {
+          "description": "Number of documents in this library label with vector_enabled=false.",
+          "minimum": 0,
+          "title": "Vector Documents Disabled",
+          "type": "integer"
+        },
+        "vector_state": {
+          "description": "Availability of the library label's single vector index for vector-enabled documents; disabled when there are no vector-enabled documents.",
+          "enum": [
+            "disabled",
+            "ready",
+            "missing",
+            "backfilling",
+            "corrupt",
+            "model_mismatch",
+            "error",
+            "loading"
+          ],
+          "title": "Vector State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library_id",
+        "vector_state",
+        "reason_code",
+        "last_updated_at",
+        "clipped_ratio",
+        "operation_id",
+        "fulltext_available",
+        "fulltext_version",
+        "fulltext_schema_version",
+        "document_count",
+        "vector_documents_disabled",
+        "vector_documents_complete",
+        "vector_documents_backfilling"
+      ],
+      "title": "LibraryStatus",
+      "type": "object"
+    },
+    "StatusRequest": {
+      "additionalProperties": false,
+      "description": "Read status for all libraries or a selected subset.",
+      "properties": {
+        "library_ids": {
+          "description": "Libraries to inspect; empty means every library.",
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+            "type": "string"
+          },
+          "maxItems": 500,
+          "title": "Library Ids",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.status.v1",
+          "description": "Identifies the exact status contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version"
+      ],
+      "title": "StatusRequest",
+      "type": "object"
+    },
+    "StatusResponse": {
+      "additionalProperties": false,
+      "description": "Service version and per-library vector status.",
+      "properties": {
+        "contract_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Exact lib.* version served for each operation, checked by the backend.",
+          "propertyNames": {
+            "enum": [
+              "search",
+              "rerank",
+              "add_document",
+              "remove_document",
+              "move_document",
+              "rebuild",
+              "status",
+              "read",
+              "error"
+            ]
+          },
+          "title": "Contract Versions",
+          "type": "object"
+        },
+        "libraries": {
+          "description": "Status records for requested or all known libraries.",
+          "items": {
+            "$ref": "#/$defs/LibraryStatus"
+          },
+          "title": "Libraries",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "lib.status.v1",
+          "default": "lib.status.v1",
+          "description": "Identifies the exact status contract version.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "service_state": {
+          "description": "Whether the service has completed index preload.",
+          "enum": [
+            "ready",
+            "loading"
+          ],
+          "title": "Service State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract_versions",
+        "service_state",
+        "libraries"
+      ],
+      "title": "StatusResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:lib.status.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lib.status.v1",
+  "x-roles": {
+    "request": "StatusRequest",
+    "response": "StatusResponse"
+  }
+}
