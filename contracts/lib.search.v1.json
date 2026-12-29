@@ -66,7 +66,7 @@
       "properties": {
         "minimum_candidates": {
           "default": 100,
-          "description": "Run only below this in-scope pool size; select at most the deficit before exclusions.",
+          "description": "Run only below this in-scope pool size; fill the deficit with rows that pass the request exclusions.",
           "maximum": 1000,
           "minimum": 1,
           "title": "Minimum Candidates",
