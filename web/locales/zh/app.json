@@ -47,8 +47,6 @@
   "Model names, context windows, capabilities, and connection tests.": "模型名称、上下文窗口、能力与连接测试。",
   "The model behind the calls Gradus makes on its own.": "Gradus 自己发起的调用使用的模型。",
   "Embedding models, dimensions, and connection tests.": "嵌入模型、维度与连接测试。",
-  "Text-to-speech for reading replies aloud.": "朗读助手回复的 TTS 供应商。",
-  "Speech-to-text for the composer microphone.": "转写麦克风录音的 STT 供应商。",
   "Upload caps and extraction budgets for chat attachments.": "聊天附件的大小上限与文本提取预算。",
   "Claude Code": "Claude Code",
   "Model, reasoning effort, and run params for the local Claude Code.": "Gradus 调用本机 Claude Code 时的模型、推理强度与运行参数。",

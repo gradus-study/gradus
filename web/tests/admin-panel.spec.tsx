@@ -279,14 +279,13 @@ describe("admin panel page routing", () => {
     );
   });
 
-  it("folds the tts alias onto the voice page key", async () => {
-    const { container } = renderWithProviders(<AdminPanelContent section="tts" />);
-    await screen.findByRole("heading", { name: "Models" });
-    expect(container.querySelector("[data-admin-page]")).toHaveAttribute(
-      "data-admin-page",
-      "voice",
-    );
-  });
+  it.each(["tts", "stt", "models", "overview", "chat", "agents"])(
+    "treats the old alias %s as an unknown page",
+    async (section) => {
+      renderWithProviders(<AdminPanelContent section={section} />);
+      await screen.findByText("This settings page is unavailable.");
+    },
+  );
 
   it("shows the unavailable state for an unknown key", async () => {
     renderWithProviders(<AdminPanelContent section="not-a-page" />);

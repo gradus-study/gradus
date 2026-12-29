@@ -223,7 +223,7 @@ def search_connection(
     doc_weights: Mapping[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """:func:`search_database` on an open index, which the caller closes."""
-    tokens = tokenize(query)
+    tokens = list(dict.fromkeys(tokenize(query)))
     if not tokens or top_k <= 0:
         return []
     base_excluded = set(excluded_chunk_ids) if excluded_chunk_ids else set()

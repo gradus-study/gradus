@@ -4464,8 +4464,6 @@
   "Model names, context windows, capabilities, and connection tests.": "モデル名、コンテキストウィンドウ、機能、接続テスト。",
   "The model behind the calls Gradus makes on its own.": "Gradus が自動的に行う呼び出しに使用するモデル。",
   "Embedding models, dimensions, and connection tests.": "埋め込みモデル、次元数、接続テスト。",
-  "Text-to-speech for reading replies aloud.": "返信を読み上げるための音声合成。",
-  "Speech-to-text for the composer microphone.": "メッセージ入力欄のマイクで使う音声認識。",
   "Upload caps and extraction budgets for chat attachments.": "チャット添付ファイルのアップロード上限とテキスト抽出量の上限。",
   "Claude Code": "Claude Code",
   "Model, reasoning effort, and run params for the local Claude Code.": "ローカルの Claude Code のモデル、推論の強度、実行パラメーター。",
