@@ -209,8 +209,12 @@ async def test_cleanup_keeps_the_original_and_the_next_use_reads_it_again(start,
     before, found = recent.products(), passages(recent)
 
     # Files are kept for 30 days after the last use of the conversation.
+    from deeptutor.services.session import conversation_last_active_at
+
     clock.forward(29 * DAY)
-    assert await cleanup_inactive_attachment_products() == 1
+    assert (
+        await cleanup_inactive_attachment_products(activity_lookup=conversation_last_active_at) == 1
+    )
     record = inactive.record()
     assert (record["state"], record["needs_reparse"], record["page_count"]) == (
         "pending",

@@ -69,6 +69,10 @@ class SessionDeletionLifecycle:
             operations=("delete", "sidebar", "purge"),
         )
         evidence = None
+        from deeptutor.services.rag.attachments import register_conversation_activity_lookup
+        from deeptutor.services.session import conversation_last_active_at
+
+        register_conversation_activity_lookup(conversation_last_active_at)
 
         def evidence_consumer():
             # Resolved lazily: the evidence package belongs to the optional knowledge module.
@@ -166,6 +170,7 @@ class SessionDeletionLifecycle:
     def _no_references(after: str, limit: int) -> tuple[str, ...]:
         # A conversation's loaded tools are one small file named after it; nothing to reconcile.
         return ()
+
 
 def compose_session_deletions(store: Any) -> SessionDeletionLifecycle:
     """Attach consumers once; backend construction alone does not open academic stores."""

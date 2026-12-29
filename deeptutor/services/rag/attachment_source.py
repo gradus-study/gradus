@@ -143,9 +143,32 @@ def attachment_page_texts(
     session_id: str, attachment_id: str, parse: AttachmentParse
 ) -> list[str | None]:
     """Text of every page in order; None for a page whose product file is missing."""
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    library_store = current_attachment_library_store()
+    library_texts: dict[int, str] | None = None
+    if library_store.has_document(attachment_id):
+        try:
+            account_id = current_principal().user_id
+        except LookupError:
+            return [None] * parse.page_count
+        library_texts = library_store.get_extracted_text(
+            attachment_id,
+            account_id,
+            for_tutor=True,
+            session_id=session_id,
+            workspace_id=current_workspace_id(),
+        )
+        if library_texts is None:
+            return [None] * parse.page_count
     store = get_attachment_store()
     texts: list[str | None] = []
     for index in range(parse.page_count):
+        if library_texts is not None and index in library_texts:
+            texts.append(library_texts[index])
+            continue
         path = store.resolve_path(
             session_id=session_id,
             attachment_id=attachment_id,

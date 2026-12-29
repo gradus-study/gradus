@@ -225,6 +225,21 @@ async def save_attachment(
     from deeptutor.services.session.attachments import resolve_attachment_original
 
     await _require_open(session_id)
+    from deeptutor.services.session import get_session_store
+
+    async def _verify_owner(sid: str) -> bool:
+        return await get_session_store().get_session(sid) is not None
+
+    async def _fallback_filename(sid: str, aid: str) -> str | None:
+        for message in await get_session_store().get_messages(sid):
+            for attachment in message.get("attachments") or ():
+                if (
+                    isinstance(attachment, dict)
+                    and str(attachment.get("id") or attachment.get("attachment_id") or "") == aid
+                ):
+                    return str(attachment.get("filename") or "file")
+        return None
+
     submission = _upload_submission(background_tasks or BackgroundTasks())
     try:
         saved = await save_for_student(
@@ -233,6 +248,8 @@ async def save_attachment(
             body.target_kb if body else None,
             ports=replace(library_copy_ports(), submission=lambda: submission),
             resolve_original=resolve_attachment_original,
+            verify_owner=_verify_owner,
+            fallback_filename=_fallback_filename,
         )
     except (Busy, Denied) as exc:
         if isinstance(exc, Denied) and not is_undecided(exc):
@@ -267,6 +284,27 @@ async def _stored_file(session_id: str, attachment_id: str, filename: str) -> Pa
         # guards against an unexpected configuration.
         raise HTTPException(status_code=501, detail="Attachment backend not servable")
 
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        owner_id = ""
+    if owner_id:
+        library_store = current_attachment_library_store()
+        if await asyncio.to_thread(library_store.has_document, attachment_id):
+            lib_path = await asyncio.to_thread(
+                library_store.resolve_attachment_file,
+                owner_id,
+                session_id,
+                attachment_id,
+                workspace_id=current_workspace_id(),
+            )
+            if lib_path is None:
+                raise HTTPException(status_code=404, detail="Attachment not found")
+            return lib_path
     await _require_open(session_id)
     target = store.resolve_path(
         session_id=session_id,

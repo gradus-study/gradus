@@ -65,7 +65,46 @@ def _announced_bytes(request: Request) -> int | None:
 
 
 async def _find(upload_id: str) -> tuple[UnsentUpload, Path]:
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import (
+        current_attachment_library_store,
+        unsent_library_id,
+    )
+
     found = await asyncio.to_thread(lambda: UnsentUploads.of_account().get(upload_id))
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        if found is None:
+            raise HTTPException(404, "Upload not found") from None
+        return found
+    library_store = current_attachment_library_store()
+    if await asyncio.to_thread(library_store.has_document, upload_id):
+        expected_lib = unsent_library_id(owner_id)
+        doc = await asyncio.to_thread(
+            library_store.get_document, upload_id, owner_id, expected_library_id=expected_lib
+        )
+        lib_path = await asyncio.to_thread(
+            library_store.resolve_document_file,
+            upload_id,
+            owner_id,
+            expected_library_id=expected_lib,
+        )
+        if doc is None or lib_path is None:
+            raise HTTPException(404, "Upload not found")
+        if found is not None:
+            return found[0], lib_path
+        return (
+            UnsentUpload(
+                upload_id=doc.document_key,
+                filename=doc.filename,
+                mime_type=doc.mime_type,
+                size_bytes=doc.size_bytes,
+                sha256=doc.sha256,
+                expires_at=doc.expires_at or 0.0,
+            ),
+            lib_path,
+        )
     if found is None:
         raise HTTPException(404, "Upload not found")
     return found
@@ -102,6 +141,34 @@ async def upload_file(request: Request, filename: str) -> UploadedFile:
         raise _refusal(refused) from None
     except ClientDisconnect:
         raise _refusal(UploadRefused("upload_invalid")) from None  # Nobody is left to read it.
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import (
+        UnsentQuotaExceeded,
+        current_attachment_library_store,
+    )
+
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        return _answer(upload)
+    found = await asyncio.to_thread(uploads.get, upload.upload_id)
+    if found is not None:
+        _, stored_path = found
+        try:
+            await asyncio.to_thread(
+                current_attachment_library_store().put_unsent,
+                owner_id=owner_id,
+                document_key=upload.upload_id,
+                filename=upload.filename,
+                mime_type=upload.mime_type,
+                source_path=stored_path,
+            )
+        except UnsentQuotaExceeded:
+            await asyncio.to_thread(uploads.remove, upload.upload_id)
+            raise _refusal(UploadRefused("upload_quota_exceeded")) from None
+        except BaseException:
+            await asyncio.to_thread(uploads.remove, upload.upload_id)
+            raise
     return _answer(upload)
 
 
@@ -131,4 +198,12 @@ async def get_upload_content(upload_id: str) -> FileResponse:
 @router.delete("/{upload_id}", status_code=204)
 async def delete_upload(upload_id: str) -> Response:
     await asyncio.to_thread(lambda: UnsentUploads.of_account().remove(upload_id))
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        return Response(status_code=204)
+    await asyncio.to_thread(current_attachment_library_store().delete_unsent, owner_id, upload_id)
     return Response(status_code=204)

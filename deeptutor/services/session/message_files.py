@@ -92,6 +92,7 @@ class MessageFiles:
         self._uploads: UnsentUploads | None = None
         self._new: list[tuple[UnsentUpload, dict[str, Any]]] = []
         self._taken: list[tuple[UnsentUpload, Path]] = []
+        self._library_moved: list[tuple[str, str, str, float | None]] = []
 
     @property
     def new_ids(self) -> list[str]:
@@ -152,6 +153,9 @@ class MessageFiles:
                 if found := uploads.get(file_id):
                     record = _file_record(file_id, found[0].filename, found[0].mime_type)
                     files._new.append((found[0], record))
+                elif (lib_found := _library_unsent(file_id)) is not None:
+                    record = _file_record(file_id, lib_found.filename, lib_found.mime_type)
+                    files._new.append((lib_found, record))
                 else:
                     record = _left_by_a_failed_turn(session_id, file_id)
             if record is None:
@@ -203,16 +207,122 @@ class MessageFiles:
             logger.exception("the files of a message could not be moved")
             raise RuntimeError(t("api.upload_storage_full")) from exc
         if gone:
+            import os
+            import shutil
+
+            still_gone: list[str] = []
+            placed_by_id = {upload.upload_id: target for upload, target in placed}
+            for uid in gone:
+                lib_path = _library_unsent_path(uid)
+                target = placed_by_id.get(uid)
+                if lib_path is None or target is None:
+                    still_gone.append(uid)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(lib_path, target)
+                except OSError:
+                    shutil.copyfile(lib_path, target)
+            gone = still_gone
+        if gone:
             raise AttachmentUnavailable(
                 {"type": "upload", "upload_id": upload_id} for upload_id in gone
             )
+        from deeptutor.access.account import current_principal
+        from deeptutor.services.rag.attachment_libraries import (
+            current_attachment_library_store,
+            unsent_library_id,
+        )
+        from deeptutor.services.workspace.context import current_workspace_id
+
+        try:
+            owner_id = current_principal().user_id
+        except LookupError:
+            owner_id = ""
+        moved_records: list[tuple[str, str, str, float | None]] = []
+        if owner_id:
+            workspace_id = current_workspace_id()
+            library_store = current_attachment_library_store()
+            unsent_lib = unsent_library_id(owner_id)
+            try:
+                for upload, _path in placed:
+                    if not library_store.has_document(upload.upload_id):
+                        continue
+                    existing = library_store.get_document(
+                        upload.upload_id, owner_id, expected_library_id=unsent_lib
+                    )
+                    if existing is None:
+                        raise AttachmentUnavailable(
+                            [{"type": "upload", "upload_id": upload.upload_id}]
+                        )
+                    moved = library_store.send_unsent_to_conversation(
+                        owner_id=owner_id,
+                        document_key=upload.upload_id,
+                        session_id=session_id,
+                        workspace_id=workspace_id,
+                    )
+                    moved_records.append(
+                        (owner_id, upload.upload_id, moved.library_id, existing.expires_at)
+                    )
+            except BaseException:
+                failed_keys: set[str] = set()
+                for m_owner, m_key, m_conv, m_expires in reversed(moved_records):
+                    try:
+                        library_store.restore_to_unsent(
+                            owner_id=m_owner,
+                            document_key=m_key,
+                            source_library_id=m_conv,
+                            expires_at=m_expires,
+                        )
+                    except Exception:
+                        logger.exception("could not roll back moved library upload %s", m_key)
+                        library_store.schedule_pending_restore(
+                            owner_id=m_owner,
+                            document_key=m_key,
+                            source_library_id=m_conv,
+                            expires_at=m_expires,
+                        )
+                        failed_keys.add(m_key)
+                self._uploads.give_back(
+                    (upload, path) for upload, path in placed if upload.upload_id not in failed_keys
+                )
+                raise
+        self._library_moved = moved_records
         self._taken = placed
 
     def _give_back(self, saved: Container[str]) -> None:
         assert self._uploads is not None
         taken, self._taken = self._taken, []
+        library_moved, self._library_moved = self._library_moved, []
+        failed_library_keys: set[str] = set()
+        if library_moved:
+            from deeptutor.services.rag.attachment_libraries import (
+                current_attachment_library_store,
+            )
+
+            library_store = current_attachment_library_store()
+            for owner_id, doc_key, conv_lib, expires_at in reversed(library_moved):
+                if doc_key not in saved:
+                    try:
+                        library_store.restore_to_unsent(
+                            owner_id=owner_id,
+                            document_key=doc_key,
+                            source_library_id=conv_lib,
+                            expires_at=expires_at,
+                        )
+                    except Exception:
+                        logger.exception("could not return moved library upload %s", doc_key)
+                        library_store.schedule_pending_restore(
+                            owner_id=owner_id,
+                            document_key=doc_key,
+                            source_library_id=conv_lib,
+                            expires_at=expires_at,
+                        )
+                        failed_library_keys.add(doc_key)
         self._uploads.give_back(
-            (upload, path) for upload, path in taken if upload.upload_id not in saved
+            (upload, path)
+            for upload, path in taken
+            if upload.upload_id not in saved and upload.upload_id not in failed_library_keys
         )
 
 
@@ -237,6 +347,50 @@ def _quote_record(text: str) -> dict[str, Any]:
         "mime_type": "text/markdown",
         "extracted_text": text,
     }
+
+
+def _library_unsent_path(upload_id: str) -> Path | None:
+    """Return the original file path of an unsent upload stored only in the library."""
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import (
+        current_attachment_library_store,
+        unsent_library_id,
+    )
+
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        return None
+    return current_attachment_library_store().resolve_document_file(
+        upload_id, owner_id, expected_library_id=unsent_library_id(owner_id)
+    )
+
+
+def _library_unsent(upload_id: str) -> UnsentUpload | None:
+    """Return an unsent upload record stored only in the attachment library."""
+    from deeptutor.access.account import current_principal
+    from deeptutor.services.rag.attachment_libraries import (
+        current_attachment_library_store,
+        unsent_library_id,
+    )
+
+    try:
+        owner_id = current_principal().user_id
+    except LookupError:
+        return None
+    doc = current_attachment_library_store().get_document(
+        upload_id, owner_id, expected_library_id=unsent_library_id(owner_id)
+    )
+    if doc is None or not doc.storage_path.is_file():
+        return None
+    return UnsentUpload(
+        upload_id=doc.document_key,
+        filename=doc.filename,
+        mime_type=doc.mime_type,
+        size_bytes=doc.size_bytes,
+        sha256=doc.sha256,
+        expires_at=doc.expires_at or 0.0,
+    )
 
 
 def _left_by_a_failed_turn(session_id: str, upload_id: str) -> dict[str, Any] | None:

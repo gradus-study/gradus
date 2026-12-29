@@ -88,6 +88,26 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
         store = get_attachment_store()
         if not isinstance(store, LocalDiskAttachmentStore):
             raise HTTPException(status_code=501, detail="Attachment backend not servable")
+        from deeptutor.access.account import current_principal
+        from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+        from deeptutor.services.workspace.context import current_workspace_id
+
+        try:
+            owner_id = current_principal().user_id
+        except LookupError:
+            owner_id = ""
+        if owner_id:
+            library_store = current_attachment_library_store()
+            if library_store.has_document(match.group(2)):
+                lib_path = library_store.resolve_attachment_file(
+                    owner_id,
+                    match.group(1),
+                    match.group(2),
+                    workspace_id=current_workspace_id(),
+                )
+                if lib_path is None:
+                    raise HTTPException(status_code=404, detail="Preview source not found")
+                return lib_path, match.group(3)
         if not attachments_open(match.group(1)):
             raise HTTPException(status_code=404, detail="Preview source not found")
         target = store.resolve_path(
@@ -98,13 +118,35 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
         return target, match.group(3)
 
     if match := re.fullmatch(r"/files/uploads/([^/]+)/content", path):
+        from deeptutor.access.account import current_principal
+        from deeptutor.services.rag.attachment_libraries import (
+            current_attachment_library_store,
+            unsent_library_id,
+        )
         from deeptutor.services.session.unsent_uploads import UnsentUploads
 
         found = UnsentUploads.of_account().get(match.group(1))
+        try:
+            owner_id = current_principal().user_id
+        except LookupError:
+            if found is None:
+                raise HTTPException(status_code=404, detail="Preview source not found") from None
+            return found[1], found[0].filename
+        library_store = current_attachment_library_store()
+        if library_store.has_document(match.group(1)):
+            expected_lib = unsent_library_id(owner_id)
+            doc = library_store.get_document(
+                match.group(1), owner_id, expected_library_id=expected_lib
+            )
+            lib_path = library_store.resolve_document_file(
+                match.group(1), owner_id, expected_library_id=expected_lib
+            )
+            if doc is None or lib_path is None:
+                raise HTTPException(status_code=404, detail="Preview source not found")
+            return lib_path, doc.filename
         if found is None:
             raise HTTPException(status_code=404, detail="Preview source not found")
-        upload, target = found
-        return target, upload.filename
+        return found[1], found[0].filename
 
     if path.startswith("/files/outputs/"):
         from deeptutor.api.routers.outputs import (

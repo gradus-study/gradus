@@ -47,6 +47,10 @@ FULLTEXT_SQLITE_GUIDANCE = (
     "请改用 library_search_service 的 HTTP 接口（lib.read.v1 / lib.search.v2 / lib.status.v1），"
     "不要直接打开 fulltext_index SQLite。"
 )
+EVIDENCE_SESSION_GUIDANCE = (
+    "证据代码不得直接导入 get_session_store 或 deeptutor.services.session；"
+    "请改用资料库接口（attachment_libraries）或由调用方注入。"
+)
 
 
 def imported_packages(source: str) -> list[tuple[int, str]]:
@@ -218,12 +222,134 @@ def fulltext_sqlite_violations(root: Path) -> list[str]:
     return failures
 
 
+def _is_session_module(name: str) -> bool:
+    return name == "deeptutor.services.session" or name.startswith("deeptutor.services.session.")
+
+
+def _resolve_relative_module(relative_path: str, level: int, module: str | None) -> str:
+    parts = relative_path.split("/")
+    package_parts = parts[:-1]
+    if level > len(package_parts):
+        return module or ""
+    base = package_parts[: len(package_parts) - level + 1]
+    if module:
+        return ".".join([*base, *module.split(".")])
+    return ".".join(base)
+
+
+# Exact (rel_path, target_module) legacy exemptions for tracked adapter files.
+EVIDENCE_SESSION_LEGACY_ALLOWLIST = frozenset(
+    {
+        (
+            "deeptutor/adapters/tm_service/source_attachment.py",
+            "deeptutor.services.session.attachments",
+        ),
+        ("deeptutor/adapters/tm_service/source_attachment.py", "deeptutor.services.session.ports"),
+        (
+            "deeptutor/adapters/tm_service/retrieval_search_v5_runtime.py",
+            "deeptutor.services.session.ports",
+        ),
+        ("deeptutor/adapters/tm_service/retrieval_service.py", "deeptutor.services.session.ports"),
+    }
+)
+
+
+def _evidence_paths_from_contexts_yml(root: Path) -> list[Path]:
+    import yaml
+
+    yml_path = root / "contexts.yml"
+    if not yml_path.is_file():
+        raise RuntimeError(f"Missing contexts manifest: {yml_path}")
+    data = yaml.safe_load(yml_path.read_text(encoding="utf-8")) or {}
+    contexts = data.get("contexts") or {}
+    evidence = contexts.get("证据") or contexts.get("evidence") or {}
+    patterns = evidence.get("paths") or []
+    if not isinstance(patterns, list) or not patterns:
+        raise RuntimeError(f"No evidence paths found in {yml_path}")
+    paths: list[Path] = []
+    for pattern in patterns:
+        if not isinstance(pattern, str) or not pattern.endswith((".py", "/**")):
+            continue
+        glob_pattern = f"{pattern}/*.py" if pattern.endswith("/**") else pattern
+        for candidate in sorted(root.glob(glob_pattern)):
+            if candidate.is_file() and candidate.suffix == ".py":
+                paths.append(candidate)
+    return paths
+
+
+def evidence_session_violations(root: Path) -> list[str]:
+    """Fail if evidence modules (from contexts.yml) import get_session_store or services.session."""
+    failures: list[str] = []
+    seen: set[Path] = set()
+    paths: list[Path] = []
+    for candidate in _evidence_paths_from_contexts_yml(root):
+        if candidate not in seen:
+            seen.add(candidate)
+            paths.append(candidate)
+    for path in paths:
+        relative = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if (
+                        _is_session_module(alias.name)
+                        and (relative, alias.name) not in EVIDENCE_SESSION_LEGACY_ALLOWLIST
+                    ):
+                        failures.append(
+                            f"失败：{relative}:{node.lineno} 导入了 {alias.name}。"
+                            f"{EVIDENCE_SESSION_GUIDANCE}"
+                        )
+            elif isinstance(node, ast.ImportFrom):
+                module = (
+                    _resolve_relative_module(relative, node.level, node.module)
+                    if node.level
+                    else (node.module or "")
+                )
+                imported_session_alias = any(
+                    _is_session_module(f"{module}.{alias.name}" if module else alias.name)
+                    for alias in node.names
+                )
+                if (_is_session_module(module) or imported_session_alias) and (
+                    relative,
+                    module,
+                ) not in EVIDENCE_SESSION_LEGACY_ALLOWLIST:
+                    failures.append(
+                        f"失败：{relative}:{node.lineno} 从 {module or '<relative>'} 导入。"
+                        f"{EVIDENCE_SESSION_GUIDANCE}"
+                    )
+                elif any(alias.name == "get_session_store" for alias in node.names):
+                    failures.append(
+                        f"失败：{relative}:{node.lineno} 导入了 get_session_store。"
+                        f"{EVIDENCE_SESSION_GUIDANCE}"
+                    )
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name | ast.Attribute)
+                and getattr(node.func, "id", getattr(node.func, "attr", ""))
+                in {"import_module", "__import__"}
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and _is_session_module(str(node.args[0].value))
+                and (relative, str(node.args[0].value)) not in EVIDENCE_SESSION_LEGACY_ALLOWLIST
+            ):
+                failures.append(
+                    f"失败：{relative}:{node.lineno} 动态导入了 {node.args[0].value}。"
+                    f"{EVIDENCE_SESSION_GUIDANCE}"
+                )
+    return failures
+
+
 def main() -> int:
     """Check the checkout for forbidden imports and direct fulltext SQLite access."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=ROOT)
     repo = parser.parse_args().repo
-    failures = [*violations(repo), *fulltext_sqlite_violations(repo)]
+    failures = [
+        *violations(repo),
+        *fulltext_sqlite_violations(repo),
+        *evidence_session_violations(repo),
+    ]
     print("\n".join(failures) or "资料库检索服务导入边界通过。")
     return bool(failures)
 

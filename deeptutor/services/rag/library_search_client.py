@@ -15,6 +15,17 @@ from jsonschema import Draft202012Validator
 class LibrarySearchServiceError(RuntimeError):
     """The library search service could not return a valid contract response."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
 
 class LibrarySearchContractMismatchError(LibrarySearchServiceError):
     """The library search service reported incompatible or invalid contract metadata."""
@@ -39,6 +50,7 @@ _SCHEMAS = {
         "rerank",
         "add_document",
         "remove_document",
+        "move_document",
         "read",
         "status",
         "rebuild",
@@ -119,7 +131,11 @@ class LibrarySearchClient:
                 suffix = f"_{detail}" if isinstance(detail, str) and detail else ""
                 if isinstance(message, str) and message:
                     suffix += f": {message}"
-                raise LibrarySearchServiceError(f"{operation}_http_{response.status_code}{suffix}")
+                raise LibrarySearchServiceError(
+                    f"{operation}_http_{response.status_code}{suffix}",
+                    code=detail if isinstance(detail, str) and detail else None,
+                    status_code=response.status_code,
+                )
             body = response.json()
         except LibrarySearchServiceError:
             raise
@@ -140,6 +156,9 @@ class LibrarySearchClient:
 
     async def remove_document(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("remove_document", payload)
+
+    async def move_document(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post("move_document", payload)
 
     async def read(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._post("read", payload)

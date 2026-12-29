@@ -190,6 +190,8 @@ async def save_for_student(
     *,
     ports: LibraryPorts,
     resolve_original: Callable[[str, str, str], Path | None],
+    verify_owner: Callable[[str], Awaitable[bool]] | None = None,
+    fallback_filename: Callable[[str, str], Awaitable[str | None]] | None = None,
 ) -> SavedMaterial:
     """Save a file of the conversation because the student asked for it.
 
@@ -212,14 +214,44 @@ async def save_for_student(
             reference,
             submission=submission,
             resolve_original=resolve_original,
+            verify_owner=verify_owner,
+            fallback_filename=fallback_filename,
         )
         return SavedMaterial(library_id, material_id)
 
     if target := (target_kb or "").strip():
         return await save(target)
+    from deeptutor.services.rag.attachment_libraries import (
+        conversation_library_id,
+        current_attachment_library_store,
+    )
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    library_store = current_attachment_library_store()
+    if await asyncio.to_thread(library_store.has_document, attachment_id):
+        if await asyncio.to_thread(_stores_shared_catalog):
+            raise ValueError("Choose the library; an administrator's libraries are shared")
+        owner_id = current_principal().user_id
+        workspace_id = current_workspace_id()
+        conv_lib = conversation_library_id(owner_id, session_id, workspace_id)
+        doc = await asyncio.to_thread(library_store.get_document, attachment_id, owner_id)
+        if doc is None:
+            raise PermissionError("Attachment is not readable by this account")
+        if doc.library_id != conv_lib and not (
+            doc.origin_session_id == session_id and doc.origin_workspace_id == workspace_id
+        ):
+            raise PermissionError("Attachment is not in this conversation library")
+        async with _account_lock():
+            reference = await _own_library(ports)
+            return await save(reference)
     # Asked first, so that a file no library takes does not leave a new, empty one.
     _, original = await attachment_original(
-        session_id, attachment_id, submission=submission, resolve_original=resolve_original
+        session_id,
+        attachment_id,
+        submission=submission,
+        resolve_original=resolve_original,
+        verify_owner=verify_owner,
+        fallback_filename=fallback_filename,
     )
     if await asyncio.to_thread(_stores_shared_catalog):
         raise ValueError("Choose the library; an administrator's libraries are shared")

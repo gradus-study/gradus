@@ -74,6 +74,12 @@ async def cleanup_all_accounts() -> int:
         await take_finished_ocr_results()
         cleaned += await cleanup_inactive_attachment_products()
         try:
+            from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+
+            await asyncio.to_thread(current_attachment_library_store().sweep_unsent)
+        except Exception:
+            logger.exception("Unsent attachment library of account %s was not swept", user_id)
+        try:
             await asyncio.to_thread(remove_unneeded_ocr_tasks)
         except Exception:
             logger.exception("Stored OCR tasks of account %s were not cleaned", user_id)

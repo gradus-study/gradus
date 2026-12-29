@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import logging
 import os
 from pathlib import Path
@@ -21,7 +21,6 @@ from deeptutor.knowledge.unfinished import UNFINISHED_KEY
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.ocr_incremental.kb_hashes import stream_sha256
 from deeptutor.services.rag.upload_submission import UploadSubmission
-from deeptutor.services.session import get_session_store
 from deeptutor.utils.filenames import safe_filename
 
 if TYPE_CHECKING:
@@ -52,20 +51,19 @@ def _resolve_target(reference: str):
     return resource, manager
 
 
-async def _attachment_filename(session_id: str, attachment_id: str) -> str | None:
+async def _attachment_filename(
+    session_id: str,
+    attachment_id: str,
+    *,
+    fallback_filename: Callable[[str, str], Awaitable[str | None]] | None = None,
+) -> str | None:
     from deeptutor.services.rag.attachments import attachment_filename
 
     filename = await asyncio.to_thread(attachment_filename, session_id, attachment_id)
     if filename:
         return filename
-    for message in await get_session_store().get_messages(session_id):
-        for attachment in message.get("attachments") or ():
-            if (
-                isinstance(attachment, dict)
-                and str(attachment.get("id") or attachment.get("attachment_id") or "")
-                == attachment_id
-            ):
-                return str(attachment.get("filename") or "file")
+    if fallback_filename is not None:
+        return await fallback_filename(session_id, attachment_id)
     return None
 
 
@@ -75,6 +73,8 @@ async def attachment_original(
     *,
     submission: UploadSubmission,
     resolve_original: Callable[[str, str, str], Path | None],
+    verify_owner: Callable[[str], Awaitable[bool]] | None = None,
+    fallback_filename: Callable[[str, str], Awaitable[str | None]] | None = None,
 ) -> tuple[str, Path]:
     """The name and stored file of an attachment that a library can take.
 
@@ -83,9 +83,11 @@ async def attachment_original(
         FileNotFoundError: There is no such attachment, or its file is gone.
         ValueError: Libraries do not take files of this format.
     """
-    if await get_session_store().get_session(session_id) is None:
+    if verify_owner is not None and not await verify_owner(session_id):
         raise PermissionError("Only the conversation owner may save its attachments")
-    filename = await _attachment_filename(session_id, attachment_id)
+    filename = await _attachment_filename(
+        session_id, attachment_id, fallback_filename=fallback_filename
+    )
     if not filename:
         raise FileNotFoundError("Attachment not found")
     allowed = submission.allowed_extensions()
@@ -104,17 +106,79 @@ async def save_attachment_to_library(
     *,
     submission: UploadSubmission,
     resolve_original: Callable[[str, str, str], Path | None],
+    verify_owner: Callable[[str], Awaitable[bool]] | None = None,
+    fallback_filename: Callable[[str, str], Awaitable[str | None]] | None = None,
 ) -> str:
     """Copy an owned conversation attachment and asynchronously index it.
 
-    ``resolve_original`` is the session context's attachment resolver, passed in
-    by the API layer so evidence does not import session internals.
+    ``resolve_original``, ``verify_owner``, and ``fallback_filename`` are
+    passed in by the caller so evidence does not import session internals.
     """
-    current_principal()
-    if await get_session_store().get_session(session_id) is None:
+    principal = current_principal()
+    if verify_owner is not None and not await verify_owner(session_id):
         raise PermissionError("Only the conversation owner may save its attachments")
-
     resource, manager = await asyncio.to_thread(_resolve_target, reference)
+    from deeptutor.services.rag.attachment_libraries import (
+        conversation_library_id,
+        current_attachment_library_store,
+        my_materials_library_id,
+    )
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    workspace_id = current_workspace_id()
+    conv_lib_id = conversation_library_id(principal.user_id, session_id, workspace_id)
+    target_lib_id = my_materials_library_id(principal.user_id, reference)
+    library_store = current_attachment_library_store()
+    if await asyncio.to_thread(library_store.has_document, attachment_id):
+        existing_in_target = await asyncio.to_thread(
+            library_store.get_document,
+            attachment_id,
+            principal.user_id,
+            expected_library_id=target_lib_id,
+        )
+        if existing_in_target is not None:
+            if (
+                existing_in_target.origin_session_id != session_id
+                or existing_in_target.origin_workspace_id != workspace_id
+            ):
+                raise PermissionError("Attachment belongs to another conversation")
+            allowed = submission.allowed_extensions()
+            if allowed and Path(existing_in_target.filename).suffix.lower() not in allowed:
+                raise ValueError(
+                    f"Unsupported file extension: {Path(existing_in_target.filename).suffix}"
+                )
+            return existing_in_target.document_key
+        doc = await asyncio.to_thread(
+            library_store.get_document,
+            attachment_id,
+            principal.user_id,
+            expected_library_id=conv_lib_id,
+        )
+        if doc is None:
+            raise PermissionError("Attachment is not in this conversation library")
+        allowed = submission.allowed_extensions()
+        if allowed and Path(doc.filename).suffix.lower() not in allowed:
+            raise ValueError(f"Unsupported file extension: {Path(doc.filename).suffix}")
+        if os.environ.get("LIBRARY_SEARCH_SERVICE_URL", "").strip():
+            moved = await library_store.move_document_async(
+                attachment_id,
+                doc.library_id,
+                target_lib_id,
+                target_kind="my_materials",
+                owner_id=principal.user_id,
+                session_id=session_id,
+                workspace_id=workspace_id,
+            )
+        else:
+            moved = await asyncio.to_thread(
+                library_store.move_to_my_materials,
+                owner_id=principal.user_id,
+                document_key=attachment_id,
+                session_id=session_id,
+                workspace_id=workspace_id,
+                target_library_id=target_lib_id,
+            )
+        return moved.document_key
     kb_dir = manager.get_knowledge_base_path(resource.name)
     metadata_path = kb_dir / "metadata.json"
     raw_dir = kb_dir / "raw"
@@ -124,12 +188,20 @@ async def save_attachment_to_library(
             return saved_material(kb_dir, attachment_id)
 
     if existing := await asyncio.to_thread(find_saved):
+        allowed = submission.allowed_extensions()
+        if allowed and Path(existing).suffix.lower() not in allowed:
+            raise ValueError(f"Unsupported file extension: {Path(existing).suffix}")
         if await asyncio.to_thread(_needs_indexing, manager, resource.name, kb_dir, existing):
             await submission.submit_saved(manager, reference, resource.name, raw_dir / existing)
         return existing
 
     filename, original = await attachment_original(
-        session_id, attachment_id, submission=submission, resolve_original=resolve_original
+        session_id,
+        attachment_id,
+        submission=submission,
+        resolve_original=resolve_original,
+        verify_owner=verify_owner,
+        fallback_filename=fallback_filename,
     )
     digest = await asyncio.to_thread(content_hash, original)
 

@@ -17,12 +17,37 @@ import re
 import sqlite3
 import time
 from types import SimpleNamespace
-from typing import Iterator, Literal, NamedTuple
+from typing import Iterator, Literal, NamedTuple, Protocol
 import uuid
 
 from deeptutor.services.path_service import PathService, get_path_service
-from deeptutor.services.session.events import SessionDeleted, SessionScope
-from deeptutor.services.session.ports import ATTACHMENT_KEY_PREFIX
+
+
+class _SessionScopeLike(Protocol):
+    user_id: str
+    workspace_id: str
+
+
+class _SessionDeletedLike(Protocol):
+    user_id: str
+    workspace_id: str
+    session_id: str
+
+
+ATTACHMENT_KEY_PREFIX = "attachment:"
+_activity_lookup = None
+
+
+def register_conversation_activity_lookup(lookup) -> None:
+    """Register the activity timestamp lookup supplied by the application shell."""
+    global _activity_lookup
+    _activity_lookup = lookup
+
+
+def get_conversation_activity_lookup():
+    """Return the registered activity lookup, or ``None`` if unset."""
+    return _activity_lookup
+
 
 logger = logging.getLogger(__name__)
 
@@ -980,7 +1005,18 @@ async def _retain_products(
             db.rollback()
             return "superseded"
 
+    from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+
+    library_store = current_attachment_library_store()
+    parse_generation = await asyncio.to_thread(library_store.get_parse_generation, attachment_id)
     outcome = await asyncio.to_thread(retain)
+    if outcome == "current" and parse_generation is not None:
+        await asyncio.to_thread(
+            library_store.replace_extracted_texts,
+            attachment_id,
+            texts,
+            generation=parse_generation,
+        )
     if outcome == "deleted":
         # The tombstone fences a late completion; remove late product writes as well. This is the
         # only place evidence removes an original, and only for a conversation already deleted.
@@ -1382,13 +1418,14 @@ async def cleanup_inactive_attachment_products(
     The session module's activity query is the only source for last-active
     timestamps; evidence never opens or interprets session storage.
     """
-    from deeptutor.services.session import conversation_last_active_at
     from deeptutor.services.storage import get_attachment_store
 
     now = time.time() if now is None else now
     days = _retention_days() if retention_days is None else max(0.0, float(retention_days))
     age_s = days * 86400
-    lookup = activity_lookup or conversation_last_active_at
+    lookup = activity_lookup or get_conversation_activity_lookup()
+    if lookup is None:
+        return 0
     store = attachment_store or get_attachment_store()
     cleaned = 0
     candidates = await asyncio.to_thread(_cleanup_candidates)
@@ -1419,6 +1456,11 @@ async def cleanup_inactive_attachment_products(
                 original_filename=filename,
                 request_id=request_id,
             )
+            from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+
+            await asyncio.to_thread(
+                current_attachment_library_store().clear_extracted_text, attachment_id
+            )
             await asyncio.to_thread(
                 _finish_attachment_cleanup, session_id, attachment_id, request_id
             )
@@ -1435,10 +1477,10 @@ async def cleanup_inactive_attachment_products(
 class AttachmentSessionCleanup:
     """Idempotent consumer registered with session's durable deletion outbox."""
 
-    def __init__(self, scope: SessionScope) -> None:
+    def __init__(self, scope: _SessionScopeLike) -> None:
         self.scope = scope
 
-    def __call__(self, event: SessionDeleted) -> None:
+    def __call__(self, event: _SessionDeletedLike) -> None:
         if (event.user_id, event.workspace_id) != (self.scope.user_id, self.scope.workspace_id):
             raise ValueError("Foreign attachment deletion scope")
         from deeptutor.services.ocr import discard_ocr_scopes
@@ -1458,6 +1500,12 @@ class AttachmentSessionCleanup:
             db.execute("DELETE FROM attachment_chunks WHERE session_id = ?", (event.session_id,))
             db.execute("DELETE FROM attachment_copies WHERE session_id = ?", (event.session_id,))
             db.commit()
+        from deeptutor.services.rag.attachment_libraries import current_attachment_library_store
+
+        store = current_attachment_library_store()
+        store.delete_conversation_library(
+            event.user_id, event.session_id, workspace_id=event.workspace_id
+        )
 
     def references(self, after: str, limit: int) -> tuple[str, ...]:
         """Bounded session references for the existing periodic reconciliation."""
@@ -1472,6 +1520,6 @@ class AttachmentSessionCleanup:
             )
 
 
-def session_deletion_consumer(scope: SessionScope) -> AttachmentSessionCleanup:
+def session_deletion_consumer(scope: _SessionScopeLike) -> AttachmentSessionCleanup:
     """Construct in the authorized scope; session restores that scope on delivery."""
     return AttachmentSessionCleanup(scope)

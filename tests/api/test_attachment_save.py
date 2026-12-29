@@ -17,7 +17,7 @@ def _open_conversation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_save_attachment_route_names_the_library_and_the_material(monkeypatch):
-    async def save(session_id, attachment_id, target_kb, *, ports, resolve_original):
+    async def save(session_id, attachment_id, target_kb, *, ports, resolve_original, **_kwargs):
         assert (session_id, attachment_id, target_kb) == ("session", "attachment", "target")
         return SavedMaterial("account:u:kb:target", "conversation/material.txt")
 

@@ -18,7 +18,12 @@ from typing import Literal
 
 from deeptutor.services.path_service import PathService
 
-from .attachments import _retention_days, attachment_ocr_scopes, refresh_attachment_parse
+from .attachments import (
+    _retention_days,
+    attachment_ocr_scopes,
+    get_conversation_activity_lookup,
+    refresh_attachment_parse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +64,10 @@ def find_unneeded_ocr_tasks(
     Reads only; blocks on the disk. Covers ``paths``, or else the current account and workspace.
     """
     from deeptutor.services.ocr import list_ocr_tasks
-    from deeptutor.services.session import conversation_last_active_at
 
     now = time.time() if now is None else now
     age_s = 86400 * (_retention_days() if retention_days is None else retention_days)
-    lookup = activity_lookup or conversation_last_active_at
+    lookup = activity_lookup or get_conversation_activity_lookup()
     # The tasks first: an attempt is recorded for its conversation before OCR stores it, so a task
     # listed here without an owner has lost it.
     tasks = list_ocr_tasks(paths=paths)
@@ -73,6 +77,8 @@ def find_unneeded_ocr_tasks(
     active: dict[str, bool] = {}
 
     def is_active(session_id: str) -> bool:
+        if lookup is None:
+            return True
         if session_id not in active:
             last = lookup(session_id)
             active[session_id] = last is None or now - float(last) <= age_s

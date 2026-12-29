@@ -417,10 +417,14 @@ async def test_what_expired_or_died_is_swept_for_every_account(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_expired_upload_is_gone_before_the_sweep(client, monkeypatch):
+    from deeptutor.services.rag import attachment_libraries
+
     monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: NOW))
+    monkeypatch.setattr(attachment_libraries, "time", SimpleNamespace(time=lambda: NOW))
     upload = (await client.post("/files/uploads?filename=a.txt", content=b"x")).json()
     later = NOW + unsent_uploads.KEEP_SECONDS + 1
     monkeypatch.setattr(unsent_uploads, "time", SimpleNamespace(time=lambda: later))
+    monkeypatch.setattr(attachment_libraries, "time", SimpleNamespace(time=lambda: later))
     assert (await client.get(f"/files/uploads/{upload['upload_id']}")).status_code == 404
 
 
