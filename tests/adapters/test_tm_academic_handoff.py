@@ -64,7 +64,9 @@ def _setup(monkeypatch):
     )
 
 
-def _teaching(monkeypatch, *lines: dict[str, Any], payloads: list[dict[str, Any]] | None = None) -> None:
+def _teaching(
+    monkeypatch, *lines: dict[str, Any], payloads: list[dict[str, Any]] | None = None
+) -> None:
     async def stream(self, payload):
         if payloads is not None:
             payloads.append(payload)
@@ -148,8 +150,12 @@ async def test_academic_affairs_answers_in_the_same_stream(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("setting", "expected"), [("unset", False), ("false", False), ("true", True)])
-async def test_turn_request_declares_handoff_permission_from_backend_setting(monkeypatch, setting, expected):
+@pytest.mark.parametrize(
+    ("setting", "expected"), [("unset", False), ("false", False), ("true", True)]
+)
+async def test_turn_request_declares_handoff_permission_from_backend_setting(
+    monkeypatch, setting, expected
+):
     if setting == "unset":
         monkeypatch.delenv("TM_SERVICE_ACCEPT_HANDOFF")
     else:
@@ -232,6 +238,34 @@ async def test_it_is_off_unless_switched_on(monkeypatch, value):
     (error,) = _of(await _handle(), StreamEventType.ERROR)
     assert error.metadata["error_code"] == "tm_service_config"
     assert client.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_outline_tools_do_not_run_when_handoff_is_disabled(monkeypatch):
+    monkeypatch.setenv("TM_SERVICE_ACCEPT_HANDOFF", "false")
+    token = set_current_user(_user())
+    try:
+        from deeptutor.learning.course_draft import CourseDraft
+        from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningStore
+
+        course, _, _ = LearningStore()._application.create_course(
+            discipline="math", canonical_name="Synthetic outline", user_id=_user().id
+        )
+        before = LearningStore().load(course.path_id)
+        _teaching(monkeypatch, STATUS, HANDOFF, DONE)
+        client = _academic(monkeypatch, "must not be used")
+
+        (error,) = _of(await _handle(), StreamEventType.ERROR)
+
+        after = LearningStore().load(course.path_id)
+        assert error.metadata["error_code"] == "tm_service_config"
+        assert client.call_count == 0
+        assert after.model_dump(mode="json") == before.model_dump(mode="json")
+        assert CourseDraft.list_versions(LearningStore(), course.path_id) == []
+        assert LearningService().read_course_record(course.course_id)[0].modules == []
+    finally:
+        reset_current_user(token)
 
 
 @pytest.mark.asyncio

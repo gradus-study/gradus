@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -44,6 +45,8 @@ EXPECTED_TOOLS = {
     "export_document",
     "list_courses",
     "read_sent_file",
+    "revise_outline",
+    "undo_outline",
     "web_fetch",
     "web_search",
     "workspace_list",
@@ -153,9 +156,7 @@ async def test_unknown_permission_leaves_web_search_out(monkeypatch):
     assert _names(client) == EXPECTED_TOOLS - NO_FILES - {"web_search"}
 
 
-@pytest.mark.parametrize(
-    "name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"]
-)
+@pytest.mark.parametrize("name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"])
 @pytest.mark.asyncio
 async def test_a_tool_off_the_list_does_not_run_when_the_model_names_it(monkeypatch, name):
     from deeptutor.runtime.registry.tool_registry import get_tool_registry
@@ -473,6 +474,392 @@ async def test_the_steps_come_with_every_reading_and_the_page_shows_only_facts(m
         assert any("course_of_this_conversation" in str(e.content) for e in events)
         # The facts are sent once, as the content.
         assert "course_of_this_conversation" not in str([e.metadata for e in events])
+
+
+def _grouped_course(name: str = "Grouped") -> tuple[Any, list[str]]:
+    course = _course(name, 0)
+    app = LearningStore()._application
+    progress = app.load(course.path_id)
+    ids = []
+    progress.modules = []
+    for index in range(3):
+        module_id, point_id = f"{name}-m{index}", f"{name}-kp{index}"
+        ids.append(point_id)
+        progress.modules.append(
+            LearningModule(
+                id=module_id,
+                name=f"Group {index}",
+                order=index + 1,
+                objective=f"Cover group {index}.",
+                knowledge_points=[
+                    KnowledgePoint(
+                        id=point_id,
+                        name=f"Point {index}",
+                        type="concept",
+                        module_id=module_id,
+                        learning_objective=f"Explain point {index}.",
+                    ),
+                    KnowledgePoint(
+                        id=f"{point_id}-b",
+                        name=f"Point {index} b",
+                        type="concept",
+                        module_id=module_id,
+                        learning_objective=f"Explain the second part of point {index}.",
+                    ),
+                ],
+            )
+        )
+    app.save(progress)
+    return course, ids
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_applies_small_outline_changes_without_a_card(monkeypatch):
+    course, point_ids = _grouped_course()
+    client, _, events = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                remove_module_ids=[f"{course.canonical_name}-m2"],
+                module_order=[
+                    f"{course.canonical_name}-m1",
+                    f"{course.canonical_name}-m0",
+                ],
+                rename_modules=[
+                    {"module_id": f"{course.canonical_name}-m1", "name": "Renamed group"}
+                ],
+                rename_knowledge_points=[
+                    {"knowledge_point_id": point_ids[0], "name": "Renamed point"}
+                ],
+                knowledge_point_order=[
+                    {
+                        "module_id": f"{course.canonical_name}-m0",
+                        "knowledge_point_ids": [f"{point_ids[0]}-b", point_ids[0]],
+                    }
+                ],
+            ),
+            _say("Done."),
+        ],
+    )
+    tool_text = _tool_text(client, "edit")
+    assert tool_text.startswith("{"), tool_text
+    result = json.loads(tool_text)
+    progress = LearningStore()._application.load(course.path_id)
+    status_facts = json.loads(
+        _tool_text(client, "read").partition("\n\n[Steps for this kind of task")[0]
+    )
+    assert status_facts["courses"][0]["outline_groups"][0]["id"] == f"{course.canonical_name}-m0"
+    assert (
+        status_facts["courses"][0]["outline_groups"][0]["knowledge_points"][0]["id"] == point_ids[0]
+    )
+    assert [module.name for module in progress.modules] == ["Renamed group", "Group 0"]
+    assert [point.name for point in progress.modules[1].knowledge_points] == [
+        "Point 0 b",
+        "Renamed point",
+    ]
+    assert result["status"] == "revised"
+    assert any("Removed group 'Group 2'" in change for change in result["changes"])
+    assert any("Renamed point 'Point 0'" in change for change in result["changes"])
+    assert any("Reordered knowledge points" in change for change in result["changes"])
+    assert all("ask_user" not in str(event.to_dict()) for event in events)
+    versions = LearningStore()._application.draft_list_versions(course.path_id)
+    assert versions[-1]["author"] == "ai"
+    assert (
+        LearningStore()._application.draft_latest_version(course.path_id)["change_kind"]
+        == "agent_minor"
+    )
+    assert len(versions) == 2
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_adds_and_removes_knowledge_points(monkeypatch):
+    course, point_ids = _grouped_course("Point changes")
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                remove_knowledge_point_ids=[f"{point_ids[0]}-b"],
+                add_knowledge_points=[
+                    {
+                        "module_id": f"{course.canonical_name}-m0",
+                        "name": "Added point",
+                        "type": "concept",
+                        "learning_objective": "Explain the new point.",
+                        "kind": "concept",
+                        "weight": "normal",
+                    }
+                ],
+            ),
+            _say("Done."),
+        ],
+    )
+    result = json.loads(_tool_text(client, "edit"))
+    progress = LearningStore()._application.load(course.path_id)
+
+    assert result["status"] == "revised"
+    assert [point.name for point in progress.modules[0].knowledge_points] == [
+        "Point 0",
+        "Added point",
+    ]
+    assert progress.modules[0].knowledge_points[0].id == point_ids[0]
+    assert progress.modules[0].knowledge_points[1].id != f"{point_ids[0]}-b"
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_an_unknown_outline_id(monkeypatch):
+    course, _ = _grouped_course("Unknown id")
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                remove_module_ids=["does-not-exist"],
+            ),
+            _say("No change."),
+        ],
+    )
+
+    assert "no group has id 'does-not-exist'" in _tool_text(client, "edit").lower()
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_an_incomplete_point_order(monkeypatch):
+    course, point_ids = _grouped_course("Incomplete order")
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                knowledge_point_order=[
+                    {
+                        "module_id": f"{course.canonical_name}-m0",
+                        "knowledge_point_ids": [point_ids[0]],
+                    }
+                ],
+            ),
+            _say("No change."),
+        ],
+    )
+
+    assert "must contain every current point exactly once" in _tool_text(client, "edit")
+
+
+@pytest.mark.parametrize("operation", ["remove", "rename"])
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_changes_to_mastered_points(monkeypatch, operation):
+    course, point_ids = _grouped_course(f"Protected-{operation}")
+    app = LearningStore()._application
+    progress = app.load(course.path_id)
+    progress.learner_mastery_overrides[point_ids[0]] = LearnerMasteryOverride(
+        knowledge_point_id=point_ids[0]
+    )
+    app.save(progress)
+    before = app.load(course.path_id).model_dump(mode="json")
+    change = (
+        {"remove_knowledge_point_ids": [point_ids[0]]}
+        if operation == "remove"
+        else {
+            "rename_knowledge_points": [
+                {"knowledge_point_id": point_ids[0], "name": "Different point"}
+            ]
+        }
+    )
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call("revise_outline", "edit", course_id=course.course_id, **change),
+            _say("No change."),
+        ],
+    )
+    assert "already mastered" in _tool_text(client, "edit")
+    assert "Point 0" in _tool_text(client, "edit")
+    assert app.load(course.path_id).model_dump(mode="json") == before
+
+
+def test_whole_outline_replacement_is_not_blocked_by_small_edit_protection():
+    course, point_ids = _grouped_course("Whole replacement")
+    app = LearningStore()._application
+    progress = app.load(course.path_id)
+    progress.learner_mastery_overrides[point_ids[0]] = LearnerMasteryOverride(
+        knowledge_point_id=point_ids[0]
+    )
+    app.save(progress)
+    remaining = [module.model_copy(deep=True) for module in progress.modules[1:]]
+
+    from deeptutor.learning.service import LearningService
+
+    replaced = LearningService().replace_modules_for_path(
+        course.path_id, remaining, identity_mode="learner"
+    )
+
+    assert [module.id for module in replaced.modules] == [
+        "Whole replacement-m1",
+        "Whole replacement-m2",
+    ]
+    assert all(
+        point.id != point_ids[0] for module in replaced.modules for point in module.knowledge_points
+    )
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_undo_appends_a_version_and_keeps_point_records(monkeypatch):
+    course, point_ids = _grouped_course("Undo")
+    _explain(course, point_ids[0], turn="undo-record")
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read-edit", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                remove_module_ids=["Undo-m2"],
+            ),
+            _call("academic_status", "read-undo", course_ids=[course.course_id]),
+            _call("undo_outline", "undo", course_id=course.course_id),
+            _say("Undone."),
+        ],
+    )
+    result = json.loads(_tool_text(client, "undo"))
+    progress = LearningStore()._application.load(course.path_id)
+    assert result["status"] == "undone"
+    assert [module.name for module in progress.modules] == ["Group 0", "Group 1", "Group 2"]
+    assert [module.id for module in progress.modules] == ["Undo-m0", "Undo-m1", "Undo-m2"]
+    versions = LearningStore()._application.draft_list_versions(course.path_id)
+    assert [version["author"] for version in versions] == ["ai", "ai", "user"]
+    with LearningStore()._application._read() as conn:
+        from deeptutor.learning.course_repository import CourseRepository
+
+        version_rows = CourseRepository(conn).select_versions((course.path_id,)).fetchall()
+    assert [row["change_kind"] for row in version_rows] == [None, "agent_minor", None]
+    assert [version["version"] for version in versions] == [1, 2, 3]
+    app = LearningStore()._application
+    original_snapshot = app.draft_get_version(course.path_id, 1)["snapshot"]
+    edited_snapshot = app.draft_get_version(course.path_id, 2)["snapshot"]
+    restored_snapshot = app.draft_get_version(course.path_id, 3)["snapshot"]
+    assert original_snapshot != edited_snapshot
+    assert restored_snapshot == original_snapshot
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    _restored, records = LearningStore()._application.read_point_records(
+        course.course_id,
+        [point_ids[0]],
+        user_id=get_current_user().id,
+        workspace_id=current_workspace_id(),
+    )
+    assert any(row["kp_id"] == point_ids[0] for row in records)
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_undo_works_for_a_confirmed_course(monkeypatch):
+    course, _ = _grouped_course("Confirmed undo")
+    LearningStore()._application.confirm_path(course.course_id)
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read-edit", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                rename_modules=[{"module_id": "Confirmed undo-m0", "name": "Changed"}],
+            ),
+            _call("academic_status", "read-undo", course_ids=[course.course_id]),
+            _call("undo_outline", "undo", course_id=course.course_id),
+            _say("Undone."),
+        ],
+    )
+    assert json.loads(_tool_text(client, "undo"))["status"] == "undone"
+    assert LearningStore()._application.get_course(course.course_id).path_status == "final"
+    assert LearningStore()._application.load(course.path_id).modules[0].name == "Group 0"
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_does_not_undo_after_another_outline_version(monkeypatch):
+    course, _ = _grouped_course("Later edit")
+    client = _ScriptedChatClient(
+        [
+            _call("academic_status", "read-edit", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                rename_modules=[{"module_id": "Later edit-m0", "name": "Agent edit"}],
+            ),
+            _say("Edited."),
+        ]
+    )
+    pipeline = AcademicLoopPipeline(language="zh")
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+    await pipeline.run(UnifiedContext(session_id="s1", user_message="edit"), StreamBus())
+    progress = LearningStore()._application.load(course.path_id)
+    service = __import__(
+        "deeptutor.learning.service", fromlist=["LearningService"]
+    ).LearningService()
+    modules = [module.model_copy(deep=True) for module in progress.modules]
+    modules[0].name = "Page edit"
+    service.replace_modules_and_record_version(
+        course.path_id, modules, author="user", summary="Page edit"
+    )
+    client = _ScriptedChatClient(
+        [
+            _call("academic_status", "read-undo", course_ids=[course.course_id]),
+            _call("undo_outline", "undo", course_id=course.course_id),
+            _say("Kept."),
+        ]
+    )
+    pipeline = AcademicLoopPipeline(language="zh")
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+    await pipeline.run(UnifiedContext(session_id="s1", user_message="undo"), StreamBus())
+    assert "no latest agent outline edit" in _tool_text(client, "undo").lower()
+    assert LearningStore()._application.load(course.path_id).modules[0].name == "Page edit"
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_a_stale_edit_after_a_page_write(monkeypatch):
+    course, _ = _grouped_course("Concurrent")
+    from deeptutor.learning.service import LearningService
+
+    original = LearningService.preview_module_revision
+
+    def page_write_then_preview(self, path_id, modules, **kwargs):
+        with self._store.transaction(path_id) as tx:
+            tx.progress.modules[0].name = "Page changed"
+            tx.touch()
+        return original(self, path_id, modules, **kwargs)
+
+    monkeypatch.setattr(LearningService, "preview_module_revision", page_write_then_preview)
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                rename_modules=[{"module_id": "Concurrent-m0", "name": "Agent change"}],
+            ),
+            _say("The page change remains."),
+        ],
+    )
+    assert "course changed after you read it" in _tool_text(client, "edit").lower()
+    assert LearningStore()._application.load(course.path_id).modules[0].name == "Page changed"
+    assert LearningStore()._application.draft_list_versions(course.path_id) == []
 
 
 class _WritePlan(BaseTool):

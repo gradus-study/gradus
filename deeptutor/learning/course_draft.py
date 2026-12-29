@@ -1595,7 +1595,11 @@ class CourseDraft:
 
     @staticmethod
     def _public_version(
-        row: Any, *, current: bool = False, include_snapshot: bool = True
+        row: Any,
+        *,
+        current: bool = False,
+        include_snapshot: bool = True,
+        include_change_kind: bool = False,
     ) -> dict[str, Any]:
         record = {
             "version": int(row["version"]),
@@ -1604,6 +1608,8 @@ class CourseDraft:
             "created_at": float(row["created_at"]),
             "current": current,
         }
+        if include_change_kind:
+            record["change_kind"] = row["change_kind"]
         if include_snapshot:
             try:
                 record["snapshot"] = json.loads(row["snapshot_json"])
@@ -1627,7 +1633,12 @@ class CourseDraft:
 
     @staticmethod
     def record_version_in_tx(
-        tx: Any, author: str, summary: str = "", *, skip_unchanged: bool = False
+        tx: Any,
+        author: str,
+        summary: str = "",
+        *,
+        skip_unchanged: bool = False,
+        change_kind: str | None = None,
     ) -> int:
         """Append a version on an open transaction, so it commits (or rolls back) with the map and
         materials it describes. Returns the new version number, or 0 when ``skip_unchanged`` finds
@@ -1635,7 +1646,11 @@ class CourseDraft:
         from deeptutor.learning.application import LearningApplication
 
         return LearningApplication.draft_record_version_in_tx(
-            tx, author, summary, skip_unchanged=skip_unchanged
+            tx,
+            author,
+            summary,
+            skip_unchanged=skip_unchanged,
+            change_kind=change_kind,
         )
 
     @staticmethod

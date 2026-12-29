@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Sequence
 import json
 from typing import TYPE_CHECKING, Any
+import uuid
 
 from deeptutor.capabilities.academic.confirm import ConfirmFirst
 from deeptutor.capabilities.academic.records import CourseRecords
@@ -19,7 +20,7 @@ from deeptutor.learning.course_models import (
     CourseWireBlock,
     InvalidCourseInputError,
 )
-from deeptutor.learning.models import KnowledgeType
+from deeptutor.learning.models import KnowledgePoint, KnowledgeType
 from deeptutor.learning.objective_relations import ObjectiveRelationError
 from deeptutor.learning.outline_graph import OutlineFields
 from deeptutor.services.i18n import t
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 
 CREATE_COURSE = "create_course"
 WRITE_OUTLINE = "write_outline"
+REVISE_OUTLINE = "revise_outline"
+UNDO_OUTLINE = "undo_outline"
 #: Tools whose write waits for the student's click.
 CONFIRMED_TOOLS = frozenset({CREATE_COURSE, WRITE_OUTLINE})
 MAX_NAME_CHARS = 80
@@ -199,8 +202,8 @@ class WriteOutlineTool(BaseTool):
                 "order they are learnt. Read the course with academic_status first. This shows the "
                 "student the outline on a confirmation card, and it is saved only if they agree; "
                 "do not repeat it in your reply. Each point is one idea that a single explanation "
-                "can cover. An outline has no dates or durations. An outline that exists cannot "
-                "be changed here yet: the student edits it on the course page."
+                "can cover. An outline has no dates or durations. Use revise_outline for a small "
+                "change to an existing outline."
             ),
             parameters=[
                 ToolParameter(
@@ -300,6 +303,304 @@ class WriteOutlineTool(BaseTool):
         )
 
 
+class ReviseOutlineTool(BaseTool):
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name=REVISE_OUTLINE,
+            description=(
+                "Apply a small requested change to an existing course outline: remove a group or "
+                "knowledge point, add a knowledge point, rename a group or knowledge point, or "
+                "reorder groups or points within a group. Returns the saved changes and progress "
+                "effects. Existing learning "
+                "objectives cannot be changed; each added point needs one learning_objective "
+                "sentence. A mastered point cannot be changed or removed. This write tool is not "
+                "available with the TypeScript-native engine."
+            ),
+            parameters=[
+                ToolParameter(name="course_id", type="string", description="The course id."),
+                ToolParameter(
+                    name="remove_module_ids",
+                    type="array",
+                    items={"type": "string"},
+                    required=False,
+                    description="Existing group ids to remove.",
+                ),
+                ToolParameter(
+                    name="module_order",
+                    type="array",
+                    items={"type": "string"},
+                    required=False,
+                    description="The complete resulting order of group ids.",
+                ),
+                ToolParameter(
+                    name="knowledge_point_order",
+                    type="array",
+                    required=False,
+                    description=(
+                        "Groups whose points should be reordered as "
+                        "{module_id, knowledge_point_ids}; each list must contain every point "
+                        "in that group exactly once."
+                    ),
+                    items={
+                        "type": "object",
+                        "properties": {
+                            "module_id": {"type": "string"},
+                            "knowledge_point_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                        "required": ["module_id", "knowledge_point_ids"],
+                    },
+                ),
+                ToolParameter(
+                    name="rename_modules",
+                    type="array",
+                    required=False,
+                    description="Groups to rename as {module_id, name}.",
+                    items={
+                        "type": "object",
+                        "properties": {"module_id": {"type": "string"}, "name": {"type": "string"}},
+                        "required": ["module_id", "name"],
+                    },
+                ),
+                ToolParameter(
+                    name="remove_knowledge_point_ids",
+                    type="array",
+                    items={"type": "string"},
+                    required=False,
+                    description="Existing knowledge point ids to remove.",
+                ),
+                ToolParameter(
+                    name="rename_knowledge_points",
+                    type="array",
+                    required=False,
+                    description="Knowledge points to rename as {knowledge_point_id, name}.",
+                    items={
+                        "type": "object",
+                        "properties": {
+                            "knowledge_point_id": {"type": "string"},
+                            "name": {"type": "string"},
+                        },
+                        "required": ["knowledge_point_id", "name"],
+                    },
+                ),
+                ToolParameter(
+                    name="add_knowledge_points",
+                    type="array",
+                    required=False,
+                    description="New points to add to a group.",
+                    items={
+                        "type": "object",
+                        "properties": {
+                            "module_id": {"type": "string"},
+                            "name": {"type": "string"},
+                            "type": {
+                                "type": "string",
+                                "enum": sorted(item.value for item in KnowledgeType),
+                            },
+                            "learning_objective": {"type": "string"},
+                            "kind": {"type": "string", "enum": OutlineFields.allowed("kind")},
+                            "weight": {
+                                "type": "string",
+                                "enum": OutlineFields.allowed("weight"),
+                            },
+                            "prerequisite_ids": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                        "required": [
+                            "module_id",
+                            "name",
+                            "type",
+                            "learning_objective",
+                            "kind",
+                            "weight",
+                        ],
+                    },
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        course_id = str(kwargs.get("course_id") or "").strip()
+        course = await asyncio.to_thread(lambda: CourseRecords().course(course_id))
+        if course is None:
+            return _refused("There is no such course.")
+        from deeptutor.learning.service import LearningService
+
+        service = LearningService()
+        progress, _ = await asyncio.to_thread(service.read_course_record, course_id)
+        modules = [module.model_copy(deep=True) for module in progress.modules]
+        by_module = {module.id: module for module in modules}
+        by_point = {
+            point.id: (module, point) for module in modules for point in module.knowledge_points
+        }
+        changes: list[str] = []
+        try:
+            for raw_id in kwargs.get("remove_module_ids") or []:
+                module_id = str(raw_id).strip()
+                module = by_module.pop(module_id, None)
+                if module is None:
+                    raise ValueError(f"No group has id {module_id!r}.")
+                modules.remove(module)
+                changes.append(f"Removed group {module.name!r}.")
+            for raw in kwargs.get("rename_modules") or []:
+                if not isinstance(raw, dict):
+                    raise ValueError("Each group rename must include module_id and name.")
+                module_id = str(raw.get("module_id") or "").strip()
+                name = str(raw.get("name") or "").strip()
+                module = by_module.get(module_id)
+                if module is None or not name:
+                    raise ValueError(f"Cannot rename group {module_id!r}.")
+                changes.append(f"Renamed group {module.name!r} to {name!r}.")
+                module.name = name
+            removed_points = set()
+            for raw_id in kwargs.get("remove_knowledge_point_ids") or []:
+                point_id = str(raw_id).strip()
+                found = by_point.get(point_id)
+                if found is None:
+                    raise ValueError(f"No knowledge point has id {point_id!r}.")
+                removed_points.add(point_id)
+                changes.append(f"Removed knowledge point {found[1].name!r}.")
+            for module in modules:
+                module.knowledge_points = [
+                    point for point in module.knowledge_points if point.id not in removed_points
+                ]
+            by_point = {
+                point.id: (module, point) for module in modules for point in module.knowledge_points
+            }
+            for raw in kwargs.get("rename_knowledge_points") or []:
+                if not isinstance(raw, dict):
+                    raise ValueError(
+                        "Each knowledge point rename must include knowledge_point_id and name."
+                    )
+                point_id = str(raw.get("knowledge_point_id") or "").strip()
+                name = str(raw.get("name") or "").strip()
+                found = by_point.get(point_id)
+                if found is None or len(name) < 2:
+                    raise ValueError(f"Cannot rename knowledge point {point_id!r}.")
+                changes.append(f"Renamed point {found[1].name!r} to {name!r}.")
+                found[1].name = name
+            for raw in kwargs.get("add_knowledge_points") or []:
+                if not isinstance(raw, dict):
+                    raise ValueError("Each new knowledge point must be an object.")
+                module_id = str(raw.get("module_id") or "").strip()
+                module = by_module.get(module_id)
+                if module is None:
+                    raise ValueError(f"No group has id {module_id!r}.")
+                point_name = str(raw.get("name") or "").strip()
+                objective = str(raw.get("learning_objective") or "").strip()
+                if len(module.knowledge_points) >= 7:
+                    raise ValueError(
+                        f"Group {module.name!r} already has 7 knowledge points; choose another group."
+                    )
+                if len(point_name) < 2 or not objective:
+                    raise ValueError("A new knowledge point needs a name and learning objective.")
+                point = KnowledgePoint(
+                    id=f"{module.id}_kp_agent_{uuid.uuid4().hex[:12]}",
+                    name=point_name,
+                    type=KnowledgeType(str(raw["type"])),
+                    module_id=module.id,
+                    learning_objective=objective,
+                    prerequisite_ids=list(raw.get("prerequisite_ids") or []),
+                    kind=raw["kind"],
+                    weight=raw["weight"],
+                )
+                module.knowledge_points.append(point)
+                changes.append(f"Added knowledge point {point_name!r} to {module.name!r}.")
+            for raw in kwargs.get("knowledge_point_order") or []:
+                if not isinstance(raw, dict):
+                    raise ValueError("Each point order must include a group and its point ids.")
+                module_id = str(raw.get("module_id") or "").strip()
+                module = by_module.get(module_id)
+                wanted = [str(item).strip() for item in raw.get("knowledge_point_ids") or []]
+                current = [point.id for point in module.knowledge_points] if module else []
+                if module is None or len(wanted) != len(current) or set(wanted) != set(current):
+                    raise ValueError(
+                        f"Knowledge point order for group {module_id!r} must contain every "
+                        "current point exactly once."
+                    )
+                module.knowledge_points.sort(key=lambda point: wanted.index(point.id))
+                changes.append(f"Reordered knowledge points in {module.name!r}.")
+            wanted_order = kwargs.get("module_order")
+            if wanted_order:
+                order = [str(item).strip() for item in wanted_order]
+                if len(order) != len(modules) or set(order) != {module.id for module in modules}:
+                    raise ValueError(
+                        "module_order must contain every remaining group id exactly once."
+                    )
+                modules.sort(key=lambda module: order.index(module.id))
+                changes.append("Reordered the course groups.")
+            if not changes:
+                raise ValueError("Specify at least one outline change.")
+            for index, module in enumerate(modules, start=1):
+                module.order = index
+            preview, _ = await asyncio.to_thread(
+                service.preview_module_revision,
+                course.path_id,
+                modules,
+                expected_revision=int(kwargs["_read_version"]),
+                session_id=str(kwargs.get("_session_id") or ""),
+            )
+            _, receipt = await asyncio.to_thread(
+                service.commit_module_revision,
+                course.path_id,
+                preview["preview_id"],
+                session_id=str(kwargs.get("_session_id") or ""),
+                turn_id=str(kwargs.get("_turn_id") or ""),
+                record_agent_version=True,
+            )
+        except (CourseError, ObjectiveRelationError, ValueError, TypeError, KeyError) as exc:
+            return _refused(str(exc))
+        return ToolResult(
+            content=json.dumps(
+                {
+                    "status": "revised",
+                    "changes": changes,
+                    "progress_effects": preview["effects"],
+                    "outline_version": receipt.get("outline_version"),
+                },
+                ensure_ascii=False,
+            )
+        )
+
+
+class UndoOutlineTool(BaseTool):
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name=UNDO_OUTLINE,
+            description=(
+                "Undo the latest small outline edit made by this academic agent. Returns the "
+                "restored version number. It refuses if a newer outline change exists or there is "
+                "no agent edit to undo. This write tool is not available with the TypeScript-native "
+                "engine."
+            ),
+            parameters=[
+                ToolParameter(name="course_id", type="string", description="The course id.")
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        from deeptutor.learning.course_draft import DraftError
+        from deeptutor.learning.service import LearningService
+
+        try:
+            result = await asyncio.to_thread(
+                LearningService().restore_latest_agent_revision,
+                str(kwargs.get("course_id") or "").strip(),
+                expected_revision=int(kwargs["_read_version"]),
+            )
+        except CourseError as exc:
+            return _refused(exc.message)
+        except ValueError as exc:
+            return _refused(str(exc))
+        except DraftError as exc:
+            return _refused(str(exc))
+        return ToolResult(content=json.dumps({"status": "undone", **result}, ensure_ascii=False))
+
+
 def _as_text(modules: Sequence[LearningModule]) -> str:
     """One line for each group; the card shows plain lines, no lists."""
     return "\n".join(
@@ -328,7 +629,11 @@ __all__ = [
     "CONFIRMED_TOOLS",
     "CREATE_COURSE",
     "WRITE_OUTLINE",
+    "REVISE_OUTLINE",
+    "UNDO_OUTLINE",
     "CreateCourseTool",
     "WriteOutlineTool",
+    "ReviseOutlineTool",
+    "UndoOutlineTool",
     "outline_names",
 ]

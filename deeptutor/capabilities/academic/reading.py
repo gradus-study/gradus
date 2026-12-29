@@ -30,6 +30,8 @@ GUIDES: Mapping[str, str] = {"academic_status": "academic_status"}
 READ_FIRST: Mapping[str, str] = {
     "create_course": "list_courses",
     "write_outline": "academic_status",
+    "revise_outline": "academic_status",
+    "undo_outline": "academic_status",
 }
 #: Stands for the list of courses in a reading, for the tool that writes to no course yet.
 ANY_COURSE = ""

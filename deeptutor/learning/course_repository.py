@@ -996,7 +996,7 @@ class CourseRepository:
 
     def select_versions(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "SELECT version, author, summary, snapshot_json, created_at\n               FROM tm_course_draft_versions\n               WHERE path_id = ? ORDER BY version ASC",
+            "SELECT version, author, summary, snapshot_json, created_at, change_kind\n               FROM tm_course_draft_versions\n               WHERE path_id = ? ORDER BY version ASC",
             parameters,
         )
 
@@ -1007,19 +1007,19 @@ class CourseRepository:
 
     def insert_version(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "INSERT INTO tm_course_draft_versions\n               (path_id, version, author, summary, snapshot_json, created_at)\n               VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tm_course_draft_versions\n               (path_id, version, author, summary, snapshot_json, created_at, change_kind)\n               VALUES (?, ?, ?, ?, ?, ?, ?)",
             parameters,
         )
 
     def select_latest_version_snapshot(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "SELECT version, snapshot_json FROM tm_course_draft_versions\n               WHERE path_id = ? ORDER BY version DESC LIMIT 1",
+            "SELECT version, snapshot_json, change_kind FROM tm_course_draft_versions\n               WHERE path_id = ? ORDER BY version DESC LIMIT 1",
             parameters,
         )
 
     def insert_standalone_version(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "INSERT INTO tm_course_draft_versions\n                       (path_id, version, author, summary, snapshot_json, created_at)\n                       VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tm_course_draft_versions\n                       (path_id, version, author, summary, snapshot_json, created_at, change_kind)\n                       VALUES (?, ?, ?, ?, ?, ?, ?)",
             parameters,
         )
 
@@ -1031,13 +1031,13 @@ class CourseRepository:
 
     def select_latest_version(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "SELECT version, author, summary, snapshot_json, created_at\n                   FROM tm_course_draft_versions\n                   WHERE path_id = ? ORDER BY version DESC LIMIT 1",
+            "SELECT version, author, summary, snapshot_json, created_at, change_kind\n                   FROM tm_course_draft_versions\n                   WHERE path_id = ? ORDER BY version DESC LIMIT 1",
             parameters,
         )
 
     def select_version(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "SELECT version, author, summary, snapshot_json, created_at\n                   FROM tm_course_draft_versions WHERE path_id = ? AND version = ?",
+            "SELECT version, author, summary, snapshot_json, created_at, change_kind\n                   FROM tm_course_draft_versions WHERE path_id = ? AND version = ?",
             parameters,
         )
 
@@ -1049,7 +1049,7 @@ class CourseRepository:
 
     def select_restore_version(self, parameters: Any = ()) -> sqlite3.Cursor:
         return self._connection.execute(
-            "SELECT version, author, summary, snapshot_json, created_at\n                   FROM tm_course_draft_versions WHERE path_id = ? AND version = ?",
+            "SELECT version, author, summary, snapshot_json, created_at, change_kind\n                   FROM tm_course_draft_versions WHERE path_id = ? AND version = ?",
             parameters,
         )
 
