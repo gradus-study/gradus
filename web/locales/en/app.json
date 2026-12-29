@@ -4943,5 +4943,8 @@
   "Qwen-Audio TTS speed must be between 0.5 and 2.": "Qwen-Audio TTS speed must be between 0.5 and 2.",
   "Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats.": "Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats.",
   "Qwen-Audio TTS is available only in Beijing. Use a Beijing API key and provider URL.": "Qwen-Audio TTS is available only in Beijing. Use a Beijing API key and provider URL.",
-  "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.": "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically."
+  "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.": "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.",
+  "Qwen3 TTS outputs WAV audio. Match the API key region to the provider URL.": "Qwen3 TTS outputs WAV audio. Match the API key region to the provider URL.",
+  "Gemini TTS outputs PCM audio served as WAV. Voices are Google prebuilt names such as Kore or Puck.": "Gemini TTS outputs PCM audio served as WAV. Voices are Google prebuilt names such as Kore or Puck.",
+  "Free Microsoft Edge read-aloud voices; no API key. Not an official API, so it may be rate limited. Voices look like zh-CN-XiaoxiaoNeural.": "Free Microsoft Edge read-aloud voices; no API key. Not an official API, so it may be rate limited. Voices look like zh-CN-XiaoxiaoNeural."
 }

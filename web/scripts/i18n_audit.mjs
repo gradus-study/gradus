@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -113,8 +114,16 @@ function codeStrings(file, content) {
 // A key counts as used when the code spells it out anywhere, not only inside t(): many labels sit
 // in tables and reach t() through a variable. Keys built from a template string count by its head.
 // The baseline lists the keys that were already unused when this check came in; it may only shrink.
+// The backend writes some messages for the interface to translate, so no web code spells them. The
+// backend lists them itself, from its own source, and the same list is what its test checks.
+const SERVER_MESSAGES = path.join(webRoot, "..", "deeptutor", "services", "voice", "translated_hints.py");
+
+function serverMessages() {
+  return JSON.parse(execFileSync("python3", [SERVER_MESSAGES], { encoding: "utf8" }));
+}
+
 function reportUnreferencedKeys(english, roots) {
-  const exact = new Set();
+  const exact = new Set(serverMessages());
   const heads = new Set();
   for (const dir of roots) {
     for (const file of listCodeFiles(dir)) {

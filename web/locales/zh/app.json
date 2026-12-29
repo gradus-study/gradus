@@ -4943,5 +4943,8 @@
   "Qwen-Audio TTS speed must be between 0.5 and 2.": "Qwen-Audio TTS 语速须在 0.5 到 2 倍之间。",
   "Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats.": "Qwen-Audio TTS 支持 MP3、WAV、Opus 和 PCM 音频格式。",
   "Qwen-Audio TTS is available only in Beijing. Use a Beijing API key and provider URL.": "Qwen-Audio TTS 非实时合成仅支持北京地域，请使用北京地域的 API Key 和提供方 URL。",
-  "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.": "Qwen-Audio TTS 需要北京地域的 API Key。可在提供方连接中填写北京业务空间 URL，系统会自动选择合成端点。"
+  "Qwen-Audio TTS requires a Beijing API key. You can set a Beijing workspace URL in the provider connection; the speech endpoint is selected automatically.": "Qwen-Audio TTS 需要北京地域的 API Key。可在提供方连接中填写北京业务空间 URL，系统会自动选择合成端点。",
+  "Qwen3 TTS outputs WAV audio. Match the API key region to the provider URL.": "Qwen3 TTS 输出 WAV 音频。API Key 的地域须与提供方 URL 一致。",
+  "Gemini TTS outputs PCM audio served as WAV. Voices are Google prebuilt names such as Kore or Puck.": "Gemini TTS 输出 PCM 音频，以 WAV 格式返回。音色使用 Google 预置名称，例如 Kore 或 Puck。",
+  "Free Microsoft Edge read-aloud voices; no API key. Not an official API, so it may be rate limited. Voices look like zh-CN-XiaoxiaoNeural.": "免费的 Microsoft Edge 朗读音色，无需 API Key。不是官方 API，可能会被限流。音色名形如 zh-CN-XiaoxiaoNeural。"
 }
