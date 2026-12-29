@@ -170,7 +170,7 @@ export function providerServiceSupport(
   if (override) return { enabled: override.enabled, evidence: "manual" };
   const detected = source.source.discovery?.status === "connected" && source.source.discovery.capabilities?.some(c => c.category === kind && c.evidence === "metadata");
   const known = Boolean((source.provider !== "custom" && targets.find(t => t.provider === source.provider)?.services[kind]) ||
-    providers[kind]?.some(p => p.value === source.provider && (source.provider !== "custom" || kind === "llm") && p.value !== "none" && p.status !== "deprecated") || (source.service === "task" ? "llm" : source.service) === kind);
+    providers[kind]?.some(p => p.value === source.provider && (source.provider !== "custom" || kind === "llm") && p.value !== "none") || (source.service === "task" ? "llm" : source.service) === kind);
   // Search has no general-purpose compatibility protocol.
   return { enabled: known || Boolean(detected && kind !== "search"), evidence: detected ? "detected" : known ? "builtin" : "unknown" };
 }

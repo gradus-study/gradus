@@ -34,12 +34,12 @@ echo "覆盖率报告保存在：$reports"
 
 COVERAGE_FILE="$backend_data" COVERAGE_CORE=sysmon \
   bash .github/scripts/backend-tests.sh 1/1 -p pytest_cov -n 3 -m "not wall_clock" \
-  --cov=deeptutor --cov-report=
+  --cov=deeptutor --cov=library_search_service --cov-report=
 
 set +e
 COVERAGE_FILE="$backend_data" COVERAGE_CORE=sysmon \
   bash .github/scripts/backend-tests.sh 1/1 -p pytest_cov -m wall_clock \
-  --cov=deeptutor --cov-report= --cov-append
+  --cov=deeptutor --cov=library_search_service --cov-report= --cov-append
 backend_wall_clock_status=$?
 set -e
 if [ "$backend_wall_clock_status" -ne 0 ]; then

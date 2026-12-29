@@ -14,6 +14,7 @@ function runAudit(
   zh = en,
   partial: { ja?: Record<string, string> } = {},
   contextSource = "",
+  baseline: string[] = [],
 ) {
   const root = mkdtempSync(path.join(tmpdir(), "deeptutor-i18n-"));
   try {
@@ -37,6 +38,11 @@ function runAudit(
     }
     mkdirSync(path.join(root, "hooks"));
     writeFileSync(path.join(root, "hooks", "sample.ts"), source);
+    mkdirSync(path.join(root, "scripts"));
+    writeFileSync(
+      path.join(root, "scripts", "i18n_unreferenced_keys.txt"),
+      baseline.map((key) => `${JSON.stringify(key)}\n`).join(""),
+    );
     if (contextSource) {
       mkdirSync(path.join(root, "context"));
       writeFileSync(path.join(root, "context", "sample.tsx"), contextSource);
@@ -95,4 +101,27 @@ it("fails on translated placeholder drift in Japanese", () => {
   });
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("ja: 1 interpolation placeholder mismatches");
+});
+
+it("fails on a locale key no code uses unless the baseline lists it", () => {
+  const en = { Used: "Used", Orphan: "Orphan" };
+  const result = runAudit('t("Used");', en);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("1 keys no code uses");
+  expect(result.stderr).toContain('"Orphan"');
+  expect(runAudit('t("Used");', en, en, {}, "", ["Orphan"]).status).toBe(0);
+});
+
+it("counts keys spelled out outside t() and keys built from a template head", () => {
+  const source = 'const labels = ["Tabled"]; t(labels[0]); t(`status.${name}`);';
+  const en = { Tabled: "Tabled", "status.open": "Open" };
+  const result = runAudit(source, en);
+  expect(result.status, result.stderr + result.stdout).toBe(0);
+});
+
+it("fails when a baseline entry is used again or no longer exists", () => {
+  const en = { Used: "Used" };
+  const result = runAudit('t("Used");', en, en, {}, "", ["Used", "Gone"]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("2 entries are now used or gone");
 });
