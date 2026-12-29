@@ -3,6 +3,10 @@ import { DEFAULT_LIBRARY_FILE_BYTES } from "@/core/composer/limits";
 import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl as baseApiUrl } from "@/core/http/client";
 import { invalidateClientCache, withClientCache } from "@/core/client-cache";
+import type {
+  SchemaKnowledgeBaseVectorRebuildResponse,
+  SchemaKnowledgeBaseVectorStatusResponse,
+} from "@/contracts/generated/api";
 import type { ImaKnowledgeBaseOption } from "@/lib/ima-connection";
 
 function inKnowledgeLibrary(): boolean {
@@ -1306,6 +1310,48 @@ export async function deleteKnowledgeBase(name: string): Promise<void> {
     );
   }
   invalidateKnowledgeCaches();
+}
+
+// ── Vector index status ─────────────────────────────────────────────
+
+export type KnowledgeBaseVectorStatus = SchemaKnowledgeBaseVectorStatusResponse;
+export type KnowledgeBaseVectorState = KnowledgeBaseVectorStatus["vector_state"];
+export type KnowledgeBaseVectorReasonCode =
+  KnowledgeBaseVectorStatus["reason_code"];
+export type KnowledgeBaseVectorRebuildResponse =
+  SchemaKnowledgeBaseVectorRebuildResponse;
+
+export async function getKnowledgeBaseVectorStatus(
+  kbName: string,
+): Promise<KnowledgeBaseVectorStatus> {
+  const res = await apiFetch(
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/vector-status`),
+    { cache: "no-store" },
+  );
+  if (!res.ok) {
+    throw new Error(
+      await readErrorDetail(
+        res,
+        `Failed to load vector index status (${res.status})`,
+      ),
+    );
+  }
+  return (await res.json()) as KnowledgeBaseVectorStatus;
+}
+
+export async function triggerKnowledgeBaseVectorRebuild(
+  kbName: string,
+): Promise<KnowledgeBaseVectorRebuildResponse> {
+  const res = await apiFetch(
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/vector-rebuild`),
+    { method: "POST" },
+  );
+  if (!res.ok) {
+    throw new Error(
+      await readErrorDetail(res, `Vector rebuild failed (${res.status})`),
+    );
+  }
+  return (await res.json()) as KnowledgeBaseVectorRebuildResponse;
 }
 
 // ── GitHub sources ───────────────────────────────────────────────────

@@ -24,6 +24,7 @@ import {
   providerUsesEmbeddingMetadata,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
+import KnowledgeBaseVectorStatusPanel from "./KnowledgeBaseVectorStatusPanel";
 
 interface KbSettingsSectionProps {
   kb: KnowledgeBase;
@@ -170,6 +171,10 @@ export default function KbSettingsSection({
           )}
         </dl>
       </section>
+
+      {!isMarginNote && kb.metadata?.type !== "kiwix" && (
+        <KnowledgeBaseVectorStatusPanel kbName={kb.name} />
+      )}
 
       {/* The default is stored with its library, so only the owner sets one. */}
       {(kb.is_default || (!kb.read_only && !kb.assigned)) && (
