@@ -3264,25 +3264,8 @@ class _DraftOperations:
         progress = store.load(path_id)
         if progress is None:
             raise DraftError("Mastery topic not found", status_code=404)
-        if expected_revision is not None and progress.version != expected_revision:
-            raise DraftError(
-                "The course changed after you read it; read it again before undoing.",
-                status_code=409,
-            )
-        expected_revision = progress.version
-        if latest_agent_version is not None:
-            latest = self.draft_latest_version(path_id)
-            if latest is None or int(latest["version"]) != latest_agent_version:
-                raise DraftError(
-                    "The outline changed after the agent edit; nothing was undone.",
-                    status_code=409,
-                )
-            current = CourseDraft.draft_snapshot(store, path_id)
-            if latest["change_kind"] != "agent_minor" or latest["snapshot"] != current:
-                raise DraftError(
-                    "The outline changed after the agent edit; nothing was undone.",
-                    status_code=409,
-                )
+        if expected_revision is None:
+            expected_revision = progress.version
         inputs = [
             {
                 "id": str(module.get("id") or ""),

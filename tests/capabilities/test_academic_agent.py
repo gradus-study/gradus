@@ -659,6 +659,167 @@ async def test_academic_agent_refuses_an_incomplete_point_order(monkeypatch):
     assert "must contain every current point exactly once" in _tool_text(client, "edit")
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"rename_modules": ["bad"]}, "Each group rename"),
+        ({"rename_modules": [{"module_id": "missing", "name": "Named"}]}, "Cannot rename group"),
+        ({"remove_knowledge_point_ids": ["missing"]}, "No knowledge point"),
+        ({"rename_knowledge_points": ["bad"]}, "Each knowledge point rename"),
+        (
+            {"rename_knowledge_points": [{"knowledge_point_id": "missing", "name": "Named"}]},
+            "Cannot rename knowledge point",
+        ),
+        (
+            {"rename_knowledge_points": [{"knowledge_point_id": "__POINT__", "name": "x"}]},
+            "Cannot rename knowledge point",
+        ),
+        ({"add_knowledge_points": ["bad"]}, "Each new knowledge point"),
+        ({"add_knowledge_points": [{"module_id": "missing"}]}, "No group has id"),
+        (
+            {
+                "add_knowledge_points": [
+                    {
+                        "module_id": "__GROUP__",
+                        "name": "x",
+                        "learning_objective": "objective",
+                    }
+                ]
+            },
+            "needs a name and learning objective",
+        ),
+        ({"knowledge_point_order": ["bad"]}, "Each point order"),
+        ({"module_order": ["missing"]}, "module_order must contain"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_invalid_outline_changes_without_writing(
+    monkeypatch, change, message
+):
+    course, _ = _grouped_course(f"Invalid {message[:8]}")
+    app = LearningStore()._application
+    before = app.load(course.path_id).model_dump(mode="json")
+    progress = app.load(course.path_id)
+    # Use real outline ids for the too-short-name and full-group boundaries.
+    if "__GROUP__" in json.dumps(change):
+        change = json.loads(json.dumps(change).replace("__GROUP__", progress.modules[0].id))
+    if "__POINT__" in json.dumps(change):
+        change = json.loads(
+            json.dumps(change).replace("__POINT__", progress.modules[0].knowledge_points[0].id)
+        )
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call("revise_outline", "edit", course_id=course.course_id, **change),
+            _say("No change."),
+        ],
+    )
+
+    assert message.lower() in _tool_text(client, "edit").lower()
+    assert app.load(course.path_id).model_dump(mode="json") == before
+    assert app.draft_list_versions(course.path_id) == []
+
+
+@pytest.mark.asyncio
+async def test_academic_agent_refuses_an_eighth_point_in_a_group(monkeypatch):
+    course, _ = _grouped_course("Full group")
+    app = LearningStore()._application
+    progress = app.load(course.path_id)
+    module = progress.modules[0]
+    module.knowledge_points.extend(
+        KnowledgePoint(
+            id=f"{module.id}-extra-{index}",
+            name=f"Extra point {index}",
+            type="concept",
+            module_id=module.id,
+            learning_objective=f"Explain extra point {index}.",
+        )
+        for index in range(5)
+    )
+    app.save(progress)
+    before = app.load(course.path_id).model_dump(mode="json")
+
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("academic_status", "read", course_ids=[course.course_id]),
+            _call(
+                "revise_outline",
+                "edit",
+                course_id=course.course_id,
+                add_knowledge_points=[
+                    {
+                        "module_id": module.id,
+                        "name": "Eighth point",
+                        "type": "concept",
+                        "learning_objective": "Explain the eighth point.",
+                        "kind": "concept",
+                        "weight": "normal",
+                    }
+                ],
+            ),
+            _say("No change."),
+        ],
+    )
+
+    assert "already has 7 knowledge points" in _tool_text(client, "edit")
+    assert app.load(course.path_id).model_dump(mode="json") == before
+    assert app.draft_list_versions(course.path_id) == []
+
+
+@pytest.mark.asyncio
+async def test_revise_outline_refuses_a_missing_course_and_an_empty_change():
+    from deeptutor.capabilities.academic.course_tools import ReviseOutlineTool
+
+    tool = ReviseOutlineTool()
+    missing = await tool.execute(course_id="missing-course", _read_version=0)
+    assert not missing.success
+    assert "There is no such course." in missing.content
+
+    course, _ = _grouped_course("Empty edit")
+    app = LearningStore()._application
+    before = app.load(course.path_id).model_dump(mode="json")
+    empty = await tool.execute(course_id=course.course_id, _read_version=before["version"])
+    assert not empty.success
+    assert "Specify at least one outline change." in empty.content
+    assert app.load(course.path_id).model_dump(mode="json") == before
+    assert app.draft_list_versions(course.path_id) == []
+
+
+@pytest.mark.asyncio
+async def test_undo_outline_refuses_a_missing_course_and_stale_version():
+    from deeptutor.capabilities.academic.course_tools import UndoOutlineTool
+
+    tool = UndoOutlineTool()
+    missing = await tool.execute(course_id="missing-course", _read_version=0)
+    assert not missing.success
+    assert "There is no such course." in missing.content
+
+    course, _ = _grouped_course("Stale undo tool")
+    app = LearningStore()._application
+    before = app.load(course.path_id).model_dump(mode="json")
+    stale = await tool.execute(course_id=course.course_id, _read_version=-1)
+    assert not stale.success
+    assert "course" in stale.content.lower()
+    assert app.load(course.path_id).model_dump(mode="json") == before
+
+
+def test_learning_service_restore_rejects_missing_course_and_stale_version():
+    from deeptutor.learning.service import LearningService
+
+    service = LearningService()
+    with pytest.raises(ValueError, match="There is no such course"):
+        service.restore_latest_agent_revision("missing-course", expected_revision=0)
+
+    course, _ = _grouped_course("Stale undo")
+    app = LearningStore()._application
+    before = app.load(course.path_id).model_dump(mode="json")
+    with pytest.raises(LearningConflictError):
+        service.restore_latest_agent_revision(course.course_id, expected_revision=-1)
+    assert app.load(course.path_id).model_dump(mode="json") == before
+
+
 @pytest.mark.parametrize("operation", ["remove", "rename"])
 @pytest.mark.asyncio
 async def test_academic_agent_refuses_changes_to_mastered_points(monkeypatch, operation):

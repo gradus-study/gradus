@@ -2833,12 +2833,9 @@ class LearningService:
                         .select_latest_version_snapshot((book_id,))
                         .fetchone()
                     )
-                    latest_snapshot = None
-                    if latest is not None:
-                        try:
-                            latest_snapshot = json.loads(latest["snapshot_json"])
-                        except (TypeError, ValueError):
-                            latest_snapshot = None
+                    latest_snapshot = (
+                        json.loads(latest["snapshot_json"]) if latest is not None else None
+                    )
                     if latest_snapshot != current_snapshot:
                         CourseDraft.record_version_in_tx(
                             tx, "ai", "Outline before a small academic edit"

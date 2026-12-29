@@ -585,6 +585,7 @@ class UndoOutlineTool(BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.learning.course_draft import DraftError
         from deeptutor.learning.service import LearningService
+        from deeptutor.learning.storage import LearningConflictError
 
         try:
             result = await asyncio.to_thread(
@@ -592,9 +593,9 @@ class UndoOutlineTool(BaseTool):
                 str(kwargs.get("course_id") or "").strip(),
                 expected_revision=int(kwargs["_read_version"]),
             )
-        except CourseError as exc:
-            return _refused(exc.message)
         except ValueError as exc:
+            return _refused(str(exc))
+        except LearningConflictError as exc:
             return _refused(str(exc))
         except DraftError as exc:
             return _refused(str(exc))
