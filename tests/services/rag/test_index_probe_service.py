@@ -70,7 +70,6 @@ def test_never_seen_library_has_no_index_and_allows_adding(tmp_path, library_sea
     assert not index_probe.has_ready_provider_index(tmp_path, "library_search")
     assert index_probe.latest_ready_provider_version(tmp_path, "library_search") is None
     assert index_probe.latest_published_fulltext_index_version(tmp_path) is None
-    assert index_probe.provider_failure_summary(tmp_path, "library_search") == ""
     index_probe.require_index_for_adding(tmp_path, "library_search")
 
 
@@ -78,9 +77,8 @@ def test_never_seen_library_has_no_index_and_allows_adding(tmp_path, library_sea
     "check",
     [
         index_probe.has_ready_provider_index,
-        index_probe.require_index_for_adding,
         index_probe.inspect_kb_versions,
-        index_probe.provider_failure_summary,
+        index_probe.require_index_for_adding,
     ],
 )
 def test_unreachable_service_raises_instead_of_reporting_no_index(
@@ -146,7 +144,7 @@ def test_invalid_real_response_is_an_error(tmp_path, library_search, monkeypatch
         ),
     )
     with pytest.raises(LibrarySearchServiceError, match="status_response_.*invalid"):
-        index_probe.require_index_for_adding(tmp_path, "library_search")
+        read_library_statuses([tmp_path])
 
 
 def test_corrupt_service_index_rejects_adding_and_reports_reason(tmp_path, library_search):
@@ -164,9 +162,6 @@ def test_corrupt_service_index_rejects_adding_and_reports_reason(tmp_path, libra
     assert entries[0]["doc_count"] == 0
     assert entries[0]["probe_diagnostics"]["reason_code"] == "vector_index_corrupt"
     assert index_probe.latest_published_fulltext_index_version(tmp_path) == entries[0]
-    assert index_probe.provider_failure_summary(
-        tmp_path, "library_search", versions=entries
-    ) == "Full-text index unavailable: vector_index_corrupt."
 
 
 def test_missing_library_identity_is_not_derived_from_directory(tmp_path, library_search):

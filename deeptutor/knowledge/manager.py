@@ -35,17 +35,17 @@ from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadat
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.factory import (
-    DEFAULT_PROVIDER,
     IMA_PROVIDER,
     KNOWN_PROVIDERS,
+    LIBRARY_SEARCH_PROVIDER,
     LIGHTRAG_SERVER_PROVIDER,
     WEKNORA_PROVIDER,
-    has_ready_provider_index,
     normalize_provider_name,
 )
-from deeptutor.services.rag.index_probe import (
-    inspect_kb_versions,
-    provider_failure_summary,
+from deeptutor.services.rag.library_search_readers import (
+    has_library_identity,
+    read_library_statuses,
+    status_version_entry,
 )
 from deeptutor.services.rag.linked_kb import (
     STORED_PATH_DENIED,
@@ -106,22 +106,6 @@ def _entry_updated_after(kb_entry: dict | None, cutoff: datetime) -> bool:
         return False
 
 
-def _provider_from_version_entry(entry: dict[str, Any]) -> str:
-    provider = str(entry.get("provider") or "").strip().lower()
-    if provider in KNOWN_PROVIDERS:
-        return provider
-    signature = str(entry.get("signature") or "").strip().lower()
-    return signature if signature in KNOWN_PROVIDERS else DEFAULT_PROVIDER
-
-
-def _detect_provider_from_versions(versions: list[dict[str, Any]]) -> str:
-    for entry in versions:
-        provider = _provider_from_version_entry(entry)
-        if provider != DEFAULT_PROVIDER:
-            return provider
-    return DEFAULT_PROVIDER
-
-
 def _get_embedding_fingerprint() -> tuple[str, int] | None:
     """Return ``(model_name, dimension)`` of the active embedding config."""
     try:
@@ -134,7 +118,7 @@ def _get_embedding_fingerprint() -> tuple[str, int] | None:
 
 
 def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = None) -> bool:
-    """Record index versions and clear mismatch flags for ready provider indexes.
+    """Reconcile provider bindings without probing library readiness.
 
     Returns ``True`` when any entry changed.
     """
@@ -158,28 +142,11 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
         if is_connected_kb(kb_entry):
             continue
 
-        provider = normalize_provider_name(kb_entry.get("rag_provider"))
         if kb_entry.get("embedding_selection"):
             continue
 
         if signature is None and not fp:
             continue
-
-        kb_dir = (base_dir / kb_name) if base_dir is not None else None
-        if kb_dir is not None:
-            versions = inspect_kb_versions(kb_dir, provider)
-            kb_entry["index_versions"] = versions
-            if has_ready_provider_index(kb_dir, provider):
-                mutated_local = False
-                had_embedding_mismatch = bool(kb_entry.get("embedding_mismatch"))
-                if kb_entry.get("embedding_mismatch"):
-                    kb_entry.pop("embedding_mismatch", None)
-                    mutated_local = True
-                if had_embedding_mismatch and kb_entry.get("needs_reindex"):
-                    kb_entry["needs_reindex"] = False
-                    mutated_local = True
-                if mutated_local:
-                    changed = True
 
     return changed
 
@@ -255,8 +222,7 @@ class KnowledgeBaseManager:
             ):
                 result[name] = dict(entry)
         if root.exists():
-            from deeptutor.services.rag.index_versioning import list_kb_versions
-
+            candidates = []
             for directory in root.iterdir():
                 if not directory.is_dir() or directory.name.startswith(("__", ".")):
                     continue
@@ -264,8 +230,11 @@ class KnowledgeBaseManager:
                     raise ValueError("Knowledge directory escapes its store")
                 if directory.name in result:
                     continue
-                provider = _detect_provider_from_versions(list_kb_versions(directory))
-                if has_ready_provider_index(directory, provider):
+                if has_library_identity(directory):
+                    candidates.append(directory)
+            statuses = read_library_statuses(candidates)
+            for directory in candidates:
+                if statuses[directory]["usable"]:
                     validate_knowledge_base_name(directory.name)
                     result[directory.name] = {"path": directory.name}
         return result
@@ -279,6 +248,8 @@ class KnowledgeBaseManager:
         self._catalog_lock = RLock()
         self._config_cache = None
         self._info_cache: dict[tuple, tuple] = {}
+        self._library_status_snapshot: dict[Path, dict[str, Any]] | None = None
+        self._library_status_error: Exception | None = None
         self.config = self._load_config()
 
     @property
@@ -506,7 +477,6 @@ class KnowledgeBaseManager:
             kb_config["progress"] = progress
 
         if status == "ready":
-            provider = normalize_provider_name(kb_config.get("rag_provider"))
             if not kb_config.get("embedding_selection"):
                 fp = _get_embedding_fingerprint()
                 if fp:
@@ -519,12 +489,9 @@ class KnowledgeBaseManager:
                 sig = entry_signature(kb_config)
                 if sig is not None and not kb_config.get("embedding_selection"):
                     kb_config["embedding_signature"] = sig.hash()
-                kb_dir = self.base_dir / name
-                if kb_dir.is_dir():
-                    kb_config["index_versions"] = inspect_kb_versions(kb_dir, provider)
             except Exception as exc:  # best-effort metadata
                 logger.warning(
-                    f"Failed to refresh embedding/index metadata for KB '{name}' "
+                    f"Failed to refresh embedding metadata for KB '{name}' "
                     f"on ready transition: {exc}"
                 )
 
@@ -619,8 +586,7 @@ class KnowledgeBaseManager:
                 continue
             kb_list.add(kb_name)
 
-        # Also scan directory for KBs that may not be registered yet
-        # This ensures backward compatibility and auto-discovery
+        discovered = []
         if base_exists:
             for item in self.base_dir.iterdir():
                 if not item.is_dir() or item.name.startswith(("__", ".")):
@@ -630,18 +596,44 @@ class KnowledgeBaseManager:
                 if item.name in kb_list:
                     continue
 
-                # Check if this is a valid KB directory with a provider index.
-                from deeptutor.services.rag.index_versioning import list_kb_versions
+                if has_library_identity(item):
+                    discovered.append(item)
 
-                versions = list_kb_versions(item)
-                detected_provider = _detect_provider_from_versions(versions)
-                is_valid_kb = has_ready_provider_index(item, detected_provider)
+        status_directories = [
+            self.base_dir / (entry or {}).get("path", name)
+            for name, entry in config_kbs.items()
+            if not is_connected_kb(entry)
+            and (self.base_dir / (entry or {}).get("path", name)).is_dir()
+            and has_library_identity(self.base_dir / (entry or {}).get("path", name))
+        ]
+        status_directories.extend(discovered)
+        self._library_status_error = None
+        try:
+            self._library_status_snapshot = read_library_statuses(status_directories)
+        except Exception as exc:
+            self._library_status_snapshot = {}
+            self._library_status_error = exc
+            logger.warning("Library status unavailable while listing knowledge bases: %s", exc)
 
-                if is_valid_kb:
+        for name, entry in config_kbs.items():
+            if not isinstance(entry, dict) or entry.get("embedding_selection"):
+                continue
+            status = (self._library_status_snapshot or {}).get(
+                self.base_dir / entry.get("path", name)
+            )
+            if status is not None and status["usable"] and entry.get("embedding_mismatch"):
+                entry.pop("embedding_mismatch", None)
+                if entry.get("needs_reindex"):
+                    entry["needs_reindex"] = False
+                config_changed = True
+
+        for item in discovered:
+            status = (self._library_status_snapshot or {}).get(item)
+            if status is not None and status["usable"]:
                     # Auto-register this KB to kb_config.json
-                    kb_list.add(item.name)
-                    self._auto_register_kb(item.name)
-                    config_changed = True
+                kb_list.add(item.name)
+                self._auto_register_kb(item.name, status=status)
+                config_changed = True
 
         # Save config if we pruned orphans or registered new KBs
         if config_changed:
@@ -649,17 +641,12 @@ class KnowledgeBaseManager:
 
         return sorted(kb_list)
 
-    def _auto_register_kb(self, name: str):
+    def _auto_register_kb(self, name: str, *, status: dict[str, Any] | None = None):
         """Auto-register an existing KB to kb_config.json.
 
         Reads info from metadata.json (if exists) for backward compatibility.
         """
         kb_dir = self.base_dir / name
-        from deeptutor.services.rag.index_versioning import list_kb_versions
-
-        versions = list_kb_versions(kb_dir)
-        detected_provider = _detect_provider_from_versions(versions)
-
         # Default values
         kb_entry: dict[str, Any] = {
             "path": name,
@@ -697,11 +684,16 @@ class KnowledgeBaseManager:
                 logger.warning(f"Failed to read metadata.json for '{name}': {e}")
 
         # Detect rag_provider from storage type if not set
-        if "rag_provider" not in kb_entry:
-            if has_ready_provider_index(kb_dir, detected_provider):
-                kb_entry["rag_provider"] = detected_provider
+        if has_library_identity(kb_dir):
+            kb_entry["rag_provider"] = LIBRARY_SEARCH_PROVIDER
         provider = normalize_provider_name(kb_entry.get("rag_provider"))
-        if has_ready_provider_index(kb_dir, provider):
+        if (
+            status is None
+            and provider == LIBRARY_SEARCH_PROVIDER
+            and has_library_identity(kb_dir)
+        ):
+            status = read_library_statuses([kb_dir])[kb_dir]
+        if status is not None and status["usable"]:
             kb_entry["status"] = "ready"
         else:
             kb_entry["status"] = "unknown"
@@ -1319,11 +1311,12 @@ class KnowledgeBaseManager:
         kb_dir = (
             Path(external).expanduser() if external and not refused else self.base_dir / kb_name
         )
-
         status = kb_config.get("status")
         progress = kb_config.get("progress")
         description = kb_config.get("description", f"Knowledge base: {kb_name}")
         rag_provider = normalize_provider_name(kb_config.get("rag_provider"))
+        if kb_dir.is_dir() and has_library_identity(kb_dir):
+            rag_provider = LIBRARY_SEARCH_PROVIDER
         needs_reindex = bool(kb_config.get("needs_reindex", False))
         created_at = kb_config.get("created_at")
         updated_at = kb_config.get("updated_at")
@@ -1337,14 +1330,49 @@ class KnowledgeBaseManager:
         dir_exists = kb_dir.exists()
         index_versions: list[dict[str, Any]] = []
         has_ready_provider = False
-        if dir_exists:
-            index_versions = inspect_kb_versions(kb_dir, rag_provider)
-            has_ready_provider = any(bool(version.get("ready")) for version in index_versions)
-        provider_error_summary = (
-            provider_failure_summary(kb_dir, rag_provider, versions=index_versions)
-            if dir_exists
-            else ""
-        )
+        provider_error_summary = ""
+        status_error: Exception | None = None
+        if dir_exists and rag_provider == LIBRARY_SEARCH_PROVIDER and has_library_identity(kb_dir):
+            try:
+                service_status = (
+                    self._library_status_snapshot.get(kb_dir)
+                    if self._library_status_snapshot is not None
+                    else None
+                )
+                if service_status is None:
+                    if self._library_status_error is not None:
+                        raise self._library_status_error
+                    service_status = read_library_statuses([kb_dir])[kb_dir]
+                if not (
+                    service_status["fulltext_schema_version"] is None
+                    and service_status["reason_code"] == "vector_index_missing"
+                ):
+                    index_versions = [
+                        status_version_entry(kb_dir, service_status, rag_provider)
+                    ]
+                has_ready_provider = bool(service_status["usable"])
+                if not has_ready_provider and index_versions:
+                    provider_error_summary = index_versions[0]["failure_summary"]
+            except Exception as exc:
+                status_error = exc
+                provider_error_summary = f"Library search status unavailable: {exc}"
+        if (
+            status_error is None
+            and dir_exists
+            and rag_provider == LIBRARY_SEARCH_PROVIDER
+            and not has_ready_provider
+            and not index_versions
+            and status in {None, "ready"}
+        ):
+            status = "unknown"
+
+        if status_error is not None:
+            status = "error"
+            progress = {
+                "stage": "error",
+                "message": "Library search status is unavailable.",
+                "error": provider_error_summary,
+            }
 
         # For KBs without status field, determine status from the provider index.
         if effective_needs_reindex:

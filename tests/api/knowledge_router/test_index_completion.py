@@ -7,9 +7,20 @@ import logging
 from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.knowledge.document_registry import document_registry
+from deeptutor.services.rag.library_search_readers import read_document_passages
 from tests.account_fixtures import auth_headers
 from tests.api.knowledge_router.support import _build_app, knowledge_router_module
-from tests.api.knowledge_router.test_reindex import _search_index
+
+
+def _indexed_text(base_dir, kb_name):
+    kb_dir = base_dir / kb_name
+    documents = document_registry(kb_dir / "metadata.json")
+    return "\n".join(
+        passage["content"]
+        for document_id in documents
+        for passage in read_document_passages(kb_dir, document_id)
+    )
 
 
 def _fail_completion_write(monkeypatch, sink, action, *, persistent=False):
@@ -48,7 +59,9 @@ def _fail_completion_write(monkeypatch, sink, action, *, persistent=False):
 
 @pytest.mark.parametrize("action", ["reindex", "upload"])
 @pytest.mark.parametrize("sink", ["progress_file", "central_config", "metadata"])
-def test_published_index_retries_completion_records(monkeypatch, action, sink, caplog):
+def test_published_index_retries_completion_records(
+    monkeypatch, action, sink, caplog, library_search
+):
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post("/api/knowledge-bases", data={"name": "notes"})
@@ -74,7 +87,7 @@ def test_published_index_retries_completion_records(monkeypatch, action, sink, c
         assert progress.json()["stage"] == "completed", progress.text
         details = client.get("/api/knowledge-bases/notes")
         assert details.json()["status"] == "ready", details.text
-    assert "Copper conducts heat" in _search_index(manager.base_dir, "notes", "Copper")
+    assert "Copper conducts heat" in _indexed_text(manager.base_dir, "notes")
     metadata = json.loads((manager.base_dir / "notes" / "metadata.json").read_text())
     assert metadata["last_indexed_count"] == 1
     assert metadata["last_indexed_action"] == action
@@ -87,7 +100,7 @@ def test_published_index_retries_completion_records(monkeypatch, action, sink, c
 @pytest.mark.parametrize("sink", ["progress_file", "central_config", "metadata"])
 @pytest.mark.parametrize("action", ["upload", "reindex"])
 def test_published_index_stays_completed_during_persistent_record_failure(
-    monkeypatch, sink, action, caplog
+    monkeypatch, sink, action, caplog, library_search
 ):
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -116,13 +129,15 @@ def test_published_index_stays_completed_during_persistent_record_failure(
         if action == "reindex" and sink == "progress_file":
             manager.config = manager._load_config()
             assert manager.get_kb_entry("notes")["needs_reindex"] is False
-    assert "Copper conducts heat" in _search_index(manager.base_dir, "notes", "Copper")
+    assert "Copper conducts heat" in _indexed_text(manager.base_dir, "notes")
     assert "keeping the completed task" in caplog.text
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 @pytest.mark.parametrize("action", ["reindex", "upload"])
-def test_unpublished_index_failure_remains_an_error(monkeypatch, action):
+def test_unpublished_index_failure_remains_an_error(
+    monkeypatch, action, library_search, caplog
+):
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         assert client.post("/api/knowledge-bases", data={"name": "notes"}).status_code == 200
@@ -142,14 +157,17 @@ def test_unpublished_index_failure_remains_an_error(monkeypatch, action):
             response.json()["task_id"]
         )
         assert task["status"] == "error", task
-        assert "valid Office file" in task["error"]
+        assert "needs a reindex" in task["error"]
+        assert "valid Office file" in caplog.text
         assert client.get("/api/knowledge-bases/notes/progress").json()["stage"] == "error"
         assert client.get("/api/knowledge-bases/notes").json()["status"] == "error"
         assert failures == []
     assert not list((manager.base_dir / "notes").glob("version-*"))
 
 
-def test_completion_write_failure_without_indexed_documents_is_an_error(monkeypatch):
+def test_completion_write_failure_without_indexed_documents_is_an_error(
+    monkeypatch, library_search
+):
     with TestClient(_build_app(), headers=auth_headers()) as client:
         assert client.post("/api/knowledge-bases", data={"name": "notes"}).status_code == 200
         failures = _fail_completion_write(monkeypatch, "progress_file", "upload", persistent=True)
@@ -168,7 +186,9 @@ def test_completion_write_failure_without_indexed_documents_is_an_error(monkeypa
         assert details["status"] == "error"
 
 
-def test_failed_rebuild_does_not_treat_the_previous_published_version_as_success():
+def test_failed_rebuild_does_not_treat_the_previous_published_version_as_success(
+    library_search, caplog
+):
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         assert client.post("/api/knowledge-bases", data={"name": "notes"}).status_code == 200
@@ -186,7 +206,8 @@ def test_failed_rebuild_does_not_treat_the_previous_published_version_as_success
             rebuilt.json()["task_id"]
         )
         assert task["status"] == "error", task
-        assert "valid Office file" in task["error"]
+        assert "needs a reindex" in task["error"]
+        assert "valid Office file" in caplog.text
         assert client.get("/api/knowledge-bases/notes/progress").json()["stage"] == "error"
         assert client.get("/api/knowledge-bases/notes").json()["status"] == "error"
-    assert "Copper conducts heat" in _search_index(manager.base_dir, "notes", "Copper")
+    assert "Copper conducts heat" in _indexed_text(manager.base_dir, "notes")

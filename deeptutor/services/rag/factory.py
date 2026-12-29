@@ -75,7 +75,6 @@ def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> 
 
 from deeptutor.services.rag.index_probe import (
     has_ready_provider_index,
-    provider_failure_summary,
 )
 
 
@@ -228,6 +227,5 @@ __all__ = [
     "has_ready_provider_index",
     "list_pipelines",
     "normalize_provider_name",
-    "provider_failure_summary",
     "version_matches_provider",
 ]

@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-import socket
 
 import pytest
 
@@ -55,21 +54,15 @@ def test_ready_metadata_failure_is_logged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    library_search,
 ) -> None:
+    from deeptutor.services.rag import embedding_binding
+
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    kb_dir = tmp_path / "kb1"
-    kb_dir.mkdir()
-    label = library_search.fresh_label()
-    (kb_dir / "metadata.json").write_text(
-        json.dumps({"library_search_label": label}), encoding="utf-8"
+    monkeypatch.setattr(
+        embedding_binding,
+        "entry_signature",
+        lambda _entry: (_ for _ in ()).throw(ValueError("synthetic signature failure")),
     )
-    with socket.socket() as port:
-        port.bind(("127.0.0.1", 0))
-        monkeypatch.setenv(
-            "LIBRARY_SEARCH_SERVICE_URL",
-            f"http://127.0.0.1:{port.getsockname()[1]}",
-        )
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.knowledge.manager"):
         manager.update_kb_status(name="kb1", status="ready")
@@ -77,7 +70,8 @@ def test_ready_metadata_failure_is_logged(
     # The metadata refresh is best-effort: the status write itself still lands.
     assert manager.get_kb_status("kb1")["status"] == "ready"
     assert any(
-        "kb1" in record.message and record.levelno == logging.WARNING for record in caplog.records
+        "synthetic signature failure" in record.message and record.levelno == logging.WARNING
+        for record in caplog.records
     )
 
 

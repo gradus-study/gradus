@@ -1971,7 +1971,11 @@ async def update_kb_config(kb_name: str, config: dict):
     """Update configuration for a specific knowledge base."""
     try:
         from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
-        from deeptutor.services.rag.index_probe import has_ready_provider_index
+        from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+        from deeptutor.services.rag.library_search_readers import (
+            has_library_identity,
+            read_library_statuses_async,
+        )
 
         config = dict(config or {})
         manager, kb_name, kb_base_dir = await asyncio.to_thread(_writable_kb, kb_name)
@@ -2009,9 +2013,18 @@ async def update_kb_config(kb_name: str, config: dict):
             current_provider = _validate_registered_provider(
                 current_config.get("rag_provider") or DEFAULT_PROVIDER
             )
+            kb_dir = kb_base_dir / kb_name
+            if has_library_identity(kb_dir):
+                current_provider = LIBRARY_SEARCH_PROVIDER
             if requested_provider != current_provider:
-                kb_dir = kb_base_dir / kb_name
-                if kb_dir.exists() and has_ready_provider_index(kb_dir, current_provider):
+                ready = False
+                if (
+                    current_provider == LIBRARY_SEARCH_PROVIDER
+                    and kb_dir.is_dir()
+                    and has_library_identity(kb_dir)
+                ):
+                    ready = (await read_library_statuses_async([kb_dir]))[kb_dir]["usable"]
+                if ready:
                     raise HTTPException(
                         status_code=409,
                         detail=(
@@ -5141,13 +5154,25 @@ async def reindex_knowledge_base(
             force_reindex = True
         kb_dir = kb_base_dir / kb_name
         signature_hash = kb_provider
-        from deeptutor.services.rag.index_probe import has_ready_provider_index
+        from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
+        from deeptutor.services.rag.library_search_readers import (
+            has_library_identity,
+            read_library_statuses_async,
+        )
+
+        index_ready = False
+        if (
+            kb_provider == LIBRARY_SEARCH_PROVIDER
+            and kb_dir.is_dir()
+            and has_library_identity(kb_dir)
+        ):
+            index_ready = (await read_library_statuses_async([kb_dir]))[kb_dir]["usable"]
 
         if (
             isinstance(embedding_model, str)
             and embedding_model
             and embedding_selection
-            and not has_ready_provider_index(kb_dir, kb_provider)
+            and not index_ready
             and not FileTypeRouter.collect_supported_files(kb_dir / "raw", recursive=True)
         ):
             from deeptutor.services.rag.embedding_binding import binding_fields

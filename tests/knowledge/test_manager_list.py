@@ -13,6 +13,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 
 import httpx
@@ -119,17 +120,18 @@ def test_list_keeps_recent_entry_with_missing_dir(tmp_path: Path) -> None:
     assert "in-flight" in _read_config(manager.config_file).get("knowledge_bases", {})
 
 
-def test_repeated_catalog_reads_reuse_service_status_and_return_independent_results(
+def test_catalog_listing_batches_service_status_and_returns_independent_results(
     tmp_path, monkeypatch, library_search
 ):
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    kb_dir = _seed_kb(manager, "book", library_search)
-    seed_library(kb_dir, library_search.fresh_label(), {"book.txt": "synthetic service passage"})
+    first_dir = _seed_kb(manager, "first-book", library_search)
+    second_dir = _seed_kb(manager, "second-book", library_search)
+    assert not list(tmp_path.rglob("version-*"))
     requests = []
 
     class CountingTransport(httpx.AsyncHTTPTransport):
         async def handle_async_request(self, request):
-            requests.append(request.url.path)
+            requests.append((request.url.path, json.loads(request.content)))
             return await super().handle_async_request(request)
 
     monkeypatch.setattr(
@@ -140,25 +142,31 @@ def test_repeated_catalog_reads_reuse_service_status_and_return_independent_resu
         ),
     )
     names = manager.list_knowledge_bases()
-    info = manager.get_info("book", refresh_config=False, default_name=names[0])
-    initial = len(requests)
-    assert initial > 0
-    assert set(requests) == {"/internal/lib/status"}
-    info["statistics"]["index_versions"].clear()
-    for _ in range(6):
-        names = manager.list_knowledge_bases()
-        fresh = manager.get_info("book", refresh_config=False, default_name=names[0])
-        assert fresh["statistics"]["index_versions"]
-    assert len(requests) == initial
+    assert names == ["first-book", "second-book"]
+    assert len(requests) == 1
+    assert requests[0][0] == "/internal/lib/status"
+    payload = requests[0][1]
+    assert len(payload["library_ids"]) == 2
+    first_info = manager.get_info("first-book", refresh_config=False, default_name=names[0])
+    second_info = manager.get_info("second-book", refresh_config=False, default_name=names[0])
+    assert first_info["statistics"]["index_versions"][0]["doc_count"] == 1
+    assert second_info["statistics"]["index_versions"][0]["doc_count"] == 1
+    assert not list(first_dir.rglob("version-*"))
+    assert not list(second_dir.rglob("version-*"))
+    first_info["statistics"]["index_versions"].clear()
+    names = manager.list_knowledge_bases()
+    fresh = manager.get_info("first-book", refresh_config=False, default_name=names[0])
+    assert fresh["statistics"]["index_versions"]
+    assert len(requests) == 2
 
     # A background process publishes status in the atomic registry.
     config = _read_config(manager.config_file)
-    config["knowledge_bases"]["book"]["description"] = "updated elsewhere"
+    config["knowledge_bases"]["first-book"]["description"] = "updated elsewhere"
     manager.config_file.write_text(json.dumps(config), encoding="utf-8")
     manager.list_knowledge_bases()
-    fresh = manager.get_info("book", refresh_config=False, default_name="book")
+    fresh = manager.get_info("first-book", refresh_config=False, default_name="first-book")
     assert fresh["metadata"]["description"] == "updated elsewhere"
-    assert len(requests) > initial
+    assert len(requests) == 3
 
 
 def test_catalog_rechecks_manual_index_changes_after_snapshot_expires(
@@ -182,3 +190,64 @@ def test_catalog_rechecks_manual_index_changes_after_snapshot_expires(
     manager.list_knowledge_bases()
     fresh = manager.get_info("book", refresh_config=False, default_name="book")
     assert fresh["statistics"]["index_versions"][0]["ready"] is False
+
+
+def test_registered_library_without_service_label_has_no_index(tmp_path):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    directory = tmp_path / "unlabelled"
+    directory.mkdir()
+    (directory / "metadata.json").write_text("{}", encoding="utf-8")
+    manager.config["knowledge_bases"]["unlabelled"] = {
+        "path": "unlabelled",
+        "status": "ready",
+        "rag_provider": "library_search",
+    }
+    manager._save_config()
+
+    info = manager.get_info("unlabelled", refresh_config=False, default_name="unlabelled")
+
+    assert info["status"] == "unknown"
+    assert info["statistics"]["rag_initialized"] is False
+    assert info["statistics"]["index_versions"] == []
+
+
+def test_service_unseen_library_is_listed_without_index(tmp_path, library_search):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    (directory / "metadata.json").write_text(
+        json.dumps({"library_search_label": library_search.fresh_label()}), encoding="utf-8"
+    )
+    manager.config["knowledge_bases"]["empty"] = {
+        "path": "empty",
+        "status": "ready",
+        "rag_provider": "library_search",
+    }
+    manager._save_config()
+
+    names = manager.list_knowledge_bases()
+    info = manager.get_info("empty", refresh_config=False, default_name=names[0])
+
+    assert names == ["empty"]
+    assert info["status"] == "unknown"
+    assert info["statistics"]["rag_initialized"] is False
+    assert info["statistics"]["index_versions"] == []
+
+
+def test_service_failure_is_shown_as_manager_error_state(tmp_path, monkeypatch, library_search):
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    _seed_kb(manager, "offline", library_search)
+    with socket.socket() as port:
+        port.bind(("127.0.0.1", 0))
+        monkeypatch.setenv(
+            "LIBRARY_SEARCH_SERVICE_URL",
+            f"http://127.0.0.1:{port.getsockname()[1]}",
+        )
+
+    names = manager.list_knowledge_bases()
+    info = manager.get_info("offline", refresh_config=False, default_name=names[0])
+
+    assert info["status"] == "error"
+    assert info["progress"]["stage"] == "error"
+    assert "status_unavailable" in info["progress"]["error"]
+    assert info["statistics"]["rag_initialized"] is False

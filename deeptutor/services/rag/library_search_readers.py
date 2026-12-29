@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,8 @@ def _run(coro: Any) -> Any:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coro)
-    raise RuntimeError("library search reads must run outside an active event loop")
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(asyncio.run, coro).result()
 
 
 def _library_id(directory: Path) -> str:
@@ -54,6 +56,25 @@ def read_library_statuses(directories: Iterable[str | Path]) -> dict[Path, dict[
         )
 
     response = _run(read())
+    rows = {row["library_id"]: row for row in response["libraries"]}
+    if len(rows) != len(response["libraries"]) or set(rows) != set(labels.values()):
+        raise LibrarySearchServiceError("status_response_libraries_invalid")
+    return {
+        directory: {**rows[label], "usable": rows[label]["fulltext_available"]}
+        for directory, label in labels.items()
+    }
+
+
+async def read_library_statuses_async(
+    directories: Iterable[str | Path],
+) -> dict[Path, dict[str, Any]]:
+    """Read service statuses from an async backend handler."""
+    labels = {Path(directory): _library_id(Path(directory)) for directory in directories}
+    if not labels:
+        return {}
+    response = await from_env().status(
+        {"schema_version": "lib.status.v1", "library_ids": list(dict.fromkeys(labels.values()))}
+    )
     rows = {row["library_id"]: row for row in response["libraries"]}
     if len(rows) != len(response["libraries"]) or set(rows) != set(labels.values()):
         raise LibrarySearchServiceError("status_response_libraries_invalid")
