@@ -100,3 +100,56 @@ def test_query_tokenizer_normalizes_plural_families_and_empty_expressions():
         "buzz",
     ]
     assert fts_expression([]) == ""
+
+
+def test_open_existing_empty_store_refuses_to_reinitialize_schema(tmp_path):
+    path = tmp_path / "truncated.sqlite3"
+    path.write_bytes(b"")
+    with pytest.raises(sqlite3.DatabaseError, match="empty"):
+        LibraryStore.open(tmp_path, "truncated", create=False)
+    assert path.stat().st_size == 0
+
+
+def test_open_existing_store_truncated_after_initial_check_refuses_to_reinitialize(
+    tmp_path, monkeypatch
+):
+    from library_search_service.storage import library
+
+    store = LibraryStore.open(tmp_path, "raced")
+    store.close()
+    path = tmp_path / "raced.sqlite3"
+    real_check = library._require_existing_schema
+    calls = 0
+
+    def check_then_truncate_after_first(connection):
+        nonlocal calls
+        calls += 1
+        real_check(connection)
+        if calls == 1:
+            path.write_bytes(b"")
+
+    monkeypatch.setattr(library, "_require_existing_schema", check_then_truncate_after_first)
+    with pytest.raises(sqlite3.DatabaseError, match="empty"):
+        LibraryStore.open(tmp_path, "raced", create=False)
+    assert calls == 1
+    assert path.stat().st_size == 0
+
+
+def test_open_existing_store_truncated_before_storage_tables_refuses_to_reinitialize(
+    tmp_path, monkeypatch
+):
+    from library_search_service.storage import library
+
+    store = LibraryStore.open(tmp_path, "raced-storage")
+    store.close()
+    path = tmp_path / "raced-storage.sqlite3"
+    real_ensure_storage = library._ensure_storage_tables
+
+    def truncate_then_ensure_storage(connection, *, require_existing):
+        path.write_bytes(b"")
+        return real_ensure_storage(connection, require_existing=require_existing)
+
+    monkeypatch.setattr(library, "_ensure_storage_tables", truncate_then_ensure_storage)
+    with pytest.raises(sqlite3.DatabaseError, match="empty"):
+        LibraryStore.open(tmp_path, "raced-storage", create=False)
+    assert path.stat().st_size == 0
