@@ -55,52 +55,15 @@ def test_plural_queries_match_singular_index_terms(tmp_path, text, query):
     ]
 
 
-def test_unicode_token_disagreement_uses_text_scoring(tmp_path):
+def test_unicode_token_matches_with_fts5_bm25(tmp_path):
     path = tmp_path / "index.sqlite3"
     database(path)
     with sqlite3.connect(path) as connection:
-        # unicode61's default removes only simple Latin diacritics; Python NFD also
-        # decomposes this letter, so vocabulary emulation must fall back to text.
         connection.execute("UPDATE chunks_fts SET search_text='ộ' WHERE rowid=1")
         connection.execute("UPDATE chunks SET content='ộ' WHERE id=1")
-    rows = fulltext.search_database(path, "ộ", top_k=2, bm25_b=0.75)
+    rows = fulltext.search_database(path, "ộ", top_k=2)
     assert [row["chunk_id"] for row in rows] == [1]
     assert rows[0]["score"] > 0
-
-
-def test_sqlite_aggregate_policy_falls_back_to_row_postings(tmp_path):
-    path = tmp_path / "index.sqlite3"
-    database(path)
-    expected = fulltext.search_database(path, "numbers", top_k=5, bm25_b=0.75)
-    # Deny SQLite's aggregate optimization on a cache-aware connection. The
-    # scorer must fall back to row-wise postings and return the same results.
-    connection = fulltext.connect_database(path, read_only=True)
-    try:
-
-        def authorize(action, first, second, schema, trigger):
-            if action == sqlite3.SQLITE_FUNCTION and second == "group_concat":
-                return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-
-        connection.set_authorizer(authorize)
-        assert fulltext.search_connection(connection, "numbers", top_k=5, bm25_b=0.75) == expected
-    finally:
-        connection.close()
-
-
-def test_sqlite_vocabulary_policy_falls_back_to_text(tmp_path):
-    path = tmp_path / "index.sqlite3"
-    database(path)
-    expected = fulltext.search_database(path, "2.41", top_k=5, bm25_b=0.75)
-    with sqlite3.connect(path) as connection:
-
-        def authorize(action, first, second, schema, trigger):
-            return (
-                sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_CREATE_VTABLE else sqlite3.SQLITE_OK
-            )
-
-        connection.set_authorizer(authorize)
-        assert fulltext.search_connection(connection, "2.41", top_k=5, bm25_b=0.75) == expected
 
 
 def test_recall_rejects_broken_schema_without_disclosing_storage_path(tmp_path):

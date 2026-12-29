@@ -104,20 +104,15 @@ class SearchExecutor:
     async def _keywords(
         self, request: SearchRequest, query: Any, label: str
     ) -> list[dict[str, Any]]:
-        depth = query.recall_count
-        while True:
-            rows = await self.runner.run_blocking(
-                recall.keyword,
-                self.registry,
-                label,
-                query,
-                request,
-                depth,
-            )
-            eligible = [row for row in rows if keep(row, request)]
-            if len(eligible) >= query.recall_count or len(rows) < depth:
-                return eligible[: query.recall_count]
-            depth *= 2
+        rows = await self.runner.run_blocking(
+            recall.keyword,
+            self.registry,
+            label,
+            query,
+            request,
+            query.recall_count,
+        )
+        return [row for row in rows if keep(row, request)][: query.recall_count]
 
     async def _read(self, request: SearchRequest, ids: list[str]) -> list[dict[str, Any]]:
         rows = await self.runner.run_blocking(
