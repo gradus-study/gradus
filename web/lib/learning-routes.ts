@@ -5,7 +5,6 @@ const inWorkspace = (path: string, id: string) => id ? scopedUrl(path, id) : pat
 
 /** Canonical browser routes for personalized learning. Never use these for API requests. */
 export const LEARNING_HUB = '/learning'
-export const PRACTICE_HOME = `${LEARNING_HUB}/practice`
 export const MASTERY_HOME = `${LEARNING_HUB}/mastery`
 export { READER_HOME, readerPageRoute } from '@/core/reading/reader-target'
 
@@ -53,13 +52,4 @@ export function learningChatRequest(
     pathId: search.get(LEARNING_PATH_PARAM)?.trim() || null,
     kind: search.get(LEARNING_KIND_PARAM)?.trim() || 'study',
   }
-}
-export function practiceRoute(query?: URLSearchParams, workspaceId = activeWorkspaceId()): string {
-  const suffix = query?.toString();
-  return inWorkspace(`${PRACTICE_HOME}${suffix ? `?${suffix}` : ""}`, workspaceId);
-}
-
-export function questionBankRoute(query?: URLSearchParams, workspaceId = activeWorkspaceId()): string {
-  const suffix = query?.toString();
-  return inWorkspace(`/space/questions${suffix ? `?${suffix}` : ""}`, workspaceId);
 }

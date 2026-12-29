@@ -62,21 +62,13 @@ it("does not hand in what was written for the question of another version", asyn
   expect(submit()).toBeDisabled();
 });
 
-it.each([
-  ["in the text", {}],
-  ["below a quiz", { capability: "deep_question", quiz: true }],
-])("does not submit what was picked in another version, with the card %s", async (_, over) => {
+it("does not submit what was picked in another version", async () => {
   const reply = vi.fn(async () => true);
   const user = userEvent.setup();
-  const { quiz, ...message } = over as { quiz?: boolean; capability?: string };
-  const events = (turnId: string) => [asks(turnId), ...(quiz ? [event(turnId, "result", {
-    summary: { results: [{ qa_pair: {
-      question_id: "z", question: "Two?", question_type: "written", correct_answer: "2",
-    } }] },
-  })] : [])];
-  const show = showVersions([events("t1"), 2, message], { onSubmitUserReply: reply });
+  const events = (turnId: string) => [asks(turnId)];
+  const show = showVersions([events("t1"), 2], { onSubmitUserReply: reply });
   await user.click(option());
-  show(events("t2"), 3, message);
+  show(events("t2"), 3);
 
   expect(option()).toHaveAttribute("aria-pressed", "false");
 });

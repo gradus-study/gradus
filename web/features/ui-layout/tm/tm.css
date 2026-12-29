@@ -644,7 +644,6 @@ a.tm-list-row:hover { background: var(--muted); }
 .tm-list-row > svg { flex-shrink: 0; color: var(--muted-foreground); }
 .tm-list-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-list-meta { flex-shrink: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
-.tm-practice-head { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 6px; }
 
 .tm-course-menu-root { display: inline-flex; }
 .dt-popover.tm-course-options { position: fixed; z-index: 80; width: 188px; }

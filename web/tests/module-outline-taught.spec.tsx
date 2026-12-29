@@ -17,7 +17,7 @@ const topic = {
     status: 'new', gate: 'quantitative', mastery: 0, threshold: 0.9, reason: '', forgetting_risk: 0, pending_prompt: '', session_id: '' },
   map: { name: 'Complex analysis', counts: { mastered: 0, learning: 0, new: 6, total: 6 }, due_reviews: 0, complete: false,
     modules: [{ id: 'm1', name: 'Module one', objective: '', order: 0, mastered: 0, total: 6,
-      knowledge_points: [point('a', 'taught'), point('b'), point('c', 'untaught'), point('d', 'taught_qa'), point('e', 'in_progress'), point('f', 'migration_pending')] }] },
+      knowledge_points: [point('a', 'taught'), point('b'), point('c', 'untaught'), point('d', 'taught_qa'), point('e', 'in_progress')] }] },
   reviews: [], learner_profile: null, session_count: 0, updated_at: 0,
 } as unknown as MasteryTopic
 
@@ -30,7 +30,5 @@ it('labels each teaching state and keeps the Next badge on the cursor', () => {
   expect(rows[2]).toHaveTextContent('Next')
   expect(rows[3]).toHaveTextContent('Taught through Q&A')
   expect(rows[4]).toHaveTextContent('Teaching in progress')
-  expect(rows[5]).toHaveTextContent('Not ready')
-  expect(rows[5]).not.toHaveTextContent('Not taught')
   expect(rows[0]).not.toHaveTextContent('Mastered')
 })

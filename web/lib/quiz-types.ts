@@ -71,13 +71,3 @@ export function buildQuizFollowupConfig(
     followup_question_context: context,
   };
 }
-
-export const QUIZ_TYPE_LABEL_KEYS: Record<NormalizedQuizQuestionType, string> =
-  {
-    choice: "Multiple Choice",
-    concept: "Concept Question",
-    fill_in_blank: "Fill in the Blank",
-    short_answer: "Short Answer",
-    written: "Essay",
-    coding: "Coding",
-  };

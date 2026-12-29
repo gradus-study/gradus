@@ -1,11 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 /**
- * The course page's outline, conversations, books, practice, and course actions.
+ * The course page's outline, conversations, books, and course actions.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "./fixtures/academic-metadata-loaded";
-import { readPracticeCount, savePracticeCount } from "@/lib/practice-count";
 import { api, cleanupMyLearningTest, fetchCalls, notifications, setupMyLearningTest } from "@/tests/helpers/tm-my-learning-support";
 
 vi.mock("next/navigation", () => ({
@@ -96,7 +95,7 @@ describe("course page", () => {
     expect(within(availableRow).queryByText("Shared access revoked")).toBeNull();
   });
 
-  it("shows progress, the outline with the current section, and the course's conversations, books and reviews", async () => {
+  it("shows progress, the outline with the current section, and the course's conversations and books", async () => {
     render(<TmCourseDetail courseId="calc" />);
     expect(await screen.findByRole("heading", { level: 1, name: /Calculus/ })).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "Course progress" }).getAttribute("aria-valuenow")).toBe("41");
@@ -110,10 +109,6 @@ describe("course page", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /Books/ }));
     expect(screen.getByRole("link", { name: /Thomas' Calculus/ }).getAttribute("href")).toBe("/knowledge-bases/Calculus%20shelf");
-
-    fireEvent.click(screen.getByRole("tab", { name: /Practice/ }));
-    expect(screen.getByText("Due for review: 2")).toBeTruthy();
-    expect(screen.getByText("Limit laws")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Start learning" }));
     expect(api.push).toHaveBeenCalledWith("/chat?mode=learning&path=p_calc");
@@ -138,88 +133,14 @@ describe("course page", () => {
     render(<TmCourseDetail courseId="calc" />);
     const chats = await screen.findByRole("tab", { name: /Conversations/ });
     const books = screen.getByRole("tab", { name: /Books/ });
-    const practice = screen.getByRole("tab", { name: /Practice/ });
     chats.focus();
 
     fireEvent.keyDown(chats, { key: "ArrowRight" });
     expect(books).toHaveFocus();
-    fireEvent.keyDown(books, { key: "End" });
-    expect(practice).toHaveFocus();
-    fireEvent.keyDown(practice, { key: "Home" });
+    fireEvent.keyDown(books, { key: "Home" });
     expect(chats).toHaveFocus();
-    fireEvent.keyDown(chats, { key: "ArrowLeft" });
-    expect(practice).toHaveFocus();
-  });
-
-  it("practises a chapter from the practice tab: count first, then cards in the main area", async () => {
-    savePracticeCount("chapter", 3);
-    api.notebookEntries = {
-      items: [
-        { id: 41, created_at: 20 },
-        { id: 42, created_at: 10 },
-      ],
-      total: 2,
-    };
-    api.practiceQuestion = {
-      entry: {
-        id: 41,
-        session_id: "lesson",
-        session_title: "Lesson",
-        turn_id: "",
-        question_id: "q41",
-        question: "Differentiate x squared.",
-        question_type: "single_choice",
-        options: { A: "2x", B: "x" },
-        correct_answer: "A",
-        explanation: "The power rule.",
-        difficulty: "",
-        user_answer: "",
-        source: "mastery_path",
-        material_id: "",
-        material_title: "",
-        section_id: "",
-        section_title: "",
-        score_trend: "new",
-        is_correct: false,
-        resolved: false,
-        bookmarked: false,
-        followup_session_id: "",
-        created_at: 20,
-        updated_at: 20,
-      },
-      state: { version: 0, review_count: 0, is_mistake: false, due_at: null },
-    };
-
-    render(<TmCourseDetail courseId="calc" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Practice/ }));
-
-    // The outline has no per-section practice shortcut; the chapter row is the way in.
-    expect(screen.queryByRole("button", { name: /practice this section/i })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Derivatives" }));
-
-    const dialog = await screen.findByRole("dialog", { name: "Derivatives" });
-    expect(within(dialog).getByLabelText("Number of questions")).toHaveValue(3);
-    fireEvent.change(within(dialog).getByLabelText("Number of questions"), { target: { value: "7" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Start practice" }));
-
-    // The count reaches the bank read, and the recalled preference is written only now.
-    await waitFor(() =>
-      expect(
-        fetchCalls.some(
-          (call) =>
-            call.method === "GET" &&
-            call.pathname === "/api/question-notebook/entries" &&
-            call.searchParams.get("mastery_path_id") === "p_calc" &&
-            call.searchParams.get("knowledge_point_id") === "k2" &&
-            call.searchParams.get("limit") === "7",
-        ),
-      ).toBe(true),
-    );
-    expect(readPracticeCount("chapter")).toBe(7);
-    expect(await screen.findByText("Differentiate x squared.")).toBeTruthy();
-    expect(screen.getByText("2 remaining")).toBeTruthy();
-    // Review stays in the main area: the sheet has closed and nothing is modal.
-    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(chats, { key: "ArrowRight" });
+    expect(books).toHaveFocus();
   });
 
   it("renames the course against the revision it shows", async () => {

@@ -12,7 +12,6 @@ type SelectableSpaceKey =
   | "knowledge"
   | "chat_history"
   | "my_agents"
-  | "question_bank"
   | "persona";
 
 export interface ChatSpaceSelectionCounts {
@@ -20,7 +19,6 @@ export interface ChatSpaceSelectionCounts {
   knowledge: number;
   chatHistory: number;
   myAgents: number;
-  questionBank: number;
   persona: number;
 }
 
@@ -47,7 +45,6 @@ const ITEM_ORDER: SelectableSpaceKey[] = [
   "knowledge",
   "chat_history",
   "my_agents",
-  "question_bank",
   "persona",
 ];
 
@@ -64,8 +61,6 @@ function countFor(
       return counts.chatHistory;
     case "my_agents":
       return counts.myAgents;
-    case "question_bank":
-      return counts.questionBank;
     case "persona":
       return counts.persona;
     default:

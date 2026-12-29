@@ -79,7 +79,6 @@ export function Harness({
           myAgents: 0,
 
 
-          questionBank: 0,
           persona: 0,
         }}
         knowledgeAvailable={false}
@@ -87,7 +86,6 @@ export function Harness({
         onSelectAttach={vi.fn()}
 
         onSelectHistoryPicker={vi.fn()}
-        onSelectQuestionBankPicker={vi.fn()}
         onSelectPersonaPicker={vi.fn()}
         draftSessionId={sessionKey}
         composeTab={composeTab}

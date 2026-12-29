@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next";
 
 import { useAcademicMetadata, useDisciplineLabel } from "@/hooks/useAcademicMetadata";
 import { AcademicMetadataRetry } from "@/components/AcademicMetadataRetry";
-import { ChapterPractice } from "@/components/learning/practice/ChapterPractice";
 import { demoCanDoOverlay } from "@/lib/kp-can-do";
 import type { CourseBook } from "@/lib/course-api";
 import type { MapModule } from "@/lib/learning-api";
@@ -36,8 +35,8 @@ import { SectionKnowledgePoints } from "./SectionKnowledgePoints";
 import { TmPageHead } from "./TmPageHead";
 import { useCourseActions, useCourseData } from "./useCourseData";
 
-type Tab = "chats" | "books" | "practice";
-const TABS: readonly Tab[] = ["chats", "books", "practice"];
+type Tab = "chats" | "books";
+const TABS: readonly Tab[] = ["chats", "books"];
 
 /**
  * A course's page: its progress and outline, then its
@@ -107,7 +106,6 @@ export function TmCourseDetail({ courseId }: { courseId: string }) {
         ) : (
           <CourseBody
             summary={summary}
-            onReviewed={reload}
             onArchived={() => {
               // Its own notice said where it went; the redirect above must not repeat it.
               left.current = true;
@@ -119,14 +117,11 @@ export function TmCourseDetail({ courseId }: { courseId: string }) {
     </section>
   );
 }
-
 function CourseBody({
   summary,
-  onReviewed,
   onArchived,
 }: {
   summary: CourseSummary;
-  onReviewed: () => void;
   onArchived: () => void;
 }) {
   const { t } = useTranslation();
@@ -138,7 +133,7 @@ function CourseBody({
   const modules = [...(topic?.map.modules ?? [])].sort((a, b) => a.order - b.order);
   const current = currentModule(topic);
   const books = courseBooks(topic);
-  const counts: Record<Tab, number> = { chats: summary.sessions.length, books: books.length, practice: summary.due };
+  const counts: Record<Tab, number> = { chats: summary.sessions.length, books: books.length };
   const [tab, setTab] = useState<Tab>("chats");
   // Each section opens its knowledge points; the choice is remembered per course.
   const expanded = useExpandedSections(`course:${course.path_id}`);
@@ -242,18 +237,15 @@ function CourseBody({
       <div role="tabpanel" id={`tm-course-panel-${tab}`} aria-labelledby={`tm-course-tab-${tab}`} tabIndex={0}>
         {tab === "chats" && <CourseChats summary={summary} />}
         {tab === "books" && <CourseBooks books={books} courseBooks={course.books} />}
-        {tab === "practice" && <CoursePractice summary={summary} modules={modules} onReviewed={onReviewed} />}
       </div>
     </>
   );
 }
-
 function Tabs({ tab, onTab, counts }: { tab: Tab; onTab: (tab: Tab) => void; counts: Record<Tab, number> }) {
   const { t } = useTranslation();
   const labels: Record<Tab, string> = {
     chats: t("shell.course.chats"),
     books: t("shell.course.books"),
-    practice: t("shell.course.practice"),
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -350,40 +342,5 @@ function CourseBooks({
         );
       })}
     </ul>
-  );
-}
-
-function CoursePractice({
-  summary,
-  modules,
-  onReviewed,
-}: {
-  summary: CourseSummary;
-  modules: MapModule[];
-  onReviewed: () => void;
-}) {
-  const { t } = useTranslation();
-  const { review } = useCourseActions();
-  return (
-    <>
-      <div className="tm-practice-head">
-        <span className="tm-list-meta">{t("shell.course.dueCount", { count: summary.due })}</span>
-        {summary.due > 0 && (
-          <Button size="sm" onClick={() => review(summary)}>
-            {t("shell.course.review")}
-          </Button>
-        )}
-      </div>
-      {summary.dueTitles.length > 0 && (
-        <ul className="tm-list">
-          {summary.dueTitles.map((title, index) => (
-            <li key={`${index}:${title}`} className="tm-list-row is-static">
-              <span className="tm-list-title">{title}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <ChapterPractice pathId={summary.course.path_id} modules={modules} onSessionEnd={onReviewed} />
-    </>
   );
 }

@@ -405,21 +405,19 @@ const KNOWLEDGE_ITEM = "data-tm-knowledge";
 
 /**
  * The ＋ menu: add a file, choose knowledge bases, or refer to an
- * earlier chat, a notebook or the question bank. Each reference opens the
+ * earlier chat. Each reference opens the
  * picker the composer already has. Knowledge bases are a submenu: → or Enter
  * opens it, ← or Escape goes back to 「知识库」.
  */
 export function PlusMenu({
   onAttach,
   onHistory,
-  onQuestionBank,
   knowledge,
   webSearch,
   disabled = false,
 }: {
   onAttach: () => void;
   onHistory: () => void;
-  onQuestionBank: () => void;
   knowledge?: PlusMenuKnowledge | null;
   /** Normal mode, where search is available: the web search switch. */
   webSearch?: { on: boolean; onChange: (on: boolean) => void } | null;
@@ -559,10 +557,6 @@ export function PlusMenu({
               <button type="button" role="menuitem" className="dt-menu-item" onClick={run(onHistory)}>
                 <MessageSquareText size={16} strokeWidth={1.6} aria-hidden />
                 <span>{t("shell.composer.referChat")}</span>
-              </button>
-              <button type="button" role="menuitem" className="dt-menu-item" onClick={run(onQuestionBank)}>
-                <BookOpenCheck size={16} strokeWidth={1.6} aria-hidden />
-                <span>{t("shell.composer.referQuestionBank")}</span>
               </button>
             </>
           )}
