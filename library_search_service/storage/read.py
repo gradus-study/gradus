@@ -58,16 +58,28 @@ def _passage(row: sqlite3.Row) -> ReadPassage:
     )
 
 
-def _passage_select(where: str) -> str:
-    return f"""SELECT p.chunk_id, p.document_key, p.row_id, c.source_digest,
+def _passage_select(where: str, scoped: bool = False) -> str:
+    scope = "WHERE p.document_key=? AND c.source_digest=?" if scoped else ""
+    return f"""WITH ranked AS (
+        SELECT p.chunk_id, p.document_key, p.row_id, c.source_digest,
         c.file_name, c.page_index, c.page, c.page_label, c.locator_kind,
         c.block_ids, c.page_source, c.alignment_score, c.alignment_method,
         c.reference_text, c.section, c.content,
-        (SELECT count(*) FROM library_passages AS prior
-         JOIN chunks AS pc ON pc.id=prior.internal_chunk_id
-         WHERE prior.document_key=p.document_key
-           AND pc.source_digest=c.source_digest AND pc.id<c.id) AS ordinal
+        row_number() OVER (
+            PARTITION BY p.document_key, c.source_digest ORDER BY c.id
+        ) - 1 AS ordinal,
+        count(*) OVER (
+            PARTITION BY p.document_key, c.source_digest
+        ) AS version_count,
+        c.id AS internal_id
         FROM library_passages AS p JOIN chunks AS c ON c.id=p.internal_chunk_id
+        {scope}
+    )
+    SELECT chunk_id, document_key, row_id, source_digest, file_name, page_index,
+        page, page_label, locator_kind, block_ids, page_source, alignment_score,
+        alignment_method, reference_text, section, content, ordinal, version_count,
+        internal_id
+        FROM ranked
         WHERE {where}"""
 
 
@@ -298,7 +310,21 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
             results: list[sqlite3.Row] = []
             missing: list[str] = []
             for chunk_id in item.chunk_ids:
-                row = connection.execute(_passage_select("p.chunk_id=?"), (chunk_id,)).fetchone()
+                identity = connection.execute(
+                    """SELECT p.document_key, c.source_digest
+                       FROM library_passages AS p
+                       JOIN chunks AS c ON c.id=p.internal_chunk_id
+                       WHERE p.chunk_id=?""",
+                    (chunk_id,),
+                ).fetchone()
+                if identity is None:
+                    missing.append(chunk_id)
+                    continue
+                scope_params = (identity["document_key"], identity["source_digest"])
+                row = connection.execute(
+                    _passage_select("chunk_id=?", scoped=True),
+                    (*scope_params, chunk_id),
+                ).fetchone()
                 if row is None:
                     missing.append(chunk_id)
                     continue
@@ -307,15 +333,16 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                     for direction in ("<", ">"):
                         adjacent = connection.execute(
                             _passage_select(
-                                f"p.document_key=? AND c.source_digest=? AND c.id {direction} "
-                                "(SELECT internal_chunk_id FROM library_passages WHERE chunk_id=?)"
+                                f"document_key=? AND source_digest=? AND internal_id {direction} "
+                                "(SELECT internal_chunk_id FROM library_passages WHERE chunk_id=?)",
+                                scoped=True,
                             )
                             + (
-                                " ORDER BY c.id DESC LIMIT 1"
+                                " ORDER BY internal_id DESC LIMIT 1"
                                 if direction == "<"
-                                else " ORDER BY c.id ASC LIMIT 1"
+                                else " ORDER BY internal_id ASC LIMIT 1"
                             ),
-                            (row["document_key"], row["source_digest"], chunk_id),
+                            (*scope_params, row["document_key"], row["source_digest"], chunk_id),
                         ).fetchone()
                         if adjacent is not None:
                             results.append(adjacent)
@@ -335,7 +362,7 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                 truncated=len(unique) > item.limit,
             )
         if isinstance(item, DocumentPassagesRead):
-            clauses = ["p.document_key=?"]
+            clauses = ["document_key=?"]
             params: list[Any] = [item.document_key]
             digest = item.source_digest
             if digest is None:
@@ -357,29 +384,26 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                 raise ReadFailure(
                     "document_not_found", "The requested document version was not found."
                 )
-            clauses.append("c.source_digest=?")
+            clauses.append("source_digest=?")
             params.append(digest)
             if item.page_index_start is not None:
-                clauses.append("c.page_index>=?")
+                clauses.append("page_index>=?")
                 params.append(item.page_index_start)
             if item.page_index_end is not None:
-                clauses.append("c.page_index<=?")
+                clauses.append("page_index<=?")
                 params.append(item.page_index_end)
             if item.start_ordinal is not None:
                 clauses.append(
-                    "(SELECT count(*) FROM library_passages x JOIN chunks xc "
-                    "ON xc.id=x.internal_chunk_id WHERE x.document_key=p.document_key "
-                    "AND xc.source_digest=c.source_digest AND xc.id "
-                    + ("<=" if item.direction == "backward" else ">=")
-                    + " c.id) "
-                    + ("<= ?" if item.direction == "backward" else ">= ?")
+                    "(ordinal + 1 <= ?)"
+                    if item.direction == "backward"
+                    else "(version_count - ordinal >= ?)"
                 )
                 params.append(item.start_ordinal + 1)
             if item.section_contains:
                 clauses.append(
                     "("
                     + " OR ".join(
-                        "instr(coalesce(c.section, ''), ?) > 0" for _ in item.section_contains
+                        "instr(coalesce(section, ''), ?) > 0" for _ in item.section_contains
                     )
                     + ")"
                 )
@@ -388,15 +412,16 @@ def read(registry: LibraryRegistry, request: ReadRequest) -> ReadResponse:
                 clauses.append(
                     "("
                     + " OR ".join(
-                        "instr(substr(c.content, 1, 160), ?) > 0" for _ in item.text_prefix_contains
+                        "instr(substr(content, 1, 160), ?) > 0" for _ in item.text_prefix_contains
                     )
                     + ")"
                 )
                 params.extend(item.text_prefix_contains)
             order = "DESC" if item.direction == "backward" else "ASC"
             rows = connection.execute(
-                _passage_select(" AND ".join(clauses)) + f" ORDER BY c.id {order} LIMIT ?",
-                [*params, item.limit + 1],
+                _passage_select(" AND ".join(clauses), scoped=True)
+                + f" ORDER BY internal_id {order} LIMIT ?",
+                [item.document_key, digest, *params, item.limit + 1],
             ).fetchall()
             truncated = len(rows) > item.limit
             rows = rows[: item.limit]

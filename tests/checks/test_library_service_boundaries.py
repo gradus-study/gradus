@@ -95,7 +95,7 @@ def test_direct_fulltext_sqlite_import_fails(tmp_path: Path) -> None:
     )
     messages = fulltext_sqlite_violations(tmp_path)
     assert len(messages) == 3
-    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
 
 
 def test_direct_fulltext_sqlite_call_and_connect_fail(tmp_path: Path) -> None:
@@ -111,7 +111,7 @@ def test_direct_fulltext_sqlite_call_and_connect_fail(tmp_path: Path) -> None:
     )
     messages = fulltext_sqlite_violations(tmp_path)
     assert len(messages) == 3
-    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
 
 
 def test_aliased_sqlite_connect_to_fulltext_fails(tmp_path: Path) -> None:
@@ -127,7 +127,7 @@ def test_aliased_sqlite_connect_to_fulltext_fails(tmp_path: Path) -> None:
     )
     messages = fulltext_sqlite_violations(tmp_path)
     assert len(messages) == 2
-    assert all("lib.read.v1 / lib.search.v2 / lib.status.v1" in msg for msg in messages)
+    assert all("lib.read.v1 / lib.search.v2 / lib.status.v2" in msg for msg in messages)
 
 
 def test_direct_fulltext_sqlite_exemptions_pass(tmp_path: Path) -> None:

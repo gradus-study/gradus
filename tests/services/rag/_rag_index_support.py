@@ -52,7 +52,7 @@ def stored_rows(directory: Path) -> list[dict[str, Any]]:
 def service_status(directory: Path) -> dict[str, Any]:
     return asyncio.run(
         from_env().status(
-            {"schema_version": "lib.status.v1", "library_ids": [_library_id(directory)]}
+            {"schema_version": "lib.status.v2", "library_ids": [_library_id(directory)]}
         )
     )["libraries"][0]
 

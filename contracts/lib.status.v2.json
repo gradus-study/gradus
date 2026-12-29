@@ -167,7 +167,7 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "lib.status.v1",
+          "const": "lib.status.v2",
           "description": "Identifies the exact status contract version.",
           "title": "Schema Version",
           "type": "string"
@@ -194,6 +194,7 @@
               "rerank",
               "add_document",
               "remove_document",
+              "delete_library",
               "move_document",
               "rebuild",
               "status",
@@ -213,8 +214,8 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "lib.status.v1",
-          "default": "lib.status.v1",
+          "const": "lib.status.v2",
+          "default": "lib.status.v2",
           "description": "Identifies the exact status contract version.",
           "title": "Schema Version",
           "type": "string"
@@ -238,9 +239,9 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:lib.status.v1",
+  "$id": "urn:gradus:contract:lib.status.v2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "lib.status.v1",
+  "title": "lib.status.v2",
   "x-roles": {
     "request": "StatusRequest",
     "response": "StatusResponse"

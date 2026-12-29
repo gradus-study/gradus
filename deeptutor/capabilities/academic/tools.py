@@ -17,6 +17,10 @@ from deeptutor.capabilities.academic.course_tools import (
     REVISE_OUTLINE,
     UNDO_OUTLINE,
 )
+from deeptutor.capabilities.academic.history import (
+    ReadEarlierTurnTool,
+    ReadPointLearningRecordTool,
+)
 from deeptutor.capabilities.academic.reading import ANY_COURSE, CourseReading
 from deeptutor.capabilities.academic.records import CourseRecords
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
@@ -37,6 +41,8 @@ ACADEMIC_TOOLS: frozenset[str] = frozenset(
         "export_document",
         "find_practice_material",
         "list_courses",
+        "read_earlier_turn",
+        "read_point_learning_record",
         "read_sent_file",
         REVISE_OUTLINE,
         UNDO_OUTLINE,
@@ -202,4 +208,6 @@ __all__ = [
     "AcademicStatusTool",
     "AcademicWriteFileTool",
     "ListCoursesTool",
+    "ReadEarlierTurnTool",
+    "ReadPointLearningRecordTool",
 ]
