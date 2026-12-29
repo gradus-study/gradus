@@ -11,7 +11,6 @@ import asyncio
 from collections.abc import Awaitable
 import json
 from pathlib import Path
-import sqlite3
 import threading
 import time
 from types import SimpleNamespace
@@ -26,13 +25,13 @@ from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 from deeptutor.services.rag.pipelines.library_search import book_catalog
 from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block, page
-from tests._support.recognized_books import (
-    add_book,
-    kept_catalogs,
-    rename_kept_section,
-    resource,
-)
+from tests._support.recognized_books import add_book, resource
 from tests._support.timing import HANG_GUARD_S, eventually
+from tests.services.rag._catalog_service_support import (
+    catalogs,
+    document_id,
+    rename_catalog_section,
+)
 
 pytestmark = pytest.mark.usefixtures("explicit_account", "no_catalog_scheduler")
 
@@ -50,8 +49,12 @@ def books(libraries):
 
 
 def _sections(library, key: str) -> list[str]:
-    kept = json.loads(kept_catalogs(library)[key].read_text(encoding="utf-8"))
+    kept = json.loads(catalogs(library)[key].read_text(encoding="utf-8"))
     return [section["title"] for section in kept["sections"]]
+
+
+def _open_book(library, key: str) -> None:
+    assert TreeCatalogBuilder.document_sections(resource(library), document_id(library, key))
 
 
 def _held_library(libraries, disk, name: str):
@@ -66,22 +69,28 @@ def _held_library(libraries, disk, name: str):
 async def _reading(builds: BookCatalogBuilds, disk, busy: list[Any]) -> asyncio.Future[Any]:
     """Have a reader open the book of each held library, and return once all builds hang."""
     readers = asyncio.gather(
-        *(builds.build(resource(library), "held.pdf", timeout=HANG_GUARD_S) for library in busy)
+        *(
+            builds.build(resource(library), document_id(library, "held.pdf"), timeout=HANG_GUARD_S)
+            for library in busy
+        )
     )
     await eventually(lambda: len(disk.begun) == len(busy))
     return readers
 
 
 def _slow_index(monkeypatch: pytest.MonkeyPatch) -> set[int]:
-    """Make every opening of an index slow, and collect the threads that do it."""
+    """Observe persisted catalog reads and collect the threads that do them."""
     threads: set[int] = set()
-    connect = sqlite3.connect
+    read_text = Path.read_text
 
-    def slow(*args: Any, **kwargs: Any) -> sqlite3.Connection:
-        threads.add(threading.get_ident())
-        return connect(*args, **kwargs)
+    def slow(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path.parent.name == ".library_search_service" and path.name.startswith(
+            "p1b11d_document_catalog_"
+        ):
+            threads.add(threading.get_ident())
+        return read_text(path, *args, **kwargs)
 
-    monkeypatch.setattr(sqlite3, "connect", slow)
+    monkeypatch.setattr(Path, "read_text", slow)
     return threads
 
 
@@ -109,8 +118,8 @@ async def _ticks_during(work: Awaitable[Any]) -> int:
 def test_startup_sweep_builds_only_missing_documents_in_one_slot(libraries, disk) -> None:
     opened = libraries.site("opened", {"fresh.md": _guide("fresh"), "stale.md": _guide("stale")})
     opened.index()
-    opened.open_book("fresh.md")
-    rename_kept_section(kept_catalogs(opened)["fresh.md"], "只在文件里")
+    _open_book(opened, "fresh.md")
+    rename_catalog_section(catalogs(opened)["fresh.md"], "只在文件里")
     held = [_held_library(libraries, disk, name) for name in ("stale-1", "stale-2")]
 
     async def run() -> None:
@@ -123,7 +132,7 @@ def test_startup_sweep_builds_only_missing_documents_in_one_slot(libraries, disk
         # Long enough for a second build to start beside the first.
         await asyncio.sleep(0)
         assert len(disk.begun) == 1
-        assert [list(kept_catalogs(library)) for library in held] == [[], []]
+        assert [list(catalogs(library)) for library in held] == [[], []]
         disk.answer_all()
         await asyncio.wait_for(sweep, HANG_GUARD_S)
 
@@ -136,13 +145,13 @@ def test_startup_sweep_builds_only_missing_documents_in_one_slot(libraries, disk
 
 
 def test_the_sweep_keeps_the_loop_responsive_with_many_fresh_books(libraries, monkeypatch) -> None:
-    """Freshness hits must not pile SQLite/JSON reads onto the event loop."""
+    """Freshness hits must not pile catalog-file reads onto the event loop."""
     keys = [f"book-{index}.md" for index in range(30)]
     library = libraries.site("books", {key: _guide(key) for key in keys})
     library.index()
     for key in keys:
-        library.open_book(key)
-    written = {key: path.stat().st_mtime_ns for key, path in kept_catalogs(library).items()}
+        _open_book(library, key)
+    written = {key: path.stat().st_mtime_ns for key, path in catalogs(library).items()}
     seen_threads = _slow_index(monkeypatch)
     prebuild = BookCatalogPrebuild(BookCatalogBuilds())
 
@@ -152,17 +161,19 @@ def test_the_sweep_keeps_the_loop_responsive_with_many_fresh_books(libraries, mo
     assert seen_threads
     assert threading.get_ident() not in seen_threads
     assert ticks >= 5
-    assert {key: path.stat().st_mtime_ns for key, path in kept_catalogs(library).items()} == written
+    assert {key: path.stat().st_mtime_ns for key, path in catalogs(library).items()} == written
 
 
 def test_a_fresh_catalog_hit_reads_off_the_event_loop(books, monkeypatch) -> None:
     """The reader's persisted-catalog hit path is disk work, not loop work."""
-    books.open_book("book.md")
-    rename_kept_section(kept_catalogs(books)["book.md"], "只在文件里")
+    _open_book(books, "book.md")
+    rename_catalog_section(catalogs(books)["book.md"], "只在文件里")
     seen_threads = _slow_index(monkeypatch)
 
     catalog = asyncio.run(
-        BookCatalogBuilds().build(resource(books), "book.md", timeout=HANG_GUARD_S)
+        BookCatalogBuilds().build(
+            resource(books), document_id(books, "book.md"), timeout=HANG_GUARD_S
+        )
     )
 
     assert [section["title"] for section in catalog.sections] == ["只在文件里"]
@@ -171,17 +182,18 @@ def test_a_fresh_catalog_hit_reads_off_the_event_loop(books, monkeypatch) -> Non
 
 
 def test_startup_sweep_rebuilds_a_catalog_made_stale_by_a_rule_bump(books, monkeypatch) -> None:
-    books.open_book("book.md")
-    path = kept_catalogs(books)["book.md"]
+    _open_book(books, "book.md")
+    path = catalogs(books)["book.md"]
     version = book_catalog._CATALOG_RULE_VERSION
     assert json.loads(path.read_text(encoding="utf-8"))["rule_version"] == version
 
     monkeypatch.setattr(book_catalog, "_CATALOG_RULE_VERSION", version + 1)
-    assert TreeCatalogBuilder.cached_document_sections(resource(books), "book.md") is None
+    key = document_id(books, "book.md")
+    assert TreeCatalogBuilder.cached_document_sections(resource(books), key) is None
 
     asyncio.run(BookCatalogPrebuild(BookCatalogBuilds()).sweep(resources=[resource(books)]))
 
-    assert TreeCatalogBuilder.cached_document_sections(resource(books), "book.md") is not None
+    assert TreeCatalogBuilder.cached_document_sections(resource(books), key) is not None
     assert json.loads(path.read_text(encoding="utf-8"))["rule_version"] == version + 1
 
 
@@ -197,18 +209,12 @@ def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libra
     for name, library in made.items():
         library.index()
         library.configure(rag_provider=providers[name])
-    [meta] = made["legacy-cheap"].folder.glob("version-*/meta.json")
-    meta.write_text(
-        json.dumps({**json.loads(meta.read_text(encoding="utf-8")), "provider": "library_search"}),
-        encoding="utf-8",
-    )
-
     sweep = BookCatalogPrebuild(BookCatalogBuilds()).sweep(
         resources=[resource(library) for library in made.values()]
     )
     asyncio.run(sweep)
 
-    assert [name for name, library in made.items() if kept_catalogs(library)] == ["cheap"]
+    assert [name for name, library in made.items() if catalogs(library)] == ["cheap"]
 
 
 def test_the_sweep_walk_runs_on_a_worker_thread(books, monkeypatch) -> None:
@@ -228,7 +234,7 @@ def test_the_sweep_walk_runs_on_a_worker_thread(books, monkeypatch) -> None:
     assert threading.get_ident() not in {thread_id for thread_id, _name in walked}
     assert "book-catalog-worker" in walked[0][1]
     assert ticks >= 3
-    assert list(kept_catalogs(books)) == ["book.md"]
+    assert list(catalogs(books)) == ["book.md"]
 
 
 # Who starts it
@@ -244,8 +250,8 @@ def test_start_schedules_the_sweep_without_blocking_the_loop(books, monkeypatch)
         assert prebuild._sweep_task is None
         await prebuild.start_leader_sweep()
         assert not prebuild._sweep_task.done()
-        assert kept_catalogs(books) == {}
-        await eventually(lambda: list(kept_catalogs(books)) == ["book.md"])
+        assert catalogs(books) == {}
+        await eventually(lambda: list(catalogs(books)) == ["book.md"])
         await prebuild.stop()
 
     asyncio.run(run())
@@ -276,7 +282,7 @@ def test_only_the_leader_process_starts_the_startup_sweep(books, monkeypatch) ->
         ]
         await asyncio.gather(*(supervisor.start() for supervisor in supervisors))
         try:
-            await eventually(lambda: list(kept_catalogs(books)) == ["book.md"])
+            await eventually(lambda: list(catalogs(books)) == ["book.md"])
             # Several more elections: the other process does not start one either.
             await asyncio.sleep(0)
             sweeps = [prebuild._sweep_task is not None for prebuild in prebuilds.values()]
@@ -303,7 +309,7 @@ def test_the_flag_off_disables_the_sweep_and_ingest_hook(books, monkeypatch) -> 
 
     asyncio.run(boot())
 
-    assert kept_catalogs(books) == {}
+    assert catalogs(books) == {}
 
 
 # Leaving room for readers
@@ -322,14 +328,14 @@ def test_sweep_yields_while_every_slot_is_busy(books, libraries, disk, monkeypat
     async def run() -> None:
         readers = await _reading(builds, disk, busy)
         await prebuild.sweep(resources=[resource(books)])
-        assert kept_catalogs(books) == {}
+        assert catalogs(books) == {}
         await prebuild.stop()
         disk.answer_all()
         await readers
 
     asyncio.run(run())
 
-    assert kept_catalogs(books) == {}
+    assert catalogs(books) == {}
 
 
 def test_sweep_slot_waits_do_not_spend_build_attempts(books, libraries, disk, monkeypatch) -> None:
@@ -348,14 +354,14 @@ def test_sweep_slot_waits_do_not_spend_build_attempts(books, libraries, disk, mo
         # attempt would have given the book up by now.
         await asyncio.sleep(0)
         assert not sweep.done()
-        assert kept_catalogs(books) == {}
+        assert catalogs(books) == {}
         disk.answer_all()
         await readers
         await asyncio.wait_for(sweep, HANG_GUARD_S)
 
     asyncio.run(run())
 
-    assert list(kept_catalogs(books)) == ["book.md"]
+    assert list(catalogs(books)) == ["book.md"]
 
 
 def test_a_reader_build_starts_while_a_background_build_holds_a_slot(
@@ -368,18 +374,20 @@ def test_a_reader_build_starts_while_a_background_build_holds_a_slot(
 
     async def run() -> Any:
         prebuild = BookCatalogPrebuild(builds, loop=asyncio.get_running_loop())
-        prebuild.schedule(resource(background), "held.pdf")
+        prebuild.schedule(resource(background), document_id(background, "held.pdf"))
         await eventually(lambda: bool(disk.begun))
-        catalog = await builds.build(resource(books), "book.md", timeout=HANG_GUARD_S)
-        assert list(kept_catalogs(books)) == ["book.md"]
+        catalog = await builds.build(
+            resource(books), document_id(books, "book.md"), timeout=HANG_GUARD_S
+        )
+        assert list(catalogs(books)) == ["book.md"]
         # The background build is still at work.
-        assert kept_catalogs(background) == {}
+        assert catalogs(background) == {}
         disk.answer_all()
-        await eventually(lambda: list(kept_catalogs(background)) == ["held.pdf"])
+        await eventually(lambda: list(catalogs(background)) == ["held.pdf"])
         await prebuild.stop()
         return catalog
 
     catalog = asyncio.run(run())
 
-    assert catalog.document.document_key == "book.md"
+    assert catalog.document.document_key == document_id(books, "book.md")
     assert [section["title"] for section in catalog.sections] == ["第一章"]
