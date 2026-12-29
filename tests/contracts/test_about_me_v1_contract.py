@@ -41,7 +41,6 @@ def test_synthetic_examples_in_both_validators(name: str, payload: dict[str, Any
         ("request", "basic", {"schema_version": "dt.about_me.v2"}),
         ("request", "basic", {"grant": ""}),
         ("request", "basic", {"user_id": "caller-selected owner"}),
-        ("response", "written", {"schema_version": "dt.learning_record.v1"}),
         ("response", "written", {"address": "x" * (ADDRESS_MAX + 1)}),
         ("response", "written", {"address": " padded"}),
         ("response", "written", {"address": "two\nlines"}),

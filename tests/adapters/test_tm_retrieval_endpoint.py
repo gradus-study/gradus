@@ -187,6 +187,16 @@ def _signed(payload: dict[str, object], secret: str) -> str:
     return f"{segment}.{encoded}"
 
 
+def test_learning_record_path_is_no_longer_registered() -> None:
+    response = _client(StubSearcher()).post(
+        "/internal/tm/learning/record",
+        headers=_headers(),
+        json={},
+    )
+
+    assert response.status_code == 404
+
+
 def test_valid_request_defaults_top_k_and_returns_closed_outcome() -> None:
     searcher = StubSearcher()
     response = _client(searcher).post(

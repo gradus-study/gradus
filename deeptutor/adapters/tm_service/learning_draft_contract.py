@@ -1,8 +1,7 @@
 """Academic fact contracts served to the tutor.
 
-``deeptutor.mastery_snapshot.v3`` is attached to every mastery turn (``MasterySnapshotBuilder``) and
-``dt.learning_record.v1`` is served at ``POST /internal/tm/learning/record``. Model docstrings and titles are
-part of the published schemas.
+``deeptutor.mastery_snapshot.v3`` is attached to every mastery turn (``MasterySnapshotBuilder``). Model docstrings
+and titles are part of the published schemas.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import MasteryOpenQuestion, NotationItem
 
 MASTERY_SNAPSHOT_V3 = "deeptutor.mastery_snapshot.v3"
-LEARNING_RECORD_V1 = "dt.learning_record.v1"
 
 ExplanationState = Literal["not_started", "in_progress", "explained", "explained_qa_only"]
 
@@ -64,7 +62,6 @@ class SnapshotPrevious(_Closed):
     learning_objective: str | None
     last_turn: LearningRecordTurn | None
 
-
 _READY_FIELDS = ("current", "prerequisites", "previous")
 
 
@@ -108,39 +105,3 @@ class MasterySnapshotV3(_Closed):
             if any(field not in value for field in _READY_FIELDS):
                 raise ValueError("a ready snapshot requires current, prerequisites and previous")
         return value
-
-
-class LearningRecordExplanationTurn(LearningRecordTurn):
-    kind: Literal["explanation_turn"]
-
-
-class LearningRecordAttempt(_Closed):
-    kind: Literal["attempt"]
-    turn_id: str
-    session_id: str
-    at: float = Field(allow_inf_nan=False, description="Unix seconds.")
-    question_id: str
-    result: Literal["correct", "incorrect", "partial"]
-    scored: bool
-
-
-LearningRecordEntry = Annotated[
-    LearningRecordExplanationTurn | LearningRecordAttempt, Field(discriminator="kind")
-]
-
-
-class LearningRecordRequest(_Closed):
-    """Read-only query; owner, workspace and turn authorization come from the per-turn grant."""
-
-    schema_version: Literal["dt.learning_record.v1"]
-    grant: str
-    kp_id: str
-    limit: int = Field(default=20, ge=1, le=50)
-
-
-class LearningRecordResponse(_Closed):
-    schema_version: Literal["dt.learning_record.v1"]
-    kp_id: str
-    entries: list[LearningRecordEntry] = Field(
-        max_length=50, description="Newest first; at most the request's limit."
-    )

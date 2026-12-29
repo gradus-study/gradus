@@ -506,13 +506,7 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
         BOOK_BIBLIOGRAPHY_SCHEMA_VERSION,
         BookBibliography,
     )
-    from .learning_draft_contract import (
-        LEARNING_RECORD_V1,
-        MASTERY_SNAPSHOT_V3,
-        LearningRecordRequest,
-        LearningRecordResponse,
-        MasterySnapshotV3,
-    )
+    from .learning_draft_contract import MASTERY_SNAPSHOT_V3, MasterySnapshotV3
     from .retrieval_search_v5_contract import (
         SEARCH_V5_SCHEMA_VERSION,
         RetrievalSearchV5Request,
@@ -548,11 +542,6 @@ def build_schema_documents() -> dict[str, dict[str, Any]]:
             MASTERY_SNAPSHOT_V3,
             "Slim mastery snapshot",
             {"snapshot": MasterySnapshotV3},
-        ),
-        "dt.learning_record.v1.json": _schema_document(
-            LEARNING_RECORD_V1,
-            "Read-only learning record",
-            {"request": LearningRecordRequest, "response": LearningRecordResponse},
         ),
         "dt.retrieval_search.v5.json": _schema_document(
             SEARCH_V5_SCHEMA_VERSION,
