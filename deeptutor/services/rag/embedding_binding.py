@@ -235,13 +235,12 @@ def with_kb_embedding(method):
             if not selection and method.__name__ != "initialize":
                 import asyncio
 
-                from .index_probe import has_ready_provider_index
+                from .library_search_readers import read_library_statuses
 
-                if await asyncio.to_thread(
-                    has_ready_provider_index,
-                    Path(self.kb_base_dir) / kb_name,
-                    entry.get("rag_provider"),
-                ):
+                status = await asyncio.to_thread(
+                    read_library_statuses, [Path(self.kb_base_dir) / kb_name]
+                )
+                if status[Path(self.kb_base_dir) / kb_name]["usable"]:
                     # An index whose model migration could not identify keeps
                     # its own runtime instead of today's default.
                     return await method(self, *args, **kwargs)

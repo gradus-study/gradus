@@ -14,9 +14,9 @@ from deeptutor.knowledge.library_work import is_worked_on
 from deeptutor.knowledge.textless import textless_files
 from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.rag.doc_weights import kb_config_entry
-from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
 from deeptutor.services.rag.library_search_readers import read_documents
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.slides import SLIDE_SUFFIXES
+from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
 SUPPORTED_SUFFIXES = SLIDE_SUFFIXES | {".pdf", ".md", ".markdown", ".txt", ".text", ".docx"}
 
@@ -78,11 +78,6 @@ def _cov(
     }
 
 
-def _fulltext_index_storage(kb_dir: Path) -> Path | None:
-    """Return the backend cache location used by catalog and coverage reports."""
-    return kb_dir / ".library_search_service"
-
-
 def _source_inventory(raw_dir: Path) -> tuple[list[str], list[str]]:
     supported: list[str] = []
     unsupported: list[str] = []
@@ -107,22 +102,16 @@ def _indexed_documents(kb_dir: Path) -> set[str]:
         for document_id, entry in registry.items()
         if isinstance(entry.get("path"), str)
     }
-    try:
-        indexed_ids = set(read_documents(kb_dir))
-    except LibrarySearchServiceError:
-        return set()
+    indexed_ids = set(read_documents(kb_dir))
     return {path for path, document_id in paths.items() if document_id in indexed_ids}
 
 
-def indexed_and_unread_documents(
-    kb_dir: Path, storage_dir: Path | None
-) -> tuple[list[str], int, int]:
+def indexed_and_unread_documents(kb_dir: Path) -> tuple[list[str], int, int]:
     """The library's present files that the index holds, how many it lacks, and how many it cannot hold.
 
     Unlike :func:`audit_kb_coverage`, one missing file does not rule out the others. Files that
     are only in the index were deleted and are not named.
     """
-    del storage_dir
     raw_dir = kb_dir / "raw"
     if not raw_dir.is_dir():
         return [], 0, 0
@@ -239,7 +228,7 @@ def audit_kb_coverage(
             detail=f"The raw/ directory could not be audited: {type(exc).__name__}",
         )
 
-    audited_storage = _fulltext_index_storage(root)
+    audited_storage = parse_artifacts_dir(root)
     if prepared_document_keys is not None:
         index_keys = {str(key) for key in prepared_document_keys}
     else:

@@ -3,12 +3,33 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
+import hashlib
+import json
 import logging
 from typing import Any
 
-from deeptutor.services.rag.index_versioning import EmbeddingSignature
-
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class EmbeddingSignature:
+    """Stable identity of an embedding configuration."""
+
+    binding: str
+    model: str
+    dimension: int
+    base_url: str
+    api_version: str
+    role_semantics: str = ""
+
+    def hash(self) -> str:
+        fields = asdict(self)
+        role_semantics = fields.pop("role_semantics")
+        if role_semantics:
+            fields["role_semantics"] = role_semantics
+        canonical = json.dumps(fields, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
 def signature_from_config(config: Any) -> EmbeddingSignature:

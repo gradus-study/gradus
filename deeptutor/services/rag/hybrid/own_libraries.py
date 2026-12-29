@@ -88,7 +88,7 @@ def _open(
     ref: str, kb_dir: Path, status: dict[str, Any]
 ) -> tuple[_OpenLibrary | None, tuple[int, int]]:
     """The library if it can be searched, and its numbers of unread and of unsupported files."""
-    documents, unread, unsupported = indexed_and_unread_documents(kb_dir, kb_dir)
+    documents, unread, unsupported = indexed_and_unread_documents(kb_dir)
     if not status["usable"] or not documents:
         return None, (unread, unsupported)
     updated = status["last_updated_at"]

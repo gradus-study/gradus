@@ -73,11 +73,6 @@ def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> 
     return entry_provider == resolved or signature == resolved
 
 
-from deeptutor.services.rag.index_probe import (
-    has_ready_provider_index,
-)
-
-
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
     if provider == LIGHTRAG_SERVER_PROVIDER:
         from .pipelines.lightrag_server.pipeline import LightRagServerPipeline
@@ -224,7 +219,6 @@ __all__ = [
     "LIBRARY_SEARCH_PROVIDER",
     "KNOWN_PROVIDERS",
     "get_pipeline",
-    "has_ready_provider_index",
     "list_pipelines",
     "normalize_provider_name",
     "version_matches_provider",

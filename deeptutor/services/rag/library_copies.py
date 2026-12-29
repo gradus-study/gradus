@@ -465,7 +465,7 @@ def _searchable(kb_dir: Path) -> Collection[str]:
     if not kb_dir.is_dir() or not has_library_identity(kb_dir):
         return []
     status = read_library_statuses([kb_dir])[kb_dir]
-    return indexed_and_unread_documents(kb_dir, kb_dir)[0] if status["usable"] else []
+    return indexed_and_unread_documents(kb_dir)[0] if status["usable"] else []
 
 
 def status_with_library(session_id: str, attachment_id: str, status: dict) -> dict:

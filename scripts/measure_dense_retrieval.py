@@ -215,14 +215,16 @@ def load_vectors(out: Path, identity: Mapping[str, Any], chunks: list[dict[str, 
 def published_snapshot(kb: str):
     """Pin a read transaction; never initialize, migrate, parse, or rebuild the KB."""
     from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
+    from deeptutor.services.rag.library_search_readers import read_library_statuses
     from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     resource = resolve_for_rag(kb)
     if resource is None:
         raise MeasurementError("KB could not be resolved")
-    version = latest_published_fulltext_index_version(resolve_kb_dir(resource.base_dir, resource.name))
+    kb_dir = resolve_kb_dir(resource.base_dir, resource.name)
+    status = read_library_statuses([kb_dir])[kb_dir]
+    version = {"ready": status["usable"], "storage_path": str(kb_dir)}
     if not version or not version.get("ready"):
         raise MeasurementError("KB has no ready published fulltext_index version")
     database = storage.database_path(Path(version["storage_path"]))

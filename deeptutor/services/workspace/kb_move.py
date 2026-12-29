@@ -18,7 +18,10 @@ from deeptutor.access.account import get_current_user
 from deeptutor.knowledge.kb_types import MARGINNOTE4_KB_TYPE, is_connected_kb
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.path_service import get_path_service
-from deeptutor.services.rag.factory import has_ready_provider_index
+from deeptutor.services.rag.library_search_readers import (
+    has_library_identity,
+    read_library_statuses,
+)
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.data_migration import (
@@ -266,15 +269,11 @@ def move_kb(source_id: str, target_workspace_id: str) -> dict:
             if source_path.is_dir():
                 _copy_kb(source_path, stage)
                 entry = source_before["knowledge_bases"][name]
-                provider = entry.get("rag_provider")
-                if (
-                    not is_connected_kb(entry)
-                    and has_ready_provider_index(source_path, provider)
-                    and not has_ready_provider_index(stage, provider)
-                ):
-                    raise WorkspaceError(
-                        "The copied index did not pass its provider readiness check."
-                    )
+                if not is_connected_kb(entry) and has_library_identity(source_path):
+                    source_status = read_library_statuses([source_path])[source_path]
+                    staged_status = read_library_statuses([stage])[stage]
+                    if source_status["usable"] and not staged_status["usable"]:
+                        raise WorkspaceError("The copied library is not usable by the search service.")
                 if target_path.exists():
                     raise WorkspaceError(
                         f"Destination already contains a knowledge base named '{name}'."

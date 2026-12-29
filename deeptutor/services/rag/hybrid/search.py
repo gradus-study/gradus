@@ -410,7 +410,7 @@ async def _search_kb_service(
     searched_keys = document_keys
     if coverage.get("stale_document_count"):
         # A deleted file is still in the index.
-        present, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir, directory)
+        present, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir)
         searched_keys = [key for key in present if document_keys is None or key in document_keys]
     documents = set(searched_keys) if searched_keys is not None else None
 
@@ -622,7 +622,7 @@ async def _search_kb_service(
         )
     local_keys = searched_keys
     if local_keys is None:
-        local_keys, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir, directory)
+        local_keys, _, _ = await asyncio.to_thread(indexed_and_unread_documents, kb_dir)
     backend_keys = {document_id: entry["path"] for document_id, entry in entries.items()}
     ranked = []
     for value in response["results"]:

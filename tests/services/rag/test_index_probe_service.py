@@ -36,11 +36,6 @@ def test_new_library_is_usable_without_version_directory(tmp_path, library_searc
     assert asyncio.run(service.initialize("new-library", [str(first), str(second)]))
 
     assert not list(library.glob("version-*"))
-    assert index_probe.has_ready_provider_index(library, "library_search")
-    probe = index_probe.inspect_provider_index("library_search", library)
-    assert probe.ready
-    assert probe.doc_count == 2
-    assert probe.failure_summary == ""
     status = read_library_statuses([library])[library]
     assert status["usable"] is True
     assert status["document_count"] == 2
@@ -49,12 +44,6 @@ def test_new_library_is_usable_without_version_directory(tmp_path, library_searc
     assert isinstance(status["fulltext_schema_version"], int)
     assert status["last_updated_at"] is None
     index_probe.require_index_for_adding(library, "library_search")
-    entries = index_probe.inspect_kb_versions(library, "library_search")
-    assert len(entries) == 1
-    assert entries[0]["ready"] is True
-    assert entries[0]["doc_count"] == 2
-    assert index_probe.latest_ready_provider_version(library, "library_search") == entries[0]
-    assert index_probe.latest_published_fulltext_index_version(library) == entries[0]
 
 
 def test_never_seen_library_has_no_index_and_allows_adding(tmp_path, library_search):
@@ -66,30 +55,18 @@ def test_never_seen_library_has_no_index_and_allows_adding(tmp_path, library_sea
         False, 0, "vector_index_missing",
     )
     assert status["fulltext_schema_version"] is None
-    assert index_probe.inspect_kb_versions(tmp_path, "library_search") == []
-    assert not index_probe.has_ready_provider_index(tmp_path, "library_search")
-    assert index_probe.latest_ready_provider_version(tmp_path, "library_search") is None
-    assert index_probe.latest_published_fulltext_index_version(tmp_path) is None
     index_probe.require_index_for_adding(tmp_path, "library_search")
 
 
-@pytest.mark.parametrize(
-    "check",
-    [
-        index_probe.has_ready_provider_index,
-        index_probe.inspect_kb_versions,
-        index_probe.require_index_for_adding,
-    ],
-)
 def test_unreachable_service_raises_instead_of_reporting_no_index(
-    tmp_path, library_search, monkeypatch, check
+    tmp_path, library_search, monkeypatch
 ):
     seed_library(tmp_path, library_search.fresh_label(), {"first.txt": "alpha"})
     with socket.socket() as port:
         port.bind(("127.0.0.1", 0))
         monkeypatch.setenv("LIBRARY_SEARCH_SERVICE_URL", f"http://127.0.0.1:{port.getsockname()[1]}")
         with pytest.raises(LibrarySearchServiceError, match="status_unavailable"):
-            check(tmp_path, "library_search")
+            index_probe.require_index_for_adding(tmp_path, "library_search")
 
 
 def test_multi_library_status_uses_one_real_request(tmp_path, library_search, monkeypatch):
@@ -155,20 +132,16 @@ def test_corrupt_service_index_rejects_adding_and_reports_reason(tmp_path, libra
     with closing(sqlite3.connect(store)) as connection:
         connection.execute("DROP TABLE chunks")
         connection.commit()
-    assert not index_probe.has_ready_provider_index(tmp_path, "library_search")
     with pytest.raises(ValueError, match="reindex required: .*vector_index_corrupt"):
         index_probe.require_index_for_adding(tmp_path, "library_search")
-    entries = index_probe.inspect_kb_versions(tmp_path, "library_search")
-    assert entries[0]["doc_count"] == 0
-    assert entries[0]["probe_diagnostics"]["reason_code"] == "vector_index_corrupt"
-    assert index_probe.latest_published_fulltext_index_version(tmp_path) == entries[0]
+    status = read_library_statuses([tmp_path])[tmp_path]
+    assert status["document_count"] == 0
+    assert status["reason_code"] == "vector_index_corrupt"
 
 
 def test_missing_library_identity_is_not_derived_from_directory(tmp_path, library_search):
-    assert not index_probe.has_ready_provider_index(tmp_path, "library_search")
     with pytest.raises(ValueError, match="metadata.json was not found"):
         read_library_statuses([tmp_path])
     (tmp_path / "metadata.json").write_text("{}", encoding="utf-8")
-    assert not index_probe.has_ready_provider_index(tmp_path, "library_search")
     with pytest.raises(ValueError, match="label is missing"):
         read_library_statuses([tmp_path])

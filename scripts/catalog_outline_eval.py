@@ -33,7 +33,7 @@ import time
 from typing import Any
 import unicodedata
 
-from deeptutor.services.rag.index_probe import latest_published_fulltext_index_version
+from deeptutor.services.rag.library_search_readers import read_library_statuses
 from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     _CATALOG_RULE_VERSION,
     TreeCatalogBuilder,
@@ -239,7 +239,8 @@ class CatalogOutlineEval:
         self._parse_records = self._parse_signatures()
 
     def _index_documents(self) -> dict[str, DocumentRecord]:
-        version = latest_published_fulltext_index_version(self.kb_dir)
+        status = read_library_statuses([self.kb_dir])[self.kb_dir]
+        version = {"ready": status["usable"], "storage_path": str(self.kb_dir)}
         storage_dir = Path(str((version or {}).get("storage_path") or ""))
         database = storage_dir / "fulltext_index.sqlite3"
         if not database.is_file():

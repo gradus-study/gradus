@@ -30,9 +30,6 @@ from deeptutor.services.parsing.progress import (
 )
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.doc_weights import doc_multipliers, kb_config_entry
-from deeptutor.services.rag.index_versioning import (
-    list_kb_versions,
-)
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
 from deeptutor.services.rag.source_pages import (
     SourcePageError,
@@ -716,21 +713,11 @@ class FulltextIndex:
 
     @staticmethod
     def _fulltext_index_version(kb_dir: Path) -> Path | None:
-        for entry in list_kb_versions(kb_dir):
-            if (
-                entry.get("provider") == PROVIDER
-                and entry.get("signature") == PROVIDER
-                and entry.get("ready")
-            ):
-                path = Path(str(entry["storage_path"]))
-                meta = FulltextIndex._read_meta(path / "meta.json")
-                if isinstance(meta, dict) and meta.get("state") not in (
-                    None,
-                    "published",
-                ):
-                    continue
-                if storage.database_path(path).is_file():
-                    return path
+        from deeptutor.services.rag.library_search_readers import read_library_statuses
+
+        status = read_library_statuses([kb_dir])[kb_dir]
+        if not status["usable"]:
+            return None
         return None
 
     @staticmethod

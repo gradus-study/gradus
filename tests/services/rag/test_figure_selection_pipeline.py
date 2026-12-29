@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import sqlite3
 from typing import Any
 
 import pytest
@@ -110,7 +111,8 @@ def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     base = tmp_path / "knowledge_bases"
     storage_dir = base / KB / "fulltext_index_v1"
     storage_dir.mkdir(parents=True)
-    connection = storage.LocatorSchema.create(storage.database_path(storage_dir))
+    connection = sqlite3.connect(storage.database_path(storage_dir))
+    storage.LocatorSchema.define(connection)
     for chunk in CHUNKS.values():
         connection.execute(
             """
@@ -135,11 +137,6 @@ def kb(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _visual(connection, "fb1", "doc-b", 5, [0, 0, 300, 200], label="7-1")
     connection.commit()
     connection.close()
-    monkeypatch.setattr(
-        pipeline_module,
-        "latest_ready_provider_version",
-        lambda _kb_dir, _provider: {"storage_path": str(storage_dir)},
-    )
     return base
 
 

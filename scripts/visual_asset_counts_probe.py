@@ -8,7 +8,6 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import sqlite3
 import sys
 from typing import Any
 
@@ -17,7 +16,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.library_search_readers import read_library_statuses
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.tm_blocks.visuals import TmVisualAssetCandidateFactory
 from deeptutor.services.rag.visual_assets import VisualAssetStore
@@ -108,24 +107,9 @@ class FigureAssetProbe:
 
     def _index_counts(self, kb_dir: Path) -> dict[str, int]:
         counts: dict[str, int] = {}
-        for version in sorted(kb_dir.glob("version-*")):
-            database = storage.database_path(version)
-            if not database.is_file():
-                continue
-            try:
-                connection = storage.connect_database(database, read_only=True)
-                rows = connection.execute(
-                    "SELECT document_key, count(*) FROM visual_blocks GROUP BY document_key"
-                ).fetchall()
-            except (sqlite3.Error, storage.FtsStorageError):
-                continue
-            finally:
-                try:
-                    connection.close()
-                except UnboundLocalError:
-                    pass
-            if rows:
-                counts = {str(row[0]): int(row[1]) for row in rows}
+        status = read_library_statuses([kb_dir])[kb_dir]
+        if status["usable"]:
+            raise RuntimeError("Visual asset counts require the library read interface.")
         return counts
 
     def _audit(self) -> dict[str, Any]:

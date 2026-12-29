@@ -105,8 +105,7 @@ def selected_scope(topic: Any, progress: Any, kp_id: str) -> dict[str, list[str]
 def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str, Any]]:
     """Authorize KBs first, then fingerprint published page catalogs and selection."""
     from deeptutor.access.knowledge import resolve_for_rag
-    from deeptutor.services.rag.index_probe import latest_ready_provider_version
-    from deeptutor.services.rag.provider_binding import resolve_bound_provider
+    from deeptutor.services.rag.library_search_readers import read_library_statuses
     from deeptutor.services.workspace.knowledge import learning_source_access
 
     scope = selected_scope(topic, progress, kp_id)
@@ -122,16 +121,19 @@ def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str
             if resource is None:
                 raise LessonUnavailable("Access to a selected knowledge base is unavailable.")
             directory = Path(resource.base_dir) / resource.name
-            provider = resolve_bound_provider(resource.base_dir, resource.name)
-            version = latest_ready_provider_version(directory, provider)
-            storage = Path(version["storage_path"]) if version else None
-            if storage is None:
+            try:
+                status = read_library_statuses([directory])[directory]
+            except Exception as exc:
+                raise LessonUnavailable(
+                    "The selected knowledge base index could not be checked."
+                ) from exc
+            if not status["usable"]:
                 raise LessonUnavailable(
                     "A selected knowledge base has no compatible completed index. Re-index it or select a ready knowledge base."
                 )
             catalog_dir = parse_artifacts_dir(directory)
             mode = "hybrid_page_index"
-            if not (storage / CATALOG_FILENAME).is_file():
+            if not (catalog_dir / CATALOG_FILENAME).is_file():
                 raise LessonUnavailable("Re-index the knowledge base to prepare located PDF pages.")
             raw = (catalog_dir / CATALOG_FILENAME).read_bytes()
             catalog = json.loads(raw)
@@ -154,7 +156,7 @@ def scope_snapshot(topic: Any, progress: Any, kp_id: str) -> tuple[str, dict[str
                 "name": resource.name,
                 "pages": pages,
                 "keys": sorted({p["document_key"] for p in pages}),
-                "version": storage.name,
+                "version": status.get("fulltext_version"),
                 "page_storage": str(catalog_dir),
                 "retrieval_mode": mode,
                 "catalog_digest": hashlib.sha256(raw).hexdigest(),

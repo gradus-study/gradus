@@ -5,29 +5,33 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from deeptutor.knowledge.document_registry import document_registry
+
 
 def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
-    """Reject before any mutation when index absence cannot be established.
-
-    Provider stores have no complete shared per-document inventory. Any retained
-    provider version therefore freezes raw paths for the whole KB. Bibliographic
-    records alone only freeze their own path (and containing folders).
-    """
+    """Reject before any mutation when the registry contains a moved document."""
     message = (
         "Cannot move indexed files or folders: document_key is the path under raw/. "
         "Retained indexes, bibliography and catalog references must keep that path."
     )
     try:
-        for name in ("doc_meta.json", "metadata.json"):
-            path = kb_dir / name
-            if not path.exists():
-                continue
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            keys = payload if name == "doc_meta.json" else payload.get("file_hashes", {})
-            if not isinstance(keys, dict):
+        metadata_file = kb_dir / "metadata.json"
+        if metadata_file.exists():
+            for entry in document_registry(metadata_file).values():
+                indexed_path = entry.get("path")
+                if (
+                    isinstance(indexed_path, str)
+                    and (indexed_path == source or indexed_path.startswith(source + "/"))
+                ):
+                    raise ValueError(message)
+
+        bibliography_file = kb_dir / "doc_meta.json"
+        if bibliography_file.exists():
+            payload = json.loads(bibliography_file.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
                 raise ValueError(message)
             moved_path = (kb_dir / "raw" / source).resolve()
-            for key in keys:
+            for key in payload:
                 indexed_path = (kb_dir / "raw" / key).resolve()
                 if (
                     key == source
@@ -36,21 +40,6 @@ def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
                     or indexed_path.is_relative_to(moved_path)
                 ):
                     raise ValueError(message)
-        for child in kb_dir.iterdir():
-            if (
-                child.name.startswith("version-")
-                or child.name
-                in {
-                    "index_versions",
-                    ".indexing-run.json",
-                    "fulltext_index.sqlite3",
-                    "source_pages.json",
-                    "parse_signatures.json",
-                    "parse_artifacts",
-                }
-                or child.name.startswith("p1b11d_")
-            ):
-                raise ValueError(message)
     except (OSError, TypeError, AttributeError, json.JSONDecodeError) as exc:
         raise ValueError(
             "Cannot verify that this file has no index references; move refused."
