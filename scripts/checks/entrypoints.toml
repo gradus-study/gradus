@@ -13,6 +13,12 @@
 # `python scripts/checks/entrypoints.py` checks this file.
 
 [[entry]]
+path = "library_search_service/app.py"
+symbol = "app"
+kind = "动态加载"
+caller = "`library_search_service/Dockerfile` starts Uvicorn with `library_search_service.app:app`; `library_search_service/README.md` documents the same app entry."
+
+[[entry]]
 path = "deeptutor/learning/fill_blank_worker.py"
 kind = "动态加载"
 caller = "`deeptutor/learning/fill_blank.py` runs it as a subprocess (`_WORKER_SCRIPT`)."
