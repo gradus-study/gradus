@@ -7,10 +7,13 @@
 #
 # Left out:
 #   tests/integration/test_prompt_cache.py: paid provider calls with local model settings.
+#   tests/library_search_service: the service runs on CPython 3.14 with its own dependencies;
+#     ci.yml's library-search-service job runs these tests.
 set -euo pipefail
 
 shard="$1"
 shift
 exec python -m pytest -q -rs -p no:cacheprovider -p tests._support.shard --shard "$shard" "$@" \
   tests/ deeptutor/learning/tests \
-  --ignore tests/integration/test_prompt_cache.py
+  --ignore tests/integration/test_prompt_cache.py \
+  --ignore tests/library_search_service

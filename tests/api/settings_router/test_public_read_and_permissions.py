@@ -16,7 +16,7 @@ pytestmark = pytest.mark.no_account
 DEPLOYMENT = {
     "theme": "dark",
     "language": "ja",
-    "enabled_optional_tools": ["rag", "web_search"],
+    "enabled_optional_tools": ["web_search"],
     "chat_response_timeout": 900,
 }
 

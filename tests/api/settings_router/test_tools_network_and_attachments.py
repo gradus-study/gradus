@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
 
 from deeptutor.services.config import get_runtime_settings_service
-from deeptutor.services.settings.interface_settings import get_enabled_optional_tools
+from deeptutor.services.settings.interface_settings import (
+    aget_enabled_optional_tools,
+    get_enabled_optional_tools,
+)
 
 pytestmark = pytest.mark.no_account
 
@@ -35,7 +39,7 @@ def test_chosen_tools_are_the_ones_the_tutor_gets(admin, as_user, admin_settings
         assert get_enabled_optional_tools() == everything
 
     for asked, kept in [
-        (["web_search", "reason", "not_a_real_tool"], ["web_search", "reason"]),
+        (["web_search", "reason", "web_search"], ["web_search", "reason"]),
         ([], []),
     ]:
         response = admin.put("/api/settings/enabled-tools", json={"enabled_tools": asked})
@@ -46,15 +50,36 @@ def test_chosen_tools_are_the_ones_the_tutor_gets(admin, as_user, admin_settings
             assert get_enabled_optional_tools() == kept
 
 
-@pytest.mark.parametrize("retired", [["imagegen", "videogen"], ["read_memory", "write_memory"]])
-def test_tools_that_no_longer_exist_are_dropped_from_old_settings(student, interface_file, retired):
-    interface_file.write_text(
-        json.dumps({"enabled_optional_tools": ["web_search", *retired]}), encoding="utf-8"
-    )
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (["web_search", "not_a_real_tool"], "not_a_real_tool"),
+        (["imagegen", "videogen"], "imagegen"),
+        (["read_memory", "write_memory"], "read_memory"),
+        ([7], "7"),
+        ("web_search", "enabled_optional_tools must be a list"),
+        (None, "enabled_optional_tools must be a list"),
+    ],
+)
+def test_invalid_saved_tools_raise_without_rewriting_settings(
+    student, interface_file, value, message, as_user
+):
+    interface_file.write_text(json.dumps({"enabled_optional_tools": value}), encoding="utf-8")
+    original = interface_file.read_bytes()
+    with pytest.raises(ValueError, match=message):
+        student.get("/api/settings")
+    with as_user("alice"), pytest.raises(ValueError, match=message):
+        get_enabled_optional_tools()
+    with as_user("alice"), pytest.raises(ValueError, match=message):
+        asyncio.run(aget_enabled_optional_tools())
+    assert interface_file.read_bytes() == original
 
-    settings = student.get("/api/settings").json()["ui"]
 
-    assert settings["enabled_optional_tools"] == ["web_search"]
+def test_unknown_tool_update_is_rejected_before_writing(admin, admin_settings):
+    response = admin.put("/api/settings/enabled-tools", json={"enabled_tools": ["not_a_real_tool"]})
+    assert response.status_code == 422
+    assert "not_a_real_tool" in response.json()["detail"]
+    assert not (admin_settings / "interface.json").exists()
 
 
 def test_network_addresses_are_cleaned_up_and_saved(admin, server_settings):

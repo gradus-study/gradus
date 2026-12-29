@@ -11,6 +11,7 @@ import pytest
 from deeptutor.api.routers.auth import optional_auth
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.services.settings.interface_settings import (
+    DEFAULT_UI_SETTINGS,
     get_response_language,
     get_ui_language,
     get_ui_settings,
@@ -43,6 +44,19 @@ def test_get_ui_language_reads_per_user_interface_json(mu_isolated_root, as_user
     with as_user("u_alice", role="user"):
         assert get_ui_language() == "zh"
         assert get_ui_settings()["theme"] == "dark"
+
+
+def test_unreadable_interface_json_falls_back_to_defaults(mu_isolated_root, as_user):
+    alice_settings = (
+        mu_isolated_root / "data" / "users" / "u_alice" / "user" / "settings" / "interface.json"
+    )
+    alice_settings.parent.mkdir(parents=True, exist_ok=True)
+    alice_settings.write_text("{not json", encoding="utf-8")
+
+    with as_user("u_alice", role="user"):
+        settings = get_ui_settings(accept_language="en-US")
+
+    assert settings == {**DEFAULT_UI_SETTINGS, **language_defaults_from_request("en-US")}
 
 
 def test_get_ui_language_defaults_when_no_file(mu_isolated_root, as_user):

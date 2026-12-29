@@ -8,6 +8,8 @@ Inspect the JSON diff before accepting it; never regenerate to silence a failure
 from __future__ import annotations
 
 import argparse
+import asyncio
+import base64
 from dataclasses import asdict, dataclass
 from functools import wraps
 import hashlib
@@ -404,6 +406,16 @@ async def regenerate(
         "plan": {
             "rerank_pool": hybrid.RERANK_POOL,
             "own_group_cap": OWN_POOL,
+            "query_order": (
+                result["retrieval"].get("queries", [])
+                if question.mode == "own"
+                else [
+                    item["query"]
+                    for lane in facts.get("lanes", [])
+                    for item in lane.get("queries", [])
+                    if item.get("status") == "executed"
+                ]
+            ),
             "dense_inputs": network.embeddings,
             "dense_calls": dense_calls,
             "keyword_calls": sorted(calls, key=lambda row: json.dumps(row, sort_keys=True)),
@@ -432,9 +444,14 @@ async def regenerate(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", required=True)
-    parser.parse_args()
-    cache = Path.home() / ".cache" / "lss-golden"
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--export-corpus", action="store_true")
+    args = parser.parse_args()
+    if args.export_corpus:
+        export_corpus()
+        return
+    cache = Path.home() / ".cache" / "lss04" / "golden"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="generate-", dir=cache) as temporary:
         completed = subprocess.run(
@@ -456,6 +473,56 @@ def main() -> None:
             check=False,
         )
         raise SystemExit(completed.returncode)
+
+
+def export_corpus() -> None:
+    """Freeze the complete synthetic storage and original SQ8 artifacts for service parity."""
+    cache = Path(os.environ.get("TMPDIR", str(Path.home() / ".cache" / "lss04")))
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="corpus-", dir=cache) as temporary:
+        config = HybridConfig(
+            embed_url="https://synthetic.invalid/embeddings",
+            rerank_url="https://synthetic.invalid/rerank",
+            embed_model="synthetic",
+            rerank_model="synthetic",
+            key_env="",
+            attempts=1,
+        )
+        client = SiliconFlow(config, transport=httpx.MockTransport(Network().handle))
+        base, books = asyncio.run(build(Path(temporary), client))
+        libraries = {}
+        for label in books:
+            directory = base / label / "version-1"
+            connection = storage.connect_database(storage.database_path(directory), read_only=True)
+            try:
+                cursor = connection.execute("SELECT * FROM chunks ORDER BY id")
+                columns = [column[0] for column in cursor.description]
+                chunks = [dict(zip(columns, row, strict=True)) for row in cursor]
+                fts = [
+                    list(row)
+                    for row in connection.execute(
+                        "SELECT rowid, search_text, document_key FROM chunks_fts ORDER BY rowid"
+                    )
+                ]
+            finally:
+                connection.close()
+            libraries[label] = {"chunks": chunks, "fts": fts}
+            for chunk in libraries[label]["chunks"]:
+                chunk["public_chunk_id"] = ChunkIdentity.of(chunk)[0]
+            if label == "shared":
+                manifest = json.loads((directory / dense_index.NUMPY_MANIFEST).read_text())
+                libraries[label]["vectors"] = {
+                    name: {
+                        "shape": list(array.shape),
+                        "dtype": str(array.dtype),
+                        "bytes": base64.b64encode(array.tobytes()).decode("ascii"),
+                    }
+                    for name in ("codes", "ids", "parameters", "centroid", "list_order")
+                    for array in [np.load(directory / manifest[name], allow_pickle=False)]
+                }
+        (HERE / "corpus.json").write_text(
+            json.dumps(libraries, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":
