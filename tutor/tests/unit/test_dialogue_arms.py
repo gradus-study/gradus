@@ -131,15 +131,10 @@ def test_experiment_given_as_json_string_is_accepted():
     "[1, 2]",
     42,
 ])
-def test_invalid_experiment_is_logged_and_treated_as_off(experiment, caplog):
-    valves = _valves(experiment)
-    with caplog.at_level(logging.WARNING, logger="tm.services.dialogue_arms"):
-        arm = resolve_arm(valves, "u1")
-    assert arm == EffectiveArm(arm="")
-    messages = [r.getMessage() for r in caplog.records if r.name == "tm.services.dialogue_arms"]
-    assert len(messages) == 1 and messages[0].startswith("dialogue_experiment_invalid")
-    # Only field paths and error types: never the account ids the config carries.
-    assert "u1" not in messages[0]
+def test_invalid_experiment_is_rejected_without_echoing_accounts(experiment):
+    with pytest.raises(ValueError, match="dialogue_experiment") as error:
+        _valves(experiment)
+    assert "u1" not in str(error.value)
 
 
 @pytest.mark.parametrize("off", [None, "", {}])
@@ -216,22 +211,20 @@ def test_the_clinical_statement_is_asked_for_in_one_place():
 
 
 @pytest.mark.parametrize("retired_key", ["claim_check", "mode"])
-def test_retired_arm_key_invalidates_experiment_and_is_logged(retired_key, caplog):
+def test_retired_arm_key_invalidates_experiment(retired_key):
     experiment = _experiment(
         accounts=["u1"],
         arms={"a": {"writer_model": "w", retired_key: True}},
     )
-    with caplog.at_level(logging.WARNING, logger="tm.services.dialogue_arms"):
-        assert parse_experiment(experiment) is None
-        assert resolve_arm(_valves(experiment), "u1") == EffectiveArm(arm="")
-    messages = [record.getMessage() for record in caplog.records]
-    assert len(messages) == 2
-    assert all(message.startswith("dialogue_experiment_invalid") for message in messages)
-    assert all("arms.a." + retired_key in message for message in messages)
+    with pytest.raises(ValueError, match="arms.a." + retired_key):
+        parse_experiment(experiment)
+    with pytest.raises(ValueError, match="arms.a." + retired_key):
+        _valves(experiment)
 
 
 def test_removed_planner_prompt_is_rejected():
-    assert parse_experiment(_experiment(arms={"a": {"planner_prompt": "n8"}})) is None
+    with pytest.raises(ValueError, match="arms.a.planner_prompt"):
+        parse_experiment(_experiment(arms={"a": {"planner_prompt": "n8"}}))
 
 
 def test_retrieval_is_normal_unless_an_arm_changes_it():

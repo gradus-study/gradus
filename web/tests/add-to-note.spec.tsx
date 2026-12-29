@@ -16,7 +16,7 @@ afterEach(cleanup)
 it('retries a failed clip in the same new note without creating duplicate notes', async () => {
   vi.mocked(createNote).mockResolvedValue({
     id: 'new-note', title: 'An answer', content: '', revision: 1,
-    parent_id: null, icon: '', cover: '', pinned: false, created_at: 1, updated_at: 1,
+    icon: '', cover: '', pinned: false, created_at: 1, updated_at: 1,
   })
   vi.mocked(noteRequest)
     .mockRejectedValueOnce(new Error('Clip failed'))
@@ -38,7 +38,7 @@ it('retries a failed clip in the same new note without creating duplicate notes'
 it('appends the answer to the selected existing note', async () => {
   vi.mocked(listNotes).mockResolvedValue({ documents: [{
     id: 'existing', title: 'Existing note', preview: '', revision: 4,
-    parent_id: null, icon: '', pinned: false, created_at: 1, updated_at: 1,
+    icon: '', pinned: false, created_at: 1, updated_at: 1,
   }] })
   vi.mocked(noteRequest).mockResolvedValue({})
   render(<AddToNote title="Answer" markdown="One response" />)
@@ -52,9 +52,9 @@ it('appends the answer to the selected existing note', async () => {
 
 it('lists new note first and pinned notes before unpinned notes', async () => {
   vi.mocked(listNotes).mockResolvedValue({ documents: [
-    { id: 'recent', title: 'Recent note', preview: '', revision: 1, parent_id: null, icon: '', pinned: false, created_at: 1, updated_at: 3 },
-    { id: 'pinned-old', title: 'Pinned old note', preview: '', revision: 1, parent_id: null, icon: '', pinned: true, created_at: 1, updated_at: 1 },
-    { id: 'pinned-new', title: 'Pinned new note', preview: '', revision: 1, parent_id: null, icon: '', pinned: true, created_at: 1, updated_at: 2 },
+    { id: 'recent', title: 'Recent note', preview: '', revision: 1, icon: '', pinned: false, created_at: 1, updated_at: 3 },
+    { id: 'pinned-old', title: 'Pinned old note', preview: '', revision: 1, icon: '', pinned: true, created_at: 1, updated_at: 1 },
+    { id: 'pinned-new', title: 'Pinned new note', preview: '', revision: 1, icon: '', pinned: true, created_at: 1, updated_at: 2 },
   ] })
   render(<AddToNote title="Answer" markdown="One response" />)
   fireEvent.click(screen.getByRole('button', { name: 'Save to note' }))
@@ -67,7 +67,7 @@ it('lists new note first and pinned notes before unpinned notes', async () => {
 it('sends plain Markdown without presentation directives', async () => {
   vi.mocked(listNotes).mockResolvedValue({ documents: [{
     id: 'existing', title: 'Existing note', preview: '', revision: 1,
-    parent_id: null, icon: '', pinned: false, created_at: 1, updated_at: 1,
+    icon: '', pinned: false, created_at: 1, updated_at: 1,
   }] })
   vi.mocked(noteRequest).mockResolvedValue({})
   const markdown = [

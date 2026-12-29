@@ -181,7 +181,7 @@ async def test_ok_turn_assembles_full_history_and_maps_events(monkeypatch, stub)
     body = record.body
     assert body["session_id"] == "session-1"
     assert body["turn_id"] == "turn-1"
-    assert body["user"] == {"id": "student-42", "role": "student", "email": ""}
+    assert body["user"] == {"id": "student-42", "role": "student"}
     assert body["messages"] == [
         {"role": "system", "content": "system summary"},
         {"role": "user", "content": "previous question"},

@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 import dynamic from 'next/dynamic'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +31,7 @@ export default function ChatMarkdownNoteTab({ sessionId }: { sessionId: string |
     setBusy(true)
     try {
       const draft = loadChatMarkdownNoteDraft(owner, sessionId)
-      const doc = await createNote(draft.title || t('Conversation notes'), null, draft.content)
+      const doc = await createNote(draft.title || t('Conversation notes'), draft.content)
       saveChatMarkdownNoteDraft(owner, sessionId, {
         title: doc.title,
         content: doc.content,

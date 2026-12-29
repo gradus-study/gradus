@@ -14,11 +14,6 @@ import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from deeptutor.services.config.runtime_settings import (
-    _DEFAULT_DOCUMENT_PARSING_ENGINE,
-    load_document_parsing_settings,
-)
-
 from . import cache
 from .engines.factory import get_parser
 from .types import ParsedDocument, ParserError
@@ -88,9 +83,7 @@ class ParseService:
         return get_path_service().get_parse_cache_root()
 
     def active_engine(self) -> str:
-        return str(
-            load_document_parsing_settings().get("engine") or _DEFAULT_DOCUMENT_PARSING_ENGINE
-        )
+        return "text_only"
 
     def parse(self, source_path: str | Path, *, engine=None, on_output=None) -> ParsedDocument:
         from deeptutor.services.parsing.progress import _redact, current_run, failure_code

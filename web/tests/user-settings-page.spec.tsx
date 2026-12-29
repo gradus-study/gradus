@@ -107,14 +107,6 @@ beforeEach(() => {
         ? jsonResponse(discoverPayload)
         : jsonResponse({ detail: "Forbidden" }, discoverStatus);
     }
-    if (req.pathname === "/api/settings/document-parsing") {
-      return jsonResponse({
-        engine: "text_only",
-        engines: { text_only: {} },
-        available_engines: [],
-        readiness: {},
-      });
-    }
     if (req.pathname === "/api/auth/profile") {
       return jsonResponse({
         id: "u1",

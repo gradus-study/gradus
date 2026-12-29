@@ -386,7 +386,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   {
     key: "knowledge",
     label: { zh: "知识库", en: "Knowledge Base" },
-    blurb: { zh: "文档解析引擎", en: "Document parsing engine" },
+    blurb: { zh: "资料库设置", en: "Knowledge base settings" },
     icon: Library,
     href: "/settings#knowledge",
   },
@@ -449,7 +449,6 @@ const STORAGE_PATHS: Record<string, string> = {
   voice: "data/user/settings/model_catalog.json",
   connections: "data/user/settings/model_catalog.json",
   "task-models": "data/user/settings/model_catalog.json",
-  knowledge: "data/user/settings/document_parsing.json",
   llm: "data/user/settings/model_catalog.json",
   embedding: "data/user/settings/model_catalog.json",
   search: "data/user/settings/model_catalog.json",

@@ -48,17 +48,14 @@ test("readiness summary always contains all five states", () => {
 
 test("readiness sections read in declared order, unknown sections last", () => {
   const groups = groupReadinessRows([
-    row("parser.text", "document_parsing", "enabled_verified"),
     row("plugin.a", "plugins", "enabled_verified"),
     row("catalog.llm", "catalog", "enabled_verified"),
-    row("parser.tika", "document_parsing", "available_disabled"),
   ]);
 
   assert.deepEqual(
     groups.map(([section, rows]) => [section, rows.map(item => item.id)]),
     [
       ["catalog", ["catalog.llm"]],
-      ["document_parsing", ["parser.text", "parser.tika"]],
       ["plugins", ["plugin.a"]],
     ],
   );
@@ -81,12 +78,6 @@ test("an optional capability nobody set up is not a problem", () => {
     readinessRowSeverity(row("catalog.llm", "catalog", "not_selected", true)),
     "blocker",
   );
-  assert.equal(
-    readinessRowSeverity(
-      row("parser.tika", "document_parsing", "misconfigured"),
-    ),
-    "warning",
-  );
 });
 
 test("only running and troubled rows stay unfolded", () => {
@@ -95,19 +86,7 @@ test("only running and troubled rows stay unfolded", () => {
     true,
   );
   assert.equal(
-    isProminentReadinessRow(
-      row("parser.tika", "document_parsing", "misconfigured"),
-    ),
-    true,
-  );
-  assert.equal(
     isProminentReadinessRow(row("catalog.stt", "catalog", "not_selected")),
-    false,
-  );
-  assert.equal(
-    isProminentReadinessRow(
-      row("parser.mineru", "document_parsing", "available_disabled"),
-    ),
     false,
   );
 });
@@ -116,9 +95,6 @@ test("rows link to the page that owns them", () => {
   // The task catalog is its own page now, not a section of the model page.
   assert.equal(readinessRowHref("catalog.task"), "/settings/task-models");
   assert.equal(readinessRowHref("catalog.llm"), "/settings/llm");
-  assert.equal(readinessRowHref("catalog.tts"), "/settings/voice");
-  assert.equal(readinessRowHref("catalog.stt"), "/settings/voice");
-  assert.equal(readinessRowHref("parser.mineru"), "/settings/knowledge");
   assert.equal(readinessRowHref("tool.rag"), "/settings/tools");
   assert.equal(
     readinessRowHref("runtime.coordination.redis"),

@@ -257,7 +257,7 @@ def build_turn_request(
     fields: dict[str, Any] = {
         "session_id": session_id,
         "turn_id": turn_id,
-        "user": TmTurnUser(id=user_id, role=user_role, email=""),
+        "user": TmTurnUser(id=user_id, role=user_role),
         "messages": _message_copies(context),
         # The role-card setting comes after launch, so every turn sends an empty style card.
         "style_card": TmStyleCard(description="", example=""),
@@ -288,10 +288,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v7 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v8 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v7") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v8") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):

@@ -199,24 +199,6 @@ def _txt(tmp_path: Path, name: str = "notes.txt") -> Path:
     return path
 
 
-def test_implicit_engine_falls_back_for_unsupported_suffix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """MinerU-style engine selected globally + a .txt file → the text-capable
-    engine parses it instead of failing the whole ingest batch (#1502)."""
-    primary = _NamedFakeParser(name="mineru", formats=frozenset({".pdf", ".docx"}))
-    text_engine = _NamedFakeParser(name="text_only", formats=frozenset(), sig="text-v1")
-    _use_map(monkeypatch, {"mineru": primary, "text_only": text_engine})
-    monkeypatch.setattr(svc_mod, "load_document_parsing_settings", lambda: {"engine": "mineru"})
-    txt = _txt(tmp_path)
-    service = ParseService(cache_root=tmp_path / "cache")
-
-    result = service.parse(txt)
-
-    assert result.engine == "text_only"
-    assert primary.calls == []
-
-
 def test_explicit_engine_keeps_the_loud_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -230,16 +212,3 @@ def test_explicit_engine_keeps_the_loud_error(
     with pytest.raises(ParserError, match="doesn't support"):
         service.parse(txt, engine="mineru")
     assert text_engine.calls == []
-
-
-def test_no_fallback_engine_raises_the_original_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Nothing installed can take the file → the loud error is unchanged."""
-    primary = _NamedFakeParser(name="mineru", formats=frozenset({".pdf"}))
-    _use_map(monkeypatch, {"mineru": primary})
-    monkeypatch.setattr(svc_mod, "load_document_parsing_settings", lambda: {"engine": "mineru"})
-    service = ParseService(cache_root=tmp_path / "cache")
-
-    with pytest.raises(ParserError, match="doesn't support"):
-        service.parse(_txt(tmp_path))

@@ -322,11 +322,11 @@ def turn_body(*, session_id: str = "p302-session", turn_id: str = "turn-1", cont
     if extra_metadata:
         metadata.update(extra_metadata)
     return {
-        "schema_version": "tm.turn_request.v7", "attachments": [], "earlier_turns": [],
+        "schema_version": "tm.turn_request.v8", "attachments": [], "earlier_turns": [],
         "style_card": {"description": "", "example": ""},
         "session_id": session_id,
         "turn_id": turn_id,
-        "user": {"id": user_id, "role": "user", "email": f"{user_id}@example.test"},
+        "user": {"id": user_id, "role": "user"},
         "messages": [{"role": "user", "content": content}],
         "metadata": metadata,
         "knowledge_bases": ["kb-math"],
