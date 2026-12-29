@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 
 from plans import (
+    as_written,
     assumption,
     cells,
     claim,
@@ -198,6 +199,25 @@ def test_one_line_is_named_and_put_right_alone():
     assert "   line 3: c  (basis: [line 2])\n      run 1: x = x+1  (x: real) -> fails (counterexample x=1)" in listed
     assert result.completed_after == "" and result.plan.said() == "a\nb\nc" and len(engine.seen) == 2
     assert result.revisions[0]["problems"] == {"wrong_label": 1, "claim_fails": 1} and result.revisions[0]["lines"] == 3
+
+
+def test_lines_put_right_with_their_number_beside_the_id_keep_the_other_lines_of_the_plan():
+    async def search(_request):
+        return FOUND
+
+    # Three of six lines cite a source that was not given; the planner then numbers each line it corrects
+    # beside the id instead of in the line.
+    draft = plan(item("1", [line("a", "[material 9]"), line("b", "[line 1]"), line("c", "[material 9]")]),
+                 item("2", [line("d", "[material 9]"), line("e", "[line 1]"), line("f", "[line 2]")]))
+    fixes = FILL, as_written({"items": [{"id": "1", "line": 1, "notes": [line("A", "[material 1]")]},
+                             {"id": "1", "line": 3, "notes": [line("C", "[material 1]")]},
+                             {"id": "2", "line": 1, "notes": [line("D", "[material 1]")]}], "submit": True})
+    result, gateway = loop([reply(SEARCH), reply((OUTLINE, draft), (SUBMIT, {})), reply(fixes)], search=search)
+    assert "Cannot be submitted yet: 1 line 1, 1 line 3, 2 line 1." in told(gateway)[1]
+    assert result.completed_after == "" and len(gateway.calls) == 3
+    assert [(row.note, row.basis) for point in result.plan.points for row in point.notes] == [
+        ("A", "[material 1]"), ("b", "[line 1]"), ("C", "[material 1]"),
+        ("D", "[material 1]"), ("e", "[line 1]"), ("f", "[line 2]")]
 
 
 def test_a_better_draft_with_only_a_label_wrong_is_taken_before_an_earlier_one():

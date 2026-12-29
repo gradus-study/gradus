@@ -316,6 +316,24 @@ def test_a_line_that_cannot_be_changed_leaves_the_item_as_it_was(rows, reason):
     assert edited.plan == before and reason in edited.refused[0] and edited.refused_ids == ("1",)
 
 
+def test_a_line_numbered_beside_the_id_changes_that_line_alone():
+    before = read_plan(teaching_plan(points=[item("1", [line("a"), line("b"), line("c")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "line": 2, "notes": [line("B", "made up")]}]})
+    assert lines_of(edited.plan) == [("a", "own knowledge", 0), ("B", "made up", 0), ("c", "own knowledge", 0)]
+    assert edited.refused == ()
+    # A number in the line itself is the one that counts.
+    edited = fill_plan(before, {"items": [{"id": "1", "line": 2, "notes": [{"line": 3, "note": "C"}]}]})
+    assert [row[0] for row in lines_of(edited.plan)] == ["a", "b", "C"]
+
+
+def test_one_number_beside_several_lines_is_refused_and_the_item_stays_as_it_was():
+    before = read_plan(teaching_plan(points=[item("1", [line("a"), line("b"), line("c")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "line": 1, "notes": [line("A"), line("B")]}]})
+    assert edited.plan == before and edited.refused_ids == ("1",)
+    assert edited.refused == ("entry 1: 1 has line beside its notes: give line in each line of notes to change these "
+                              "lines, or in none to write all the notes again",)
+
+
 def test_deleting_an_item_says_who_still_follows_from_it():
     plan = fill_plan(three(), {"items": [{"action": "delete", "id": "1"}]}).plan
     problems = citation_problems(plan, Given())

@@ -817,7 +817,7 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
         cells["rests_on"] = _ids(given["from"])
     if "notes" in given:
         if not assumption:
-            cells["notes"] = _changed_lines(item, _rows(given["notes"]))
+            cells["notes"] = _changed_lines(item, _numbered(item, _rows(given["notes"]), given.get("line")))
         elif _lines(given["notes"]):
             cells.setdefault("gist", "\n".join(line.note for line in _lines(given["notes"])))
     if not cells:
@@ -825,6 +825,19 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
         raise _EntryRefused(f"{item.id} is given nothing to fill or change"
                             + ("; basis and run stand in a line of its notes" if misplaced else ""))
     return dataclasses.replace(item, **cells)
+
+
+def _numbered(item: PlanItem, rows: List[Any], number: Any) -> List[Any]:
+    """The rows with the ``line`` some models write beside the id instead of in the line.
+
+    Read as notes written again, it would take all the other lines of the item away.
+    """
+    if number is None or any(isinstance(row, Mapping) and row.get("line") is not None for row in rows):
+        return rows
+    if len(rows) != 1 or not isinstance(rows[0], Mapping):
+        raise _EntryRefused(f"{item.id} has line beside its notes: give line in each line of notes to change "
+                            "these lines, or in none to write all the notes again")
+    return [{**rows[0], "line": number}]
 
 
 def _changed_lines(item: PlanItem, rows: List[Any]) -> Tuple[NoteLine, ...]:
