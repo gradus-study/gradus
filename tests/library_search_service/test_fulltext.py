@@ -58,36 +58,57 @@ def database(path):
 def builtin(path, query, limit):
     connection = sqlite3.connect(path)
     tokens = tokenize(query)
-    hits = []
-    for expression in (fts_expression(tokens), fts_expression(tokens, any_term=True)):
-        existing = {row_id for row_id, _score in hits}
+    hits = [
+        (int(row_id), round(-float(score), 6))
         for row_id, score in connection.execute(
             "SELECT rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ? "
-            "ORDER BY 2 ASC, rowid ASC",
-            (expression,),
-        ):
-            if len(hits) >= limit:
-                break
-            if row_id not in existing:
-                hits.append((int(row_id), round(-float(score), 6)))
+            "ORDER BY 2 ASC, rowid ASC LIMIT ?",
+            (fts_expression(tokens, any_term=True), limit),
+        )
+    ]
     connection.close()
     return hits
 
 
 @pytest.mark.parametrize("query", ["2.41", "x-2 41", "2.41 numbers", "words 2"])
-def test_and_first_or_fill_and_weighted_bm25_match_builtin(tmp_path, query):
+def test_single_or_query_and_weighted_bm25_match_builtin(tmp_path, query):
     path = tmp_path / "index.sqlite3"
     database(path)
     rows = fulltext.search_database(path, query, top_k=5)
     assert [(row["chunk_id"], row["score"]) for row in rows] == builtin(path, query, 5)
+    assert all("match_stage" not in row for row in rows)
     weighted = fulltext.search_database(path, query, top_k=5, doc_weights={"first": 2.0})
     assert all(row["doc_weight"] in {1.0, 2.0} for row in weighted)
     assert all(row["bm25_raw"] is not None for row in weighted)
     for row in weighted:
         assert row["score"] == pytest.approx(row["bm25_raw"] * row["doc_weight"], abs=1e-5)
-    assert [row["match_stage"] for row in rows] == sorted(
-        [row["match_stage"] for row in rows], key=lambda value: value != "AND"
-    )
+
+
+def test_multi_term_query_runs_single_or_query_ranked_by_bm25(tmp_path):
+    path = tmp_path / "index.sqlite3"
+    database(path)
+    statements: list[tuple[str, tuple]] = []
+
+    class RecordingConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            statements.append((sql, tuple(parameters)))
+            return super().execute(sql, parameters)
+
+    connection = sqlite3.connect(path, factory=RecordingConnection)
+    try:
+        rows = fulltext.search_connection(connection, "2.41 x-2 41", top_k=5)
+    finally:
+        connection.close()
+
+    match_calls = [(sql, params) for sql, params in statements if "MATCH ?" in sql]
+    assert len(match_calls) == 1
+    assert match_calls[0][1][0] == '"2.41" OR "x-2" OR "41"'
+    # Row 7 contains all three terms; rows matching fewer terms follow with lower BM25 scores.
+    assert rows[0]["chunk_id"] == 7
+    assert any(row["chunk_id"] in {2, 5} for row in rows)
+    assert all("match_stage" not in row for row in rows)
+    scores = [row["score"] for row in rows]
+    assert scores == sorted(scores, reverse=True)
 
 
 def test_doc_weights_reorder_in_sql_before_limit(tmp_path):

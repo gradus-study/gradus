@@ -1,10 +1,10 @@
 {
   "degradations": [
     {
-      "behavior": "keyword_only",
-      "library_id": null,
-      "reason_code": "rerank_service_unavailable",
-      "stage": "rerank"
+      "behavior": "keyword_and_rerank",
+      "library_id": "library-synthetic",
+      "reason_code": "vector_index_missing",
+      "stage": "vector"
     }
   ],
   "results": [
@@ -12,7 +12,7 @@
       "document_key": "document-synthetic",
       "keyword_rank": 1,
       "library_id": "library-synthetic",
-      "match_score": null,
+      "match_score": 0.82,
       "passage": {
         "alignment_method": "synthetic",
         "alignment_score": 0.9,
@@ -39,5 +39,5 @@
       ]
     }
   ],
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

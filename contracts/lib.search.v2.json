@@ -72,13 +72,6 @@
           "title": "Minimum Candidates",
           "type": "integer"
         },
-        "ordering": {
-          "const": "phase_normalized",
-          "default": "phase_normalized",
-          "description": "Normalize BM25 within each query with AND above OR, sort by descending normalized score, zero-based rank, row key, query text; deduplicate before filling the deficit.",
-          "title": "Ordering",
-          "type": "string"
-        },
         "queries": {
           "description": "Wide queries in backend execution order, with their original document weights; query scopes are normally null.",
           "items": {
@@ -166,7 +159,7 @@
         },
         "recall_count": {
           "default": 100,
-          "description": "Per-query AND-first, OR-fill BM25 top-k, before row exclusions.",
+          "description": "Per-query OR BM25 top-k, before row exclusions.",
           "maximum": 100,
           "minimum": 1,
           "title": "Recall Count",
@@ -740,7 +733,7 @@
           "title": "Required Document Keys"
         },
         "schema_version": {
-          "const": "lib.search.v1",
+          "const": "lib.search.v2",
           "description": "Identifies the exact search request/response contract version.",
           "title": "Schema Version",
           "type": "string"
@@ -776,8 +769,8 @@
           "type": "array"
         },
         "schema_version": {
-          "const": "lib.search.v1",
-          "default": "lib.search.v1",
+          "const": "lib.search.v2",
+          "default": "lib.search.v2",
           "description": "Identifies the exact search request/response contract version.",
           "title": "Schema Version",
           "type": "string"
@@ -791,9 +784,9 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:lib.search.v1",
+  "$id": "urn:gradus:contract:lib.search.v2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "lib.search.v1",
+  "title": "lib.search.v2",
   "x-roles": {
     "request": "SearchRequest",
     "response": "SearchResponse"

@@ -26,11 +26,39 @@
         "source_digest": "digest-synthetic-v1",
         "text": "Synthetic passage about a fictional theorem."
       },
-      "vector_rank": null,
+      "vector_rank": 2,
       "visual_asset_ids": [
         "asset-synthetic-001"
       ]
+    },
+    {
+      "document_key": "document-synthetic",
+      "keyword_rank": 2,
+      "library_id": "library-synthetic",
+      "match_score": 0.7,
+      "passage": {
+        "alignment_method": "synthetic",
+        "alignment_score": 0.9,
+        "block_ids": [
+          "block-synthetic-002"
+        ],
+        "chunk_id": "chunk-synthetic-002",
+        "file_name": "synthetic.pdf",
+        "locator_kind": "page",
+        "metadata": {},
+        "ordinal": 1,
+        "page": 11,
+        "page_index": 10,
+        "page_label": "11",
+        "page_source": "parsed",
+        "reference_text": "",
+        "section": "Synthetic section",
+        "source_digest": "digest-synthetic-v1",
+        "text": "Synthetic passage about a fictional theorem."
+      },
+      "vector_rank": null,
+      "visual_asset_ids": []
     }
   ],
-  "schema_version": "lib.search.v1"
+  "schema_version": "lib.search.v2"
 }

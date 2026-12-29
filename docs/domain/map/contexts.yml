@@ -589,7 +589,7 @@ contracts_elsewhere:
   dt.error.v1: 出错时的统一格式，几个接口共用
   dt.retrieval.v3: 草稿，还没有启用
   dt.book_bibliography.v1: 草稿，还没有启用
-  lib.search.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.search.v2: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.rerank.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.add_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.remove_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系

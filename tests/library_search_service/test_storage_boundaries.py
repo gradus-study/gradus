@@ -50,9 +50,7 @@ def test_plural_queries_match_singular_index_terms(tmp_path, text, query):
         connection.execute("UPDATE chunks SET content=?,search_view=? WHERE id=1", (text, text))
         connection.execute("UPDATE chunks_fts SET search_text=? WHERE rowid=1", (text,))
     rows = fulltext.search_database(path, query, top_k=1)
-    assert [(row["chunk_id"], row["match_stage"], row["content"]) for row in rows] == [
-        (1, "OR", text)
-    ]
+    assert [(row["chunk_id"], row["content"]) for row in rows] == [(1, text)]
 
 
 def test_unicode_token_matches_with_fts5_bm25(tmp_path):
@@ -79,7 +77,7 @@ def test_disjoint_document_scope_and_no_keyword_matches_return_empty(tmp_path):
     store = LibraryStore.open(tmp_path, "empty")
     store.close()
     request = SearchRequest(
-        schema_version="lib.search.v1",
+        schema_version="lib.search.v2",
         library_ids=["empty"],
         document_keys=["allowed"],
         limit=5,
