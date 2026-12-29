@@ -92,10 +92,27 @@ def build_pipeline(
             text = "共形映射保持角度不变。conformal mapping preserves angles."
         elif name == "linear.pdf":
             text = "The eigenvalue is a scalar associated with a linear operator."
-        section = "Detail" if name == "guide.md" else None
-        passages[name] = {"text": text, "passages": [{"text": text}]}
-        if section:
-            passages[name]["passages"][0]["section"] = section
+        if name == "linear.pdf":
+            passages[name] = {
+                "text": text,
+                "passages": [{"text": text, "page_index": 23, "page": 24, "page_label": "24"}],
+            }
+        elif name == "guide.md":
+            passages[name] = {
+                "text": text,
+                "passages": [
+                    {
+                        "text": text,
+                        "section": "Detail",
+                        "locator_kind": "section",
+                        "page_index": None,
+                        "page": None,
+                        "page_label": None,
+                    }
+                ],
+            }
+        else:
+            passages[name] = {"text": text, "passages": [{"text": text}]}
 
     # One service process serves a whole pytest worker, so each test needs its own label.
     label = f"{kb_name}-{hashlib.sha256(str(tmp_path).encode()).hexdigest()[:12]}"

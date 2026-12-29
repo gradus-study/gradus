@@ -508,7 +508,9 @@ def test_scope_is_a_preference_and_the_in_scope_layer_leads_without_jev(tmp_path
     assert docs[0] == "complex.pdf" and not result["sources"][0].get("backfill")
     assert {"linear.pdf", "guide.md"} <= set(docs)  # whole-KB back-fill joined and was judged
     assert {"linear.pdf", "guide.md"} <= set(docs[1:])
-    assert all(s["score"] is None and "jev_score" not in s for s in result["sources"])
+    assert all(
+        isinstance(s["score"], (int, float)) and "jev_score" not in s for s in result["sources"]
+    )
     assert "discipline_match" not in result["sources"][0]
     info = result["retrieval"]["discipline_filter"]
     assert info["status"] == "on"

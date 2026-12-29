@@ -748,7 +748,7 @@ class LibrarySearchPipeline:
         candidate.update(
             {
                 "bm25_score": bm25,
-                "score": bm25,
+                "score": LibrarySearchPipeline._number(row.get("score")),
                 "block_ids": [str(value) for value in block_ids],
                 "query_variant": query_variant,
                 "_query_variants": [query_variant],

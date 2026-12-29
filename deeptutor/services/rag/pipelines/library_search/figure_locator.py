@@ -127,7 +127,7 @@ async def _read_rows(
                     "alignment_method": passage["alignment_method"],
                     "reference_text": passage["reference_text"],
                     "snippet": "",
-                    "score": 0.0,
+                    "score": None,
                     "figure_label": label,
                 }
             )

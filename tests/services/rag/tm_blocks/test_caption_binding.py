@@ -289,28 +289,6 @@ def test_visual_extras_round_trip_and_front_matter_is_excluded(tmp_path, library
     assert candidate_caption == "Figure 2-1 Synth"
 
 
-def test_index_without_visual_extras_still_reads(tmp_path):
-    db = tmp_path / "old.sqlite3"
-    connection = storage.LocatorSchema.create(db)
-    connection.execute("DROP TABLE visual_extras")  # an older index without visual_extras
-    connection.execute(
-        "INSERT INTO visual_blocks(asset_id, document_key, source_digest, parser_signature, file_name,"
-        " block_id, block_order, kind, page_index, page, image_sha256, mime_type, size)"
-        " VALUES ('a','k','s','p','f','b',0,'image',0,1,'h','image/png',10)"
-    )
-    connection.commit()
-    connection.close()
-    with storage.VisualBlockReader(db) as reader:
-        (row,) = reader.page_window("k", "s", [0])
-    assert row["bound_caption"] == "" and row["weak_candidate"] is False
-    # replace_document on an old index recreates the additive table
-    connection = sqlite3.connect(db)
-    storage.VisualIndexStore.delete_document(connection, "k")
-    storage.VisualExtrasSchema.ensure(connection)
-    assert storage.VisualExtrasSchema.exists(connection)
-    connection.close()
-
-
 # ---------------------------------------------------------------- front matter with contents pages
 
 

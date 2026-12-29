@@ -80,6 +80,12 @@ def _pipeline(
 ) -> LibrarySearchPipeline:
     raw = tmp_path / "knowledge_bases" / "books" / "raw"
     raw.mkdir(parents=True)
+    from tests.services.rag._rag_index_support import path_label
+
+    (tmp_path / "knowledge_bases" / "books" / "metadata.json").write_text(
+        json.dumps({"library_search_label": path_label(tmp_path / "knowledge_bases" / "books")}),
+        encoding="utf-8",
+    )
     if disciplines is not None:
         # A usable catalog is what turns the flow into discipline rounds; without one the
         # single-chapter path keeps its pool_full stop.
@@ -142,7 +148,7 @@ def test_document_language_is_loaded_once_per_document(tmp_path: Path) -> None:
     asyncio.run(
         pipeline.search("特征值 条目", "books", intent=INTENT, document_keys=list(documents))
     )
-    storage_dir = next(tmp_path.rglob("fulltext_index.sqlite3")).parent
+    storage_dir = tmp_path / "knowledge_bases" / "books"
     assert pipeline._document_languages[str(storage_dir)].loads == 3
 
 
@@ -164,6 +170,7 @@ from tests._support.library_seed import seed_library
 def _ex(row_id: int, document: str, section: str | None, content: str) -> dict[str, Any]:
     return {
         "chunk_id": row_id,
+        "ordinal": row_id,
         "document_key": document,
         "section": section,
         "content": content,

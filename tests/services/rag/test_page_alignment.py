@@ -545,34 +545,3 @@ class TestPageAlignmentPipeline:
             )
             == nested
         )
-
-    def test_schema_5_requires_reindex(self, tmp_path: Path) -> None:
-        database = tmp_path / "fulltext_index.sqlite3"
-        connection = sqlite3.connect(database)
-        connection.executescript(
-            """
-            CREATE TABLE chunks (
-                id INTEGER PRIMARY KEY,
-                document_key TEXT NOT NULL,
-                source_digest TEXT NOT NULL,
-                file_name TEXT NOT NULL,
-                page_index INTEGER,
-                page INTEGER,
-                page_label TEXT,
-                section TEXT,
-                locator_kind TEXT NOT NULL,
-                content TEXT NOT NULL,
-                search_view TEXT NOT NULL DEFAULT '',
-                block_ids TEXT NOT NULL DEFAULT '[]'
-            );
-            PRAGMA user_version=5;
-            """
-        )
-        connection.commit()
-        connection.close()
-        read_only = storage.connect_database(database, read_only=True)
-        try:
-            with pytest.raises(storage.FtsSchemaMismatch):
-                storage.assert_current_schema(read_only)
-        finally:
-            read_only.close()

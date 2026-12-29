@@ -97,8 +97,9 @@ def test_library_search_source_uses_first_visual_in_layout_order() -> None:
 
 
 def example(name: str, stem: str) -> dict:
+    version = "v2" if name == "search" else "v1"
     return json.loads(
-        (ROOT / "contracts" / "examples" / f"lib.{name}.v1" / f"{stem}.json").read_text()
+        (ROOT / "contracts" / "examples" / f"lib.{name}.{version}" / f"{stem}.json").read_text()
     )
 
 

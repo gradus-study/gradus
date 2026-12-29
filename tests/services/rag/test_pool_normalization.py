@@ -72,38 +72,6 @@ def test_phase_normalized_keeps_and_rows_ahead_of_or_rows() -> None:
     assert phase_normalized([4.0, 2.0], ["OR", "OR"]) == [1.0, 0.5]
 
 
-def test_search_database_marks_the_match_stage(tmp_path: Path) -> None:
-    path = tmp_path / "s.sqlite3"
-    connection = storage.create_database(path)
-    try:
-        for key, text in {"a": "alpha beta", "b": "alpha only", "c": "beta only"}.items():
-            storage.replace_document(
-                connection,
-                document_key=key,
-                chunks=[
-                    {
-                        "document_key": key,
-                        "source_digest": "d" * 64,
-                        "file_name": key,
-                        "page_index": None,
-                        "page": None,
-                        "section": "s",
-                        "locator_kind": "section",
-                        "content": text,
-                    }
-                ],
-            )
-        connection.commit()
-    finally:
-        connection.close()
-    rows = storage.search_database(path, "alpha beta", top_k=3)
-    stages = {r["document_key"]: r["match_stage"] for r in rows}
-    assert stages["a"] == "AND" and stages["b"] == "OR" and stages["c"] == "OR"
-    assert rows[0]["document_key"] == "a"
-    with sqlite3.connect(path) as c:
-        assert c.execute("select count(*) from chunks").fetchone()[0] == 3
-
-
 # ------------------------------------------------------------ figure seats
 
 

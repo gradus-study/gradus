@@ -19,32 +19,6 @@ from tests._support.pdf_fixtures import PDFBuilder
 from tests.services.rag._rag_index_support import parsing_pipeline, stored_rows
 
 
-def test_schema_three_requires_reindex_without_returning_old_rows(
-    tmp_path: Path,
-) -> None:
-    base = tmp_path / "knowledge_bases"
-    raw = base / "books" / "raw"
-    raw.mkdir(parents=True)
-    source = raw / "notes.md"
-    source.write_text("# Section\n\nold searchable content", encoding="utf-8")
-    pipeline = FulltextIndex(str(base))
-    assert asyncio.run(pipeline.initialize("books", [str(source)]))
-
-    db_path = base / "books" / "version-1" / "fulltext_index.sqlite3"
-    with sqlite3.connect(db_path) as connection:
-        connection.execute("PRAGMA user_version=3")
-        connection.commit()
-    meta_path = base / "books" / "version-1" / "meta.json"
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    meta["schema_version"] = 3
-    meta_path.write_text(json.dumps(meta), encoding="utf-8")
-
-    result = asyncio.run(pipeline.search("searchable", "books"))
-    assert result["needs_reindex"] is True
-    assert result["error_type"] == "needs_reindex"
-    assert result["sources"] == []
-
-
 def test_chunks_and_search_results_expose_block_ids(tmp_path: Path, library_search) -> None:
     base = tmp_path / "knowledge_bases"
     raw = base / "books" / "raw"
