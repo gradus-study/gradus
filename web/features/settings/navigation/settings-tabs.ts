@@ -71,7 +71,6 @@ const ADMIN_ONLY = new Set([
   "network",
   "status",
   "users",
-  "question-sources",
 ]);
 
 export function isAdminOnlySettingsKey(key: string): boolean {

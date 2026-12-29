@@ -54,7 +54,7 @@ def _pin(
         {
             "id": "llm-1",
             "name": "OpenAI",
-            "binding": "openai",
+            "binding": "custom",
             "base_url": "https://api.openai.com/v1",
             "api_key": "sk-test",
             "models": [
@@ -70,7 +70,7 @@ def _pin(
             {
                 "id": "task-1",
                 "name": "OpenAI",
-                "binding": "openai",
+                "binding": "custom",
                 "base_url": "https://api.openai.com/v1",
                 "api_key": "sk-test",
                 "models": [

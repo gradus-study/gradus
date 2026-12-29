@@ -15,9 +15,6 @@ import httpx
 import pytest
 
 from deeptutor.services.embedding.adapters.base import EmbeddingRequest
-from deeptutor.services.embedding.adapters.cohere import CohereEmbeddingAdapter
-from deeptutor.services.embedding.adapters.jina import JinaEmbeddingAdapter
-from deeptutor.services.embedding.adapters.ollama import OllamaEmbeddingAdapter
 from deeptutor.services.embedding.adapters.openai_compatible import (
     OpenAICompatibleEmbeddingAdapter,
 )
@@ -94,72 +91,19 @@ async def test_openai_compatible_defaults_to_verify_true(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
-async def test_jina_honors_disable_ssl_verify(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DISABLE_SSL_VERIFY", "yes")
-    captured = _capture_verify(monkeypatch)
-    adapter = JinaEmbeddingAdapter(
-        {
-            "api_key": "sk-test",
-            "base_url": "https://api.jina.test/v1/embeddings",
-            "model": "jina-embeddings-v3",
-            "dimensions": 0,
-            "send_dimensions": False,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="jina-embeddings-v3"))
-    assert captured["verify"] is False
-
-
-@pytest.mark.asyncio
-async def test_ollama_honors_disable_ssl_verify(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DISABLE_SSL_VERIFY", "on")
-    captured = _capture_verify(monkeypatch)
-    adapter = OllamaEmbeddingAdapter(
-        {
-            "api_key": "",
-            "base_url": "https://ollama.test/api/embeddings",
-            "model": "nomic-embed-text",
-            "dimensions": 0,
-            "request_timeout": 5,
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="nomic-embed-text"))
-    assert captured["verify"] is False
-
-
-@pytest.mark.asyncio
-async def test_cohere_honors_disable_ssl_verify(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DISABLE_SSL_VERIFY", "1")
-    captured = _capture_verify(monkeypatch)
-    adapter = CohereEmbeddingAdapter(
-        {
-            "api_key": "sk-test",
-            "base_url": "https://api.cohere.test/v1/embed",
-            "model": "embed-v3",
-            "dimensions": 0,
-            "request_timeout": 5,
-            "api_version": "v1",
-        }
-    )
-    await adapter.embed(EmbeddingRequest(texts=["hello"], model="embed-v3"))
-    assert captured["verify"] is False
-
-
-@pytest.mark.asyncio
 async def test_disable_ssl_verify_blocked_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DISABLE_SSL_VERIFY", "true")
     monkeypatch.setenv("ENVIRONMENT", "production")
     _capture_verify(monkeypatch)
-    adapter = JinaEmbeddingAdapter(
+    adapter = OpenAICompatibleEmbeddingAdapter(
         {
             "api_key": "sk-test",
-            "base_url": "https://api.jina.test/v1/embeddings",
-            "model": "jina-embeddings-v3",
+            "base_url": "https://api.example.test/v1/embeddings",
+            "model": "test-model",
             "dimensions": 0,
             "send_dimensions": False,
             "request_timeout": 5,
         }
     )
     with pytest.raises(LLMConfigError, match="not allowed in production"):
-        await adapter.embed(EmbeddingRequest(texts=["hello"], model="jina-embeddings-v3"))
+        await adapter.embed(EmbeddingRequest(texts=["hello"], model="test-model"))

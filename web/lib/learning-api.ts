@@ -94,7 +94,7 @@ export interface MapKnowledgePoint {
   deferred?: boolean;
   /** A teaching record exists (live or imported); display only, the status is unchanged. */
   taught?: boolean;
-  teaching_state?: "untaught" | "in_progress" | "taught" | "taught_qa" | "migration_pending";
+  teaching_state?: "untaught" | "in_progress" | "taught" | "taught_qa";
 }
 
 export interface MapModule {
@@ -418,7 +418,6 @@ export type TopicSourceKind =
   | "knowledge_base"
   | "file"
   | "chat"
-  | "question_bank"
   | "cowriter"
   | "partner_group";
 

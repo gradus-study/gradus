@@ -39,7 +39,7 @@ async def test_the_tutor_is_told_which_model_was_chosen(open_chat) -> None:
 
     told = tutor.contexts[0].metadata
     assert told["llm_selection"] == OTHER_MODEL
-    assert (told["llm_provider"], told["llm_model"]) == ("openrouter", "anthropic/claude-sonnet-4")
+    assert (told["llm_provider"], told["llm_model"]) == ("custom", "anthropic/claude-sonnet-4")
 
 
 async def test_a_model_chosen_in_one_conversation_is_not_used_in_another(chat) -> None:

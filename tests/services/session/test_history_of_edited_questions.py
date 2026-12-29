@@ -82,7 +82,7 @@ class Talk:
 def talk(env: Any, capability: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Talk]:  # noqa: F811
     contexts = env.turns.contexts
     config = SimpleNamespace(
-        model="synthetic", binding="openai", context_window=128_000, max_tokens=4096
+        model="synthetic", binding="custom", context_window=128_000, max_tokens=4096
     )
     monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: config)
     # The course harness replaces both history builders.

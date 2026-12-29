@@ -13,7 +13,6 @@ import Link from "next/link";
 import {
   AtSign,
   ChevronRight,
-  ClipboardList,
   Database,
   ExternalLink,
   History,
@@ -105,12 +104,6 @@ const SPACE_CATEGORIES: Record<string, SpaceCategoryDef> = {
     label: "Chat history",
     icon: History,
   },
-  question_bank: {
-    key: "question_bank",
-    href: "/space/questions",
-    label: "Question bank",
-    icon: ClipboardList,
-  },
   persona: {
     key: "persona",
     href: "/space/personas",
@@ -160,19 +153,6 @@ export function ActivityBody({
             title={sessions.get(id) ?? id}
             subtitle={id.slice(0, 8)}
           />
-        ))}
-      </SpaceSubsection>,
-    );
-  }
-  if (space.questionEntryIds.length > 0) {
-    spaceSubsections.push(
-      <SpaceSubsection
-        key="question_bank"
-        category={SPACE_CATEGORIES.question_bank}
-        count={space.questionEntryIds.length}
-      >
-        {space.questionEntryIds.map((id) => (
-          <SpaceItemRow key={id} title={t("Question #{{n}}", { n: id })} />
         ))}
       </SpaceSubsection>,
     );

@@ -382,11 +382,9 @@ def build_auth_headers(api_key: str | None, binding: str | None = None) -> dict[
         return headers
 
     binding_lower = (binding or "").lower()
-    if binding_lower in {"anthropic", "claude"}:
+    if binding_lower == "anthropic":
         headers["x-api-key"] = api_key
         headers["anthropic-version"] = "2023-06-01"
-    elif binding_lower in {"azure_openai", "azure"}:
-        headers["api-key"] = api_key
     else:
         headers["Authorization"] = f"Bearer {api_key}"
 

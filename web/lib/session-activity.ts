@@ -52,7 +52,6 @@ export interface SpaceReferenceSummary {
   bookIds: string[];
   bookPages: Map<string, string[]>;
   notebookRecordCount: number;
-  questionEntryIds: number[];
   personas: string[];
 }
 
@@ -81,7 +80,6 @@ export function buildSessionActivity(
   const bookPages = new Map<string, string[]>();
   let bookPageCount = 0;
   let notebookRecordCount = 0;
-  const questionEntryIds = new Set<number>();
   const personas = new Set<string>();
   const attachments: AttachmentWithOrigin[] = [];
   const artifacts: AttachmentWithOrigin[] = [];
@@ -117,7 +115,6 @@ export function buildSessionActivity(
         const existing = bookPages.get(b.book_id) ?? [];
         bookPages.set(b.book_id, [...existing, ...(b.page_ids ?? [])]);
       });
-      snap.questionNotebookReferences?.forEach((q) => questionEntryIds.add(q));
       if (snap.persona) personas.add(snap.persona);
     }
   });
@@ -132,7 +129,6 @@ export function buildSessionActivity(
     bookIds: Array.from(bookIds),
     bookPages,
     notebookRecordCount,
-    questionEntryIds: Array.from(questionEntryIds),
     personas: Array.from(personas),
   };
 
@@ -143,7 +139,6 @@ export function buildSessionActivity(
     artifacts.length === 0 &&
     space.historySessionIds.length === 0 &&
     space.bookIds.length === 0 &&
-    space.questionEntryIds.length === 0 &&
     space.personas.length === 0;
 
   return {

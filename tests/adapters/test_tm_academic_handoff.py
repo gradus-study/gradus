@@ -42,7 +42,7 @@ ERROR = {"type": "error", "data": {"code": "pipeline_error", "message": "x"}}
 @pytest.fixture(autouse=True)
 def _setup(monkeypatch):
     config = SimpleNamespace(
-        binding="openai",
+        binding="custom",
         model="gpt-test",
         api_key="k",
         base_url="u",

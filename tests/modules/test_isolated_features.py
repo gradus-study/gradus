@@ -101,7 +101,6 @@ assert registry.get("knowledge_frontier") is None
     "questions": """
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 registry = ToolRegistry(); registry.load_builtins()
-assert registry.get("question_bank") is not None
 """,
     "calendar": """
 from datetime import datetime, timezone, timedelta

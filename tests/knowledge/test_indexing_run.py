@@ -92,7 +92,7 @@ def test_restart_projection_is_read_only_and_retains_completed_sources(tmp_path)
 
 
 def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_path):
-    signature = EmbeddingSignature("openai", "model", 3, "https://example.test", "")
+    signature = EmbeddingSignature("custom", "model", 3, "https://example.test", "")
     old = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
     from tests.rag_fixtures import seed_ready_fts
 

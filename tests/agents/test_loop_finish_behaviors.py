@@ -55,7 +55,7 @@ class ScriptedModel:
 def model_configuration(monkeypatch):
     monkeypatch.setattr(
         "deeptutor.agents.loop.pipeline.get_llm_config",
-        lambda: SimpleNamespace(binding="openai", model="gpt-test", api_key="synthetic"),
+        lambda: SimpleNamespace(binding="custom", model="gpt-test", api_key="synthetic"),
     )
 
 

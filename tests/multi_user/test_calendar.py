@@ -305,16 +305,10 @@ def test_forecast_and_footprints_do_not_leak_between_workspaces(client, as_user)
                     "INSERT INTO messages(session_id,role,content,created_at) VALUES(?,?,?,?)",
                     ("s", "user", "Study", stamp),
                 )
-                db.execute(
-                    "INSERT INTO notebook_entries(origin_ref,question_id,question,created_at,updated_at,is_correct) VALUES('import','q','Question',?,?,0)",
-                    (stamp - 86400, stamp - 86400),
-                )
     params = {"start": "2026-10-16T16:00:00Z", "end": "2026-10-17T16:00:00Z", "tz": "Asia/Shanghai"}
     data = client.get(
         "/api/calendar/layers", headers=h(), params={**params, "dt_workspace": first}
     ).json()
-    assert data["reviews"][0]["date"] == "2026-10-17"
-    assert data["reviews"][0]["practice"] == 1
     assert data["footprints"][0]["sessions"] == [{"id": "s", "title": "Calculus"}]
     other = client.get(
         "/api/calendar/layers", headers=h(), params={**params, "dt_workspace": second}

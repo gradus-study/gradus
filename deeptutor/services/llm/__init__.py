@@ -87,13 +87,10 @@ from .exceptions import (
     LLMTimeoutError,
 )
 from .factory import (
-    API_PROVIDER_PRESETS,
     DEFAULT_EXPONENTIAL_BACKOFF,
     DEFAULT_MAX_RETRIES,
     DEFAULT_RETRY_DELAY,
-    LOCAL_PROVIDER_PRESETS,
     complete,
-    get_provider_presets,
     stream,
 )
 from .multimodal import MultimodalResult, prepare_multimodal_messages
@@ -152,9 +149,6 @@ __all__ = [
     # Factory (main API)
     "complete",
     "stream",
-    "get_provider_presets",
-    "API_PROVIDER_PRESETS",
-    "LOCAL_PROVIDER_PRESETS",
     # Retry configuration
     "DEFAULT_MAX_RETRIES",
     "DEFAULT_RETRY_DELAY",

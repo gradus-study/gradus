@@ -28,9 +28,9 @@ JSON has no comments.
 - `deeptutor/modules/manifests/mastery.json`
 - `deeptutor/modules/manifests/parsing.json`
 - `deeptutor/modules/manifests/providers.json`
-- `deeptutor/modules/manifests/questions.json`
 - `deeptutor/modules/manifests/research.json`
 - `deeptutor/modules/manifests/server.json`
+- `tests/fixtures/ci_model_catalog.json`
 - `web/contracts/schema/openapi.json`
 - `web/contracts/schema/turn-protocol.json`
 - `web/locales/en/app.json`

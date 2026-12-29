@@ -58,24 +58,8 @@ def _build_runtime_provider(
     api_key = llm_config.get_api_key()
     spec = find_by_name(provider_name)
     backend = effective_backend(spec, llm_config.api_format)
-    if backend == "openai_compat" and provider_name == "openai" and llm_config.api_version:
-        # An OpenAI profile carrying an api_version is an Azure deployment typed
-        # under the generic vendor. The agentic client has always sent those to
-        # the Azure SDK; the services path must make the same call.
-        backend = "azure_openai"
-
     provider: LLMProvider
-    if backend == "azure_openai":
-        from deeptutor.services.llm.provider_core.azure_openai_provider import AzureOpenAIProvider
-
-        provider = AzureOpenAIProvider(
-            api_key=api_key,
-            api_base=llm_config.effective_url or llm_config.base_url or "",
-            default_model=llm_config.model,
-            extra_headers=llm_config.extra_headers or None,
-            api_version=llm_config.api_version,
-        )
-    elif backend == "anthropic":
+    if backend == "anthropic":
         from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
 
         provider = AnthropicProvider(

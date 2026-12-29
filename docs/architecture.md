@@ -155,7 +155,6 @@ flowchart TB
 **还没做到：**
 
 - 学务和证据还在互相直接引用代码，都登记在 `ignore_imports` 里。
-- 复习记录归学务，却存在 `chat_history.db` 里，两边直接查对方的表。
 - 人设的代码 `deeptutor/services/persona/` 还登记在学务名下。
 - 文字识别、网页搜索和模型各记各的用量，没有统一的账本，也没有按学生的额度。
 
@@ -224,7 +223,7 @@ sequenceDiagram
 | 位置（在 `data/` 下） | 内容 | 归谁 |
 |---|---|---|
 | `user/settings/` | 设置和供应商密钥，JSON 和 YAML | 后端 |
-| `user/chat_history.db` | 对话、消息、轮次和事件；复习记录也还在这里 | 对话记录 |
+| `user/chat_history.db` | 对话、消息、轮次和事件 | 对话记录 |
 | `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记（`co-writer/documents/`）和生成的文件 | 学习记录归学务，笔记归账号与权限 |
 | `user/.runtime/` | 运行状态，如工作区登记 `workspaces.sqlite3` | 后端 |
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |

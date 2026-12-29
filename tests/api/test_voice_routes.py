@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import ast
 import io
 import json
 from pathlib import Path
@@ -17,13 +16,13 @@ import pytest
 
 from deeptutor.api import voice_usage
 from deeptutor.api.routers import voice as voice_router
-from deeptutor.services import voice as voice_service
 from deeptutor.services.config import provider_runtime
 from deeptutor.services.config.model_catalog import get_model_catalog_service
 from deeptutor.services.voice import failures
 from deeptutor.services.voice.audio import FFMPEG_MISSING
 from deeptutor.services.voice.base import VoiceProviderTimeout
 from deeptutor.services.voice.config import STTConfig, TTSConfig
+from deeptutor.services.voice.translated_hints import translated_hints
 
 
 def test_voice_endpoints_are_mounted_by_the_application() -> None:
@@ -431,15 +430,9 @@ def test_the_applications_own_hint_reaches_the_person(
 
 
 def test_every_authored_hint_is_translated() -> None:
-    folder = Path(voice_service.__file__).parent
-    hints = [FFMPEG_MISSING, "Edge speech is not installed on this server. Ask an administrator."]
-    for source in folder.rglob("*.py"):
-        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and getattr(node.func, "id", "") in {
-                "VoiceSetupError",
-                "VoiceSettingsError",
-            }:
-                hints.append(ast.literal_eval(node.args[0]))
+    hints = translated_hints()
+    assert FFMPEG_MISSING in hints
+    assert "Edge speech is not installed on this server. Ask an administrator." in hints
     assert len(hints) > 20
     for hint in hints:
         _assert_translated(hint)

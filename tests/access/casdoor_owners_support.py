@@ -174,8 +174,8 @@ def store_private_and_shared(root: Path, servers: McpServers, kind: ResourceType
         write_libraries(root / "knowledge_bases", {"shared-item": {"type": "book"}})
         return "account:kb:private-item", "admin:kb:shared-item", "admin:kb:shared-item"
     if kind is ResourceType.model:
-        write_models(student, [model_profile("private-item", "codebuddy")])
-        write_models(root, [model_profile("shared-item", "openai")])
+        write_models(student, [model_profile("private-item", "custom") | {"owner_bound": True}])
+        write_models(root, [model_profile("shared-item", "custom")])
         return "llm", "llm", "admin:model:shared-item/m"
     if kind is ResourceType.mcp_tool:
         servers.configure("d", private=["item"])

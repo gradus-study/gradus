@@ -32,7 +32,6 @@ _SCHEMA_PATHS = tuple(
     for path in (
         "deeptutor/services/session/sqlite_store.py",
         "deeptutor/services/session/deletion_outbox.py",
-        "deeptutor/services/practice/storage.py",
     )
 )
 _EXECUTE = {"execute", "executemany", "executescript"}

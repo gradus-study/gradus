@@ -13,7 +13,7 @@ from deeptutor.runtime.stream_bus import StreamBus
 
 
 class _FakeLLM:
-    binding = "openai"
+    binding = "custom"
     model = "gpt-x"
     api_key = "k"
     base_url = "u"

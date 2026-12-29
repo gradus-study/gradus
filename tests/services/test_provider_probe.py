@@ -178,7 +178,7 @@ def install(monkeypatch, response):
 )
 async def test_http_errors_are_not_successful_connections(monkeypatch, status, expected):
     session = install(monkeypatch, Response(status, {"error": "secret-sk-do-not-return"}))
-    result = await provider_probe.probe_provider("openai", "https://example.test/v1", "secret")
+    result = await provider_probe.probe_provider("custom", "https://example.test/v1", "secret")
     assert result == {"status": expected, "models": [], "http_status": status}
     assert len(session.requests) == 1
     assert session.requests[0][1]["allow_redirects"] is False
@@ -197,7 +197,7 @@ async def test_http_errors_are_not_successful_connections(monkeypatch, status, e
 )
 async def test_only_recognized_listing_responses_verify_connection(monkeypatch, payload, expected):
     install(monkeypatch, Response(payload=payload))
-    result = await provider_probe.probe_provider("openai", "https://example.test/v1", "secret")
+    result = await provider_probe.probe_provider("custom", "https://example.test/v1", "secret")
     assert result["status"] == expected
     if isinstance(payload, dict) and payload.get("data") and expected == "connected":
         assert result["models"] == [{"id": "one"}]
@@ -205,35 +205,24 @@ async def test_only_recognized_listing_responses_verify_connection(monkeypatch, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "binding,base,fmt,url,header",
+    "fmt,url,header",
     [
         (
-            "custom",
-            "https://example.test/v1",
             "anthropic",
             "https://example.test/v1/models",
             "x-api-key",
         ),
         (
-            "ollama",
-            "http://localhost:11434/v1/",
             "auto",
-            "http://localhost:11434/api/tags",
+            "http://localhost:11434/v1/models",
             "Authorization",
-        ),
-        (
-            "azure",
-            "https://example.test/openai",
-            "auto",
-            "https://example.test/openai/models",
-            "api-key",
         ),
     ],
 )
-async def test_native_headers_and_local_discovery(monkeypatch, binding, base, fmt, url, header):
+async def test_custom_endpoint_discovery_uses_selected_format_headers(monkeypatch, fmt, url, header):
     session = install(monkeypatch, Response(payload={"models": [{"name": "local:latest"}]}))
     result = await provider_probe.probe_provider(
-        binding, base, "key", fmt, {"X-Gateway": "value"}, "preview"
+        "custom", url.removesuffix("/models"), "key", fmt, {"X-Gateway": "value"}, "preview"
     )
     assert result == {"status": "connected", "models": [{"id": "local:latest"}]}
     assert session.requests[0][0] == url
@@ -248,7 +237,7 @@ async def test_native_headers_and_local_discovery(monkeypatch, binding, base, fm
 )
 async def test_network_errors_do_not_leak_credentials(monkeypatch, error, status):
     install(monkeypatch, error)
-    assert await provider_probe.probe_provider("openai", "https://example.test", "secret") == {
+    assert await provider_probe.probe_provider("custom", "https://example.test", "secret") == {
         "status": status,
         "models": [],
     }
@@ -308,7 +297,7 @@ async def test_probe_keeps_admin_boundary(monkeypatch):
 @pytest.mark.parametrize("suffix", ["/embeddings", "/audio/speech"])
 async def test_supported_service_endpoint_discovers_sibling_models(monkeypatch, suffix):
     session = install(monkeypatch, Response(payload={"data": []}))
-    await provider_probe.probe_provider("openai", "https://example.test/v1" + suffix, "key")
+    await provider_probe.probe_provider("custom", "https://example.test/v1" + suffix, "key")
     assert session.requests[0][0] == "https://example.test/v1/models"
 
 
@@ -319,7 +308,7 @@ async def test_supported_service_endpoint_discovers_sibling_models(monkeypatch, 
 )
 async def test_invalid_addresses_are_actionable_without_network_requests(monkeypatch, url):
     session = install(monkeypatch, Response(payload={"data": []}))
-    assert await provider_probe.probe_provider("openai", url) == {
+    assert await provider_probe.probe_provider("custom", url) == {
         "status": "invalid_url",
         "models": [],
     }
@@ -343,67 +332,6 @@ def test_supported_capability_detection(inputs, outputs, expected):
 
 
 @pytest.mark.asyncio
-async def test_openrouter_model_discovery_keeps_only_supported_services(monkeypatch):
-    session = install(
-        monkeypatch,
-        Response(
-            payload={
-                "data": [
-                    {"id": "image-looking-name"},
-                    {"id": "voice", "capabilities": ["TTS"]},
-                ]
-            }
-        ),
-    )
-    result = await provider_probe.probe_provider(
-        "openrouter", "https://openrouter.ai/api/v1", "key"
-    )
-    assert session.requests[0][1]["params"] == {"output_modalities": "all"}
-    assert result["models"] == [
-        {"id": "image-looking-name"},
-        {"id": "voice", "services": ["tts"]},
-    ]
-
-
-@pytest.mark.asyncio
-async def test_aliyun_catalog_paginates_on_configured_region_with_explicit_types(monkeypatch):
-    session = install(monkeypatch, None)
-    pages = [
-        Response(payload={"output": {"total": 2, "page_no": page, "models": [model]}})
-        for page, model in enumerate(
-            [
-                {"model": "speech", "capabilities": ["TTS"]},
-                {
-                    "model": "transcribe",
-                    "capabilities": ["ASR"],
-                    "inference_metadata": {"response_modality": ["Text"]},
-                },
-            ],
-            1,
-        )
-    ]
-
-    def get(url, **kwargs):
-        session.requests.append((url, kwargs))
-        return pages.pop(0)
-
-    session.get = get
-    result = await provider_probe.probe_provider(
-        "dashscope", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "key"
-    )
-    assert [request[0] for request in session.requests] == [
-        "https://dashscope-intl.aliyuncs.com/api/v1/models"
-    ] * 2
-    assert [request[1]["params"]["page_no"] for request in session.requests] == [1, 2]
-    assert all(
-        request[1]["headers"]["Authorization"] == "Bearer key" for request in session.requests
-    )
-    assert result["models"] == [
-        {"id": "speech", "services": ["tts"]},
-        {"id": "transcribe", "services": ["stt"]},
-    ]
-
-
 @pytest.mark.asyncio
 async def test_custom_anthropic_catalog_follows_cursors_and_uses_messages_auth(monkeypatch):
     session = install(monkeypatch, None)
@@ -424,20 +352,6 @@ async def test_custom_anthropic_catalog_follows_cursors_and_uses_messages_auth(m
     assert session.requests[1][1]["params"] == {"after_id": "first"}
     assert session.requests[0][1]["headers"]["x-api-key"] == "key"
     assert not session.requests[0][1]["allow_redirects"]
-
-
-@pytest.mark.asyncio
-async def test_broken_pagination_stops_with_partial_warning(monkeypatch):
-    session = install(
-        monkeypatch,
-        Response(payload={"output": {"total": 20, "page_no": 1, "models": [{"model": "one"}]}}),
-    )
-    result = await provider_probe.probe_provider(
-        "dashscope", "https://dashscope.aliyuncs.com/compatible-mode/v1", "key"
-    )
-    assert result["models"] == [{"id": "one"}]
-    assert result["warning"] == "partial_models"
-    assert len(session.requests) == 2
 
 
 def test_malformed_metadata_is_ignored():

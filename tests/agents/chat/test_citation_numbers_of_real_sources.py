@@ -410,25 +410,3 @@ async def test_non_chat_capability_keeps_tool_text_and_sources_unnumbered(
         "**[1] Web one**\nFirst snippet line\nSecond snippet line\n\n🔗 https://one.example\n\n\n\n"
         "**[2] Web two**\nW2 snippet\n\n🔗 https://two.example\n\n\n\n\n"
     )
-
-
-class Engine:
-    """The TypeScript engine's process: answers, and keeps the turn that it got."""
-
-    def __init__(self) -> None:
-        self.seeds: list[Any] = []
-
-    async def run_native(self, _adapter: Any, seed: Any) -> dict[str, Any]:
-        self.seeds.append(seed)
-        return {
-            "response": "ok",
-            "completed": True,
-            "state": {"rounds": 1, "settlement_rounds": 0, "tool_steps": 0},
-            "sources": [{"type": "web", "title": "Web one"}],
-            "usage": [],
-            "nativeToolCalls": 0,
-            "legacyToolCalls": 0,
-            "contextBudget": None,
-        }
-
-

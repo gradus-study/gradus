@@ -1,13 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Shared request-option decisions for embedding transports."""
 
 from __future__ import annotations
-
-from deeptutor.services.config.embedding_endpoint import canonical_embedding_provider_name
-
-_JINA_VARIABLE_DIMENSIONS: dict[str, frozenset[int]] = {
-    "jina-embeddings-v3": frozenset({32, 64, 128, 256, 512, 768, 1024}),
-    "jina-embeddings-v4": frozenset({32, 64, 128, 256, 512, 768, 1024}),
-}
 
 
 def should_send_embedding_dimensions(
@@ -17,11 +11,10 @@ def should_send_embedding_dimensions(
     dimension: int | None,
     send_dimensions: bool | None,
 ) -> bool:
-    """Apply DeepTutor's tri-state ``dimensions`` request policy.
+    """Apply the custom OpenAI-compatible endpoint's tri-state dimensions policy.
 
-    Explicit user choices always win. In automatic mode, Jina uses its known
-    Matryoshka dimensions while OpenAI-compatible transports use the model
-    families already supported by DeepTutor's regular embedding adapters.
+    Explicit user choices always win. Automatic mode uses model families whose
+    OpenAI-compatible API accepts the ``dimensions`` request field.
     """
     if not dimension:
         return False
@@ -30,11 +23,8 @@ def should_send_embedding_dimensions(
     if send_dimensions is False:
         return False
 
-    provider = canonical_embedding_provider_name(binding)
+    del binding
     model_name = str(model or "").strip()
-    if provider == "jina":
-        return dimension in _JINA_VARIABLE_DIMENSIONS.get(model_name, frozenset())
-
     lowered = model_name.lower()
     return (
         lowered.startswith("text-embedding-3")

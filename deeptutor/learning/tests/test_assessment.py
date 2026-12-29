@@ -88,7 +88,7 @@ def test_record_round_trip_persists_all_phase2_fields(store: SQLiteSessionStore)
     assert outcome.attempt_id
     assert outcome.diagnostics == []
 
-    entry = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
+    entry = asyncio.run(store.find_notebook_entry_by_origin("conversation", "session-1", "q-1", turn_id="turn-1"))
     assert entry is not None
     assert entry["source"] == "mastery_path"
     assert entry["assessment_type"] == "quiz"
@@ -232,7 +232,7 @@ def test_reanswer_keeps_immutable_attempts_and_updates_latest_projection(
         )
     )
 
-    latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
+    latest = asyncio.run(store.find_notebook_entry_by_origin("conversation", "session-1", "q-1", turn_id="turn-1"))
     attempt_ids = _attempt_ids(store, "session-1", question_id="q-1")
     attempts = [asyncio.run(store.get_assessment_attempt(attempt_id)) for attempt_id in attempt_ids]
     assert latest["user_answer"] == "4"
@@ -249,7 +249,7 @@ def test_old_submission_retry_cannot_overwrite_newer_answer(store: SQLiteSession
     asyncio.run(record_assessment(right))
     retried = asyncio.run(record_assessment(wrong))
 
-    latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
+    latest = asyncio.run(store.find_notebook_entry_by_origin("conversation", "session-1", "q-1", turn_id="turn-1"))
     assert retried.attempt_recorded is False
     assert retried.upserted is False
     assert latest["user_answer"] == "4"
@@ -274,7 +274,7 @@ def test_late_arriving_older_attempt_does_not_rewind_question_card(
     asyncio.run(record_assessment(newer))
     outcome = asyncio.run(record_assessment(older))
 
-    latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
+    latest = asyncio.run(store.find_notebook_entry_by_origin("conversation", "session-1", "q-1", turn_id="turn-1"))
     assert outcome.attempt_recorded is True
     assert outcome.upserted is False
     assert latest["result"] == "correct"
@@ -314,7 +314,7 @@ def test_unknown_cross_surface_objective_keeps_unlinked_attempt(store: SQLiteSes
     )
     outcome = asyncio.run(record_assessment(record))
     retry = asyncio.run(record_assessment(record))
-    latest = asyncio.run(store.find_notebook_entry("session-1", "q-1", turn_id="turn-1"))
+    latest = asyncio.run(store.find_notebook_entry_by_origin("conversation", "session-1", "q-1", turn_id="turn-1"))
     attempt = asyncio.run(store.get_assessment_attempt("unlinked"))
     assert "dropped_invalid_mastery_linkage" in outcome.diagnostics
     assert retry.attempt_recorded is False
