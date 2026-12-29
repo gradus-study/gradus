@@ -114,6 +114,9 @@ def move_library_document(metadata_file: Path, document_id: str, new_relative_pa
         )
         if entry is None:
             raise KeyError("Document is missing from the library registry.")
+        existing = documents.get(new_path)
+        if isinstance(existing, dict) and existing.get("document_id") != document_id:
+            raise ValueError(f"Destination path is already registered: {new_path}")
         documents.pop(entry.get("path"), None)
         entry["path"] = new_path
         documents[new_path] = entry

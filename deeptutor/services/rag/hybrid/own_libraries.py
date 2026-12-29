@@ -363,13 +363,10 @@ class OwnLibraries:
             )
 
         async def search_one(request: dict[str, Any]) -> dict[str, Any] | Exception:
-            started = asyncio.get_running_loop().time()
             try:
                 async with asyncio.timeout(timeout):
                     return await library_search_client(timeout=max(timeout, 0.01)).search(request)
             except (LibrarySearchServiceError, TimeoutError) as exc:
-                if asyncio.get_running_loop().time() - started >= min(timeout * 0.5, _STEP_SECONDS):
-                    return TimeoutError()
                 return exc
 
         by_label = {labels[library.ref]: library for library in self._opened}
@@ -551,6 +548,9 @@ class OwnLibraries:
         for passage in ranked:
             for row in passage["_copies"]:
                 library = row["_library"]
+                document_key = str(row["_row"].get("document_key") or "")
+                if not document_key or not (library.raw / document_key).is_file():
+                    continue
                 candidate = dict(row["_row"], score=passage["score"])
                 by_library.setdefault(library.ref, (library, []))[1].append(candidate)
                 entries.append((library.ref, candidate))

@@ -690,7 +690,10 @@ async def _search_kb_service(
     ranked = []
     for value in response["results"]:
         row = project_passage(value, library_ref=kb_name)
-        row["document_key"] = backend_keys[row["document_key"]]
+        service_key = row["document_key"]
+        if service_key not in backend_keys:
+            raise LibrarySearchServiceError("Unknown document key in search response")
+        row["document_key"] = backend_keys[service_key]
         ranked.append(row)
     own_result = None
     failure = "dependency_unavailable" if response.get("degradations") else None

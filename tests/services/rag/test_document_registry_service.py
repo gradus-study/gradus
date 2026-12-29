@@ -94,6 +94,20 @@ async def test_registered_document_id_is_used_by_real_service_across_path_move(
     assert document_id not in document_registry(metadata)
 
 
+def test_move_library_document_rejects_destination_collision(tmp_path) -> None:
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps({"library_search_label": "registry-library"}), encoding="utf-8")
+    _, first_id = register_library_document(metadata, "first.md")
+    _, second_id = register_library_document(metadata, "second.md")
+
+    with pytest.raises(ValueError, match="already registered"):
+        move_library_document(metadata, first_id, "second.md")
+
+    registry = document_registry(metadata)
+    assert registry[first_id]["path"] == "first.md"
+    assert registry[second_id]["path"] == "second.md"
+
+
 @pytest.mark.asyncio
 async def test_backfilled_import_and_new_upload_both_resolve_search_hits(
     library_search_service, tmp_path
