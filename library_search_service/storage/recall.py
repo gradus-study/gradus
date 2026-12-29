@@ -32,7 +32,8 @@ def _hydrate(store: Any, ids: list[str] | None = None) -> list[dict[str, Any]]:
     clauses = "" if ids is None else "WHERE p.chunk_id IN (SELECT value FROM json_each(?))"
     parameters = [] if ids is None else [json.dumps(ids)]
     rows = store.connection.execute(
-        f"""SELECT c.*, p.chunk_id AS public_id, p.row_id AS service_row_id,
+        f"""SELECT c.*, p.chunk_id AS public_id, p.document_key AS service_document_key,
+                   p.row_id AS service_row_id,
                    p.vector_pending, d.vector_enabled,
                    (SELECT count(*) FROM chunks AS earlier
                     WHERE earlier.document_key=c.document_key AND earlier.id<c.id) AS ordinal
@@ -44,8 +45,10 @@ def _hydrate(store: Any, ids: list[str] | None = None) -> list[dict[str, Any]]:
     result = []
     for raw in rows:
         row = dict(raw)
+        legacy_document_key = row["document_key"]
         row.update(
             chunk_id=row.pop("public_id"),
+            document_key=row.pop("service_document_key"),
             library_id=store.label,
             block_ids=json.loads(row["block_ids"]),
             score=None,
@@ -59,7 +62,7 @@ def _hydrate(store: Any, ids: list[str] | None = None) -> list[dict[str, Any]]:
                      AND block_id IN (SELECT value FROM json_each(?))
                    ORDER BY block_order, asset_id""",
                 (
-                    row["document_key"],
+                    legacy_document_key,
                     row["source_digest"],
                     json.dumps(row["block_ids"]),
                 ),
@@ -93,12 +96,34 @@ def keyword(
         return []
 
     def recall(store: Any) -> list[dict[str, Any]]:
+        scoped_ids = set(allowed or ()) | set(query.document_weights)
+        legacy_by_service: dict[str, str] = {}
+        if scoped_ids:
+            rows = store.connection.execute(
+                """SELECT DISTINCT p.document_key, c.document_key
+                   FROM library_passages AS p
+                   JOIN chunks AS c ON c.id=p.internal_chunk_id
+                   WHERE p.document_key IN (SELECT value FROM json_each(?))""",
+                (json.dumps(sorted(scoped_ids)),),
+            )
+            legacy_by_service = {str(service): str(legacy) for service, legacy in rows}
+        if allowed is not None:
+            fts_allowed = [legacy_by_service[key] for key in allowed if key in legacy_by_service]
+            if not fts_allowed:
+                return []
+        else:
+            fts_allowed = None
+        fts_weights = {
+            legacy_by_service[key]: weight
+            for key, weight in query.document_weights.items()
+            if key in legacy_by_service
+        }
         hits = fulltext.search_database(
             store.path,
             query.query,
             top_k=query.recall_count if recall_count is None else recall_count,
-            document_keys=allowed,
-            doc_weights=query.document_weights,
+            document_keys=fts_allowed,
+            doc_weights=fts_weights,
         )
         if not hits:
             return []

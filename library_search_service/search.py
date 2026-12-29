@@ -19,7 +19,7 @@ from library_search_service.contracts import (
 from library_search_service.model_client import ModelClient, ModelUnavailable
 from library_search_service.ranking import phase_normalized, reciprocal_rank_fusion
 from library_search_service.runner import BlockingWorkRunner
-from library_search_service.storage import recall, vectors
+from library_search_service.storage import recall
 from library_search_service.storage.index_manager import VectorIndexManager
 
 
@@ -167,9 +167,7 @@ class SearchExecutor:
                 depth = min(index.ntotal, max(100, plan.vector_recall_count))
                 while depth:
                     hits = (
-                        await self.runner.run_blocking(
-                            vectors.search, index, identities, embedding, depth
-                        )
+                        await self.runner.run_blocking(self.manager.search, label, embedding, depth)
                     )[0]
                     rows = await self._read(request, [identity for identity, _ in hits])
                     rows = [
