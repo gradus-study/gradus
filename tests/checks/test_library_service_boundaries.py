@@ -55,6 +55,21 @@ def test_contract_tests_cannot_import_service_implementation(tmp_path: Path) -> 
     assert "只能导入契约" in messages[0]
 
 
+def test_vector_migration_may_import_only_service_storage(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "scripts/migrate/import_library_vectors.py",
+        "from library_search_service.storage.library import LibraryRegistry",
+    )
+    assert import_violations(tmp_path) == []
+    write(
+        tmp_path,
+        "scripts/migrate/import_library_vectors.py",
+        "from library_search_service.app import app",
+    )
+    assert len(import_violations(tmp_path)) == 1
+
+
 def test_sqlite_import_in_service_logic_fails_with_storage_guidance(tmp_path: Path) -> None:
     write(tmp_path, "library_search_service/search.py", "import sqlite3")
     messages = sqlite_violations(tmp_path)
