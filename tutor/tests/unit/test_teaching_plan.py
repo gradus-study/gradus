@@ -334,6 +334,14 @@ def test_one_number_beside_several_lines_is_refused_and_the_item_stays_as_it_was
                               "lines, or in none to write all the notes again",)
 
 
+def test_a_number_beside_the_id_and_some_lines_numbered_is_refused_with_how_to_write_it():
+    before = read_plan(teaching_plan(points=[item("1", [line("a"), line("b"), line("c")])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "line": 2, "notes": [{"line": 1, "note": "A"}, line("B")]}]})
+    assert edited.plan == before and edited.refused_ids == ("1",)
+    assert edited.refused == ("entry 1: 1 has line beside its notes: give line in each line of notes to change these "
+                              "lines, or in none to write all the notes again",)
+
+
 def test_deleting_an_item_says_who_still_follows_from_it():
     plan = fill_plan(three(), {"items": [{"action": "delete", "id": "1"}]}).plan
     problems = citation_problems(plan, Given())

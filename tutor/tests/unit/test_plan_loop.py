@@ -220,6 +220,30 @@ def test_lines_put_right_with_their_number_beside_the_id_keep_the_other_lines_of
         ("D", "[material 1]"), ("e", "[line 1]"), ("f", "[line 2]")]
 
 
+def test_one_number_beside_several_lines_is_sent_back_and_the_lines_written_as_told_are_taken():
+    async def search(_request):
+        return FOUND
+
+    draft = plan(item("1", [line("a", "[material 9]"), line("b", "[line 1]"), line("c", "[material 9]")]),
+                 item("2", [line("d", "[material 1]"), line("e", "[line 1]"), line("f", "[line 2]")]))
+    unclear = FILL, as_written({"items": [{"id": "1", "line": 1, "notes": [line("A", "[material 1]"),
+                                                                          line("C", "[material 1]")]}], "submit": True})
+    as_told = FILL, as_written({"items": [{"id": "1", "notes": [{**line("A", "[material 1]"), "line": 1},
+                                                               {**line("C", "[material 1]"), "line": 3}]}],
+                                "submit": True})
+    result, gateway = loop([reply(SEARCH), reply((OUTLINE, draft), (SUBMIT, {})), reply(unclear), reply(as_told)],
+                           search=search)
+    sent_back = told(gateway)[-1]
+    assert ("Not done, entry 1: 1 has line beside its notes: give line in each line of notes to change these lines, "
+            "or in none to write all the notes again.") in sent_back
+    assert "   line 1: a  (basis: [material 9])" in sent_back and "   line 3: c  (basis: [material 9])" in sent_back
+    assert sent_back.endswith("\nNot submitted: a change before it in this reply was not made, or not all of it.")
+    assert result.completed_after == "" and len(gateway.calls) == 4
+    assert [(row.note, row.basis) for point in result.plan.points for row in point.notes] == [
+        ("A", "[material 1]"), ("b", "[line 1]"), ("C", "[material 1]"),
+        ("d", "[material 1]"), ("e", "[line 1]"), ("f", "[line 2]")]
+
+
 def test_a_better_draft_with_only_a_label_wrong_is_taken_before_an_earlier_one():
     result, _ = loop([reply((OUTLINE, plan(item("1", "one")))), reply(set_("1", notes="better", basis="somewhere")),
                       ({}, "content_filtered")])

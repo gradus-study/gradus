@@ -830,9 +830,11 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
 def _numbered(item: PlanItem, rows: List[Any], number: Any) -> List[Any]:
     """The rows with the ``line`` some models write beside the id instead of in the line.
 
-    Read as notes written again, it would take all the other lines of the item away.
+    Read as notes written again, it would take all the other lines of the item away. Where it is unclear which line
+    it names, the entry is refused.
     """
-    if number is None or any(isinstance(row, Mapping) and row.get("line") is not None for row in rows):
+    numbered = [isinstance(row, Mapping) and row.get("line") is not None for row in rows]
+    if number is None or numbered and all(numbered):
         return rows
     if len(rows) != 1 or not isinstance(rows[0], Mapping):
         raise _EntryRefused(f"{item.id} has line beside its notes: give line in each line of notes to change "
