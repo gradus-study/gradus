@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     registry = LibraryRegistry(settings.data_directory)
     app.state.index_manager = VectorIndexManager(registry)
     model_client = ModelClient(ModelSettings.from_environment())
+    app.state.model_client = model_client
     app.state.search_executor = SearchExecutor(
         app.state.index_manager, app.state.runner, model_client
     )
@@ -80,9 +81,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await startup
-        await app.state.backfill.close()
-        app.state.runner.close()
+        try:
+            await startup
+        finally:
+            try:
+                await app.state.backfill.close()
+            finally:
+                try:
+                    await model_client.aclose()
+                finally:
+                    app.state.runner.close()
 
 
 app = FastAPI(lifespan=lifespan)

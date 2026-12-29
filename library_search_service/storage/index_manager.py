@@ -10,7 +10,12 @@ import numpy as np
 
 from library_search_service.contracts import LibraryStatus
 from library_search_service.storage.library import LibraryRegistry, content_fingerprint
-from library_search_service.storage.vectors import append_faiss_codes, load_faiss_index, search
+from library_search_service.storage.vectors import (
+    apply_faiss_codes,
+    load_faiss_index,
+    read_faiss_codes,
+    search,
+)
 
 
 class VectorIndexManager:
@@ -19,10 +24,27 @@ class VectorIndexManager:
     def __init__(self, registry: LibraryRegistry) -> None:
         self.registry = registry
         self._lock = RLock()
-        self._native_lock = RLock()
+        self._library_locks: dict[str, RLock] = {}
+        self._update_locks: dict[str, RLock] = {}
         self._loading = True
         self._indexes: dict[str, tuple[Any, dict[int, str]]] = {}
         self._failures: dict[str, str] = {}
+
+    def _get_lock(self, locks: dict[str, RLock], label: str) -> RLock:
+        with self._lock:
+            lock = locks.get(label)
+            if lock is None:
+                lock = RLock()
+                locks[label] = lock
+            return lock
+
+    def _library_lock(self, label: str) -> RLock:
+        """Return the per-library lock guarding in-memory FAISS index access."""
+        return self._get_lock(self._library_locks, label)
+
+    def _update_lock(self, label: str) -> RLock:
+        """Return the per-library lock serializing delta updates against each other."""
+        return self._get_lock(self._update_locks, label)
 
     @property
     def service_state(self) -> str:
@@ -32,53 +54,65 @@ class VectorIndexManager:
 
     def load_all(self) -> None:
         """Load each label independently and finish startup even when one is corrupt."""
-        with self._native_lock:
-            self._load_all()
-
-    def _load_all(self) -> None:
         try:
             for label in self.registry.labels():
-                try:
-                    store = self.registry.open(label, create=False)
-                    try:
-                        enabled = store.connection.execute(
-                            "SELECT count(*) FROM library_documents WHERE vector_enabled=1"
-                        ).fetchone()[0]
-                        if not enabled:
-                            continue
-                        parameters = store.connection.execute(
-                            "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
-                        ).fetchone()
-                        if parameters is None:
-                            with self._lock:
-                                self._failures[label] = "vector_index_missing"
-                            continue
-                        index = load_faiss_index(store.connection)
-                    finally:
-                        store.close()
-                except sqlite3.OperationalError as exc:
-                    reason = (
-                        "vector_index_missing"
-                        if "no such table" in str(exc).lower()
-                        else "vector_index_corrupt"
-                    )
-                    with self._lock:
-                        self._failures[label] = reason
-                except (
-                    FileNotFoundError,
-                    ValueError,
-                    RuntimeError,
-                    TypeError,
-                    sqlite3.DatabaseError,
-                ):
-                    with self._lock:
-                        self._failures[label] = "vector_index_corrupt"
-                else:
-                    with self._lock:
-                        self._indexes[label] = index
+                with self._update_lock(label):
+                    self._load_label(label)
         finally:
             with self._lock:
                 self._loading = False
+
+    def _load_label(self, label: str) -> None:
+        try:
+            store = self.registry.open(label, create=False)
+            try:
+                enabled = store.connection.execute(
+                    "SELECT count(*) FROM library_documents WHERE vector_enabled=1"
+                ).fetchone()[0]
+                if not enabled:
+                    with self._library_lock(label):
+                        with self._lock:
+                            self._indexes.pop(label, None)
+                            self._failures.pop(label, None)
+                    return
+                parameters = store.connection.execute(
+                    "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+                ).fetchone()
+                if parameters is None:
+                    with self._library_lock(label):
+                        with self._lock:
+                            self._indexes.pop(label, None)
+                            self._failures[label] = "vector_index_missing"
+                    return
+                index = load_faiss_index(store.connection)
+            finally:
+                store.close()
+        except sqlite3.OperationalError as exc:
+            reason = (
+                "vector_index_missing"
+                if "no such table" in str(exc).lower()
+                else "vector_index_corrupt"
+            )
+            with self._library_lock(label):
+                with self._lock:
+                    self._indexes.pop(label, None)
+                    self._failures[label] = reason
+        except (
+            FileNotFoundError,
+            ValueError,
+            RuntimeError,
+            TypeError,
+            sqlite3.DatabaseError,
+        ):
+            with self._library_lock(label):
+                with self._lock:
+                    self._indexes.pop(label, None)
+                    self._failures[label] = "vector_index_corrupt"
+        else:
+            with self._library_lock(label):
+                with self._lock:
+                    self._indexes[label] = index
+                    self._failures.pop(label, None)
 
     def get(self, label: str) -> tuple[Any, dict[int, str]] | None:
         """Return one loaded index, if startup validated it."""
@@ -87,61 +121,92 @@ class VectorIndexManager:
 
     def search(self, label: str, queries: np.ndarray, limit: int) -> list[list[tuple[str, float]]]:
         """Keep native scans separate from mutations of the same in-memory index."""
-        with self._native_lock:
-            index, identities = self._indexes[label]
+        with self._library_lock(label):
+            with self._lock:
+                index, identities = self._indexes[label]
             return search(index, identities, queries, limit)
 
     def write(self, labels: list[str], operation: Callable[..., Any], *args: Any) -> Any:
-        """Publish a committed write and its vector delta before another native scan."""
-        with self._native_lock:
-            try:
-                return operation(*args)
-            finally:
-                for label in labels:
-                    self._update(label)
+        """Run a committed write outside native locks, then sync each affected index."""
+        try:
+            return operation(*args)
+        finally:
+            for label in dict.fromkeys(labels):
+                self._update(label)
 
     def _update(self, label: str) -> None:
-        try:
-            store = self.registry.open(label, create=False)
+        with self._update_lock(label):
             try:
-                parameters = store.connection.execute(
-                    "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
-                ).fetchone()
-                if parameters is None:
-                    return
-                if label not in self._indexes:
-                    self._indexes[label] = load_faiss_index(store.connection, empty=True)
-                index, identities = self._indexes[label]
-                valid = {
-                    int(row[0])
-                    for row in store.connection.execute(
-                        """SELECT p.row_id FROM library_passages AS p
-                           JOIN library_documents AS d ON d.document_key=p.document_key
-                           JOIN library_vectors AS v ON v.row_id=p.row_id AND v.chunk_id=p.chunk_id
-                           WHERE d.vector_enabled=1 AND p.vector_pending=0
-                             AND v.content_fingerprint=p.content_fingerprint"""
+                store = self.registry.open(label, create=False)
+                try:
+                    parameters = store.connection.execute(
+                        "SELECT 1 FROM library_vector_parameters WHERE singleton=1"
+                    ).fetchone()
+                    if parameters is None:
+                        with self._library_lock(label):
+                            with self._lock:
+                                self._indexes.pop(label, None)
+                        return
+                    with self._lock:
+                        current = self._indexes.get(label)
+                    valid = {
+                        int(row[0])
+                        for row in store.connection.execute(
+                            """SELECT p.row_id FROM library_passages AS p
+                               JOIN library_documents AS d ON d.document_key=p.document_key
+                               JOIN library_vectors AS v ON v.row_id=p.row_id AND v.chunk_id=p.chunk_id
+                               WHERE d.vector_enabled=1 AND p.vector_pending=0
+                                 AND v.content_fingerprint=p.content_fingerprint"""
+                        )
+                    }
+                    if current is None:
+                        new_index = load_faiss_index(store.connection)
+                        with self._library_lock(label):
+                            with self._lock:
+                                self._indexes[label] = new_index
+                                self._failures.pop(label, None)
+                        return
+                    index, identities = current
+                    with self._library_lock(label):
+                        current_ids = set(identities)
+                    removed = current_ids - valid
+                    added = valid - current_ids
+                    if not removed and not added:
+                        with self._lock:
+                            self._failures.pop(label, None)
+                        return
+                    if not (current_ids - removed):
+                        # An empty move destination can adopt the source's quantizer.
+                        new_index = load_faiss_index(store.connection)
+                        with self._library_lock(label):
+                            with self._lock:
+                                self._indexes[label] = new_index
+                                self._failures.pop(label, None)
+                        return
+                    new_entries = (
+                        read_faiss_codes(store.connection, index.d, sorted(added))
+                        if added
+                        else None
                     )
-                }
-                removed = set(identities) - valid
-                if removed:
-                    index.remove_ids(np.array(sorted(removed), dtype=np.int64))
-                    for row_id in removed:
-                        del identities[row_id]
-                if not identities:
-                    # An empty move destination can adopt the source's quantizer.
-                    index, identities = load_faiss_index(store.connection, empty=True)
-                    self._indexes[label] = index, identities
-                added = valid - set(identities)
-                if added:
-                    append_faiss_codes(store.connection, index, identities, sorted(added))
-            finally:
-                store.close()
-        except (FileNotFoundError, ValueError, RuntimeError, TypeError, sqlite3.DatabaseError):
-            with self._lock:
-                self._indexes.pop(label, None)
-                self._failures[label] = "vector_index_corrupt"
-        else:
-            self._failures.pop(label, None)
+                finally:
+                    store.close()
+                with self._library_lock(label):
+                    with self._lock:
+                        if self._indexes.get(label) is not current:
+                            return
+                    if removed:
+                        index.remove_ids(np.array(sorted(removed), dtype=np.int64))
+                        for row_id in removed:
+                            identities.pop(row_id, None)
+                    if new_entries is not None:
+                        apply_faiss_codes(index, identities, *new_entries)
+                    with self._lock:
+                        self._failures.pop(label, None)
+            except (FileNotFoundError, ValueError, RuntimeError, TypeError, sqlite3.DatabaseError):
+                with self._library_lock(label):
+                    with self._lock:
+                        self._indexes.pop(label, None)
+                        self._failures[label] = "vector_index_corrupt"
 
     def statuses(self, labels: list[str] | None = None) -> list[LibraryStatus]:
         """Build contract status rows from current database contents."""
