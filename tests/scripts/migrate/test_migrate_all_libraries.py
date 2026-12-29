@@ -597,6 +597,24 @@ def test_an_unreadable_library_or_account_is_reported_on_its_own(
         assert word not in json.dumps(failed)
 
 
+def test_an_account_directory_without_permission_fails_on_its_own_in_the_service_runtime(
+    data_dir: Path, tmp_path: Path, service_python: str, unreadable: list[Path]
+) -> None:
+    # CPython 3.14, which runs the service pass, answers ``is_dir()`` False here.
+    locked = data_dir / "users/student-c"
+    (locked / "knowledge_bases").mkdir(parents=True)
+    locked.chmod(0)
+    unreadable.append(locked)
+
+    code, lines, output = _service_pass(service_python, data_dir, tmp_path / "stores", "--dry-run")
+
+    assert code == 1
+    failed = [line for line in lines if line.get("status") == "failed"]
+    assert [(line["scope"], line["failed_step"]) for line in failed] == [("user", "discover")]
+    assert lines[-1]["summary"]["libraries"] == len(LIBRARIES) + 1
+    assert "student-c" not in output
+
+
 def test_a_finished_in_place_library_is_moved_into_the_service_directory(
     tmp_path: Path, data_dir: Path, service_python: str, capsys
 ) -> None:

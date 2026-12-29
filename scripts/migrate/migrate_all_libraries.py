@@ -90,9 +90,22 @@ def _read_metadata(directory: Path) -> tuple[dict[str, Any], str]:
     return metadata, ""
 
 
+def _entries(directory: Path) -> list[Path] | None:
+    """The sorted children of ``directory``, or ``None`` when it is missing or not a directory.
+
+    ``Path.is_dir()`` also answers False for a directory it may not open, which would skip
+    an unreadable account silently, so permission errors are raised instead.
+    """
+    try:
+        return sorted(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 def _library(data_dir: Path, scope: str, directory: Path) -> Library | None:
-    if not directory.is_dir() or not any(
-        VERSION.fullmatch(child.name) and child.is_dir() for child in directory.iterdir()
+    children = _entries(directory)
+    if children is None or not any(
+        VERSION.fullmatch(child.name) and child.is_dir() for child in children
     ):
         return None
     metadata, problem = _read_metadata(directory)
@@ -120,18 +133,18 @@ def discover(data_dir: Path) -> list[Library]:
     libraries: list[Library] = []
     users = data_dir / "users"
     try:
-        accounts = sorted(users.iterdir()) if users.is_dir() else []
+        accounts = _entries(users) or []
     except OSError as error:
         accounts = []
         libraries.append(_unreadable(data_dir, "user", users, error))
     roots += [("user", account / "knowledge_bases") for account in accounts]
     for scope, root in roots:
         try:
-            if not root.is_dir():
-                continue
-            directories = sorted(root.iterdir())
+            directories = _entries(root)
         except OSError as error:
             libraries.append(_unreadable(data_dir, scope, root, error))
+            continue
+        if directories is None:
             continue
         for directory in directories:
             try:

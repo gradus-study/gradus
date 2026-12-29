@@ -183,6 +183,7 @@ def was_imported(store_root: Path, label: str) -> bool:
 
 
 def _mark_imported(store_root: Path, label: str) -> None:
+    """Record a finished import of ``label``; only call it once the store is served."""
     with closing(sqlite3.connect(Path(store_root) / SERVICE_CATALOG, timeout=30)) as connection:
         connection.execute(
             f"CREATE TABLE IF NOT EXISTS {IMPORTED_TABLE} (library_label TEXT PRIMARY KEY)"
@@ -191,6 +192,19 @@ def _mark_imported(store_root: Path, label: str) -> None:
             f"INSERT INTO {IMPORTED_TABLE} VALUES (?) ON CONFLICT DO NOTHING", (label,)
         )
         connection.commit()
+
+
+def _unmark_imported(store_root: Path, label: str) -> None:
+    """Drop the record of a finished import whose store was never published."""
+    catalog = Path(store_root) / SERVICE_CATALOG
+    if not catalog.is_file():
+        return
+    with closing(sqlite3.connect(catalog, timeout=30)) as connection:
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (IMPORTED_TABLE,)
+        ).fetchone():
+            connection.execute(f"DELETE FROM {IMPORTED_TABLE} WHERE library_label=?", (label,))
+            connection.commit()
 
 
 def _apply_import_id_plan(
@@ -247,6 +261,8 @@ def import_vectors(
     A version without a dense export imports keyword-only, as an empty export does.
     """
     result, _document_ids, _counts = _import_vectors(version_dir, registry, label, dry_run=dry_run)
+    if not dry_run:
+        _mark_imported(registry.root, label)
     return result
 
 
@@ -418,7 +434,6 @@ def _import_vectors(
             )
             if metadata is None or tuple(metadata) != expected:
                 raise ValueError("The library already has different vector parameters.")
-            _mark_imported(registry.root, label)
             return (
                 {
                     "matched": len(matched),
@@ -445,7 +460,6 @@ def _import_vectors(
                         "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
                         (int(row[2]),),
                     )
-        _mark_imported(registry.root, label)
         return (
             {
                 "matched": len(matched),
@@ -487,6 +501,25 @@ def _wal_mode(database: Path) -> bool:
     return len(header) == 20 and header[18] == 2
 
 
+WRITTEN_DURING_COPY = (
+    "The full-text database or its logs changed while it was read; "
+    "stop the backend and run the migration again."
+)
+
+
+def _stamp(files: list[Path]) -> list[tuple[int, int] | None]:
+    """Size and modification time of each file, ``None`` for one that is gone."""
+    stamps: list[tuple[int, int] | None] = []
+    for path in files:
+        try:
+            status = path.stat()
+        except FileNotFoundError:
+            stamps.append(None)
+        else:
+            stamps.append((status.st_size, status.st_mtime_ns))
+    return stamps
+
+
 def _needs_snapshot(database: Path) -> bool:
     """Whether reading ``database`` in place could miss a log, or write ``-wal``/``-shm``."""
     return bool(_logs(database)) or _wal_mode(database)
@@ -501,17 +534,14 @@ def _snapshot(source: Path, staged: Path) -> None:
     """
     _discard(staged)
     staged.parent.mkdir(parents=True, exist_ok=True)
-    files = [Path(f"{source}{suffix}") for suffix in ("", *_logs(source))]
-
-    def stamp() -> list[tuple[int, int]]:
-        return [(path.stat().st_size, path.stat().st_mtime_ns) for path in files]
-
-    before = stamp()
+    logs = _logs(source)
+    files = [Path(f"{source}{suffix}") for suffix in ("", *logs)]
+    before = _stamp(files)
     for path in files:
         shutil.copyfile(path, f"{staged}{path.name.removeprefix(source.name)}")
-    if stamp() != before:
+    if _logs(source) != logs or _stamp(files) != before:
         _discard(staged)
-        raise ValueError("The full-text database changed while it was copied; stop the backend.")
+        raise ValueError(WRITTEN_DURING_COPY)
     with closing(sqlite3.connect(staged, timeout=30)) as connection:
         connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
         mode = connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
@@ -618,7 +648,11 @@ def _readable(database: Path) -> Iterator[Path]:
     snapshotted into a temporary directory outside both data directories first.
     """
     if not _needs_snapshot(database):
+        before = _stamp([database])
         yield database
+        # A writer that started meanwhile leaves a log or a new stamp; the counts may be off.
+        if _logs(database) or _stamp([database]) != before:
+            raise ValueError(WRITTEN_DURING_COPY)
         return
     with tempfile.TemporaryDirectory(prefix="library-import-") as directory:
         snapshot = Path(directory) / database.name
@@ -650,12 +684,22 @@ def import_library(
     store_root = Path(store_root).resolve()
     target = store_root / f"{label}.sqlite3"
     copied_bytes = 0 if target.is_file() else source.stat().st_size
+    # Not ``*.sqlite3``: the service never takes a staged copy for a label.
+    staged = target.with_name(target.name + ".partial")
+    interrupted = not target.is_file() and staged.exists()
 
     def run(registry: LibraryRegistry) -> tuple[dict[str, Any], dict[str, str]]:
         result, document_ids, counts = _import_vectors(
             version_dir, registry, label, dry_run=dry_run
         )
-        summary: dict[str, Any] = {**result, **counts, "copied_bytes": copied_bytes}
+        summary: dict[str, Any] = {
+            **result,
+            **counts,
+            "copied_bytes": copied_bytes,
+            # Non-empty logs mean the backend stopped uncleanly or is still writing.
+            "source_logs": _logs(source),
+            "interrupted_copy": interrupted,
+        }
         if search_terms:
             summary["search_terms"] = refresh_search_terms(registry, label, dry_run=dry_run)
         return summary, document_ids
@@ -665,17 +709,22 @@ def import_library(
             return run(_OneStoreRegistry(store_root, label, readable))
     if target.is_file():
         _forget_location(store_root, label)
-        return run(_OneStoreRegistry(store_root, label, target))
-    # Not ``*.sqlite3``: the service never takes a staged copy for a label.
-    staged = target.with_name(target.name + ".partial")
+        outcome = run(_OneStoreRegistry(store_root, label, target))
+        _mark_imported(store_root, label)
+        return outcome
+    # A copy left by an interrupted run is never resumed: it is discarded and made again
+    # from the version as it is now, with no record that an import of it finished.
+    _unmark_imported(store_root, label)
     try:
         _snapshot(source, staged)
         outcome = run(_OneStoreRegistry(store_root, label, staged))
     except BaseException:
         # A rejected copy must not be served, nor be reused once the version is fixed.
         _discard(staged)
+        _unmark_imported(store_root, label)
         raise
     _publish(staged, target)
+    _mark_imported(store_root, label)
     _forget_location(store_root, label)
     return outcome
 
