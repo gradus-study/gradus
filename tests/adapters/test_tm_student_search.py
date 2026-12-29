@@ -53,7 +53,7 @@ def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
     monkeypatch.setattr(hybrid, "load_index", lambda *_args, **_kwargs: None, raising=False)
     labels = {}
 
-    def index(library, files, *, not_indexed=None):
+    def index(library, files, *, not_indexed=None, vector_enabled=False):
         del not_indexed
         root = library.base / library.name
         label = labels.setdefault(str(root), library_search.fresh_label())
@@ -62,6 +62,7 @@ def use_real_library_search_for_owned_libraries(library_search, monkeypatch):
             root,
             label,
             files,
+            vector_enabled=vector_enabled,
         )
 
     monkeypatch.setattr(Library, "index", index)
@@ -558,7 +559,7 @@ def test_what_cannot_be_reached_this_turn_does_not_keep_it_open(chat):
 
 def test_slow_own_libraries_end_with_the_time_of_the_search(chat, monkeypatch):
     chat.own("bob", "notes", {"lecture.md": LECTURE})
-    release = slow_reads(monkeypatch, "notes")
+    release = slow_reads(monkeypatch, "notes", chat.reranker.models)
     try:
         response = chat.ask(material_kind="from_student")
     finally:

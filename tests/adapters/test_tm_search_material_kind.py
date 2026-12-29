@@ -761,7 +761,10 @@ def test_no_new_reference_is_not_a_miss(harness, where):
     harness.search.return_value = {"sources": [], "retrieval": {}}
     harness.web.return_value = WebResult(status="rejected", reason="no_results")
     missed = ask(harness, "reference", exclude_chunk_ids=["book-0"])
-    assert outcome(missed) == ("weak", "no_sources")
+    # Any non-empty exclude_chunk_ids marks the turn as having held sources from an earlier round.
+    assert outcome(missed) == ("weak", "no_more_sources")
+    plain_miss = ask(harness, "reference", exclude_chunk_ids=[])
+    assert outcome(plain_miss) == ("weak", "no_sources")
 
 
 def test_a_possible_repetition_is_told(harness):
