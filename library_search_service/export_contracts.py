@@ -65,6 +65,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
         "ordinal": 0,
         "metadata": {},
     }
+    stored = {**passage, "search_view": "Synthetic passage about a fictional theorem."}
     ranked = {
         "library_id": "library-synthetic",
         "document_key": "document-synthetic",
@@ -175,7 +176,7 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "library_id": "library-synthetic",
             "vector_enabled": True,
             "document_key": "document-synthetic",
-            "passages": [passage],
+            "passages": [stored],
             "figures": [
                 {
                     "asset_id": "asset-synthetic-001",
