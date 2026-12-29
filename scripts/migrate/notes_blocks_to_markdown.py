@@ -39,6 +39,7 @@ CONVERTIBLE_BLOCK_TYPES = frozenset(
         "divider",
         "math",
         "learning",
+        "noteUpload",
         "clip",
         "webCard",
         "htmlEmbed",
