@@ -296,7 +296,8 @@ relations:
     gives: 书目和题
     up: OHS/PL
     down: 客户
-    what: 证据给学务书目、题库里的题和查到的材料。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库。计划中：学务要学生发的原文件，也向证据要；现在还从对话记录取
+    what: 证据给学务书目、题库里的题和查到的材料。学务经 search_in_process 找出题材料，带本轮签发的 grant，不指定库。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库。计划中：学务要学生发的原文件，也向证据要；现在还从对话记录取
+    contracts: [dt.retrieval_search.v5]
     rules: evidence.md
   - from: explanation
     to: ui

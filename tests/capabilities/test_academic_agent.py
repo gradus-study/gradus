@@ -42,6 +42,7 @@ EXPECTED_TOOLS = {
     "create_course",
     "edit_file",
     "export_document",
+    "find_practice_material",
     "list_courses",
     "read_sent_file",
     "web_fetch",
@@ -153,9 +154,7 @@ async def test_unknown_permission_leaves_web_search_out(monkeypatch):
     assert _names(client) == EXPECTED_TOOLS - NO_FILES - {"web_search"}
 
 
-@pytest.mark.parametrize(
-    "name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"]
-)
+@pytest.mark.parametrize("name", ["exec", "mastery_build", "rag", "read_skill", "workspace_export"])
 @pytest.mark.asyncio
 async def test_a_tool_off_the_list_does_not_run_when_the_model_names_it(monkeypatch, name):
     from deeptutor.runtime.registry.tool_registry import get_tool_registry

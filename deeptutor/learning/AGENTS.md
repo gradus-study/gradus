@@ -40,6 +40,7 @@
 - **课程不删除，只归档。** 归档的课程不参加自动匹配，学习记录还在。
 - **课程草案的模型排序要花钱，** 只由 `POST …/draft/rerank` 触发。读草案的 GET 只读缓存，不能让它触发。
 - **学务 agent 接手的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，** 默认关；关着时后端在回合请求里写明不能转交，讲解自己答这一轮。它能用的工具在 `capabilities/academic/tools.py`，每一步的说明在 `prompts/en/guides/`。学生的文件读不到时，要写明原因，不能当成没有文件。
+- **出练习题前用 `find_practice_material` 找依据，** 经证据的 `search_in_process`，不指定资料库。每次结果附上出题手册；没查成不等于没有材料。学务 agent 不建题库、不判分，学生作答的判定和掌握度按规则处理。
 - **学务 agent 要学生确认的写入，走 `capabilities/academic/confirm.py`：** 工具只出卡片，学生点了确认才由代码写一次。新的写工具要登记到 `reading.py` 的 `READ_FIRST`，要弹卡的还要登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。
 - **课程、路径、主题、模块不是一回事。** `mastery_path`、`tm_mastery` 是代码里的名字，不写进界面和文档。
 - 学习库里的误概念表和它的四种状态是旧做法，新功能不要依赖它。
