@@ -44,6 +44,12 @@ from library_search_service.storage.vectors import store_vector_parameters  # no
 ARRAY_KEYS = ("codes", "ids", "parameters", "centroid")
 DENSE_MANIFEST = "bge_m3.numpy.manifest.json"
 SERVICE_CATALOG = "service-row-ids.sqlite3"
+DISTINCT_CHUNKS = """SELECT min(id) FROM chunks
+    GROUP BY document_key, locator_kind, page_index, section, content"""
+BROKEN_DUPLICATES = (
+    "The published store contains duplicate legacy passages; "
+    "restore the service data directory from the backup and rerun."
+)
 
 
 def _import_id_plan(
@@ -53,6 +59,7 @@ def _import_id_plan(
     *,
     legacy_vector_documents: set[str],
     had_document_settings: bool,
+    excluded_ids: set[int] | None = None,
 ) -> tuple[
     list[tuple[str, str, int]],
     list[tuple[int, str, str, str, str]],
@@ -117,6 +124,8 @@ def _import_id_plan(
         )
     )
     for internal_id, current_chunk_id, current_document_id in passage_rows:
+        if excluded_ids and int(internal_id) in excluded_ids:
+            continue
         current_chunk_id = str(current_chunk_id)
         current_document_id = str(current_document_id)
         if _added_after_import(
@@ -309,7 +318,12 @@ def _load_export(version_dir: Path) -> tuple[dict | None, np.ndarray, np.ndarray
 
 
 def _import_vectors(
-    version_dir: Path, registry: LibraryRegistry, label: str, *, dry_run: bool
+    version_dir: Path,
+    registry: LibraryRegistry,
+    label: str,
+    *,
+    dry_run: bool,
+    deduplicate: bool = False,
 ) -> tuple[dict[str, int | bool], dict[str, str], dict[str, int]]:
     manifest, codes, ids, parameters, centroid, dimensions = _load_export(version_dir)
     registry._load_locations(recover=False)
@@ -321,19 +335,38 @@ def _import_vectors(
             ).fetchone()
             is not None
         )
+        excluded_ids = (
+            {
+                int(row[0])
+                for row in connection.execute(
+                    f"SELECT id FROM chunks WHERE id NOT IN ({DISTINCT_CHUNKS})"
+                )
+            }
+            if deduplicate and not was_imported(registry.root, label)
+            else set()
+        )
+        if manifest is not None:
+            digest = _snapshot_fingerprint(connection)
+            if manifest.get("fingerprint") != digest:
+                # A finished copy has fewer rows, but must still match the original export.
+                source_matches = False
+                if deduplicate:
+                    with _readable(version_dir / FULLTEXT_DATABASE) as source:
+                        with closing(
+                            sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)
+                        ) as original:
+                            source_matches = (
+                                _snapshot_fingerprint(original) == manifest.get("fingerprint")
+                                and _snapshot_fingerprint(original, distinct=True) == digest
+                            )
+                if not source_matches:
+                    raise ValueError(
+                        "Dense export fingerprint does not match the full-text snapshot."
+                    )
+    if excluded_ids and not dry_run:
+        _delete_duplicate_chunks(database_path, excluded_ids)
     store = registry.open(label, create=False, read_only=dry_run)
     try:
-        if manifest is not None:
-            # Legacy exports bind codes to a whole snapshot, not to individual texts.
-            digest = hashlib.sha256()
-            for record in store.connection.execute(
-                "SELECT id, document_key, source_digest, page_index, section, locator_kind, "
-                "content FROM chunks ORDER BY id"
-            ):
-                digest.update(json.dumps(list(record)).encode())
-                digest.update(b"\n")
-            if manifest.get("fingerprint") != digest.hexdigest():
-                raise ValueError("Dense export fingerprint does not match the full-text snapshot.")
         legacy_vector_documents: set[str] = set()
         if not had_document_settings and len(ids):
             exported_ids = {int(internal_id) for internal_id in ids}
@@ -350,11 +383,14 @@ def _import_vectors(
             store,
             legacy_vector_documents=legacy_vector_documents,
             had_document_settings=had_document_settings,
+            excluded_ids=excluded_ids,
         )
         documents_renumbered = sum(old != new for old, new, _enabled in document_updates)
         passages_renumbered = sum(old != new for _, old, new, _, _ in passage_updates)
         document_ids = {old: new for kind, old, new in id_mappings if kind == "document"}
         counts = {"documents": len(document_updates), "passages": len(passage_updates)}
+        if deduplicate:
+            counts["duplicates_removed"] = len(excluded_ids)
         if not dry_run:
             record_migration_id_map(registry.root, label, id_mappings)
             _apply_import_id_plan(store, document_updates, passage_updates)
@@ -387,7 +423,7 @@ def _import_vectors(
                     )
                 )
             ]
-        by_internal_id = {int(row[0]): row for row in rows}
+        by_internal_id = {int(row[0]): row for row in rows if int(row[0]) not in excluded_ids}
         matched: list[tuple[object, bytes]] = []
         for offset, internal_id in enumerate(ids):
             row = by_internal_id.get(int(internal_id))
@@ -473,6 +509,55 @@ def _import_vectors(
         )
     finally:
         store.close()
+
+
+def _snapshot_fingerprint(connection: sqlite3.Connection, *, distinct: bool = False) -> str:
+    digest = hashlib.sha256()
+    where = f"WHERE id IN ({DISTINCT_CHUNKS})" if distinct else ""
+    for record in connection.execute(
+        "SELECT id, document_key, source_digest, page_index, section, locator_kind, "
+        f"content FROM chunks {where} ORDER BY id"
+    ):
+        digest.update(json.dumps(list(record)).encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _delete_duplicate_chunks(database: Path, internal_ids: set[int]) -> None:
+    """Remove redundant source rows and their indexes before schema initialization."""
+    with closing(sqlite3.connect(database)) as connection, connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        for internal_id in sorted(internal_ids):
+            if "library_passages" in tables:
+                connection.execute(
+                    "DELETE FROM library_vectors WHERE chunk_id IN "
+                    "(SELECT chunk_id FROM library_passages WHERE internal_chunk_id=?)",
+                    (internal_id,),
+                )
+                connection.execute(
+                    "DELETE FROM library_passages WHERE internal_chunk_id=?", (internal_id,)
+                )
+            connection.execute("DELETE FROM chunks_fts WHERE rowid=?", (internal_id,))
+            connection.execute("DELETE FROM chunks WHERE id=?", (internal_id,))
+
+
+def _reject_published_duplicates(database: Path, root: Path, label: str) -> None:
+    """Do not guess which rows in a published store belong to later service writes."""
+    legacy_documents = read_migration_id_map(root, label)["document"]
+    if not legacy_documents:
+        return
+    with _readable(database) as readable:
+        with closing(sqlite3.connect(f"{readable.as_uri()}?mode=ro", uri=True)) as connection:
+            if any(
+                str(row[0]) in legacy_documents
+                for row in connection.execute(
+                    f"SELECT DISTINCT document_key FROM chunks WHERE id NOT IN ({DISTINCT_CHUNKS})"
+                )
+            ):
+                raise ValueError(BROKEN_DUPLICATES)
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -690,7 +775,7 @@ def import_library(
 
     def run(registry: LibraryRegistry) -> tuple[dict[str, Any], dict[str, str]]:
         result, document_ids, counts = _import_vectors(
-            version_dir, registry, label, dry_run=dry_run
+            version_dir, registry, label, dry_run=dry_run, deduplicate=True
         )
         summary: dict[str, Any] = {
             **result,
@@ -704,6 +789,8 @@ def import_library(
             summary["search_terms"] = refresh_search_terms(registry, label, dry_run=dry_run)
         return summary, document_ids
 
+    if target.is_file():
+        _reject_published_duplicates(target, store_root, label)
     if dry_run:
         with _readable(target if target.is_file() else source) as readable:
             return run(_OneStoreRegistry(store_root, label, readable))
@@ -759,6 +846,8 @@ def relocate_library(
     else:
         result = {"action": "relocate", "copied_bytes": location.stat().st_size}
         readable_path = location
+    _reject_published_duplicates(readable_path, store_root, label)
+    result["duplicates_removed"] = 0
     if dry_run:
         if search_terms:
             with _readable(readable_path) as readable:
