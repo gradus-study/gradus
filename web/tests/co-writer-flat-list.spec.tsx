@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import CoWriterHomePage from "@/app/(workspace)/co-writer/page";
 import { initI18n } from "@/i18n/init";
@@ -55,7 +55,7 @@ afterEach(() => {
 
 it("renders every note as a flat sibling in the notebook list", async () => {
   const { container } = render(<CoWriterHomePage />);
-  await waitFor(() => expect(screen.getByRole("link", { name: "First note" })).toBeTruthy());
+  expect(await screen.findByRole("link", { name: "First note" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Second note" })).toBeTruthy();
   const cards = container.querySelectorAll(".dt-notes-grid > article.dt-notes-card");
   expect(cards).toHaveLength(2);
