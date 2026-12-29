@@ -219,7 +219,7 @@ def _seed(root: Path) -> None:
                     codes = np.clip(
                         np.rint((embeddings - centroid - minima) / ranges * 255), 0, 255
                     ).astype(np.uint8)
-                    for position, (row, code) in enumerate(zip(chunks, codes, strict=True)):
+                    for row, code in zip(chunks, codes, strict=True):
                         content = str(row["content"])
                         connection.execute(
                             "INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code) VALUES (?, ?, ?, ?)",
@@ -229,10 +229,6 @@ def _seed(root: Path) -> None:
                                 content_fingerprint(content),
                                 code.tobytes(),
                             ),
-                        )
-                        connection.execute(
-                            "INSERT INTO library_vector_order(row_id, position) VALUES (?, ?)",
-                            (int(row["id"]), position),
                         )
         finally:
             store.close()
