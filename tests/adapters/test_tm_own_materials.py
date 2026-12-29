@@ -227,48 +227,19 @@ def scores(**values: float) -> Callable[[str], float]:
     return lambda text: next((value for word, value in values.items() if word in text), 0.05)
 
 
-def slow_reads(monkeypatch, folder: str) -> threading.Event:
-    """Hold one library's read until the test releases it; the others answer at once."""
-    read = LibrarySearchPipeline._fts_queries
+def slow_reads(monkeypatch, folder: str, models) -> threading.Event:
+    """Hold one library's model request until the test releases it."""
     release = threading.Event()
     started = threading.Event()
-    blocked = set()
-    run_apart = own_libraries.run_apart
+    score = models.score
 
-    def observed(call, *args):
-        task = run_apart(call, *args)
-        if (
-            call.__qualname__.endswith("_recall.<locals>.read")
-            and folder in args[0].directory.parts
-        ):
-            blocked.add(task)
-        return task
-
-    class AsyncioWithReadDeadline:
-        def __getattr__(self, name):
-            return getattr(asyncio, name)
-
-        async def wait(self, aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
-            tasks = set(aws)
-            pending = tasks & blocked
-            if not pending:
-                return await asyncio.wait(tasks, timeout=timeout, return_when=return_when)
-            assert await asyncio.to_thread(started.wait, HANG_GUARD_S)
-            healthy = tasks - pending
-            if healthy:
-                await asyncio.gather(*healthy)
-            return healthy, pending
-
-    def slowly(self, directory, **kwargs):
-        if folder in directory.parts:
+    def slowly(query, text):
+        if folder == "slow" and "Again." in text:
             started.set()
             assert release.wait(HANG_GUARD_S)
-        return read(self, directory, **kwargs)
+        return score(query, text)
 
-    # Only this step knows the folder; SQLite reads the file outside Python.
-    monkeypatch.setattr(LibrarySearchPipeline, "_fts_queries", slowly)
-    monkeypatch.setattr(own_libraries, "run_apart", observed)
-    monkeypatch.setattr(own_libraries, "asyncio", AsyncioWithReadDeadline())
+    monkeypatch.setattr(models, "score", slowly)
     return release
 
 
@@ -412,13 +383,14 @@ def test_a_deleted_file_that_is_still_in_the_index_is_never_found(world):
 
 def test_a_file_deleted_during_the_search_is_not_returned(world, monkeypatch):
     library = world.own("bob", "notes", {"gone.md": LECTURE, "kept.md": LECTURE + " Again."})
-    rerank = world.reranker.client.rerank
 
-    async def deleting(query, rows):
-        (library.raw / "gone.md").unlink()
-        return await rerank(query, rows)
+    def deleting(query, text):
+        gone = library.raw / "gone.md"
+        if gone.exists():
+            gone.unlink()
+        return world.reranker.scores(text)
 
-    monkeypatch.setattr(world.reranker.client, "rerank", deleting)
+    monkeypatch.setattr(world.reranker.models, "score", deleting)
     assert found(world.ask()) == [("own_material", "kept.md")]
 
 

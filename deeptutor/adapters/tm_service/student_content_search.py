@@ -167,7 +167,7 @@ def _joined(
         reason = sent.reason_code
         if reason in ("no_sources", "no_more_sources"):
             held = held or reason == "no_more_sources"
-            reason = "no_more_sources" if held and not own.incomplete else "no_sources"
+            reason = "no_more_sources" if held and not own.failure else "no_sources"
         return sent.model_copy(
             update={"reason_code": reason, "notes": safe_notes([*sent.notes, *notes])}
         )

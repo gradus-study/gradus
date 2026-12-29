@@ -35,7 +35,6 @@ from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     GivenDiscipline,
     ScopeBoard,
 )
-from deeptutor.services.rag.pipelines.library_search.figure_refs import ChunkRefReader
 from deeptutor.services.rag.pipelines.library_search.figures import (
     DISCIPLINE_FIGURE_ROUTES,
     resolve_discipline_route,
@@ -71,12 +70,10 @@ logger = logging.getLogger(__name__)
 RERANK_POOL = 50
 #: Looking up the text of the passages the caller holds may wait this long for the id index.
 HELD_TEXT_SECONDS = 3.0
-_LIBRARY_PASSAGE = re.compile(r"[0-9a-f]{32}")
+_LIBRARY_PASSAGE = re.compile(r"[0-9a-f]{64}")
 
 
-async def _held_contents(
-    directory: Path, held_ids: set[str], *, remember: bool = True
-) -> set[str] | None:
+async def _held_contents(held_ids: set[str]) -> set[str] | None:
     """Content hashes of the passages the caller holds, so that no copy of them comes back.
 
     ``None`` if they could not be read; the held ids themselves are left out even then.
@@ -87,27 +84,34 @@ async def _held_contents(
         return set()
     try:
         async with asyncio.timeout(HELD_TEXT_SECONDS):
-            rows = await asyncio.to_thread(
-                ChunkRefReader.read, directory, chunk_ids, remember=remember
+            from deeptutor.services.rag.library_search_client import from_env
+
+            response = await from_env(timeout=HELD_TEXT_SECONDS).read(
+                {
+                    "schema_version": "lib.read.v1",
+                    "kind": "passages",
+                    "chunk_ids": chunk_ids[:200],
+                    "limit": min(500, len(chunk_ids)),
+                }
             )
     except Exception as exc:  # Leaving out copies is optional; the search goes on.
         logger.warning("held_passages_unread type=%s", type(exc).__name__)
         return None
-    return {content_hash(row["content"]) for row in rows if row and row["content"].strip()}
+    return {
+        content_hash(row["passage"]["text"])
+        for row in response["passages"]
+        if row["passage"]["text"].strip()
+    }
 
 
 async def _all_held_contents(
-    held_ids: set[str], directories: Collection[Path], *, remember: Path | None = None
+    held_ids: set[str], directories: Collection[Path]
 ) -> tuple[frozenset[str], bool]:
-    """``_held_contents`` of all these indexes, and whether one of them could not be read."""
-    found = await asyncio.gather(
-        *(
-            _held_contents(directory, held_ids, remember=directory == remember)
-            for directory in directories
-        )
-    )
-    hashes: set[str] = set().union(*(texts or () for texts in found))
-    return frozenset(hashes), any(texts is None for texts in found)
+    """Content hashes of service-owned passages and whether the read failed."""
+    if not directories:
+        return frozenset(), False
+    found = await _held_contents(held_ids)
+    return frozenset(found or ()), found is None
 
 
 async def library_passage_hashes(
@@ -116,18 +120,9 @@ async def library_passage_hashes(
     """Content hashes of these passages in the libraries, and whether one could not be read."""
     if not folders or not any(_LIBRARY_PASSAGE.fullmatch(value) for value in chunk_ids):
         return frozenset(), False
-    identified = [
-        folder
-        for folder in folders
-        if folder.is_dir() and has_library_identity(folder)
-    ]
-    if not identified:
+    if not any(folder.is_dir() and has_library_identity(folder) for folder in folders):
         return frozenset(), False
-    async with asyncio.timeout(HELD_TEXT_SECONDS):
-        statuses = await asyncio.to_thread(read_library_statuses, identified)
-    # A library without an index has given nothing.
-    directories = [folder for folder, status in statuses.items() if status["usable"]]
-    return await _all_held_contents(set(chunk_ids), directories)
+    return await _all_held_contents(set(chunk_ids), folders)
 
 
 def _held_test(
@@ -378,7 +373,9 @@ async def _search_kb_service(
         )
         coverage["status"] = "missing_index"
         if status is not None:
-            coverage["detail"] = f"Service reports no usable full-text index: {status['reason_code']}."
+            coverage["detail"] = (
+                f"Service reports no usable full-text index: {status['reason_code']}."
+            )
         return _error_result(
             query,
             error_type="fts_index_missing",
@@ -406,9 +403,7 @@ async def _search_kb_service(
         )
     excluded = {str(value) for value in exclude_chunk_ids or ()}
     own = await OwnLibraries.open(own_libraries or {})
-    held_here, held_unread = await _all_held_contents(
-        excluded, [*own.directories, directory], remember=directory
-    )
+    held_here, held_unread = await _all_held_contents(excluded, [*own.directories, directory])
     is_held = _held_test(excluded, held_here | set(held_hashes))
     held_hits: set[str] = set()
     searched_keys = document_keys
@@ -511,19 +506,11 @@ async def _search_kb_service(
             "lane": f"query-{index}",
             "recall_count": 100,
             "document_keys": (
-                [
-                    to_id(key)
-                    for key in (
-                        scope_keys if scope_keys is not None else searched_keys
-                    )
-                ]
+                [to_id(key) for key in (scope_keys if scope_keys is not None else searched_keys)]
                 if scope_keys is not None or searched_keys is not None
                 else None
             ),
-            "document_weights": {
-                to_id(key): value
-                for key, value in weights.items()
-            },
+            "document_weights": {to_id(key): value for key, value in weights.items()},
         }
         for index, text in enumerate(query_order)
     ]
@@ -536,17 +523,12 @@ async def _search_kb_service(
                 "document_keys": (
                     [
                         to_id(key)
-                        for key in (
-                            scope_keys if scope_keys is not None else searched_keys
-                        )
+                        for key in (scope_keys if scope_keys is not None else searched_keys)
                     ]
                     if scope_keys is not None or searched_keys is not None
                     else None
                 ),
-                "document_weights": {
-                    to_id(key): value
-                    for key, value in weights.items()
-                },
+                "document_weights": {to_id(key): value for key, value in weights.items()},
             }
         ]
     secondary = (
@@ -568,17 +550,13 @@ async def _search_kb_service(
             "keyword_queries": keyword_queries,
             "vector_mode": "eligible_documents",
             "reserved_chunk_ids": [
-                str(row["chunk_id"])
-                for row in located
-                if keep(row) and row.get("chunk_id")
+                str(row["chunk_id"]) for row in located if keep(row) and row.get("chunk_id")
             ],
             "in_scope_document_keys": (
                 [to_id(key) for key in scope_keys] if scope_keys is not None else None
             ),
             "backfill": backfill,
-            "secondary_document_keys": [
-                to_id(key) for key in secondary
-            ],
+            "secondary_document_keys": [to_id(key) for key in secondary],
             "secondary_weight": config.secondary_label_weight,
             "candidate_cap": 50,
         },
@@ -588,15 +566,10 @@ async def _search_kb_service(
             else {}
         ),
         "exclude_chunk_ids": list(excluded),
-        "exclude_document_keys": [
-            to_id(key)
-            for key in row_scope.exclude_documents
-        ]
+        "exclude_document_keys": [to_id(key) for key in row_scope.exclude_documents]
         if row_scope
         else [],
-        "required_document_keys": [
-            to_id(key) for key in row_scope.documents
-        ]
+        "required_document_keys": [to_id(key) for key in row_scope.documents]
         if row_scope and row_scope.documents
         else None,
         "page_document_key": (
@@ -619,9 +592,27 @@ async def _search_kb_service(
         "exclude_content_hashes": list(held_here | set(held_hashes)),
         "limit": max(top_k, 1),
     }
+    own_task = (
+        asyncio.create_task(
+            search_own_libraries(
+                pipeline,
+                query,
+                own_libraries,
+                intent=intent,
+                exclude_chunk_ids=exclude_chunk_ids,
+                held_hashes=held_here | set(held_hashes),
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+        )
+        if own_libraries
+        else None
+    )
     try:
         response = await library_search_client().search(payload)
     except LibrarySearchServiceError:
+        if own_task is not None:
+            own_task.cancel()
+            await asyncio.gather(own_task, return_exceptions=True)
         return _error_result(
             query,
             error_type="library_search_service_failed",
@@ -641,21 +632,9 @@ async def _search_kb_service(
         row["document_key"] = backend_keys[row["document_key"]]
         ranked.append(row)
     own_result = None
-    failure = None
-    if own_libraries:
-        own_result = (
-            await search_own_libraries(
-                pipeline,
-                query,
-                own_libraries,
-                intent=intent,
-                exclude_chunk_ids=exclude_chunk_ids,
-                held_hashes=held_hashes,
-                timeout=max(0.0, deadline - time.monotonic()),
-            )
-        ).get("own")
-        # An own-library failure is reported beside a successful textbook result.
-        failure = None
+    failure = "dependency_unavailable" if response.get("degradations") else None
+    if own_task is not None:
+        own_result = (await own_task).get("own")
     for row in ranked:
         row["_concepts"] = matched_concepts(planned, row)
     selected = dedup_by_content(ranked)[:top_k]

@@ -277,7 +277,9 @@ class OwnLibraries:
         )
         from deeptutor.services.rag.library_search_client import from_env as library_search_client
 
-        metadata_files = {library.ref: library.raw.parent / "metadata.json" for library in self._opened}
+        metadata_files = {
+            library.ref: library.raw.parent / "metadata.json" for library in self._opened
+        }
         entries = {
             library.ref: document_registry(metadata_files[library.ref]) for library in self._opened
         }
@@ -330,31 +332,57 @@ class OwnLibraries:
             ],
             "exclude_chunk_ids": list(exclude_chunk_ids),
             "exclude_content_hashes": list(exclude_content_hashes),
-            "limit": OWN_POOL * len(self._opened) * 2,
+            "limit": min(100, OWN_POOL * len(self._opened) * 2),
         }
-        try:
-            async with asyncio.timeout(timeout):
-                response = await library_search_client(timeout=max(timeout, 0.01)).search(payload)
-        except (LibrarySearchServiceError, TimeoutError) as exc:
-            logger.warning("own_library_service_failed type=%s", type(exc).__name__)
-            result.failure = _reason(exc)
-            return []
-        if response.get("degradations"):
-            result.failure = "search_failed"
+        requests = []
+        for library in self._opened:
+            document_keys = [ids_by_path[library.ref][key] for key in library.documents]
+            plan = dict(payload["plan"])
+            plan["keyword_queries"] = [
+                {**item, "document_keys": document_keys} for item in plan["keyword_queries"]
+            ]
+            requests.append(
+                {
+                    **payload,
+                    "library_ids": [labels[library.ref]],
+                    "document_keys": document_keys,
+                    "plan": plan,
+                }
+            )
+
+        async def search_one(request: dict[str, Any]) -> dict[str, Any] | Exception:
+            started = asyncio.get_running_loop().time()
+            try:
+                async with asyncio.timeout(timeout):
+                    return await library_search_client(timeout=max(timeout, 0.01)).search(request)
+            except (LibrarySearchServiceError, TimeoutError) as exc:
+                if asyncio.get_running_loop().time() - started >= min(timeout * 0.5, _STEP_SECONDS):
+                    return TimeoutError()
+                return exc
+
+        responses = await asyncio.gather(*(search_one(request) for request in requests))
         by_label = {labels[library.ref]: library for library in self._opened}
         groups: dict[str, list[dict[str, Any]]] = {}
-        for value in response["results"]:
-            library = by_label[value["library_id"]]
-            row = project_passage(value, library_ref=library.ref)
-            paths_by_id = {
-                document_id: str(entry["path"])
-                for document_id, entry in entries[library.ref].items()
-            }
-            row["document_key"] = paths_by_id[row["document_key"]]
-            if is_held(row):
-                result.held = True
+        for response in responses:
+            if isinstance(response, Exception):
+                logger.warning("own_library_service_failed type=%s", type(response).__name__)
+                result.failure = _reason(response)
                 continue
-            groups.setdefault(content_hash(row["content"]), []).append(_labelled(library, row))
+            if response.get("degradations"):
+                result.failure = "search_failed"
+                continue
+            for value in response["results"]:
+                library = by_label[value["library_id"]]
+                row = project_passage(value, library_ref=library.ref)
+                paths_by_id = {
+                    document_id: str(entry["path"])
+                    for document_id, entry in entries[library.ref].items()
+                }
+                row["document_key"] = paths_by_id[row["document_key"]]
+                if is_held(row):
+                    result.held = True
+                    continue
+                groups.setdefault(content_hash(row["content"]), []).append(_labelled(library, row))
         return [
             dict(copies[0], score=copies[0]["score"], _copies=copies)
             for copies in list(groups.values())[:OWN_POOL]
@@ -388,8 +416,7 @@ class OwnLibraries:
                     break
             more = max(0, len(rows) - _MAX_READ)
             return [
-                _labelled(library, pipeline._as_candidate(row, ""))
-                for row in rows[:_MAX_READ]
+                _labelled(library, pipeline._as_candidate(row, "")) for row in rows[:_MAX_READ]
             ], more
 
         groups: dict[str, list[dict[str, Any]]] = {}

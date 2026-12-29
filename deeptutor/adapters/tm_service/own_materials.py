@@ -317,6 +317,12 @@ def choose_rows(
     kept: list[int] = []
     if top_k > 1 and all(sides.values()):
         kept = sides[False][: min(2, top_k - 1)] + sides[True][:1]
+    elif top_k > 1 and sides[True]:
+        textbook_side = [
+            index for index, row in enumerate(rows) if row.get("library_ref") not in own
+        ]
+        if textbook_side:
+            kept = [textbook_side[0], sides[True][0]]
     others = [index for index in range(len(rows)) if index not in kept]
     chosen = sorted(kept + others[: max(0, top_k - len(kept))])
     return [rows[index] for index in chosen]
