@@ -418,7 +418,6 @@ it('sends nothing when a file of the message cannot be uploaded', async () => {
 /** Ask, and let the answer fail with the question saved. */
 async function failAnswer() {
   const socket = await beginAnswer()
-  await step(() => socket.receive(event(3, 'done', { status: 'failed', ...ids })))
   session.status = 'failed'
   session.messages = [
     {
@@ -430,6 +429,7 @@ async function failAnswer() {
     },
     { id: 2, role: 'assistant', content: 'Because', parent_message_id: 1 },
   ]
+  await step(() => socket.receive(event(3, 'done', { status: 'failed', ...ids })))
 }
 
 it('says so when the server cannot be asked about a failed question', async () => {

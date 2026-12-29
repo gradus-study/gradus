@@ -17,6 +17,7 @@
 - 归证据，但不在本目录：`deeptutor/learning/` 里的 `qbank/`、`book_exercise.py`、`exercise_index.py`、`lesson_evidence.py`；`deeptutor/adapters/tm_service/` 里的 `retrieval_*.py` 和 `citation_sources.py`；资料库、书目、文档解析和 `ocr_incremental/`。
 - 不归证据：`deeptutor/learning/` 里的判分代码归学务。
 - 文字识别本身是单独的服务，这里只管什么时候识别、结果怎么入库。
+- `library_search_service/` 是证据里单独运行的资料库检索服务（Python 3.14），后端只经 `lib.*` 接口调用它，不导入它的代码。它不管账号授权、文件路径和后端业务流程。目录和命令见它的 [README](../../../library_search_service/README.md)，要做的事见[任务单](../../../docs/tasks/library-search-service.md)。
 
 ## 3. 公开接口
 
@@ -43,6 +44,8 @@
 - **选图时，图和问题不对口就不给。** 选图失败，只留正文里明确提到的图。门槛在 `deeptutor/services/jev_thresholds.py`，不为了让测试通过去放宽。
 - **判断模型连续出错会暂停一分钟，** 见 `deeptutor/services/jev/cooldown.py`。这期间按它不可用处理，不要另加重试。给它看图要带请求头 `TypeSafe-Danger-Zone-Images`。
 - **换判断模型或改写检索词的模型，** 要先重新核对门槛和查找效果。
+
+- **服务的契约模型不导入 FAISS。** 后端会在另一个 Python 版本里导入这些模型。SQLite 和 FAISS 文件只在服务的 `storage/` 里读写；HTTP、检索和写入流程只调用 `storage/` 公开的函数，不直接导入 `sqlite3`。阻塞的计算和存储调用经 `runner.py` 交给有界线程池。
 
 还没清理的，不要照着写，也不要在上面加东西：
 
@@ -124,6 +127,9 @@
 ruff check deeptutor/ && lint-imports && python scripts/check_architecture.py
 python -m pytest -q tests/services/rag tests/services/kb_catalog tests/acceptance/question_bank tests/acceptance/question_sources tests/adapters
 python -m pytest -q tests/contracts tests/acceptance/ocr_vendor_schema tests/acceptance/ocr_boundary   # 改了接口或识别
+# 改了资料库检索服务，用 Python 3.14 运行：
+python -m pytest -q --confcutdir=tests/library_search_service tests/library_search_service
+python -m pytest -q --noconftest tests/checks/test_library_service_boundaries.py
 ```
 
 用编的资料测试，不读真实课本和学生文件。

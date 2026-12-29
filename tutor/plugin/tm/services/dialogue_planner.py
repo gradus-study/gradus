@@ -85,7 +85,7 @@ PICTURE_TURN_SECONDS = 8.0
 PLANNER_BUDGET_RESERVE_SECONDS = 10.0
 #: How long one ``search_material`` call may take. On a cold start the server checks the whole vector index as it
 #: loads it, and a search then took more than 30 seconds; the limit is raised for now, with the project lead's
-#: approval.
+#: approval. A search that runs out of it is sent once more, in what time is left; it counts as one search.
 SEARCH_SECONDS = 60.0
 #: The planner's budget is the models' time: waiting for its tools (searches, pages, checks, earlier turns,
 #: pictures) moves the end on, up to this many seconds in a run. It holds three searches of 30 seconds that
@@ -126,10 +126,17 @@ MAX_UNREAD_REPLIES = 4
 #: Failed model calls repeated in one run: a dropped connection, a busy relay, a silent or cut-off
 #: response.
 MAX_CALL_RETRIES = 2
+#: Replies of one run that are asked to begin with a search. Left to choose, planners often searched nothing for a
+#: definition the student's textbook states, and then taught it from memory. A first reply without a search is
+#: dropped and asked for again; when the second has none either, the run goes on with it.
+SEARCH_FIRST_REPLIES = 2
+#: Providers and models that refused a ``tool_choice`` naming the search. They are then offered the search alone,
+#: with a call required, for as long as the process runs.
+_NAMED_CHOICE_REFUSED: "set[Tuple[str, str]]" = set()
 #: What stands in ``<sources>`` before the first search of a turn, and when no search can run
 #: (JSON-only model, or retrieval switched off).
-NOT_SEARCHED = ('<sources status="not_searched">\nNothing has been searched for yet. '
-                "Call search_material if this turn needs material.\n</sources>")
+NOT_SEARCHED = ('<sources status="not_searched">\nNothing has been searched for yet this turn. '
+                "The turn begins with a search_material call for what this turn most depends on.\n</sources>")
 SEARCH_UNAVAILABLE = ('<sources status="unavailable">\nMaterial search is unavailable this turn. Plan from '
                       "the conversation and your own knowledge; there is no source to cite.\n</sources>")
 #: Tool feedback when a search breaks or runs out of time. "Plan as usual" alone made the plan
@@ -272,7 +279,8 @@ def search_tool_definition(protocol: str) -> Dict[str, Any]:
                  "passages you have not been given; an entry marked omitted did not fit, and clipped "
                  "lists entries whose end was cut off. The first result of a turn also brings wiki page "
                  f"{MATERIAL_PAGE} in wiki_page, unless you have opened it. "
-                 "At most three calls per turn; skip search when no material is needed.", {
+                 "At most three calls per turn; the first reply of each turn is a search, and whether to "
+                 "search again, or to use what came back at all, is your call.", {
         "type": "object", "additionalProperties": False,
         "required": ["material", "content"],
         "properties": {
@@ -599,6 +607,9 @@ class MaterialSearch:
         self.calls = 0
         self.format_errors = 0
         self.notes: List[Dict[str, Any]] = []
+        #: Whether the planner has asked for a search this turn, whatever came of it: one answered without
+        #: searching, refused as unusable or past the limit counts too, unlike :attr:`calls`.
+        self.requested = False
 
     def _note(self, outcome: str, material: str, reasons: Sequence[str]) -> None:
         if len(self.notes) < self.MAX_NOTES:
@@ -623,6 +634,7 @@ class MaterialSearch:
                          + " ".join(needed[reason.partition(":")[0]] for reason in exc.reasons)}
 
     async def invoke(self, raw: str, *, deadline: Optional[float] = None) -> Mapping[str, Any]:
+        self.requested = True
         if self._search is None:
             self.skip(raw, "search_unavailable")
             return {"error": "Material search is unavailable this turn. Plan without it."}
@@ -646,20 +658,26 @@ class MaterialSearch:
         if self.calls > self.MAX_CALLS:
             self._note("refused", request.material_kind, ["call_limit"])
             return {"error": "Material search limit reached (three calls per turn). Submit the plan now."}
-        seconds = SEARCH_SECONDS
-        if deadline is not None:
-            seconds = min(seconds, deadline - time.monotonic() - PLANNER_BUDGET_RESERVE_SECONDS)
-        if seconds <= 0:
-            self._note("refused", request.material_kind, ["no_time_left"])
-            return {"error": SEARCH_FAILED}
-        try:
-            async with asyncio.timeout(seconds):
-                return await self._search(request)
-        except BridgeFatalError:
-            # A contract mismatch ends the whole turn; it is never a failed search.
-            raise
-        except Exception:
-            return {"error": SEARCH_FAILED}
+        for attempt in range(2):
+            seconds = SEARCH_SECONDS
+            if deadline is not None:
+                seconds = min(seconds, deadline - time.monotonic() - PLANNER_BUDGET_RESERVE_SECONDS)
+            if seconds <= 0:
+                if not attempt:
+                    self._note("refused", request.material_kind, ["no_time_left"])
+                return {"error": SEARCH_FAILED}
+            try:
+                async with asyncio.timeout(seconds):
+                    return await self._search(request)
+            except BridgeFatalError:
+                # A contract mismatch ends the whole turn; it is never a failed search.
+                raise
+            except TimeoutError:
+                if not attempt:
+                    self._note("retried", request.material_kind, ["timeout"])
+            except Exception:
+                return {"error": SEARCH_FAILED}
+        return {"error": SEARCH_FAILED}
 
 
 class PictureTurner:
@@ -942,6 +960,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     auxiliary_calls_used = 0
     call_retries = 0
     asked_at_once = False
+    search_first_replies = 0
     # Pages, checks and malformed checks with one refusal each, searches and unusable requests
     # with one refusal or one answer that needed no search, and the attached page asked for once more.
     auxiliary_limit = (2 + (calculation.max_calls + calculation.max_format_errors + 1
@@ -961,10 +980,12 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 # Another call could only submit this draft, or change it with no time to check it.
                 return failure("invalid_plan", "tool_limit" if tools_used_up else "short_of_time")
             attempts += 1
+            search_first = (can_search and not plan_only and not searcher.requested
+                            and search_first_replies < SEARCH_FIRST_REPLIES)
             try:
                 reply = await call(system, conversation, plan_only=plan_only,
                                    within=drafting.seconds_left(),
-                                   last_try=call_retries >= MAX_CALL_RETRIES)
+                                   last_try=call_retries >= MAX_CALL_RETRIES, search_first=search_first)
             except _CallError as exc:
                 if drafting.usable() and drafting.over():
                     return failure(exc.reason, exc.detail)
@@ -992,6 +1013,13 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             if unconfirmed:
                 log.warning("planner_pictures_refused")
                 unconfirmed = False
+            if search_first:
+                search_first_replies += 1
+                if not any((c.get("function") or {}).get("name") == SEARCH_TOOL_NAME for c in reply.calls):
+                    log.warning("planner_search_first_missed reply=%d", search_first_replies)
+                    if search_first_replies < SEARCH_FIRST_REPLIES:
+                        # Nothing of it is used: a plan made before any search is the one this is to prevent.
+                        continue
             plan_calls = reply.plan_calls(context.course)
             raws.append([args for _id, _name, args in plan_calls] if plan_calls else reply.text)
             # A citation counts only for what the planner had when it wrote this reply.
@@ -1322,7 +1350,7 @@ class _Caller:
 
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
                        plan_only: bool = False, within: float = float("inf"),
-                       last_try: bool = False) -> _Reply:
+                       last_try: bool = False, search_first: bool = False) -> _Reply:
         """Ask the model once, with a second request when the first brings nothing (:data:`SECOND_REQUEST_SECONDS`).
 
         Only a stream shows whether anything comes, so a model that answers in one piece is sent one request.
@@ -1332,6 +1360,7 @@ class _Caller:
             within: seconds after which no answer is wanted any more. Like the end of the budget, it leaves
                 a plan that is being written by then its :data:`PLAN_GRACE_SECONDS`.
             last_try: a failure would not be followed by another call, so a slow answer is waited for longer.
+            search_first: the reply has to be a search (:meth:`_send`).
         """
         left = min(within, self._remaining())
         if left <= 0:
@@ -1373,7 +1402,7 @@ class _Caller:
             try:
                 return await self._send(request.model, system, conversation,
                                         self._call_timeout if streamed else min(silence, left),
-                                        plan_only, on_output, arrived.append)
+                                        plan_only, on_output, arrived.append, search_first=search_first)
             finally:
                 # Each task has its own copy of the context the gateway keeps the usage in.
                 request.usage = self._gateway.take_usage()
@@ -1449,27 +1478,50 @@ class _Caller:
                      if item.get("type") != "reasoning"]
         return _Reply(self.mode, _output_text(items), calls=list(reply.get("tool_calls") or []), output_items=items)
 
+    def _choice(self, model: _Model, protocol: str, plan_only: bool,
+                search_first: bool) -> Tuple[List[Dict[str, Any]], Any]:
+        """The tools and ``tool_choice`` of a request.
+
+        A reply that has to be a search names it in ``tool_choice``; a model that refused that is offered the
+        search alone instead (:data:`_NAMED_CHOICE_REFUSED`).
+        """
+        if not search_first:
+            return self._tools(protocol, plan_only), "required"
+        if _named_choice_refused(model):
+            return [search_tool_definition(protocol)], "required"
+        named = ({"type": "function", "name": SEARCH_TOOL_NAME} if protocol == "responses"
+                 else {"type": "function", "function": {"name": SEARCH_TOOL_NAME}})
+        return self._tools(protocol, plan_only), named
+
     async def _send(self, model: _Model, system: str, conversation: List[Dict[str, Any]],
                     timeout: float, plan_only: bool,
                     on_output: Callable[[str], None],
-                    on_cancelled: Callable[[Dict[str, Any]], None]) -> _Reply:
+                    on_cancelled: Callable[[Dict[str, Any]], None], *, search_first: bool = False) -> _Reply:
+        """One request; when it names the search and the provider refuses that, again with the search alone."""
         temperature = model.gen.get("temperature")
         sizes = (int(model.gen.get("max_tokens") or 16000), float(temperature if temperature is not None else 0.2),
                  timeout, model.gen)
         if self.mode == "responses_tools":
-            reply, error = await self._gateway.responses_tools(
-                *model.address, conversation, *sizes, instructions=system,
-                tools=self._tools("responses", plan_only),
-                tool_choice="required", parallel_tool_calls=True, on_output=on_output,
-                on_cancelled=on_cancelled, aliases=NAMES_TO_WRITE)
+            while True:
+                tools, choice = self._choice(model, "responses", plan_only, search_first)
+                reply, error = await self._gateway.responses_tools(
+                    *model.address, conversation, *sizes, instructions=system, tools=tools,
+                    tool_choice=choice, parallel_tool_calls=True, on_output=on_output,
+                    on_cancelled=on_cancelled, aliases=NAMES_TO_WRITE)
+                if not (choice != "required" and _refuses_named_choice(error)):
+                    break
+                _refuse_named_choice(model)
             _raise_on(error)
             return self._streamed_reply(reply, "broke_off")
         messages = [{"role": "system", "content": system}, *conversation]
         if self.mode == "chat_tools":
-            message, error = await self._gateway.chat_tools(
-                *model.address, messages, *sizes,
-                tools=self._tools("chat", plan_only),
-                tool_choice="required", parallel_tool_calls=True)
+            while True:
+                tools, choice = self._choice(model, "chat", plan_only, search_first)
+                message, error = await self._gateway.chat_tools(
+                    *model.address, messages, *sizes, tools=tools, tool_choice=choice, parallel_tool_calls=True)
+                if not (choice != "required" and _refuses_named_choice(error)):
+                    break
+                _refuse_named_choice(model)
             _raise_on(error)
             return _Reply(self.mode, _message_text(message.get("content")),
                           calls=list(message.get("tool_calls") or []), assistant=message)
@@ -1488,6 +1540,22 @@ _AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these pr
 _NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in, with {SUBMIT_FIELD} true "
             f"or {SUBMIT}; "
             "text outside a call is not read.")
+
+
+def _named_choice_refused(model: _Model) -> bool:
+    return (model.address[0], model.address[2]) in _NAMED_CHOICE_REFUSED
+
+
+def _refuse_named_choice(model: _Model) -> None:
+    _NAMED_CHOICE_REFUSED.add((model.address[0], model.address[2]))
+    log.warning("planner_named_tool_choice_refused model=%s", model.id)
+
+
+def _refuses_named_choice(error: Optional[str]) -> bool:
+    """Whether a provider would not be told which tool to call; a choice it could not read is our mistake."""
+    text = str(error or "").lower()
+    return (text.startswith("http 400") and ("tool_choice" in text or "tool choice" in text)
+            and "missing field" not in text and "failed to deserialize" not in text)
 
 
 def _raise_on(error: Optional[str]) -> None:

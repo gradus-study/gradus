@@ -51,7 +51,7 @@ class OcrDocument:
 
 @dataclass(frozen=True)
 class OcrRequest:
-    """One billable conversion attempt, identically usable by both invocation forms.
+    """One billable conversion attempt, submitted with `submit` and followed with `get`.
 
     request_id is a caller-generated opaque idempotency key, scoped to billing_context.
     Repeating it with identical content, page selection and mode resumes/replays this attempt
@@ -175,7 +175,7 @@ class OcrResult:
 class OcrTask:
     """Durable attempt snapshot, scoped to the originating billing context.
 
-    request_id identifies the same attempt for submit/recognize/get. pending/parsing have
+    request_id identifies the same attempt for submit/get. pending/parsing have
     result=None and failure=None. parsed requires a complete result and failure=None.
     failed requires failure; result may retain partial output. billing is always present,
     including rejected work, and equals result.billing when a result exists. Conversion
@@ -214,25 +214,14 @@ class OcrError(RuntimeError):
 
 
 class OcrService(Protocol):
-    """Single internal OCR port; two invocation forms, no engine or KB/student concepts.
+    """Single internal OCR port; durable tasks, no engine or KB/student concepts.
 
     All methods may raise OcrError. Paid work requires access-entry permission/quota checks
     and durable accounting intent; if either is unavailable, do not start paid work.
-    Persistence/idempotency must survive restart and concurrent submissions. Switching
-    between recognize and submit with the same request must not duplicate conversion.
+    Persistence/idempotency must survive restart and concurrent submissions. Repeating
+    submit with the same request must not duplicate conversion.
     Cancellation of an awaiting coroutine does not imply cancellation of paid work.
     """
-
-    async def recognize(self, request: OcrRequest, *, timeout_s: float = 30.0) -> OcrTask:
-        """Await a terminal task for a small page selection; not a blocking Python call.
-
-        Provider checks documented immediate-call page/size limits before paid work;
-        oversized selections fail with limit_exceeded (caller may choose submit).
-        timeout_s must be positive. A wait timeout raises OcrError(timeout) with request_id;
-        the durable operation remains queryable, so do not start another paid attempt.
-        Returns parsed or failed, with identical accounting semantics to submit/get.
-        """
-        ...
 
     async def submit(self, request: OcrRequest, *, retry_of: str | None = None) -> OcrTask:
         """Durably accept a task and return promptly; does not wait for conversion.
