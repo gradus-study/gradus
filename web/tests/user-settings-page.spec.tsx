@@ -107,14 +107,6 @@ beforeEach(() => {
         ? jsonResponse(discoverPayload)
         : jsonResponse({ detail: "Forbidden" }, discoverStatus);
     }
-    if (req.pathname === "/api/settings/document-parsing") {
-      return jsonResponse({
-        engine: "text_only",
-        engines: { text_only: {} },
-        available_engines: [],
-        readiness: {},
-      });
-    }
     if (req.pathname === "/api/auth/profile") {
       return jsonResponse({
         id: "u1",
@@ -190,15 +182,6 @@ describe("legacy deep links resolve to the owning tab (student)", () => {
     );
   });
 
-  it("shows the unavailable state for /settings/document-parsing without calling its admin endpoint", async () => {
-    renderPage(<SettingsPageContent section="document-parsing" />);
-    await screen.findByText("This settings page is unavailable.");
-    expect(
-      calls.some((call) => call.pathname.includes("/api/settings/document-parsing")),
-    ).toBe(false);
-    expect(nav.replace).not.toHaveBeenCalled();
-  });
-
   it("shows the unavailable state for an admin-only key", async () => {
     renderPage(<SettingsPageContent section="llm" />);
     await screen.findByText("This settings page is unavailable.");
@@ -270,7 +253,6 @@ describe("admin deep links redirect to the /admin panel", () => {
   it.each([
     ["connections", "/admin/connections"],
     ["llm", "/admin/llm"],
-    ["document-parsing", "/admin/document-parsing"],
     ["status", "/admin/status"],
     ["usage", "/admin/usage"],
   ])("redirects /settings/%s to %s", async (key, target) => {

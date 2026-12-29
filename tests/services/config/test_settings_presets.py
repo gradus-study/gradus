@@ -20,7 +20,6 @@ def test_the_settings_preset_catalog_is_stable_and_value_free() -> None:
     for preset in presets:
         rendered = repr(preset).lower()
         assert not any(value in rendered for value in forbidden)
-    assert all(preset["parser"] for preset in presets)
 
 
 def test_unknown_presets_are_rejected_without_inventing_a_default() -> None:

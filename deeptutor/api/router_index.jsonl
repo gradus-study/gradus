@@ -330,13 +330,10 @@
 {"router": "deeptutor.api.routers.settings:router", "path": "/persona-default", "name": "get_persona_default", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/persona-default", "name": "update_persona_default", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/chat-attachments", "name": "update_chat_attachment_settings", "kind": "http", "methods": ["PUT"]}
-{"router": "deeptutor.api.routers.settings:router", "path": "/document-parsing", "name": "get_document_parsing_settings", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/readiness", "name": "get_settings_readiness", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/profile", "name": "get_settings_profile", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/profile/diff", "name": "diff_settings_profile", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/presets", "name": "get_settings_presets", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.settings:router", "path": "/document-parsing", "name": "update_document_parsing_settings", "kind": "http", "methods": ["PUT"]}
-{"router": "deeptutor.api.routers.settings:router", "path": "/document-parsing/test", "name": "test_document_parsing", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/llm-options", "name": "get_llm_options", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/catalog", "name": "update_catalog", "kind": "http", "methods": ["PUT"]}
 {"router": "deeptutor.api.routers.settings:router", "path": "/apply/registry", "name": "apply_registry_edit", "kind": "http", "methods": ["POST"]}

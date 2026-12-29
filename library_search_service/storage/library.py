@@ -12,7 +12,6 @@ import sqlite3
 from typing import Iterable, Iterator
 from uuid import UUID, uuid5
 
-from library_search_service.storage.bm25_cache import VOCABULARY_CACHE
 from library_search_service.storage.tokenizer import tokenize
 
 LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
@@ -120,7 +119,6 @@ def add_document(
                     ),
                 )
             _insert_figures(connection, document_key, figures)
-        VOCABULARY_CACHE.clear()
         return len(passages)
     except sqlite3.IntegrityError as exc:
         raise OperationConflict("The write conflicts with stored data.") from exc
@@ -164,7 +162,6 @@ def remove_documents(
             passage_count = len(internal_ids)
             for key in documents:
                 _delete_document_rows(connection, key)
-        VOCABULARY_CACHE.clear()
         return bool(documents and passage_count or documents), passage_count
     finally:
         store.close()

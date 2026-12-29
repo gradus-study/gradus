@@ -15,7 +15,7 @@ from typing import Any, List, Optional
 
 from pydantic import ValidationError
 
-from .schemas import SourcesEventData, StreamEvent, TurnRequest
+from .schemas import SourcesEventData, StreamEvent, TurnMetadata, TurnRequest
 
 log = logging.getLogger("tm_service.sources")
 
@@ -29,7 +29,7 @@ class CitationSourcesRelay:
 
     def __init__(self, turn: TurnRequest) -> None:
         raw = getattr(turn, "metadata", None)
-        metadata = getattr(raw, "model_extra", raw)   # TurnMetadata keeps its other keys as extras
+        metadata = raw.model_dump(exclude_unset=True) if isinstance(raw, TurnMetadata) else raw
         deeptutor = metadata.get("deeptutor") if isinstance(metadata, Mapping) else None
         deeptutor = deeptutor if isinstance(deeptutor, Mapping) else {}
         self.enabled = deeptutor.get(self.DECLARATION_KEY) is True

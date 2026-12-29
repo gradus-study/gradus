@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Decide whether a turn is a setup turn, and what is missing from the install.
 
 Two questions live here.
@@ -107,33 +108,6 @@ def setup_gaps() -> tuple[SetupGap, ...]:
                 remedy="Web search is unavailable until one is configured.",
             )
         )
-
-    try:
-        parsing = specs.get("document_parsing.engine")
-        if parsing is not None and parsing.read() == "text_only":
-            better = [
-                choice
-                for choice in parsing.choices()
-                if choice.value != "text_only" and choice.available
-            ]
-            gaps.append(
-                SetupGap(
-                    key="document_parsing.engine",
-                    area="parsing",
-                    summary="Documents are parsed with the built-in text-only extractor.",
-                    remedy=(
-                        "Tables, formulas and layout are lost. "
-                        + (
-                            f"{len(better)} better engine(s) are already installed and can be "
-                            "selected."
-                            if better
-                            else "A stronger engine can be installed in one step."
-                        )
-                    ),
-                )
-            )
-    except Exception:  # noqa: BLE001 - advisory only
-        pass
 
     return tuple(gaps)
 
