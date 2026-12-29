@@ -40,6 +40,9 @@ export interface TurnRequests {
   begin(key: string, start: TurnStart): void;
   submissions: Map<string, PendingSubmission>;
   previousAnswers: Map<string, MessageItem>;
+  /** Turns the student asked to stop. A stop can still end as a failure, when the server shuts
+   *  down meanwhile. */
+  stoppedTurns: Set<string>;
   /** The account has changed. */
   reset(): void;
 }
@@ -50,11 +53,13 @@ export function createTurnRequests(
 ): TurnRequests {
   const submissions = new Map<string, PendingSubmission>();
   const previousAnswers = new Map<string, MessageItem>();
+  const stoppedTurns = new Set<string>();
   const remember = <T>(map: Map<string, T>, key: string, value: T | undefined) =>
     void (value === undefined ? map.delete(key) : map.set(key, value));
   return {
     submissions,
     previousAnswers,
+    stoppedTurns,
     begin(key, { capability, question, questionId, submission, previousAnswer }) {
       step(() => {
         if (question) dispatch({ type: "ADD_USER_MSG", key, capability, ...question });
@@ -69,6 +74,7 @@ export function createTurnRequests(
     reset() {
       submissions.clear();
       previousAnswers.clear();
+      stoppedTurns.clear();
     },
   };
 }

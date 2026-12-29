@@ -57,6 +57,188 @@ it("does not show the next turn as stopped when it is over before the stop is co
   expect(chat.state.messages.at(-1)?.events?.filter(({ type }) => type === "error")).toEqual([]);
 });
 
+it.each(["completed", undefined])(
+  "keeps the streamed answer without re-reading when DONE status is %s and ids settle",
+  async (status) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Streamed answer");
+    const fetches = vi.spyOn(globalThis, "fetch");
+
+    await step(() => first.receive(event("t1", "done", {
+      status, user_message_id: 1, assistant_message_id: 2,
+    })));
+    await pass(0);
+
+    expect(fetches.mock.calls.filter(([url]) => /\/sessions\/s1(\?|$)/.test(String(url))))
+      .toHaveLength(0);
+    expect(chat.state.messages.at(-1)).toMatchObject({ id: 2, content: "Streamed answer" });
+    expect(chat.state.isStreaming).toBe(false);
+  },
+);
+
+it.each([null, "not-an-id"])(
+  "keeps the partial answer without re-reading when a stopped DONE has assistant id %s",
+  async (assistantMessageId) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Partial answer");
+    const fetches = vi.spyOn(globalThis, "fetch");
+
+    await step(() => first.receive(event("t1", "done", {
+      status: "cancelled", user_message_id: 1, assistant_message_id: assistantMessageId,
+    })));
+    await pass(0);
+
+    expect(fetches.mock.calls.filter(([url]) => /\/sessions\/s1(\?|$)/.test(String(url))))
+      .toHaveLength(0);
+    expect(chat.state.messages.at(-1)?.content).toBe("Partial answer");
+  },
+);
+
+it("uses the saved assistant message after a stopped turn is reconciled", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  server.session = {
+    id: "s1", session_id: "s1", status: "cancelled", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+    ],
+  };
+
+  await step(() => first.receive(event("t1", "done", {
+    status: "cancelled", user_message_id: 1, assistant_message_id: 2,
+  })));
+  await pass(0);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({
+    id: 2, content: "Stored answer",
+  });
+});
+
+it.each(["cancelled", "failed"])(
+  "uses the stored answer when the stop is confirmed before DONE (%s)",
+  async (status) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Partial answer");
+    server.session = {
+      id: "s1", session_id: "s1", status, preferences: {},
+      messages: [
+        saved(1, "user", "One", null),
+        saved(2, "assistant", "Stored answer", 1),
+      ],
+    };
+
+    await step(() => void chat.cancelStreamingTurn());
+    await confirmStop(first);
+    await step(() => first.receive(event("t1", "done", {
+      status, user_message_id: 1, assistant_message_id: 2,
+    })));
+    await pass(0);
+
+    expect(chat.state.messages.at(-1)).toMatchObject({
+      id: 2, content: "Stored answer",
+    });
+  },
+);
+
+it("updates the stopped answer without changing a turn started before its late DONE", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+
+  await send("Two");
+  await admit("t2", "New streamed answer");
+  server.session = {
+    id: "s1", session_id: "s1", status: "running", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+      saved(3, "user", "Two", 2),
+    ],
+  };
+
+  await step(() => first.receive(event("t1", "done", {
+    status: "cancelled", user_message_id: 1, assistant_message_id: 2,
+  })));
+  await pass(0);
+
+  expect(chat.state.messages.map(({ id, content }) => [id, content])).toEqual([
+    [1, "One"],
+    [2, "Stored answer"],
+    [expect.any(Number), "Two"],
+    [expect.any(Number), "New streamed answer"],
+  ]);
+  expect(chat.state.isStreaming).toBe(true);
+});
+
+it("uses the saved assistant message when a stop ends as a failure before it is confirmed", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  server.session = {
+    id: "s1", session_id: "s1", status: "failed", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+    ],
+  };
+
+  await step(() => void chat.cancelStreamingTurn());
+  // The server shut down while stopping: the turn ends as failed, with what it stored.
+  await step(() => first.receive(event("t1", "done", {
+    status: "failed", user_message_id: 1, assistant_message_id: 2,
+  })));
+  await confirmStop(first);
+  await pass(0);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({
+    id: 2, content: "Stored answer",
+  });
+});
+
+it("reconciles an assistant message saved after the stopped turn ended", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Partial answer");
+  const fetches = vi.spyOn(globalThis, "fetch");
+  await step(() => first.receive(event("t1", "done", {
+    status: "cancelled",
+    user_message_id: 1,
+    assistant_message_pending: true,
+  })));
+  await step(() => first.receive(event("t1", "session_meta", {
+    assistant_message_id: null,
+  })));
+  await pass(0);
+
+  expect(fetches.mock.calls.filter(([url]) => /\/sessions\/s1(\?|$)/.test(String(url))))
+    .toHaveLength(0);
+  expect(chat.state.messages.at(-1)?.content).toBe("Partial answer");
+
+  server.session = {
+    id: "s1", session_id: "s1", status: "cancelled", preferences: {},
+    messages: [
+      saved(1, "user", "One", null),
+      saved(2, "assistant", "Stored answer", 1),
+    ],
+  };
+
+  await step(() => first.receive(event("t1", "session_meta", {
+    assistant_message_id: 2,
+  })));
+  await pass(0);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({
+    id: 2, content: "Stored answer",
+  });
+});
+
 it("leaves a turn of another page alone when the stop of the one before is confirmed late", async () => {
   await open();
   await send("One");
