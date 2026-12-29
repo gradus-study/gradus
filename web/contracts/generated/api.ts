@@ -1949,6 +1949,46 @@ export interface paths {
     readonly patch?: never;
     readonly trace?: never;
   };
+  readonly "/api/knowledge-bases/{kb_name}/vector-rebuild": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    readonly put?: never;
+    /**
+     * Rebuild Knowledge Base Vectors
+     * @description Trigger a manual vector index rebuild for ``kb_name`` (admin only).
+     */
+    readonly post: operations["rebuild_knowledge_base_vectors_api_knowledge_bases__kb_name__vector_rebuild_post"];
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/knowledge-bases/{kb_name}/vector-status": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * Get Knowledge Base Vector Status
+     * @description Return vector index status for ``kb_name`` from the library search service.
+     */
+    readonly get: operations["get_knowledge_base_vector_status_api_knowledge_bases__kb_name__vector_status_get"];
+    readonly put?: never;
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
   readonly "/api/knowledge-bases/{kb_name}/visual-assets/{asset_id}": {
     readonly parameters: {
       readonly query?: never;
@@ -7724,6 +7764,63 @@ export interface components {
       readonly status?: string | null;
     };
     /**
+     * KnowledgeBaseVectorRebuildResponse
+     * @description Accepted manual vector rebuild request.
+     */
+    readonly KnowledgeBaseVectorRebuildResponse: {
+      /** Operation Id */
+      readonly operation_id: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      readonly state: "queued" | "running";
+    };
+    /**
+     * KnowledgeBaseVectorStatusResponse
+     * @description Per-library vector index status returned by the library search service.
+     */
+    readonly KnowledgeBaseVectorStatusResponse: {
+      /** Clipped Ratio */
+      readonly clipped_ratio: number | null;
+      /** Document Count */
+      readonly document_count: number;
+      /** Last Updated At */
+      readonly last_updated_at: string | null;
+      /** Operation Id */
+      readonly operation_id: string | null;
+      /**
+       * Reason Code
+       * @enum {string}
+       */
+      readonly reason_code:
+        | "none"
+        | "vector_index_missing"
+        | "vector_index_corrupt"
+        | "vector_model_mismatch"
+        | "vector_backfill_failed"
+        | "service_loading";
+      /** Vector Documents Backfilling */
+      readonly vector_documents_backfilling: number;
+      /** Vector Documents Complete */
+      readonly vector_documents_complete: number;
+      /** Vector Documents Disabled */
+      readonly vector_documents_disabled: number;
+      /**
+       * Vector State
+       * @enum {string}
+       */
+      readonly vector_state:
+        | "disabled"
+        | "ready"
+        | "missing"
+        | "backfilling"
+        | "corrupt"
+        | "model_mismatch"
+        | "error"
+        | "loading";
+    };
+    /**
      * KnowledgeKind
      * @description The role a node plays in the course structure (the planner fields contract).
      *
@@ -10021,6 +10118,10 @@ export type SchemaKiwixConnectionRequest =
   components["schemas"]["KiwixConnectionRequest"];
 export type SchemaKnowledgeBaseInfo =
   components["schemas"]["KnowledgeBaseInfo"];
+export type SchemaKnowledgeBaseVectorRebuildResponse =
+  components["schemas"]["KnowledgeBaseVectorRebuildResponse"];
+export type SchemaKnowledgeBaseVectorStatusResponse =
+  components["schemas"]["KnowledgeBaseVectorStatusResponse"];
 export type SchemaKnowledgeKind = components["schemas"]["KnowledgeKind"];
 export type SchemaKnowledgeMovePayload =
   components["schemas"]["KnowledgeMovePayload"];
@@ -14422,6 +14523,76 @@ export interface operations {
         };
         content: {
           readonly "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly rebuild_knowledge_base_vectors_api_knowledge_bases__kb_name__vector_rebuild_post: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly kb_name: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["KnowledgeBaseVectorRebuildResponse"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly get_knowledge_base_vector_status_api_knowledge_bases__kb_name__vector_status_get: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path: {
+        readonly kb_name: string;
+      };
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["KnowledgeBaseVectorStatusResponse"];
         };
       };
       /** @description Validation Error */
