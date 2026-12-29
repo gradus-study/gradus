@@ -21,6 +21,7 @@ from deeptutor.services.rag.library_search_readers import (
 from deeptutor.services.rag.pipelines.library_search.coverage import indexed_and_unread_documents
 from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
 
+from . import other_language
 from .other_language import other_language_test
 
 logger = logging.getLogger(__name__)
@@ -221,6 +222,9 @@ class OwnLibraries:
                 else ({}, 0)
             )
             additional = [row for copies in others.values() for row in copies]
+            limit_other = other_language.MAX_RANKED_PASSAGES
+            kept_additional = additional[:limit_other]
+            unranked += len(additional) - len(kept_additional)
             completed_rows: list[tuple[_OpenLibrary, dict[str, Any]]] = []
             recall = asyncio.create_task(
                 self._recall(
@@ -229,7 +233,7 @@ class OwnLibraries:
                     is_held,
                     result,
                     max(0.0, deadline - asyncio.get_running_loop().time()),
-                    additional_chunk_ids=[row["chunk_id"] for row in additional],
+                    additional_chunk_ids=[row["chunk_id"] for row in kept_additional],
                     exclude_chunk_ids=exclude_chunk_ids,
                     exclude_content_hashes=exclude_content_hashes,
                     completed_rows=completed_rows,
@@ -326,7 +330,7 @@ class OwnLibraries:
                 "vector_mode": "disabled",
                 "merge_mode": "keyword_groups",
                 "keyword_group_cap": OWN_POOL,
-                "candidate_cap": OWN_RERANK_POOL,
+                "candidate_cap": min(300, OWN_POOL + len(additional_chunk_ids)),
                 "additional_chunk_ids": list(dict.fromkeys(additional_chunk_ids)),
             },
             "document_keys": [
@@ -340,10 +344,14 @@ class OwnLibraries:
         }
         requests = []
         for library in self._opened:
-            document_keys = [ids_by_path[library.ref][key] for key in library.documents]
+            selected_ids = [ids_by_path[library.ref][key] for key in library.documents]
+            # Empty request.document_keys / None query.document_keys means all documents (maxItems=100).
+            all_docs = len(selected_ids) >= len(entries[library.ref])
+            document_keys = [] if all_docs else selected_ids[:100]
+            query_document_keys = None if all_docs else document_keys
             plan = dict(payload["plan"])
             plan["keyword_queries"] = [
-                {**item, "document_keys": document_keys} for item in plan["keyword_queries"]
+                {**item, "document_keys": query_document_keys} for item in plan["keyword_queries"]
             ]
             requests.append(
                 {
@@ -396,6 +404,30 @@ class OwnLibraries:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        if (
+            not collected
+            and not result.held
+            and (exclude_chunk_ids or exclude_content_hashes)
+            and requests
+        ):
+            for request in requests:
+                probe = {
+                    **request,
+                    "exclude_chunk_ids": [],
+                    "exclude_content_hashes": [],
+                    "limit": 1,
+                    "plan": {
+                        **request["plan"],
+                        "candidate_cap": 1,
+                        "additional_chunk_ids": [],
+                    },
+                }
+                response = await search_one(probe)
+                if isinstance(response, Exception):
+                    continue
+                if response["results"]:
+                    result.held = True
+                    break
         return _group_rows(collected)
 
     async def _other_language(
@@ -410,20 +442,32 @@ class OwnLibraries:
         is_other = other_language_test(question)
 
         def read(library: _OpenLibrary) -> tuple[list[dict[str, Any]], int]:
+            from deeptutor.knowledge.document_registry import document_registry
             from deeptutor.services.rag.library_search_readers import (
                 read_document_passages,
                 read_documents,
             )
 
+            metadata_file = library.directory / "metadata.json"
+            paths = (
+                {
+                    doc_id: str(entry.get("path") or doc_id)
+                    for doc_id, entry in document_registry(metadata_file).items()
+                }
+                if metadata_file.is_file()
+                else {}
+            )
+            ordered_keys = sorted(
+                read_documents(library.directory),
+                key=lambda doc_id: paths.get(doc_id, doc_id),
+            )
             rows: list[dict[str, Any]] = []
-            for document_key in read_documents(library.directory):
+            for document_key in ordered_keys:
                 rows.extend(
                     row
                     for row in read_document_passages(library.directory, document_key)
                     if is_other(str(row.get("content") or ""))
                 )
-                if len(rows) >= _MAX_READ:
-                    break
             more = max(0, len(rows) - _MAX_READ)
             return [
                 _labelled(library, pipeline._as_candidate(row, "")) for row in rows[:_MAX_READ]

@@ -166,7 +166,11 @@ def _joined(
         reason = sent.reason_code
         if reason in ("no_sources", "no_more_sources"):
             held = held or reason == "no_more_sources"
-            reason = "no_more_sources" if held and not own.failure else "no_sources"
+            reason = (
+                "no_more_sources"
+                if held and not own.failure and not getattr(own, "unranked", 0)
+                else "no_sources"
+            )
         return sent.model_copy(
             update={"reason_code": reason, "notes": safe_notes([*sent.notes, *notes])}
         )
@@ -259,7 +263,11 @@ async def search_student_content(
             else []
         ),
         # The tutor service writes the same sentence when one of its own searches fails.
-        *(f"部分检索不可用:{reason}" for reason in failures),
+        *(
+            f"部分检索不可用:{reason}"
+            for reason in failures
+            if response.reason_code != "match_unmeasured"
+        ),
     ]
     return response.model_copy(
         update={

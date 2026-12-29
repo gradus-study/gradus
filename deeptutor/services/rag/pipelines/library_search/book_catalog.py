@@ -3199,10 +3199,17 @@ class TreeCatalogBuilder:
         the chain may be a symlink. Unreadable files and missing PDF support are a
         cache miss, never a catalog failure.
         """
+        from deeptutor.knowledge.document_registry import document_registry
         from deeptutor.services.rag.source_visuals import source_file
 
+        raw_key = str(document.get("document_key") or "")
+        metadata_file = Path(kb_dir) / "metadata.json"
+        if metadata_file.is_file():
+            entry = document_registry(metadata_file).get(raw_key)
+            if entry is not None and entry.get("path"):
+                raw_key = str(entry["path"])
         try:
-            source = source_file(Path(kb_dir), str(document.get("document_key") or ""))
+            source = source_file(Path(kb_dir), raw_key)
         except (OSError, ValueError):
             return None
         if source.suffix.casefold() != ".pdf":

@@ -896,12 +896,15 @@ class LibrarySearchPipeline:
         chunk_types = [
             str(label) for label in candidate.get("chunk_types") or [] if ChunkType.is_valid(label)
         ]
+        snippet = str(candidate.get("snippet") or "")
+        if not snippet and text:
+            snippet = " ".join(text.split())[:240]
         source = {
             "file_name": str(candidate.get("file_name") or candidate.get("document_key") or ""),
             "title": str(candidate.get("file_name") or candidate.get("document_key") or ""),
-            "content": str(candidate.get("snippet") or ""),
+            "content": snippet,
             "text": text,
-            "snippet": str(candidate.get("snippet") or ""),
+            "snippet": snippet,
             "source": str(candidate.get("document_key") or ""),
             "page": candidate.get("page"),
             "page_index": candidate.get("page_index"),

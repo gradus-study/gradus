@@ -87,15 +87,17 @@ def _active_signatures(kb_dir: Path) -> dict[str, str]:
         from deeptutor.services.rag.source_pages import parse_artifacts_dir
 
         records = read_parse_signatures(parse_artifacts_dir(kb_dir))
-        paths = {
-            document_id: str(entry.get("path"))
-            for document_id, entry in document_registry(kb_dir / "metadata.json").items()
-            if isinstance(entry.get("path"), str)
-        }
+        try:
+            paths = {
+                document_id: str(entry.get("path"))
+                for document_id, entry in document_registry(kb_dir / "metadata.json").items()
+                if isinstance(entry.get("path"), str)
+            }
+        except Exception:  # noqa: BLE001 - fall back to document_id keys when metadata is damaged
+            paths = {}
         return {
-            paths[document_id]: str(value.get("source_digest") or "")
+            paths.get(document_id, document_id): str(value.get("source_digest") or "")
             for document_id, value in records.items()
-            if document_id in paths
         }
     except Exception:  # noqa: BLE001 - a broken version store only removes this source
         logger.warning(

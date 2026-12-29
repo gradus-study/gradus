@@ -227,8 +227,18 @@ async def rerank_rows(
             failures.append(exc)
             ranked.extend(dict(row, score=None) for row in batch)
         else:
+            degradations = response.get("degradations") or []
+            if degradations or any(row.get("match_score") is None for row in response["results"]):
+                reasons = (
+                    ",".join(
+                        str(item.get("reason_code") or "rerank_degraded") for item in degradations
+                    )
+                    or "rerank_failed"
+                )
+                failures.append(LibrarySearchServiceError(reasons))
             ranked.extend(
                 project_passage(row, library_ref=source.get("library_ref"))
                 for row, source in zip(response["results"], batch, strict=True)
             )
+    ranked.sort(key=lambda row: (row.get("score") is None, -(row.get("score") or 0.0)))
     return ranked, failures

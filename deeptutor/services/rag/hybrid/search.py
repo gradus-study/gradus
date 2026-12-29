@@ -73,7 +73,10 @@ HELD_TEXT_SECONDS = 3.0
 _LIBRARY_PASSAGE = re.compile(r"[0-9a-f]{64}")
 
 
-async def _held_contents(held_ids: set[str]) -> set[str] | None:
+async def _held_contents(
+    held_ids: set[str],
+    library_ids: Collection[str] = (),
+) -> set[str] | None:
     """Content hashes of the passages the caller holds, so that no copy of them comes back.
 
     ``None`` if they could not be read; the held ids themselves are left out even then.
@@ -82,26 +85,67 @@ async def _held_contents(held_ids: set[str]) -> set[str] | None:
     chunk_ids = sorted(value for value in held_ids if _LIBRARY_PASSAGE.fullmatch(value))
     if not chunk_ids:
         return set()
+    targets: list[str | None] = list(dict.fromkeys(library_ids)) or [None]
+    found: set[str] = set()
+    remaining = list(chunk_ids[:200])
     try:
         async with asyncio.timeout(HELD_TEXT_SECONDS):
             from deeptutor.services.rag.library_search_client import from_env
 
-            response = await from_env(timeout=HELD_TEXT_SECONDS).read(
-                {
+            client = from_env(timeout=HELD_TEXT_SECONDS)
+            for label in targets:
+                if not remaining:
+                    break
+                payload: dict[str, Any] = {
                     "schema_version": "lib.read.v1",
                     "kind": "passages",
-                    "chunk_ids": chunk_ids[:200],
-                    "limit": min(500, len(chunk_ids)),
+                    "chunk_ids": remaining,
+                    "limit": min(500, len(remaining)),
                 }
-            )
+                if label is not None:
+                    payload["library_id"] = label
+                try:
+                    response = await client.read(payload)
+                except LibrarySearchServiceError as exc:
+                    if label is None or not str(exc).startswith("read_http_404_"):
+                        raise
+                    if len(remaining) == 1:
+                        continue
+                    next_remaining: list[str] = []
+                    for chunk_id in remaining:
+                        try:
+                            single = await client.read(
+                                {
+                                    "schema_version": "lib.read.v1",
+                                    "kind": "passages",
+                                    "chunk_ids": [chunk_id],
+                                    "limit": 1,
+                                    "library_id": label,
+                                }
+                            )
+                        except LibrarySearchServiceError as single_exc:
+                            if not str(single_exc).startswith("read_http_404_"):
+                                raise
+                            next_remaining.append(chunk_id)
+                            continue
+                        found.update(
+                            content_hash(row["passage"]["text"])
+                            for row in single["passages"]
+                            if row["passage"]["text"].strip()
+                        )
+                    remaining = next_remaining
+                    continue
+                found_ids = {row["passage"]["chunk_id"] for row in response["passages"]}
+                found.update(
+                    content_hash(row["passage"]["text"])
+                    for row in response["passages"]
+                    if row["passage"]["text"].strip()
+                )
+                remaining = [chunk_id for chunk_id in remaining if chunk_id not in found_ids]
     except Exception as exc:  # Leaving out copies is optional; the search goes on.
         logger.warning("held_passages_unread type=%s", type(exc).__name__)
         return None
-    return {
-        content_hash(row["passage"]["text"])
-        for row in response["passages"]
-        if row["passage"]["text"].strip()
-    }
+    return found
 
 
 async def _all_held_contents(
@@ -110,7 +154,15 @@ async def _all_held_contents(
     """Content hashes of service-owned passages and whether the read failed."""
     if not directories:
         return frozenset(), False
-    found = await _held_contents(held_ids)
+    labels: list[str] = []
+    for folder in directories:
+        metadata_file = Path(folder) / "metadata.json"
+        if metadata_file.is_file():
+            try:
+                labels.append(ensure_library_label(metadata_file))
+            except Exception:
+                continue
+    found = await _held_contents(held_ids, labels)
     return frozenset(found or ()), found is None
 
 

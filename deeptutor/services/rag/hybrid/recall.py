@@ -134,21 +134,38 @@ async def book_languages(
     cache = pipeline._document_languages.setdefault(str(directory), DocumentLanguageCache())
 
     from deeptutor.services.rag.library_search_client import LibrarySearchServiceError
-    from deeptutor.services.rag.library_search_readers import read_document_passages
+    from deeptutor.services.rag.library_search_readers import (
+        read_document_inventory,
+        read_document_passages,
+    )
 
     async def read() -> tuple[str, ...]:
+        try:
+            inventory = await asyncio.to_thread(read_document_inventory, directory)
+        except LibrarySearchServiceError:
+            return ()
+        digests = {
+            str(item["document_key"]): str(item["versions"][0]["source_digest"])
+            for item in inventory
+            if item.get("versions")
+        }
         languages = []
         for key in document_keys:
+            digest = digests.get(str(key), "")
+            cached = cache.peek(key, digest) if digest else None
+            if cached is not None:
+                languages.append(cached)
+                continue
             try:
                 rows = await asyncio.to_thread(read_document_passages, directory, key)
             except LibrarySearchServiceError:
                 return ()
             contents = [row["content"] for row in rows]
-            digest = rows[0]["source_digest"] if rows else ""
+            resolved_digest = rows[0]["source_digest"] if rows else digest
             languages.append(
                 cache.resolve(
                     key,
-                    digest,
+                    resolved_digest,
                     lambda contents=contents: contents,
                 )
             )
