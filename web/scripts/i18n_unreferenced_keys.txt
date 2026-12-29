@@ -942,7 +942,6 @@
 "Running version"
 "Running {{app}}"
 "Running..."
-"SVG visualization"
 "Sanitized configuration snapshots, Skill files and MCP inventory. API keys and tokens stay in private configuration."
 "Saudi Arabic; enter a voice ID from the provider documentation."
 "Save Draft"

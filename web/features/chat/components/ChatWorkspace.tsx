@@ -787,18 +787,6 @@ export default function ChatWorkspace() {
     return () => clearTimeout(timer);
   }, [handlePrefillComposer]);
 
-  // A clickable node inside an inlined visualization SVG (data-prompt) — and the
-  // html widget's sendPrompt bridge — dispatch this window event; mirror it into
-  // the composer as a prefilled follow-up (user confirms before sending).
-  useEffect(() => {
-    const onVizPrompt = (e: Event) => {
-      const text = (e as CustomEvent<string>).detail;
-      if (typeof text === "string" && text) handlePrefillComposer(text);
-    };
-    window.addEventListener("dt:visualize-prompt", onVizPrompt);
-    return () => window.removeEventListener("dt:visualize-prompt", onVizPrompt);
-  }, [handlePrefillComposer]);
-
   const activeCap = useMemo(
     () =>
       capabilities.find(

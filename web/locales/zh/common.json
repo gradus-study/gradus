@@ -39,7 +39,7 @@
   "Workspace instructions": "工作区提示词",
   "Set learning goals, teaching style and response preferences for this workspace. Leave blank to use the default behavior.": "设置这个工作区的学习目标、教学方式和回答偏好。留空时使用默认行为。",
   "For example: I am learning linear algebra. Explain the geometric intuition before introducing formulas, and give hints before complete solutions.": "例如：我正在学习线性代数。先解释几何直觉，再引入公式；先给提示，再给完整解答。",
-  "Applies to Chat, Guided Learning and standard visualizations. Changes take effect on the next turn.": "适用于聊天、课程和标准可视化。更改从下一轮生效。",
+  "Applies to Chat and Guided Learning. Changes take effect on the next turn.": "适用于聊天和课程。更改从下一轮生效。",
   "Clear instructions": "清空提示词",
   "{{used}} / {{limit}} characters": "{{used}} / {{limit}} 字符"
 }
