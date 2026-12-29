@@ -617,6 +617,108 @@ async def test_remove_all_keeps_empty_label_and_deletes_fulltext_vectors_and_fig
     assert (await search(client))["results"] == []
 
 
+async def test_remove_imported_document_deletes_visual_rows_under_legacy_key(writes, tmp_path):
+    client, _ = writes
+    legacy_key = "legacy-doc-key"
+    service_key = "service-doc-key"
+    store = LibraryRegistry(tmp_path).open("shared")
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                (service_key,),
+            )
+            connection.execute(
+                """INSERT INTO chunks(
+                    id, document_key, source_digest, file_name, page_index, page,
+                    page_label, section, locator_kind, content, search_view, block_ids,
+                    page_source, alignment_score, alignment_method, reference_text
+                ) VALUES (1, ?, 'digest-1', 'legacy.pdf', 0, 1, '1', NULL, 'page',
+                          'legacy content', 'legacy content', '[]', NULL, NULL, NULL, '')""",
+                (legacy_key,),
+            )
+            connection.execute(
+                "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (1, ?, ?)",
+                ("legacy content", legacy_key),
+            )
+            connection.execute(
+                """INSERT INTO library_passages(
+                    chunk_id, internal_chunk_id, document_key, row_id,
+                    content_fingerprint, vector_pending
+                ) VALUES ('legacy-chunk', 1, ?, 1, 'fp-1', 0)""",
+                (service_key,),
+            )
+            connection.execute(
+                """INSERT INTO visual_blocks(
+                    asset_id, document_key, source_digest, parser_signature, file_name,
+                    block_id, block_order, kind, page_index, page, caption, page_context,
+                    bbox_json, figure_label_display, image_sha256, mime_type, size
+                ) VALUES ('asset-1', ?, 'digest-1', 'sig-1', 'legacy.pdf',
+                          'b-1', 0, 'image', 0, 1, 'cap', '', NULL, 'Fig 1', 'sha', 'image/png', 10)""",
+                (legacy_key,),
+            )
+            connection.execute(
+                """INSERT INTO visual_extras(asset_id, document_key)
+                   VALUES ('asset-1', ?)""",
+                (legacy_key,),
+            )
+            connection.execute(
+                """INSERT INTO visual_labels(
+                    document_key, source_digest, asset_id, block_id, kind, label_key,
+                    label_display, occurrence
+                ) VALUES (?, 'digest-1', 'asset-1', 'b-1', 'figure', '1', 'Fig 1', 1)""",
+                (legacy_key,),
+            )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/remove_document",
+        json={
+            "schema_version": "lib.remove_document.v1",
+            "library_id": "shared",
+            "document_key": service_key,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["removed"] is True
+
+    store = LibraryRegistry(tmp_path).open("shared", create=False, read_only=True)
+    try:
+        for table in ("chunks", "chunks_fts", "library_documents", "library_passages"):
+            assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+        for table in ("visual_blocks", "visual_extras", "visual_labels"):
+            assert store.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, (
+                f"orphan row left in {table}"
+            )
+    finally:
+        store.close()
+
+
+async def test_fresh_service_library_has_chunks_and_visual_indexes(tmp_path):
+    store = LibraryRegistry(tmp_path).open("indexed")
+    try:
+        indexes = {
+            str(row[0]): (str(row[1]), str(row[2]))
+            for row in store.connection.execute(
+                "SELECT name, tbl_name, sql FROM sqlite_master "
+                "WHERE type='index' AND sql IS NOT NULL"
+            )
+        }
+        assert "chunks_document_key" in indexes
+        assert indexes["chunks_document_key"][0] == "chunks"
+        assert "visual_blocks_page" in indexes
+        assert indexes["visual_blocks_page"][0] == "visual_blocks"
+        assert "visual_blocks_block" in indexes
+        assert indexes["visual_blocks_block"][0] == "visual_blocks"
+        assert "visual_extras_document" in indexes
+        assert indexes["visual_extras_document"][0] == "visual_extras"
+        assert "visual_labels_lookup" in indexes
+        assert indexes["visual_labels_lookup"][0] == "visual_labels"
+    finally:
+        store.close()
+
+
 async def test_add_without_search_view_is_rejected_and_stores_nothing(writes):
     client, _ = writes
     passage = _passage("no-view", "共形映射")
