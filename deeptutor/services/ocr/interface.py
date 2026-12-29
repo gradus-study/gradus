@@ -51,7 +51,7 @@ class OcrDocument:
 
 @dataclass(frozen=True)
 class OcrRequest:
-    """One billable conversion attempt, identically usable by both invocation forms.
+    """One billable conversion attempt, submitted with `submit` and followed with `get`.
 
     request_id is a caller-generated opaque idempotency key, scoped to billing_context.
     Repeating it with identical content, page selection and mode resumes/replays this attempt
