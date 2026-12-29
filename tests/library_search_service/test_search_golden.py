@@ -154,9 +154,7 @@ def _seed(root: Path) -> None:
                         arrays["parameters"],
                     )
                     codes = arrays["codes"]
-                    for position, (row_id, code) in enumerate(
-                        zip(arrays["ids"], codes, strict=True)
-                    ):
+                    for row_id, code in zip(arrays["ids"], codes, strict=True):
                         passage = connection.execute(
                             "SELECT chunk_id, content_fingerprint FROM library_passages WHERE internal_chunk_id=?",
                             (int(row_id),),
@@ -164,10 +162,6 @@ def _seed(root: Path) -> None:
                         connection.execute(
                             "INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code) VALUES (?, ?, ?, ?)",
                             (int(row_id), passage[0], passage[1], code.tobytes()),
-                        )
-                        connection.execute(
-                            "INSERT INTO library_vector_order(row_id, position) VALUES (?, ?)",
-                            (int(row_id), int(arrays["list_order"][position])),
                         )
         finally:
             store.close()

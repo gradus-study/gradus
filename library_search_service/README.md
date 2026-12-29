@@ -15,7 +15,7 @@
 
 ## 存储
 
-服务通过 `LibraryRegistry` 把不透明库标签映射到配置的数据目录下的单个 SQLite 文件。每个文件保留现有 `chunks`、FTS 和 visual 表；服务只新增 `library_documents`、`library_passages`、`library_vectors`、`library_vector_parameters`、`library_vector_order`。新写入的资料号和段号按后端契约原样保存。`library_passages.internal_chunk_id` 连接全文 `chunks.id`，持久化的服务级序列表分配唯一 63 位 `row_id` 供 FAISS 使用，跨库移动时服务编号和 FAISS row id 都不变。
+服务通过 `LibraryRegistry` 把不透明库标签映射到配置的数据目录下的单个 SQLite 文件。每个文件保留现有 `chunks`、FTS 和 visual 表；服务只新增 `library_documents`、`library_passages`、`library_vectors`、`library_vector_parameters`。新写入的资料号和段号按后端契约原样保存。`library_passages.internal_chunk_id` 连接全文 `chunks.id`，持久化的服务级序列表分配唯一 63 位 `row_id` 供 FAISS 使用，跨库移动时服务编号和 FAISS row id 都不变。
 
 历史全文索引的资料号来自库内路径，段号由资料号和段内容计算；相同文件放进两个库会重复。一次性导入时，服务表中的历史资料号和段号分别用 UUIDv5 确定：对固定命名空间下的 `gradus-library-import-v1`、库标签、编号类别和旧编号计算 UUID，字段之间用 NUL 分隔。类别和库标签都参与计算，因此同一个旧编号在两个库会得到不同的新 UUID，重复运行仍得到相同结果。`service-row-ids.sqlite3` 中的 `library_id_map` 保存 `(库标签、编号类别、旧编号) → 新编号`，只供迁移脚本重写引用，不出现在 HTTP 契约中。全文 `chunks`、FTS 和 visual 表保持原编号不动；映射把它们和服务表中的新编号对应起来。
 
@@ -23,7 +23,7 @@
 
 向量行保存 SQ8 原始字节及其内容 SHA-256。`library_passages.vector_pending` 记录启用向量但尚未补算完成的段。存储层可列出待补算段、在核对当前内容指纹后写入编码，并在编码仍与当前内容一致时清除待补算标记。启动载入时只接收当前段内容指纹吻合、资料启用了向量且没有待补算标记的行，所以待补算段只参加关键词检索。状态里的 disabled、complete、backfilling 数量按资料统计；一份资料只要有一个段待补算，就计入 backfilling。centroid、每维最小值和范围、维度及模型标识存在每库一行参数表。FAISS 以 IVF1、SQ8、内积建立内存索引，直接把原始 codes 放入 inverted list，不解码或重新编码。
 
-`library_vector_order` 保留旧导出的 inverted-list 扫描顺序，确保前 100 条的边界遇到同分时仍选中相同的段。移动时保留资料内的相对扫描顺序，接在目标已有向量之后。
+向量载入和跨库移动按 `row_id` 顺序读取，保证同一批编码在重启或移动后顺序确定。
 
 服务写入连接使用 SQLite rollback journal 与 `synchronous=FULL`。跨库移动通过单个连接 `ATTACH` 目标文件并在同一事务提交资料、段、FTS、visual 定位、向量和资料设置。SQLite 对多个已附加数据库的崩溃原子提交依赖 rollback journal；WAL 不能提供这个保证。迁移脚本只新增向量表内容，dry-run 不写数据库，可重复执行，原 `.npy` 保留到回退期结束。
 

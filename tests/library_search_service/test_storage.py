@@ -107,7 +107,6 @@ def _legacy_export_with_two_documents(
     store.close()
     with sqlite3.connect(database) as connection:
         for table in (
-            "library_vector_order",
             "library_vectors",
             "library_vector_parameters",
             "library_passages",
@@ -1477,13 +1476,6 @@ def test_repeat_import_rejects_different_codes_or_parameters(tmp_path: Path) -> 
     np.save(version / "centroid.npy", np.ones(3, np.float32), allow_pickle=False)
     with pytest.raises(ValueError, match="different vector parameters"):
         import_vectors(version, registry, "library", dry_run=False)
-    np.save(version / "centroid.npy", np.zeros(3, np.float32), allow_pickle=False)
-    store = registry.open("library")
-    with store.transaction() as connection:
-        connection.execute("UPDATE library_vector_order SET position=1")
-    store.close()
-    with pytest.raises(ValueError, match="different vector scan order"):
-        import_vectors(version, registry, "library", dry_run=False)
     assert _vectors(tmp_path, "library")[0][0][-1] == bytes((7, 8, 9))
 
 
@@ -1531,7 +1523,6 @@ def test_parameter_write_rejects_invalid_values_without_replacing_existing(tmp_p
         ("format", 1, "Unsupported dense export"),
         ("codes", "../codes.npy", "Invalid array filename"),
         ("dimensions", 4, "arrays do not match"),
-        ("list_order", "../order.npy", "Invalid array filename"),
     ),
 )
 def test_import_rejects_malformed_export_before_writing(
@@ -1650,16 +1641,21 @@ def test_faiss_top_100_matches_current_backend_numpy_dense(
         actual_batches.append(actual)
         assert len(actual) == len(batch["expected"])
         for actual_query, expected_query in zip(actual, batch["expected"], strict=True):
-            assert [row[0] for row in actual_query] == [
-                deterministic_import_id("library", "passage", f"passage-{row[0] - 1}")
-                for row in expected_query
-            ]
             np.testing.assert_allclose(
                 [row[1] for row in actual_query],
                 [row[1] for row in expected_query],
                 rtol=golden["rtol"],
                 atol=golden["atol"],
             )
+            cutoff = expected_query[-1][1]
+            threshold = cutoff + golden["atol"] + golden["rtol"] * abs(cutoff)
+            expected_above = {
+                deterministic_import_id("library", "passage", f"passage-{row[0] - 1}")
+                for row in expected_query
+                if row[1] > threshold
+            }
+            actual_above = {row[0] for row in actual_query if row[1] > threshold}
+            assert actual_above == expected_above
     store.close()
     document_id = deterministic_import_id("library", "document", "doc")
     assert move_document(registry, "library", "moved", document_id) == 160
@@ -1854,3 +1850,146 @@ def test_load_all_clears_stale_index_and_failure_when_all_documents_disabled(
     assert manager.get("alpha") is None
     status = manager.statuses(["alpha"])[0]
     assert (status.vector_state, status.reason_code) == ("disabled", "none")
+
+
+def test_library_vector_order_table_not_created(tmp_path: Path) -> None:
+    from library_search_service.storage.library import STORAGE_TABLES
+
+    assert "library_vector_order" not in STORAGE_TABLES
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("fresh")
+    try:
+        tables = {
+            str(row[0])
+            for row in store.connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    finally:
+        store.close()
+    assert "library_vector_order" not in tables
+
+
+def test_allocate_row_ids_batches_in_single_transaction_and_handles_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage import library as library_module
+    from library_search_service.storage.library import (
+        add_document,
+        allocate_row_id,
+        allocate_row_ids,
+    )
+
+    assert allocate_row_ids(tmp_path, 0) == []
+    assert not (tmp_path / "service-row-ids.sqlite3").exists()
+    with pytest.raises(ValueError, match="non-negative"):
+        allocate_row_ids(tmp_path, -1)
+
+    assert allocate_row_ids(tmp_path, 5) == [1, 2, 3, 4, 5]
+    assert allocate_row_ids(tmp_path, 3) == [6, 7, 8]
+    assert allocate_row_id(tmp_path) == 9
+
+    registry = LibraryRegistry(tmp_path)
+    counts: list[int] = []
+    original = library_module.allocate_row_ids
+
+    def tracked(root: Path, count: int) -> list[int]:
+        counts.append(count)
+        return original(root, count)
+
+    monkeypatch.setattr(library_module, "allocate_row_ids", tracked)
+    passages = [
+        {
+            "chunk_id": f"c-{index}",
+            "source_digest": "digest",
+            "file_name": "file.pdf",
+            "page_index": index,
+            "page": index + 1,
+            "page_label": str(index + 1),
+            "section": None,
+            "locator_kind": "page",
+            "text": f"text {index}",
+            "search_view": f"text {index}",
+            "block_ids": [],
+            "page_source": None,
+            "alignment_score": None,
+            "alignment_method": None,
+            "reference_text": "",
+        }
+        for index in range(4)
+    ]
+    assert add_document(registry, "batched", "doc-1", True, passages, []) == 4
+    assert counts == [4]
+    store = registry.open("batched")
+    try:
+        stored_ids = [
+            int(row[0])
+            for row in store.connection.execute(
+                "SELECT row_id FROM library_passages ORDER BY row_id"
+            )
+        ]
+    finally:
+        store.close()
+    assert stored_ids == [10, 11, 12, 13]
+
+
+def test_ensure_schema_adopts_legacy_chunks_in_single_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from library_search_service.storage import library as library_module
+
+    legacy_path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(legacy_path)
+    connection.execute(
+        """CREATE TABLE chunks(
+               id INTEGER PRIMARY KEY, document_key TEXT, source_digest TEXT, file_name TEXT,
+               page_index INTEGER, page INTEGER, page_label TEXT, section TEXT,
+               locator_kind TEXT, content TEXT, search_view TEXT, block_ids TEXT,
+               page_source TEXT, alignment_score REAL, alignment_method TEXT, reference_text TEXT
+           )"""
+    )
+    connection.executemany(
+        """INSERT INTO chunks VALUES (?, 'doc', 'source', 'name', ?, ?, ?, NULL, 'page', ?, '', '[]', NULL, NULL, NULL, '')""",
+        [(i, i, i + 1, str(i + 1), f"body {i}") for i in range(1, 6)],
+    )
+    connection.commit()
+    connection.close()
+
+    counts: list[int] = []
+    original = library_module.allocate_row_ids
+
+    def tracked(root: Path, count: int) -> list[int]:
+        counts.append(count)
+        return original(root, count)
+
+    monkeypatch.setattr(library_module, "allocate_row_ids", tracked)
+    registry = LibraryRegistry(tmp_path)
+    store = registry.open("legacy")
+    try:
+        rows = store.connection.execute(
+            "SELECT row_id, vector_pending FROM library_passages ORDER BY internal_chunk_id"
+        ).fetchall()
+    finally:
+        store.close()
+
+    assert counts == [5]
+    assert [(int(row_id), int(pending)) for row_id, pending in rows] == [
+        (1, 1),
+        (2, 1),
+        (3, 1),
+        (4, 1),
+        (5, 1),
+    ]
+
+
+def test_allocate_row_ids_handles_missing_sqlite_sequence_entry(tmp_path: Path) -> None:
+    from library_search_service.storage.library import allocate_row_ids
+
+    catalog = tmp_path / "service-row-ids.sqlite3"
+    connection = sqlite3.connect(catalog)
+    connection.execute("CREATE TABLE row_ids (row_id INTEGER PRIMARY KEY AUTOINCREMENT)")
+    connection.execute("INSERT INTO row_ids(row_id) VALUES (5)")
+    connection.execute("DELETE FROM sqlite_sequence WHERE name='row_ids'")
+    connection.commit()
+    connection.close()
+
+    assert allocate_row_ids(tmp_path, 3) == [6, 7, 8]
+    assert allocate_row_ids(tmp_path, 2) == [9, 10]

@@ -157,11 +157,10 @@ def read_faiss_codes(
            JOIN library_passages AS m ON m.row_id=v.row_id AND m.chunk_id=v.chunk_id
            JOIN chunks AS p ON p.id=m.internal_chunk_id
            JOIN library_documents AS d ON d.document_key=m.document_key
-           LEFT JOIN library_vector_order AS o ON o.row_id=v.row_id
            WHERE d.vector_enabled=1 AND m.vector_pending=0
              AND v.content_fingerprint=m.content_fingerprint
              {restriction}
-           ORDER BY coalesce(o.position, v.row_id), v.row_id""",
+           ORDER BY m.row_id""",
         () if row_ids is None else (json.dumps(row_ids),),
     ).fetchall()
     selected_ids: list[int] = []
@@ -213,7 +212,7 @@ def append_faiss_codes(
     chunk_by_id: dict[int, str],
     row_ids: list[int] | None = None,
 ) -> None:
-    """Append only selected durable codes, preserving their stored scan order."""
+    """Append only selected durable codes, ordered by row id."""
     ids, packed, pairs = read_faiss_codes(connection, index.d, row_ids)
     apply_faiss_codes(index, chunk_by_id, ids, packed, pairs)
 
