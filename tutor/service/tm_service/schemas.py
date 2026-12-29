@@ -12,9 +12,10 @@ Content = Union[str, List[Dict[str, Any]], Dict[str, Any]]
 
 
 class UserIdentity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     id: str
     role: str = "user"
-    email: str = ""
 
 
 class ChatMessage(BaseModel):
@@ -22,7 +23,7 @@ class ChatMessage(BaseModel):
     content: Content
 
 
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v7"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v8"
 
 #: Length caps count code points.
 STYLE_DESCRIPTION_MAX = 400
@@ -49,10 +50,12 @@ class StyleCard(BaseModel):
 
 
 class TurnMetadata(BaseModel):
-    """``TurnRequest.metadata``: an open object. Academic sends facts, never teaching tiers: the tutor
-    drops ``mastery_tier``, ``explanation_prefs`` and ``about_me`` if they are passed."""
+    """Declared turn context; unknown keys are rejected at the request boundary."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
+
+    tm_params: Any = None
+    deeptutor: Any = None
 
 
 class ChatAttachment(BaseModel):
@@ -107,8 +110,10 @@ class EarlierTurn(BaseModel):
 
 
 class TurnRequest(BaseModel):
-    # Contract version: only ``tm.turn_request.v7`` is accepted (HTTP 422 otherwise); older versions are removed.
-    schema_version: Literal["tm.turn_request.v7"]
+    model_config = ConfigDict(extra="forbid")
+
+    # Contract version: only ``tm.turn_request.v8`` is accepted (HTTP 422 otherwise); older versions are removed.
+    schema_version: Literal["tm.turn_request.v8"]
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: UserIdentity

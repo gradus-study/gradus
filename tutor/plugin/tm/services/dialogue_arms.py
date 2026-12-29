@@ -11,8 +11,8 @@ and every turn of a student lands in the same arm: the listed accounts are order
 ``sha256(salt + user_id)`` and dealt the arms round-robin, arms in name order. Arm sizes
 therefore differ by at most one, and changing the salt reshuffles who gets which arm.
 
-An invalid experiment config never fails a turn: it is logged (field paths and error
-types only, never the values, which include user ids) and treated as off.
+Invalid experiment configuration is rejected, with field paths and error types only,
+never the values, which include user ids.
 """
 
 from __future__ import annotations
@@ -20,13 +20,10 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-import logging
 import re
 from typing import Any, Dict, List, Literal, Mapping, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-
-log = logging.getLogger(__name__)
 
 #: Where a dialogue turn's material comes from: ``normal`` = bridge retrieval;
 #: ``off`` = no sources; ``unrelated`` = bridge retrieval with the arm's query;
@@ -123,8 +120,10 @@ def parse_experiment(raw: Any) -> Optional[DialogueExperiment]:
             ``{}``) for off.
 
     Returns:
-        The validated experiment, or ``None`` when it is off or invalid. An invalid value is
-        logged as ``dialogue_experiment_invalid`` with field paths and error types only.
+        The validated experiment, or ``None`` when it is off.
+
+    Raises:
+        ValueError: Invalid configuration, naming field paths and error types only.
     """
     if raw is None or raw == "" or (isinstance(raw, Mapping) and not raw):
         return None
@@ -133,8 +132,7 @@ def parse_experiment(raw: Any) -> Optional[DialogueExperiment]:
         try:
             data = json.loads(raw)
         except ValueError:
-            log.warning("dialogue_experiment_invalid errors=%s", ["(root):json_invalid"])
-            return None
+            raise ValueError("dialogue_experiment: (root):json_invalid") from None
     try:
         return DialogueExperiment.model_validate(data)
     except ValidationError as exc:
@@ -143,8 +141,7 @@ def parse_experiment(raw: Any) -> Optional[DialogueExperiment]:
             "%s:%s" % (".".join(str(part) for part in error["loc"]) or "(root)", error["type"])
             for error in exc.errors()
         ]
-        log.warning("dialogue_experiment_invalid errors=%s", errors)
-        return None
+        raise ValueError("dialogue_experiment: " + "; ".join(errors)) from None
 
 
 def resolve_arm(valves: Any, user_id: str) -> EffectiveArm:
@@ -156,8 +153,9 @@ def resolve_arm(valves: Any, user_id: str) -> EffectiveArm:
         user_id: the account id the experiment lists accounts by.
 
     Returns:
-        The account's arm when the experiment is valid and lists it; otherwise
-        the defaults described on :class:`EffectiveArm`.
+        The account's arm when the experiment lists it; otherwise the defaults
+        described on :class:`EffectiveArm`. Invalid configuration raises
+        ``ValueError``.
     """
     fallback = EffectiveArm(arm="")
     experiment = parse_experiment(getattr(valves, "dialogue_experiment", None))

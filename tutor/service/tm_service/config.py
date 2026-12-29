@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
-import logging
 import os
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -18,21 +17,6 @@ from typing import Any, Mapping, Optional
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RUNTIME_DIR = REPO_ROOT / "plugin" / "runtime"
 DEFAULT_VALVES_PATH = Path(__file__).with_name("valves.json")
-#: Valve keys that no longer do anything; a deployed valves file may still carry them.
-RETIRED_VALVES = (
-    "explanation_mode", "request_forming_model", "planner_timeout_seconds", "planner_skeleton_effort",
-    "arc_tools_soft_checks", "steps_tools_repair_rounds", "enable_aux_models", "budget_guard",
-    "budget_regens", "enable_l4_review", "writer_stream", "writer_stream_retries",
-    "writer_rate_window_seconds", "writer_min_text_rate", "writer_figure_inventory", "writer_raw_dump",
-    "max_tokens_writer", "temperature_writer", "enable_figure_route", "enable_figure_trigger",
-    "planner_figure_candidates", "planner_figure_candidates_per_step",
-    "planner_figure_candidates_timeout_seconds", "planner_figure_images", "writer_figure_images",
-    "writer_figure_jev_place", "prewrite_figure_budget_seconds", "step_figure_budget_seconds",
-)
-
-log = logging.getLogger("tm_service")
-
-
 def _path(env: Mapping[str, str], name: str, default: Path) -> Path:
     return Path(env.get(name) or default).expanduser().resolve()
 
@@ -98,7 +82,7 @@ class ServiceConfig:
             },
         )
 
-    def validate(self) -> None:
+    def validate(self, *, valves_model: Any = None) -> None:
         if not str(self.token or "").strip():
             raise RuntimeError(
                 "TM_SERVICE_TOKEN is required; tm-service refuses to start"
@@ -117,9 +101,19 @@ class ServiceConfig:
         from tm.infra.registry import load_model_capabilities
         load_model_capabilities(str(self.model_capabilities_path))
         valves = self.load_valves()
-        for key in RETIRED_VALVES:
-            if key in valves:
-                log.warning("retired_valve_ignored key=%s", key)
+        if valves_model is not None:
+            from pydantic import ValidationError
+
+            try:
+                valves_model.model_validate(valves)
+            except ValidationError as exc:
+                errors = [
+                    ".".join(str(part) for part in error["loc"]) + ": " + error["msg"]
+                    for error in exc.errors(include_input=False)
+                ]
+                raise RuntimeError(
+                    "tm-service refuses to start: invalid valves: " + "; ".join(errors)
+                ) from None
         self._check_models_registered(valves)
 
     def _check_models_registered(self, valves: Mapping[str, Any]) -> None:
