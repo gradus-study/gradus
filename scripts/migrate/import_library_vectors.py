@@ -316,9 +316,11 @@ def import_vectors(
                 "dry_run": False,
             }
         with store.transaction() as connection:
-            store_vector_parameters(
-                connection, dimensions, str(manifest["model"]), centroid, parameters
-            )
+            # An empty legacy export must not turn a keyword-only library into a dense index.
+            if count:
+                store_vector_parameters(
+                    connection, dimensions, str(manifest["model"]), centroid, parameters
+                )
             for row, code in matched:
                 connection.execute(
                     """INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code)

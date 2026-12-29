@@ -18,6 +18,7 @@ from library_search_service.app import app
 from library_search_service.config import Settings
 from library_search_service.contracts import ErrorEnvelope, StatusResponse
 from library_search_service.storage.index_manager import VectorIndexManager
+from library_search_service.storage.library import LibraryStore, content_fingerprint
 
 pytestmark = [pytest.mark.no_account, pytest.mark.asyncio]
 
@@ -107,6 +108,98 @@ async def test_invalid_status_payload_is_rejected(client: httpx.AsyncClient) -> 
     )
     assert response.status_code == 400
     assert ErrorEnvelope.model_validate(response.json()).error.code == "unsupported_schema_version"
+
+
+async def test_search_and_rerank_require_bearer_and_validate_contract(
+    client: httpx.AsyncClient,
+) -> None:
+    for path, payload in (
+        ("/internal/lib/search", {"schema_version": "lib.search.v0"}),
+        ("/internal/lib/rerank", {"schema_version": "lib.rerank.v0"}),
+    ):
+        unauthorized = await client.post(path, json=payload)
+        assert unauthorized.status_code == 401
+        assert ErrorEnvelope.model_validate(unauthorized.json()).error.code == "unauthorized"
+        invalid = await client.post(
+            path, json=payload, headers={"Authorization": "Bearer synthetic-service-token"}
+        )
+        assert invalid.status_code == 400
+        assert (
+            ErrorEnvelope.model_validate(invalid.json()).error.code == "unsupported_schema_version"
+        )
+
+
+async def test_search_returns_visual_ids_for_matching_passage_blocks(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    store = LibraryStore.open(tmp_path, "synthetic-book")
+    rows = [
+        ("chunk-with-figure", "figure block evidence", '["figure-block"]'),
+        ("chunk-without-figure", "plain passage evidence", '["text-block"]'),
+    ]
+    try:
+        with store.transaction() as connection:
+            connection.execute(
+                "INSERT INTO library_documents(document_key, vector_enabled) VALUES (?, 0)",
+                ("book.pdf",),
+            )
+            for index, (chunk_id, text, block_ids) in enumerate(rows, 1):
+                connection.execute(
+                    """INSERT INTO chunks(
+                           id, document_key, source_digest, file_name, page_index, page,
+                           page_label, section, locator_kind, content, search_view, block_ids,
+                           page_source, alignment_score, alignment_method, reference_text
+                       ) VALUES (?, 'book.pdf', 'source-v1', 'book.pdf', ?, ?, NULL, NULL,
+                                 'page', ?, ?, ?, NULL, NULL, NULL, '')""",
+                    (index, index - 1, index, text, text, block_ids),
+                )
+                connection.execute(
+                    """INSERT INTO library_passages(
+                           chunk_id, internal_chunk_id, document_key, row_id,
+                           content_fingerprint, vector_pending
+                       ) VALUES (?, ?, 'book.pdf', ?, ?, 0)""",
+                    (chunk_id, index, index, content_fingerprint(text)),
+                )
+                connection.execute(
+                    "INSERT INTO chunks_fts(rowid, search_text, document_key) VALUES (?, ?, ?)",
+                    (index, text, "book.pdf"),
+                )
+            connection.execute(
+                """INSERT INTO visual_blocks(
+                       asset_id, document_key, source_digest, parser_signature, file_name,
+                       block_id, block_order, kind, image_sha256, mime_type, size
+                   ) VALUES
+                       ('asset-for-figure-later', 'book.pdf', 'source-v1', 'parser-v1',
+                        'book.pdf', 'figure-block', 3, 'image', 'digest-a', 'image/png', 1),
+                       ('asset-for-figure-first', 'book.pdf', 'source-v1', 'parser-v1',
+                        'book.pdf', 'figure-block', 1, 'image', 'digest-b', 'image/png', 1),
+                       ('asset-old-version', 'book.pdf', 'source-old', 'parser-v1',
+                        'book.pdf', 'figure-block', 0, 'image', 'digest-c', 'image/png', 1)"""
+            )
+    finally:
+        store.close()
+
+    response = await client.post(
+        "/internal/lib/search",
+        headers={"Authorization": "Bearer synthetic-service-token"},
+        json={
+            "schema_version": "lib.search.v1",
+            "library_ids": ["synthetic-book"],
+            "plan": {
+                "question": "evidence",
+                "keyword_queries": [{"query": "evidence", "lane": "synthetic"}],
+                "vector_mode": "disabled",
+            },
+            "limit": 10,
+        },
+    )
+    assert response.status_code == 200, response.text
+    hits = {row["passage"]["chunk_id"]: row for row in response.json()["results"]}
+    assert hits["chunk-with-figure"]["visual_asset_ids"] == [
+        "asset-for-figure-first",
+        "asset-for-figure-later",
+    ]
+    assert hits["chunk-without-figure"]["visual_asset_ids"] == []
 
 
 @pytest.mark.parametrize(
