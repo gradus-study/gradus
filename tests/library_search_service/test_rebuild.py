@@ -185,6 +185,7 @@ async def http_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         monkeypatch.setenv(key, value)
     try:
         async with app.router.lifespan_context(app):
+            await app.state.startup_task
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://service.test",
@@ -220,7 +221,7 @@ async def _add_doc(
 async def _status_for(client: httpx.AsyncClient, label: str = "lib") -> dict[str, object]:
     response = await client.post(
         "/internal/lib/status",
-        json={"schema_version": "lib.status.v1", "library_ids": [label]},
+        json={"schema_version": "lib.status.v2", "library_ids": [label]},
     )
     assert response.status_code == 200, response.text
     return response.json()["libraries"][0]

@@ -232,6 +232,15 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "removed": True,
             "passage_count": 1,
         },
+        "lib.delete_library.v1/request.library.json": {
+            "schema_version": "lib.delete_library.v1",
+            "library_id": "library-synthetic",
+        },
+        "lib.delete_library.v1/response.deleted.json": {
+            "schema_version": "lib.delete_library.v1",
+            "removed": True,
+            "passage_count": 1,
+        },
         "lib.move_document.v1/request.basic.json": {
             "schema_version": "lib.move_document.v1",
             "document_key": "document-synthetic",
@@ -256,20 +265,21 @@ def build_examples() -> dict[str, dict[str, Any]]:
             "operation_id": "operation-synthetic-001",
             "state": "queued",
         },
-        "lib.status.v1/request.all.json": {
-            "schema_version": "lib.status.v1",
+        "lib.status.v2/request.all.json": {
+            "schema_version": "lib.status.v2",
             "library_ids": [],
         },
-        "lib.status.v1/response.loading.json": {
-            "schema_version": "lib.status.v1",
+        "lib.status.v2/response.loading.json": {
+            "schema_version": "lib.status.v2",
             "contract_versions": {
                 "search": "lib.search.v2",
                 "rerank": "lib.rerank.v1",
                 "add_document": "lib.add_document.v1",
                 "remove_document": "lib.remove_document.v1",
+                "delete_library": "lib.delete_library.v1",
                 "move_document": "lib.move_document.v1",
                 "rebuild": "lib.rebuild.v1",
-                "status": "lib.status.v1",
+                "status": "lib.status.v2",
                 "read": "lib.read.v1",
                 "error": "lib.error.v1",
             },
@@ -397,12 +407,12 @@ def build_examples() -> dict[str, dict[str, Any]]:
                 "match_score": 0.7,
             }
         )
-    examples["lib.status.v1/response.disabled.json"] = {
-        **examples["lib.status.v1/response.loading.json"],
+    examples["lib.status.v2/response.disabled.json"] = {
+        **examples["lib.status.v2/response.loading.json"],
         "service_state": "ready",
         "libraries": [
             {
-                **examples["lib.status.v1/response.loading.json"]["libraries"][0],
+                **examples["lib.status.v2/response.loading.json"]["libraries"][0],
                 "vector_state": "disabled",
                 "reason_code": "none",
                 "vector_documents_disabled": 1,

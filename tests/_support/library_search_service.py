@@ -209,7 +209,7 @@ class SearchService:
                         status = client.post(
                             self.url + "/internal/lib/status",
                             headers={"Authorization": f"Bearer {self.token}"},
-                            json={"schema_version": "lib.status.v1", "library_ids": []},
+                            json={"schema_version": "lib.status.v2", "library_ids": []},
                         )
                         if status.status_code == 200 and status.json()["service_state"] == "ready":
                             self.startup_model_requests = list(self.models.requests)

@@ -594,9 +594,10 @@ contracts_elsewhere:
   lib.rerank.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.add_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.remove_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.delete_library.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.move_document.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.rebuild.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
-  lib.status.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
+  lib.status.v2: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.read.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   lib.error.v1: 证据内部资料库检索服务的接口，不属于上下文之间的关系
   dt.session_source.v2: 草稿，现在用的是 v1

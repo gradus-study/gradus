@@ -18,6 +18,8 @@ from library_search_service.contracts import (
     SCHEMA_MODELS,
     AddDocumentRequest,
     AddDocumentResponse,
+    DeleteLibraryRequest,
+    DeleteLibraryResponse,
     ErrorEnvelope,
     MoveDocumentRequest,
     MoveDocumentResponse,
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.backfill.schedule_pending()
 
     startup = asyncio.create_task(finish_startup())
+    app.state.startup_task = startup
     try:
         yield
     finally:
@@ -227,6 +230,21 @@ async def remove(payload: RemoveDocumentRequest, request: Request) -> RemoveDocu
         payload.document_key,
     )
     return RemoveDocumentResponse(removed=removed, passage_count=count)
+
+
+@app.post(
+    "/internal/lib/libraries/delete",
+    response_model=DeleteLibraryResponse,
+    dependencies=[Depends(require_bearer)],
+)
+async def delete_library(payload: DeleteLibraryRequest, request: Request) -> DeleteLibraryResponse:
+    """Delete a library label, all its stored data, and its loaded vector index."""
+    manager: VectorIndexManager = request.app.state.index_manager
+    async with request.app.state.backfill.writing(payload.library_id):
+        removed, count = await request.app.state.runner.run_blocking(
+            manager.delete, payload.library_id
+        )
+    return DeleteLibraryResponse(removed=removed, passage_count=count)
 
 
 @app.post(

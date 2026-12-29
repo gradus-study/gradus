@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import sqlite3
 from threading import RLock
 from typing import Any, Callable
@@ -137,16 +138,35 @@ class VectorIndexManager:
         """Keep native scans separate from mutations of the same in-memory index."""
         with self._library_lock(label):
             with self._lock:
-                index, identities = self._indexes[label]
+                current = self._indexes.get(label)
+                if current is None:
+                    return [[] for _ in range(len(queries))]
+                index, identities = current
             return search(index, identities, queries, limit)
 
+    def delete(self, label: str) -> tuple[bool, int]:
+        """Delete durable storage and evict the matching in-memory index atomically."""
+        with self._update_lock(label):
+            try:
+                return self.registry.delete(label)
+            finally:
+                with self._library_lock(label):
+                    with self._lock:
+                        self._indexes.pop(label, None)
+                        self._index_params.pop(label, None)
+                        self._failures.pop(label, None)
+
     def write(self, labels: list[str], operation: Callable[..., Any], *args: Any) -> Any:
-        """Run a committed write outside native locks, then sync each affected index."""
-        try:
-            return operation(*args)
-        finally:
-            for label in dict.fromkeys(labels):
-                self._update(label)
+        """Serialize storage writes per label and sync each affected vector index."""
+        unique = sorted(set(labels))
+        with ExitStack() as locks:
+            for label in unique:
+                locks.enter_context(self._update_lock(label))
+            try:
+                return operation(*args)
+            finally:
+                for label in unique:
+                    self._update(label)
 
     def _update(self, label: str) -> None:
         with self._update_lock(label):
