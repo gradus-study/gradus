@@ -10,25 +10,6 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { SettingsAccess } from './settings-access'
 
-/**
- * Pages laid out as master–detail (a list rail beside an editor). They need the
- * width for both columns: at the shared 960px cap the editor column came out
- * around 590px, so its fields sat in one cramped stack with hundreds of unused
- * pixels beside them. Text-only preference pages stay narrow on purpose.
- */
-const WIDE_SETTINGS_PAGES = new Set([
-  'connections',
-  'llm',
-  'embedding',
-  'search',
-  'voice',
-  'multimodal',
-])
-
-export function isWideSettingsPage(key: string): boolean {
-  return WIDE_SETTINGS_PAGES.has(key)
-}
-
 /** Related service pages share a compact navigation row, with explicit tabs. */
 export const SETTINGS_PAGE_FAMILIES: string[][] = [
   SETTINGS_CATEGORIES.find(category => category.key === 'agents')!.children!.map(leaf => leaf.key),
