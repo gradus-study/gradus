@@ -885,6 +885,19 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         instances = []
         judge_done = threading.Event()
+        judge_log: list[str] = []
+
+        class _Collect(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                judge_log.append(record.getMessage())
+
+        collector = _Collect(level=logging.DEBUG)
+        judge_logger = logging.getLogger("teaching_manifold")
+        judge_logger.addHandler(collector)
+        previous_level = judge_logger.level
+        judge_logger.setLevel(logging.DEBUG)
+        self.addCleanup(judge_logger.setLevel, previous_level)
+        self.addCleanup(judge_logger.removeHandler, collector)
         server = _CancelRetryServer()
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
@@ -937,7 +950,7 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(
                             await asyncio.to_thread(server.first_seen.wait, 30),
                             f"Timed out waiting for server.first_seen; "
-                            f"loopback request count: {server.request_count}",
+                            f"loopback request count: {server.request_count}; judge log: {judge_log}",
                         )
                         self.assertEqual(server.request_count, 1)
                     self.assertTrue(instances[0].cancel_event.is_set())
@@ -946,12 +959,12 @@ class TmServiceCancellationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(
                     await asyncio.to_thread(judge_done.wait, 30),
                     f"Timed out waiting for judge_done; "
-                    f"loopback request count: {server.request_count}",
+                    f"loopback request count: {server.request_count}; judge log: {judge_log}",
                 )
                 self.assertTrue(
                     await asyncio.to_thread(instances[0].done.wait, 30),
                     f"Timed out waiting for instances[0].done; "
-                    f"loopback request count: {server.request_count}",
+                    f"loopback request count: {server.request_count}; judge log: {judge_log}",
                 )
                 self.assertEqual(server.request_count, 1)
         finally:
