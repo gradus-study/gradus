@@ -26,7 +26,7 @@ from library_search_service.contracts import (
     SearchRequest,
     SearchResponse,
 )
-from library_search_service.model_client import ModelClient, ModelSettings
+from library_search_service.model_client import ModelClient, ModelSettings, ModelUnavailable
 from library_search_service.storage.library import LibraryStore, content_fingerprint
 from library_search_service.storage.vectors import store_vector_parameters
 
@@ -312,7 +312,6 @@ def _request(stem: str) -> tuple[dict, SearchRequest]:
     [
         "hybrid_zh",
         "hybrid_en",
-        "keyword_library",
         "document_scope",
         "page_scope",
         "exclusions",
@@ -320,7 +319,6 @@ def _request(stem: str) -> tuple[dict, SearchRequest]:
         "figure_locator",
         "or_fallback",
         "rerank_failure",
-        "vector_failure",
         "own_grouping",
     ],
 )
@@ -426,11 +424,79 @@ async def test_keyword_only_plan_still_uses_one_rerank(search_client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_vector_model_mismatch_preserves_keyword_order_without_rerank(search_client) -> None:
+@pytest.mark.parametrize("reason", ["embed_unavailable", "model_mismatch", "index_missing"])
+async def test_vector_unavailable_still_reranks_keyword_results(reason: str, search_client) -> None:
     client, models = search_client
-    _, payload = _request("hybrid_zh")
     executor = app.state.search_executor
     current = executor.client.config
+    if reason == "index_missing":
+        _, payload = _request("keyword_library")
+        expected_code = "vector_index_missing"
+        expected_library = "keywords"
+    else:
+        _, payload = _request("hybrid_zh")
+        expected_library = "shared"
+        if reason == "embed_unavailable":
+            models.failure = "embeddings"
+            expected_code = "vector_service_unavailable"
+        else:
+            expected_code = "vector_model_mismatch"
+            executor.client.config = ModelSettings(
+                embed_url=current.embed_url,
+                rerank_url=current.rerank_url,
+                embed_model="different-synthetic-model",
+                rerank_model=current.rerank_model,
+                key_env="",
+                attempts=1,
+            )
+    try:
+        response = await client.post(
+            "/internal/lib/search",
+            json=payload.model_dump(mode="json"),
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+    finally:
+        executor.client.config = current
+    assert response.status_code == 200, response.text
+    result = SearchResponse.model_validate(response.json())
+    assert [(item.stage, item.reason_code, item.library_id) for item in result.degradations] == [
+        ("vector", expected_code, expected_library)
+    ]
+    assert result.results
+    assert all(row.match_score is not None for row in result.results)
+    scores = [row.match_score for row in result.results]
+    assert scores == sorted(scores, reverse=True)
+    assert models.requests.count("rerank") == 1
+
+
+@pytest.mark.asyncio
+async def test_rerank_failure_falls_back_to_keyword_order(search_client) -> None:
+    client, models = search_client
+    golden, payload = _request("vector_failure")
+    models.failure = "rerank"
+    response = await client.post(
+        "/internal/lib/search",
+        json=payload.model_dump(mode="json"),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 200, response.text
+    result = SearchResponse.model_validate(response.json())
+    assert [(item.stage, item.reason_code) for item in result.degradations] == [
+        ("rerank", "rerank_service_unavailable")
+    ]
+    assert [row.passage.chunk_id for row in result.results] == [
+        row["chunk_id"] for row in golden["sources"]
+    ]
+    assert all(row.match_score is None for row in result.results)
+
+
+@pytest.mark.asyncio
+async def test_vector_and_rerank_failure_reports_both_degradations(search_client) -> None:
+    client, models = search_client
+    golden, payload = _request("vector_failure")
+    executor = app.state.search_executor
+    current = executor.client.config
+    models.failure = "rerank"
     executor.client.config = ModelSettings(
         embed_url=current.embed_url,
         rerank_url=current.rerank_url,
@@ -447,11 +513,125 @@ async def test_vector_model_mismatch_preserves_keyword_order_without_rerank(sear
         )
     finally:
         executor.client.config = current
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     result = SearchResponse.model_validate(response.json())
-    assert result.degradations[0].reason_code == "vector_model_mismatch"
+    assert [(item.stage, item.reason_code) for item in result.degradations] == [
+        ("vector", "vector_model_mismatch"),
+        ("rerank", "rerank_service_unavailable"),
+    ]
+    assert [row.passage.chunk_id for row in result.results] == [
+        row["chunk_id"] for row in golden["sources"]
+    ]
     assert all(row.match_score is None for row in result.results)
-    assert "rerank" not in models.requests
+
+
+@pytest.mark.asyncio
+async def test_score_batches_run_concurrently(search_client) -> None:
+    _client, _models = search_client
+    executor = app.state.search_executor
+    current_client = executor.client
+    started = [asyncio.Event(), asyncio.Event()]
+
+    async def rerank(_query: str, batch: list[dict]) -> list[dict]:
+        tag = batch[0]["batch_id"]
+        started[tag].set()
+        await started[1 - tag].wait()
+        return [dict(row, score=0.9 - tag * 0.1) for row in batch]
+
+    class BarrierClient:
+        config = ModelSettings(
+            embed_url=current_client.config.embed_url,
+            rerank_url=current_client.config.rerank_url,
+            embed_model="synthetic",
+            rerank_model="synthetic",
+            key_env="",
+            attempts=1,
+            timeout=5.0,
+        )
+
+        def check_available(self, _kind: str | None = None) -> None:
+            return None
+
+        async def rerank(self, query: str, rows: list[dict]) -> list[dict]:
+            return await rerank(query, rows)
+
+    rows = [{"content": f"doc-{i}", "batch_id": 0 if i < 50 else 1} for i in range(60)]
+    executor.client = BarrierClient()
+    try:
+        ranked, failed = await asyncio.wait_for(
+            executor._score_batches("question", rows), timeout=5
+        )
+    finally:
+        executor.client = current_client
+    assert not failed
+    assert len(ranked) == 60
+    assert all(row["score"] is not None for row in ranked)
+
+
+@pytest.mark.asyncio
+async def test_score_batches_share_total_deadline(search_client) -> None:
+    _client, _models = search_client
+    executor = app.state.search_executor
+    current_client = executor.client
+    hung = asyncio.Event()
+
+    class HangingBatchClient:
+        config = ModelSettings(
+            embed_url=current_client.config.embed_url,
+            rerank_url=current_client.config.rerank_url,
+            embed_model="synthetic",
+            rerank_model="synthetic",
+            key_env="",
+            attempts=1,
+            timeout=0.05,
+        )
+
+        def check_available(self, _kind: str | None = None) -> None:
+            return None
+
+        async def rerank(self, _query: str, batch: list[dict]) -> list[dict]:
+            if batch[0]["batch_id"] == 1:
+                await hung.wait()
+            return [dict(row, score=0.8) for row in batch]
+
+    rows = [{"content": f"doc-{i}", "batch_id": 0 if i < 50 else 1} for i in range(60)]
+    executor.client = HangingBatchClient()
+    try:
+        ranked, failed = await asyncio.wait_for(
+            executor._score_batches("question", rows), timeout=5
+        )
+    finally:
+        executor.client = current_client
+    assert failed
+    scored = [row for row in ranked if row["batch_id"] == 0]
+    unscored = [row for row in ranked if row["batch_id"] == 1]
+    assert len(scored) == 50 and all(row["score"] == 0.8 for row in scored)
+    assert len(unscored) == 10 and all(row["score"] is None for row in unscored)
+
+
+@pytest.mark.asyncio
+async def test_score_batches_empty_and_unavailable_rerank(search_client) -> None:
+    _client, _models = search_client
+    executor = app.state.search_executor
+    current_client = executor.client
+
+    class UnavailableClient:
+        config = current_client.config
+
+        def check_available(self, _kind: str | None = None) -> None:
+            raise ModelUnavailable("rerank_url_invalid")
+
+    assert await executor._score_batches("question", []) == ([], False)
+    executor.client = UnavailableClient()
+    try:
+        ranked, failed = await executor._score_batches(
+            "question", [{"content": "a"}, {"content": "b"}]
+        )
+    finally:
+        executor.client = current_client
+    assert failed
+    assert [row["score"] for row in ranked] == [None, None]
+    assert [row["content"] for row in ranked] == ["a", "b"]
 
 
 @pytest.mark.asyncio
