@@ -15,6 +15,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
 from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.pipelines.library_search.intent import RetrievalIntent

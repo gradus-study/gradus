@@ -19,6 +19,8 @@ from typing import Any
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("library_search")
+
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 from deeptutor.services.rag.pipelines.library_search import book_catalog

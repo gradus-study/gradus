@@ -11,6 +11,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("library_search")
+
 ROOT = Path(__file__).resolve().parents[3]
 GATES = ROOT / "tests" / "acceptance" / "cross_chapter_concepts"
 

@@ -24,7 +24,7 @@ from tests._support.recognized_books import (
 )
 from tests._support.timing import HANG_GUARD_S, eventually
 
-pytestmark = pytest.mark.usefixtures("explicit_account", "no_catalog_scheduler")
+pytestmark = pytest.mark.usefixtures("explicit_account", "no_catalog_scheduler", "library_search")
 
 PAGES = [page(0, [block("heading", "第一章 合成主题"), block("text", "合成正文。")])]
 
