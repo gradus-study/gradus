@@ -143,13 +143,7 @@ async def get_system_status():
         search_config = resolve_search_runtime_config()
         if search_config.requested_provider:
             result["search"]["provider"] = search_config.provider
-            if search_config.deprecated_provider:
-                result["search"]["status"] = "deprecated"
-                result["search"]["error"] = (
-                    f"{search_config.requested_provider} was removed or deprecated. "
-                    f"Choose another provider: {supported_search_providers_hint()}."
-                )
-            elif search_config.unsupported_provider:
+            if search_config.unsupported_provider:
                 result["search"]["status"] = "unsupported"
                 result["search"]["error"] = (
                     f"{search_config.requested_provider} is unsupported. "

@@ -22,11 +22,9 @@ from deeptutor.learning.models import (
     KnowledgeWeight,
     LearningModule,
     LearningProgress,
-    PendingOption,
     PendingQuestion,
 )
 from deeptutor.learning.question_card import build_question_card
-from deeptutor.learning.semantic_assessment import exact_verdict
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 
@@ -545,19 +543,3 @@ class TestPracticeOnlyAndD143:
         assert LearningService._judge_evidence(
             PendingQuestion(question_id="q2", knowledge_point_id="kp1")
         ) == {}
-
-    def test_exact_verdict_keeps_only_choice_and_blank(self):
-        short = PendingQuestion(
-            question_id="q1", knowledge_point_id="kp1", question_type="short", expected_answer="paris"
-        )
-        assert exact_verdict(short, "paris") is None
-        assert exact_verdict(short, "  ").result == "ungraded"
-        choice = PendingQuestion(
-            question_id="q2",
-            knowledge_point_id="kp1",
-            question_type="choice",
-            expected_answer="A",
-            options=[PendingOption(label="A", body="甲"), PendingOption(label="B", body="乙")],
-        )
-        assert exact_verdict(choice, "A").result == "correct"
-        assert exact_verdict(choice, "B").result == "incorrect"

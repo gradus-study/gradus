@@ -7,7 +7,6 @@ import pytest
 
 from deeptutor.services.search import _assert_provider_supported
 from deeptutor.services.search.providers import (
-    _DEPRECATED_UNSUPPORTED,
     get_provider,
     get_providers_info,
     list_providers,
@@ -98,25 +97,18 @@ class TestProviderRegistry:
         assert "duckduckgo" not in providers
 
     def test_get_provider_raises_on_unknown(self) -> None:
-        with pytest.raises(ValueError, match="Unknown provider"):
+        with pytest.raises(ValueError, match="Unknown search provider"):
             get_provider("nonexistent_provider_xyz")
 
-    def test_get_provider_raises_on_deprecated(self) -> None:
-        for name in _DEPRECATED_UNSUPPORTED:
-            with pytest.raises(ValueError, match="removed or deprecated"):
-                get_provider(name)
-
-    def test_get_providers_info_contains_supported_and_deprecated(self) -> None:
+    def test_get_providers_info_contains_supported_only(self) -> None:
         info = get_providers_info()
         statuses = {item["status"] for item in info}
         assert "supported" in statuses
-        assert "deprecated" in statuses
-        by_id = {item["id"]: item for item in info}
-        assert by_id["duckduckgo"]["status"] == "deprecated"
+        assert statuses == {"supported"}
 
-    def test_duckduckgo_provider_is_removed(self) -> None:
-        with pytest.raises(ValueError, match="duckduckgo` was removed or deprecated"):
-            get_provider("duckduckgo")
+    def test_unknown_provider_name_is_reported(self) -> None:
+        with pytest.raises(ValueError, match="Unknown search provider: no_such_engine"):
+            get_provider("no_such_engine")
 
 
 # ---------------------------------------------------------------------------
@@ -125,17 +117,9 @@ class TestProviderRegistry:
 
 
 class TestAssertProviderSupported:
-    def test_removed_duckduckgo_asks_for_another_provider(self) -> None:
-        with pytest.raises(ValueError, match="removed or deprecated"):
-            _assert_provider_supported("duckduckgo")
-
     def test_none_provider_does_not_raise(self) -> None:
         _assert_provider_supported("none")
 
-    def test_deprecated_provider_raises(self) -> None:
-        with pytest.raises(ValueError, match="deprecated"):
-            _assert_provider_supported("exa")
-
     def test_unknown_provider_raises(self) -> None:
-        with pytest.raises(ValueError, match="Unknown search provider"):
+        with pytest.raises(ValueError, match="Unknown search provider `totally_fake`"):
             _assert_provider_supported("totally_fake")

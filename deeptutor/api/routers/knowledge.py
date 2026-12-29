@@ -3966,21 +3966,48 @@ def _drop_ocr_records_of_deleted_files(key: str) -> None:
 def _delete_kb(kb_name: str) -> dict[str, str]:
     """Delete ``kb_name``, whichever route addressed it."""
     try:
-        manager, resolved_name, _ = _writable_kb(kb_name)
+        from deeptutor.access.library import (
+            UnsafeLibraryDeletion,
+            registered_slash_library_for_deletion,
+        )
+
+        try:
+            legacy_slash = (
+                registered_slash_library_for_deletion(kb_name) if "/" in kb_name else None
+            )
+        except UnsafeLibraryDeletion as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Library cannot be safely deleted right now",
+            ) from exc
+        if legacy_slash is None:
+            manager, resolved_name, _ = _writable_kb(kb_name)
+        else:
+            manager, resolved_name = legacy_slash
         # Words such as "default" open the default library elsewhere. Deleting takes only the
         # library's own name or id: a stale page must not remove another library.
         if kb_name != resolved_name and not kb_name.endswith(f":kb:{resolved_name}"):
             raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
-        from deeptutor.access.library import deleting_library, require_library_owner
+        from deeptutor.access.library import (
+            deleting_library,
+            deleting_registered_slash_library,
+            require_library_owner,
+        )
 
-        try:
-            require_library_owner(kb_name)
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if legacy_slash is None:
+            try:
+                require_library_owner(kb_name)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
         review_key = _ocr_review_key(kb_name)
         from deeptutor.access.provisioning import library_publication
 
-        with deleting_library(kb_name) as clear_access_list:
+        deletion_lock = (
+            deleting_registered_slash_library(manager, resolved_name)
+            if legacy_slash is not None
+            else deleting_library(kb_name)
+        )
+        with deletion_lock as clear_access_list:
             with library_publication(manager, resolved_name, None):
                 clear_access_list()
                 success = manager.delete_knowledge_base(resolved_name, confirm=True)

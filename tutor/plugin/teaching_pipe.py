@@ -134,7 +134,7 @@ class Pipe:
         writer_stall_timeout_seconds: float = Field(45.0, description="写作器收到正文后，等待下一个上游进展事件的秒数；部分渠道在最后一段正文与完成事件之间会静默约 20 秒。超时取消，至多重试一次。0 或负数关闭。")
         writer_call_timeout_seconds: float = Field(240.0, description="写作器单次流式调用总时限（含建立连接），秒。超时取消，至多重试一次。0 或负数关闭。")
         # Dialogue tutoring; tm.services.dialogue_arms resolves the effective setup per account.
-        dialogue_experiment: Any = Field(default_factory=dict, description="规划器、写作模型与材料来源的实验分组，空 = 关闭：{salt, accounts: [user id], arms: {名称: {planner_model, jev, writer_model, retrieval: normal|off|unrelated|fixture（默认 normal；off = 对话轮不检索、写作器无来源；unrelated = 用 unrelated_query 代替检索内容，标准与过滤不变；fixture = 从 TM_DIALOGUE_FIXTURE_DIR/<fixture_set>.json 载入控制材料，不调用 bridge）, unrelated_query（retrieval=unrelated 时必填）, fixture_set（retrieval=fixture 时必填，匹配 [a-z0-9_-]{1,40}）}}}。旧配置里的 claim_check、mode 键忽略并记日志。名单内账号按 sha256(salt+user_id) 排序后轮流分到各组（组名按字母序）；配置无效时记日志并视为关闭。")
+        dialogue_experiment: Any = Field(default_factory=dict, description="规划器、写作模型与材料来源的实验分组，空 = 关闭：{salt, accounts: [user id], arms: {名称: {planner_model, jev, writer_model, retrieval: normal|off|unrelated|fixture（默认 normal；off = 对话轮不检索、写作器无来源；unrelated = 用 unrelated_query 代替检索内容，标准与过滤不变；fixture = 从 TM_DIALOGUE_FIXTURE_DIR/<fixture_set>.json 载入控制材料，不调用 bridge）, unrelated_query（retrieval=unrelated 时必填）, fixture_set（retrieval=fixture 时必填，匹配 [a-z0-9_-]{1,40}）}}}。名单内账号按 sha256(salt+user_id) 排序后轮流分到各组（组名按字母序）；配置无效时记日志并视为关闭。")
         writer_evidence_max_tokens: int = Field(12000, ge=256, description="写作器证据总预算（估算 token）：来源 XML 合计；按检索排名保留，超额截断。")
 
         # ── 思考/effort 显式契约（不走模型默认；每个阶段从注册表 generation 取）──

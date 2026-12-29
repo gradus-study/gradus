@@ -218,9 +218,12 @@ def import_vectors(
     registry._load_locations(recover=False)
     database_path = registry._locations.get(label, registry.root / f"{label}.sqlite3")
     with closing(sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)) as connection:
-        had_document_settings = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_documents'"
-        ).fetchone() is not None
+        had_document_settings = (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_documents'"
+            ).fetchone()
+            is not None
+        )
     store = registry.open(label, create=False, read_only=dry_run)
     try:
         # Legacy exports bind codes to a whole snapshot, not to individual texts.
@@ -346,26 +349,25 @@ def import_vectors(
                 "passages_renumbered": passages_renumbered,
                 "dry_run": False,
             }
-        with store.transaction() as connection:
-            # An empty legacy export must not turn a keyword-only library into a dense index.
-            if count:
+        if matched:
+            with store.transaction() as connection:
                 store_vector_parameters(
                     connection, dimensions, str(manifest["model"]), centroid, parameters
                 )
-            for row, code in matched:
-                connection.execute(
-                    """INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code)
-                       VALUES (?, ?, ?, ?)""",
-                    (int(row[2]), str(row[1]), str(row[3]), code),
-                )
-                connection.execute(
-                    "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
-                    (int(row[2]),),
-                )
-                connection.execute(
-                    "INSERT INTO library_vector_order VALUES (?, ?)",
-                    (int(row[2]), positions[str(row[1])]),
-                )
+                for row, code in matched:
+                    connection.execute(
+                        """INSERT INTO library_vectors(row_id, chunk_id, content_fingerprint, code)
+                           VALUES (?, ?, ?, ?)""",
+                        (int(row[2]), str(row[1]), str(row[3]), code),
+                    )
+                    connection.execute(
+                        "UPDATE library_passages SET vector_pending=0 WHERE row_id=?",
+                        (int(row[2]),),
+                    )
+                    connection.execute(
+                        "INSERT INTO library_vector_order VALUES (?, ?)",
+                        (int(row[2]), positions[str(row[1])]),
+                    )
         return {
             "matched": len(matched),
             "written": len(matched),

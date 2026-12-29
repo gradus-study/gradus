@@ -35,8 +35,8 @@ describe("opening a conversation", () => {
     setupChatPage();
     for (const id of ["session-x", "session-y"]) saveSession(id);
   });
-  afterEach(() => {
-    cleanupChatPage();
+  afterEach(async () => {
+    await cleanupChatPage();
     clearOpeningChatSession();
   });
 

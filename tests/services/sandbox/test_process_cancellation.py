@@ -61,7 +61,8 @@ async def test_cancel_kills_tool_and_child(tmp_path: Path, leader_exits: bool) -
                     return state != "Z"
                 os.kill(int(pidfile.read_text()), 0)
                 return True
-            except ProcessLookupError:
+            # The child can exit between the exists() check and the read.
+            except (ProcessLookupError, FileNotFoundError):
                 return False
 
         async def wait_for_child_exit() -> None:

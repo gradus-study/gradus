@@ -211,17 +211,6 @@
       "order": 754
     },
     {
-      "reference": "deeptutor.api.routers.subagents:router",
-      "options": {
-        "prefix": "/api/subagents",
-        "tags": [
-          "subagents"
-        ]
-      },
-      "auth": "learning",
-      "order": 757
-    },
-    {
       "reference": "deeptutor.api.routers.personas:router",
       "options": {
         "prefix": "/api",

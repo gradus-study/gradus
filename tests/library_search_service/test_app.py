@@ -264,10 +264,11 @@ async def test_blocking_work_does_not_block_health_and_pool_is_bounded(
 ) -> None:
     runner = app.state.runner
     release = Event()
-    entered = Event()
+    saturated = Event()
     lock = Lock()
     active = 0
     maximum = 0
+    timed_out: list[bool] = []
 
     def blocking_work() -> None:
         nonlocal active, maximum
@@ -275,21 +276,22 @@ async def test_blocking_work_does_not_block_health_and_pool_is_bounded(
             active += 1
             maximum = max(maximum, active)
             if active == 2:
-                entered.set()
-        release.wait(timeout=2)
+                saturated.set()
+        # A worker that times out means health only answered after the pool drained.
+        released = release.wait(timeout=5)
         with lock:
             active -= 1
+            timed_out.append(not released)
 
     tasks = [asyncio.create_task(runner.run_blocking(blocking_work)) for _ in range(4)]
-    assert await asyncio.to_thread(entered.wait, 1)
+    assert await asyncio.to_thread(saturated.wait, 5)
     health = await client.get("/healthz")
-    with lock:
-        assert active == 2
     release.set()
     await asyncio.gather(*tasks)
 
     assert health.status_code == 200
     assert maximum == 2
+    assert timed_out == [False] * 4
 
 
 async def test_runner_returns_blocking_result(client: httpx.AsyncClient) -> None:
@@ -443,6 +445,8 @@ async def test_concurrent_adds_coalesce_one_http_backfill(
                 store.close()
     server.close()
     await server.wait_closed()
+
+
 async def test_read_passages_adjacent_and_document_fields(
     client: httpx.AsyncClient, tmp_path: Path
 ) -> None:

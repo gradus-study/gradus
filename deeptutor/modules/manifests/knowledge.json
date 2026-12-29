@@ -244,7 +244,6 @@
   ],
   "executables": [],
   "http_paths": [
-    "/api/subagents/connections",
     "/api/kb-catalog",
     "/api/settings/workspace/knowledge-bases"
   ]

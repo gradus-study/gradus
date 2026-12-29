@@ -72,7 +72,6 @@ class TurnRuntimeContext:
     # What teaching understood the student to want when it passed this turn on to academic
     # affairs; empty when it answered the turn itself.
     academic_request: str = ""
-    min_loop_rounds: int = 0
     workspace: WorkspaceRuntimeContext | None = None
 
 

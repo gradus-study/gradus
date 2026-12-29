@@ -880,27 +880,6 @@ def test_llm_lm_studio_alias_resolves_to_local_provider() -> None:
     assert resolved.api_key == "sk-no-key-required"
 
 
-def test_llm_codebuddy_resolves_without_endpoint() -> None:
-    catalog = _build_catalog(
-        llm_profile={
-            "id": "llm-p",
-            "name": "CodeBuddy",
-            "binding": "codebuddy",
-            "base_url": "",
-            "api_key": "",
-            "api_version": "",
-            "extra_headers": {},
-            "models": [{"id": "llm-m", "name": "CodeBuddy Default", "model": "codebuddy/default"}],
-        }
-    )
-
-    resolved = resolve_llm_runtime_config(catalog=catalog)
-
-    assert resolved.provider_name == "codebuddy"
-    assert resolved.provider_mode == "oauth"
-    assert resolved.effective_url is None
-
-
 def test_llm_context_window_passes_through_from_catalog() -> None:
     catalog = _build_catalog(
         llm_profile={
@@ -1092,12 +1071,12 @@ def test_search_none_disables_runtime_provider() -> None:
     assert resolved.status == "ok"
 
 
-def test_search_marks_deprecated_provider() -> None:
+def test_search_unknown_provider_is_unsupported() -> None:
     catalog = _build_catalog(
         search_profile={
             "id": "search-p",
             "name": "Search",
-            "provider": "exa",
+            "provider": "unknown-search-engine",
             "base_url": "",
             "api_key": "k",
             "proxy": "",
@@ -1106,8 +1085,8 @@ def test_search_marks_deprecated_provider() -> None:
     )
     resolved = resolve_search_runtime_config(catalog=catalog)
     assert resolved.unsupported_provider is True
-    assert resolved.deprecated_provider is True
-    assert resolved.provider == "exa"
+    assert resolved.status == "unsupported"
+    assert resolved.provider == "unknown-search-engine"
 
 
 def test_search_perplexity_missing_credentials() -> None:
@@ -1125,7 +1104,6 @@ def test_search_perplexity_missing_credentials() -> None:
     resolved = resolve_search_runtime_config(catalog=catalog)
     assert resolved.provider == "perplexity"
     assert resolved.unsupported_provider is False
-    assert resolved.deprecated_provider is False
     assert resolved.missing_credentials is True
 
 
@@ -1144,7 +1122,6 @@ def test_search_serper_missing_credentials() -> None:
     resolved = resolve_search_runtime_config(catalog=catalog)
     assert resolved.provider == "serper"
     assert resolved.unsupported_provider is False
-    assert resolved.deprecated_provider is False
     assert resolved.missing_credentials is True
 
 
@@ -1166,12 +1143,12 @@ def test_search_searxng_without_url_is_not_configured() -> None:
     assert resolved.missing_credentials is True
 
 
-def test_removed_duckduckgo_setting_is_deprecated() -> None:
+def test_removed_search_name_is_unsupported() -> None:
     resolved = resolve_search_runtime_config(
-        catalog=_build_catalog(search_profile=_search_profile("search-p", "duckduckgo"))
+        catalog=_build_catalog(search_profile=_search_profile("search-p", "removed-search"))
     )
-    assert resolved.deprecated_provider
-    assert resolved.requested_provider == "duckduckgo"
+    assert resolved.unsupported_provider
+    assert resolved.requested_provider == "removed-search"
 
 
 def _search_profile(pid: str, provider: str, **overrides) -> dict:

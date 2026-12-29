@@ -192,13 +192,17 @@ it("learns what a stopped turn saved, and does not take it for a missed turn", a
       },
     }),
   );
+  // One read for the stored answer of the stopped turn, which can differ from what was streamed.
+  // It replaces only that answer: the rest of the conversation is not read again.
+  await waitFor(() => expect(fixture.reads).toBe(1));
+  expect(path()).toEqual(["Q1", "A1", "Next", "Half"]);
   await click("Send");
   expect(fixture.sent.at(-1)).toMatchObject({ type: "start_turn", parent_message_id: 4 });
   await click("Pick");
   await finish("t5", 5, 4, "A3");
 
   expect(path()).toEqual(["Q1", "A1", "Next", "Half", "Next", "A3"]);
-  expect(fixture.reads).toBe(0);
+  expect(fixture.reads).toBe(1);
   expect(settings()).toEqual(PICKED);
 });
 

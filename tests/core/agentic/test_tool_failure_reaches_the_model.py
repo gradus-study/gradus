@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A raising tool must tell the model *why*, not just that it failed.
 
 #1356: a learner stops their local Ollama and asks a question against a vector
@@ -79,11 +80,7 @@ async def test_stopped_embedding_server_tells_the_model_where_and_how() -> None:
 
 @pytest.mark.asyncio
 async def test_a_capability_that_passes_no_factory_still_names_the_cause() -> None:
-    """The dispatcher's own default is the floor, not a bare tool name.
-
-    ``pageindex`` used to override this with a message that dropped the cause;
-    it now passes nothing, so this is the message it gets.
-    """
+    """The dispatcher's default still includes the cause when no custom wording is supplied."""
     content = await _rag_failure_text()
     assert "ollama serve" in content
 

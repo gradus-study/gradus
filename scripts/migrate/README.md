@@ -14,9 +14,11 @@ Remove `--dry-run` only after reviewing the matched-row count. The export manife
 
 For each legacy document and passage id, the importer derives a UUIDv5 from a fixed namespace and the library label, id kind, and old id. The service catalog stores the old-to-new mapping per library for migration scripts that update references; this mapping is not part of the HTTP API. Re-running the import produces the same ids. A dry run reports planned renumbering and writes neither the service tables nor the mapping.
 
-An export with zero vector rows still imports the full-text library and its
-identity mappings. It does not create vector parameters, so a keyword-only
-library retains its missing-dense-index state.
+When no legacy vector matches a current passage, the import writes no vector
+parameters, so the library stays keyword-only and reports a missing dense index.
+
+A legacy database without per-document settings turns vectors on only for the
+documents that have legacy vector rows; the others stay keyword-only.
 
 Backfill the matching backend registry only after importing a library:
 
