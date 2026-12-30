@@ -101,6 +101,14 @@ function showProblem(problem: TurnProblem): void {
       return notify(i18n.t(
         "Some unsent messages could not be moved into this conversation. Open a new chat to recover them.",
       ), { tone: "error", durationMs: 10_000 });
+    case "submissionRecoveryPending":
+      return notify(i18n.t(
+        "The earlier send is still being checked. Your copy is kept. Wait a moment, then retry.",
+      ), { tone: "error", durationMs: 10_000 });
+    case "submissionRecoveryReview":
+      return notify(i18n.t(
+        "This message cannot be retried automatically. Copy it, check the conversation for a saved copy, and ask for help before sending it again.",
+      ), { tone: "error", durationMs: 15_000 });
     case "unsentNotSaved":
       return notify(i18n.t(
         "This unsent message could not be saved in your browser. Copy it before leaving this page.",

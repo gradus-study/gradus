@@ -28,11 +28,6 @@ from deeptutor.capabilities.academic.outline_parsing import (
     _display_name,
     _parse_modules_with_refs,
 )
-from deeptutor.capabilities.mastery.choices import (
-    resolve_answer,
-    resolve_choice_submission,
-    resolve_pending_choice,
-)
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 
 # ``learning.models`` and ``learning.policy`` only depend on pydantic — safe to
@@ -42,11 +37,9 @@ from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter
 # are imported lazily inside the call paths instead (same pattern as the other
 # builtin tools).
 from deeptutor.learning.models import (
-    InteractionStatus,
     KnowledgePoint,
     KnowledgeType,
     LearningModule,
-    PendingQuestion,
     TopicSourceKind,
 )
 from deeptutor.learning.objective_conditions import ObjectiveConditions
@@ -58,18 +51,11 @@ from deeptutor.learning.outline_classifier import OutlineClassifier
 from deeptutor.learning.outline_graph import OutlineFields
 from deeptutor.learning.point_objective import PointObjective
 from deeptutor.learning.policy import (
-    display_mastery,
-    find_knowledge_point,
-    gate_kind,
-    gate_threshold,
     is_mastered,
     learning_stage,
     map_summary,
     next_objective,
     path_display_name,
-)
-from deeptutor.learning.question_card import (
-    build_grade_result,
 )
 from deeptutor.learning.session_mode import MODES, SessionMode
 
@@ -91,7 +77,6 @@ MASTERY_TOOL_NAMES: tuple[str, ...] = (
     "mastery_leave",
 )
 
-_QUESTION_TYPES = ("choice", "short", "open")
 logger = logging.getLogger(__name__)
 
 
@@ -112,38 +97,6 @@ def _resolve_session_id(kwargs: dict[str, Any]) -> str:
 
 def _resolve_turn_id(kwargs: dict[str, Any]) -> str:
     return str(kwargs.get("_turn_id") or "").strip()
-
-
-async def _resolve_pending_choice(
-    pending: PendingQuestion, turn_id: str
-) -> tuple[dict[str, str], str]:
-    """Resolve a pending choice question's ``({label: body}, expected_label)``.
-
-    The persisted options are authoritative. For legacy paths that stored only
-    ``["A", "B", ...]`` it recovers the real bodies from the turn's
-    ``ask_user`` event. The expected answer is normalised to a stable label
-    when it resolves, else left as registered.
-    """
-    return await resolve_pending_choice(pending, turn_id)
-
-
-def _unreadable_choice_result(answer: str, options: dict[str, str]) -> ToolResult:
-    """Ask for a definite choice rather than recording a guess as wrong."""
-    shown = "; ".join(f"{label} = {body}" for label, body in options.items())
-    blank = not str(answer or "").strip()
-    return ToolResult(
-        content=(
-            (
-                "The learner has not answered this question yet, so there is nothing to grade. "
-                if blank
-                else f"Could not tell which option {answer!r} picks, so it was NOT graded. "
-            )
-            + f"The options are: {shown}. Ask the learner which one they choose (or "
-            "call mastery_quiz with pending_action='resume' to put the registered card back in front of them), then call "
-            "mastery_grade with the option label. Do not treat this as a wrong answer."
-        ),
-        success=False,
-    )
 
 
 def _json_result(payload: dict[str, Any], *, meta_key: str, success: bool = True) -> ToolResult:
@@ -505,377 +458,9 @@ class MasteryStatusTool(BaseTool):
             if progress
             else {},
         }
-        interaction = service.store.get_active_interaction(path_id)
-        if interaction is not None:
-            pending_interaction: dict[str, Any] = {
-                "question_id": interaction.interaction_id,
-                "status": interaction.status.value,
-            }
-            if interaction.question.questions:
-                graded_ids = {
-                    result["question_id"] for result in interaction.result.get("results", [])
-                }
-                pending_interaction["answers"] = dict(interaction.answers)
-                pending_interaction["remaining_question_ids"] = [
-                    q.question_id
-                    for q in interaction.question.questions
-                    if q.question_id not in graded_ids
-                ]
-                pending_interaction["instruction"] = (
-                    "Keep committed child replies verbatim. Grade only actual replies; "
-                    "unanswered children remain open and earn no score. Continue at the requested "
-                    "pace; explain reported gaps, but never infer confusion from an unanswered "
-                    "item or invent a missing reply."
-                )
-            elif interaction.status == InteractionStatus.ANSWERED:
-                # The answer is learner-authored state, not the hidden answer
-                # key. Returning it lets a restart grade rather than ask twice.
-                pending_interaction["learner_answer"] = interaction.user_answer
-            else:
-                # The card is not the only way in. A learner often answers the
-                # question in the composer — that reply never reaches the
-                # interaction, so without this the tutor re-posed the same
-                # question forever and the path stalled on answer_pending.
-                pending_interaction["instruction"] = (
-                    "A question is already open. If the learner has answered it "
-                    "anywhere in this conversation — on the card or in an ordinary "
-                    "message — call mastery_grade with their answer and this "
-                    "question_id. If they asked you something instead, answer that "
-                    "first and leave the question open; re-posing it over their "
-                    "question is how the same card came back four times while it "
-                    "went unanswered. Call mastery_quiz with pending_action='resume' to put "
-                    "the registered card back in front of them once they are ready — "
-                    "the engine holds the original and re-presents it verbatim, and "
-                    "that call ends the turn. Never write a new question yourself."
-                )
-            payload["pending_interaction"] = pending_interaction
         if kwargs.get("_working_brief"):
             payload = self._working_brief(payload, progress)
         return _json_result(payload, meta_key="mastery_status")
-
-
-_BANK_EMPTY_CODE = "practice_bank_empty"
-
-
-class MasteryGradeTool(BaseTool):
-    """Grade the learner's answer to the pending question (deterministic)."""
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="mastery_grade",
-            description=(
-                "Grade the learner's answer to the question you registered with "
-                "mastery_quiz. Choice labels are checked against the stored key; every other answer receives semantic assessment against the stored "
-                "expected answer; this updates mastery, advances spaced "
-                "repetition, and tells you whether the objective's gate is now "
-                "cleared. Then give the learner feedback."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="answer",
-                    type="string",
-                    description="The learner's answer, verbatim.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="answers",
-                    type="object",
-                    required=False,
-                    description="For a group only: one or more exact child question_id to actual learner answer strings. Partial replies are saved and graded independently; unanswered children stay open. Use committed replies verbatim; never invent missing replies or concatenate answers.",
-                ),
-                ToolParameter(
-                    name="question_id",
-                    type="string",
-                    description=(
-                        "Stable question_id from mastery_status. Pass it whenever "
-                        "you have it: without one the engine can only grade the "
-                        "question it is still holding open, and a question already "
-                        "ruled on is not that."
-                    ),
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        refusal = _wrong_mode_result("mastery_grade", kwargs)
-        if refusal is not None:
-            return refusal
-        path_id = _resolve_path_id(kwargs)
-        if not path_id:
-            return _no_path_result()
-        from deeptutor.learning.review_strategy import scheduler_for_path
-
-        answer = str(
-            kwargs.get("_learner_message")
-            if "_learner_message" in kwargs
-            else kwargs.get("answer") or ""
-        )
-        service = _new_service()
-        # Scheduling follows the path's bound review strategy (#1908).
-        scheduler = scheduler_for_path(service.store, path_id)
-        submitted_question_id = str(kwargs.get("question_id") or "").strip()
-        interaction = (
-            service.store.get_interaction(path_id, submitted_question_id)
-            if submitted_question_id
-            else service.store.get_active_interaction(path_id)
-        )
-        if interaction is not None and interaction.status == InteractionStatus.ANSWERED:
-            # The pause/resume boundary already committed the learner's exact
-            # reply, unless it was unreadable clarifying prose on a choice card
-            # (#1004); the shared rule decides which answer is graded.
-            answer = service.select_answer_to_grade(interaction, answer)
-        progress_before = _load_path(service, path_id)
-        if progress_before is None:
-            return _no_built_path_result("mastery_grade")
-        pending = (
-            interaction.question if interaction is not None else progress_before.pending_question
-        )
-        if pending is not None and pending.questions:
-            return await self._grade_group(kwargs, service, scheduler, pending)
-        choice_options: dict[str, str] = {}
-        expected_answer = pending.expected_answer if pending is not None else ""
-        answer_for_grading = answer
-        if (
-            pending is not None
-            and pending.question_type == "choice"
-            and (interaction is None or interaction.status != InteractionStatus.GRADED)
-        ):
-            choice_options, expected_answer = await _resolve_pending_choice(
-                pending, _resolve_turn_id(kwargs)
-            )
-            answer_for_grading = resolve_choice_submission(answer, choice_options)
-            if choice_options and not resolve_answer(expected_answer, choice_options):
-                # A legacy key that names an option body the card never
-                # persisted cannot be compared with a label. Refuse to turn
-                # that mismatch into a wrong answer.
-                return _unreadable_choice_result(answer, choice_options)
-            if not answer_for_grading:
-                if choice_options:
-                    # Grading is a permanent, deterministic record. An answer
-                    # we cannot map onto exactly one option is not a wrong
-                    # answer — it is an unreadable one, and marking it wrong is
-                    # how a learner who typed their choice instead of tapping
-                    # the card lost mastery for being right. Label-only legacy
-                    # cards take the same route: a body cannot be compared with
-                    # a label when the bodies were never persisted.
-                    return _unreadable_choice_result(answer, choice_options)
-                # No options were persisted at all: the raw reply is the only
-                # thing there is to compare.
-                answer_for_grading = answer
-        from deeptutor.learning.service import MasteryInteractionError
-
-        try:
-            progress, interaction, replayed = await service.grade_interaction_semantic(
-                path_id,
-                answer=answer,
-                question_id=submitted_question_id,
-                answer_for_grading=answer_for_grading,
-                expected_answer=expected_answer if pending is not None else None,
-                resolved_choice_options=choice_options or None,
-                scheduler=scheduler,
-                session_id=_resolve_session_id(kwargs),
-                turn_id=_resolve_turn_id(kwargs),
-            )
-        except MasteryInteractionError as exc:
-            # The common way to land here now is grading something the runtime
-            # already ruled on: an answer sent from a card is graded before the
-            # turn starts, and a graded interaction is no longer the open one.
-            return ToolResult(
-                content=(
-                    f"{exc} — if the learner answered on their card, the engine "
-                    "graded it when this turn began and the verdict is in your "
-                    "briefing above. Give them feedback and carry on; do not "
-                    "grade it again."
-                ),
-                success=False,
-            )
-        pending = interaction.question
-        is_correct = interaction.result.get("is_correct")
-        kp, _, _ = find_knowledge_point(progress, pending.knowledge_point_id)
-        mastered = bool(kp and is_mastered(progress, kp))
-        gate = gate_kind(kp) if kp else ""
-        # What to do after the verdict. Every objective type is gated by θ from
-        # graded questions, so below the gate the next move is the same for all.
-        if mastered:
-            next_move = "going: this objective is mastered, so continue with mastery_status.next."
-        else:
-            next_move = (
-                "going on the same objective — teach the gap this attempt "
-                "exposed. Do not write a new question yourself: new questions "
-                "come only from the question bank via mastery_quiz."
-            )
-        if interaction.result.get("result") == "ungraded":
-            next_move = "going with source clarification or an explanation. This was ungraded, created no negative evidence and did not change mastery. Do not turn uncertainty into a wrong answer."
-        grade_result = build_grade_result(
-            question_id=pending.question_id,
-            is_correct=is_correct,
-            learner_answer=interaction.user_answer or answer,
-            correct_label=expected_answer if interaction.result.get("result") != "ungraded" else "",
-            choice_options=choice_options,
-            explanation=(
-                str(interaction.result.get("feedback") or interaction.result.get("diagnosis") or "")
-                if interaction.result.get("result") == "ungraded"
-                else pending.explanation
-            ),
-            result=str(interaction.result.get("result") or ""),
-            final=interaction.result.get("final", True),
-            needs_clarification=interaction.result.get("needs_clarification", False),
-            feedback=interaction.result.get("feedback", ""),
-            confidence=interaction.result.get("confidence"),
-            independent=interaction.result.get("independent"),
-        )
-        # Mastery reads the score fraction; ``is_correct`` stays alongside it
-        # for every existing card and attempt consumer.
-        if "s" in interaction.result:
-            grade_result["s"] = interaction.result.get("s")
-        if "ai_graded" in interaction.result:
-            grade_result["ai_graded"] = interaction.result.get("ai_graded")
-        if "rationale" in interaction.result:
-            grade_result["rationale"] = interaction.result.get("rationale")
-        payload = {
-            "is_correct": is_correct,
-            # Whether this verdict is a final grade that counted: an
-            # uncertain semantic verdict stays open and changes no mastery.
-            "final": bool(interaction.result.get("final", True)),
-            "replayed": replayed,
-            "path_revision": progress.version,
-            "knowledge_point_id": pending.knowledge_point_id,
-            "question_id": pending.question_id,
-            "mastery": round(display_mastery(progress, kp), 3) if kp else 0.0,
-            "threshold": round(gate_threshold(kp.type, progress.mastery_theta.get(kp.id)), 3)
-            if kp
-            else 0.0,
-            # Which gate that number is being read against.
-            "gate": gate,
-            "mastered": mastered,
-            "next": next_objective(progress).to_dict(),
-            # The answer key, released to the learner's card now that the gate
-            # has ruled — see ``build_grade_result``.
-            "result": grade_result,
-            # A graded card is not an answer to the learner. The verdict and
-            # the explanation are now on it, so the model that stops here
-            # leaves the turn silent behind a card that only says "correct" —
-            # exactly the dead end this instruction exists to prevent.
-            "instruction": (
-                "The card now shows the verdict, the correct option and your "
-                "explanation, so do not restate the answer key. Say what this "
-                "attempt tells you about their grasp of the objective, then keep "
-                + next_move
-                + " Never end the turn without saying anything."
-            ),
-        }
-        return _json_result(payload, meta_key="mastery_grade")
-
-    async def _grade_group(self, kwargs, service, scheduler, pending) -> ToolResult:
-        from deeptutor.learning.service import MasteryInteractionError
-
-        path_id = _resolve_path_id(kwargs)
-        current = service.store.get_interaction(path_id, pending.question_id)
-        submitted = kwargs.get("answers")
-        if isinstance(submitted, dict) and "_learner_message" in kwargs:
-            actual = str(kwargs.get("_learner_message") or "")
-            if any(
-                value != (current.answers.get(key) if current else None)
-                and (not isinstance(value, str) or value not in actual)
-                for key, value in submitted.items()
-            ):
-                return ToolResult(
-                    content="Use the learner's actual committed answers verbatim.", success=False
-                )
-        try:
-            progress, interaction, replayed = await service.grade_interaction_semantic(
-                path_id,
-                answer="",
-                question_id=str(kwargs.get("question_id") or pending.question_id),
-                answers=kwargs.get("answers"),
-                scheduler=scheduler,
-                session_id=_resolve_session_id(kwargs),
-                turn_id=_resolve_turn_id(kwargs),
-            )
-        except MasteryInteractionError as exc:
-            return ToolResult(content=str(exc), success=False)
-        group_result = dict(interaction.result)
-        group_result["results"] = [dict(result) for result in group_result["results"]]
-        leaves = {leaf.question_id: leaf for leaf in interaction.question.questions}
-        for result in group_result["results"]:
-            leaf = leaves[result["question_id"]]
-            kp, _, _ = find_knowledge_point(progress, leaf.knowledge_point_id)
-            result.update(
-                {
-                    "mastery": round(display_mastery(progress, kp), 3) if kp else 0,
-                    "gate": gate_kind(kp) if kp else "",
-                    "mastered": bool(kp and is_mastered(progress, kp)),
-                }
-            )
-        return _json_result(
-            {
-                "question_id": pending.question_id,
-                "question_type": "group",
-                "is_correct": group_result["is_correct"],
-                "complete": group_result.get("complete", True),
-                "remaining_question_ids": group_result.get("remaining_question_ids", []),
-                "replayed": replayed,
-                "path_revision": progress.version,
-                "result": group_result,
-                "next": next_objective(progress).to_dict(),
-                "instruction": "Give explanatory feedback only for answered questions. Preserve independent results; the parent grants no extra mastery. If complete=false, unanswered children remain open. Continue at the requested pace and explain reported gaps; do not infer confusion from an unanswered item, invent replies or regrade committed answers. Adapt teaching to the learner's needs.",
-            },
-            meta_key="mastery_grade",
-        )
-
-
-class MasterySkipQuestionTool(BaseTool):
-    """Abandon the open question without inventing a graded result."""
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="mastery_skip_question",
-            description=(
-                "Abandon the currently open mastery question without grading "
-                "it. This keeps every attempt and mastery level already earned, "
-                "but gives no credit for the abandoned question. Use it only "
-                "when the learner explicitly asks to skip this question or the "
-                "question is unrecoverably stuck; if mastery_status reports an "
-                "answered interaction, retry mastery_grade first."
-            ),
-            parameters=[],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        refusal = _wrong_mode_result("mastery_skip_question", kwargs)
-        if refusal is not None:
-            return refusal
-        path_id = _resolve_path_id(kwargs)
-        if not path_id:
-            return _no_path_result()
-
-        service = _new_service()
-        if _load_path(service, path_id) is None:
-            return _no_built_path_result("mastery_skip_question")
-
-        interaction = service.store.get_active_interaction(path_id)
-        progress, skipped = await asyncio.to_thread(
-            service.skip_active_question,
-            path_id,
-            session_id=_resolve_session_id(kwargs),
-            turn_id=_resolve_turn_id(kwargs),
-        )
-        payload = {
-            "status": "skipped" if skipped else "no_pending_question",
-            "skipped": skipped,
-            "path_revision": progress.version,
-            "question_id": interaction.interaction_id if interaction is not None else "",
-            "next": next_objective(progress).to_dict(),
-            "instruction": (
-                "The question was abandoned without an attempt or mastery credit. "
-                "Continue the objective from mastery_status.next with an explanation "
-                "or follow-up; new questions come only from the question bank."
-                if skipped
-                else "No question was open; follow mastery_status.next."
-            ),
-        }
-        return _json_result(payload, meta_key="mastery_skip_question")
 
 
 def _advance_course_on_build(service: LearningService, path_id: str, *, had_outline: bool) -> None:
@@ -2523,8 +2108,6 @@ def _revise_points(
 
 MASTERY_TOOL_TYPES: tuple[type[BaseTool], ...] = (
     MasteryStatusTool,
-    MasteryGradeTool,
-    MasterySkipQuestionTool,
     MasteryBuildTool,
     MasteryModeTool,
     MasteryProfileTool,
@@ -2540,13 +2123,11 @@ __all__ = [
     "MASTERY_TOOL_NAMES",
     "MASTERY_TOOL_TYPES",
     "MasteryBuildTool",
-    "MasteryGradeTool",
     "MasteryLeaveTool",
     "MasteryPathsTool",
     "MasteryModeTool",
     "MasteryProfileTool",
     "MasteryReviseTool",
-    "MasterySkipQuestionTool",
     "MasterySourcesTool",
     "MasteryStatusTool",
     "MasterySwitchTool",

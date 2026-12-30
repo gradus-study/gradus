@@ -142,21 +142,3 @@ async def test_a_message_that_names_no_mode_keeps_the_mode_of_its_conversation(
     assert (await chat.snapshot(turn))["masterySessionMode"] == used
     preferences = (await chat.saved(turn.session_id))["preferences"]
     assert preferences.get("mastery_session_mode") == used
-
-
-@pytest.mark.parametrize("resend", [True, False])
-async def test_only_resending_a_question_repeats_the_card_answer_it_carried(
-    open_chat, resend
-) -> None:
-    tutor = RecordingTutor()
-    chat = open_chat(tutor=tutor, capability="mastery_path")
-    turn = await chat.ask(
-        "B",
-        capability="mastery_path",
-        mastery_answer={"question_id": "question-1", "text": "B"},
-    )
-
-    await chat.regenerate(turn, **({"replay_snapshot": True} if resend else {}))
-
-    answered = [context.metadata["mastery_card_answered"] for context in tutor.contexts]
-    assert answered == [True, resend]

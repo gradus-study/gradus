@@ -48,10 +48,10 @@ def test_turn_schema_contains_the_complete_v4_lifecycle() -> None:
     }
     assert "wait_for_input" in _enum_values(protocol, "StreamEventType")
     assert "worker_lost" in _enum_values(protocol, "TurnFailureCode")
-    assert protocol["properties"]["protocol_version"]["default"] == "8.0"
-    assert protocol["properties"]["minimum_web_protocol_version"]["default"] == "8.0"
+    assert protocol["properties"]["protocol_version"]["default"] == "9.0"
+    assert protocol["properties"]["minimum_web_protocol_version"]["default"] == "9.0"
     openapi = json.loads(render_contracts()["openapi.json"])
-    assert openapi["x-deeptutor-web-protocol-version"] == "8.0"
+    assert openapi["x-deeptutor-web-protocol-version"] == "9.0"
     for schema in (
         protocol["$defs"]["StartTurnCommand"],
         openapi["components"]["schemas"]["TurnRequest"],

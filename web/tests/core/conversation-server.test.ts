@@ -65,7 +65,7 @@ test("reads, renames and deletes in a conversation without being given a server"
 
 test("says why a message was not put in the place of an unsent one", async () => {
   const replace = () => conversationServer.replaceSubmission("old", {
-    type: "start_turn", protocol_version: "8.0", content: "Why?",
+    type: "start_turn", protocol_version: "9.0", content: "Why?",
   });
   for (const [code, kind] of [
     ["conversation_changed", ConversationChangedError],
@@ -79,6 +79,19 @@ test("says why a message was not put in the place of an unsent one", async () =>
   assert.deepEqual(asked[0].body, {
     original_submission_id: "old", request: { content: "Why?" },
   });
+});
+
+test("uncertain recovery never falls back to an older backend's editing route", async () => {
+  answer = () => ({ status: 404, body: {} });
+  await assert.rejects(conversationServer.replaceSubmission(
+    "B", { protocol_version: "9.0", content: "kept", client_submission_id: "C" },
+    undefined, { intent: "retry", predecessorId: "A" },
+  ), /404/);
+  assert.deepEqual(asked, [{
+    method: "POST", path: "/api/sessions/submission-retry",
+    body: { original_submission_id: "B", predecessor_submission_id: "A",
+      request: { content: "kept", client_submission_id: "C" } },
+  }]);
 });
 
 test("takes a server that cannot be asked for one that cannot replace a message", async () => {

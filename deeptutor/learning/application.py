@@ -48,7 +48,6 @@ from deeptutor.learning.course_repository import CourseRepository
 from deeptutor.learning.course_store import BindingChange, BindingDraft, BindingRemoval, TurnCommit
 from deeptutor.learning.db import LearningDatabase
 from deeptutor.learning.learning_data import (
-    AttemptRecord,
     DtEvent,
     IngestResult,
     TurnKeys,
@@ -141,13 +140,20 @@ class _CourseOperations:
                 return []
             repository = ConditionPairRepository(conn)
             related = repository.list_related(
-                user_id=self.scope.user_id, course_id=course.course_id,
-                path_id=path_id, kp_id=kp_id, limit=None,
+                user_id=self.scope.user_id,
+                course_id=course.course_id,
+                path_id=path_id,
+                kp_id=kp_id,
+                limit=None,
             )
             return [
-                (row, [dict(evidence) for evidence in repository._evidence(
-                    self.scope.user_id, row.reference
-                )])
+                (
+                    row,
+                    [
+                        dict(evidence)
+                        for evidence in repository._evidence(self.scope.user_id, row.reference)
+                    ],
+                )
                 for row in related
             ]
 
@@ -1129,8 +1135,14 @@ class _CourseOperations:
 
 class _TeachingOperations:
     def register_turn_record_refs(
-        self, *, user_id: str, session_id: str, turn_id: str, entries: Iterable[TurnRecordRef],
-        expires_at: float, now: float,
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        turn_id: str,
+        entries: Iterable[TurnRecordRef],
+        expires_at: float,
+        now: float,
     ) -> None:
         """Replace the issued whitelist and purge expired pointers atomically."""
         from deeptutor.learning.turn_record_repository import TurnRecordRepository
@@ -1140,8 +1152,12 @@ class _TeachingOperations:
             repository = TurnRecordRepository(conn)
             repository.purge_expired(now=now)
             repository.replace(
-                user_id=user_id, session_id=session_id, turn_id=turn_id,
-                entries=entries, expires_at=expires_at, now=now,
+                user_id=user_id,
+                session_id=session_id,
+                turn_id=turn_id,
+                entries=entries,
+                expires_at=expires_at,
+                now=now,
             )
 
     DT_SCHEMA = LearningDataVocabulary.ENVELOPE_SCHEMA
@@ -1948,8 +1964,13 @@ class _TeachingOperations:
             return
         with self._write() as conn:
             ConditionSimilarityRepository(conn).finish(
-                self.scope.user_id, target, reference, decision,
-                generation=generation, now=time.time(), finished_at_ns=finished_at_ns
+                self.scope.user_id,
+                target,
+                reference,
+                decision,
+                generation=generation,
+                now=time.time(),
+                finished_at_ns=finished_at_ns,
             )
 
     async def rewrite_point_conditions(
@@ -2099,141 +2120,6 @@ class _TeachingOperations:
                 self._insert_dt_event(conn, keys, event, user_id=user_id, workspace_id=workspace_id)
                 for event in events
             )
-
-    def record_attempts(
-        self,
-        *,
-        session_id: str,
-        turn_id: str,
-        path_id: str,
-        attempts: list[AttemptRecord],
-        user_id: str,
-        workspace_id: str,
-        fallback: Mapping[str, Any] | None = None,
-        supersession: Mapping[str, Any] | None = None,
-    ) -> int:
-        """``tm_attempt_meta`` rows and ``attempt_graded`` events for graded card answers (best-effort caller).
-
-        ``attempts`` are the graded leaves of one interaction. ``attempt_index`` counts the attempts on the
-        same path and knowledge point *before* this interaction (the grade already appended this
-        interaction's own attempts to ``quiz_attempts``) plus the leaf's ordinal among this interaction's leaves
-        on that knowledge point.
-        """
-        if not attempts:
-            return 0
-        with self._write() as conn:
-            keys = self._keys_with_fallback(conn, session_id, turn_id, fallback)
-            self._apply_supersession_refs(conn, keys, supersession)
-            attempt_counts = self._attempt_counts(conn, path_id)
-            answer_shown = self.answer_shown_exercise_ids(conn, user_id=user_id)
-            in_interaction: dict[str, int] = {}
-            for attempt in attempts:
-                in_interaction[attempt.kp_id] = in_interaction.get(attempt.kp_id, 0) + 1
-            ordinals: dict[str, int] = {}
-            written = 0
-            for attempt in attempts:
-                attempt_ref = f"{path_id}:{attempt.interaction_id}:{attempt.question_id}:{turn_id}"
-                ordinals[attempt.kp_id] = ordinals.get(attempt.kp_id, 0) + 1
-                prior = max(0, attempt_counts.get(attempt.kp_id, 0) - in_interaction[attempt.kp_id])
-                attempt_index = prior + ordinals[attempt.kp_id]
-                hinted = self._hinted(conn, keys.session_id, attempt.kp_id)
-                independent = (
-                    attempt_index == 1
-                    and not hinted
-                    and attempt.independent_hint is not False
-                    and not (attempt.exercise_id and attempt.exercise_id in answer_shown)
-                )
-                cursor = TeachingRepository(conn).teaching_record_attempts_insert_attempt_meta(
-                    (
-                        attempt_ref,
-                        path_id,
-                        attempt.kp_id,
-                        keys.session_id,
-                        turn_id,
-                        keys.binding_id,
-                        keys.course_id,
-                        attempt.question_id,
-                        attempt.interaction_id,
-                        1 if independent else 0,
-                        attempt_index,
-                        json.dumps(attempt.question_snapshot, ensure_ascii=False)
-                        if attempt.question_snapshot
-                        else None,
-                        attempt.exercise_id or None,
-                        time.time(),
-                    )
-                )
-                written += int(cursor.rowcount or 0)
-                self._insert_dt_event(
-                    conn,
-                    keys,
-                    DtEvent(
-                        event_type="attempt_graded",
-                        key=attempt_ref,
-                        kp_id=attempt.kp_id,
-                        payload={
-                            "question_id": attempt.question_id,
-                            "interaction_id": attempt.interaction_id,
-                            "attempt_ref": attempt_ref,
-                            "result": attempt.result,
-                        },
-                        supersede_keep=True,
-                    ),
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                )
-                # The card's request is answered now, so it counts on regeneration too.
-                # Only the latest live matching request is kept.
-                ids = [value for value in (attempt.question_id, attempt.interaction_id) if value]
-                placeholders = ", ".join("?" for _ in ids)
-                TeachingRepository(conn).teaching_record_attempts_update_events(
-                    placeholders, (keys.session_id, *ids, *ids)
-                )
-            return written
-
-    def record_exercise_skips(
-        self,
-        *,
-        path_id: str,
-        session_id: str,
-        turn_id: str,
-        skipped: list[AttemptRecord],
-    ) -> int:
-        """``tm_attempt_meta`` rows for bank cards the learner skipped (best-effort caller).
-
-        A skipped card counts as seen: ``seen_exercise_ids`` reads these rows, so the item is not served again as
-        a new card. The row carries ``exercise_id`` but no grade, independence or attempt index, and no
-        ``attempt_graded`` event is written (a skip is not an attempt). It needs no course record, so a native
-        mastery session is covered as well. Consumers counting attempts in ``tm_attempt_meta`` must filter
-        ``attempt_index IS NOT NULL``: skip rows are not attempts. ``skipped`` entries without an ``exercise_id`` are ignored.
-        """
-        rows = [record for record in skipped if record.exercise_id]
-        if not rows:
-            return 0
-        with self._write() as conn:
-            keys = self.turn_keys(conn, session_id, turn_id)
-            written = 0
-            for record in rows:
-                attempt_ref = f"{path_id}:{record.interaction_id}:{record.question_id}:skipped"
-                cursor = TeachingRepository(
-                    conn
-                ).teaching_record_exercise_skips_insert_attempt_meta(
-                    (
-                        attempt_ref,
-                        path_id,
-                        record.kp_id,
-                        keys.session_id,
-                        turn_id,
-                        keys.binding_id,
-                        keys.course_id,
-                        record.question_id,
-                        record.interaction_id,
-                        record.exercise_id,
-                        time.time(),
-                    )
-                )
-                written += int(cursor.rowcount or 0)
-        return written
 
     def _apply_supersession_refs(
         self, conn: sqlite3.Connection, keys: TurnKeys, supersession: Mapping[str, Any] | None

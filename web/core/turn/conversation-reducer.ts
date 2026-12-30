@@ -167,6 +167,7 @@ export type Action =
     }
   | { type: "DELETE_TURN"; key: string; messageId: number }
   | { type: "DISCARD_FAILED_SUBMISSION"; key: string; messageId: number; submissionId: string }
+  | { type: "REVIEW_FAILED_SUBMISSION"; key: string; submissionId: string }
   | {
       type: "NEW_SESSION";
       key: string;
@@ -501,6 +502,22 @@ function reduce(
               message.failedSubmissionId === action.submissionId
                 ? { ...message, failedSubmissionNotSaved: !action.saved }
                 : message),
+          },
+        },
+      };
+    }
+    case "REVIEW_FAILED_SUBMISSION": {
+      const session = state.sessions[action.key];
+      if (!session) return state;
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [action.key]: {
+            ...session,
+            messages: session.messages.map((message) =>
+              message.failedSubmissionId === action.submissionId
+                ? { ...message, failedSubmissionNeedsReview: true } : message),
           },
         },
       };

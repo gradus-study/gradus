@@ -216,7 +216,7 @@ async def test_authenticated_transport_resolves_saved_or_admission_language(
                     if self.sent:
                         raise WebSocketDisconnect()
                     self.sent = True
-                    return json.dumps({**payload, "type": "start_turn", "protocol_version": "8.0"})
+                    return json.dumps({**payload, "type": "start_turn", "protocol_version": "9.0"})
 
             locale_token = interface_settings.set_request_accept_language(None)
             try:

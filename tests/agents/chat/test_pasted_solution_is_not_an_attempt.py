@@ -23,7 +23,6 @@ from deeptutor.learning.models import (
     PendingOption,
     PendingQuestion,
 )
-from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.runtime.stream_bus import StreamBus
 from tests.agents.chat.test_agent_loop import (
@@ -77,15 +76,6 @@ async def test_pasted_solution_through_mastery_capability_records_no_attempt(
     store = LearningStore()
     store.save(_path_with_open_card())
     before = store.load("path").model_dump()
-    graded: list[tuple[object, ...]] = []
-
-    def forbidden_grade(*args, **kwargs):
-        graded.append((args, kwargs))
-        raise AssertionError("an ordinary mastery turn must not grade a card")
-
-    monkeypatch.setattr(LearningService, "grade_interaction", forbidden_grade)
-    monkeypatch.setattr(LearningService, "record_quiz_attempt", forbidden_grade)
-
     client = _ScriptedChatClient(
         [
             [
@@ -128,7 +118,6 @@ async def test_pasted_solution_through_mastery_capability_records_no_attempt(
     assert after["mastery_theta"] == {"kp": pytest.approx(1050.0)}
     assert after["mastery_levels"] == {"kp": pytest.approx(0.4)}
     assert after["pending_question"]["question_id"] == "open-card"
-    assert graded == []
     assert client.call_count == 1
     tool_names = {schema["function"]["name"] for schema in client.calls[0].get("tools") or []}
     assert "mastery_grade" not in tool_names

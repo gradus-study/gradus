@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+// MIT-licensed project file (not derived from DeepTutor sources).
 import { render, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -44,9 +46,7 @@ describe("learner-facing cards render the tutor's markup", () => {
           correctBody: "",
           explanation: "代入可得 $V^\\pi(s)$。",
         }}
-        answered
         submittedAnswer="A"
-        onSubmit={() => undefined}
       />,
     );
 
@@ -61,6 +61,7 @@ describe("learner-facing cards render the tutor's markup", () => {
   it("renders math and emphasis on an ask_user card", async () => {
     const { container } = render(
       <AskUserOptions
+        onSubmit={() => undefined}
         data={{
           resolved: false,
           answers: [],
@@ -82,7 +83,6 @@ describe("learner-facing cards render the tutor's markup", () => {
             ],
           },
         }}
-        onSubmit={() => undefined}
       />,
     );
 

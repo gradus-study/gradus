@@ -29,6 +29,9 @@ export interface SendMessageOptions {
   replacesSubmissionId?: string;
   replacementRootSubmissionId?: string;
   replacedMessageId?: number;
+  /** Resolve an uncertain send without editing an already admitted turn. */
+  replacementIntent?: "edit" | "retry";
+  replacementPredecessorId?: string;
   /** Edit-branching: when set, the new user message is inserted as a
    *  sibling under this parent rather than appended to the session tail.
    *  ``null`` means "explicitly attach to the session root". */
@@ -42,16 +45,6 @@ export interface SendMessageOptions {
   /** Only for an edit whose page rows had to be looked up first; see
    *  ``newestSeenBelow``. Otherwise worked out when the edit is sent. */
   newestSeenMessageId?: number;
-  /** Which mastery question this message is answering. Set when the message
-   *  came from a question card, so the backend can commit the answer to the
-   *  engine before the tutor's first token instead of pairing a bare "C"
-   *  with a question from scrollback. */
-  masteryAnswer?: { question_id: string; text: string } | null;
-  /** Which mastery question this message drops. Set when the learner used the
-   *  card's skip control, so the engine is clear of it before the tutor's
-   *  first ``mastery_status`` — otherwise the next ``mastery_quiz`` simply
-   *  re-presents the question they just declined. */
-  masterySkip?: { question_id: string } | null;
   /** Run this one turn in another mode without switching the conversation's
    *  own mode. Recorded in the turn's snapshot, so a regenerate runs in it
    *  again. */
@@ -208,6 +201,11 @@ export interface MessageRequestSnapshot {
   replacesSubmissionId?: string;
   replacementRootSubmissionId?: string;
   replacementRequest?: Record<string, unknown>;
+  replacementIntent?: "edit" | "retry";
+  replacementPredecessorId?: string;
+  /** One-time browser cache upgrade. Removed once handed to the current retry flow. */
+  upgradedSubmission?: { request: Record<string, unknown>; predecessorId?: string };
+  gradingRetirementMigrated?: boolean;
   /** The question this is a new wording of, whose id on this page can be a temporary one. */
   editedSubmissionId?: string;
   resourceSelection?: ResourceSelection;
@@ -226,8 +224,6 @@ export interface MessageRequestSnapshot {
   bookReferences?: BookReferencePayload[];
   masteryPathId?: string;
   masterySessionMode?: string;
-  masteryAnswer?: { question_id: string; text: string };
-  masterySkip?: { question_id: string };
   persona?: string;
   createTarget?: string | null;
   llmSelection?: LLMSelection | null;
@@ -250,6 +246,12 @@ export interface MessageItem {
   events?: StreamEvent[];
   attachments?: MessageAttachment[];
   requestSnapshot?: MessageRequestSnapshot;
+  /** Display-only answer from an old saved request, never part of a retry. */
+  historicalMasteryAnswer?: {
+    questionId: string;
+    text: string;
+    answers?: Record<string, string>;
+  };
   trace?: MessageTraceMetadata;
   /** Edit-branching: id of the message this row continues. */
   parentMessageId?: number | null;

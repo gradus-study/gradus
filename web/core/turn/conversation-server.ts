@@ -16,6 +16,7 @@ import { normalizeMasteryMode, type MasteryMode } from "./mastery-mode";
 import type { MessageSenderServer } from "./message-sender";
 import {
   ConversationChangedError,
+  SubmissionRecoveryError,
   type MessageTracePage,
   type SessionDetail,
   type SubmissionReplacementReceipt,
@@ -49,11 +50,19 @@ export async function getSession(
 
 export async function replaceSubmission(
   originalSubmissionId: string, request: Record<string, unknown>, signal?: AbortSignal,
+  recovery?: { intent: "retry"; predecessorId?: string },
 ): Promise<SubmissionReplacementReceipt> {
   const { type: _type, protocol_version: _version, ...payload } = request;
-  const response = await apiFetch(apiUrl("/api/sessions/submission-replacement"), {
+  const response = await apiFetch(apiUrl(
+    recovery ? "/api/sessions/submission-retry" : "/api/sessions/submission-replacement",
+  ), {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ original_submission_id: originalSubmissionId, request: payload }),
+    body: JSON.stringify({
+      original_submission_id: originalSubmissionId, request: payload,
+      ...(recovery ? {
+        predecessor_submission_id: recovery.predecessorId,
+      } : {}),
+    }),
     signal,
   });
   if (response.status === 409) {
@@ -61,6 +70,12 @@ export async function replaceSubmission(
       { detail?: { code?: string; message?: string; attachments?: unknown } } | null;
     if (body?.detail?.code === "conversation_changed") {
       throw new ConversationChangedError(body.detail.message);
+    }
+    if (recovery && body?.detail?.code === "submission_recovery_pending") {
+      throw new SubmissionRecoveryError("pending");
+    }
+    if (recovery && body?.detail?.code === "submission_recovery_review_required") {
+      throw new SubmissionRecoveryError("review");
     }
     if (isAttachmentRefusal(body?.detail?.code)) {
       throw new AttachmentsRefusedError(body?.detail?.attachments);

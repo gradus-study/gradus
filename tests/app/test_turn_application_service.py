@@ -309,6 +309,126 @@ async def test_reserved_edit_replays_exact_request_after_lost_receipt(submission
 
 
 @pytest.mark.asyncio
+async def test_retry_adopts_saved_original_without_cancellation_or_duplicate(submission_service):
+    service, store, _, _, calls = submission_service
+    session, turn = await service.start_turn({"content": "A", "client_submission_id": "A"})
+    [event async for event in service.subscribe_turn(turn["id"])]
+    before = await store.get_messages(session["id"])
+    payload = {"content": "A", "client_submission_id": "C", "session_id": session["id"]}
+    receipt = await service.replace_submission("A", payload, start=True, intent="retry")
+    assert receipt["status"] == "adopted"
+    assert receipt["submission_id"] == "A"
+    assert receipt["turn"]["id"] == turn["id"]
+    assert await store.get_messages(session["id"]) == before
+    assert calls["count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+async def test_retry_without_saved_user_starts_successor_once(submission_service, state):
+    service, store, _, _, calls = submission_service
+    sid = await store.reserve_submission("B", "v8-digest")
+    old = await store.begin_turn(sid, submission_id="B")
+    await store.transition_turn(old["id"], state, expected_status="running")
+    payload = {"content": "kept", "client_submission_id": "C", "session_id": sid}
+    receipt = await service.replace_submission("B", payload, start=True, intent="retry")
+    assert receipt["status"] == "started"
+    [event async for event in service.subscribe_turn(receipt["turn"]["id"])]
+    replay = await service.replace_submission("B", payload, start=True, intent="retry")
+    assert replay["status"] == "adopted"
+    assert replay["turn"]["id"] == receipt["turn"]["id"]
+    assert [row["content"] for row in await store.get_messages(sid) if row["role"] == "user"] == ["kept"]
+    assert calls["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_never_sent_edit_appends_after_completed_A_and_descendants(submission_service):
+    service, store, _, _, calls = submission_service
+    session, turn = await service.start_turn({"content": "A", "client_submission_id": "A"})
+    [event async for event in service.subscribe_turn(turn["id"])]
+    _, later = await service.start_turn({
+        "content": "Later", "client_submission_id": "later", "session_id": session["id"],
+    })
+    [event async for event in service.subscribe_turn(later["id"])]
+    before = await store.get_messages(session["id"])
+    receipt = await service.replace_submission("B", {
+        "content": "B", "client_submission_id": "C", "session_id": session["id"],
+        "edited_message_id": before[0]["id"], "parent_message_id": None,
+    }, start=True, intent="retry", predecessor_id="A")
+    [event async for event in service.subscribe_turn(receipt["turn"]["id"])]
+    after = await store.get_messages(session["id"])
+    assert after[:len(before)] == before
+    assert [row["content"] for row in after if row["role"] == "user"] == ["A", "Later", "B"]
+    assert calls["count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_route_is_distinct_and_unsupported_store_preserves_request(submission_service, monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from deeptutor.api.routers import sessions
+
+    service, _, _, _, calls = submission_service
+    monkeypatch.setattr(sessions, "_turn_application_service", lambda: service)
+    monkeypatch.setattr(service, "_resolve", lambda: (SimpleNamespace(), None))
+    app = FastAPI()
+    app.include_router(sessions.router, prefix="/api/sessions")
+    payload = {"original_submission_id": "B", "predecessor_submission_id": "A",
+               "request": {"content": "kept", "client_submission_id": "C"}}
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        refused = await client.post("/api/sessions/submission-retry", json=payload)
+        assert refused.status_code == 501
+        assert "does not support" in refused.json()["detail"]
+        # No accidental fallback to the old edit endpoint, whose envelope is strict.
+        invalid = await client.post("/api/sessions/submission-replacement", json=payload)
+        assert invalid.status_code == 422
+        for key in ("mastery_answer", "mastery_skip"):
+            strict = await client.post("/api/sessions/submission-retry", json={
+                **payload, "request": {**payload["request"], key: None},
+            })
+            assert strict.status_code == 422
+    assert calls["count"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state, code", [
+    ("unknown", "submission_recovery_review_required"),
+    ("running", "submission_recovery_pending"),
+])
+async def test_retry_route_distinguishes_manual_review_from_temporary_wait(
+    submission_service, monkeypatch, state, code,
+):
+    import sqlite3
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from deeptutor.api.routers import sessions
+
+    service, store, _, _, calls = submission_service
+    sid = await store.reserve_submission("B", "old")
+    if state == "unknown":
+        with sqlite3.connect(store.db_path) as conn:
+            conn.execute("UPDATE turn_submissions SET admission_state='unknown'")
+    else:
+        await store.begin_turn(sid, submission_id="B")
+    monkeypatch.setattr(sessions, "_turn_application_service", lambda: service)
+    app = FastAPI()
+    app.include_router(sessions.router, prefix="/api/sessions")
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        response = await client.post("/api/sessions/submission-retry", json={
+            "original_submission_id": "B",
+            "request": {"content": "kept", "session_id": sid, "client_submission_id": "C"},
+        })
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": code}}
+    assert await store.get_messages(sid) == []
+    assert await store.submission_turn("C") is None
+    assert calls["count"] == 0
+
+
+@pytest.mark.asyncio
 async def test_lost_first_session_ack_replays_the_same_submission_after_worker_restart(
     submission_service,
 ):

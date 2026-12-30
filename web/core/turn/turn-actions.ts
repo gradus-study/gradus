@@ -224,6 +224,10 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     if (selectedKey !== key || !session || !isFailed(session)) return;
     const question = lastQuestionToRepeat(session);
     if (!question) return;
+    if (question.failedSubmission && question.id !== undefined) {
+      void sender.retryUnsent(question.id);
+      return;
+    }
     const tail = session.messages.at(-1);
     const answer = tail?.role === "assistant" ? { ...tail } : undefined;
     const { parentMessageId, requestSnapshot } = question;
@@ -247,6 +251,13 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     const open = openConversation();
     if (!open || !isFailed(open.session) || !lastQuestionToRepeat(open.session)) return;
     const { key, session: { sessionId } } = open;
+    const unsent = lastQuestionToRepeat(open.session);
+    if (unsent?.failedSubmission && unsent.id !== undefined &&
+        (unsent.requestSnapshot.upgradedSubmission ||
+          unsent.requestSnapshot.replacementIntent === "retry")) {
+      void sender.retryUnsent(unsent.id);
+      return;
+    }
     // The server has nothing of a new conversation.
     if (!sessionId) return sendFailedAgain(key);
     if (lookingUp.has(key)) return;

@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from deeptutor.learning import fill_blank_jev
 from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
 from deeptutor.services.rag.pipelines.library_search import web_fallback
 from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
@@ -127,21 +126,9 @@ def _run_web_bodies() -> dict[str, bytes]:
     return bodies
 
 
-def _run_fill_blank_body() -> dict[str, bytes]:
-    body = {
-        "model": JEV_MODEL,
-        "state": "data_note\nquestion",
-        "questions": fill_blank_jev.route_questions_spec(1),
-    }
-    client = fill_blank_jev.default_client()
-    assert client is not None
-    asyncio.run(client(body))
-    return {"fill_blank": _last_body()}
-
-
 def test_jev_request_bodies_match_the_captured_goldens() -> None:
     bodies: dict[str, bytes] = {}
-    for factory in (_run_judge_bodies, _run_web_bodies, _run_fill_blank_body):
+    for factory in (_run_judge_bodies, _run_web_bodies):
         bodies.update(factory())
 
     if os.environ.get("UPDATE_JEV_GOLDEN") == "1":

@@ -36,7 +36,7 @@ async def _ask(
         session_id,
         content,
         type="start_turn",
-        protocol_version="8.0",
+        protocol_version="9.0",
         mastery_session_mode=mode,
         capability="mastery_path" if mode == "outline" else "tm_mastery",
         **fields,

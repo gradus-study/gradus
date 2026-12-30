@@ -29,6 +29,7 @@ import { storeFailedSubmission } from "@/core/turn/failed-submissions";
 import { subscribeNotifications } from "@/lib/notifications";
 import type { SessionSummary } from "@/lib/session-api";
 import { replaceComposerText } from "@/tests/helpers/composer-editor";
+import { jsonResponse } from "@/tests/helpers/boundary";
 
 
 vi.mock("next/navigation", async (importOriginal) =>
@@ -277,6 +278,19 @@ describe("ChatWorkspace turns", () => {
   it("shows the submission-failure banner and resends from it", async () => {
     saveSession("s1", [saved(1, "user", "Explain photosynthesis"), saved(2, "assistant", "Light.", 1)]);
     leftUnsent("Hello offline");
+    const ordinaryFetch = globalThis.fetch;
+    const retries: Json[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/sessions/submission-retry")) {
+        const body = JSON.parse(String(init?.body)) as { request: Json };
+        retries.push(body.request);
+        return jsonResponse({
+          status: "started", session_id: "s1", submission_id: body.request.client_submission_id,
+          turn: { id: "recovered", status: "running" },
+        });
+      }
+      return ordinaryFetch(input, init);
+    });
     await openChat("s1");
 
     const banner = await screen.findByRole("alert");
@@ -287,8 +301,9 @@ describe("ChatWorkspace turns", () => {
     await act(async () => {
       fireEvent.click(within(banner).getByRole("button", { name: "Resend" }));
     });
-    await waitFor(() => expect(commands("start_turn")).toHaveLength(1));
-    expect(commands("start_turn")[0]).toMatchObject({ content: "Hello offline", parent_message_id: 2 });
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(retries[0]).toMatchObject({ content: "Hello offline", parent_message_id: 2 });
+    expect(commands("start_turn")).toEqual([]);
   });
 
   it("explains an unsent message whose files could not be kept and offers no resend", async () => {
@@ -305,7 +320,7 @@ describe("ChatWorkspace turns", () => {
     await openChat("s1");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Message text was saved, but its attachments or settings could not be restored. Copy it and send again.",
+      "This message cannot be retried automatically. Copy it, check the conversation for a saved copy, and ask for help before sending it again.",
     );
     expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
   });

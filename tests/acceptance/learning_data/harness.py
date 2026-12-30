@@ -28,10 +28,8 @@ Interface assumptions (B1-B14). The implementation must satisfy these. A failing
   B7  Projection. The mastery projection is read from mastery_paths.state_json (the keys listed in
       PROJECTION_FIELDS) and from the rows of mastery_learning_evidence for the path. updated_at and version are
       dropped at every level.
-  B8  Answered card. A card answer is recorded through LearningService.record_quiz_attempt(progress, QuizAttempt)
-      followed by LearningStore.save(progress). This is the store seam; the DT-produced attempt_graded event is
-      expected from the grading point of the same call chain. record_answered_card() below does both
-      calls.
+  B8  Historical answers and evidence are seeded through LearningStore.save(progress).
+      These fixtures represent already stored data, not a live grading entry point.
   B9  Edit branch. A turn payload that carries edited_message_id replaces that message: the new one takes its parent
       and creates a new branch. parent_message_id alone is an ordinary send and abandons nothing. The turns on the abandoned branch keep their turn records.
   B10 Views of the wire. build_turn_request(context, attachments) returns metadata.deeptutor with keys course, course_id,
@@ -378,25 +376,44 @@ async def bound_turn(env: CourseEnv, text: str = "线性代数的特征值", cou
     }
 
 
-def record_answered_card(env: CourseEnv, path_id: str, question_id: str, kp_id: str, *, is_correct: bool) -> str:
-    """Record one closed-book card answer through the grading call chain. Returns the attempt's question id."""
-    from deeptutor.learning.models import QuizAttempt
-    from deeptutor.learning.service import LearningService
+def seed_historical_answer(
+    env: CourseEnv,
+    path_id: str,
+    *,
+    session_id: str,
+    turn_id: str,
+    is_correct: bool = True,
+) -> None:
+    """Persist synthetic pre-retirement history without invoking grading."""
+    from deeptutor.learning.models import LearningEvidence, QuizAttempt
     from deeptutor.learning.storage import LearningStore
 
-    store = LearningStore()  # A2 of the course identity harness: default root is the patched temp workspace
+    store = LearningStore()
     progress = store.load(path_id)
     assert progress is not None, f"path {path_id} has no progress state"
-    attempt = QuizAttempt(
-        question_id=question_id,
-        knowledge_point_id=kp_id,
-        is_correct=is_correct,
-        user_answer="B",
-        mastery_estimate=0.5,
+    progress.quiz_attempts.append(
+        QuizAttempt(
+            question_id="historical-q",
+            knowledge_point_id="kp-eigen",
+            is_correct=is_correct,
+            user_answer="B",
+            timestamp=1.0,
+        )
     )
-    LearningService(store).record_quiz_attempt(progress, attempt)
+    progress.mastery_levels["kp-eigen"] = 0.5
+    progress.learning_evidence.append(
+        LearningEvidence(
+            evidence_id="historical-evidence",
+            question_id="historical-q",
+            knowledge_point_id="kp-eigen",
+            result="correct" if is_correct else "incorrect",
+            learner_answer="B",
+            session_id=session_id,
+            turn_id=turn_id,
+            timestamp=1.0,
+        )
+    )
     store.save(progress)
-    return question_id
 
 
 def l1_code(env: CourseEnv) -> str:
