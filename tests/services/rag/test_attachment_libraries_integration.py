@@ -90,8 +90,12 @@ async def test_service_mover_remover_and_run_maybe_async(monkeypatch) -> None:
         return "ok"
 
     # Calling _run_maybe_async on an awaitable inside a running loop must raise.
-    with pytest.raises(RuntimeError, match="Cannot block"):
-        _run_maybe_async(_coro())
+    pending = _coro()
+    try:
+        with pytest.raises(RuntimeError, match="Cannot block"):
+            _run_maybe_async(pending)
+    finally:
+        pending.close()
     assert _run_maybe_async("plain") == "plain"
 
 
