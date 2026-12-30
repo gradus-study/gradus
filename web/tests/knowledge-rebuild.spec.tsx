@@ -68,6 +68,9 @@ function serve(kb: Library) {
     if (req.method === 'POST' && /\/(reindex|retry)$/.test(req.pathname)) {
       return jsonResponse({ task_id: 'task-1' })
     }
+    if (req.method === 'DELETE' && req.pathname === '/api/knowledge-bases/papers') {
+      return jsonResponse({ ok: true })
+    }
     return undefined
   })
 }
@@ -102,6 +105,20 @@ afterEach(() => {
 })
 
 describe('rebuilding a knowledge base', () => {
+  it('does not delete a library when the confirmation is declined', async () => {
+    const calls = serve(library()).calls
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<KnowledgePage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await user.click(await screen.findByRole('button', { name: /delete knowledge base/i }))
+
+    expect(confirm).toHaveBeenCalledWith('Delete knowledge base "papers"?')
+    expect(calls.some(call => call.method === 'DELETE')).toBe(false)
+    confirm.mockRestore()
+  })
+
   it('lists its index versions and re-indexes with a POST that carries no body', async () => {
     const calls = serve(
       library({

@@ -48,6 +48,46 @@ def test_default_workspace_keeps_runtime_compatible_layout(workspace_service) ->
     assert (binding.root / "outputs").is_dir()
 
 
+def test_maintenance_excludes_a_second_workspace_operation(workspace_service) -> None:
+    service, _paths = workspace_service
+
+    with service.maintenance():
+        with pytest.raises(WorkspaceError, match="Another workspace maintenance"):
+            with service.maintenance():
+                pytest.fail("a competing maintenance operation must not enter")
+
+    with service.maintenance():
+        pass
+
+
+def test_default_workspace_creation_errors_are_reported_as_workspace_errors(
+    workspace_service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _paths = workspace_service
+
+    def fail(_path):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("deeptutor.services.workspace.service.ensure_private_directory", fail)
+    with pytest.raises(WorkspaceError, match="runtime directory could not be created"):
+        service.current_binding(ensure_output=True)
+
+
+def test_non_default_workspace_must_still_exist(workspace_service, tmp_path: Path) -> None:
+    from deeptutor.services.workspace.models import WorkspaceBinding
+
+    service, _paths = workspace_service
+    binding = WorkspaceBinding(
+        workspace_id="external",
+        root=tmp_path / "missing",
+        display_name="missing",
+        is_default=False,
+    )
+
+    with pytest.raises(WorkspaceError, match="runtime directory does not exist"):
+        service._ensure_ready(binding)
+
+
 def test_writes_are_confined_to_outputs(workspace_service) -> None:
     service, _paths = workspace_service
     binding = service.current_binding(ensure_output=True)
