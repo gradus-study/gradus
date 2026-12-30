@@ -10,25 +10,38 @@ from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
 
 @pytest.mark.asyncio
-async def test_delete_removes_conversation_descendants_and_messages(tmp_path, monkeypatch):
+async def test_delete_removes_conversation_descendants_and_messages(
+    tmp_path, monkeypatch, library_search
+):
     from deeptutor.learning.models import LearningProgress
     from deeptutor.learning.session_cleanup import AcademicSessionCleanup
     from deeptutor.learning.storage import LearningStore
+    from deeptutor.services.rag import owned_document
+    from deeptutor.services.rag.attachment_store import get_attachment_store
     from deeptutor.services.session.deletion_lifecycle import compose_session_deletions
 
     store = SQLiteSessionStore(tmp_path / "sessions.db")
+    attachment_store = get_attachment_store()
+    originals = {}
     for sid, parent in (("root", ""), ("child", "root"), ("grandchild", "child"), ("other", "")):
         await store.create_session(session_id=sid, title=sid)
         await store.add_message(sid, "user", "private conversation")
         await store.update_session_preferences(sid, {"parent_session_id": parent, "archived": True})
+        await attachment_store.put(
+            session_id=sid,
+            attachment_id=f"attachment-{sid}",
+            filename="notes.txt",
+            data=f"synthetic attachment for {sid}".encode(),
+        )
+        originals[sid] = attachment_store.resolve_path(
+            session_id=sid,
+            attachment_id=f"attachment-{sid}",
+            filename="notes.txt",
+        )
     monkeypatch.setattr(router, "get_session_store", lambda: store)
-    attachments = SimpleNamespace(delete_session_sync=Mock(), session_references=lambda **_kw: ())
     learning = LearningStore(tmp_path / "learning")
     for sid in ("root", "child", "grandchild", "other"):
         learning.save(LearningProgress(book_id=sid))
-    monkeypatch.setattr(
-        "deeptutor.services.rag.attachment_store.get_attachment_store", lambda: attachments
-    )
     monkeypatch.setattr(
         "deeptutor.learning.service.session_deletion_consumer",
         lambda scope: AcademicSessionCleanup(scope, lambda: learning),
@@ -48,10 +61,21 @@ async def test_delete_removes_conversation_descendants_and_messages(tmp_path, mo
         assert await store.get_session(sid) is None
         assert await store.get_messages(sid) == []
         assert await store.restore_session(sid) is False
-        attachments.delete_session_sync.assert_any_call(sid)
+        assert not originals[sid].exists()
+        assert (
+            attachment_store.resolve_path(
+                session_id=sid,
+                attachment_id=f"attachment-{sid}",
+                filename="notes.txt",
+            )
+            is None
+        )
+        assert owned_document(sid, f"attachment-{sid}") is None
         assert not learning.exists(sid)
     turns.cancel_turn_and_wait.assert_any_await(f"turn-{sid}")
     assert await store.get_session("other") is not None
+    assert originals["other"].is_file()
+    assert owned_document("other", "attachment-other") is not None
     assert learning.exists("other")
     assert len(await store.get_messages("other")) == 1
     assert await store.list_deleted_sessions() == []

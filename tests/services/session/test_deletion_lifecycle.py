@@ -159,7 +159,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     initial = compose_session_deletions(SQLiteSessionStore(path))
     initial.outbox._clock = lambda: now[0]
     initial.maintain()
-    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
+    assert scans == ["academic", "loaded-tools", "attachment-parses"]
     scans.clear()
     restarted = compose_session_deletions(SQLiteSessionStore(path))
     restarted.outbox._clock = lambda: now[0]
@@ -177,7 +177,7 @@ def test_maintenance_honours_persisted_per_consumer_reconciliation(account, monk
     scans.clear()
     now[0] += DAY + 1
     restarted.maintain()
-    assert scans == ["academic", "attachments", "loaded-tools", "attachment-parses"]
+    assert scans == ["academic", "loaded-tools", "attachment-parses"]
 
 
 @pytest.mark.asyncio
@@ -188,6 +188,7 @@ async def test_reenable_reconciliation_waits_for_maintenance(account, modules):
     assert await store.delete_session("deleted-while-disabled")
     assert remains("deleted-while-disabled") == (True, False)
     modules("enable", "mastery")
+    modules("enable", "knowledge")
     await conversation("next")
     assert await store.delete_session("next")
     # Delivery cannot run a full scan on a write either.
@@ -211,10 +212,11 @@ async def test_periodic_maintenance_reconciles_references_after_retention(accoun
     for module in ("mastery", "co-writer", "knowledge"):
         modules("disable", module)
     assert await store.delete_session("s")
-    assert remains("s") == (True, False)
+    assert remains("s") == (True, True)
     assert store.deletions.prune(before="9999") == 1
     assert recorded_deletions(store) == ()
     modules("enable", "mastery")
+    modules("enable", "knowledge")
     assert file.record("long") is not None
     store.deletion_lifecycle.maintain()
     assert remains("s") == (False, False)
@@ -314,7 +316,6 @@ async def test_startup_maintenance_delivers_pending_deletions(account, monkeypat
             assert remains(session_id) == (False, False)
         assert delivered(store) == {
             "academic": 1,
-            "attachments": 1,
             "attachment-parses": 1,
             "loaded-tools": 1,
         }
@@ -400,7 +401,6 @@ async def test_course_binding_rollback_uses_the_deletion_event(account, failure_
     assert await store.list_sessions() == []
     assert delivered(store) == {
         "academic": 1,
-        "attachments": 1,
         "attachment-parses": 1,
         "loaded-tools": 1,
     }

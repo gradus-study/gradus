@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Generated-file attachments carried by a turn's stream events.
 
 The unified ``exec`` and media tools write files into the turn workspace and
@@ -99,7 +100,7 @@ def artifact_attachments(event: StreamEvent) -> list[dict[str, Any]]:
     return attachments
 
 
-async def fill_preview_text(attachments: list[dict[str, Any]]) -> None:
+async def fill_preview_text(attachments: list[dict[str, Any]], *, session_id: str = "") -> None:
     """Populate ``extracted_text`` on artifacts the browser cannot render.
 
     Mutates *attachments* in place. Each supported binary is parsed in a
@@ -116,7 +117,17 @@ async def fill_preview_text(attachments: list[dict[str, Any]]) -> None:
     for attachment in attachments:
         if not _needs_preview_text(attachment):
             continue
-        path = _resolve_artifact_path(str(attachment.get("url") or ""))
+        path = None
+        if session_id and attachment.get("id"):
+            from deeptutor.services.rag import resolve_attachment_original
+
+            path = resolve_attachment_original(
+                session_id,
+                str(attachment["id"]),
+                str(attachment.get("filename") or ""),
+            )
+        if path is None:
+            path = _resolve_artifact_path(str(attachment.get("url") or ""))
         if path is None:
             continue
         try:
@@ -133,6 +144,27 @@ async def fill_preview_text(attachments: list[dict[str, Any]]) -> None:
             continue
         if text.strip():
             attachment["extracted_text"] = text
+
+
+async def store_generated_attachments(session_id: str, attachments: list[dict[str, Any]]) -> None:
+    """Move generated workspace files into evidence before the workspace can be cleared."""
+    from deeptutor.services.rag import get_attachment_store
+
+    store = get_attachment_store()
+    for attachment in attachments:
+        if not attachment.get("generated"):
+            continue
+        path = _resolve_artifact_path(str(attachment.get("url") or ""))
+        if path is None:
+            continue
+        attachment_id, url = await store.put_file(
+            session_id=session_id,
+            filename=str(attachment.get("filename") or path.name),
+            original=path,
+            mime_type=str(attachment.get("mime_type") or ""),
+        )
+        attachment["id"] = attachment_id
+        attachment["url"] = url
 
 
 def _needs_preview_text(attachment: dict[str, Any]) -> bool:
@@ -176,4 +208,4 @@ def _resolve_artifact_path(url: str) -> Path | None:
     return candidate.resolve()
 
 
-__all__ = ["artifact_attachments", "fill_preview_text"]
+__all__ = ["artifact_attachments", "fill_preview_text", "store_generated_attachments"]
